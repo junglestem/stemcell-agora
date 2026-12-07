@@ -1,0 +1,35 @@
+# Architecture contracts (import-linter 2.17). Run: lint-imports
+#
+# Seam rule: a local app may import another local app ONLY through that app's
+# `services` module (apps.<other>.services). The wildcard means a new or removed
+# app needs no policy edit. `apps.core` is the shared kernel: any app may import it,
+# and the "kernel" contract below keeps it a leaf.
+#
+# There is no ratchet list and no ignore-by-exception: Agora starts clean and stays clean.
+# Cross-app model relations use string references ("facts.Endpoint"), which are not imports.
+
+[importlinter]
+root_packages =
+    apps
+    config
+
+[importlinter:contract:app-independence]
+name = Local apps are independent; the only seam is <app>.services
+type = independence
+modules =
+    apps.*
+unmatched_ignore_imports_alerting = warn
+ignore_imports =
+    apps.** -> apps.core.**
+    apps.** -> apps.*.services
+
+[importlinter:contract:kernel]
+name = apps.core is the shared kernel and imports no other local app
+type = forbidden
+source_modules =
+    apps.core
+forbidden_modules =
+    apps.*
+unmatched_ignore_imports_alerting = warn
+ignore_imports =
+    apps.core.** -> apps.core.**

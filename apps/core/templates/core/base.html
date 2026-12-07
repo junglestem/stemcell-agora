@@ -1,0 +1,36 @@
+{% load static %}<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="color-scheme" content="light dark">
+  <title>{% block title %}Agora{% endblock %}</title>
+  <link rel="icon" href="data:,">
+  {# theme.js runs before first paint: it resolves the stored choice (system, light or dark) to the effective theme, so a remembered theme never flashes the other one #}
+  <script src="{% static 'core/theme.js' %}"></script>
+  <link rel="stylesheet" href="{% static 'core/base.css' %}">
+  {# HTMX is vendored (pinned, see static/core/vendor/README.md); no CDN at runtime. defer: htmx binds after parse. #}
+  <script src="{% static 'core/vendor/htmx.min.js' %}" defer></script>
+  <script src="{% static 'core/local-time.js' %}" defer></script>
+  {% block head %}{% endblock %}
+</head>
+{# hx-headers sends the CSRF token on every HTMX request. The token comes from the csrf_token tag so it works without sessions installed. #}
+<body class="{% block bodyclass %}{% endblock %}" hx-headers='{"X-CSRFToken": "{{ csrf_token }}"}'>
+  {% block header %}
+  <header class="topbar">
+    <a class="brand" href="{% url 'core:index' %}" aria-label="jungleSTEM Agora">
+      {# the logo's dark-theme original and its light-theme variant; CSS shows the one that matches the effective theme #}
+      <img class="brand-logo logo-dark" src="{% static 'core/img/junglestem-logo.png' %}" alt="" width="1024" height="333">
+      <img class="brand-logo logo-light" src="{% static 'core/img/junglestem-logo-light.png' %}" alt="" width="1024" height="333">
+      <span class="brand-name">Agora</span>
+    </a>
+    <div class="topbar-end">
+      {% block topbar %}{% endblock %}
+    </div>
+  </header>
+  {% endblock %}
+  <main class="page">
+    {% block content %}{% endblock %}
+  </main>
+</body>
+</html>

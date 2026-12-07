@@ -1,0 +1,141 @@
+name: CI
+
+# The five required checks are the job ids below, named exactly:
+#   contracts, tests, sec-gitleaks, sec-pip-audit, sec-semgrep
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  schedule:
+    - cron: "17 5 * * 1" # weekly, Monday 05:17 UTC: full-history secret scan and fresh advisories
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  PYTHON_VERSION: "3.12"
+  GITLEAKS_VERSION: "8.30.1"
+  GITLEAKS_SHA256: "551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb"
+  PIP_AUDIT_VERSION: "2.10.1"
+  SEMGREP_IMAGE: "semgrep/semgrep:1.187.0"
+  # Throwaway values for CI only; nothing here is a credential.
+  DJANGO_SECRET_KEY: ci-only-not-a-secret
+
+jobs:
+  tests:
+    runs-on: [self-hosted, herd, ubuntu]
+    timeout-minutes: 20
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: agora
+          POSTGRES_PASSWORD: agora
+          POSTGRES_DB: agora
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U agora"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      DATABASE_URL: postgres://agora:agora@localhost:5432/agora
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - uses: actions/setup-python@v7.1.0
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+          cache: pip
+          cache-dependency-path: requirements.txt
+      - run: pip install -r requirements.txt
+      - name: Django system check
+        run: python manage.py check
+      - name: Migrations are in sync with models
+        run: python manage.py makemigrations --check --dry-run
+      - name: Test suite (includes the skeleton smoke test, apps.core.tests)
+        run: python manage.py test --noinput
+
+  contracts:
+    runs-on: [self-hosted, herd]
+    timeout-minutes: 10
+    env:
+      # Settings require this to be set; the contracts job opens no connections.
+      DATABASE_URL: postgres://agora:agora@localhost:5432/agora
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - uses: actions/setup-python@v7.1.0
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+          cache: pip
+          cache-dependency-path: |
+            requirements.txt
+            requirements-dev.txt
+      - run: pip install -r requirements.txt -r requirements-dev.txt
+      - name: import-linter contracts
+        run: lint-imports
+      - name: ARCH-12 app registration
+        run: python manage.py test config.test_arch12_registration
+
+  sec-gitleaks:
+    runs-on: [self-hosted, herd]
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          fetch-depth: 0
+      - name: Install pinned gitleaks binary
+        run: |
+          set -euo pipefail
+          archive="gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz"
+          curl -fsSL -o "$RUNNER_TEMP/$archive" \
+            "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/${archive}"
+          echo "${GITLEAKS_SHA256}  $RUNNER_TEMP/$archive" | sha256sum --check -
+          mkdir "$RUNNER_TEMP/gitleaks"
+          tar -xzf "$RUNNER_TEMP/$archive" -C "$RUNNER_TEMP/gitleaks" gitleaks
+          echo "$RUNNER_TEMP/gitleaks" >> "$GITHUB_PATH"
+      - name: Scan (PR range, push range, or full history on the weekly run)
+        env:
+          EVENT: ${{ github.event_name }}
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+          PR_HEAD: ${{ github.event.pull_request.head.sha }}
+          PUSH_BEFORE: ${{ github.event.before }}
+          PUSH_AFTER: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          args=(git --no-banner --redact --verbose --exit-code 1)
+          if [ "$EVENT" = "pull_request" ]; then
+            args+=(--log-opts="${PR_BASE}..${PR_HEAD}")
+          elif [ "$EVENT" = "push" ] && [ "${PUSH_BEFORE//0/}" != "" ]; then
+            args+=(--log-opts="${PUSH_BEFORE}..${PUSH_AFTER}")
+          fi # schedule (and first push to a new branch / the seed push): full history
+          gitleaks "${args[@]}" .
+
+  sec-pip-audit:
+    runs-on: [self-hosted, herd]
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - uses: actions/setup-python@v7.1.0
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+      - run: pip install "pip-audit==${PIP_AUDIT_VERSION}"
+      - name: pip-audit --strict on runtime dependencies (tracked suppressions only)
+        run: python tools/ci/pip_audit_gate.py
+
+  sec-semgrep:
+    runs-on: [self-hosted, herd]
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - name: Semgrep p/python + p/django, blocking at ERROR
+        run: |
+          # A scanner that errors or fails to start exits non-zero, which fails the check.
+          docker run --rm -v "$PWD:/src" -w /src "$SEMGREP_IMAGE" \
+            semgrep scan --config p/python --config p/django \
+            --severity ERROR --error --strict --metrics=off \
+            --exclude node_modules --exclude static

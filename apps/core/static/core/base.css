@@ -1,0 +1,58 @@
+/* Agora base layout. Suite theme tokens (shared with Moab and Canopy):
+   dark surface #181819, light surface #FAF7F0, STEM green #8DC63F (--accent on dark; the light theme uses the
+   darker brand-700 #4c7520 as ink so the green keeps contrast on the cream surface).
+   Theme = light by default values, dark by system preference or by an explicit data-theme choice (theme.js). */
+:root {
+  color-scheme: light;
+  --bg:#faf7f0; --panel:#faf7f0; --line:#e2e6e0; --text:#18201b; --muted:#68736b;
+  --accent:#4c7520; --on-accent:#ffffff; --bubble:#eceee9;
+  --accent-fill:#4c7520; --accent-fill-hover:#3b5b18;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    color-scheme: dark;
+    --bg:#181819; --panel:#181819; --line:#242d27; --text:#e5ebe6; --muted:#8a968d;
+    --accent:#8dc63f; --on-accent:#ffffff; --bubble:#1b231e;
+    --accent-fill:#4c7520; --accent-fill-hover:#3b5b18;
+  }
+}
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --bg:#181819; --panel:#181819; --line:#242d27; --text:#e5ebe6; --muted:#8a968d;
+  --accent:#8dc63f; --on-accent:#ffffff; --bubble:#1b231e;
+  --accent-fill:#4c7520; --accent-fill-hover:#3b5b18;
+}
+* { box-sizing: border-box; }
+body { margin:0; background:var(--bg); color:var(--text); font:15px/1.5 system-ui, sans-serif; min-height:100dvh; display:flex; flex-direction:column; }
+a { color:var(--accent); }
+:focus-visible { outline:2px solid var(--accent); outline-offset:2px; }
+.muted { color:var(--muted); }
+
+button { background:transparent; color:var(--text); border:1px solid var(--line); border-radius:8px; padding:.35rem .75rem; cursor:pointer; font:inherit; }
+button:hover { border-color:var(--accent); }
+button.primary { background:var(--accent-fill); color:var(--on-accent); border-color:var(--accent-fill); }
+button.primary:hover { background:var(--accent-fill-hover); border-color:var(--accent-fill-hover); }
+
+/* header: jungleSTEM logo and product name left, an action cluster (.topbar-end) right; edge to edge. */
+.topbar { display:flex; align-items:center; gap:1rem; padding:.7rem 1.25rem; width:100%; }
+.brand { display:flex; align-items:center; gap:.55rem; min-width:0; text-decoration:none; color:var(--text); }
+.brand-logo { height:2.25rem; width:auto; flex:none; margin-block:-.375rem; transform:translateY(-17.7%); }
+/* Logo size and centring. The png is a 1024x333 box whose lettering is only a band of it: the STEM capitals are
+   115px tall (34.5% of the box) and sit 17.7% of the box height below its centre. So the box is sized for the lettering,
+   and translateY(-17.7%) lifts the lettering onto the same centre line the flex row centres the product name on.
+   The negative block margin trims the transparent padding out of layout. */
+.brand-name { font-weight:600; letter-spacing:.04em; }
+/* the logo follows the effective theme: the original (white lettering) on dark, the light variant (black lettering,
+   the original's white text masked to black) on light. theme.js sets data-theme to the effective theme; the media rule
+   keeps system-following without script. */
+.logo-dark { display:none; }
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) .logo-dark { display:inline; } :root:not([data-theme="light"]) .logo-light { display:none; } }
+:root[data-theme="dark"] .logo-dark { display:inline; }
+:root[data-theme="dark"] .logo-light { display:none; }
+.topbar-end { margin-left:auto; display:flex; align-items:center; gap:.6rem; }
+
+/* page body: a 56rem reading column under the edge-to-edge header */
+.page { flex:1; width:100%; max-width:56rem; margin:0 auto; padding:1rem 1.25rem 1.5rem; }
+.welcome { margin:4rem auto; text-align:center; color:var(--muted); }
+.welcome h1 { color:var(--text); margin:0 0 .5rem; }
+.welcome p { margin:.3rem 0; }

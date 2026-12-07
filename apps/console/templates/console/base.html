@@ -1,0 +1,12 @@
+{% extends "core/base.html" %}
+{% block nav %}
+  <a href="{% url 'console:home' %}">Home</a>
+  {% if is_platform %}<a href="{% url 'console:platform' %}">Platform</a>{% endif %}
+  {% if tenant %}
+    <a href="{% url 'console:tenant' tenant.slug %}">{{ tenant.name }}</a>
+    {% if can_see_people %}<a href="{% url 'console:people' tenant.slug %}">People</a>{% endif %}
+    {% if can_see_sites %}<a href="{% url 'console:sites' tenant.slug %}">Sites</a>{% endif %}
+    {% if can_see_locations %}<a href="{% url 'console:locations' tenant.slug %}">Locations</a>{% endif %}
+    {% if can_see_audit %}<a href="{% url 'console:tenant_audit' tenant.slug %}">Audit</a>{% endif %}
+  {% endif %}
+{% endblock %}

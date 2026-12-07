@@ -25,6 +25,8 @@ env:
   SEMGREP_IMAGE: "semgrep/semgrep:1.187.0"
   # Throwaway values for CI only; nothing here is a credential.
   DJANGO_SECRET_KEY: ci-only-not-a-secret
+  # Settings refuse to start without an issuer when DEBUG is off (ruling 4: https, under .jstem.io). A throwaway FQDN for CI.
+  AGORA_ISSUER: https://agora.ci.jstem.io
 
 jobs:
   tests:
@@ -57,7 +59,10 @@ jobs:
         run: python manage.py check
       - name: Migrations are in sync with models
         run: python manage.py makemigrations --check --dry-run
-      - name: Test suite (includes the skeleton smoke test, apps.core.tests)
+      - name: Deploy-posture check (a key-less issuer fails closed; the CI key is generated here, never stored)
+        run: |
+          OIDC_RSA_PRIVATE_KEY="$(python manage.py generate_oidc_key)" python manage.py check --deploy --fail-level ERROR
+      - name: Test suite (RBAC semantics, sync feed, issuer, break-glass, console, locations, outbox)
         run: python manage.py test --noinput
 
   contracts:
@@ -78,8 +83,8 @@ jobs:
       - run: pip install -r requirements.txt -r requirements-dev.txt
       - name: import-linter contracts
         run: lint-imports
-      - name: ARCH-12 app registration
-        run: python manage.py test config.test_arch12_registration
+      - name: ARCH-12 app registration, and the kernel rules (no admin, no admin flags, no licensing, one policy path)
+        run: python manage.py test config.test_arch12_registration config.test_kernel_arch
 
   sec-gitleaks:
     runs-on: [self-hosted, herd]

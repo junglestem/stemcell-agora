@@ -2,9 +2,10 @@
 
 STD-ARCH-12 note: INSTALLED_APPS is one literal list. App presence is never gated on a flag.
 
-Scaffold note: django.contrib.auth / sessions / messages / admin are deliberately NOT installed. Identity (RBAC, SSO,
-the user model) is the kernel tier's first real design question (jstem-devops #25, #53), and swapping AUTH_USER_MODEL
-after the first migration is painful, so the identity design lands before the user model does.
+K1 note: this is the skinny standalone kernel (identity, org-tree RBAC, locations, the OIDC issuer and the sync feed).
+django.contrib.auth and sessions are installed because the issuer needs them; django.contrib.admin and messages are
+deliberately NOT: there is exactly one management UI (apps.console), and it only writes through the policy path.
+AUTH_USER_MODEL is custom from the first migration (apps.accounts.User).
 """
 import os
 from pathlib import Path
@@ -66,15 +67,30 @@ ALLOWED_HOSTS = [
 
 INSTALLED_APPS = [
     "django.contrib.contenttypes",
+    "django.contrib.auth",
+    "django.contrib.sessions",
     "django.contrib.staticfiles",
+    "oauth2_provider",
+    # The kernel tier. A module is present when its app is listed here; there are no flags. Layering (enforced by
+    # lint-imports): console > breakglass/oidc > locations > access > accounts > tenancy; outbox and core are leaves.
     "apps.core",
+    "apps.outbox",
+    "apps.tenancy",
+    "apps.accounts",
+    "apps.access",
+    "apps.locations",
+    "apps.oidc",
+    "apps.breakglass",
+    "apps.console",
 ]
 
 MIDDLEWARE = [
     "django.middleware.security.SecurityMiddleware",
     "whitenoise.middleware.WhiteNoiseMiddleware",  # serves collectstatic output (CSS, JS, logos) from gunicorn
+    "django.contrib.sessions.middleware.SessionMiddleware",
     "django.middleware.common.CommonMiddleware",
     "django.middleware.csrf.CsrfViewMiddleware",
+    "django.contrib.auth.middleware.AuthenticationMiddleware",
     "django.middleware.clickjacking.XFrameOptionsMiddleware",
 ]
 
@@ -89,6 +105,7 @@ TEMPLATES = [
         "OPTIONS": {
             "context_processors": [
                 "django.template.context_processors.request",
+                "apps.core.context_processors.chrome",  # suite icon bar (signed-in only) and the signed-in user's display data
             ],
         },
     },
@@ -120,3 +137,131 @@ if not DEBUG:
     SECURE_PROXY_SSL_HEADER = ("HTTP_X_FORWARDED_PROTO", "https")
     CSRF_COOKIE_SECURE = True
 CSRF_COOKIE_SAMESITE = "Lax"
+
+
+# --- Identity -------------------------------------------------------------------------------------------------------
+AUTH_USER_MODEL = "accounts.User"
+AUTHENTICATION_BACKENDS = ["apps.accounts.backends.EmailBackend"]  # local auth stays enabled (suite break-glass standard)
+LOGIN_URL = "/login/"
+LOGIN_REDIRECT_URL = "/"
+# One hasher, pinned: the sync feed releases these hashes to client caches (ruling 5a), and every client must verify them.
+PASSWORD_HASHERS = ["django.contrib.auth.hashers.PBKDF2PasswordHasher"]
+AUTH_PASSWORD_VALIDATORS = [
+    {"NAME": "django.contrib.auth.password_validation.MinimumLengthValidator", "OPTIONS": {"min_length": 12}},
+    {"NAME": "django.contrib.auth.password_validation.CommonPasswordValidator"},
+    {"NAME": "django.contrib.auth.password_validation.NumericPasswordValidator"},
+]
+PASSWORD_RESET_TIMEOUT = 3 * 24 * 3600  # invite and reset links live three days; single use (the token binds the password hash)
+
+SESSION_COOKIE_AGE = int(os.environ.get("AGORA_SESSION_HOURS", "12")) * 3600
+SESSION_COOKIE_SAMESITE = "Lax"  # Lax, not Strict: the OIDC authorize redirect arrives as a cross-site top-level GET
+SESSION_COOKIE_SECURE = not DEBUG
+SESSION_COOKIE_HTTPONLY = True
+SESSION_SAVE_EVERY_REQUEST = False
+
+# Login throttle (apps.core.throttle): failures per key (email) and per client address within the window.
+LOGIN_THROTTLE_MAX_FAILURES = int(os.environ.get("AGORA_LOGIN_MAX_FAILURES", "8"))
+LOGIN_THROTTLE_WINDOW_SECONDS = int(os.environ.get("AGORA_LOGIN_WINDOW_SECONDS", "900"))
+
+# --- The OIDC issuer (ruling 4: this deployment's own FQDN under jstem.io; configured, never hardcoded) -------------------
+ISSUER_DOMAIN = ".jstem.io"
+
+
+def _issuer(value: str) -> str:
+    """The issuer is permanent once clients bind to it, so a wrong one fails at startup, not at first login."""
+    if not value:
+        if DEBUG:
+            return "http://localhost:8000"
+        raise RuntimeError("AGORA_ISSUER must be set: this stack's own Agora FQDN, e.g. https://agora.<client>.jstem.io")
+    parsed = urlparse(value)
+    local_dev = DEBUG and parsed.hostname in {"localhost", "127.0.0.1"}
+    if not local_dev:
+        if parsed.scheme != "https" or not parsed.hostname or not parsed.hostname.endswith(ISSUER_DOMAIN):
+            raise RuntimeError(f"AGORA_ISSUER must be an https URL on a host under {ISSUER_DOMAIN} (ruling 4); got {value!r}.")
+        if parsed.path not in {"", "/"} or parsed.query or parsed.fragment or parsed.username:
+            raise RuntimeError("AGORA_ISSUER must be a bare origin (scheme and host only).")
+    return f"{parsed.scheme}://{parsed.netloc}"
+
+
+def _secret(name: str) -> str:
+    """A secret from the environment, or from the file named by <NAME>_FILE (a vault mount). Never from the repo."""
+    value = os.environ.get(name, "")
+    if value:
+        return value.replace("\\n", "\n")  # allow single-line env stores to carry a PEM with literal \n
+    path = os.environ.get(f"{name}_FILE", "")
+    return Path(path).read_text() if path else ""
+
+
+AGORA_ISSUER = _issuer(os.environ.get("AGORA_ISSUER", "").strip().rstrip("/"))
+_issuer_host = urlparse(AGORA_ISSUER).hostname
+if _issuer_host and _issuer_host not in ALLOWED_HOSTS:
+    ALLOWED_HOSTS.append(_issuer_host)
+
+OIDC_TOKEN_SECONDS = int(os.environ.get("OIDC_TOKEN_SECONDS", "300"))  # access and ID tokens: minutes, so revocation is prompt
+OIDC_RSA_PRIVATE_KEY = _secret("OIDC_RSA_PRIVATE_KEY")  # generated at deploy time (manage.py generate_oidc_key); `check --deploy` demands it
+OIDC_RSA_PRIVATE_KEY_INACTIVE = _secret("OIDC_RSA_PRIVATE_KEY_INACTIVE")  # the retiring key during an overlap rotation
+OIDC_CLIENTS_FILE = os.environ.get("OIDC_CLIENTS_FILE", "")  # TOML declaring this stack's clients (see docs/oidc-clients.md)
+
+# DOT's swappable models, pinned to its own (not swapped): its migrations read these names.
+OAUTH2_PROVIDER_APPLICATION_MODEL = "oauth2_provider.Application"
+OAUTH2_PROVIDER_ACCESS_TOKEN_MODEL = "oauth2_provider.AccessToken"
+OAUTH2_PROVIDER_ID_TOKEN_MODEL = "oauth2_provider.IDToken"
+OAUTH2_PROVIDER_GRANT_MODEL = "oauth2_provider.Grant"
+OAUTH2_PROVIDER_REFRESH_TOKEN_MODEL = "oauth2_provider.RefreshToken"
+
+OAUTH2_PROVIDER = {
+    "OIDC_ENABLED": True,
+    "OIDC_ISS_ENDPOINT": AGORA_ISSUER,
+    "OIDC_RSA_PRIVATE_KEY": OIDC_RSA_PRIVATE_KEY,
+    "OIDC_RSA_PRIVATE_KEYS_INACTIVE": [OIDC_RSA_PRIVATE_KEY_INACTIVE] if OIDC_RSA_PRIVATE_KEY_INACTIVE else [],
+    "OAUTH2_VALIDATOR_CLASS": "apps.oidc.validators.AgoraValidator",
+    "SCOPES": {
+        "openid": "Sign in",
+        "profile": "Name",
+        "email": "Email address",
+        "sync:read": "Read the identity feed (users, orgs, effective grants)",
+        "sync:credentials": "Also receive credential-check data in the identity feed",
+    },
+    "DEFAULT_SCOPES": ["openid"],
+    "PKCE_REQUIRED": True,
+    # Every RFC 9700 (OAuth security BCP) gate on: Agora uses the authorization-code flow with PKCE, refresh rotation and client
+    # credentials only, so nothing legacy is needed. PKCE_METHOD matters most: DOT accepts `plain` otherwise (S0 finding).
+    # TOKEN_STORAGE hashes tokens at rest, so a database copy holds no usable token.
+    "COMPLIANT_BCP_RFC9700_IMPLICIT_GRANT": True,
+    "COMPLIANT_BCP_RFC9700_PASSWORD_GRANT": True,
+    "COMPLIANT_BCP_RFC9700_PKCE_METHOD": True,
+    "COMPLIANT_BCP_RFC9700_ACCESS_TOKEN_TRANSPORT": True,
+    "COMPLIANT_BCP_RFC9700_AUTHZ_RESPONSE_ISS": True,
+    "COMPLIANT_BCP_RFC9700_TOKEN_STORAGE": True,
+    "COMPLIANT_BCP_RFC9700_REFRESH_TOKEN": True,
+    "COMPLIANT_BCP_RFC9700_REDIRECT_URI_SCHEME": not DEBUG,
+    "COMPLIANT_BCP_RFC9700_REDIRECT_URI_MATCHING": True,
+    "COMPLIANT_BCP_RFC9700_PKCE_REQUIRED": True,
+    "ACCESS_TOKEN_EXPIRE_SECONDS": OIDC_TOKEN_SECONDS,
+    "ID_TOKEN_EXPIRE_SECONDS": OIDC_TOKEN_SECONDS,
+    "REFRESH_TOKEN_EXPIRE_SECONDS": int(os.environ.get("OIDC_REFRESH_SECONDS", str(24 * 3600))),
+    "ROTATE_REFRESH_TOKEN": True,
+    "REFRESH_TOKEN_REUSE_PROTECTION": True,
+    "ALLOWED_REDIRECT_URI_SCHEMES": ["https", "http"] if DEBUG else ["https"],
+    "OIDC_RP_INITIATED_LOGOUT_ENABLED": False,
+}
+
+# --- Break-glass (suite standard, Dec 7, 2026): separate, unadvertised local login path; narrow scope; every use logged ----
+BREAKGLASS_LOGIN_PATH = os.environ.get("BREAKGLASS_LOGIN_PATH", "local-access").strip("/")
+BREAKGLASS_ALERT_TO = os.environ.get("BREAKGLASS_ALERT_TO", "").strip()
+BREAKGLASS_SESSION_SECONDS = 30 * 60
+
+# --- Transactional email, outbox only (apps.outbox drains it; nothing else sends mail) -------------------------------------
+EMAIL_BACKEND = os.environ.get(
+    "EMAIL_BACKEND", "django.core.mail.backends.console.EmailBackend" if DEBUG else "django.core.mail.backends.smtp.EmailBackend"
+)
+EMAIL_HOST = os.environ.get("EMAIL_HOST", "")
+EMAIL_PORT = int(os.environ.get("EMAIL_PORT", "587"))
+EMAIL_HOST_USER = os.environ.get("EMAIL_HOST_USER", "")
+EMAIL_HOST_PASSWORD = os.environ.get("EMAIL_HOST_PASSWORD", "")  # secret: env/vault only
+EMAIL_USE_TLS = _bool("EMAIL_USE_TLS", True)
+DEFAULT_FROM_EMAIL = os.environ.get("EMAIL_FROM", "agora@localhost")  # the deployment's configured sending domain (ruling 4)
+
+# --- Suite chrome: the registry behind the icon bar and /.well-known/stemcell-suite.json (same env names as Moab) --------
+SUITE_DEPLOYMENT = os.environ.get("STEMCELL_SUITE_DEPLOYMENT", "").strip()
+SUITE_APPS = os.environ.get("STEMCELL_SUITE_APPS", "").strip()

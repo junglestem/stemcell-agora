@@ -1,4 +1,4 @@
-"""Smoke tests: the skeleton boots, /healthz answers, the base layout renders, and the kernel placeholder is wired."""
+"""Smoke tests: the app boots, /healthz answers, the base layout renders, and the shell helpers behave."""
 from datetime import datetime, timedelta, timezone as dt_timezone
 
 from django.apps import apps
@@ -9,7 +9,7 @@ from apps.core import services
 
 
 class SkeletonBootTests(TestCase):
-    def test_core_is_installed_as_the_kernel_placeholder(self):
+    def test_core_is_installed_as_the_shared_shell(self):
         self.assertEqual(apps.get_app_config("core").name, "apps.core")
 
     def test_healthz_reports_ok_and_touches_the_database(self):
@@ -17,17 +17,25 @@ class SkeletonBootTests(TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.json(), {"status": "ok"})
 
-    def test_index_renders_the_base_layout_with_both_logo_variants(self):
-        response = self.client.get("/")
+    def test_the_base_layout_renders_with_both_logo_variants_and_the_favicon(self):
+        response = self.client.get("/login/")  # an anonymous, unauthenticated surface that extends the base layout
         self.assertEqual(response.status_code, 200)
         html = response.content.decode()
-        self.assertIn("<title>Agora</title>", html)
+        self.assertIn("<title>", html)
         # dark-theme original (white lettering) and light-theme variant (black lettering); CSS picks by effective theme
         self.assertIn("core/img/junglestem-logo.png", html)
         self.assertIn("core/img/junglestem-logo-light.png", html)
         # HTMX-ready: vendored script and the CSRF header for every HTMX request
         self.assertIn("core/vendor/htmx.min.js", html)
         self.assertIn("hx-headers", html)
+        # the Agora favicon, and no icon bar before sign-in
+        self.assertIn("core/img/favicon-32.png", html)
+        self.assertNotIn("app-switcher", html)
+
+    def test_the_root_requires_sign_in(self):
+        response = self.client.get("/")
+        self.assertEqual(response.status_code, 302)
+        self.assertTrue(response["Location"].startswith("/login/"))
 
     def test_static_assets_resolve(self):
         from django.contrib.staticfiles import finders
@@ -35,6 +43,7 @@ class SkeletonBootTests(TestCase):
         for name in (
             "core/base.css", "core/theme.js", "core/local-time.js", "core/vendor/htmx.min.js",
             "core/img/junglestem-logo.png", "core/img/junglestem-logo-light.png",
+            "core/img/favicon-32.png", "core/img/apple-touch-icon.png",
         ):
             self.assertIsNotNone(finders.find(name), name)
 

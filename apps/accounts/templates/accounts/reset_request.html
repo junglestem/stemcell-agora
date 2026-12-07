@@ -1,0 +1,16 @@
+{% extends "core/base.html" %}
+{% block title %}Reset password · Agora{% endblock %}
+{% block content %}
+<section class="login-card">
+  <h1>Reset your password</h1>
+  {% if sent %}
+  <p class="flash">If that address belongs to an active account, a reset link is on its way. It works once and expires in three days.</p>
+  {% else %}
+  <form method="post" class="stack">{% csrf_token %}
+    <label>Email {{ form.email }}</label>
+    <button class="primary" type="submit">Send reset link</button>
+  </form>
+  {% endif %}
+  <p class="muted"><a href="{% url 'accounts:login' %}">Back to sign in</a></p>
+</section>
+{% endblock %}

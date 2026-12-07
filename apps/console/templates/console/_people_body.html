@@ -1,0 +1,19 @@
+{% if error %}<p class="flash error" role="alert">{{ error }}</p>{% endif %}
+{% if result %}<p class="flash" role="status">{{ result.message }}</p>{% endif %}
+<table>
+  <tr><th>Name</th><th>Email</th><th>Membership</th></tr>
+  {% for m in members %}<tr>
+    <td><a href="{% url 'console:person' tenant.slug m.user.pk %}">{{ m.user.name }}</a></td>
+    <td>{{ m.user.email }}</td>
+    <td>{% if m.is_active %}<span class="badge ok">active</span>{% else %}<span class="badge off">ended</span>{% endif %}{% if not m.user.is_active %} <span class="badge off">deactivated</span>{% endif %}</td>
+  </tr>{% empty %}<tr><td colspan="3" class="muted">No members yet.</td></tr>{% endfor %}
+</table>
+{% if can_invite %}
+<h2>Invite someone</h2>
+<form method="post" action="{% url 'console:invite' tenant.slug %}" class="row" hx-post="{% url 'console:invite' tenant.slug %}" hx-target="#people-body" hx-swap="innerHTML">{% csrf_token %}
+  <label>{{ form.name.label }} {{ form.name }}</label>
+  <label>{{ form.email.label }} {{ form.email }}</label>
+  <button class="primary" type="submit">Send invitation</button>
+</form>
+{{ form.errors }}
+{% endif %}

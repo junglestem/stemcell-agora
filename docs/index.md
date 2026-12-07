@@ -34,6 +34,7 @@ A module is present when its app is in `INSTALLED_APPS`; there are no feature fl
 
 - [README](../README.md) — what Agora is, its shape, and how to develop it
 - [Agent entry point](../AGENTS.md) — the short version for agents landing in this repo
+- [Kernel planning proposal](planning/kernel-proposal-codex.md)
 - [Work logs](worklog/) — one log per session, `<session-id>.md`; PR bodies carry the matching `Session:` line
 
 ## Knowledge base

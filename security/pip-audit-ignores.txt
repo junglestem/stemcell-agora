@@ -1,0 +1,2 @@
+# One suppression per line:  ID | package | reason | tracking issue (#N) | expiry (YYYY-MM-DD)
+# Empty by design. A suppression with a missing field or a past expiry fails sec-pip-audit.

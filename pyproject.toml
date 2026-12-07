@@ -1,0 +1,32 @@
+[project]
+name = "stemcell-agora"
+version = "0.0.0"
+description = "Agora: jungleSTEM's business operations product (formulation, production, orders) and the suite kernel tier."
+readme = "README.md"
+requires-python = ">=3.12"
+# Direct runtime dependencies. requirements.txt is the fully pinned lock (what CI, pip-audit and Render install):
+#   uv pip compile pyproject.toml -o requirements.txt --python-version 3.12 --universal
+# Footprint rule: every line here needs a reason.
+dependencies = [
+    "django==5.2.19",          # the framework
+    "psycopg[binary]==3.3.9",  # Postgres driver (one database per instance)
+    "gunicorn==27.0.1",        # production WSGI server (Render web service start command)
+    "whitenoise==6.12.0",      # serves collectstatic output from the web process (no separate static host or CDN)
+]
+
+[project.optional-dependencies]
+# CI-only tooling (the contracts check). requirements-dev.txt is its lock:
+#   uv pip compile pyproject.toml --extra dev -o requirements-dev.txt --python-version 3.12 --universal
+dev = [
+    "import-linter==2.17",
+]
+# Local-development convenience only (never installed in CI or production): a bundled PostgreSQL 16 for machines
+# with no Postgres server. See tools/localdb.py.
+localdb = [
+    "pgserver==0.1.4",
+]
+
+# Agora is an application, not a library: nothing here is built or published as a wheel. pyproject.toml is the
+# single source of project metadata, dependencies and tool configuration.
+[tool.uv]
+package = false

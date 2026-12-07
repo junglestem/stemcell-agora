@@ -1,0 +1,55 @@
+# Render Blueprint: stemcell-agora (Agora). *** STUB *** for later deploy work: nothing here has been applied to a Render
+# workspace, and no service named below exists yet. It mirrors the shape of stemcell-moab's Blueprint (web service +
+# managed Postgres + an env group) so the deploy ticket starts from a proven layout, not from a blank file.
+#
+# Not decided here (left for the deploy work, do not infer them from this stub):
+# - plan sizes and region (placeholders below match Moab's; revisit with the owner),
+# - first-admin / identity bootstrap (identity is the kernel tier's design, jstem-devops #25 / #53; there is none yet),
+# - workers / cron jobs (the workflow engines, #52, are not integrated),
+# - the Eagle Bridges instance topology (one deployment per client instance is the working assumption).
+#
+# Rules that are not placeholders (same as Moab's):
+# - No credential value is in this file. Secrets are `generateValue` (Render creates them) or `sync: false`
+#   (the owner types them into the Render dashboard at Blueprint creation). Names only, never values.
+# - Module presence is INSTALLED_APPS only. Nothing here toggles a module with a flag.
+# - Preview Environments are omitted (Hobby workspace; Render rejects a Blueprint that configures them).
+#
+# Region: every resource is in one region so Postgres is reached over Render's private network.
+
+envVarGroups:
+  - name: agora-shared
+    envVars:
+      # Deployment mode: debug off turns on the production posture in config/settings.py (trusted proxy scheme, secure CSRF cookie).
+      - key: DJANGO_DEBUG
+        value: "false"
+      - key: DJANGO_SECRET_KEY
+        generateValue: true
+
+services:
+  - type: web
+    name: agora-web
+    runtime: python
+    plan: starter
+    region: ohio
+    autoDeployTrigger: checksPass   # deploy a commit only after CI's checks pass
+    buildCommand: pip install -r requirements.txt && python manage.py collectstatic --noinput
+    preDeployCommand: python manage.py migrate --noinput
+    startCommand: gunicorn config.wsgi:application --bind 0.0.0.0:$PORT --workers 2 --access-logfile -
+    healthCheckPath: /healthz       # anonymous 200 JSON; touches the database, which pre-deploy has already migrated
+    envVars:
+      - key: PYTHON_VERSION
+        value: "3.12.12"
+      - fromGroup: agora-shared
+      - key: DATABASE_URL
+        fromDatabase:
+          name: agora-db
+          property: connectionString
+
+databases:
+  - name: agora-db
+    databaseName: agora
+    user: agora
+    plan: basic-256mb               # paid plan: managed daily backups
+    region: ohio
+    postgresMajorVersion: "16"      # the version CI runs against
+    ipAllowList: []                 # private network only; the owner connects through the Render shell

@@ -1,0 +1,5 @@
+# gitleaks configuration. Default ruleset plus nothing else: there is no allowlist and
+# no baseline file. A suppression, if ever needed, must be an [[allowlists]] entry whose
+# description states: reason, tracking issue (#N) and expiry date (YYYY-MM-DD).
+[extend]
+useDefault = true

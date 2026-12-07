@@ -30,6 +30,10 @@ A module is present when its app is in `INSTALLED_APPS`; there are no feature fl
 - [#51](https://github.com/junglestem/jstem-devops/issues/51) — Canopy platform direction (the stack Agora's notifications and twin state ride on)
 - [#25](https://github.com/junglestem/jstem-devops/issues/25) — SSO and app-switcher pattern across STEMcell apps
 
+## Planning
+
+- [Kernel tier proposal (Claude seat)](planning/kernel-proposal-claude.md) — planning-committee input: components, data model, build sequence, skinny packaging, risks; a proposal, not a decision
+
 ## Repo
 
 - [README](../README.md) — what Agora is, its shape, and how to develop it

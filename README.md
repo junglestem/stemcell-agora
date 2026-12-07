@@ -16,7 +16,8 @@ A Django modular monolith in the STEMcell pattern (mirrors stemcell-moab): serve
 | --- | --- |
 | `config/` | settings, root URLconf, WSGI |
 | `apps/core/` | the single installed app: placeholder for the kernel tier; `/healthz`, base layout, theme, time helpers |
-| `docs/` | front door, wiki layers, work logs |
+| `docs/` | front door, wiki layers, planning (kernel report, S0 spike report), work logs |
+| `spikes/` | throwaway spike code (S0: OIDC issuer + failover on the scaffold); not imported by `apps/` or `config/` |
 | `tools/`, `security/` | CI helpers and the tracked pip-audit suppressions (empty) |
 | `render.yaml` | **stub** Render Blueprint (web + Postgres) for later deploy work |
 

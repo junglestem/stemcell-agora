@@ -12,6 +12,10 @@ class AgoraValidator(OAuth2Validator):
     # DOT only emits a claim when a granted scope is mapped to it (S0 finding: an unmapped custom claim is silently dropped).
     oidc_claim_scope = {**OAuth2Validator.oidc_claim_scope, "grants": "openid"}
 
+    def get_discovery_claims(self, request):
+        """What discovery's `claims_supported` says (docs/schema/claims-v1.md); DOT's default would advertise `sub` alone."""
+        return ["sub", "email", "name", "grants", "auth_time", "nonce"]
+
     def get_additional_claims(self, request):
         """Called for the ID token and /userinfo. `request.client` is the OAuth application, which is the audience filter. A client
         with no profile gets no claims at all (fail closed)."""

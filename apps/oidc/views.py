@@ -1,3 +1,4 @@
+import json
 from urllib.parse import parse_qsl, urlencode, urlparse
 
 from django.conf import settings
@@ -6,7 +7,7 @@ from django.utils import timezone
 from django.views.decorators.http import require_safe
 from oauth2_provider.exceptions import OAuthToolkitError
 from oauth2_provider.oauth2_backends import get_oauthlib_core
-from oauth2_provider.views import AuthorizationView
+from oauth2_provider.views import AuthorizationView, ConnectDiscoveryInfoView
 from oauthlib.common import add_params_to_uri
 
 from apps.accounts import services as accounts
@@ -73,6 +74,20 @@ class AuthorizeView(AuthorizationView):
         if reauth:
             params["reauth"] = "1"
         return HttpResponseRedirect(f"{settings.LOGIN_URL}?{urlencode(params)}")
+
+
+class DiscoveryView(ConnectDiscoveryInfoView):
+    """DOT's discovery document, narrowed to what Agora does: ID tokens are RS256 only (every client is registered RS256; DOT would also
+    advertise HS256, which a relying party that trusts the list could be talked into, so the list does not offer it) and the only
+    response type is `code` (see OIDC_RESPONSE_TYPES_SUPPORTED)."""
+
+    def get(self, request, *args, **kwargs):
+        response = super().get(request, *args, **kwargs)
+        document = json.loads(response.content)
+        document["id_token_signing_alg_values_supported"] = ["RS256"]
+        document["grant_types_supported"] = ["authorization_code", "refresh_token", "client_credentials"]
+        response.content = json.dumps(document)
+        return response
 
 
 def _unauthorized(error="invalid_token", status=401):

@@ -140,6 +140,10 @@ def main() -> int:
         pages += 1
         if pages == 1:
             check("feed: version 1, issuer and audience echoed", (page["version"], page["issuer"], page["audience"]) == (1, issuer, aud), (page["version"], page["audience"]))
+            check("feed: the page names the position it follows (`after`), which the apply rule and the push rely on", page.get("after") == 0, page.get("after"))
+            policy = page.get("policy", {})
+            check("feed: `policy.cached_login_max_age_seconds` is a positive integer (the provisioned cached-login limit)",
+                  isinstance(policy.get("cached_login_max_age_seconds"), int) and policy["cached_login_max_age_seconds"] > 0, policy)
         epoch = page["epoch"]
         users.update({u["sub"]: u for u in page["users"]})
         if not page["has_more"] or page["next_cursor"] == cursor:
@@ -152,6 +156,8 @@ def main() -> int:
     check("feed: a wrong password does not", not pbkdf2_ok("not the password", me.get("password_hash", "pbkdf2_sha256$1$x$y")))
     check("feed: only entitled active users carry a hash", all(u["password_hash"] is None for u in users.values() if not (u["is_active"] and u["grants"])))
     check("feed: stable epoch and head >= cursor", bool(epoch) and page["head"] >= cursor)
+    follow = agora.call("GET", "/sync/v1/feed", params={"after": cursor, "limit": 500}, headers=auth).json()
+    check("feed: a page after the cursor is empty and follows it (after == next_cursor == the cursor)", (follow["after"], follow["next_cursor"], follow["users"]) == (cursor, cursor, []), (follow["after"], follow["next_cursor"]))
     check("feed: a user's access token is not a feed credential", agora.call("GET", "/sync/v1/feed", headers={"Authorization": f"Bearer {token['access_token']}"}).status_code == 401)
     check("feed: no token is 401", agora.call("GET", "/sync/v1/feed").status_code == 401)
 

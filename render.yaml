@@ -7,7 +7,7 @@
 # Not decided here (left for the deploy work, do not infer them from this stub):
 # - plan sizes and region (placeholders below match Moab's; revisit with the owner),
 # - the Eagle Bridges instance topology (one deployment per client instance is the working assumption; one Agora per stack),
-# - the workflow engines (#52 is not integrated): there is no worker, only the outbox cron below,
+# - the workflow engines (#52 is not integrated): the only worker is the identity push worker below (issue #8), and the outbox cron,
 # - how the per-stack OIDC clients file and its OIDC_CLIENT_SECRET_<ID> values are provisioned (docs/oidc-clients.md).
 #
 # What the kernel adds to the deploy (docs/deploy.md has the runbook):
@@ -15,6 +15,10 @@
 # - OIDC_RSA_PRIVATE_KEY: the signing key (manage.py generate_oidc_key prints one). `check --deploy` in pre-deploy refuses a deploy without it.
 # - Pre-deploy applies migrations, then the client declarations in --vault-only mode (a log is retained, so a secret is never generated or
 #   printed there), then the deploy checks.
+# - Identity push (issue #8, docs/sync-push.md): `agora-push` is a long-running background worker, because "as changes happen" cannot be a cron
+#   (one-minute floor). It signs each push with the issuer key, so it holds OIDC_RSA_PRIVATE_KEY (a second service holds the key: the cost of
+#   signed pushes). It reads and writes only the database; it has no mail credentials and no client secrets. It is one more billed service;
+#   running the outbox drain inside it (and dropping the cron) is possible and is the owner's footprint call, not made here.
 # - Mail is outbox-only: the web service enqueues, the cron service below sends, so SMTP credentials exist on the cron service alone.
 # - The first admin and the break-glass account are provisioned by CLI from the Render shell (bootstrap_platform, provision_breakglass);
 #   no credential is in this file or in any environment variable of the web service.
@@ -35,6 +39,11 @@ envVarGroups:
         value: "false"
       - key: DJANGO_SECRET_KEY
         generateValue: true
+      # The cached-login freshness limit (owner ruling Dec 8, 2026): eight hours of reachable-but-unsynced time; the clock is suspended while Agora is
+      # unreachable. One value for the web service (feed) and the worker (push) so both announce the same limit to the apps; edit it here to
+      # override it for this deployment.
+      - key: CACHED_LOGIN_MAX_AGE_SECONDS
+        value: "28800"
 
 services:
   - type: web
@@ -68,6 +77,26 @@ services:
       - key: STEMCELL_SUITE_DEPLOYMENT
         sync: false
       - key: STEMCELL_SUITE_APPS      # JSON registry behind the suite icon bar
+        sync: false
+
+  - type: worker
+    name: agora-push
+    runtime: python
+    plan: starter
+    region: ohio
+    buildCommand: pip install -r requirements.txt
+    startCommand: python manage.py push_changes     # wakes on Postgres NOTIFY at commit; idle timer as the safety net; SIGTERM stops between deliveries
+    envVars:
+      - key: PYTHON_VERSION
+        value: "3.12.12"
+      - fromGroup: agora-shared
+      - key: DATABASE_URL
+        fromDatabase:
+          name: agora-db
+          property: connectionString
+      - key: AGORA_ISSUER             # the pushes' `iss`; same value as the web service
+        sync: false
+      - key: OIDC_RSA_PRIVATE_KEY     # signs every push; same PEM as the web service (and the inactive key is not needed: pushes are signed with the current key only)
         sync: false
 
   - type: cron

@@ -11,6 +11,10 @@
 # Moab's entries are registered now and are not used until the Moab cutover resumes (Moab is paused by the owner); a registered
 # client that nothing signs in with holds no token and costs nothing. Leave `sync:credentials` out of a sync client only for an app
 # that will never implement cached login (ruling 5a); both apps here do, so both keep it.
+#
+# Push-on-change (docs/sync-push.md): a sync client subscribes to identity changes by declaring where Agora POSTs them. The line is commented
+# out below because a subscription before the app has built its receiver only produces failed deliveries; uncomment it (and replace <stack>)
+# when the app's receiver is deployed. The host must be a DNS name under .jstem.io (identity data is never pushed anywhere else), https only.
 
 [[clients]]
 id = "canopy"
@@ -25,6 +29,7 @@ name = "Canopy identity cache"
 kind = "sync"
 audience = "canopy"
 scopes = ["sync:read", "sync:credentials"]
+# push_url = "https://canopy.<stack>.jstem.io/sync/push/"
 
 [[clients]]
 id = "moab"
@@ -39,3 +44,4 @@ name = "Moab identity cache"
 kind = "sync"
 audience = "moab"
 scopes = ["sync:read", "sync:credentials"]
+# push_url = "https://moab.<stack>.jstem.io/sync/push/"

@@ -10,14 +10,8 @@ from oauth2_provider.oauth2_backends import get_oauthlib_core
 from oauth2_provider.views import AuthorizationView, ConnectDiscoveryInfoView
 from oauthlib.common import add_params_to_uri
 
-from apps.accounts import services as accounts
-from apps.tenancy import services as tenancy
-
-from . import services
-from .claims import ClaimsBuilder
-from .models import ClientProfile, FeedChange
-
-FEED_PAGE_MAX = 500
+from . import feedpage
+from .models import ClientProfile
 
 
 class AuthorizeView(AuthorizationView):
@@ -114,50 +108,13 @@ def sync_feed(request):
         return _unauthorized("insufficient_scope", 403)
     try:
         after = int(request.GET.get("after", 0))
-        limit = max(1, min(int(request.GET.get("limit", FEED_PAGE_MAX)), FEED_PAGE_MAX))
+        limit = int(request.GET.get("limit", feedpage.FEED_PAGE_MAX))
         if after < 0:
             raise ValueError
     except ValueError:
         return _unauthorized("invalid_request", 400)
     with_hashes = "sync:credentials" in r.scopes
 
-    changes = list(FeedChange.objects.filter(seq__gt=after).order_by("seq")[:limit])
-    head = services.feed_head()
-    ids = {"user": [], "node": [], "tenant": []}
-    for ch in changes:
-        if ch.entity_id not in ids[ch.kind]:
-            ids[ch.kind].append(ch.entity_id)
-
-    builder = ClaimsBuilder(profile.audience)
-    users = accounts.users_by_ids(ids["user"])
-    tenants_of = {}
-    for user_id, tenant_id in accounts.active_memberships():
-        tenants_of.setdefault(user_id, []).append(str(tenant_id))
-    user_rows = []
-    for uid in ids["user"]:
-        u = users.get(uid)
-        if u is None:
-            continue
-        grants = builder.grants(u)
-        user_rows.append({
-            "sub": str(u.pk), "email": u.email, "name": u.name, "is_active": u.is_active,
-            "tenants": sorted(tenants_of.get(u.pk, [])) if u.is_active else [],
-            "grants": grants,
-            "password_hash": u.password if (with_hashes and u.is_active and grants and u.has_usable_password()) else None,
-        })
-    tenant_rows = [
-        {"id": str(t.pk), "slug": t.slug, "name": t.name, "is_platform": t.is_platform, "is_active": t.is_active}
-        for t in tenancy.tenants_by_ids(ids["tenant"]).values()
-    ]
-    node_rows = [
-        {"id": str(n.pk), "tenant": str(n.tenant_id), "parent": str(n.parent_id) if n.parent_id else None, "kind": n.kind, "name": n.name, "is_active": n.is_active}
-        for n in tenancy.nodes_by_ids(ids["node"]).values()
-    ]
-    next_cursor = changes[-1].seq if changes else after
-    response = JsonResponse({
-        "version": 1, "issuer": settings.AGORA_ISSUER, "audience": profile.audience, "epoch": str(services.feed_epoch()),
-        "head": head, "next_cursor": next_cursor, "has_more": next_cursor < head,
-        "tenants": tenant_rows, "nodes": node_rows, "users": user_rows,
-    })
+    response = JsonResponse(feedpage.build_page(profile, after, limit, with_hashes=with_hashes))
     response["Cache-Control"] = "no-store"
     return response

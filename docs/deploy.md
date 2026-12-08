@@ -8,9 +8,11 @@ Names only; see `.env.example` for the full list and `docs/oidc-clients.md`, `do
 
 | Name | Where | |
 | --- | --- | --- |
-| `DJANGO_SECRET_KEY`, `DATABASE_URL` | web, cron | Render generates and wires them |
-| `AGORA_ISSUER` | web, cron | `https://agora.<client>.jstem.io`. **Permanent** once clients bind to it. Settings refuse to start without it (an https URL on a `.jstem.io` host, a bare origin). |
-| `OIDC_RSA_PRIVATE_KEY` | web | PEM from `generate_oidc_key`, typed into the dashboard. `check --deploy` refuses to deploy without it. |
+| `DJANGO_SECRET_KEY`, `DATABASE_URL` | web, push worker, cron | Render generates and wires them |
+| `AGORA_ISSUER` | web, push worker, cron | `https://agora.<client>.jstem.io`. **Permanent** once clients bind to it. Settings refuse to start without it (an https URL on a `.jstem.io` host, a bare origin). |
+| `OIDC_RSA_PRIVATE_KEY` | web, push worker | PEM from `generate_oidc_key`, typed into the dashboard. `check --deploy` refuses to deploy without it. The push worker signs every push with it, so it is typed on both services (the same PEM). |
+| `CACHED_LOGIN_MAX_AGE_SECONDS` | shared env group | the cached-login freshness limit, default `28800` (eight hours of reachable-but-unsynced time; the clock is suspended while Agora is unreachable). One value in the Blueprint's `agora-shared` group so the feed (web) and the pushes (worker) announce the same limit; edit it there to override it for this deployment ([sync-push.md](sync-push.md) section 8). |
+| `PUSH_*` | web, push worker | optional tuning of the push (heartbeat, pacing, backoff, timeout, page size); defaults are in [sync-push.md](sync-push.md) section 10 |
 | `OIDC_CLIENTS_FILE` | web | path of the secret-free client declarations ([oidc-clients.md](oidc-clients.md)) |
 | `OIDC_CLIENT_SECRET_<ID>` | web | supplies each new client's secret so the deploy hook never prints one |
 | `BREAKGLASS_LOGIN_PATH` | web | an unguessable per-deployment path segment; the default `local-access` is public in this repo, so do not ship it |
@@ -49,9 +51,10 @@ Add `--breakglass` (with `BREAKGLASS_PASSWORD` set) to also exercise the break-g
 
 ## Routine operations
 
+- **Identity push:** the `agora-push` background worker runs `push_changes` continuously (it wakes on Postgres NOTIFY at commit, with a five-second idle timer as the safety net). It exists because pushing "as it happens" cannot be a cron; it is one more billed service, and folding the outbox drain into it (dropping the cron) is possible and the owner's footprint call. `manage.py push_status` shows each consumer's reported position against the feed head, the last successful delivery and the last error; a consumer that keeps failing shows there first, and nothing is lost meanwhile (its position does not move). A consumer is subscribed by `push_url` in the clients file ([oidc-clients.md](oidc-clients.md)); the worker needs the signing key and the database and nothing else.
 - **Mail:** the `agora-outbox` cron runs `send_outbox` each minute. A growing backlog is `manage.py shell -c "from apps.outbox import services; print(services.pending_count())"`; after six failed attempts a message stays visible as failed rather than retrying forever.
 - **Signing key rotation, client secrets, redirect URIs:** [oidc-clients.md](oidc-clients.md).
-- **After restoring the database from a backup:** `manage.py resync_feed --new-epoch`, so every client cache discards what it holds and starts over ([sync-feed.md](sync-feed.md)).
+- **After restoring the database from a backup:** `manage.py resync_feed --new-epoch`, so every client cache discards what it holds and starts over ([sync-feed.md](sync-feed.md)); the push stream follows (a consumer's reset is answered by pushes from zero).
 - **Break-glass used:** [breakglass.md](breakglass.md).
 
 ## Time

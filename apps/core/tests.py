@@ -32,6 +32,14 @@ class SkeletonBootTests(TestCase):
         # the Agora favicon, and no icon bar before sign-in
         self.assertIn("core/img/favicon-32.png", html)
         self.assertNotIn("app-switcher", html)
+        self.assertEqual(html.count("smarter systems, brilliant business."), 1)
+        header = html[html.index('<header class="topbar">'):html.index("</header>")]
+        name = header.index('<span class="brand-name">Agora</span>')
+        tagline = header.index('<em class="brand-tagline">smarter systems, brilliant business.</em>')
+        self.assertEqual(header[name + len('<span class="brand-name">Agora</span>'):tagline], "")
+        self.assertLess(header.index("junglestem-logo.png"), name)
+        brand = header[:header.index("</a>")]
+        self.assertEqual(brand.count("<img"), 2)
 
     def test_the_sign_in_surfaces_use_the_shared_card_not_the_header(self):
         # the STEMcell login pattern (Moab, Canopy): one card, the original logo and product name in a fixed dark strip, no header, no theme control
@@ -65,6 +73,8 @@ class SkeletonBootTests(TestCase):
         css = open(finders.find("core/base.css")).read().lower()
         for token in ("#181819", "#faf7f0", "#8dc63f"):
             self.assertIn(token, css)
+        self.assertRegex(css, r"\.brand-tagline \{[^}]*font-size:\.75rem;[^}]*font-style:italic")
+        self.assertRegex(css, r"@media \(max-width:600px\) \{[^}]*\.brand-tagline \{ display:none;")
 
 
 class TimeStandardTests(TestCase):

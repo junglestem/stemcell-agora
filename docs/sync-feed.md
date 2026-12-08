@@ -1,0 +1,162 @@
+# Identity sync feed: the cache-side contract (ruling 5)
+
+Status: v1, implemented in K1 (`apps/oidc`). Audience: the Moab and Canopy cutover work, which builds the consuming side against this page.
+Reference consumer: `ReferenceCache` in `apps/oidc/tests/support.py` (about thirty lines; the feed tests drive it, so this contract is executed, not just described).
+The shapes quoted here are checked against the live feed by `apps/oidc/tests/test_docs.py`.
+
+## What the feed is
+
+Agora is the **only writer** of users, tenants, org nodes and grants. A client app (Moab, Canopy) keeps a **read-only local cache** of the part of that data it needs, filled by pulling this feed. The cache exists for two things: authorization claims for sessions the client has already established, and, during an Agora outage, signing users in without Agora (ruling 5a).
+
+- One-directional: nothing a client sends changes Agora. The only write path into the cache is the sync worker.
+- Pull-based: Agora needs no client addresses and no delivery retries; a client that was down catches up from its cursor.
+- Replay-safe: every page carries the **current** state of each entity that changed, never a delta of a delta, so applying a page twice, or an overlapping page, is harmless. There are no tombstones: users, tenants and nodes are deactivated (`is_active: false`), never deleted.
+- Per audience: a feed client belongs to one audience module (`moab`, `canopy`). It receives only that module's roles in `grants`. Platform roles (`agora.*`) never appear in any feed.
+- Not carried: locations. Agora is the system of record for them, but a location machine API is a later tier's work (K2/S5). A client that needs locations today does not get them from this feed.
+
+## Endpoint and authentication
+
+```
+GET {issuer}/sync/v1/feed?after=<cursor>&limit=<n>
+Authorization: Bearer <access token>
+```
+
+`{issuer}` is the stack's own Agora origin (`AGORA_ISSUER`, always `https://…jstem.io`). The token comes from the normal OIDC token endpoint with the **client-credentials** grant, using the `sync`-kind client declared for that audience (see [oidc-clients.md](oidc-clients.md)):
+
+```
+POST {issuer}/token/   grant_type=client_credentials  scope="sync:read sync:credentials"
+```
+
+| Scope | Releases |
+| --- | --- |
+| `sync:read` | tenants, nodes, users with identity and **effective grants** for the client's audience. Required. |
+| `sync:credentials` | additionally `password_hash`, and only for users who are active, have at least one grant in the client's audience, and have a usable password. Everyone else gets `null`. |
+
+Declare the credential scope only for a client that implements cached login. A client that omits it never holds a hash. Access tokens live minutes (`OIDC_TOKEN_SECONDS`, default 300): fetch a fresh one when the feed answers 401, do not cache one past its `expires_in`.
+
+Errors: `401` (`invalid_token`) bad or expired token; `403` (`insufficient_scope`) the token is valid but its client is not a sync client; `400` (`invalid_request`) a malformed or negative `after`, or a non-integer `limit`. Responses are `Cache-Control: no-store`. `limit` is clamped to 1..500.
+
+## Response (version 1)
+
+<!-- feed-example -->
+```json
+{
+  "version": 1,
+  "issuer": "https://agora.acme.jstem.io",
+  "audience": "moab",
+  "epoch": "6f1d2c1e-0b7a-4f0e-9d58-0c1a7f3f2a11",
+  "head": 42,
+  "next_cursor": 42,
+  "has_more": false,
+  "tenants": [
+    {"id": "f3a0…", "slug": "acme", "name": "Acme Foods", "is_platform": false, "is_active": true}
+  ],
+  "nodes": [
+    {"id": "9b21…", "tenant": "f3a0…", "parent": null, "kind": "corporate", "name": "Acme Foods", "is_active": true},
+    {"id": "c47e…", "tenant": "f3a0…", "parent": "9b21…", "kind": "site", "name": "Boise plant", "is_active": true}
+  ],
+  "users": [
+    {
+      "sub": "0c5e…",
+      "email": "olive@acme.example",
+      "name": "Olive Owner",
+      "is_active": true,
+      "tenants": ["f3a0…"],
+      "grants": {"moab.operator": ["9b21…", "c47e…"]},
+      "password_hash": "pbkdf2_sha256$1000000$…$…"
+    }
+  ]
+}
+```
+
+| Field | Meaning |
+| --- | --- |
+| `version` | Contract version. A client must refuse a version it does not know rather than guess. |
+| `issuer`, `audience` | Echo of the stack's issuer and the caller's audience. Check `issuer` equals the configured one. |
+| `epoch` | Identity of this feed's history: a UUID created with the feed tables, and replaced by `resync_feed --new-epoch` (run after restoring Agora's database from a backup). |
+| `head` | The newest change position now. |
+| `next_cursor` | Position of the last change included in this page (equals `after` for an empty page). Send it back as `after`. |
+| `has_more` | `next_cursor < head`: pull again immediately. |
+| `tenants[]`, `nodes[]`, `users[]` | Current state of each entity that changed in this page. A user row appears when that user's identity, membership or grants changed, **or when a node or tenant that affects their reach changed**. Absence of a row means "unchanged", never "removed". |
+| `users[].sub` | The stable user id, the OIDC `sub`. Key the cache by it; email can change. |
+| `users[].tenants` | Active tenant memberships (ids). Empty for an inactive user. |
+| `users[].grants` | `{role key: [node ids]}`, **effective and already expanded** for this audience (a grant at a corporate node appears at every active site below it). Same builder as the ID token ([schema/claims-v1.md](schema/claims-v1.md)). Empty for an inactive user. |
+| `users[].password_hash` | Django `pbkdf2_sha256$iterations$salt$hash`, or `null` (see the scopes above). |
+| `nodes[].kind` | `corporate` (the tenant root) or `site`. `parent` is `null` for the root; the tree is two levels. |
+
+Authorization in the client is a string match: `node_id in grants[role]`. **A client never walks the tree and never expands inheritance itself.** The `nodes` and `tenants` tables exist for names and display, and for the client's own data scoping (for example "this record belongs to site X").
+
+## The pull loop, and the one reset rule
+
+```
+state:  cursor (int, starts 0), epoch (string or none)
+
+loop:
+    page = GET feed?after=cursor&limit=500
+    if epoch is set and (page.epoch != epoch or page.head < cursor):
+        # Agora's feed history is not the one we followed: it was restored from a backup, or rebuilt.
+        DISCARD this page; DELETE the whole cache; cursor = 0; epoch = none
+        continue                                  # pull again from zero
+    in ONE database transaction:
+        upsert every tenant, node, user in the page (by id / sub)
+        epoch = page.epoch
+        cursor = max(cursor, page.next_cursor)    # the cursor moves with the rows, or not at all
+    if not page.has_more or page.next_cursor == previous cursor: sleep(interval); (else loop immediately)
+```
+
+Rules that make this safe:
+
+1. **The cursor and the rows commit together.** A crash between them would lose a page or replay it; replay is harmless, loss is not.
+2. **A page is applied whole or not at all.**
+3. **Epoch change or `head < cursor` means start over.** The first is how Agora announces a new history on purpose (a restore, a rebuild); the second catches a restore nobody announced when the feed positions went backwards past the cache. Silently continuing would leave the cache ahead of, or different from, Agora. The reset costs one full pull; it is rare and automatic.
+4. **Order is commit order.** Positions are handed out in the order changes committed (Agora serializes feed writes with a transaction advisory lock), so a cursor can never skip a change that was slow to commit.
+5. **The first pull is a full pull** (`after=0`), and so is the first pull after any reset. At the sizes in play (tens of tenants and sites, hundreds of users) that is a few pages.
+
+Suggested interval: 30 to 60 seconds, plus a pull triggered on demand when a user signs in (ignore failure). The interval is the **revocation window during an Agora outage** (see Limits below), so do not make it long without an owner decision.
+
+## The cache: tables and who may write them
+
+The cache is local tables in the client's own database. Suggested shape (names are the client's choice):
+
+| Table | Key | Columns |
+| --- | --- | --- |
+| `identity_tenant` | `id` | slug, name, is_platform, is_active |
+| `identity_node` | `id` | tenant_id, parent_id, kind, name, is_active |
+| `identity_user` | `sub` | email (lower-case, indexed), name, is_active, password_hash (nullable), tenants (array or join table), grants (JSON) |
+| `identity_sync_state` | single row | cursor, epoch, last_success_at, last_error |
+
+**Read-only means enforced, not intended.** S0 proved the shape: the client's web process connects with a database role that has `SELECT` only on these tables, and a separate sync process connects as the writer role. A web-process bug or an injection then cannot mint a user or a grant. The client has **no local user table, no `django.contrib.auth` users, and no local grant editor**: a session identifies a `sub`, and everything else is read from the cache or from the ID token claims. Do not use `mozilla-django-oidc`'s default backend: it creates users on first login, which is the write path ruling 5 forbids.
+
+## Cached login (ruling 5a): signing in when Agora is down
+
+Normal sign-in is OIDC authorization code with PKCE against Agora. Only when Agora is **unreachable** (connection refused, timeout, or 5xx from the issuer; a 4xx such as `login_required` or `access_denied` is Agora answering, not an outage) may the client offer its local form, and only if `sync:credentials` is in use:
+
+```
+cached_login(email, password):
+    if now - sync_state.last_success_at > STALE_LIMIT:  refuse                  # fail closed on a stale cache
+    throttle(email, client_ip)                                                   # an outage login form is a brute-force target
+    user = identity_user where email == lower(strip(email))
+    hash = user.password_hash if user else DUMMY_PBKDF2_HASH                    # equal work for unknown emails
+    ok = constant-time PBKDF2 check(password, hash)
+    require ok and user and user.is_active and user.password_hash and user.grants (for this app is non-empty)
+    session = {sub: user.sub, mode: "cache"}                                     # claims are re-read from the cache on every request
+```
+
+- Verify with Django's `check_password` or an equivalent PBKDF2-SHA256 implementation. **PBKDF2-SHA256 is the only algorithm Agora issues** (its hashers are pinned), so a client needs no other. If the iteration count in a hash exceeds what the client is willing to spend, refuse the hash rather than skip the check.
+- A user with no grant in the app has `password_hash: null`, which is why they cannot cached-login: they were never entitled to the app.
+- Cache-mode sessions re-read the cache on every request, so a deactivation or revocation that has synced takes effect at the next request. Sessions that came through OIDC carry ID-token claims and refresh through the token endpoint when Agora is up.
+- `STALE_LIMIT` is a policy the owner sets (the report leaves it open: ruling 5a says work continues). The mechanism is the `last_success_at` column; the client should expose how stale the cache is to its operators.
+- Keep CSRF protection and the same login throttle on this form. Do not log the password or the hash.
+
+## Limits that are inherent to the design (do not engineer around them silently)
+
+- **Sync-lag revocation window.** A deactivation that has not yet synced when Agora goes down still lets that user sign in from the cache. Online, revocation latency is the access-token lifetime (minutes); in an outage it is the sync interval plus however long the cache has been serving.
+- **Credential data lives in every cache.** An app compromise exposes the hashes of users entitled to that app (not of anyone else, and never plaintext). Hence the separate scope, the active-and-entitled filter, and the read-only database role. A client that does not implement cached login should not request `sync:credentials`.
+- **The feed is only as honest as Agora's write path.** Agora enforces it in the database: triggers record a feed change for every write to a user's identity columns, a membership, a grant, a tenant or a node, whichever code made the write. `last_login` is deliberately not a trigger column.
+- **No location data** in this feed (see above).
+- The change log is not pruned in K1, so a client that was away for any length of time simply catches up from its cursor.
+
+## Operating notes for Agora's side
+
+- `manage.py resync_feed` re-announces every tenant, node and user at new positions (safe any time; caches converge on their next pull). **After restoring Agora's database from a backup, run `manage.py resync_feed --new-epoch`**: it also starts a new feed history, so every cache discards what it holds and re-pulls from zero. Without it, a cache could keep users that the restored database never had. The automatic `head < cursor` rule is only a backstop for a restore nobody announced, and it cannot catch a cache that happened to be behind the restored head.
+- A new sync client is a declaration in the stack's clients file ([oidc-clients.md](oidc-clients.md)): `kind = "sync"`, `audience = "moab"`, scopes within `sync:read` and `sync:credentials`.

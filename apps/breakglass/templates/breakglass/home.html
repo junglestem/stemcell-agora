@@ -1,0 +1,23 @@
+{% extends "core/base.html" %}
+{% block title %}Break-glass triage · Agora{% endblock %}
+{% block topbar %}<form method="post" action="{% url 'breakglass:logout' %}">{% csrf_token %}<button type="submit" class="link">End break-glass session</button></form>{% endblock %}
+{% block content %}
+<p class="flash error">Break-glass session. Every action here is logged and alerted. This account can triage and repair Agora's own OIDC configuration; it cannot create users or change access.</p>
+<h1>Local triage</h1>
+<table>
+  <tr><th>Issuer</th><td>{{ triage.issuer }}</td></tr>
+  <tr><th>Database</th><td>{{ triage.database }}</td></tr>
+  <tr><th>Signing key</th><td>{% if triage.signing_key_valid %}valid{% else %}<strong>missing or invalid</strong>{% endif %}{% if triage.inactive_key_published %} (a retiring key is also published){% endif %}</td></tr>
+  <tr><th>Token lifetime</th><td>{{ triage.token_seconds }} s</td></tr>
+  <tr><th>Clients registered</th><td>{{ triage.clients_registered }}{% if triage.clients_declared_missing %}; declared but missing: {{ triage.clients_declared_missing|join:", " }}{% endif %}{% if triage.clients_undeclared %}; registered but not declared: {{ triage.clients_undeclared|join:", " }}{% endif %}</td></tr>
+  {% if triage.declaration_error %}<tr><th>Declaration file</th><td><strong>{{ triage.declaration_error }}</strong></td></tr>{% endif %}
+  <tr><th>Identity feed head</th><td>{{ triage.feed_head }}</td></tr>
+  <tr><th>Email outbox</th><td>{{ outbox_pending }} waiting, {{ outbox_dead }} abandoned</td></tr>
+  <tr><th>Break-glass password</th><td>{% if status.rotation_required %}<strong>awaiting rotation</strong> (manage.py rotate_breakglass){% else %}current{% endif %}</td></tr>
+</table>
+<p><a href="{% url 'breakglass:clients' %}">OIDC clients: rotate a secret or repair redirect URIs</a></p>
+<h2>Recent break-glass events</h2>
+<table><tr><th>When (UTC)</th><th>Event</th><th>From</th></tr>
+{% for e in events %}<tr><td>{{ e.at|date:"Y-m-d H:i:s" }}</td><td>{{ e.kind }}</td><td>{{ e.ip }}</td></tr>{% endfor %}
+</table>
+{% endblock %}

@@ -5,8 +5,13 @@
 # app needs no policy edit. `apps.core` is the shared kernel: any app may import it,
 # and the "kernel" contract below keeps it a leaf.
 #
-# There is no ratchet list and no ignore-by-exception: Agora starts clean and stays clean.
-# Cross-app model relations use string references ("facts.Endpoint"), which are not imports.
+# Production code has no ratchet list and no ignore-by-exception: it starts clean and stays clean. The ONLY carve-out is
+# test code (apps.<app>.tests, apps/core/tests.py) and the shared fixture builder config.testkit: a test may arrange
+# state through any app, because integration tests exist to cross seams. Nothing outside tests may import config.testkit.
+# Cross-app model relations use string references ("accounts.User"), which are not imports.
+#
+# Beyond independence, the "layers" contract pins the direction of dependence between the kernel apps so a cycle cannot
+# creep in, and the "breakglass" contract keeps the emergency path free of the machinery it exists to repair.
 
 [importlinter]
 root_packages =
@@ -22,6 +27,8 @@ unmatched_ignore_imports_alerting = warn
 ignore_imports =
     apps.** -> apps.core.**
     apps.** -> apps.*.services
+    apps.*.tests.** -> apps.**
+    apps.** -> config.testkit
 
 [importlinter:contract:kernel]
 name = apps.core is the shared kernel and imports no other local app
@@ -33,3 +40,52 @@ forbidden_modules =
 unmatched_ignore_imports_alerting = warn
 ignore_imports =
     apps.core.** -> apps.core.**
+
+[importlinter:contract:layers]
+name = Kernel apps depend downward only (console > breakglass > oidc > locations > access > accounts > tenancy)
+type = layers
+layers =
+    console
+    breakglass
+    oidc
+    locations
+    access
+    accounts
+    tenancy
+containers =
+    apps
+exhaustive = false
+unmatched_ignore_imports_alerting = warn
+ignore_imports =
+    apps.*.tests.** -> apps.**
+    apps.** -> config.testkit
+
+[importlinter:contract:breakglass]
+# Direct imports only: break-glass repairs this app's OIDC config through apps.oidc.services (which itself uses access to
+# resolve audiences), but its own sign-in, session and data never touch users, grants, tenants or locations.
+name = Break-glass is isolated: it never imports identity, access, tenancy, locations or the console
+type = forbidden
+allow_indirect_imports = True
+source_modules =
+    apps.breakglass
+forbidden_modules =
+    apps.accounts
+    apps.access
+    apps.tenancy
+    apps.locations
+    apps.console
+unmatched_ignore_imports_alerting = warn
+ignore_imports =
+    apps.breakglass.tests.** -> apps.**
+    apps.breakglass.tests.** -> config.testkit
+
+[importlinter:contract:testkit]
+name = Only test code may import the shared fixture builder config.testkit
+type = forbidden
+source_modules =
+    apps
+forbidden_modules =
+    config.testkit
+unmatched_ignore_imports_alerting = warn
+ignore_imports =
+    apps.*.tests.** -> config.testkit

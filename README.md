@@ -4,7 +4,7 @@ Agora is jungleSTEM's business operations product: formulation, production, orde
 
 Design record: junglestem/jstem-devops #53 (opportunity + rulings), #52 (workflow engine spike), #51 (Canopy platform direction), #25 (SSO pattern). This repo holds the code and its own docs; decisions live in the record.
 
-Status: bootstrap (Dec 7, 2026). The repo is a scaffold: a Django skeleton, CI, and docs. There is no identity, no workflow engine and no business logic yet.
+Status: kernel K1 (Dec 7, 2026): the skinny standalone kernel is built: identity, org-tree RBAC, locations, the OIDC issuer, the identity sync feed, break-glass access and the outbox. There is no workflow engine (the #52 spike is open) and no formulation, production or orders logic yet.
 
 Documentation front door: [docs/index.md](docs/index.md) (product definition, module map, design-record links).
 
@@ -14,19 +14,28 @@ A Django modular monolith in the STEMcell pattern (mirrors stemcell-moab): serve
 
 | Path | What |
 | --- | --- |
-| `config/` | settings, root URLconf, WSGI |
-| `apps/core/` | the single installed app: placeholder for the kernel tier; `/healthz`, base layout, theme, time helpers |
-| `docs/` | front door, wiki layers, planning (kernel report, S0 spike report), work logs |
-| `spikes/` | throwaway spike code (S0: OIDC issuer + failover on the scaffold); not imported by `apps/` or `config/` |
-| `tools/`, `security/` | CI helpers and the tracked pip-audit suppressions (empty) |
-| `render.yaml` | **stub** Render Blueprint (web + Postgres) for later deploy work |
+| `config/` | settings, root URLconf, WSGI, `testkit.py` (shared test fixtures), architecture tests |
+| `apps/core/` | the shell: `/healthz`, base layout and theme, favicon, the suite icon bar, time helpers, login throttle |
+| `apps/outbox/` | transactional email: enqueue in the caller's transaction, drain by command |
+| `apps/tenancy/` | tenants and the org tree (corporate root, site children) |
+| `apps/accounts/` | the custom user model, memberships, local sign-in and password flows |
+| `apps/access/` | the central role catalog, the grant resolver, **the single policy path** and the append-only audit |
+| `apps/locations/` | the one location model; a production site is a location type |
+| `apps/oidc/` | the OIDC issuer (django-oauth-toolkit) and the ruling-5 identity sync feed |
+| `apps/breakglass/` | the one CLI-provisioned break-glass account and its narrow, fully logged console |
+| `apps/console/` | the one HTMX management UI, at platform and tenant scope |
+| `docs/` | front door, wiki layers, design notes, planning (approved kernel committee report and S0 spike report), work logs |
+| `spikes/` | throwaway spike code (S0: OIDC issuer, claims inheritance, and ruling-5 failover on the scaffold); kept outside the installed apps |
+| `tools/`, `security/` | CI helpers and the tracked pip-audit suppressions |
+| `render.yaml` | **stub** Render Blueprint (web, outbox cron, Postgres) for later deploy work |
 
 ## Develop
 
 ```sh
 uv venv --python 3.12 .venv && uv pip install --python .venv/bin/python -r requirements.txt -r requirements-dev.txt
 cp .env.example .env          # set DJANGO_SECRET_KEY; secrets live in env/vault only, never in the repo
-python manage.py migrate && python manage.py test
+python manage.py migrate && python manage.py test        # about two minutes: PBKDF2 hashing dominates
+python manage.py bootstrap_platform --email you@example.com --name You   # the first platform administrator
 lint-imports                  # architecture contracts
 python manage.py runserver    # http://127.0.0.1:8000/ and /healthz
 ```

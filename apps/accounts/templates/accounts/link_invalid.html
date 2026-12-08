@@ -1,0 +1,6 @@
+{% extends "core/base.html" %}
+{% block title %}Link expired · Agora{% endblock %}
+{% block content %}
+<section class="login-card"><h1>This link no longer works</h1>
+<p>It may have been used already, or it expired. <a href="{% url 'accounts:reset_request' %}">Ask for a new one.</a></p></section>
+{% endblock %}

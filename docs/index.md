@@ -14,10 +14,14 @@ A module is present when its app is in `INSTALLED_APPS`; there are no feature fl
 
 | Module | Status | Role |
 | --- | --- | --- |
-| `apps.core` | **installed** (scaffold) | Placeholder for the kernel tier: `/healthz`, the base layout and theme, UTC/viewer-local time helpers. No identity yet. |
-| identity (kernel) | planned | Central identity, RBAC, SSO across STEMcell apps (#25). One identity instance per client stack (ruling 1); Agora is the sole writer and apps carry a read-only synced cache (ruling 5). The S0 spike proved the core; K1 is not started. |
-| locations (kernel) | planned | CRM location registry. |
-| notifications (kernel) | planned | Notification substrate shared by Canopy and Moab. Alerts ship through Canopy/Grafana rather than a notifier of our own (#52). |
+| `apps.core` | **installed** | The shell: `/healthz`, base layout and theme, Agora favicon, the suite icon bar (signed-in surfaces only), UTC/viewer-local time helpers, the login throttle. |
+| `apps.outbox` | **installed** | Transactional email through an outbox; the only code that sends mail. |
+| `apps.tenancy`, `apps.accounts`, `apps.access` | **installed** (kernel K1) | Identity and org-tree RBAC: tenants and the org tree, the custom user model and memberships, the role catalog, grants with `can_grant` ceilings, the single policy path and the append-only audit. [rbac.md](rbac.md) |
+| `apps.locations` | **installed** (kernel K1) | The CRM location registry uses one location model; a production site is a location type. |
+| `apps.oidc` | **installed** (kernel K1) | The OIDC issuer (django-oauth-toolkit) and the one-way identity sync feed for read-only client caches. Central SSO spans STEMcell apps (#25), with one identity instance per client stack (ruling 1) and Agora as the sole writer (ruling 5). [oidc-clients.md](oidc-clients.md), [sync-feed.md](sync-feed.md), [claims v1](schema/claims-v1.md) |
+| `apps.breakglass` | **installed** (kernel K1) | The one break-glass local account: unadvertised path, narrow scope, every use logged. [breakglass.md](breakglass.md) |
+| `apps.console` | **installed** (kernel K1) | The one HTMX management UI at platform and tenant scope. |
+| notifications (kernel) | planned | Notification substrate shared by Canopy and Moab (the outbox is its first piece). Alerts ship through Canopy/Grafana rather than a notifier of our own (#52). |
 | formulation | planned | Versioned formulation library, batch scaling. |
 | production | planned | Production runs, QC checkpoints, the electronic batch record. |
 | orders | planned | External order/CRM ingest into order workflows. |
@@ -39,6 +43,7 @@ A module is present when its app is in `INSTALLED_APPS`; there are no feature fl
 
 - [README](../README.md) — what Agora is, its shape, and how to develop it
 - [Agent entry point](../AGENTS.md) — the short version for agents landing in this repo
+- [Deploying and operating the kernel](deploy.md) — environment, deploy sequence, first deploy, routine operations
 - [Work logs](worklog/) — one log per session, `<session-id>.md`; PR bodies carry the matching `Session:` line
 
 ## Knowledge base

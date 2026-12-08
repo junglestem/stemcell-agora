@@ -1,0 +1,22 @@
+{% extends "core/base.html" %}
+{% block title %}OIDC clients · Break-glass{% endblock %}
+{% block topbar %}<form method="post" action="{% url 'breakglass:logout' %}">{% csrf_token %}<button type="submit" class="link">End break-glass session</button></form>{% endblock %}
+{% block content %}
+<p class="crumbs"><a href="{% url 'breakglass:home' %}">Triage</a></p>
+<h1>OIDC clients</h1>
+<p class="muted">Emergency repair only. The declaration file is re-applied on the next deploy, so make the durable fix there too.</p>
+{% if error %}<p class="flash error" role="alert">{{ error_client }}: {{ error }}</p>{% endif %}
+{% for c in clients %}
+<div class="panel">
+  <h3>{{ c.name }} <span class="badge">{{ c.kind }}</span> <span class="badge">audience {{ c.audience }}</span></h3>
+  <p class="muted">client id {{ c.client_id }} · scopes {{ c.scopes|join:" " }}</p>
+  {% if c.kind == "web" %}
+  <form method="post" action="{% url 'breakglass:set_redirects' c.client_id %}" class="row">{% csrf_token %}
+    <label>Redirect URIs (one per line) <textarea name="redirect_uris" rows="2" cols="60">{{ c.redirect_uris|join:"&#10;" }}</textarea></label>
+    <button type="submit">Save redirect URIs</button>
+  </form>
+  {% endif %}
+  <form method="post" action="{% url 'breakglass:rotate_secret' c.client_id %}">{% csrf_token %}<button type="submit">Rotate client secret</button></form>
+</div>
+{% empty %}<p>No clients are registered.</p>{% endfor %}
+{% endblock %}

@@ -1,0 +1,2 @@
+{{ form.non_field_errors }}
+{% for field in form %}<label>{{ field.label }} {{ field }}</label>{% if field.help_text %}<span class="muted">{{ field.help_text }}</span>{% endif %}{{ field.errors }}{% endfor %}

@@ -1,16 +1,15 @@
-{% extends "core/base.html" %}
+{% extends "core/auth_base.html" %}
 {% block title %}Sign in · Agora{% endblock %}
-{% block content %}
-<section class="login-card">
-  <h1>{% if reauth %}Confirm it is you{% else %}Sign in{% endif %}</h1>
-  {% if reauth %}<p class="muted">The app you are signing in to asked for a fresh sign-in.</p>{% endif %}
-  {% if error %}<p class="flash error" role="alert">{{ error }}</p>{% endif %}
-  <form method="post" class="stack"{% if reauth %} action="?reauth=1"{% endif %}>{% csrf_token %}
-    <input type="hidden" name="next" value="{{ next }}">
-    <label>Email {{ form.email }}</label>
-    <label>Password {{ form.password }}</label>
-    <button class="primary" type="submit">Sign in</button>
-  </form>
-  <p class="muted"><a href="{% url 'accounts:reset_request' %}">Forgot your password?</a></p>
-</section>
+{% block card %}
+      {# Agora is the suite's issuer, so unlike Moab/Canopy this sign-in identifies by email, and answers an app's request for a fresh sign-in (`reauth`) #}
+      <form method="post" class="login"{% if reauth %} action="?reauth=1"{% endif %}>
+        {% csrf_token %}
+        <input type="hidden" name="next" value="{{ next }}">
+        {% if reauth %}<p class="login-note">Confirm it is you. The app you are signing in to asked for a fresh sign-in.</p>{% endif %}
+        {% if error %}<p class="login-error" role="alert">{{ error }}</p>{% endif %}
+        <input name="email" type="email" placeholder="email" aria-label="Email" autocomplete="username" value="{{ form.email.value|default:'' }}" required autofocus>
+        <input name="password" type="password" placeholder="password" aria-label="Password" autocomplete="current-password" required>
+        <button type="submit" class="primary">Sign in</button>
+      </form>
+      <p class="login-aside"><a href="{% url 'accounts:reset_request' %}">Forgot password?</a></p>
 {% endblock %}

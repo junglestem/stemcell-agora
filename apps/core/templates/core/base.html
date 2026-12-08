@@ -47,8 +47,11 @@
     </div>
   </header>
   {% endblock %}
+  {# `main` is a block so the anonymous sign-in surfaces (core/auth_base.html) can supply their own landmark instead of nesting one in .page #}
+  {% block main %}
   <main class="page {% block pageclass %}{% endblock %}">
     {% block content %}{% endblock %}
   </main>
+  {% endblock %}
 </body>
 </html>

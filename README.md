@@ -4,7 +4,7 @@ Agora is jungleSTEM's business operations product: formulation, production, orde
 
 Design record: junglestem/jstem-devops #53 (opportunity + rulings), #52 (workflow engine spike), #51 (Canopy platform direction), #25 (SSO pattern). This repo holds the code and its own docs; decisions live in the record.
 
-Status: kernel K1 (Dec 7, 2026): the skinny standalone kernel is built: identity, org-tree RBAC, locations, the OIDC issuer, the identity sync feed, break-glass access and the outbox. There is no workflow engine (the #52 spike is open) and no formulation, production or orders logic yet.
+Status: kernel K1 (Dec 7, 2026): the skinny standalone kernel is built: identity, org-tree RBAC, locations, the OIDC issuer, the identity sync feed with push-on-change to registered consumers, break-glass access and the outbox. There is no workflow engine (the #52 spike is open) and no formulation, production or orders logic yet.
 
 Documentation front door: [docs/index.md](docs/index.md) (product definition, module map, design-record links).
 
@@ -21,7 +21,7 @@ A Django modular monolith in the STEMcell pattern (mirrors stemcell-moab): serve
 | `apps/accounts/` | the custom user model, memberships, local sign-in and password flows |
 | `apps/access/` | the central role catalog, the grant resolver, **the single policy path** and the append-only audit |
 | `apps/locations/` | the one location model; a production site is a location type |
-| `apps/oidc/` | the OIDC issuer (django-oauth-toolkit) and the ruling-5 identity sync feed |
+| `apps/oidc/` | the OIDC issuer (django-oauth-toolkit), the ruling-5 identity sync feed, and the push worker (`push_changes`) |
 | `apps/breakglass/` | the one CLI-provisioned break-glass account and its narrow, fully logged console |
 | `apps/console/` | the one HTMX management UI, at platform and tenant scope |
 | `docs/` | front door, wiki layers, design notes, planning (approved kernel committee report and S0 spike report), work logs |

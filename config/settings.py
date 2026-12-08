@@ -202,6 +202,21 @@ OIDC_RSA_PRIVATE_KEY = _secret("OIDC_RSA_PRIVATE_KEY")  # generated at deploy ti
 OIDC_RSA_PRIVATE_KEY_INACTIVE = _secret("OIDC_RSA_PRIVATE_KEY_INACTIVE")  # the retiring key during an overlap rotation
 OIDC_CLIENTS_FILE = os.environ.get("OIDC_CLIENTS_FILE", "")  # TOML declaring this stack's clients (see docs/oidc-clients.md)
 
+# Cached login (ruling 5a, freshness per the owner's Dec 8, 2026 ruling): how long a consumer's identity cache may go without being confirmed current
+# before cached login is refused. Counts reachable-but-unsynced time only: the clock is suspended while Agora is unreachable, so an outage never
+# locks anyone out. Provisioned HERE, once per deployment, and carried to both consumers in every feed and push page (`policy`).
+CACHED_LOGIN_MAX_AGE_SECONDS = int(os.environ.get("CACHED_LOGIN_MAX_AGE_SECONDS", str(8 * 3600)))
+if CACHED_LOGIN_MAX_AGE_SECONDS <= 0:
+    raise RuntimeError("CACHED_LOGIN_MAX_AGE_SECONDS must be a positive number of seconds (default 28800, eight hours).")
+
+# Push-on-change (docs/sync-push.md): the worker that delivers identity changes to registered consumers (`manage.py push_changes`).
+PUSH_HEARTBEAT_SECONDS = int(os.environ.get("PUSH_HEARTBEAT_SECONDS", "60"))  # an idle consumer hears from Agora at least this often; it treats 3x as silence
+PUSH_MIN_INTERVAL_SECONDS = float(os.environ.get("PUSH_MIN_INTERVAL_SECONDS", "0.5"))  # floor between two deliveries to one consumer (also coalesces bursts)
+PUSH_BACKOFF_MAX_SECONDS = int(os.environ.get("PUSH_BACKOFF_MAX_SECONDS", "60"))  # a failing consumer is retried at least this often (doubling from 1 s)
+PUSH_TIMEOUT_SECONDS = int(os.environ.get("PUSH_TIMEOUT_SECONDS", "10"))  # connect and read; one slow consumer delays only its own stream
+PUSH_PAGE_LIMIT = int(os.environ.get("PUSH_PAGE_LIMIT", "100"))  # changes per push; a longer backlog is several pushes
+PUSH_JWT_SECONDS = int(os.environ.get("PUSH_JWT_SECONDS", "300"))  # how long a signed push stays acceptable
+
 # DOT's swappable models, pinned to its own (not swapped): its migrations read these names.
 OAUTH2_PROVIDER_APPLICATION_MODEL = "oauth2_provider.Application"
 OAUTH2_PROVIDER_ACCESS_TOKEN_MODEL = "oauth2_provider.AccessToken"

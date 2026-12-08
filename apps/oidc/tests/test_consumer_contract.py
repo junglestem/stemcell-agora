@@ -17,8 +17,11 @@ from apps.oidc.models import ClientProfile
 from config import testkit
 from config.testkit import member
 
+from apps.oidc import services as oidc_services
+
 from . import support
 from .support import ReferenceCache, bearer, with_issuer_key
+from .test_push import Wire, claims_of
 
 ROOT = Path(settings.BASE_DIR)
 EXAMPLE = (ROOT / "deploy" / "oidc-clients.example.toml").read_text()
@@ -126,6 +129,44 @@ class ConsumerStoryTests(TestCase):
         self.assertFalse(cache.users[str(ann.pk)]["is_active"])
         self.assertIsNone(cache.users[str(ann.pk)]["password_hash"])
         access.set_user_active(w.padmin, ann, True)
+
+    def test_the_shipped_declaration_with_its_push_lines_enabled_pushes_a_change_and_a_revocation_to_each_cache(self):
+        """Issue #8, push-on-change: uncommenting the example's `push_url` lines subscribes both apps; a change and a deactivation then reach
+        each audience's cache with no pull, and only that audience's roles are in what is pushed."""
+        from datetime import timedelta
+        from unittest import mock
+
+        from django.utils import timezone
+
+        from apps.oidc import push
+
+        self.assertIn("# push_url", EXAMPLE)
+        clients.apply(clients.parse(EXAMPLE.replace("# push_url", "push_url").replace("<stack>", "acme")))
+        jwks = self.client.get("/.well-known/jwks.json").content.decode()
+        caches, wires = {}, {}
+        for audience in ("canopy", "moab"):
+            caches[audience] = ReferenceCache()
+            caches[audience].pull(self.client, self.sync_token(audience))
+            wires[audience] = Wire(self, caches[audience], f"{audience}-sync", jwks)
+
+        def route(url, body, timeout):
+            audience = "canopy" if "canopy" in url else "moab"
+            return wires[audience](url, body, timeout)
+
+        clock = timezone.now()
+        with mock.patch("apps.oidc.push.post", route):
+            push.deliver_due(clock)  # a new subscription's first push: a heartbeat at the head
+            access.revoke_role(self.w.olive, self.ann, self.w.north, "canopy.viewer")
+            access.set_user_active(self.w.padmin, self.ann, False)
+            push.deliver_due(clock + timedelta(seconds=2))
+        for audience, cache in caches.items():
+            row = cache.users[str(self.ann.pk)]
+            self.assertEqual((row["is_active"], row["grants"], row["password_hash"]), (False, {}, None), audience)
+            self.assertIsNone(cache.login("ann@acme.example", testkit.PASSWORD), audience)
+            self.assertEqual(cache.cursor, oidc_services.feed_head(), audience)
+        for audience, wire in wires.items():
+            roles = {r for body in wire.sent for u in claims_of(body)["page"]["users"] for r in u["grants"]}
+            self.assertTrue(all(r.startswith(audience + ".") for r in roles), (audience, roles))
 
     def test_a_rotated_or_wrong_client_secret_is_invalid_client(self):
         for client_id in ("canopy", "moab"):

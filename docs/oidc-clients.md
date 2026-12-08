@@ -10,7 +10,7 @@ Agora is the OIDC issuer for its own stack (`apps.oidc`, over `django-oauth-tool
 | `/authorize/` | authorization code with **PKCE S256 only**. Supports `prompt=login`, `prompt=none` and `max_age` (step-up). `prompt=none` answers `login_required` to an anonymous user and succeeds silently for a signed-in one. |
 | `/token/` | code exchange, refresh (rotating, reuse detected: a replayed refresh token revokes the family), and client credentials for sync clients |
 | `/userinfo/`, `/revoke_token/` | |
-| `/sync/v1/feed` | the identity feed, see [sync-feed.md](sync-feed.md) |
+| `/sync/v1/feed` | the identity feed (initial sync and recovery), see [sync-feed.md](sync-feed.md). Changes are **pushed** to a sync client's `push_url`: [sync-push.md](sync-push.md) |
 
 Deliberately **not** mounted: DOT's own management UI (a second identity write path), the device flow, introspection and RP-initiated logout (nothing in K1 uses them; machine consumers use the feed). Every RFC 9700 hardening gate in DOT is on, including hashed token storage at rest.
 
@@ -41,6 +41,8 @@ kind = "sync"                    # a machine client: client credentials, for the
 audience = "moab"
 scopes = ["sync:read", "sync:credentials"]   # default for sync; omit sync:credentials for a client with no cached login
 ```
+
+A `sync` client may also declare `push_url = "https://canopy.acme.jstem.io/sync/push/"` to subscribe to pushed identity changes ([sync-push.md](sync-push.md)): https, a DNS name under `.jstem.io`, a plain path (no address, query or credentials), on a client that holds `sync:read`. The URL is the only way to subscribe and holds no secret (pushes are signed with the issuer key, so nothing is shared). Dropping it switches the subscription off; changing it keeps the consumer's cursor.
 
 A `web` client's scopes are within `openid profile email` (default all three); a `sync` client's within `sync:read sync:credentials`. A bad declaration fails the whole apply, naming the client; nothing is half-applied.
 
@@ -78,4 +80,5 @@ These need the Render workspace and the vault, so they are the owner's, not a sc
    ```
 
    All checks must pass; it writes nothing in Agora. Deactivate the test user afterwards.
-5. A **client secret rotation** later is `sync_oidc_clients --rotate <id>` (or the break-glass console); roll the new value into the app first if downtime matters (section above).
+5. **Push** (after the app has deployed its receiver; [sync-push.md](sync-push.md)): uncomment the app's `push_url` line in the declaration copy and replace `<stack>`, deploy, then check from the Render shell: `manage.py push_status` shows the consumer's reported cursor against the head, and `last ok` advances at least every 60 s (the heartbeat). A subscription to a receiver that is not there yet only produces failed deliveries (retried at most every minute, harmless). The push worker (`agora-push`) must be running; the cached-login freshness limit is `CACHED_LOGIN_MAX_AGE_SECONDS` (default 28800, eight hours) in the Blueprint's shared env group.
+6. A **client secret rotation** later is `sync_oidc_clients --rotate <id>` (or the break-glass console); roll the new value into the app first if downtime matters (section above).

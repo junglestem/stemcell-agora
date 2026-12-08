@@ -22,4 +22,6 @@ def oidc_deploy_checks(app_configs, **kwargs):
         problems.append(Warning("The inactive signing key equals the active one; the rotation overlap is not doing anything.", id="oidc.W001"))
     if not settings.OIDC_CLIENTS_FILE:
         problems.append(Warning("OIDC_CLIENTS_FILE is not set: no clients are declared, so no app can sign in.", id="oidc.W002"))
+    if settings.CACHED_LOGIN_MAX_AGE_SECONDS < 3 * settings.PUSH_HEARTBEAT_SECONDS:
+        problems.append(Warning("CACHED_LOGIN_MAX_AGE_SECONDS is under three heartbeat intervals: cached login would be refused by an idle but healthy cache.", id="oidc.W003"))
     return problems

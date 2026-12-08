@@ -1,8 +1,8 @@
-# Consumer contract v1: Moab and Canopy as clients of Agora
+# Consumer contract v2: Moab and Canopy as clients of Agora
 
-Status: v1, Agora side built and verified (issue #8). Audience: the Canopy-side PR (a client seat, building now) and the Moab cutover (paused by the owner; its client is registered, nothing is built in stemcell-moab). This page is the one place a client PR is checked against. It summarizes and pins; the normative details live in the pages it links, and the tests named at the end execute it.
+Status: **v2**, Agora side built and verified (issue #8). v1 (PR #18) was pull-only; the owner ruled on Dec 8, 2026 that the change path is **push-on-change** ([sync-push.md](sync-push.md)) and that pull is for initial sync and recovery only. What changed from v1 is sections 3 (steps 5 and 6), 5, 6 and 9, plus two additions: the consumer's own push receiver in section 1 and the optional `push_url` in section 2. Sections 4, 7 and 8 are as they were. Audience: the Canopy-side PR (a client seat, building now) and the Moab cutover (paused by the owner; its client is registered, nothing is built in stemcell-moab). This page is the one place a client PR is checked against. It summarizes and pins; the normative details live in the pages it links, and the tests named at the end execute it.
 
-Roles in the design (ruling 5, Dec 7, 2026): **Agora is the master and the only writer** of users, roles, grants and passwords. A client authenticates against Agora, holds a **read-only cache** of identity that it fills by pulling a feed, and falls back to that cache when Agora is unreachable. The cache is the backup desk: it keeps cached logins working through an outage. A client never creates a user, edits a grant or changes a password.
+Roles in the design (ruling 5, Dec 7, 2026): **Agora is the master and the only writer** of users, roles, grants and passwords. A client authenticates against Agora, holds a **read-only cache** of identity that Agora **pushes** changes into (and that it first fills, and reconciles, by pulling a feed), and falls back to that cache when Agora is unreachable. The cache is the backup desk: it keeps cached logins working through an outage. A client never creates a user, edits a grant or changes a password.
 
 ## 1. Endpoints
 
@@ -16,7 +16,8 @@ Roles in the design (ruling 5, Dec 7, 2026): **Agora is the master and the only 
 | Token | `POST {issuer}/token/` | `authorization_code`, `refresh_token` (rotating; replay revokes the family), `client_credentials` (sync clients only). |
 | UserInfo | `GET {issuer}/userinfo/` with the user's access token | Same claims as the ID token. |
 | Revoke | `POST {issuer}/revoke_token/` | |
-| Identity feed | `GET {issuer}/sync/v1/feed?after=<cursor>&limit=<n>` with a sync client's token | [sync-feed.md](sync-feed.md). |
+| Identity feed | `GET {issuer}/sync/v1/feed?after=<cursor>&limit=<n>` with a sync client's token | [sync-feed.md](sync-feed.md). Initial sync and recovery. |
+| Identity push | `POST {push_url}` **on the consumer**, called by Agora | A signed feed page, [sync-push.md](sync-push.md). The consumer mounts the URL; Agora's declaration of the sync client names it (`push_url`). The change path. |
 
 Not mounted, so do not build on them: introspection, device flow, RP-initiated logout, dynamic registration, DOT's management UI.
 
@@ -27,14 +28,15 @@ Declared in the stack's clients file; the ready-to-copy declaration is [`deploy/
 | `client_id` | kind | audience (roles issued) | scopes | redirect URI (exact match, https) |
 | --- | --- | --- | --- | --- |
 | `canopy` | web | `canopy` | `openid profile email` | `https://canopy.<stack>.jstem.io/oidc/callback/` |
-| `canopy-sync` | sync | `canopy` | `sync:read sync:credentials` | none |
+| `canopy-sync` | sync | `canopy` | `sync:read sync:credentials` | none (optional `push_url`, below) |
 | `moab` | web | `moab` | `openid profile email` | `https://moab.<stack>.jstem.io/oidc/callback/` |
-| `moab-sync` | sync | `moab` | `sync:read sync:credentials` | none |
+| `moab-sync` | sync | `moab` | `sync:read sync:credentials` | none (optional `push_url`, below) |
 
 - All four are **confidential** clients: the secret goes in the app's own environment from the vault, `OIDC_CLIENT_SECRET_<ID>` on Agora's side (`OIDC_CLIENT_SECRET_CANOPY`, `…_CANOPY_SYNC`, `…_MOAB`, `…_MOAB_SYNC`), the same value in the app (the app's own variable names are its choice). Agora stores only a hash.
 - A web client can never ask for the feed scopes, and a sync client can never obtain a user token. The audience is fixed by the registration: a token issued to `canopy` carries only `canopy.*` roles, whatever the user holds elsewhere.
 - **The callback path is a contract.** `/oidc/callback/` is what Agora registers. If Canopy's PR mounts it elsewhere, say so in that PR and the declaration changes first (redirect URIs are exact; a mismatch is an error page, never a redirect).
 - Every client is first party: no consent screen.
+- **The push URL is a contract too.** A sync client subscribes by `push_url = "https://<app>.<stack>.jstem.io/sync/push/"` in the declaration (https, a DNS name under `.jstem.io`; [sync-push.md](sync-push.md) section 1). The example file has it commented out for both apps; the app's PR names the path it mounts, and the line is enabled when the receiver is deployed.
 
 ## 3. Sign-in (what the web client does)
 
@@ -42,8 +44,8 @@ Declared in the stack's clients file; the ready-to-copy declaration is [`deploy/
 2. On the callback, check `state`, and that `iss` (if present) equals the configured issuer. An `error` parameter is Agora answering (`login_required`, `access_denied`): it is **not** an outage.
 3. `POST /token/` with the `code`, `code_verifier`, `redirect_uri` and the client credentials (basic auth or form post).
 4. Verify the ID token: signature against the JWKS (RS256 only), `iss` equals the configured issuer, `aud` equals your `client_id`, `exp` (with at most a few seconds of clock leeway; tokens live minutes), `nonce` equals the one you sent.
-5. The session identifies a **`sub`** and nothing else. Do not create a user on first login. Take `grants` from the verified claims; everything else (names of nodes, other users) comes from the feed cache.
-6. Access and ID tokens live `OIDC_TOKEN_SECONDS` (300 by default). Refresh with the rotating refresh token before expiry, and **end the session when refresh answers `invalid_grant`**: that is how a deactivation or a revoked refresh token reaches an established session (online revocation latency is the token lifetime). Store the new refresh token each time; replaying an old one revokes the whole family.
+5. The session identifies a **`sub`** and nothing else. Do not create a user on first login. Take `grants` from the verified claims for the sign-in itself; once the cache holds the user, every later request reads `grants` from the cache, which the push keeps current. Everything else (names of nodes, other users) comes from the cache.
+6. Access and ID tokens live `OIDC_TOKEN_SECONDS` (300 by default). Refresh with the rotating refresh token before expiry, and **end the session when refresh answers `invalid_grant`**: Agora revokes a deactivated user's refresh tokens, so this is the **backstop** that reaches an established session if the push path is down (latency: the token lifetime). The **primary** revocation path is the push: a pushed row for the user (inactive, or no role of this app) ends every session of that `sub` at once, and an established session is authorized from the cache's `grants`, not from the claims captured at sign-in ([sync-push.md](sync-push.md) section 7). Store the new refresh token each time; replaying an old one revokes the whole family.
 
 ## 4. Claims and roles
 
@@ -69,21 +71,22 @@ Role keys are fixed by the central catalog (`apps/access/catalog.toml`, a repo f
 
 A change to a role key is a change to the catalog first, and a breaking one for a client that matches on it. Platform and tenant-administration roles (`agora.*`) never appear in any token or feed.
 
-## 5. The identity feed (what the cache does)
+## 5. The identity cache: push for change, pull for initial sync and recovery
 
-Pull-based, one-directional, replay-safe: [sync-feed.md](sync-feed.md) is normative, with the exact response (`version`, `issuer`, `audience`, `epoch`, `head`, `next_cursor`, `has_more`, `tenants`, `nodes`, `users`), the pull loop and the reset rule. In short:
+One-directional, ordered, replay-safe. [sync-push.md](sync-push.md) is normative for the push and the gap rules; [sync-feed.md](sync-feed.md) for the page shape, the apply rule and the pull. In short:
 
-- Get a token with `grant_type=client_credentials`, `scope="sync:read sync:credentials"`, as the sync client (`canopy-sync` / `moab-sync`). Fetch a fresh one on a 401; never keep one past its `expires_in`.
-- Pull `after=<cursor>` until `has_more` is false. Apply each page **whole, in one transaction, together with the cursor**. Refuse a `version` you do not know; check `issuer` and `audience`. A changed `epoch`, or `head` below your cursor, means: discard the page, delete the whole cache, pull again from 0.
+- **Changes are pushed.** Agora POSTs a signed feed page to the consumer's `push_url` as each change commits, and a heartbeat (an empty page) every 60 s when idle. The body is a JWS (RS256, the issuer's key); the consumer verifies it (including `exp`: some libraries skip it unless it is listed), applies the page, and replies `200 {"cursor": <its cursor>}`. Agora's next push starts at that cursor.
+- **One apply rule** for pushed and pulled pages, in one transaction with the cursor row locked: apply only when `page.after == cursor`; `after` below the cursor is STALE (ignore), above is a GAP (apply nothing, reconcile); a changed `epoch`, or a page that follows the cursor yet has `head` below it, is a RESET (delete the cache, start from 0). Refuse a `version` you do not know; check `issuer` and `audience`.
+- **A gap is detectable and recoverable.** Every page names the position it follows (`after`) and Agora's `head`; the consumer sees a gap from `after` beyond its cursor, a `head` it stays behind, or **three heartbeat intervals of silence**. Recovery is a pull from the cursor (and the reply cursor alone also makes Agora send the missing range again).
+- **Pull is initial sync and recovery**, not the change path: at startup, after a RESET or GAP or silence, and as a safety reconcile every 15 minutes. Get a token with `grant_type=client_credentials`, `scope="sync:read sync:credentials"` as the sync client (`canopy-sync` / `moab-sync`); fetch a fresh one on a 401. Pull `after=<cursor>` until `has_more` is false.
 - No tombstones: users, tenants and nodes are deactivated (`is_active: false`), never deleted. A user row's absence means "unchanged".
-- Interval 30 to 60 seconds, plus one pull when a user signs in (ignore its failure). The interval is the revocation window in an outage; do not lengthen it without an owner decision.
-- **Push is not part of v1.** Issue #9's wording mentions "push-on-change"; Agora sends nothing to clients (it needs no client addresses and no delivery retries). Change reaches a client by its next pull. If the owner wants lower latency than the interval, it is a feed addition to be designed, not something to assume.
-- The cache is read-only **in the database**: the web process connects with a `SELECT`-only role on the cache tables, and a separate sync process is the only writer. No local user model, no `django.contrib.auth` users, no local grant editor.
+- **Revocation** is the push: a user row that is inactive, or has no role of the app, ends every session of that `sub` at once; a changed `grants` applies to the next request ([sync-push.md](sync-push.md) section 7). Refresh answering `invalid_grant` remains the backstop.
+- The cache is read-only **in the database**: the web process connects with a `SELECT`-only role on the cache tables, and a separate sync process is the only writer (the push receiver writes through it, never through the web role). No local user model, no `django.contrib.auth` users, no local grant editor.
 - Locations are not in the feed (a later tier).
 
 ## 6. Outage: cached login
 
-Only when Agora is **unreachable** (connection refused, timeout, DNS failure, HTTP 5xx from the issuer) may the client offer its local login form, and only with `sync:credentials`. Any 4xx from Agora is Agora answering, not an outage. The cached login is exactly the procedure in [sync-feed.md](sync-feed.md) ("Cached login"): refuse when the cache is staler than the owner's limit, throttle, constant-time PBKDF2-SHA256 check against `password_hash` (a dummy hash for an unknown email), require `is_active` and a non-empty `grants` for this app, then a session of `{sub, mode: "cache"}` whose claims are re-read from the cache on every request. `password_hash` is `null` for anyone not entitled to the app, who therefore cannot cache-login.
+Only when Agora is **unreachable** (connection refused, timeout, DNS failure, HTTP 5xx from the issuer) may the client offer its local login form, and only with `sync:credentials`. Any 4xx from Agora is Agora answering, not an outage. The cached login is exactly the procedure in [sync-feed.md](sync-feed.md) ("Cached login"): refuse when the cache is staler than the owner's limit (**8 hours of reachable-but-unsynced time by default, provisioned on Agora and carried in every page as `policy.cached_login_max_age_seconds`; the clock is suspended while Agora is unreachable**, so an outage never locks anyone out: [sync-push.md](sync-push.md) section 8), throttle, constant-time PBKDF2-SHA256 check against `password_hash` (a dummy hash for an unknown email), require `is_active` and a non-empty `grants` for this app, then a session of `{sub, mode: "cache"}` whose claims are re-read from the cache on every request. `password_hash` is `null` for anyone not entitled to the app, who therefore cannot cache-login.
 
 Local auth in the client that remains is the **break-glass** path of the suite standard, not the normal sign-in path after cutover.
 
@@ -112,13 +115,14 @@ A client PR is conformant when each of these is true, and says where:
 2. Creates no local user at sign-in, has no local grant or password editor, and keys everything by `sub`.
 3. Authorizes with `node_id in grants[role]` and uses only the role keys in section 4.
 4. Ends the session when refresh answers `invalid_grant`; refreshes within the token lifetime.
-5. Cache: the feed loop of [sync-feed.md](sync-feed.md) (cursor and rows in one transaction, epoch and `head < cursor` reset, `version` refused when unknown), written by a separate sync process, read through a `SELECT`-only role.
-6. Cached login only on a real outage (section 6), with staleness limit, throttle, constant-time check and a CSRF-protected form.
-7. Back-channel calls go to the public issuer URL.
-8. Any deviation (callback path, a role key, an extra claim needed) is raised on issue #8 first, because each is an Agora-side change.
+5. Cache: the one apply rule of [sync-feed.md](sync-feed.md) for pulled and pushed pages (cursor row locked, `after == cursor`, STALE and GAP not applied, epoch and `head < cursor` reset, `version` refused when unknown), written by a separate sync process, read through a `SELECT`-only role.
+6. Push receiver: the checklist of [sync-push.md](sync-push.md) section 11 (JWS verified with `exp` required, `200 {"cursor"}`, sessions ended on a pushed deactivation, reconcile pull on gap, silence and startup, freshness by the formula).
+7. Cached login only on a real outage (section 6), with staleness limit, throttle, constant-time check and a CSRF-protected form.
+8. Back-channel calls go to the public issuer URL.
+9. Any deviation (callback path, a role key, an extra claim needed) is raised on issue #8 first, because each is an Agora-side change.
 
-`tools/check_consumer_contract.py` runs sections 1, 3, 4 and 5 against a live Agora with a client's own credentials (HTTP only, no database access), so it can be run from the client's side too.
+`tools/check_consumer_contract.py` runs sections 1, 3, 4 and 5 (the feed fields the push relies on) against a live Agora with a client's own credentials (HTTP only, no database access), so it can be run from the client's side too. The push itself is Agora calling the consumer, so it is checked by the receiver's own tests against the reference consumer, and on a stack by `manage.py push_status`.
 
 ## 10. Where this is executed
 
-`apps/oidc/tests/test_consumer_contract.py` runs the whole story for both audiences from the shipped declaration file: discovery, code + PKCE, claims, `/userinfo`, refresh, deactivation, the feed with credentials, cached login against the reference cache, and the epoch reset. It also fails when this page's claims example or role table drifts from the live issuer and catalog. The suite has no Moab or Canopy code in it; the reference cache (`ReferenceCache` in `apps/oidc/tests/support.py`) stands in for both.
+`apps/oidc/tests/test_consumer_contract.py` runs the whole story for both audiences from the shipped declaration file: discovery, code + PKCE, claims, `/userinfo`, refresh, deactivation, the feed with credentials, cached login against the reference cache, the epoch reset, and (v2) a change and a deactivation delivered by push to the reference cache with no pull, from the shipped declaration file. It also fails when this page's claims example or role table drifts from the live issuer and catalog. The suite has no Moab or Canopy code in it; the reference cache (`ReferenceCache` in `apps/oidc/tests/support.py`) stands in for both.

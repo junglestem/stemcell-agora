@@ -32,6 +32,7 @@ id = "moab-sync"
 name = "Moab identity cache"
 kind = "sync"
 audience = "moab"
+push_url = "https://moab.acme.jstem.io/sync/push/"
 
 [[clients]]
 id = "canopy-sync"
@@ -39,6 +40,7 @@ name = "Canopy identity cache"
 kind = "sync"
 audience = "canopy"
 scopes = ["sync:read"]
+push_url = "https://canopy.acme.jstem.io/sync/push/"
 """
 REDIRECT = {"moab": "https://moab.acme.jstem.io/oidc/callback/", "canopy": "https://canopy.acme.jstem.io/oidc/callback/"}
 
@@ -111,49 +113,113 @@ def bearer(access_token):
 
 
 class ReferenceCache:
-    """The cache side of the ruling-5 contract (docs/sync-feed.md), in about thirty lines: apply pages, never write identity anywhere
-    else, answer claims and password checks from what was synced. The feed tests drive it; the cutover work in Moab and Canopy builds
-    the same behaviour over its own read-only tables."""
+    """The cache side of the contract (docs/sync-feed.md, docs/sync-push.md), in about a hundred lines: one `apply` for pulled and pushed
+    pages, a push receiver, the freshness clock of cached login, claims and password checks from what was synced, and no identity write
+    anywhere else. The feed and push tests drive it; the Moab and Canopy cutover builds the same behaviour over its own read-only tables."""
+
+    PUSH_TYPE = "agora-push+jwt"
 
     def __init__(self):
         self.users, self.nodes, self.tenants = {}, {}, {}
         self.cursor, self.epoch = 0, None
+        self.reconcile_needed = False  # set when a push showed a gap or this cache was reset: the sync process pulls
+        self.heartbeat_seconds = None
+        self.max_age = None  # the cached-login limit Agora advertises in every page (`policy`); a deployment may only override it locally
+        self.last_contact, self.outage_since = None, None  # the freshness clock (ruling 2): see age()
 
-    def apply(self, page: dict) -> bool:
-        """Apply one page. Returns False when the page was DISCARDED because the issuer's feed identity changed (a different `epoch`, or a
-        `head` behind our cursor, as after a restore from backup): everything cached is dropped and the next pull starts again at 0."""
-        if self.epoch not in (None, page["epoch"]) or page["head"] < self.cursor:
-            self.users, self.nodes, self.tenants, self.cursor, self.epoch = {}, {}, {}, 0, None
-            return False
+    # --- the one apply rule: pulled and pushed pages go through here -------------------------------------------------------------
+    def apply(self, page: dict, now=None) -> str:
+        """Returns what happened to the page: "reset" (Agora's feed history is not the one this cache followed: everything is dropped, the
+        next pull starts at 0), "gap" (the page follows a position this cache has not reached: nothing applied, reconcile), "stale" (it
+        follows a position this cache already passed: nothing applied, a duplicate or an old page that was overtaken), or "applied".
+        The check and the write are one transaction in a real cache (the cursor row is locked), so two pages never interleave."""
+        if self.epoch not in (None, page["epoch"]):
+            return self._reset()
+        if page["after"] > self.cursor:
+            self.reconcile_needed = True
+            return "gap"
+        if page["after"] < self.cursor:
+            return "stale"  # decided BEFORE the head check: an old page's head is naturally behind the cursor and must not wipe the cache
+        if page["head"] < self.cursor:
+            return self._reset()  # follows our cursor exactly, yet Agora's head is behind it: Agora was restored from a backup nobody announced
         self.epoch = page["epoch"]
+        self.max_age = page["policy"]["cached_login_max_age_seconds"]
         for row in page["tenants"]:
             self.tenants[row["id"]] = row
         for row in page["nodes"]:
             self.nodes[row["id"]] = row
         for row in page["users"]:
             self.users[row["sub"]] = row
-        self.cursor = max(self.cursor, page["next_cursor"])
-        return True
+        self.cursor = page["next_cursor"]
+        self.reconcile_needed = self.reconcile_needed and page["head"] > self.cursor
+        self.contact(now)
+        return "applied"
+
+    def _reset(self):
+        self.users, self.nodes, self.tenants, self.cursor, self.epoch = {}, {}, {}, 0, None
+        self.reconcile_needed = True
+        return "reset"
 
     def pull(self, client, token, limit=500):
+        """Initial sync and reconciliation: pull from the cursor until caught up."""
         while True:
             response = client.get("/sync/v1/feed", {"after": self.cursor, "limit": limit}, **bearer(token))
             assert response.status_code == 200, response.content
             page = response.json()
             before = self.cursor
-            if not self.apply(page):
-                continue  # reset: pull again from zero
+            result = self.apply(page)
+            assert result in ("reset", "applied"), result  # a pull follows our own cursor, so it can be neither a gap nor stale
+            if result == "reset":
+                continue  # pull again from zero
             if not page["has_more"] or self.cursor == before:
                 return page
+
+    # --- the push receiver --------------------------------------------------------------------------------------------------------
+    def receive_push(self, body: str, jwks: str, *, issuer: str, client_id: str, now=None) -> tuple[int, dict]:
+        """What the consumer's `POST` endpoint does. Returns (HTTP status, JSON reply). The reply is always the cursor AFTER processing: Agora
+        sends the next push from it. A push that fails verification is a 400 and changes nothing."""
+        token = jwt.JWT(algs=["RS256"], expected_type="JWS", check_claims={"iss": issuer, "aud": client_id, "exp": None})  # `exp` listed: required AND checked
+        token.leeway = 5
+        try:
+            token.deserialize(body, jwk.JWKSet.from_json(jwks))
+            header, claims = json.loads(token.header), json.loads(token.claims)
+        except (jwt.JWException, ValueError, KeyError) as exc:
+            return 400, {"error": f"{type(exc).__name__}"}
+        if header.get("typ") != self.PUSH_TYPE or claims["page"]["version"] != 1 or claims["page"]["issuer"] != issuer:
+            return 400, {"error": "not a v1 push from this issuer"}
+        self.heartbeat_seconds = claims["heartbeat_seconds"]
+        self.apply(claims["page"], now)
+        if claims["page"]["after"] == claims["page"]["next_cursor"] == claims["page"]["head"] == self.cursor:
+            self.contact(now)  # in step with Agora: a heartbeat (or an empty push) is contact
+        return 200, {"cursor": self.cursor}
+
+    # --- freshness of cached login (owner ruling 2, Dec 8, 2026) ---------------------------------------------------------------
+    def contact(self, now=None):
+        """Any verified push that left this cache in step with Agora, any successful pull: Agora was reached and we are current."""
+        self.last_contact, self.outage_since = now, None
+
+    def unreachable(self, now):
+        """A reconciliation pull failed as an OUTAGE (refused, timeout, DNS, 5xx): the clock stops where it stands."""
+        self.outage_since = self.outage_since or now
+
+    def age(self, now) -> float:
+        """Seconds of reachable-but-unsynced time. Outage time is not counted; it never locks anyone out. The first contact after an
+        outage restarts the count from that contact."""
+        if self.last_contact is None:
+            return float("inf")
+        return ((self.outage_since or now) - self.last_contact).total_seconds()
 
     def claims(self, sub):
         u = self.users[sub]
         return {"sub": u["sub"], "email": u["email"], "name": u["name"], "grants": u["grants"]}
 
-    def login(self, email, password):
-        """Credential check against the cache alone (ruling 5a): the user, or None."""
+    def login(self, email, password, *, now=None):
+        """Credential check against the cache alone (ruling 5a): the user, or None. Given `now`, it refuses when the cache has gone longer
+        than the advertised limit without being confirmed current (reachable-but-unsynced time only; see age())."""
         from django.contrib.auth.hashers import check_password
 
+        if now is not None and (self.max_age is None or self.age(now) > self.max_age):
+            return None
         for u in self.users.values():
             if u["email"] == email.strip().lower() and u["is_active"] and u["password_hash"] and u["grants"]:
                 return u if check_password(password, u["password_hash"]) else None

@@ -2,6 +2,7 @@
 from datetime import datetime, timedelta, timezone as dt_timezone
 
 from django.apps import apps
+from django.conf import settings
 from django.template import Context, Template
 from django.test import TestCase
 
@@ -18,8 +19,8 @@ class SkeletonBootTests(TestCase):
         self.assertEqual(response.json(), {"status": "ok"})
 
     def test_the_base_layout_renders_with_both_logo_variants_and_the_favicon(self):
-        response = self.client.get("/login/")  # an anonymous, unauthenticated surface that extends the base layout
-        self.assertEqual(response.status_code, 200)
+        response = self.client.get("/no-such-page/")  # an anonymous surface that keeps the base layout's header (the sign-in card has none)
+        self.assertEqual(response.status_code, 404)
         html = response.content.decode()
         self.assertIn("<title>", html)
         # dark-theme original (white lettering) and light-theme variant (black lettering); CSS picks by effective theme
@@ -31,6 +32,17 @@ class SkeletonBootTests(TestCase):
         # the Agora favicon, and no icon bar before sign-in
         self.assertIn("core/img/favicon-32.png", html)
         self.assertNotIn("app-switcher", html)
+
+    def test_the_sign_in_surfaces_use_the_shared_card_not_the_header(self):
+        # the STEMcell login pattern (Moab, Canopy): one card, the original logo and product name in a fixed dark strip, no header, no theme control
+        for path in ("/login/", "/password/reset/", f"/{settings.BREAKGLASS_LOGIN_PATH}/login/"):
+            html = self.client.get(path).content.decode()
+            self.assertIn('class="login-page"', html, path)
+            self.assertIn('<div class="login-card">', html, path)
+            self.assertIn('class="login-logo" src="/static/core/img/junglestem-logo.png"', html, path)
+            self.assertNotIn("junglestem-logo-light.png", html, path)  # the strip is dark in both themes, so the original serves both
+            self.assertNotIn('class="topbar"', html, path)
+            self.assertEqual(html.count("<main"), 1, path)
 
     def test_the_root_requires_sign_in(self):
         response = self.client.get("/")

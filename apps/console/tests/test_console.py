@@ -74,7 +74,7 @@ class ChromeTests(ConsoleBase):
         self.assertEqual(response.json()["apps"], [{"id": "agora", "name": "Agora", "path": "/"}])
 
     def test_the_theme_tokens_and_both_logo_variants_are_wired(self):
-        body = Client().get("/login/").content.decode()
+        body = Client().get("/no-such-page/").content.decode()  # the 404 page keeps the header; the sign-in card has none
         self.assertIn("core/img/junglestem-logo.png", body)
         self.assertIn("core/img/junglestem-logo-light.png", body)
         self.assertIn("core/vendor/htmx.min.js", body)

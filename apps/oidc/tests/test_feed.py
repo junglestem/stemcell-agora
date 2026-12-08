@@ -6,6 +6,7 @@ from apps.access import services as access
 from apps.accounts import services as accounts
 from apps.oidc import services as oidc
 from apps.oidc.models import FeedChange
+from apps.tenancy import services as tenancy
 from config import testkit
 from config.testkit import member
 
@@ -80,8 +81,8 @@ class FeedContentTests(FeedTestCase):
     def test_a_full_pull_carries_tenants_nodes_and_users_with_effective_audience_filtered_grants(self):
         w = self.w
         cache = self.synced()
-        self.assertEqual({t["slug"] for t in cache.tenants.values()}, {"platform", "acme"})
-        self.assertTrue(next(t for t in cache.tenants.values() if t["slug"] == "platform")["is_platform"])
+        self.assertEqual({t["slug"] for t in cache.tenants.values()}, {"acme"})
+        self.assertEqual(set(cache.tenants[str(w.acme.pk)]), {"id", "slug", "name", "is_active"})  # the contract's tenant object: no platform flag
         self.assertEqual({n["name"] for n in cache.nodes.values() if n["tenant"] == str(w.acme.pk)}, {"Acme", "North", "South"})
         root = cache.nodes[str(w.acme_root.pk)]
         self.assertEqual((root["kind"], root["parent"]), ("corporate", None))
@@ -125,7 +126,7 @@ class FeedContentTests(FeedTestCase):
         self.assertEqual(cache.login("ann@acme.example", testkit.PASSWORD)["sub"], str(self.ann.pk))
         self.assertIsNone(cache.login("ann@acme.example", "wrong password here"))
         self.assertIsNone(cache.login("nogrants@acme.example", testkit.PASSWORD))  # no access in this app
-        access.set_user_active(w.padmin, self.bob, False)
+        access.set_user_active(w.olive, self.bob, False)
         cache.pull(self.client, self.token)
         self.assertIsNone(cache.login("bob@acme.example", testkit.PASSWORD))
         self.assertFalse(cache.users[str(self.bob.pk)]["is_active"])
@@ -202,7 +203,7 @@ class FeedChangeTests(FeedTestCase):
 
         w = self.w
         cache = self.synced()
-        east = locations.create_site(w.padmin, w.acme, "facility", name="East", **testkit.ADDRESS).node
+        east = locations.create_site(w.olive, w.acme, "facility", name="East", **testkit.ADDRESS).node
         cache.pull(self.client, self.token)
         self.assertIn(str(east.pk), cache.nodes)
         self.assertIn(str(east.pk), cache.users[str(self.ann.pk)]["grants"]["moab.operator"])
@@ -220,7 +221,7 @@ class FeedChangeTests(FeedTestCase):
 
     def test_deactivation_clears_grants_hash_and_membership_list_but_keeps_the_user(self):
         cache = self.synced()
-        access.set_user_active(self.w.padmin, self.ann, False)
+        access.set_user_active(self.w.olive, self.ann, False)
         cache.pull(self.client, self.token)
         row = cache.users[str(self.ann.pk)]
         self.assertEqual((row["is_active"], row["grants"], row["password_hash"], row["tenants"]), (False, {}, None, []))
@@ -230,18 +231,18 @@ class FeedChangeTests(FeedTestCase):
 
         w = self.w
         cache = self.synced()
-        locations.archive_location(w.padmin, w.loc_south)
+        locations.archive_location(w.olive, w.loc_south)
         cache.pull(self.client, self.token)
         self.assertFalse(cache.nodes[str(w.south.pk)]["is_active"])
         self.assertNotIn(str(w.south.pk), cache.users[str(self.ann.pk)]["grants"]["moab.operator"])
-        access.set_tenant_active(w.padmin, w.acme, False)
+        tenancy.set_tenant_active(w.acme, False)
         cache.pull(self.client, self.token)
         self.assertFalse(cache.tenants[str(w.acme.pk)]["is_active"])
         self.assertEqual(cache.users[str(self.ann.pk)]["grants"], {})
 
     def test_pseudonymizing_a_name_propagates_and_the_sub_is_unchanged(self):
         cache = self.synced()
-        access.rename_user(self.w.padmin, self.bob, "Former employee 7")
+        access.rename_user(self.w.olive, self.bob, "Former employee 7")
         cache.pull(self.client, self.token)
         self.assertEqual((cache.users[str(self.bob.pk)]["name"], cache.users[str(self.bob.pk)]["sub"]), ("Former employee 7", str(self.bob.pk)))
 

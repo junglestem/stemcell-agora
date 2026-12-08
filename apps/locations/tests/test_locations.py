@@ -15,6 +15,8 @@ class LocationBase(TestCase):
     @classmethod
     def setUpTestData(cls):
         cls.w = testkit.World()
+        # Administration does not imply use: the owner shapes the org tree, a locations manager keeps the locations.
+        cls.mgr = member(cls.w.olive, cls.w.acme, "lm@acme.example", (cls.w.acme_root, "agora.locations_manager"))
 
 
 class ModelShapeTests(LocationBase):
@@ -48,7 +50,7 @@ class SiteCreationTests(LocationBase):
         from apps.access.models import AuditEntry
 
         w = self.w
-        loc = locations.create_site(w.padmin, w.acme, "production_site", name="East", **ADDRESS)
+        loc = locations.create_site(w.olive, w.acme, "production_site", name="East", **ADDRESS)
         self.assertEqual((loc.node.kind, loc.node.name, loc.node.parent_id, loc.node.tenant_id), ("site", "East", w.acme_root.pk, w.acme.pk))
         self.assertEqual(AuditEntry.objects.filter(action="site.create", node=loc.node).count(), 1)
 
@@ -56,22 +58,35 @@ class SiteCreationTests(LocationBase):
         w = self.w
         nodes_before = len(tenancy.nodes_of(w.acme))
         with self.assertRaises(locations.LocationError):
-            locations.create_site(w.padmin, w.acme, "production_site", name="Bad", **{**ADDRESS, "timezone": "Not/AZone"})
+            locations.create_site(w.olive, w.acme, "production_site", name="Bad", **{**ADDRESS, "timezone": "Not/AZone"})
         self.assertEqual(len(tenancy.nodes_of(w.acme)), nodes_before)
 
-    def test_only_platform_authority_creates_operating_sites(self):
+    def test_only_the_tenant_owner_creates_operating_sites(self):
         w = self.w
-        for actor in (w.olive, w.psupport):
+        admin = member(w.olive, w.acme, "adam@acme.example", (w.acme_root, "agora.tenant_admin"))
+        viewer = member(w.olive, w.acme, "v@acme.example", (w.acme_root, "agora.locations_viewer"))
+        for actor in (self.mgr, admin, viewer):  # managing locations or administering people is not shaping the org tree
             with self.assertRaises(DENIED):
                 locations.create_site(actor, w.acme, "facility", name="Rogue", **ADDRESS)
+        self.assertTrue(locations.create_site(w.olive, w.acme, "facility", name="Granted", **ADDRESS).node_id)
+
+    def test_retiring_a_site_is_the_owners_and_retiring_a_customer_location_is_the_managers(self):
+        w = self.w
+        with self.assertRaises(DENIED):
+            locations.archive_location(self.mgr, w.loc_south)
+        cust = locations.create_customer_location(self.mgr, w.acme, name="Ship-to", **ADDRESS)
+        with self.assertRaises(DENIED):
+            locations.archive_location(w.olive, cust)
+        locations.archive_location(self.mgr, cust)
+        locations.archive_location(w.olive, w.loc_south)
 
     def test_a_site_is_a_production_site_or_a_facility(self):
         with self.assertRaises(locations.LocationError):
-            locations.create_site(self.w.padmin, self.w.acme, "customer_site", name="X", **ADDRESS)
+            locations.create_site(self.w.olive, self.w.acme, "customer_site", name="X", **ADDRESS)
 
     def test_duplicate_names_in_a_tenant_are_refused(self):
         with self.assertRaises(locations.LocationError):
-            locations.create_site(self.w.padmin, self.w.acme, "facility", name="North", **ADDRESS)
+            locations.create_site(self.w.olive, self.w.acme, "facility", name="North", **ADDRESS)
 
     def test_the_node_and_location_pairing_is_enforced_by_the_database(self):
         w = self.w
@@ -86,7 +101,7 @@ class ValidationTests(LocationBase):
         w = self.w
         for bad in ({"name": ""}, {"address_line1": ""}, {"city": ""}, {"country": "USA"}, {"country": "1A"}, {"timezone": ""}, {"timezone": "Mars/Base"}, {"timezone": "../etc/passwd"}):
             with self.assertRaises(locations.LocationError, msg=str(bad)):
-                locations.create_customer_location(w.padmin, w.acme, **{"name": "Cust", **ADDRESS, **bad})
+                locations.create_customer_location(self.mgr, w.acme, **{"name": "Cust", **ADDRESS, **bad})
 
     def test_the_database_also_refuses_an_incomplete_address(self):
         with self.assertRaises(IntegrityError), transaction.atomic():
@@ -96,21 +111,21 @@ class ValidationTests(LocationBase):
 
     def test_country_is_normalized_and_contacts_and_refs_are_shaped(self):
         loc = locations.create_customer_location(
-            self.w.padmin, self.w.acme, name="Dock 4", **{**ADDRESS, "country": "us"},
+            self.mgr, self.w.acme, name="Dock 4", **{**ADDRESS, "country": "us"},
             contacts=[{"name": "Dee", "email": "dee@x.example", "phone": "555", "role": "receiving", "junk": "dropped"}], external_refs={"invoicing": "C-1042"})
         self.assertEqual((loc.country, loc.external_refs, list(loc.contacts[0])), ("US", {"invoicing": "C-1042"}, ["name", "email", "phone", "role"]))
 
     def test_contacts_and_refs_are_bounded(self):
         with self.assertRaises(locations.LocationError):
-            locations.create_customer_location(self.w.padmin, self.w.acme, name="X", **ADDRESS, contacts=[{"name": "n"}] * 21)
+            locations.create_customer_location(self.mgr, self.w.acme, name="X", **ADDRESS, contacts=[{"name": "n"}] * 21)
         with self.assertRaises(locations.LocationError):
-            locations.create_customer_location(self.w.padmin, self.w.acme, name="X", **ADDRESS, external_refs={"k" * 41: "v"})
+            locations.create_customer_location(self.mgr, self.w.acme, name="X", **ADDRESS, external_refs={"k" * 41: "v"})
 
 
 class AuthorityTests(LocationBase):
     def setUp(self):
         w = self.w
-        self.cust = locations.create_customer_location(w.padmin, w.acme, name="Ship-to 1", **ADDRESS)
+        self.cust = locations.create_customer_location(self.mgr, w.acme, name="Ship-to 1", **ADDRESS)
         self.mgr_north = member(w.olive, w.acme, "mn@acme.example", (w.north, "agora.locations_manager"))
         self.viewer = member(w.olive, w.acme, "v@acme.example", (w.acme_root, "agora.locations_viewer"))
         self.none = member(w.olive, w.acme, "none@acme.example")
@@ -155,11 +170,11 @@ class AuthorityTests(LocationBase):
         access.grant_role(co, w.olive, w.acme_root, "agora.locations_manager")
         locations.update_location(w.olive, w.loc_north, city="Meridian")
 
-    def test_a_platform_support_user_reads_every_tenants_locations_and_changes_none(self):
+    def test_the_tenant_owner_reads_no_locations_without_a_locations_grant(self):
+        """Administration does not imply use, and there is no one above the owner whose authority would read everything."""
         w = self.w
-        self.assertEqual(len(locations.list_locations(w.psupport, w.acme)), 3)
-        with self.assertRaises(DENIED):
-            locations.update_location(w.psupport, w.loc_north, city="Nope")
+        self.assertEqual(locations.list_locations(w.olive, w.acme), [])
+        self.assertEqual(len(locations.list_locations(self.mgr, w.acme)), 3)  # North, South and the ship-to set up above
 
 
 class UpdateAndRetireTests(LocationBase):
@@ -191,7 +206,7 @@ class UpdateAndRetireTests(LocationBase):
 
     def test_retiring_a_site_archives_it_and_its_node_and_never_deletes(self):
         w = self.w
-        locations.archive_location(w.padmin, w.loc_south)
+        locations.archive_location(w.olive, w.loc_south)
         w.loc_south.refresh_from_db()
         w.south.refresh_from_db()
         self.assertIsNotNone(w.loc_south.archived_at)
@@ -203,7 +218,7 @@ class UpdateAndRetireTests(LocationBase):
         with self.assertRaises(DENIED):  # a retired node cannot receive new grants
             access.grant_role(w.olive, member(w.olive, w.acme, "x@acme.example"), w.south, "moab.viewer")
 
-    def test_only_platform_retires_an_operating_site_but_a_manager_archives_a_customer_site(self):
+    def test_only_the_owner_retires_an_operating_site_but_a_manager_archives_a_customer_site(self):
         w = self.w
         mgr = member(w.olive, w.acme, "m@acme.example", (w.acme_root, "agora.locations_manager"))
         with self.assertRaises(DENIED):

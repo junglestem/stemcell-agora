@@ -20,7 +20,7 @@
 #   signed pushes). It reads and writes only the database; it has no mail credentials and no client secrets. It is one more billed service;
 #   running the outbox drain inside it (and dropping the cron) is possible and is the owner's footprint call, not made here.
 # - Mail is outbox-only: the web service enqueues, the cron service below sends, so SMTP credentials exist on the cron service alone.
-# - The first admin and the break-glass account are provisioned by CLI from the Render shell (bootstrap_platform, provision_breakglass);
+# - The first tenant owner and the break-glass account are provisioned by CLI from the Render shell (bootstrap_tenant, provision_breakglass);
 #   no credential is in this file or in any environment variable of the web service.
 #
 # Rules that are not placeholders (same as Moab's):

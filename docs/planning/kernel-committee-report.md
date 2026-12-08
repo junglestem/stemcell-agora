@@ -2,6 +2,8 @@
 
 **Chair:** Rexy · **Date:** Dec 7, 2026 · **Status: APPROVED by the owner on Dec 7, 2026, with six rulings (§6). Where a ruling supersedes the chair's draft, the text below has been amended to match and the change is listed in §8.** S0 (decide and spike) is dispatched; its findings are in the S0 spike PR and `docs/planning/kernel-s0-spike-report.md`.
 
+**Amended Dec 8, 2026 (owner ruling, stemcell-agora#21): the in-app platform layer described in §1, §2.5 and §5 (platform tenant, platform roles, `reach = all`, the platform console) was removed. The tenant owner is the top in-app authority; tenant creation and the first owner come from deploy-time provisioning (`manage.py bootstrap_tenant`). Read every "platform" authority below as historical; [docs/rbac.md](../rbac.md) is the model as built.**
+
 **Inputs:** the three committee proposals in junglestem/stemcell-agora — PR #2 (Codex seat, `docs/planning/kernel-proposal-codex.md`), PR #3 (Claude seat, `docs/planning/kernel-proposal-claude.md`), PR #4 (Grok seat, `docs/planning/kernel-proposal-grok.md`) — read against the binding rulings on jstem-devops #53 and #25, including the rulings filed Dec 7 after the proposals were written (icon bar signed-in only; Canopy surface moves; break-glass standard; dashboards and runbooks notes).
 
 **How to read this:** Section 1 is where all three seats converged — the chair treats it as settled. Section 2 is every real divergence, with the chair's recommendation and reasoning; Charlie's approval of this report adopted those recommendations. Section 6 records the owner's rulings (the former "decisions Charlie must make"), each with its effect on the text. Nothing in the proposals overrides a filed ruling; Section 7 lists the places a proposal pulls against one. Section 8 is the amendment log: every place the owner's rulings changed the chair's draft.
@@ -163,6 +165,7 @@ Where an owner ruling superseded the chair's draft, the text was amended to matc
 | §1 locations bullet; §2.7 production site | Constraint list is Charlie's call (open) | Site is a location type only; no site constraint list in the kernel | 2 |
 | §2.7 suite registry | Per-tenant adoption in an `apps` claim, pending topology | Per-stack registry; no `apps` claim needed | 1 |
 | §3 Identity, CRM locations | — | Per-client issuer at the stack's FQDN; identity sync feed and cached login; site is a location type | 1, 2, 4, 5, 5a |
+| §1, §2.5, §5 S1/S5 (platform tenant, platform roles, platform console, platform-created sites) | Platform tenant with ordinary grants and `reach = all` (chair's pick over a boolean) | Removed (Dec 8): no in-app platform layer; tenant owner is the top authority; provisioning by CLI at deploy time | stemcell-agora#21 |
 | §5 S0, S3, S4, S7 | Topology/constraint rulings pending; availability posture TBD | Rulings filed; sync feed in S3; client cache + cached login in S4; failover drill in S7 | 1, 2, 5 |
 | §6 | Six open decisions | Six rulings | 1–6 |
 

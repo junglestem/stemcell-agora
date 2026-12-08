@@ -2,14 +2,16 @@
 no database.
 
 1. No Django admin: not installed, not routed. One HTMX UI (apps.console) is the only management surface.
-2. No identity boolean shortcuts: no is_platform_admin / is_staff / is_superuser anywhere. Platform authority is a platform
-   tenant holding ordinary grants.
+2. No identity boolean shortcuts: no is_staff / is_superuser / is_admin anywhere. Authority is ordinary grants.
 3. No licensing or entitlement machinery (owner ruling: billing lives outside the app): no such models, fields or catalog entries.
 4. One policy path: the policy-free write primitives of accounts and tenancy are called only from the modules that sit behind
    the policy path (apps.access.services, apps.locations.services for its site nodes, and the bootstrap command).
 5. No deletes: no model of the kernel defines a delete path in a service (rows are deactivated or archived; the database also
    refuses DELETE, see the migrations).
 6. The custom user model is created by accounts' first migration.
+7. No platform layer (issue #21): the tenant owner is the top in-app authority. Nothing in the catalog, models, routes, templates,
+   commands or source names a platform role, permission, tenant, reach or scope, and tenant provisioning is reachable only from
+   the deploy-time command.
 """
 import ast
 import re
@@ -28,13 +30,15 @@ LICENSING_WORDS = re.compile(r"licen[sc]|entitle|subscription|billing|invoice|se
 
 # (owning app, function) -> modules that may call it, relative to the repo root
 ACCESS = "apps/access/services.py"
-BOOTSTRAP = "apps/access/management/commands/bootstrap_platform.py"
+BOOTSTRAP = "apps/access/management/commands/bootstrap_tenant.py"
 LOCATIONS = "apps/locations/services.py"
 PRIMITIVES = {
-    "accounts": {fn: {ACCESS, BOOTSTRAP} for fn in ("create_user", "set_active", "rename", "add_membership", "end_membership", "set_password")},
+    "accounts": {fn: {ACCESS} for fn in ("create_user", "set_active", "rename", "add_membership", "end_membership", "set_password")},
+    # Deploy-time provisioning has no actor, so only the command may call it: no service, view or other app.
+    "access": {"provision_tenant": {BOOTSTRAP}, "bootstrap_tenant": {BOOTSTRAP}},
     "tenancy": {
-        "create_tenant": {ACCESS, BOOTSTRAP},
-        "set_tenant_active": {ACCESS},
+        "create_tenant": {ACCESS},
+        "set_tenant_active": set(),  # no in-app caller: a tenant is retired from the shell by infrastructure access, never by a user
         "create_site_node": {LOCATIONS},
         "rename_node": {LOCATIONS},
         "set_node_active": {LOCATIONS},
@@ -171,3 +175,120 @@ class PolicyPathTests(SimpleTestCase):
                 if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and node.func.attr == "delete":
                     seen[rel] = seen.get(rel, 0) + 1
         self.assertEqual(seen, sanctioned)
+
+
+# --- no platform layer (issue #21) -------------------------------------------------------------------------------------------
+# The owner's ruling: with one suite instance per client and first-owner provisioning at bootstrap, there is no in-app platform layer.
+# These tests assert the ABSENCE of every piece that used to implement one, so it cannot quietly come back.
+PLATFORM_WORD = re.compile(r"platform", re.I)
+REMOVED_IDENTIFIERS = {
+    "is_platform", "platform_tenant", "platform_permissions", "platform_roles", "platform_required", "platform_home", "platform_audit",
+    "reach_all", "PLATFORM", "PLATFORM_ADMIN", "bootstrap_platform", "create_tenant_as", "set_tenant_active_as", "_actor_tenant",
+}
+CATALOG_FILE = APPS_DIR / "access/catalog.toml"
+# The one place that may name a removed identifier: the upgrade test rebuilds the OLD schema (the `is_platform` column) to prove the
+# migration retires a legacy platform tenant. Everything else, tests included, must stay clean.
+IDENTIFIER_ALLOWLIST = {"apps/access/tests/test_upgrade.py"}
+
+
+class NoPlatformLayerTests(SimpleTestCase):
+    def catalog(self):
+        from apps.access import catalog as cat
+
+        return cat.load()
+
+    def test_the_catalog_has_no_platform_role_permission_scope_or_reach(self):
+        catalog = self.catalog()
+        for key, role in catalog.roles.items():
+            self.assertIsNone(PLATFORM_WORD.search(key), key)
+            for permission in role.permissions:
+                self.assertIsNone(PLATFORM_WORD.search(permission), f"{key}: {permission}")
+            self.assertEqual({f for f in vars(role)} & {"scope", "reach", "reach_all"}, set(), key)
+        for removed in ("agora.platform_admin", "agora.platform_support"):
+            self.assertIsNone(catalog.role(removed))
+        self.assertEqual(set(catalog.modules), {"agora", "moab", "canopy"})
+        body = "\n".join(line for line in CATALOG_FILE.read_text().splitlines() if not line.lstrip().startswith("#"))
+        self.assertIsNone(PLATFORM_WORD.search(body))
+        self.assertNotRegex(body, r"(?m)^\s*(scope|reach)\s*=")
+
+    def test_a_catalog_that_reintroduces_scope_or_reach_is_refused(self):
+        from apps.access import catalog as cat
+
+        text = CATALOG_FILE.read_text()
+        for field in ('scope = "platform"', 'reach = "all"'):
+            with self.assertRaises(cat.CatalogError, msg=field):
+                cat.parse(text.replace('label = "Tenant owner"', f'label = "Tenant owner"\n{field}', 1))
+
+    def test_the_top_in_app_authority_is_the_tenant_owner_and_holds_the_account_lifecycle_alone(self):
+        catalog = self.catalog()
+        # The only roles allowed to deactivate accounts or shape the org tree: the tenant owner, and nobody else.
+        for permission in ("identity.accounts.manage", "identity.sites.manage"):
+            self.assertEqual({k for k, r in catalog.roles.items() if permission in r.permissions}, {"agora.tenant_owner"}, permission)
+        # No role may be granted that the tenant owner cannot grant: nothing sits above the owner.
+        owner = catalog.roles["agora.tenant_owner"]
+        for key, role in catalog.roles.items():
+            self.assertLessEqual(role.can_grant, owner.can_grant | {"agora.tenant_owner"}, key)
+
+    def test_no_model_has_a_platform_field_and_no_model_is_a_platform_model(self):
+        for model in django_apps.get_models():
+            if model.__module__.startswith("apps."):
+                self.assertIsNone(PLATFORM_WORD.search(model.__name__), model.__name__)
+                for field in model._meta.get_fields():
+                    self.assertIsNone(PLATFORM_WORD.search(field.name), f"{model.__name__}.{field.name}")
+                for constraint in model._meta.constraints:
+                    self.assertIsNone(PLATFORM_WORD.search(constraint.name), constraint.name)
+
+    def test_no_route_serves_a_platform_scope(self):
+        def routes(patterns, prefix=""):
+            for p in patterns:
+                text = prefix + str(p.pattern)
+                if isinstance(p, URLResolver):
+                    yield from routes(p.url_patterns, text)
+                elif isinstance(p, URLPattern):
+                    yield text, p.name or ""
+
+        for route, name in routes(get_resolver().url_patterns):
+            self.assertIsNone(PLATFORM_WORD.search(route), route)
+            self.assertIsNone(PLATFORM_WORD.search(name), name)
+
+    def test_no_template_command_or_source_file_is_named_for_the_platform(self):
+        for path in APPS_DIR.rglob("*"):
+            if path.is_file() and "__pycache__" not in path.parts and "/migrations/" not in path.as_posix():
+                self.assertIsNone(PLATFORM_WORD.search(path.name), path.as_posix())
+
+    def test_no_source_names_a_removed_platform_identifier(self):
+        for rel, tree in local_sources(include_tests=True):
+            if rel in IDENTIFIER_ALLOWLIST:
+                continue
+            for node in ast.walk(tree):
+                names = {node.attr} if isinstance(node, ast.Attribute) else {node.id} if isinstance(node, ast.Name) else \
+                    {node.name} if isinstance(node, (ast.FunctionDef, ast.ClassDef)) else {k.arg for k in node.keywords} if isinstance(node, ast.Call) else set()
+                self.assertFalse(names & REMOVED_IDENTIFIERS, f"{rel}:{getattr(node, 'lineno', '?')}: {names & REMOVED_IDENTIFIERS}")
+
+    def test_no_template_names_a_platform_scope_or_permission(self):
+        for path in (APPS_DIR / "console/templates").rglob("*.html"):
+            self.assertIsNone(PLATFORM_WORD.search(path.read_text()), path.as_posix())
+
+    def test_no_service_authorizes_on_a_platform_permission(self):
+        """Permission strings are data in the catalog; a call that names one in code would be a ghost of the removed layer."""
+        for rel, tree in local_sources(include_tests=True):
+            for node in ast.walk(tree):
+                if isinstance(node, ast.Constant) and isinstance(node.value, str) and re.match(r"platform\.", node.value):
+                    self.fail(f"{rel}:{node.lineno}: {node.value!r}")
+
+    def test_tenant_provisioning_is_reachable_only_from_the_deploy_time_command(self):
+        """The one actor-less write: nothing in the web UI or any service may create a tenant or an owner. (The PRIMITIVES table in
+        the policy-path test enforces the callers; this asserts the table says so and that the web layer exposes no such route.)"""
+        self.assertEqual(PRIMITIVES["access"], {"provision_tenant": {BOOTSTRAP}, "bootstrap_tenant": {BOOTSTRAP}})
+        self.assertEqual(PRIMITIVES["tenancy"]["create_tenant"], {ACCESS})
+        self.assertTrue((ROOT / BOOTSTRAP).exists())
+        self.assertFalse((APPS_DIR / "access/management/commands/bootstrap_platform.py").exists())
+        for rel, tree in local_sources():
+            if rel.startswith("apps/console/"):
+                for app, fn, line in primitive_calls(tree):
+                    self.assertNotIn(fn, {"provision_tenant", "bootstrap_tenant", "create_tenant"}, f"{rel}:{line}")
+
+    def test_the_detector_catches_a_reintroduced_identifier(self):
+        tree = ast.parse("def platform_home(request):\n    return access.platform_permissions(request.user)\n")
+        hits = {n.name for n in ast.walk(tree) if isinstance(n, ast.FunctionDef)} | {n.attr for n in ast.walk(tree) if isinstance(n, ast.Attribute)}
+        self.assertEqual(hits & REMOVED_IDENTIFIERS, {"platform_home", "platform_permissions"})

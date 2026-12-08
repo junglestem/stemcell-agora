@@ -4,7 +4,7 @@ cannot disagree about who may do what.
     {"sub": <stable id>, "email": ..., "name": ..., "grants": {"<role key>": ["<node id>", ...]}}
 
 `grants` are effective: inheritance already expanded (a corporate grant appears at every active site below it), restricted to the
-audience app's own roles. Platform roles never appear (they belong to the `agora` module, which is not an audience). A deactivated
+audience app's own roles. Kernel roles (tenant owner and admin, locations) never appear: they belong to the `agora` module, which is not an audience. A deactivated
 user, or one with no active membership, gets an empty `grants`.
 """
 from apps.access import services as access

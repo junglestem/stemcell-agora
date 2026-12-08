@@ -96,10 +96,11 @@ class IssuerTests(TestCase):
         claims = support.verified_claims(self.client, token["id_token"])
         self.assertEqual({k: info[k] for k in ("sub", "email", "name", "grants")}, {k: claims[k] for k in ("sub", "email", "name", "grants")})
 
-    def test_platform_staff_get_no_platform_roles_in_any_token(self):
+    def test_kernel_administrators_get_no_kernel_roles_in_any_token(self):
+        """The tenant owner holds agora.* roles only; the `agora` module is not an audience, so their tokens carry no grants at all."""
         for client_id in ("moab", "canopy"):
             self.client.logout()
-            claims = support.verified_claims(self.client, self.tokens(client_id, email="padmin@jungle.example")["id_token"])
+            claims = support.verified_claims(self.client, self.tokens(client_id, email="olive@acme.example")["id_token"])
             self.assertEqual(claims["grants"], {})
 
     def test_pkce_is_mandatory_and_only_s256_is_accepted(self):
@@ -161,7 +162,7 @@ class IssuerTests(TestCase):
 
     def test_deactivation_revokes_tokens_so_refresh_is_refused(self):
         token = self.tokens("moab")
-        access.set_user_active(self.w.padmin, self.ann, False)
+        access.set_user_active(self.w.olive, self.ann, False)
         refused = self.client.post("/token/", {"grant_type": "refresh_token", "refresh_token": token["refresh_token"], "client_id": "moab", "client_secret": self.secrets["moab"]})
         self.assertEqual(refused.status_code, 400)
         self.assertEqual(self.client.get("/userinfo/", **support.bearer(token["access_token"])).status_code, 401)

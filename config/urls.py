@@ -9,5 +9,5 @@ urlpatterns = [
     path("", include("apps.accounts.urls")),  # /login/ /logout/ /password/... (local auth; SSO users have no usable local password)
     path("", include("apps.oidc.urls")),  # the OIDC issuer's protocol endpoints and the sync feed, at the root so `iss` is the bare FQDN
     path(f"{settings.BREAKGLASS_LOGIN_PATH}/", include("apps.breakglass.urls")),  # unlinked, unadvertised: see apps/breakglass
-    path("", include("apps.console.urls")),  # the one management UI (platform and tenant scopes)
+    path("", include("apps.console.urls")),  # the one management UI (tenant scope only)
 ]

@@ -69,7 +69,7 @@ Role keys are fixed by the central catalog (`apps/access/catalog.toml`, a repo f
 | `canopy` | `canopy.admin`, `canopy.manager`, `canopy.viewer` | Confirmed against Canopy's own roles (`apps/accounts/policy.py`: admin, manager, viewer). Canopy's *corporate* flag is not a role: it is the node a grant sits on. A grant at the corporate node reaches every site. |
 | `moab` | `moab.owner`, `moab.operator` (and `moab.viewer`) | `owner` and `operator` are Moab's own roles. `moab.viewer` is an S0 placeholder Moab does not have; the Moab cutover confirms or removes it. Moab's `anonymous` kiosk view is local and has no key. |
 
-A change to a role key is a change to the catalog first, and a breaking one for a client that matches on it. Platform and tenant-administration roles (`agora.*`) never appear in any token or feed.
+A change to a role key is a change to the catalog first, and a breaking one for a client that matches on it. Tenant-administration and locations roles (`agora.*`) never appear in any token or feed.
 
 ## 5. The identity cache: push for change, pull for initial sync and recovery
 

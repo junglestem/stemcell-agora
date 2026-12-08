@@ -1,4 +1,4 @@
-"""The one HTMX management UI at two authority scopes. Out-of-scope controls are ABSENT from the page (not disabled, not greyed), the tenant
+"""The one HTMX management UI, at tenant scope only (there is no platform scope). Out-of-scope controls are ABSENT from the page (not disabled, not greyed), the tenant
 boundary answers 404, and the shell chrome follows the suite standard (icon bar on signed-in surfaces only)."""
 import re
 
@@ -29,7 +29,7 @@ class ConsoleBase(TestCase):
         self.ann = member(w.olive, w.acme, "ann@acme.example", (w.acme_root, "moab.operator"))
         self.sid = member(w.olive, w.acme, "sid@acme.example", (w.north, "agora.tenant_admin"))
         self.wes = member(w.olive, w.acme, "wes@acme.example")
-        self.olive_c, self.padmin_c, self.psupport_c, self.sid_c = (signed_in(e) for e in ("olive@acme.example", "padmin@jungle.example", "psupport@jungle.example", "sid@acme.example"))
+        self.olive_c, self.sid_c = (signed_in(e) for e in ("olive@acme.example", "sid@acme.example"))
 
     def html(self, client, path, status=200):
         response = client.get(path)
@@ -90,47 +90,53 @@ class ChromeTests(ConsoleBase):
 
     def test_there_is_no_django_admin(self):
         for path in ("/admin/", "/admin/login/", "/django-admin/"):
-            self.assertEqual(self.padmin_c.get(path).status_code, 404, path)
+            self.assertEqual(self.olive_c.get(path).status_code, 404, path)
 
 
-class TwoScopesTests(ConsoleBase):
-    def test_a_single_tenant_owner_lands_in_their_tenant_and_never_sees_a_platform_link(self):
+class TenantScopeOnlyTests(ConsoleBase):
+    def test_a_single_tenant_owner_lands_in_their_tenant_and_the_console_has_no_platform_scope(self):
         self.assertEqual(self.olive_c.get("/")["Location"], "/t/acme/")
-        body = self.html(self.olive_c, "/t/acme/")
-        self.assertNotIn(">Platform<", body)
-        self.assertEqual(self.olive_c.get("/platform/").status_code, 404)
-        self.assertEqual(self.olive_c.get("/platform/audit/").status_code, 404)
+        for path in ("/t/acme/", "/people/"):
+            self.assertNotIn(">Platform<", self.html(self.olive_c, "/t/acme/"))
+        for path in ("/platform/", "/platform/audit/"):
+            self.assertEqual(self.olive_c.get(path).status_code, 404, path)  # not routed at all
+        create_a_tenant = {"name": "Initech", "slug": "initech", "owner_name": "Peter", "owner_email": "peter@initech.example"}
+        self.assertEqual(self.olive_c.post("/platform/", create_a_tenant).status_code, 404)
+        self.assertIsNone(accounts.get_by_email("peter@initech.example"))
 
-    def test_platform_staff_get_the_platform_console_and_may_open_any_tenant(self):
-        body = self.html(self.padmin_c, "/platform/")
-        self.assertIn("Create a tenant", body)
-        self.assertIn("Acme", body)
-        self.assertEqual(self.padmin_c.get("/t/acme/").status_code, 200)
-        self.assertEqual(self.padmin_c.get("/t/platform/people/").status_code, 200)
+    def test_no_page_offers_to_create_a_tenant_or_read_across_tenants(self):
+        for path in ("/", "/t/acme/", "/t/acme/people/", "/t/acme/sites/", "/t/acme/audit/"):
+            body = self.html(self.olive_c, path) if path != "/" else self.olive_c.get(path, follow=True).content.decode()
+            self.assertNotIn("Create a tenant", body, path)
+            self.assertNotIn("all tenants", body.lower(), path)
 
-    def test_platform_support_sees_the_console_but_none_of_the_write_controls(self):
-        body = self.html(self.psupport_c, "/platform/")
-        self.assertNotIn("Create a tenant", body)
-        self.assertEqual(self.psupport_c.post("/platform/", {"name": "Z", "owner_name": "Z", "owner_email": "z@z.example"}).status_code, 404)
-        person = self.html(self.psupport_c, f"/t/acme/people/{self.wes.pk}/")
-        for absent in ("Grant</button>", "Remove from", "Deactivate account", "Rename"):
-            self.assertNotIn(absent, person)
-        people = self.html(self.psupport_c, "/t/acme/people/")
-        self.assertNotIn("Invite someone", people)
-        self.assertNotIn("Add a site", self.html(self.psupport_c, "/t/acme/sites/"))
-
-    def test_platform_only_controls_are_absent_for_a_tenant_owner_and_present_for_platform_admin(self):
-        for client, expect in ((self.olive_c, False), (self.padmin_c, True)):
+    def test_owner_only_controls_are_absent_for_everyone_else(self):
+        for client, expect in ((self.olive_c, True), (self.sid_c, False)):
             person = self.html(client, f"/t/acme/people/{self.wes.pk}/")
             self.assertEqual("Deactivate account" in person, expect)
+            self.assertEqual("Rename" in person, expect)
             sites = self.html(client, "/t/acme/sites/")
             self.assertEqual("Add a site" in sites, expect)
             self.assertEqual(">Retire<" in sites, expect)
 
+    def test_the_account_controls_are_absent_on_your_own_page_and_for_accounts_that_reach_beyond_the_tenant(self):
+        w = self.w
+        self.assertNotIn("Deactivate account", self.html(self.olive_c, f"/t/acme/people/{w.olive.pk}/"))
+        globex, gina, _ = w.second_tenant()
+        access.invite_member(gina, globex, self.wes.email, "Wes")  # wes now reaches beyond Acme
+        person = self.html(self.olive_c, f"/t/acme/people/{self.wes.pk}/")
+        self.assertNotIn("Deactivate account", person)
+        self.assertNotIn("Rename", person)
+        posted = self.olive_c.post(f"/t/acme/people/{self.wes.pk}/account/", {"action": "deactivate"})
+        self.assertEqual(posted.status_code, 400)
+        self.assertIn("outside your tenant", posted.content.decode())
+        self.wes.refresh_from_db()
+        self.assertTrue(self.wes.is_active)
+
     def test_absent_means_absent_never_disabled_or_greyed(self):
         pages = {self.olive_c: ["/t/acme/", "/t/acme/people/", f"/t/acme/people/{self.wes.pk}/", f"/t/acme/people/{self.olive_id()}/", "/t/acme/sites/", "/t/acme/audit/"],
                  self.sid_c: ["/t/acme/", "/t/acme/people/", f"/t/acme/people/{self.wes.pk}/", "/t/acme/sites/"],
-                 self.psupport_c: ["/platform/", "/t/acme/", "/t/acme/people/", f"/t/acme/people/{self.wes.pk}/", "/t/acme/sites/"]}
+                 }
         for client, paths in pages.items():
             for path in paths:
                 body = self.html(client, path)
@@ -264,20 +270,30 @@ class PeopleAndGrantsTests(ConsoleBase):
         self.assertEqual(refused.status_code, 400)
         self.assertTrue(accounts.has_active_membership(co, w.acme))
 
-    def test_platform_deactivates_from_the_console(self):
-        self.padmin_c.post(f"/t/acme/people/{self.wes.pk}/account/", {"action": "deactivate"})
+    def test_a_tenant_owner_deactivates_and_reactivates_an_account_from_the_console(self):
+        url = f"/t/acme/people/{self.wes.pk}/account/"
+        self.assertEqual(self.olive_c.post(url, {"action": "deactivate"})["Location"], f"/t/acme/people/{self.wes.pk}/")
         self.wes.refresh_from_db()
         self.assertFalse(self.wes.is_active)
-        refused = self.olive_c.post(f"/t/acme/people/{self.ann.pk}/account/", {"action": "deactivate"})
+        self.assertIn("account deactivated", self.html(self.olive_c, f"/t/acme/people/{self.wes.pk}/"))
+        self.assertIn("Reactivate account", self.html(self.olive_c, f"/t/acme/people/{self.wes.pk}/"))
+        self.olive_c.post(url, {"action": "reactivate"})
+        self.wes.refresh_from_db()
+        self.assertTrue(self.wes.is_active)
+        self.assertEqual(self.olive_c.post(url, {"action": "rename", "name": "Former employee 3"}).status_code, 302)
+        self.wes.refresh_from_db()
+        self.assertEqual((self.wes.name, self.wes.is_active), ("Former employee 3", True))
+
+    def test_a_site_administrator_cannot_deactivate_anyone(self):
+        refused = self.sid_c.post(f"/t/acme/people/{self.ann.pk}/account/", {"action": "deactivate"})
         self.assertEqual(refused.status_code, 400)
         self.ann.refresh_from_db()
         self.assertTrue(self.ann.is_active)
 
-    def test_platform_creates_a_tenant_and_invites_its_first_owner(self):
-        response = self.padmin_c.post("/platform/", {"name": "Initech", "slug": "initech", "owner_name": "Peter", "owner_email": "peter@initech.example"})
-        self.assertEqual(response["Location"], "/t/initech/")
-        peter = accounts.get_by_email("peter@initech.example")
-        self.assertTrue(access.tenant_permissions(peter, __import__("apps.tenancy.services", fromlist=["x"]).get_tenant(slug="initech")))
+    def test_an_owner_cannot_deactivate_themselves_from_the_console(self):
+        refused = self.olive_c.post(f"/t/acme/people/{self.w.olive.pk}/account/", {"action": "deactivate"})
+        self.assertEqual(refused.status_code, 400)
+        self.assertIn("cannot change your own account", refused.content.decode())
 
     def test_every_post_needs_a_csrf_token(self):
         strict = Client(enforce_csrf_checks=True)
@@ -314,9 +330,13 @@ class LocationUiTests(ConsoleBase):
         self.assertEqual(c.post(f"/t/acme/locations/{loc.pk}/", {**data, "city": "Meridian"}).status_code, 302)
         self.assertEqual(c.post(f"/t/acme/locations/{loc.pk}/archive/").status_code, 302)
 
-    def test_platform_creates_a_site_from_the_sites_page(self):
+    def test_the_tenant_owner_creates_a_site_from_the_sites_page_and_a_locations_manager_cannot(self):
+        w = self.w
         data = {"kind": "facility", "name": "East", "address_line1": "5 East Rd", "city": "Boise", "country": "US", "timezone": "America/Boise"}
-        self.assertEqual(self.padmin_c.post("/t/acme/sites/create/", data).status_code, 302)
-        self.assertIn("East", self.html(self.padmin_c, "/t/acme/sites/"))
-        self.assertEqual(self.olive_c.post("/t/acme/sites/create/", {**data, "name": "Rogue"}).status_code, 400)
-        self.assertNotIn("Rogue", self.html(self.padmin_c, "/t/acme/sites/"))
+        self.assertEqual(self.olive_c.post("/t/acme/sites/create/", data).status_code, 302)
+        self.assertIn("East", self.html(self.olive_c, "/t/acme/sites/"))
+        mgr = member(w.olive, w.acme, "m@acme.example", (w.acme_root, "agora.locations_manager"))
+        mgr_c = signed_in(mgr.email)
+        self.assertNotIn("Add a site", self.html(mgr_c, "/t/acme/sites/"))
+        self.assertEqual(mgr_c.post("/t/acme/sites/create/", {**data, "name": "Rogue"}).status_code, 400)
+        self.assertNotIn("Rogue", self.html(self.olive_c, "/t/acme/sites/"))

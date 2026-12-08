@@ -1,5 +1,5 @@
-"""The one management UI, at two authority scopes: platform (`/platform/`, and any tenant through platform reach) and tenant
-(`/t/<slug>/`). It writes only through `apps.access.services` / `apps.locations.services`, never to a model.
+"""The one management UI, at tenant scope only (`/t/<slug>/`): there is no platform scope (issue #21). It writes only through
+`apps.access.services` / `apps.locations.services`, never to a model.
 
 Controls the viewer's authority does not cover are not rendered at all (the templates test capabilities computed here); the services
 re-check everything, so an absent control is a courtesy, never the protection. A tenant the viewer cannot open answers 404, so
@@ -16,7 +16,7 @@ from apps.accounts import services as accounts
 from apps.locations import services as locations
 from apps.tenancy import services as tenancy
 
-from .forms import InviteForm, LocationForm, RenameForm, SiteForm, TenantForm
+from .forms import InviteForm, LocationForm, RenameForm, SiteForm
 
 
 # --- plumbing -------------------------------------------------------------------------------------------------------------------
@@ -38,7 +38,6 @@ def tenant_scope(view):
         request.perms_anywhere = access.permissions_anywhere(request.user, tenant)
         request.root = tenancy.root_of(tenant)
         request.root_perms = request.auth.permissions_at(request.root)
-        request.platform_perms = request.auth.platform_permissions
         return view(request, *args, **kwargs)
 
     return wrapper
@@ -46,8 +45,7 @@ def tenant_scope(view):
 
 def base_context(request, **extra) -> dict:
     """Navigation and capability flags every page shares. Templates render a section or control only if its flag is true."""
-    ctx = {"tenant": None, "platform_perms": access.platform_permissions(request.user), "visible_tenants": access.visible_tenants(request.user)}
-    ctx["is_platform"] = bool(ctx["platform_perms"])
+    ctx = {"tenant": None, "visible_tenants": access.visible_tenants(request.user)}
     tenant = getattr(request, "tenant", None)
     if tenant is not None:
         pa = request.perms_anywhere
@@ -56,8 +54,7 @@ def base_context(request, **extra) -> dict:
             can_see_locations="locations.view" in pa, can_see_audit="identity.view" in request.root_perms,
             can_invite="identity.invite" in request.root_perms and tenant.is_active,
             can_end_members="identity.members.end" in request.root_perms,
-            can_manage_sites="platform.sites.manage" in request.platform_perms and tenant.is_active,
-            can_retire_tenant="platform.tenants.manage" in request.platform_perms,
+            can_manage_sites="identity.sites.manage" in request.root_perms and tenant.is_active,
         )
     ctx.update(extra)
     return ctx
@@ -75,45 +72,9 @@ def render_htmx_or_redirect(request, template, ctx, fallback_url):
 @login_required
 def home(request):
     ctx = base_context(request)
-    if len(ctx["visible_tenants"]) == 1 and not ctx["is_platform"]:
+    if len(ctx["visible_tenants"]) == 1:
         return redirect("console:tenant", slug=ctx["visible_tenants"][0].slug)
     return render(request, "console/home.html", ctx)
-
-
-# --- platform scope -------------------------------------------------------------------------------------------------------------
-def platform_required(view):
-    @wraps(view)
-    @login_required
-    def wrapper(request, *args, **kwargs):
-        request.platform_perms = access.platform_permissions(request.user)
-        if "platform.view" not in request.platform_perms:
-            raise Http404("Not found.")
-        return view(request, *args, **kwargs)
-
-    return wrapper
-
-
-@platform_required
-@require_http_methods(["GET", "POST"])
-def platform_home(request):
-    form, error = TenantForm(request.POST or None), ""
-    if request.method == "POST":
-        if "platform.tenants.manage" not in request.platform_perms:
-            raise Http404("Not found.")
-        if form.is_valid():
-            d = form.cleaned_data
-            try:
-                tenant = access.create_tenant(request.user, d["name"], d["slug"], d["owner_email"], d["owner_name"])
-                return redirect("console:tenant", slug=tenant.slug)
-            except access.PolicyDenied as exc:
-                error = policy_message(exc)
-    rows = [{"tenant": t, "members": len(accounts.members_of(t, active_only=True))} for t in tenancy.list_tenants()]
-    return render(request, "console/platform_home.html", base_context(request, rows=rows, form=form, error=error, can_create="platform.tenants.manage" in request.platform_perms))
-
-
-@platform_required
-def platform_audit(request):
-    return render(request, "console/audit.html", base_context(request, entries=access.audit_entries(request.user), scope_title="Audit trail (all tenants)"))
 
 
 # --- tenant scope ---------------------------------------------------------------------------------------------------------------
@@ -125,8 +86,11 @@ def tenant_home(request):
 
 
 def _site_rows(request):
+    """Each node with its location. The owner shapes the org tree without holding locations.view, so they get the location of a
+    site (to retire it) through the narrower `identity.sites.manage` read."""
     by_node = {l.node_id: l for l in locations.list_locations(request.user, request.tenant, include_archived=True) if l.node_id}
-    return [{"node": n, "loc": by_node.get(n.pk)} for n in tenancy.nodes_of(request.tenant)]
+    shapes_tree = "identity.sites.manage" in request.root_perms
+    return [{"node": n, "loc": by_node.get(n.pk) or (locations.location_of_node(n.pk) if shapes_tree else None)} for n in tenancy.nodes_of(request.tenant)]
 
 
 @tenant_scope
@@ -156,7 +120,7 @@ def site_create(request):
 @tenant_scope
 @require_POST
 def site_retire(request, location_id):
-    loc = locations.get_location(request.user, location_id) if _valid_uuid(location_id) else None
+    loc = locations.get_site(request.user, location_id) if _valid_uuid(location_id) else None
     if loc is None or loc.tenant_id != request.tenant.pk:
         raise Http404("Not found.")
     try:
@@ -204,7 +168,7 @@ def _grants_ctx(request, user, membership, *, error="", note=""):
     auth = access.authority(request.user)
     is_self = request.user.pk == user.pk
     grants = access.grants_of_user(request.user, user, request.tenant)
-    rows = [{"grant": g, "role_label": access.role_label(g.role), "can_revoke": (not is_self) and auth.via(g.node, role=g.role) is not None} for g in grants]
+    rows = [{"grant": g, "role_label": access.role_label(g.role), "can_revoke": (not is_self) and auth.can_assign(g.node, g.role)} for g in grants]
     options = []
     if membership.is_active and user.is_active and not is_self and request.tenant.is_active:
         for node in tenancy.nodes_of(request.tenant):
@@ -218,7 +182,7 @@ def _grants_ctx(request, user, membership, *, error="", note=""):
 def person(request, user_id):
     user, membership = _person(request, user_id)
     ctx = _grants_ctx(request, user, membership)
-    ctx.update(can_remove=ctx["can_end_members"] and membership.is_active and request.user.pk != user.pk, can_deactivate="platform.users.deactivate" in request.platform_perms and request.user.pk != user.pk, rename_form=RenameForm(initial={"name": user.name}))
+    ctx.update(can_remove=ctx["can_end_members"] and membership.is_active and request.user.pk != user.pk, can_deactivate=request.user.pk != user.pk and access.can_manage_account(request.user, user), rename_form=RenameForm(initial={"name": user.name}))
     return render(request, "console/person.html", ctx)
 
 
@@ -288,7 +252,8 @@ def member_remove(request, user_id):
 @tenant_scope
 @require_POST
 def account_state(request, user_id):
-    """Platform authority only: deactivate or reactivate the account itself, or change a display name."""
+    """Tenant-owner authority, for an account whose authority sits entirely inside this tenant: deactivate or reactivate the account
+    itself (never a deletion), or change a display name."""
     user, membership = _person(request, user_id)
     error = ""
     try:

@@ -52,7 +52,7 @@ class InheritanceTests(Base):
         w = self.w
         ann = member(w.olive, w.acme, "ann@acme.example", (w.acme_root, "moab.operator"))
         sid = member(w.olive, w.acme, "sid@acme.example", (w.north, "moab.operator"))
-        east = locations.create_site(w.padmin, w.acme, "facility", name="East", **testkit.ADDRESS).node
+        east = locations.create_site(w.olive, w.acme, "facility", name="East", **testkit.ADDRESS).node
         self.assertIn(str(east.pk), self.effective(ann)["moab.operator"])
         self.assertNotIn(str(east.pk), self.effective(sid)["moab.operator"])
 
@@ -67,15 +67,15 @@ class InheritanceTests(Base):
 
         w = self.w
         ann = member(w.olive, w.acme, "ann@acme.example", (w.acme_root, "moab.operator"))
-        locations.archive_location(w.padmin, w.loc_south)
+        locations.archive_location(w.olive, w.loc_south)
         self.assertNotIn(str(w.south.pk), self.effective(ann)["moab.operator"])
 
     def test_a_retired_tenant_grants_nothing(self):
         w = self.w
         ann = member(w.olive, w.acme, "ann@acme.example", (w.acme_root, "moab.operator"))
-        access.set_tenant_active(w.padmin, w.acme, False)
+        tenancy.set_tenant_active(w.acme, False)  # retirement has no in-app path: infrastructure retires a tenant from the shell
         self.assertEqual(self.effective(ann), {})
-        access.set_tenant_active(w.padmin, w.acme, True)
+        tenancy.set_tenant_active(w.acme, True)
         self.assertTrue(self.effective(ann))
 
     def test_effective_grants_are_audience_filtered(self):
@@ -85,9 +85,13 @@ class InheritanceTests(Base):
         self.assertEqual(set(self.effective(ann, "canopy")), {"canopy.viewer"})
         self.assertEqual(self.effective(ann, "agora"), self.effective(ann, "agora"))  # kernel roles are not an audience (claims never ask for it)
 
-    def test_platform_roles_are_never_in_any_audiences_grants(self):
+    def test_kernel_roles_are_never_in_any_audiences_grants(self):
+        """The owner holds agora.tenant_owner (and more, below); none of the kernel's roles is a client audience's."""
+        w = self.w
+        adam = member(w.olive, w.acme, "adam@acme.example", (w.acme_root, "agora.tenant_admin"), (w.acme_root, "agora.locations_manager"))
         for module in access.audiences():
-            self.assertEqual(self.effective(self.w.padmin, module), {})
+            self.assertEqual(self.effective(w.olive, module), {})
+            self.assertEqual(self.effective(adam, module), {})
 
     def test_users_with_resolves_inherited_holders(self):
         w = self.w
@@ -111,7 +115,7 @@ class DelegationBoundaryTests(Base):
         self.worker = member(w.olive, w.acme, "wes@acme.example")
         self.globex, self.gina, self.globex_root = w.second_tenant()
 
-    def test_a_tenant_owner_staffs_a_site_with_no_platform_involvement(self):
+    def test_a_tenant_owner_staffs_a_site_on_their_own_authority(self):
         w = self.w
         access.grant_role(w.olive, self.worker, w.north, "moab.operator")
         self.assertEqual(self.effective(self.worker), {"moab.operator": [str(w.north.pk)]})
@@ -131,19 +135,12 @@ class DelegationBoundaryTests(Base):
         for role in ("agora.tenant_owner", "agora.tenant_admin"):
             self.assertEqual(codes(access.grant_role, self.admin_all, self.worker, w.north, role), "ceiling")
 
-    def test_platform_roles_are_not_tenant_grantable_by_anyone_in_a_tenant(self):
+    def test_the_removed_platform_roles_are_unknown_to_the_catalog_and_cannot_be_granted_by_anyone(self):
         w = self.w
         for actor in (w.olive, self.admin_all):
-            self.assertEqual(codes(access.grant_role, actor, self.worker, w.acme_root, "agora.platform_admin"), "ceiling")
-
-    def test_platform_roles_cannot_sit_in_a_customer_tenant_even_for_platform_staff(self):
-        w = self.w
-        self.assertEqual(codes(access.grant_role, w.padmin, self.worker, w.acme_root, "agora.platform_admin"), "wrong_scope")
-
-    def test_tenant_roles_cannot_sit_in_the_platform_tenant(self):
-        w = self.w
-        staff = member(w.padmin, w.platform, "staff@jungle.example")
-        self.assertEqual(codes(access.grant_role, w.padmin, staff, w.platform_root, "moab.operator"), "wrong_scope")
+            for role in ("agora.platform_admin", "agora.platform_support"):
+                self.assertEqual(codes(access.grant_role, actor, self.worker, w.acme_root, role), "unknown_role")
+        self.assertEqual(access.role_label("agora.platform_admin"), "agora.platform_admin")  # no catalog entry: the key echoes back
 
     def test_the_tenant_boundary_is_hard(self):
         """Acme's owner holds nothing in Globex: not as an actor, not as a source of a target."""
@@ -167,23 +164,19 @@ class DelegationBoundaryTests(Base):
         self.assertEqual(codes(access.grant_role, w.olive, self.worker, w.north, "moab.superuser"), "unknown_role")
         self.assertEqual(codes(access.grant_role, w.olive, self.worker, w.north, "agora.tenant_owner"), "placement")  # corporate node only
 
-    def test_platform_reach_crosses_tenants_and_names_both_in_the_audit(self):
+    def test_nothing_crosses_a_tenant_so_every_audit_row_names_exactly_one(self):
         w = self.w
-        access.grant_role(w.padmin, self.worker, w.north, "moab.viewer")
-        entry = self.audit(action="grant.add", target_user=self.worker, role="moab.viewer").get()
-        self.assertEqual((entry.tenant_id, entry.actor_tenant_id), (w.acme.pk, w.platform.pk))
-        self.assertTrue(entry.detail["cross_tenant"])
+        access.grant_role(w.olive, self.worker, w.north, "moab.viewer")
+        for entry in self.audit(tenant=w.acme):
+            self.assertEqual(entry.actor_tenant_id, entry.tenant_id)
+            self.assertNotIn("cross_tenant", entry.detail)
 
-    def test_platform_support_is_read_only(self):
-        w = self.w
-        self.assertEqual(codes(access.grant_role, w.psupport, self.worker, w.north, "moab.viewer"), "ceiling")
-        self.assertEqual(codes(access.invite_member, w.psupport, w.acme, "n@x.example", "N"), "no_permission")
-        self.assertEqual(codes(access.create_tenant, w.psupport, "Z", "z", "z@z.example", "Z"), "no_permission")
-        self.assertTrue(access.audit_entries(w.psupport))  # but may read
-
-    def test_a_tenant_owner_cannot_create_tenants_or_read_the_platform_audit(self):
-        self.assertEqual(codes(access.create_tenant, self.w.olive, "Z", "z", "z@z.example", "Z"), "no_permission")
-        self.assertEqual(codes(access.audit_entries, self.w.olive), "no_permission")
+    def test_there_is_no_service_that_creates_or_retires_a_tenant_or_reads_across_tenants(self):
+        """Issue #21: tenant creation is deploy-time provisioning from the CLI, not a policy-path act; and nobody holds a view above a tenant."""
+        for name in ("create_tenant", "set_tenant_active", "platform_permissions", "bootstrap_platform"):
+            self.assertFalse(hasattr(access, name), name)
+        with self.assertRaises(TypeError):
+            access.audit_entries(self.w.olive)  # an audit trail is always a tenant's
 
     def test_grantable_roles_offered_to_the_ui_match_what_the_policy_accepts(self):
         w = self.w
@@ -206,10 +199,9 @@ class NoSelfEscalationTests(Base):
         adam = member(w.olive, w.acme, "adam@acme.example", (w.acme_root, "agora.tenant_admin"))
         self.assertEqual(codes(access.grant_role, adam, adam, w.north, "moab.operator"), "self_change")  # inside his own ceiling, still refused
         self.assertEqual(codes(access.grant_role, w.olive, w.olive, w.north, "moab.owner"), "self_change")
-        self.assertEqual(codes(access.grant_role, w.padmin, w.padmin, w.platform_root, "agora.platform_admin"), "self_change")
         self.assertEqual(codes(access.revoke_role, adam, adam, w.acme_root, "agora.tenant_admin"), "self_change")
         self.assertEqual(codes(access.end_membership, w.olive, w.acme, w.olive), "self_change")
-        self.assertEqual(codes(access.set_user_active, w.padmin, w.padmin, False), "self_change")
+        self.assertEqual(codes(access.set_user_active, w.olive, w.olive, False), "self_change")
 
     def test_a_user_cannot_reach_a_role_by_having_someone_else_with_a_lower_ceiling_grant_it(self):
         """The ceiling travels with the actor: adam can only hand out what adam may hand out."""
@@ -233,10 +225,11 @@ class NoSelfEscalationTests(Base):
 
 
 class LastOwnerTests(Base):
-    """By construction only an owner can touch an owner's grant, and removing the sole owner would need a second one; the explicit guard
-    is the belt to those braces, and platform authority is the one legitimate way past it."""
+    """The tenant owner is the top in-app authority, so nothing sits above them to remove the last one: the guard binds everyone.
+    By construction only an owner can touch an owner's grant, and removing the sole owner would need a second one; the explicit guard
+    is the belt to those braces."""
 
-    def test_with_two_owners_one_may_remove_the_other_and_the_survivor_is_then_untouchable_by_tenant_authority(self):
+    def test_with_two_owners_one_may_remove_the_other_and_the_survivor_is_then_untouchable(self):
         w = self.w
         co = member(w.olive, w.acme, "co@acme.example", (w.acme_root, "agora.tenant_owner"))
         self.assertTrue(access.revoke_role(co, w.olive, w.acme_root, "agora.tenant_owner"))  # two owners: allowed
@@ -245,31 +238,25 @@ class LastOwnerTests(Base):
         self.assertEqual(codes(access.end_membership, admin, w.acme, co), "ceiling")
         self.assertEqual(codes(access.revoke_role, co, co, w.acme_root, "agora.tenant_owner"), "self_change")
         self.assertEqual(codes(access.end_membership, co, w.acme, co), "self_change")
+        self.assertEqual(codes(access.set_user_active, admin, co, False), "no_permission")  # an admin cannot deactivate an owner
 
-    def test_only_platform_authority_can_remove_the_sole_owner(self):
-        w = self.w
-        self.assertTrue(access.revoke_role(w.padmin, w.olive, w.acme_root, "agora.tenant_owner"))
-
-    def test_the_guard_itself_refuses_tenant_authority_and_lets_platform_through(self):
+    def test_the_guard_refuses_everyone_for_the_sole_owner_and_lets_a_pair_through(self):
         w = self.w
         with self.assertRaises(DENIED) as raised:
-            access._last_holder_guard(None, w.olive, w.acme_root, "agora.tenant_owner", "local")
+            access._last_owner_guard(w.olive, w.acme_root, "agora.tenant_owner")
         self.assertEqual(raised.exception.code, "last_owner")
-        access._last_holder_guard(None, w.olive, w.acme_root, "agora.tenant_owner", "platform")  # does not raise
         member(w.olive, w.acme, "co@acme.example", (w.acme_root, "agora.tenant_owner"))
-        access._last_holder_guard(None, w.olive, w.acme_root, "agora.tenant_owner", "local")  # two owners: does not raise
+        access._last_owner_guard(w.olive, w.acme_root, "agora.tenant_owner")  # two owners: does not raise
+        access._last_owner_guard(w.olive, w.acme_root, "agora.tenant_admin")  # only the owner seat is guarded
 
-    def test_the_last_platform_administrator_is_protected_from_everyone(self):
+    def test_an_owner_can_deactivate_another_owner_and_is_then_the_sole_owner(self):
         w = self.w
+        co = member(w.olive, w.acme, "co@acme.example", (w.acme_root, "agora.tenant_owner"))
+        self.assertTrue(access.set_user_active(w.olive, co, False))  # a deactivated owner no longer counts as a holder
         with self.assertRaises(DENIED) as raised:
-            access._last_holder_guard(None, w.padmin, w.platform_root, "agora.platform_admin", "platform")
+            access._last_owner_guard(w.olive, w.acme_root, "agora.tenant_owner")
         self.assertEqual(raised.exception.code, "last_owner")
-        second = member(w.padmin, w.platform, "second@jungle.example", (w.platform_root, "agora.platform_admin"))
-        self.assertTrue(access.revoke_role(second, w.padmin, w.platform_root, "agora.platform_admin"))  # two admins: allowed
-        # second is now sole admin: nobody else holds platform authority to remove them, and they cannot remove themselves
-        self.assertEqual(codes(access.revoke_role, w.padmin, second, w.platform_root, "agora.platform_admin"), "ceiling")
-        self.assertEqual(codes(access.set_user_active, second, second, False), "self_change")
-        self.assertEqual(codes(access.set_user_active, w.padmin, second, False), "no_permission")  # padmin lost the role
+        self.assertEqual(codes(access.set_user_active, w.olive, w.olive, False), "self_change")
 
 
 class AuditTests(Base):
@@ -312,8 +299,9 @@ class AuditTests(Base):
 
         w = self.w
         wes = member(w.olive, w.acme, "wes@acme.example")
+        adam = member(w.olive, w.acme, "adam@acme.example", (w.acme_root, "agora.tenant_admin"))
         before = AuditEntry.objects.count()
-        self.assertEqual(codes(access.grant_role, w.olive, wes, w.north, "agora.platform_admin"), "ceiling")
+        self.assertEqual(codes(access.grant_role, adam, wes, w.acme_root, "agora.tenant_owner"), "ceiling")
         self.assertEqual(AuditEntry.objects.count(), before)
 
     def test_the_audit_log_is_append_only_in_the_database(self):
@@ -330,9 +318,12 @@ class AuditTests(Base):
             AuditEntry.objects.all().delete()
         self.assertTrue(AuditEntry.objects.exists())
 
-    def test_invites_membership_and_structure_are_audited_too(self):
+    def test_provisioning_invites_membership_and_structure_are_audited_too(self):
+        member(self.w.olive, self.w.acme, "wes@acme.example", (self.w.north, "moab.operator"))
         actions = set(self.audit().values_list("action", flat=True))
-        self.assertLessEqual({"bootstrap.platform", "tenant.create", "user.create", "membership.add", "grant.add", "site.create"}, actions)
+        self.assertLessEqual({"bootstrap.tenant", "user.create", "membership.add", "grant.add", "site.create"}, actions)
+        boot = self.audit(action="bootstrap.tenant").get()
+        self.assertEqual((boot.actor_id, boot.role, boot.tenant_id, boot.detail), (None, "agora.tenant_owner", self.w.acme.pk, {"via": "command line"}))
 
     def test_tenant_audit_is_scoped_to_its_own_tenant(self):
         w = self.w
@@ -361,19 +352,75 @@ class DeactivationTests(Base):
             with self.assertRaises(DatabaseError), transaction.atomic(), connection.cursor() as cur:
                 cur.execute(sql)
 
-    def test_only_platform_authority_deactivates_and_it_is_audited(self):
+    def test_a_tenant_owner_deactivates_and_reactivates_their_tenants_accounts_and_it_is_audited(self):
         w = self.w
         wes = member(w.olive, w.acme, "wes@acme.example", (w.north, "moab.operator"))
-        self.assertEqual(codes(access.set_user_active, w.olive, wes, False), "no_permission")
-        self.assertTrue(access.set_user_active(w.padmin, wes, False))
+        adam = member(w.olive, w.acme, "adam@acme.example", (w.acme_root, "agora.tenant_admin"))
+        self.assertEqual(codes(access.set_user_active, adam, wes, False), "no_permission")  # an administrator is not the owner
+        self.assertTrue(access.set_user_active(w.olive, wes, False))
+        self.assertFalse(access.set_user_active(w.olive, wes, False))  # no change, no second entry
         entry = self.audit(action="user.deactivate", target_user=wes).get()
         self.assertEqual((entry.before, entry.after), ({"is_active": True}, {"is_active": False}))
+        self.assertEqual((entry.actor_id, entry.tenant_id, entry.actor_tenant_id), (w.olive.pk, w.acme.pk, w.acme.pk))
+        self.assertTrue(access.set_user_active(w.olive, wes, True))
+        self.assertEqual(self.audit(action="user.reactivate", target_user=wes).count(), 1)
+        self.assertTrue(accounts.get_user(wes.pk))  # the identity is the audit anchor: never deleted
+
+    def test_an_account_whose_authority_reaches_beyond_the_tenant_is_not_the_owners_to_deactivate(self):
+        w = self.w
+        globex, gina, groot = w.second_tenant()
+        wes = member(w.olive, w.acme, "wes@acme.example", (w.north, "moab.operator"))
+        access.invite_member(gina, globex, "wes@acme.example", "Wes")  # wes now belongs to two tenants
+        for actor in (w.olive, gina):
+            self.assertEqual(codes(access.set_user_active, actor, wes, False), "outside_tenant")
+            self.assertEqual(codes(access.rename_user, actor, wes, "Someone"), "outside_tenant")
+        self.assertTrue(accounts.get_user(wes.pk).is_active)
+        access.end_membership(gina, globex, wes)  # once their authority sits entirely inside Acme, Acme's owner may
+        self.assertTrue(access.set_user_active(w.olive, wes, False))
+
+    def test_an_owner_cannot_manage_an_account_outside_their_tenant_or_learns_nothing_about_it(self):
+        w = self.w
+        globex, gina, groot = w.second_tenant()
+        gwen = member(gina, globex, "gwen@globex.example", (groot, "agora.tenant_admin"))
+        for target in (gina, gwen):
+            self.assertEqual(codes(access.set_user_active, w.olive, target, False), "no_permission")
+        loner = accounts.create_user("loner@nowhere.example", "Loner", testkit.PASSWORD)  # no membership anywhere
+        self.assertEqual(codes(access.set_user_active, w.olive, loner, False), "no_permission")
+        self.assertFalse(access.can_manage_account(w.olive, gwen))
+        self.assertTrue(access.can_manage_account(gina, gwen))
+
+    def test_a_grant_elsewhere_blocks_the_owner_even_when_membership_was_ended_by_a_bypass(self):
+        from apps.access.models import Grant
+
+        w = self.w
+        globex, gina, groot = w.second_tenant()
+        wes = member(w.olive, w.acme, "wes@acme.example")
+        access.invite_member(gina, globex, "wes@acme.example", "Wes")
+        access.grant_role(gina, wes, groot, "moab.viewer")
+        accounts.end_membership(wes, globex)  # a raw primitive, as a bypass would do: the grant row stays
+        self.assertTrue(Grant.objects.filter(user=wes, node__tenant=globex).exists())
+        self.assertEqual(codes(access.set_user_active, w.olive, wes, False), "outside_tenant")
+
+    def test_an_owner_may_pseudonymize_a_name_in_their_tenant_and_an_administrator_may_not(self):
+        w = self.w
+        wes = member(w.olive, w.acme, "wes@acme.example")
+        adam = member(w.olive, w.acme, "adam@acme.example", (w.acme_root, "agora.tenant_admin"))
+        self.assertEqual(codes(access.rename_user, adam, wes, "Nope"), "no_permission")
+        access.rename_user(w.olive, wes, "Former employee 0007")
+        entry = self.audit(action="user.rename", target_user=wes).get()
+        self.assertEqual((entry.tenant_id, entry.before, entry.after), (w.acme.pk, {"name": "Wes"}, {"name": "Former employee 0007"}))
+
+    def test_a_retired_tenants_owner_has_no_authority(self):
+        w = self.w
+        wes = member(w.olive, w.acme, "wes@acme.example")
+        tenancy.set_tenant_active(w.acme, False)
+        self.assertEqual(codes(access.set_user_active, w.olive, wes, False), "no_permission")
 
     def test_a_deactivated_user_cannot_authenticate_has_no_claims_and_no_authority(self):
         w = self.w
         adam = member(w.olive, w.acme, "adam@acme.example", (w.acme_root, "agora.tenant_admin"), (w.acme_root, "moab.operator"))
         wes = member(w.olive, w.acme, "wes@acme.example")
-        access.set_user_active(w.padmin, adam, False)
+        access.set_user_active(w.olive, adam, False)
         self.assertIsNone(accounts.authenticate_password(_request(), "adam@acme.example", testkit.PASSWORD))
         self.assertEqual(access.effective_grants(adam, "moab"), {})
         self.assertEqual(codes(access.grant_role, adam, wes, w.north, "moab.operator"), "inactive_actor")
@@ -384,7 +431,7 @@ class DeactivationTests(Base):
         adam = member(w.olive, w.acme, "adam@acme.example", (w.acme_root, "agora.tenant_admin"))
         self.client.post("/login/", {"email": "adam@acme.example", "password": testkit.PASSWORD})
         self.assertEqual(self.client.get("/t/acme/people/").status_code, 200)
-        access.set_user_active(w.padmin, adam, False)
+        access.set_user_active(w.olive, adam, False)
         response = self.client.get("/t/acme/people/")
         self.assertEqual(response.status_code, 302)
         self.assertIn("/login/", response["Location"])
@@ -392,15 +439,15 @@ class DeactivationTests(Base):
     def test_reactivation_restores_the_account_but_the_grants_it_kept(self):
         w = self.w
         wes = member(w.olive, w.acme, "wes@acme.example", (w.north, "moab.operator"))
-        access.set_user_active(w.padmin, wes, False)
-        access.set_user_active(w.padmin, wes, True)
+        access.set_user_active(w.olive, wes, False)
+        access.set_user_active(w.olive, wes, True)
         self.assertEqual(access.effective_grants(wes, "moab"), {"moab.operator": [str(w.north.pk)]})
 
     def test_pseudonymizing_a_name_keeps_the_sub_and_the_attribution(self):
         w = self.w
         wes = member(w.olive, w.acme, "wes@acme.example", (w.north, "moab.operator"))
         sub = wes.pk
-        access.rename_user(w.padmin, wes, "Former employee 0042")
+        access.rename_user(w.olive, wes, "Former employee 0042")
         wes.refresh_from_db()
         self.assertEqual((wes.pk, wes.name), (sub, "Former employee 0042"))
         entry = self.audit(action="grant.add", target_user=wes).get()
@@ -440,24 +487,38 @@ class MembershipTests(Base):
     def test_a_deactivated_global_user_stays_deactivated_when_reinvited(self):
         w = self.w
         wes = member(w.olive, w.acme, "wes@acme.example")
-        access.set_user_active(w.padmin, wes, False)
+        access.set_user_active(w.olive, wes, False)
         access.invite_member(w.olive, w.acme, "wes@acme.example", "Wes")
         wes.refresh_from_db()
         self.assertFalse(wes.is_active)
 
 
 class BootstrapTests(TestCase):
-    def test_bootstrap_runs_once_and_makes_ordinary_grants_not_a_flag(self):
-        access.bootstrap_platform("first@jungle.example", "First", testkit.PASSWORD)
-        self.assertEqual(codes(access.bootstrap_platform, "second@jungle.example", "Second", testkit.PASSWORD), "already_bootstrapped")
-        user = accounts.get_by_email("first@jungle.example")
-        self.assertEqual({f.name for f in type(user)._meta.get_fields()} & {"is_platform_admin", "is_superuser", "is_staff", "is_admin"}, set())
-        self.assertTrue(access.platform_permissions(user))  # derived from a grant in the platform tenant
+    def test_bootstrap_runs_once_and_makes_an_ordinary_owner_grant_not_a_flag(self):
+        tenant, owner = access.bootstrap_tenant("Eagle Bridges", "eagle", "first@eagle.example", "First", testkit.PASSWORD)
+        self.assertEqual(codes(access.bootstrap_tenant, "Other", "other", "second@eagle.example", "Second", testkit.PASSWORD), "already_bootstrapped")
+        self.assertEqual({f.name for f in type(owner)._meta.get_fields()} & {"is_superuser", "is_staff", "is_admin"}, set())
+        self.assertEqual(access.authority(owner).permissions_at(tenancy.root_of(tenant)) >= {"identity.view", "identity.accounts.manage"}, True)
+        self.assertEqual([t.slug for t in tenancy.list_tenants()], ["eagle"])
+        self.assertTrue(owner.check_password(testkit.PASSWORD) and owner.is_active)
 
-    def test_only_one_platform_tenant_can_exist(self):
-        access.bootstrap_platform("first@jungle.example", "First", testkit.PASSWORD)
-        with self.assertRaises(tenancy.TenancyError):
-            tenancy.create_tenant("Another", "another", is_platform=True)
+    def test_bootstrap_makes_the_owner_the_top_authority_who_can_staff_the_tenant_from_the_first_minute(self):
+        tenant, owner = access.bootstrap_tenant("Eagle Bridges", "eagle", "first@eagle.example", "First", testkit.PASSWORD)
+        root = tenancy.root_of(tenant)
+        staff = member(owner, tenant, "ann@eagle.example", (root, "agora.tenant_admin"))
+        self.assertTrue(access.can_manage_account(owner, staff))
+
+    def test_provisioning_refuses_an_existing_account_a_bad_slug_and_leaves_nothing_behind(self):
+        from apps.access.models import AuditEntry
+
+        accounts.create_user("taken@eagle.example", "Taken", testkit.PASSWORD)
+        self.assertEqual(codes(access.provision_tenant, "Eagle", "eagle", "taken@eagle.example", "T", testkit.PASSWORD), "invalid")
+        self.assertEqual(codes(access.provision_tenant, "", "", "x@eagle.example", "X", testkit.PASSWORD), "invalid")
+        self.assertEqual((tenancy.list_tenants(), AuditEntry.objects.count()), ([], 0))  # rolled back whole
+
+    def test_provisioning_a_duplicate_slug_is_refused(self):
+        access.provision_tenant("One", "same", "a@one.example", "A", testkit.PASSWORD)
+        self.assertEqual(codes(access.provision_tenant, "Two", "same", "b@two.example", "B", testkit.PASSWORD), "invalid")
 
     def test_the_org_tree_is_two_levels_and_tenant_bound_in_the_database(self):
         from apps.tenancy.models import OrgNode

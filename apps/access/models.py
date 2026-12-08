@@ -28,7 +28,7 @@ class AuditEntry(models.Model):
     target_user = models.ForeignKey("accounts.User", null=True, blank=True, on_delete=models.PROTECT, related_name="+")
     target_email = models.CharField(max_length=254, blank=True)
     tenant = models.ForeignKey("tenancy.Tenant", null=True, blank=True, on_delete=models.PROTECT, related_name="+")  # the tenant acted upon
-    actor_tenant = models.ForeignKey("tenancy.Tenant", null=True, blank=True, on_delete=models.PROTECT, related_name="+")  # whose authority was used
+    actor_tenant = models.ForeignKey("tenancy.Tenant", null=True, blank=True, on_delete=models.PROTECT, related_name="+")  # the tenant whose authority was used: always the same as `tenant` now; rows written before stemcell-agora#21 may name a retired platform tenant (history, never rewritten)
     node = models.ForeignKey("tenancy.OrgNode", null=True, blank=True, on_delete=models.PROTECT, related_name="+")
     role = models.CharField(max_length=60, blank=True)
     module = models.CharField(max_length=40, blank=True)

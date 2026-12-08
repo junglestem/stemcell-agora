@@ -103,6 +103,15 @@ def list_locations(actor, tenant: Tenant, *, include_archived: bool = False) -> 
     return [loc for loc in qs if "locations.view" in auth.permissions_at(_node_for(loc))]
 
 
+def get_site(actor, location_id) -> Location | None:
+    """An operating site's location, for whoever shapes the org tree (identity.sites.manage at the tenant root). The tenant owner
+    holds no locations.view (administration does not imply use), yet must be able to retire a site; this read is for that alone."""
+    loc = Location.objects.select_related("tenant", "node__parent").filter(pk=location_id, node__isnull=False).first()
+    if loc is None:
+        return None
+    return loc if access.authority(actor).has_permission(tenancy.root_of(loc.tenant), "identity.sites.manage") else None
+
+
 def can_manage(actor, loc: Location) -> bool:
     return "locations.manage" in access.authority(actor).permissions_at(_node_for(loc))
 
@@ -114,19 +123,18 @@ def location_of_node(node_id):
 # --- writes ---------------------------------------------------------------------------------------------------------------
 @transaction.atomic
 def create_site(actor, tenant: Tenant, kind: str, **fields) -> Location:
-    """Platform authority: a new operating site, its org node and its location, in one transaction."""
+    """A new operating site, its org node and its location, in one transaction. Authority: identity.sites.manage at the tenant's corporate node."""
     if kind not in Location.OPERATING_KINDS:
         raise LocationError({"kind": "A site is a production site or a facility."})
     root = tenancy.root_of(tenant)
-    via = access.require_permission(actor, "platform.sites.manage", root)
+    access.require_permission(actor, "identity.sites.manage", root)
     facts = clean({f: fields.get(f, "") for f in ADDRESS_FIELDS if f not in ("contacts", "external_refs")} | {"contacts": fields.get("contacts"), "external_refs": fields.get("external_refs")})
     try:
         node = tenancy.create_site_node(tenant, facts["name"])
     except tenancy.TenancyError as exc:
         raise LocationError({"name": str(exc)}) from exc
     loc = Location.objects.create(tenant=tenant, node=node, kind=kind, **facts)
-    access.record_audit("site.create", actor=actor, tenant=tenant, actor_tenant=tenancy.platform_tenant() if via == "platform" else tenant, node=node,
-                        after=_snapshot(loc) | {"location": str(loc.pk)}, detail={"cross_tenant": True} if via == "platform" else {})
+    access.record_audit("site.create", actor=actor, tenant=tenant, node=node, after=_snapshot(loc) | {"location": str(loc.pk)})
     return loc
 
 
@@ -134,13 +142,12 @@ def create_site(actor, tenant: Tenant, kind: str, **fields) -> Location:
 def create_customer_location(actor, tenant: Tenant, **fields) -> Location:
     """A customer ship-to location: no org node, managed at the tenant level."""
     root = tenancy.root_of(tenant)
-    via = access.require_permission(actor, "locations.manage", root)
+    access.require_permission(actor, "locations.manage", root)
     if not tenant.is_active:
         raise LocationError({"name": "The tenant is retired."})
     facts = clean({f: fields.get(f, "") for f in ADDRESS_FIELDS if f not in ("contacts", "external_refs")} | {"contacts": fields.get("contacts"), "external_refs": fields.get("external_refs")})
     loc = Location.objects.create(tenant=tenant, node=None, kind=Location.CUSTOMER_SITE, **facts)
-    access.record_audit("location.create", actor=actor, tenant=tenant, actor_tenant=tenancy.platform_tenant() if via == "platform" else tenant, node=root,
-                        after=_snapshot(loc) | {"location": str(loc.pk)}, detail={"cross_tenant": True} if via == "platform" else {})
+    access.record_audit("location.create", actor=actor, tenant=tenant, node=root, after=_snapshot(loc) | {"location": str(loc.pk)})
     return loc
 
 
@@ -148,7 +155,7 @@ def create_customer_location(actor, tenant: Tenant, **fields) -> Location:
 def update_location(actor, location: Location, **fields) -> Location:
     """Change location facts (never the kind). Authority: locations.manage at the site's node (or the tenant root for a customer site)."""
     loc = Location.objects.select_related("tenant", "node__parent").select_for_update(of=("self",)).get(pk=location.pk)
-    via = access.require_permission(actor, "locations.manage", _node_for(loc))
+    access.require_permission(actor, "locations.manage", _node_for(loc))
     if loc.archived_at is not None:
         raise LocationError({"name": "This location is archived."})
     facts = clean({k: v for k, v in fields.items() if k in ADDRESS_FIELDS})
@@ -164,25 +171,22 @@ def update_location(actor, location: Location, **fields) -> Location:
         raise LocationError({"name": "A site with that name already exists."}) from exc
     after = _snapshot(loc)
     if after != before:
-        access.record_audit("location.update", actor=actor, tenant=loc.tenant, actor_tenant=tenancy.platform_tenant() if via == "platform" else loc.tenant,
-                            node=_node_for(loc), before={k: v for k, v in before.items() if before[k] != after[k]},
-                            after={k: v for k, v in after.items() if before[k] != after[k]} | {"location": str(loc.pk)}, detail={"cross_tenant": True} if via == "platform" else {})
+        access.record_audit("location.update", actor=actor, tenant=loc.tenant, node=_node_for(loc), before={k: v for k, v in before.items() if before[k] != after[k]},
+                            after={k: v for k, v in after.items() if before[k] != after[k]} | {"location": str(loc.pk)})
     return loc
 
 
 @transaction.atomic
 def archive_location(actor, location: Location) -> Location:
-    """Archive a location. An operating site is retired with its node (platform authority); a customer site needs locations.manage."""
+    """Archive a location. An operating site is retired with its node (identity.sites.manage); a customer location needs locations.manage."""
     loc = Location.objects.select_related("tenant", "node__parent").select_for_update(of=("self",)).get(pk=location.pk)
-    permission = "platform.sites.manage" if loc.node_id else "locations.manage"
-    via = access.require_permission(actor, permission, tenancy.root_of(loc.tenant))  # both permissions are held at the tenant root
+    access.require_permission(actor, "identity.sites.manage" if loc.node_id else "locations.manage", tenancy.root_of(loc.tenant))  # both are held at the tenant root
     if loc.archived_at is not None:
         return loc
     loc.archived_at = timezone.now()
     loc.save(update_fields=["archived_at", "updated_at"])
     if loc.node_id:
         tenancy.set_node_active(loc.node, False)  # retired: grants stay stored but no longer reach it
-    access.record_audit("site.retire" if loc.node_id else "location.archive", actor=actor, tenant=loc.tenant,
-                        actor_tenant=tenancy.platform_tenant() if via == "platform" else loc.tenant, node=_node_for(loc),
-                        before={"archived": False}, after={"archived": True, "location": str(loc.pk)}, detail={"cross_tenant": True} if via == "platform" else {})
+    access.record_audit("site.retire" if loc.node_id else "location.archive", actor=actor, tenant=loc.tenant, node=_node_for(loc),
+                        before={"archived": False}, after={"archived": True, "location": str(loc.pk)})
     return loc

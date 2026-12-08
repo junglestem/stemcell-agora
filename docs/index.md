@@ -20,7 +20,7 @@ A module is present when its app is in `INSTALLED_APPS`; there are no feature fl
 | `apps.locations` | **installed** (kernel K1) | The CRM location registry uses one location model; a production site is a location type. |
 | `apps.oidc` | **installed** (kernel K1) | The OIDC issuer (django-oauth-toolkit), the one-way identity sync feed for read-only client caches, and the push worker that delivers identity changes to registered consumers. Central SSO spans STEMcell apps (#25), with one identity instance per client stack (ruling 1) and Agora as the sole writer (ruling 5). [consumer-contract.md](consumer-contract.md) (what Moab and Canopy build against), [oidc-clients.md](oidc-clients.md), [sync-push.md](sync-push.md) (identity changes and revocations pushed to consumers), [sync-feed.md](sync-feed.md) (initial sync and recovery), [claims v1](schema/claims-v1.md) |
 | `apps.breakglass` | **installed** (kernel K1) | The one break-glass local account: unadvertised path, narrow scope, every use logged. [breakglass.md](breakglass.md) |
-| `apps.console` | **installed** (kernel K1) | The one HTMX management UI at platform and tenant scope. |
+| `apps.console` | **installed** (kernel K1) | The one HTMX management UI, at tenant scope only (the tenant owner is the top in-app authority; there is no platform layer). |
 | notifications (kernel) | planned | Notification substrate shared by Canopy and Moab (the outbox is its first piece). Alerts ship through Canopy/Grafana rather than a notifier of our own (#52). |
 | formulation | planned | Versioned formulation library, batch scaling. |
 | production | planned | Production runs, QC checkpoints, the electronic batch record. |

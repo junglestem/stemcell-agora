@@ -1,7 +1,7 @@
 {% extends "console/base.html" %}
 {% block title %}{{ tenant.name }} · Agora{% endblock %}
 {% block content %}
-<h1>{{ tenant.name }}{% if tenant.is_platform %} <span class="badge">platform</span>{% endif %}{% if not tenant.is_active %} <span class="badge off">retired</span>{% endif %}</h1>
+<h1>{{ tenant.name }}{% if not tenant.is_active %} <span class="badge off">retired</span>{% endif %}</h1>
 <h2>Org tree</h2>
 <ul class="tree">
 {% for root, kids in tree %}

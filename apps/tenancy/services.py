@@ -19,17 +19,12 @@ class TenancyError(ValueError):
 
 
 # --- reads ----------------------------------------------------------------------------------------------------------------
-def platform_tenant() -> Tenant | None:
-    return Tenant.objects.filter(is_platform=True).first()
-
-
 def get_tenant(*, id=None, slug=None) -> Tenant | None:
     return Tenant.objects.filter(**({"id": id} if id is not None else {"slug": slug})).first()
 
 
-def list_tenants(include_platform: bool = True) -> list[Tenant]:
-    qs = Tenant.objects.order_by("-is_platform", "name")
-    return list(qs if include_platform else qs.filter(is_platform=False))
+def list_tenants() -> list[Tenant]:
+    return list(Tenant.objects.order_by("name"))
 
 
 def get_node(node_id) -> OrgNode | None:
@@ -73,7 +68,7 @@ def _clean_name(name: str) -> str:
 
 
 @transaction.atomic
-def create_tenant(name: str, slug: str = "", *, is_platform: bool = False) -> tuple[Tenant, OrgNode]:
+def create_tenant(name: str, slug: str = "") -> tuple[Tenant, OrgNode]:
     """A tenant and its corporate root node, together."""
     name = _clean_name(name)
     slug = slugify(slug or name)[:40]
@@ -81,9 +76,9 @@ def create_tenant(name: str, slug: str = "", *, is_platform: bool = False) -> tu
         raise TenancyError("The tenant needs a slug.")
     try:
         with transaction.atomic():
-            tenant = Tenant.objects.create(name=name, slug=slug, is_platform=is_platform)
+            tenant = Tenant.objects.create(name=name, slug=slug)
     except IntegrityError as exc:
-        raise TenancyError("A tenant with that slug exists, or the platform tenant already exists.") from exc
+        raise TenancyError("A tenant with that slug exists.") from exc
     root = OrgNode.objects.create(tenant=tenant, parent=None, kind=OrgNode.CORPORATE, name=name)
     return tenant, root
 
@@ -123,8 +118,6 @@ def set_node_active(node: OrgNode, active: bool) -> OrgNode:
 
 @transaction.atomic
 def set_tenant_active(tenant: Tenant, active: bool) -> Tenant:
-    if tenant.is_platform and not active:
-        raise TenancyError("The platform tenant cannot be retired.")
     tenant.is_active = active
     tenant.save(update_fields=["is_active"])
     OrgNode.objects.filter(tenant=tenant, parent__isnull=True).update(is_active=active)

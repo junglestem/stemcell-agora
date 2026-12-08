@@ -114,7 +114,7 @@ class DeliveryTests(PushTestCase):
     def test_a_deactivation_is_a_push_and_ends_cached_login_at_once(self):
         """The revocation guarantee (issue #9): no pull, no waiting for a token to expire."""
         self.assertIsNotNone(self.cache.login("bob@acme.example", testkit.PASSWORD))
-        access.set_user_active(self.w.padmin, self.bob, False)
+        access.set_user_active(self.w.olive, self.bob, False)
         self.deliver(1)
         row = self.cache.users[str(self.bob.pk)]
         self.assertEqual((row["is_active"], row["grants"], row["password_hash"], row["tenants"]), (False, {}, None, []))
@@ -149,7 +149,7 @@ class DeliveryTests(PushTestCase):
         w = self.w
         access.grant_role(w.olive, self.bob, w.south, "moab.operator")
         self.deliver(1)
-        access.set_user_active(w.padmin, self.bob, False)
+        access.set_user_active(w.olive, self.bob, False)
         self.assertEqual(self.deliver(0.1), [])  # inside the pacing floor
         self.assertEqual(len(self.deliver(1)), 1)
         self.assertFalse(self.cache.users[str(self.bob.pk)]["is_active"])
@@ -168,7 +168,7 @@ class DeliveryTests(PushTestCase):
         self.assertEqual(self.feed().json()["policy"], {"cached_login_max_age_seconds": 28800})
         with override_settings(CACHED_LOGIN_MAX_AGE_SECONDS=3600):
             self.assertEqual(self.feed().json()["policy"], {"cached_login_max_age_seconds": 3600})
-            access.set_user_active(self.w.padmin, self.bob, False)
+            access.set_user_active(self.w.olive, self.bob, False)
             self.deliver(1)
         self.assertEqual(self.cache.max_age, 3600)
 
@@ -187,7 +187,7 @@ class CanopyCredentialScopeTests(PushTestCase):
 
     def test_a_consumer_without_the_credentials_scope_is_never_pushed_a_hash(self):
         access.grant_role(self.w.olive, self.bob, self.w.south, "canopy.manager")
-        access.set_user_active(self.w.padmin, self.ann, False)
+        access.set_user_active(self.w.olive, self.ann, False)
         self.deliver(1)
         pushed = [u for body in self.wire.sent for u in claims_of(body)["page"]["users"]]
         self.assertTrue(pushed)
@@ -203,7 +203,7 @@ class OrderAndGapTests(PushTestCase):
         report = self.deliver(1)
         self.assertFalse(report[0]["ok"])
         self.assertEqual((self.sub.failures, self.cache.cursor < oidc.feed_head()), (1, True))
-        access.set_user_active(w.padmin, self.bob, False)  # a second change while the first is still undelivered
+        access.set_user_active(w.olive, self.bob, False)  # a second change while the first is still undelivered
         self.assertEqual(self.deliver(0.2), [])  # backing off
         self.assertEqual(len(self.deliver(2)), 1)
         self.assertEqual(self.cache.cursor, oidc.feed_head())
@@ -219,7 +219,7 @@ class OrderAndGapTests(PushTestCase):
         self.deliver(1)
         self.assertEqual(self.cache.cursor, cursor)  # it applied nothing
         self.wire.reply_override = None
-        access.set_user_active(w.padmin, self.ann, False)
+        access.set_user_active(w.olive, self.ann, False)
         self.deliver(1)
         page = claims_of(self.wire.sent[-1])["page"]
         self.assertGreater(page["after"], self.cache.cursor)  # the gap, visible in the page itself
@@ -237,7 +237,7 @@ class OrderAndGapTests(PushTestCase):
         access.grant_role(w.olive, self.bob, w.south, "moab.operator")
         self.deliver(1)
         self.wire.reply_override = None
-        access.set_user_active(w.padmin, self.ann, False)
+        access.set_user_active(w.olive, self.ann, False)
         self.deliver(1)  # a gap: the consumer reports its real cursor
         self.deliver(2)  # Agora sends again from there
         self.assertEqual(self.cache.cursor, oidc.feed_head())
@@ -250,7 +250,7 @@ class OrderAndGapTests(PushTestCase):
         self.deliver(1)
         older = self.wire.sent[-1]
         self.assertTrue(claims_of(older)["page"]["users"][0]["is_active"])
-        access.set_user_active(w.padmin, self.bob, False)
+        access.set_user_active(w.olive, self.bob, False)
         self.deliver(1)
         self.assertFalse(self.cache.users[str(self.bob.pk)]["is_active"])
         status, reply = self.cache.receive_push(older, self.jwks, issuer=ISSUER, client_id=self.CLIENT)
@@ -263,7 +263,7 @@ class OrderAndGapTests(PushTestCase):
         access.grant_role(self.w.olive, self.bob, self.w.south, "moab.operator")
         self.deliver(1)
         older = self.wire.sent[-1]
-        access.set_user_active(self.w.padmin, self.bob, False)
+        access.set_user_active(self.w.olive, self.bob, False)
         self.deliver(1)
         self.assertLess(claims_of(older)["page"]["head"], self.cache.cursor)
         users = dict(self.cache.users)
@@ -289,8 +289,8 @@ class OrderAndGapTests(PushTestCase):
     def test_a_long_backlog_is_several_ordered_pushes(self):
         w = self.w
         for _ in range(2):
-            access.set_user_active(w.padmin, self.bob, False)
-            access.set_user_active(w.padmin, self.bob, True)
+            access.set_user_active(w.olive, self.bob, False)
+            access.set_user_active(w.olive, self.bob, True)
         access.grant_role(w.olive, self.bob, w.south, "moab.operator")
         pages, clock = 0, 1
         while self.cache.cursor < oidc.feed_head():
@@ -306,7 +306,7 @@ class OutageTests(PushTestCase):
     def test_a_down_consumer_is_retried_with_a_capped_backoff_and_loses_nothing(self):
         w = self.w
         self.wire.down = True
-        access.set_user_active(w.padmin, self.bob, False)
+        access.set_user_active(w.olive, self.bob, False)
         waits = []
         for _ in range(9):
             self.deliver(settings.PUSH_BACKOFF_MAX_SECONDS + 1)
@@ -314,7 +314,7 @@ class OutageTests(PushTestCase):
         self.assertEqual(self.sub.failures, 9)
         self.assertEqual(max(waits), timedelta(seconds=settings.PUSH_BACKOFF_MAX_SECONDS))
         self.assertIn("ConnectionRefusedError", self.sub.last_error)
-        access.set_user_active(w.padmin, self.ann, False)
+        access.set_user_active(w.olive, self.ann, False)
         self.wire.down = False
         self.deliver(settings.PUSH_BACKOFF_MAX_SECONDS + 1)
         self.assertEqual(self.cache.cursor, oidc.feed_head())
@@ -323,7 +323,7 @@ class OutageTests(PushTestCase):
 
     def test_backoff_doubles_from_one_second(self):
         self.wire.down = True
-        access.set_user_active(self.w.padmin, self.bob, False)
+        access.set_user_active(self.w.olive, self.bob, False)
         got = []
         for _ in range(4):
             self.deliver(settings.PUSH_BACKOFF_MAX_SECONDS + 1)
@@ -334,12 +334,12 @@ class OutageTests(PushTestCase):
         other = PushEndpoint.objects.exclude(pk=self.sub.pk).first()
         self.assertIsNotNone(other)  # canopy-sync is declared too
         self.wire.down = True
-        access.set_user_active(self.w.padmin, self.bob, False)
+        access.set_user_active(self.w.olive, self.bob, False)
         reports = push.deliver_due(self.clock + timedelta(seconds=1))
         self.assertEqual({r["client"]: r["ok"] for r in reports}, {"moab-sync": False, "canopy-sync": True})
 
     def test_a_non_200_a_bad_reply_and_a_redirect_are_failures(self):
-        access.set_user_active(self.w.padmin, self.bob, False)
+        access.set_user_active(self.w.olive, self.bob, False)
         for status, reply in ((500, None), (302, None), (200, None), (200, {"cursor": "7"}), (200, {"cursor": True}), (200, {"cursor": -1})):
             with mock.patch("apps.oidc.push.post", return_value=(status, reply)):
                 self.assertFalse(self.deliver(settings.PUSH_BACKOFF_MAX_SECONDS + 1)[0]["ok"], (status, reply))
@@ -397,7 +397,7 @@ class VerificationTests(PushTestCase):
 
     def push_body(self):
         self.before = copy.deepcopy(self.cache)  # a consumer that has not seen this push yet
-        access.set_user_active(self.w.padmin, self.bob, False)
+        access.set_user_active(self.w.olive, self.bob, False)
         self.deliver(1)
         return self.wire.sent[-1]
 
@@ -510,7 +510,7 @@ class OperatorTests(PushTestCase):
         call_command("push_status", stdout=out)
         self.assertIn("moab-sync [moab] on https://moab.acme.jstem.io/sync/push/", out.getvalue())
         self.assertIn("0 behind", out.getvalue())
-        access.set_user_active(self.w.padmin, self.bob, False)
+        access.set_user_active(self.w.olive, self.bob, False)
         out = StringIO()
         real = push.deliver_due
         with mock.patch("apps.oidc.push.deliver_due", side_effect=lambda: real(self.clock + timedelta(seconds=5))):

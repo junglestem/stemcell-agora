@@ -1,8 +1,8 @@
 """The custom user model (AUTH_USER_MODEL from the very first migration) and tenant membership.
 
 Users are deactivated, never deleted (ruling 6): `delete()` raises, every foreign key to a user is PROTECT, and a database
-trigger refuses a DELETE. The `id` is the opaque, permanent OIDC `sub`. There is no is_staff / is_superuser / is_platform_admin
-here on purpose: authority is grants (apps.access), and platform authority is grants inside the platform tenant.
+trigger refuses a DELETE. The `id` is the opaque, permanent OIDC `sub`. There is no is_staff / is_superuser / is_admin here on
+purpose: authority is grants (apps.access), and the tenant owner is the top in-app authority.
 """
 import uuid
 

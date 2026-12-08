@@ -23,7 +23,7 @@ A Django modular monolith in the STEMcell pattern (mirrors stemcell-moab): serve
 | `apps/locations/` | the one location model; a production site is a location type |
 | `apps/oidc/` | the OIDC issuer (django-oauth-toolkit), the ruling-5 identity sync feed, and the push worker (`push_changes`) |
 | `apps/breakglass/` | the one CLI-provisioned break-glass account and its narrow, fully logged console |
-| `apps/console/` | the one HTMX management UI, at platform and tenant scope |
+| `apps/console/` | the one HTMX management UI, at tenant scope (the tenant owner is the top in-app authority; there is no platform layer) |
 | `docs/` | front door, wiki layers, design notes, planning (approved kernel committee report and S0 spike report), work logs |
 | `spikes/` | throwaway spike code (S0: OIDC issuer, claims inheritance, and ruling-5 failover on the scaffold); kept outside the installed apps |
 | `tools/`, `security/` | CI helpers and the tracked pip-audit suppressions |
@@ -36,7 +36,7 @@ A Django modular monolith in the STEMcell pattern (mirrors stemcell-moab): serve
 uv venv --python 3.12 .venv && uv pip install --python .venv/bin/python -r requirements.txt -r requirements-dev.txt
 cp .env.example .env          # set DJANGO_SECRET_KEY; secrets live in env/vault only, never in the repo
 python manage.py migrate && python manage.py test        # about two minutes: PBKDF2 hashing dominates
-python manage.py bootstrap_platform --email you@example.com --name You   # the first platform administrator
+python manage.py bootstrap_tenant --tenant-name "Your Co" --owner-email you@example.com --owner-name You   # the tenant and its first owner
 lint-imports                  # architecture contracts
 python manage.py runserver    # http://127.0.0.1:8000/ and /healthz
 ```

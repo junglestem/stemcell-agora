@@ -1,8 +1,8 @@
 """Tenants and their org trees.
 
-A stack holds one customer tenant plus jungleSTEM staff (ruling 1), but the tenant entity stays: membership, the
-delegation boundary and the platform tenant (platform authority is ordinary grants inside a reserved tenant, never a
-boolean on the user) all hang off it. Nothing here is ever deleted: tenants and sites are retired (`is_active`).
+A stack serves one client (ruling 1), but the tenant entity stays: membership and the delegation boundary hang off it. The
+tenant owner is the top in-app authority; there is no tenant above it. Nothing here is ever deleted: tenants and sites are
+retired (`is_active`).
 """
 import uuid
 
@@ -14,14 +14,8 @@ class Tenant(models.Model):
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     slug = models.SlugField(max_length=40, unique=True)
     name = models.CharField(max_length=200)
-    is_platform = models.BooleanField(default=False)  # the one reserved jungleSTEM tenant
     is_active = models.BooleanField(default=True)
     created_at = models.DateTimeField(auto_now_add=True)
-
-    class Meta:
-        constraints = [
-            models.UniqueConstraint(fields=["is_platform"], condition=Q(is_platform=True), name="tenancy_one_platform_tenant"),
-        ]
 
     def __str__(self):
         return self.name

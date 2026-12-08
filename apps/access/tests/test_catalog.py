@@ -19,22 +19,25 @@ class CatalogInvariantTests(SimpleTestCase):
             for granted in role.can_grant:
                 self.assertLessEqual(self.catalog.roles[granted].can_grant, role.can_grant, f"{role.key} -> {granted}")
 
-    def test_platform_powers_are_never_tenant_grantable(self):
+    def test_kernel_roles_never_reach_client_tokens(self):
+        """The `agora` module (owner, admin, locations) is not an audience, so none of its roles can appear in a token or the feed."""
+        self.assertNotIn("agora", self.catalog.audiences)
         for role in self.catalog.roles.values():
-            if role.scope == cat.TENANT:
-                self.assertFalse({k for k in role.can_grant if self.catalog.roles[k].scope == cat.PLATFORM}, role.key)
-
-    def test_platform_roles_never_reach_client_tokens(self):
-        for role in self.catalog.roles.values():
-            if role.scope == cat.PLATFORM:
+            if role.module == "agora":
                 self.assertNotIn(role.module, self.catalog.audiences)
+
+    def test_no_role_reaches_across_tenants_and_none_sits_above_the_tenant_owner(self):
+        """Issue #21: no platform layer. The role table has no scope or reach, and the owner can grant every role any role can grant."""
+        owner = self.catalog.roles["agora.tenant_owner"]
+        for role in self.catalog.roles.values():
+            self.assertLessEqual(role.can_grant, owner.can_grant, role.key)
+            self.assertFalse(hasattr(role, "scope") or hasattr(role, "reach_all"), role.key)
 
     def test_admin_does_not_imply_use(self):
         for key in ("agora.tenant_owner", "agora.tenant_admin"):
             role = self.catalog.roles[key]
             self.assertTrue(role.identity_class)
             self.assertTrue(all(p.startswith("identity.") for p in role.permissions), key)
-            self.assertFalse(role.can_grant & {"agora.platform_admin", "agora.platform_support"})
 
     def test_tenant_admin_cannot_mint_identity_class_roles(self):
         self.assertFalse(self.catalog.roles["agora.tenant_admin"].can_grant & {"agora.tenant_owner", "agora.tenant_admin"})
@@ -53,12 +56,8 @@ class CatalogInvariantTests(SimpleTestCase):
                                   'can_grant = ["agora.locations_manager", "agora.locations_viewer", "moab.*", "canopy.*", "agora.tenant_owner"]\n\n# --- locations')
         with self.assertRaises(cat.CatalogError):  # tenant_admin granting tenant_owner: owner's list is not inside admin's
             cat.parse(escalating)
-        platform_leak = BASE.replace('can_grant = [\n  "agora.tenant_owner", "agora.tenant_admin", "agora.locations_manager", "agora.locations_viewer",\n  "moab.*", "canopy.*",\n]',
-                                     'can_grant = [\n  "agora.tenant_owner", "agora.tenant_admin", "agora.platform_support", "agora.locations_manager", "agora.locations_viewer",\n  "moab.*", "canopy.*",\n]', 1)
-        with self.assertRaises(cat.CatalogError):
-            cat.parse(platform_leak)
-        with self.assertRaises(cat.CatalogError):
-            cat.parse(BASE.replace('"moab.*", "canopy.*",\n]\n\n[roles."agora.platform_support"]', '"moab.*", "nothing.*",\n]\n\n[roles."agora.platform_support"]', 1))
+        with self.assertRaises(cat.CatalogError):  # a can_grant entry that names no role
+            cat.parse(BASE.replace('"moab.*", "canopy.*",\n]\n\n[roles."agora.tenant_admin"]', '"moab.*", "nothing.*",\n]\n\n[roles."agora.tenant_admin"]', 1))
         with self.assertRaises(cat.CatalogError):
             cat.parse(BASE.replace('permissions = ["identity.view", "identity.invite", "identity.members.end"]\ncan_grant = ["agora.locations_manager"',
                                    'permissions = ["identity.view", "locations.manage"]\ncan_grant = ["agora.locations_manager"', 1))

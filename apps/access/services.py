@@ -1,18 +1,23 @@
 """Access's seam: the SINGLE POLICY PATH for every change to who may do what, plus the reads the rest of Agora needs.
 
-Every assignment (grant, revoke, membership, tenant creation, user deactivation) runs through one set of checks and writes one
-append-only audit entry in the same transaction:
+Every assignment (grant, revoke, membership, user deactivation) runs through one set of checks and writes one append-only audit
+entry in the same transaction:
 
   * hard tenant boundary: authority is looked up from the actor's own grants on the target node and its ancestors, in the
-    node's own tenant, so a tenant administrator's grants mean nothing in another tenant (only platform *reach* crosses, and
-    then the audit row names both tenants);
+    node's own tenant, so a grant means nothing in another tenant. Nothing crosses a tenant: there is no layer above the tenant
+    owner (issue #21), and no cross-tenant act exists to audit;
   * ceilings: the roles an actor may assign are the union of `can_grant` of the roles they hold at or above that node (central
     catalog only; a tenant cannot invent roles or modules);
-  * no self-escalation: nobody changes their own grants, ever; platform powers are never tenant-grantable (catalog scope);
-  * last owner: the last tenant owner cannot be removed by tenant authority, the last platform administrator by anyone;
-  * the target must be an active member of the node's tenant.
+  * no self-escalation: nobody changes their own grants, ever;
+  * last owner: the last tenant owner cannot be removed or deactivated by anyone;
+  * the target must be an active member of the node's tenant;
+  * account lifecycle follows the hierarchy: a tenant owner may deactivate and reactivate an account whose authority sits entirely
+    inside their tenant. Deactivation is never deletion: the identity stays as the audit anchor.
 
-There are no deny rules. Platform authority is ordinary grants inside the reserved platform tenant: there is no boolean on the user.
+There are no deny rules, and no boolean on the user: authority is ordinary grants.
+
+The only writes made without an actor are the deploy-time provisioning of the tenant and its first owner (`bootstrap_tenant`, run
+from the command line): there is no one to authorize them.
 """
 from dataclasses import dataclass, field
 
@@ -44,56 +49,36 @@ class Authority:
         self.actor = actor
         self.catalog = cat.load()
         self.local: list[tuple[OrgNode, cat.Role]] = []
-        self.platform_roles: set[cat.Role] = set()
         if actor is None or not actor.is_active:
             return
         tenant_ids = set(accounts.active_tenant_ids(actor))
         grants = Grant.objects.filter(user=actor, node__is_active=True, node__tenant_id__in=tenant_ids).select_related("node__tenant", "node__parent")
         for grant in grants:
             role = self.catalog.role(grant.role)
-            if role is None:
-                continue
-            self.local.append((grant.node, role))
-            if role.reach_all and grant.node.tenant.is_platform and grant.node.parent_id is None:
-                self.platform_roles.add(role)
+            if role is not None:
+                self.local.append((grant.node, role))
 
-    def _local_roles_at(self, node: OrgNode) -> set:
+    def roles_at(self, node: OrgNode) -> set:
+        """Roles held at or above the node, inside its own tenant."""
         chain = {n.pk for n in tenancy.ancestors_and_self(node)}
         return {role for gnode, role in self.local if gnode.tenant_id == node.tenant_id and gnode.pk in chain}
 
-    def roles_at(self, node: OrgNode) -> tuple[set, set]:
-        """(roles held at or above the node inside its own tenant, roles whose authority reaches it from the platform)."""
-        return self._local_roles_at(node), set(self.platform_roles)
-
     def permissions_at(self, node: OrgNode) -> frozenset:
-        local, platform = self.roles_at(node)
-        return frozenset(p for r in local | platform for p in r.permissions)
+        return frozenset(p for r in self.roles_at(node) for p in r.permissions)
 
-    def ceiling_at(self, node: OrgNode) -> tuple[frozenset, frozenset]:
-        local, platform = self.roles_at(node)
-        return frozenset(k for r in local for k in r.can_grant), frozenset(k for r in platform for k in r.can_grant)
+    def has_permission(self, node: OrgNode, permission: str) -> bool:
+        return permission in self.permissions_at(node)
 
-    def via(self, node: OrgNode, *, permission: str | None = None, role: str | None = None) -> str | None:
-        """How the actor is authorized for a permission or for assigning `role` at `node`: "local", "platform", or None."""
-        local, platform = self.roles_at(node)
-        if permission is not None:
-            if any(permission in r.permissions for r in local):
-                return "local"
-            return "platform" if any(permission in r.permissions for r in platform) else None
-        if any(role in r.can_grant for r in local):
-            return "local"
-        return "platform" if any(role in r.can_grant for r in platform) else None
-
-    @property
-    def platform_permissions(self) -> frozenset:
-        return frozenset(p for r in self.platform_roles for p in r.permissions)
+    def can_assign(self, node: OrgNode, role_key: str) -> bool:
+        """May the actor assign (and so revoke) `role_key` at `node`: the ceiling of the roles they hold at or above it."""
+        return any(role_key in r.can_grant for r in self.roles_at(node))
 
     def grantable_roles(self, node: OrgNode) -> list[cat.Role]:
-        """Roles the actor may assign at this node (ceiling, scope and placement all satisfied), for the UI to offer. A role
-        outside this list is not rendered at all."""
-        local, platform = self.ceiling_at(node)
+        """Roles the actor may assign at this node (ceiling and placement both satisfied), for the UI to offer. A role outside
+        this list is not rendered at all."""
+        ceiling = frozenset(k for r in self.roles_at(node) for k in r.can_grant)
         out = []
-        for key in sorted(local | platform):
+        for key in sorted(ceiling):
             role = self.catalog.role(key)
             if role is not None and _placement_problem(node, role) is None:
                 out.append(role)
@@ -101,10 +86,6 @@ class Authority:
 
 
 def _placement_problem(node: OrgNode, role: cat.Role) -> tuple[str, str] | None:
-    if role.scope == cat.PLATFORM and not node.tenant.is_platform:
-        return "wrong_scope", "Platform roles can only be granted inside the platform tenant."
-    if role.scope == cat.TENANT and node.tenant.is_platform:
-        return "wrong_scope", "The platform tenant holds only platform roles."
     if role.placement == cat.CORPORATE_ONLY and node.parent_id is not None:
         return "placement", f"{role.label} can only be granted at the corporate node."
     return None
@@ -120,7 +101,7 @@ def authority(actor) -> Authority:
 
 
 # --- audit ----------------------------------------------------------------------------------------------------------------
-def record_audit(action, *, actor=None, target=None, tenant=None, node=None, role="", before=None, after=None, detail=None, actor_tenant=None) -> AuditEntry:
+def record_audit(action, *, actor=None, target=None, tenant=None, node=None, role="", before=None, after=None, detail=None) -> AuditEntry:
     """Append one audit entry. Call inside the transaction that makes the change. Public so other modules (locations) write
     their own entries to the same trail; nothing else writes this table."""
     module = ""
@@ -129,23 +110,9 @@ def record_audit(action, *, actor=None, target=None, tenant=None, node=None, rol
     return AuditEntry.objects.create(
         action=action, actor=actor, actor_email=getattr(actor, "email", "") or "",
         target_user=target, target_email=getattr(target, "email", "") or "",
-        tenant=tenant, actor_tenant=actor_tenant or tenant, node=node, role=role, module=module,
+        tenant=tenant, actor_tenant=tenant, node=node, role=role, module=module,
         before=before, after=after, detail=detail or {},
     )
-
-
-def _actor_tenant(actor, tenant, via):
-    """Whose authority was used: the subject tenant for local authority, the platform tenant for platform reach."""
-    if via == "platform":
-        return tenancy.platform_tenant()
-    return tenant
-
-
-def _audit_detail(via, extra=None):
-    d = dict(extra or {})
-    if via == "platform":
-        d["cross_tenant"] = True
-    return d
 
 
 # --- guards ---------------------------------------------------------------------------------------------------------------
@@ -157,16 +124,10 @@ def _active_holders(role: str, node: OrgNode) -> list:
     )
 
 
-def _last_holder_guard(actor_authority: Authority, target, node: OrgNode, role_key: str, via: str):
-    """The last tenant owner cannot be removed by tenant authority; the last platform administrator by nobody."""
-    if role_key == cat.PLATFORM_ADMIN:
-        holders = _active_holders(role_key, node)
-        if holders == [target.pk]:
-            raise PolicyDenied("last_owner", "That is the last platform administrator; add another before removing this one.")
-    if role_key == cat.TENANT_OWNER and via == "local":
-        holders = _active_holders(role_key, node)
-        if holders == [target.pk]:
-            raise PolicyDenied("last_owner", "That is the last owner of this tenant. Only platform staff can remove them.")
+def _last_owner_guard(target, node: OrgNode, role_key: str):
+    """The last tenant owner cannot be removed or deactivated by anyone: add another owner first."""
+    if role_key == cat.TENANT_OWNER and _active_holders(role_key, node) == [target.pk]:
+        raise PolicyDenied("last_owner", "That is the last owner of this tenant; add another owner before removing this one.")
 
 
 # --- grants ---------------------------------------------------------------------------------------------------------------
@@ -184,9 +145,7 @@ def grant_role(actor, target, node: OrgNode, role_key: str) -> Grant:
         raise PolicyDenied("unknown_role", "That role is not in the catalog.")
     # Authorization comes first: an actor with no authority here learns nothing about the node, the target or the role's placement
     # from the answer (no probing whether a user is a member of another tenant, for instance).
-    auth = Authority(actor)
-    via = auth.via(node, role=role_key)
-    if via is None:
+    if not Authority(actor).can_assign(node, role_key):
         raise PolicyDenied("ceiling", "You may not assign that role here.")
     if not node.is_active or not node.tenant.is_active:
         raise PolicyDenied("retired", "That site or tenant is retired.")
@@ -202,8 +161,8 @@ def grant_role(actor, target, node: OrgNode, role_key: str) -> Grant:
         return existing  # idempotent: no change, no audit row
     grant = Grant.objects.create(user=target, node=node, role=role_key, granted_by=actor)
     record_audit(
-        "grant.add", actor=actor, target=target, tenant=node.tenant, actor_tenant=_actor_tenant(actor, node.tenant, via), node=node, role=role_key,
-        before=None, after={"user": str(target.pk), "node": str(node.pk), "role": role_key}, detail=_audit_detail(via),
+        "grant.add", actor=actor, target=target, tenant=node.tenant, node=node, role=role_key,
+        before=None, after={"user": str(target.pk), "node": str(node.pk), "role": role_key},
     )
     return grant
 
@@ -217,19 +176,17 @@ def revoke_role(actor, target, node: OrgNode, role_key: str, *, _via_membership_
         raise PolicyDenied("unknown_node", "That node does not exist.")
     if actor.pk == target.pk:
         raise PolicyDenied("self_change", "You cannot change your own access.")
-    auth = Authority(actor)
-    via = auth.via(node, role=role_key)
-    if via is None:
+    if not Authority(actor).can_assign(node, role_key):
         raise PolicyDenied("ceiling", "You may not remove that role here.")
     grant = Grant.objects.filter(user=target, node=node, role=role_key).first()
     if grant is None:
         return False
-    _last_holder_guard(auth, target, node, role_key, via)
+    _last_owner_guard(target, node, role_key)
     before = {"user": str(target.pk), "node": str(node.pk), "role": role_key}
     grant.delete()
     record_audit(
-        "grant.revoke", actor=actor, target=target, tenant=node.tenant, actor_tenant=_actor_tenant(actor, node.tenant, via), node=node, role=role_key,
-        before=before, after=None, detail=_audit_detail(via, {"via": "membership.end"} if _via_membership_end else None),
+        "grant.revoke", actor=actor, target=target, tenant=node.tenant, node=node, role=role_key,
+        before=before, after=None, detail={"via": "membership.end"} if _via_membership_end else {},
     )
     return True
 
@@ -251,9 +208,7 @@ def invite_member(actor, tenant: Tenant, email: str, name: str) -> InviteResult:
     if tenant is None or not tenant.is_active:
         raise PolicyDenied("retired", "That tenant is retired.")
     root = tenancy.root_of(tenant)
-    auth = Authority(actor)
-    via = auth.via(root, permission="identity.invite")
-    if via is None:
+    if not Authority(actor).has_permission(root, "identity.invite"):
         raise PolicyDenied("no_permission", "You may not invite people to this tenant.")
     try:
         email = accounts.normalize_email(email)
@@ -266,14 +221,12 @@ def invite_member(actor, tenant: Tenant, email: str, name: str) -> InviteResult:
             user = accounts.create_user(email, name)
         except accounts.AccountsError as exc:
             raise PolicyDenied("invalid", str(exc)) from exc
-        record_audit("user.create", actor=actor, target=user, tenant=tenant, actor_tenant=_actor_tenant(actor, tenant, via),
-                     after={"user": str(user.pk)}, detail=_audit_detail(via))
+        record_audit("user.create", actor=actor, target=user, tenant=tenant, after={"user": str(user.pk)})
     prior = accounts.get_membership(user, tenant)
     newly_member = prior is None or not prior.is_active
     if newly_member:
         accounts.add_membership(user, tenant)
-        record_audit("membership.add", actor=actor, target=user, tenant=tenant, actor_tenant=_actor_tenant(actor, tenant, via),
-                     before={"active": False} if prior else None, after={"active": True}, detail=_audit_detail(via))
+        record_audit("membership.add", actor=actor, target=user, tenant=tenant, before={"active": False} if prior else None, after={"active": True})
         if user.is_active:
             if created or not user.has_usable_password():
                 accounts.send_invite_email(user, tenant.name, getattr(actor, "name", ""))
@@ -294,109 +247,100 @@ def end_membership(actor, tenant: Tenant, user) -> bool:
         raise PolicyDenied("self_change", "You cannot remove your own membership.")
     root = tenancy.root_of(tenant)
     auth = Authority(actor)
-    via = auth.via(root, permission="identity.members.end")
-    if via is None:
+    if not auth.has_permission(root, "identity.members.end"):
         raise PolicyDenied("no_permission", "You may not remove people from this tenant.")
     if not accounts.has_active_membership(user, tenant):
         return False
     grants = list(Grant.objects.filter(user=user, node__tenant=tenant).select_related("node__tenant", "node__parent"))
     for g in grants:
-        if auth.via(g.node, role=g.role) is None:
+        if not auth.can_assign(g.node, g.role):
             raise PolicyDenied("ceiling", "This person holds access you are not allowed to remove, so you cannot remove them.")
     for g in grants:
         revoke_role(actor, user, g.node, g.role, _via_membership_end=True)
     accounts.end_membership(user, tenant)
-    record_audit("membership.end", actor=actor, target=user, tenant=tenant, actor_tenant=_actor_tenant(actor, tenant, via),
-                 before={"active": True}, after={"active": False}, detail=_audit_detail(via))
+    record_audit("membership.end", actor=actor, target=user, tenant=tenant, before={"active": True}, after={"active": False})
+    return True
+
+
+def _managing_tenant(actor, user) -> Tenant:
+    """The one tenant in which `actor` may manage `user`'s account, or PolicyDenied.
+
+    Account lifecycle follows the hierarchy: the actor must hold `identity.accounts.manage` at the corporate node of a tenant the
+    user is an active member of, and the user's authority must sit ENTIRELY inside that tenant (no active membership and no grant
+    anywhere else). An account that reaches beyond one tenant is not any single tenant owner's to deactivate."""
+    auth = Authority(actor)
+    member_of = {m.tenant_id for m in accounts.memberships_of(user) if m.is_active}
+    tenant = None
+    for tenant_id in {node.tenant_id for node, _role in auth.local} & member_of:
+        candidate = tenancy.get_tenant(id=tenant_id)
+        if auth.has_permission(tenancy.root_of(candidate), "identity.accounts.manage"):
+            tenant = candidate
+            break
+    if tenant is None:
+        raise PolicyDenied("no_permission", "You may not manage that account.")
+    if member_of != {tenant.pk} or Grant.objects.filter(user=user).exclude(node__tenant=tenant).exists():
+        raise PolicyDenied("outside_tenant", "That account has access outside your tenant, so you cannot manage it.")
+    for g in Grant.objects.filter(user=user, node__tenant=tenant).select_related("node__parent", "node__tenant"):
+        if not auth.can_assign(g.node, g.role):
+            raise PolicyDenied("ceiling", "This person holds access you are not allowed to remove, so you cannot manage their account.")
+    return tenant
+
+
+def can_manage_account(actor, user) -> bool:
+    """Would `set_user_active` / `rename_user` accept this actor for this account (scope only)? For the UI to decide whether to render the controls."""
+    if actor is None or not actor.is_active:
+        return False
+    try:
+        _managing_tenant(actor, user)
+    except PolicyDenied:
+        return False
     return True
 
 
 @transaction.atomic
 def set_user_active(actor, user, active: bool) -> bool:
-    """Deactivate (or reactivate) the account itself: platform authority only, never self, and never the last platform administrator.
-    Deactivation revokes the user's tokens through accounts' signal (the issuer listens)."""
+    """Deactivate (or reactivate) an account: a tenant owner, for an account whose authority sits entirely inside their tenant.
+    Never self, never the last owner, never a deletion (the identity stays as the audit anchor). Deactivation revokes the user's
+    tokens through accounts' signal (the issuer listens)."""
     _need_active_actor(actor)
     if actor.pk == user.pk:
         raise PolicyDenied("self_change", "You cannot change your own account state.")
-    auth = Authority(actor)
-    if "platform.users.deactivate" not in auth.platform_permissions:
-        raise PolicyDenied("no_permission", "Only platform staff can deactivate or reactivate accounts.")
+    tenant = _managing_tenant(actor, user)
     if user.is_active == active:
         return False
-    platform = tenancy.platform_tenant()
-    if not active and platform is not None:
-        root = tenancy.root_of(platform)
-        if _active_holders(cat.PLATFORM_ADMIN, root) == [user.pk]:
-            raise PolicyDenied("last_owner", "That is the last platform administrator.")
+    if not active:
+        _last_owner_guard(user, tenancy.root_of(tenant), cat.TENANT_OWNER)
     accounts.set_active(user, active)
-    record_audit("user.deactivate" if not active else "user.reactivate", actor=actor, target=user, tenant=platform, actor_tenant=platform,
-                 before={"is_active": not active}, after={"is_active": active}, detail={"cross_tenant": True})
+    record_audit("user.deactivate" if not active else "user.reactivate", actor=actor, target=user, tenant=tenant,
+                 before={"is_active": not active}, after={"is_active": active})
     return True
 
 
 @transaction.atomic
 def rename_user(actor, user, name: str):
-    """Pseudonymize or correct a display name (ruling 6): platform authority; the id and every record link stay."""
+    """Pseudonymize or correct a display name (ruling 6): the same authority as deactivation; the id and every record link stay."""
     _need_active_actor(actor)
-    auth = Authority(actor)
-    if "platform.users.deactivate" not in auth.platform_permissions:
-        raise PolicyDenied("no_permission", "Only platform staff can rename accounts.")
+    tenant = _managing_tenant(actor, user)
     before = user.name
     try:
         accounts.rename(user, name)
     except accounts.AccountsError as exc:
         raise PolicyDenied("invalid", str(exc)) from exc
-    record_audit("user.rename", actor=actor, target=user, before={"name": before}, after={"name": user.name}, detail={"cross_tenant": True})
+    record_audit("user.rename", actor=actor, target=user, tenant=tenant, before={"name": before}, after={"name": user.name})
     return user
 
 
-# --- tenants and structure ----------------------------------------------------------------------------------------------------
-def require_permission(actor, permission: str, node: OrgNode) -> str:
-    """Authorize a non-grant operation (used by locations). Returns "local" or "platform"; raises PolicyDenied."""
+# --- structure -----------------------------------------------------------------------------------------------------------------
+def require_permission(actor, permission: str, node: OrgNode) -> None:
+    """Authorize a non-grant operation (used by locations); raises PolicyDenied."""
     _need_active_actor(actor)
-    via = Authority(actor).via(node, permission=permission)
-    if via is None:
+    if not Authority(actor).has_permission(node, permission):
         raise PolicyDenied("no_permission", "You may not do that here.")
-    return via
-
-
-@transaction.atomic
-def create_tenant(actor, name: str, slug: str, owner_email: str, owner_name: str) -> Tenant:
-    """Platform authority: a new tenant, its corporate node, and its first owner (invited, then granted tenant_owner)."""
-    _need_active_actor(actor)
-    auth = Authority(actor)
-    if "platform.tenants.manage" not in auth.platform_permissions:
-        raise PolicyDenied("no_permission", "Only platform staff can create tenants.")
-    try:
-        tenant, root = tenancy.create_tenant(name, slug)
-    except tenancy.TenancyError as exc:
-        raise PolicyDenied("invalid", str(exc)) from exc
-    record_audit("tenant.create", actor=actor, tenant=tenant, actor_tenant=tenancy.platform_tenant(), node=root,
-                 after={"tenant": str(tenant.pk), "slug": tenant.slug}, detail={"cross_tenant": True})
-    invite_member(actor, tenant, owner_email, owner_name)
-    owner = accounts.get_by_email(owner_email)
-    grant_role(actor, owner, root, cat.TENANT_OWNER)
-    return tenant
-
-
-@transaction.atomic
-def set_tenant_active(actor, tenant: Tenant, active: bool) -> Tenant:
-    _need_active_actor(actor)
-    if "platform.tenants.manage" not in Authority(actor).platform_permissions:
-        raise PolicyDenied("no_permission", "Only platform staff can retire or restore tenants.")
-    try:
-        tenancy.set_tenant_active(tenant, active)
-    except tenancy.TenancyError as exc:
-        raise PolicyDenied("invalid", str(exc)) from exc
-    record_audit("tenant.retire" if not active else "tenant.restore", actor=actor, tenant=tenant, actor_tenant=tenancy.platform_tenant(),
-                 before={"is_active": not active}, after={"is_active": active}, detail={"cross_tenant": True})
-    return tenant
 
 
 # --- reads for the console and the engine surface ------------------------------------------------------------------------------
 def grants_in_tenant(actor, tenant: Tenant) -> list[Grant]:
-    """Direct grants in the tenant that the actor may see: only at nodes where they hold identity.view (their own subtree
-    and below, or everything under platform reach)."""
+    """Direct grants in the tenant that the actor may see: only at nodes where they hold identity.view (their own subtree and below)."""
     auth = Authority(actor)
     out = []
     for g in Grant.objects.filter(node__tenant=tenant).select_related("user", "node__parent", "node__tenant").order_by("user__name", "node__name", "role"):
@@ -424,17 +368,9 @@ def permissions_anywhere(actor, tenant: Tenant) -> frozenset:
     return frozenset(perms)
 
 
-def platform_permissions(actor) -> frozenset:
-    """What the actor may do with platform reach: empty for anyone without a platform role."""
-    return Authority(actor).platform_permissions
-
-
 def visible_tenants(actor) -> list[Tenant]:
-    """Tenants the actor may open in the console: all of them under platform reach, otherwise those where they hold a grant
-    carrying identity.view or locations.view."""
+    """Tenants the actor may open in the console: those where they hold a grant carrying identity.view or locations.view."""
     auth = Authority(actor)
-    if auth.platform_roles:
-        return tenancy.list_tenants()
     seen, out = set(), []
     for node, role in auth.local:
         if node.tenant_id not in seen and role.permissions & {"identity.view", "locations.view"}:
@@ -443,16 +379,11 @@ def visible_tenants(actor) -> list[Tenant]:
     return sorted(out, key=lambda t: t.name)
 
 
-def audit_entries(actor, tenant: Tenant | None = None, limit: int = 100) -> list[AuditEntry]:
-    """The audit trail the actor may read: a tenant's (identity.view at its corporate node), or all of it (platform.view)."""
-    auth = Authority(actor)
-    qs = AuditEntry.objects.select_related("actor", "target_user", "tenant", "node")
-    if tenant is None:
-        if "platform.view" not in auth.platform_permissions:
-            raise PolicyDenied("no_permission", "Only platform staff can read the whole audit trail.")
-        return list(qs[:limit])
-    if "identity.view" not in auth.permissions_at(tenancy.root_of(tenant)):
+def audit_entries(actor, tenant: Tenant, limit: int = 100) -> list[AuditEntry]:
+    """A tenant's audit trail, for an actor holding identity.view at its corporate node. There is no all-tenants trail."""
+    if not Authority(actor).has_permission(tenancy.root_of(tenant), "identity.view"):
         raise PolicyDenied("no_permission", "You may not read this tenant's audit trail.")
+    qs = AuditEntry.objects.select_related("actor", "target_user", "tenant", "node")
     return list(qs.filter(tenant=tenant)[:limit])
 
 
@@ -483,17 +414,30 @@ def role_label(key: str) -> str:
     return role.label if role else key
 
 
-# --- bootstrap (root recovery path: one shot, refuses to run twice) ------------------------------------------------------------
+# --- provisioning (deploy time, from the command line; no actor) -----------------------------------------------------------------
 @transaction.atomic
-def bootstrap_platform(email: str, name: str, password: str, tenant_name: str = "jungleSTEM") -> tuple:
-    """Create the platform tenant and its first platform administrator. This is the one grant made without an actor (there is
-    no one to authorize it), run from the command line at provisioning time, and it refuses to run if a platform tenant exists."""
-    if tenancy.platform_tenant() is not None:
-        raise PolicyDenied("already_bootstrapped", "The platform tenant already exists; bootstrap runs once.")
-    tenant, root = tenancy.create_tenant(tenant_name, "platform", is_platform=True)
-    user = accounts.create_user(email, name, password)
+def provision_tenant(name: str, slug: str, owner_email: str, owner_name: str, password: str) -> tuple:
+    """Create a tenant, its corporate node and its first owner (an ordinary user holding an ordinary tenant_owner grant), writing one
+    audit entry. This is the one grant made without an actor (there is no one to authorize it). It is never reachable from the
+    web UI or any service: only the `bootstrap_tenant` command calls it (an architecture test enforces that)."""
+    try:
+        tenant, root = tenancy.create_tenant(name, slug)
+        owner_email = accounts.normalize_email(owner_email)
+        if accounts.get_by_email(owner_email) is not None:
+            raise PolicyDenied("invalid", "An account with that email already exists.")
+        user = accounts.create_user(owner_email, owner_name, password)
+    except (tenancy.TenancyError, accounts.AccountsError) as exc:
+        raise PolicyDenied("invalid", str(exc)) from exc
     accounts.add_membership(user, tenant)
-    Grant.objects.create(user=user, node=root, role=cat.PLATFORM_ADMIN, granted_by=None)
-    record_audit("bootstrap.platform", actor=None, target=user, tenant=tenant, node=root, role=cat.PLATFORM_ADMIN,
-                 after={"user": str(user.pk)}, detail={"via": "command line"})
+    Grant.objects.create(user=user, node=root, role=cat.TENANT_OWNER, granted_by=None)
+    record_audit("bootstrap.tenant", actor=None, target=user, tenant=tenant, node=root, role=cat.TENANT_OWNER,
+                 after={"tenant": str(tenant.pk), "slug": tenant.slug, "user": str(user.pk)}, detail={"via": "command line"})
     return tenant, user
+
+
+def bootstrap_tenant(name: str, slug: str, owner_email: str, owner_name: str, password: str) -> tuple:
+    """Deploy-time provisioning of an instance's tenant and first owner. One suite instance serves one client, so this runs once
+    and refuses if any tenant exists."""
+    if tenancy.list_tenants():
+        raise PolicyDenied("already_bootstrapped", "A tenant already exists; bootstrap runs once.")
+    return provision_tenant(name, slug, owner_email, owner_name, password)

@@ -6,15 +6,14 @@
 # Invariants, enforced at load and by tests (apps/access/tests/test_catalog.py):
 #   * every `can_grant` entry exists, and a role's grant list is closed under delegation:
 #     for every Y in can_grant(R), can_grant(Y) is a subset of can_grant(R)  (nobody can mint a role more powerful than their own);
-#   * platform-scope roles are never in the grant list of a tenant-scope role (platform powers are never tenant-grantable);
+#   * no role reaches across tenants: every role's authority applies inside the one tenant it is granted in (issue #21: there is
+#     no layer above the tenant owner; tests assert the absence);
 #   * admin does not imply use: tenant_owner / tenant_admin carry no module-use role of their own.
 #
 # Fields
 #   module      the owning app; also the audience a role's grants are issued to in tokens and the sync feed.
-#   scope       "platform" (grantable only inside the platform tenant, never in client tokens) or "tenant".
 #   placement   "corporate" = only at the tenant's corporate node; "any" = at the corporate node or at a site.
 #   identity_class  true = administers who has access (tenant owner/admin); carries only identity.* permissions: admin does not imply use.
-#   reach       "all" = this role's authority applies in every tenant (platform staff); cross-tenant acts are audited with both tenants.
 #   permissions what the role lets its holder do in the kernel's own UI and services, at the node it is held on and below.
 #   can_grant   the roles its holder may assign (and revoke) at nodes where the holder's authority applies. "prefix.*" expands.
 #
@@ -41,41 +40,17 @@ audience = true
 label = "Canopy"
 audience = true
 
-# --- platform authority: ordinary grants inside the reserved platform tenant --------------------------------------------------
-[roles."agora.platform_admin"]
-module = "agora"
-scope = "platform"
-placement = "corporate"
-reach = "all"
-label = "Platform administrator"
-permissions = [
-  "identity.view", "identity.invite", "identity.members.end",
-  "locations.view", "locations.manage",
-  "platform.view", "platform.tenants.manage", "platform.sites.manage", "platform.users.deactivate",
-]
-can_grant = [
-  "agora.platform_admin", "agora.platform_support",
-  "agora.tenant_owner", "agora.tenant_admin", "agora.locations_manager", "agora.locations_viewer",
-  "moab.*", "canopy.*",
-]
-
-[roles."agora.platform_support"]
-module = "agora"
-scope = "platform"
-placement = "corporate"
-reach = "all"
-label = "Platform support (read only)"
-permissions = ["identity.view", "locations.view", "platform.view"]
-can_grant = []
-
 # --- tenant delegated administration -----------------------------------------------------------------------------------------
 [roles."agora.tenant_owner"]
 module = "agora"
 identity_class = true
-scope = "tenant"
 placement = "corporate"
 label = "Tenant owner"
-permissions = ["identity.view", "identity.invite", "identity.members.end"]
+# The tenant owner is the top in-app authority; the last-owner guard protects the seat. Two permissions are theirs alone:
+#   identity.accounts.manage  deactivate and reactivate (never delete) accounts whose authority sits entirely inside this tenant,
+#                             and correct or pseudonymize their display name;
+#   identity.sites.manage     create and retire operating sites (the org tree is the shape of who may do what, so it is identity-class).
+permissions = ["identity.view", "identity.invite", "identity.members.end", "identity.accounts.manage", "identity.sites.manage"]
 can_grant = [
   "agora.tenant_owner", "agora.tenant_admin", "agora.locations_manager", "agora.locations_viewer",
   "moab.*", "canopy.*",
@@ -84,7 +59,6 @@ can_grant = [
 [roles."agora.tenant_admin"]
 module = "agora"
 identity_class = true
-scope = "tenant"
 placement = "any"
 label = "Tenant administrator"
 permissions = ["identity.view", "identity.invite", "identity.members.end"]
@@ -93,7 +67,6 @@ can_grant = ["agora.locations_manager", "agora.locations_viewer", "moab.*", "can
 # --- locations -----------------------------------------------------------------------------------------------------------------
 [roles."agora.locations_manager"]
 module = "agora"
-scope = "tenant"
 placement = "any"
 label = "Locations manager"
 permissions = ["locations.view", "locations.manage"]
@@ -101,7 +74,6 @@ can_grant = []
 
 [roles."agora.locations_viewer"]
 module = "agora"
-scope = "tenant"
 placement = "any"
 label = "Locations viewer"
 permissions = ["locations.view"]
@@ -110,7 +82,6 @@ can_grant = []
 # --- client app roles (enforced by those apps from token claims / the sync cache) ----------------------------------------------
 [roles."moab.owner"]
 module = "moab"
-scope = "tenant"
 placement = "any"
 label = "Moab owner"
 permissions = []
@@ -118,7 +89,6 @@ can_grant = []
 
 [roles."moab.operator"]
 module = "moab"
-scope = "tenant"
 placement = "any"
 label = "Moab operator"
 permissions = []
@@ -126,7 +96,6 @@ can_grant = []
 
 [roles."moab.viewer"]
 module = "moab"
-scope = "tenant"
 placement = "any"
 label = "Moab viewer"
 permissions = []
@@ -134,7 +103,6 @@ can_grant = []
 
 [roles."canopy.admin"]
 module = "canopy"
-scope = "tenant"
 placement = "any"
 label = "Canopy administrator"
 permissions = []
@@ -142,7 +110,6 @@ can_grant = []
 
 [roles."canopy.manager"]
 module = "canopy"
-scope = "tenant"
 placement = "any"
 label = "Canopy manager"
 permissions = []
@@ -150,7 +117,6 @@ can_grant = []
 
 [roles."canopy.viewer"]
 module = "canopy"
-scope = "tenant"
 placement = "any"
 label = "Canopy viewer"
 permissions = []

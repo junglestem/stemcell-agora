@@ -28,9 +28,11 @@ Pre-deploy: `migrate` → `sync_oidc_clients --vault-only` → `check --deploy -
 
 From the Render shell, never from a committed script:
 
-1. `manage.py bootstrap_platform --email … --name …` creates the platform tenant and the first platform administrator (password from a prompt or `AGORA_BOOTSTRAP_PASSWORD`; refuses to run twice).
+1. `manage.py bootstrap_tenant --tenant-name … --owner-email … --owner-name …` creates the client's tenant and its first owner, the top in-app authority (password from a prompt or `AGORA_BOOTSTRAP_PASSWORD`; refuses to run twice, and on any instance that already has a tenant). One suite instance serves one client; there is no platform console and no in-app way to create another tenant.
 2. `manage.py provision_breakglass --generate`: vault the printed password.
-3. Sign in at `/`, create the first client tenant and its owner invitation from the platform console.
+3. Sign in at `/` as the owner and invite the client's people. jungleSTEM staff who need in-app access are invited like anyone else and granted `agora.tenant_admin` by the owner.
+
+**Upgrading an instance bootstrapped before stemcell-agora#21** (it has a platform tenant): the deploy's `migrate` retires it as data; see [rbac.md](rbac.md), "Upgrading an instance that was bootstrapped with the platform layer". Do not run `bootstrap_tenant` there.
 
 ## First launch: owner steps, then smoke
 
@@ -39,15 +41,15 @@ What only the owner can do (each needs the Render workspace, the DNS zone, or a 
 1. **Pick the FQDN** `agora.<client>.jstem.io`. It is the OIDC issuer and permanent once any client binds to it.
 2. **Create the Blueprint** from `render.yaml` in the Render workspace (New > Blueprint). The dashboard prompts for every `sync: false` name: `AGORA_ISSUER` (the FQDN as `https://…`, no path), `OIDC_RSA_PRIVATE_KEY` (run `manage.py generate_oidc_key` locally, paste the PEM, vault the copy), `BREAKGLASS_LOGIN_PATH` (a random segment, vaulted with the break-glass password), `BREAKGLASS_ALERT_TO`, the `EMAIL_*` set on the cron service (set these **before** the first invite: a message that fails six times is marked failed, not retried forever), and `OIDC_CLIENTS_FILE` / `STEMCELL_SUITE_*` (leave empty for a standalone kernel with no suite app).
 3. **Add the custom domain** `agora.<client>.jstem.io` to `agora-web` and create the DNS record Render shows (a CNAME in the jstem.io zone); wait for the certificate.
-4. **First admin and break-glass** from the Render shell (see "First deploy" above). Vault the break-glass password with its path.
+4. **First owner and break-glass** from the Render shell (see "First deploy" above). Vault the break-glass password with its path.
 
 Then run the smoke test from the same shell. It uses the real HTTP surface plus the database, so it needs the service's environment:
 
 ```
-SMOKE_ADMIN_EMAIL=… SMOKE_ADMIN_PASSWORD=… python tools/smoke_launch.py --base-url https://agora.<client>.jstem.io
+SMOKE_OWNER_EMAIL=… SMOKE_OWNER_PASSWORD=… python tools/smoke_launch.py --base-url https://agora.<client>.jstem.io
 ```
 
-Add `--breakglass` (with `BREAKGLASS_PASSWORD` set) to also exercise the break-glass sign-in; that uses the account up, so run `rotate_breakglass --generate` straight afterwards and re-vault. The run creates throwaway `smoke-<stamp>` tenants and users (nothing is deleted); retire the tenants from the platform console, and deactivate the three `…@smoke.example` users, once it passes. Run it on a deployment being launched, never on one that holds client data.
+Add `--breakglass` (with `BREAKGLASS_PASSWORD` set) to also exercise the break-glass sign-in; that uses the account up, so run `rotate_breakglass --generate` straight afterwards and re-vault. The run creates, in the owner's tenant, two throwaway sites and two `…@smoke.example` users, plus one throwaway second tenant `smoke-other-<stamp>` (nothing is deleted): retire the sites from the Sites page and deactivate the users from People once it passes, and retire the second tenant from the shell (`tenancy.set_tenant_active`; there is no in-app way to retire a tenant). Run it on a deployment being launched, never on one that holds client data.
 
 ## Routine operations
 

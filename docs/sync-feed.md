@@ -11,7 +11,7 @@ Agora is the **only writer** of users, tenants, org nodes and grants. A client a
 - One-directional: nothing a client sends changes Agora. The only write path into the cache is the sync worker.
 - Two paths, one page. Changes are **pushed** to the consumer as they commit ([sync-push.md](sync-push.md)); this endpoint is **pulled** for the first fill, after a reset, to close a gap the push showed, and as a slow safety check. A pushed page and a pulled page have exactly the same shape, built by the same code, and are applied by the same rule (below). A client that was down catches up from its cursor by either path.
 - Replay-safe: every page carries the **current** state of each entity that changed, never a delta of a delta, and a page is applied only when it follows the cache's own cursor, so applying a page twice, or an old page that was overtaken, changes nothing. There are no tombstones: users, tenants and nodes are deactivated (`is_active: false`), never deleted.
-- Per audience: a feed client belongs to one audience module (`moab`, `canopy`). It receives only that module's roles in `grants`. Platform roles (`agora.*`) never appear in any feed.
+- Per audience: a feed client belongs to one audience module (`moab`, `canopy`). It receives only that module's roles in `grants`. Kernel roles (`agora.*`: tenant owner and admin, locations) never appear in any feed.
 - Not carried: locations. Agora is the system of record for them, but a location machine API is a later tier's work (K2/S5). A client that needs locations today does not get them from this feed.
 
 ## Endpoint and authentication
@@ -51,7 +51,7 @@ Errors: `401` (`invalid_token`) bad or expired token; `403` (`insufficient_scope
   "has_more": false,
   "policy": {"cached_login_max_age_seconds": 28800},
   "tenants": [
-    {"id": "f3a0…", "slug": "acme", "name": "Acme Foods", "is_platform": false, "is_active": true}
+    {"id": "f3a0…", "slug": "acme", "name": "Acme Foods", "is_active": true}
   ],
   "nodes": [
     {"id": "9b21…", "tenant": "f3a0…", "parent": null, "kind": "corporate", "name": "Acme Foods", "is_active": true},
@@ -81,6 +81,7 @@ Errors: `401` (`invalid_token`) bad or expired token; `403` (`insufficient_scope
 | `next_cursor` | Position of the last change included in this page (equals `after` for an empty page). Send it back as `after`. |
 | `has_more` | `next_cursor < head`: pull again immediately. |
 | `policy` | Settings the consumer follows, provisioned on Agora per deployment. Today one: `cached_login_max_age_seconds` (default 28800, eight hours), the longest a cache may go without being confirmed current before cached login is refused (see Cached login). Present in every page; use the value of the last page applied. |
+| `tenants[]` | Each tenant object is `{id, slug, name, is_active}`. An `is_platform` flag existed in early builds and was removed with the in-app platform layer (stemcell-agora#21): a client that cached it should drop the column (a missing flag means false). |
 | `tenants[]`, `nodes[]`, `users[]` | Current state of each entity that changed in this page. A user row appears when that user's identity, membership or grants changed, **or when a node or tenant that affects their reach changed**. Absence of a row means "unchanged", never "removed". |
 | `users[].sub` | The stable user id, the OIDC `sub`. Key the cache by it; email can change. |
 | `users[].tenants` | Active tenant memberships (ids). Empty for an inactive user. |
@@ -137,7 +138,7 @@ The cache is local tables in the client's own database. Suggested shape (names a
 
 | Table | Key | Columns |
 | --- | --- | --- |
-| `identity_tenant` | `id` | slug, name, is_platform, is_active |
+| `identity_tenant` | `id` | slug, name, is_active |
 | `identity_node` | `id` | tenant_id, parent_id, kind, name, is_active |
 | `identity_user` | `sub` | email (lower-case, indexed), name, is_active, password_hash (nullable), tenants (array or join table), grants (JSON) |
 | `identity_sync_state` | single row | cursor, epoch, `max_age_seconds` (from `policy`), `last_contact_at`, `outage_since`, `reconcile_needed`, last_error |

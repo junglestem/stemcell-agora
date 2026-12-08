@@ -1,11 +1,14 @@
 """Test fixtures for the kernel, built ONLY through app services (never models), so a test exercises the same paths the UI does.
 
-`World` is a platform tenant with one platform administrator, and a customer tenant, Acme, with a corporate root and two sites:
+`World` is one tenant, Acme, provisioned the way a deploy does it (`access.bootstrap_tenant`), with a corporate root and two sites:
 
-    platform (tenant)            acme (tenant)
-      jungle (corporate)           Acme Corp (corporate)  <- olive: tenant_owner
-        padmin: platform_admin       |-- North (site)
-        psupport: platform_support   `-- South (site)
+    acme (tenant)
+      Acme Corp (corporate)  <- olive: tenant_owner
+        |-- North (site)
+        `-- South (site)
+
+There is no authority above the tenant owner, so there is no fixture for one. `second_tenant` adds a second, unrelated tenant to
+exercise the hard tenant boundary.
 """
 from functools import lru_cache
 
@@ -51,23 +54,12 @@ def member(actor, tenant, email: str, *roles, name: str = "", password: str = PA
 
 class World:
     def __init__(self):
-        self.platform, self.platform_root = _tenant_and_root(access.bootstrap_platform("padmin@jungle.example", "Pat Admin", PASSWORD))
-        self.padmin = accounts.get_by_email("padmin@jungle.example")
-        self.psupport = member(self.padmin, self.platform, "psupport@jungle.example", (self.platform_root, "agora.platform_support"))
-        self.acme = access.create_tenant(self.padmin, "Acme", "acme", "olive@acme.example", "Olive Owner")
+        self.acme, self.olive = access.bootstrap_tenant("Acme", "acme", "olive@acme.example", "Olive Owner", PASSWORD)
         self.acme_root = tenancy.root_of(self.acme)
-        self.olive = accounts.get_by_email("olive@acme.example")
-        accounts.set_password(self.olive, PASSWORD)
-        self.loc_north = locations.create_site(self.padmin, self.acme, "production_site", name="North", **ADDRESS)
-        self.loc_south = locations.create_site(self.padmin, self.acme, "facility", name="South", **ADDRESS)
+        self.loc_north = locations.create_site(self.olive, self.acme, "production_site", name="North", **ADDRESS)
+        self.loc_south = locations.create_site(self.olive, self.acme, "facility", name="South", **ADDRESS)
         self.north, self.south = self.loc_north.node, self.loc_south.node
 
     def second_tenant(self, slug="globex", owner="gina@globex.example"):
-        tenant = access.create_tenant(self.padmin, slug.title(), slug, owner, "Gina Owner")
-        accounts.set_password(accounts.get_by_email(owner), PASSWORD)
-        return tenant, accounts.get_by_email(owner), tenancy.root_of(tenant)
-
-
-def _tenant_and_root(result):
-    tenant, _user = result
-    return tenant, tenancy.root_of(tenant)
+        tenant, gina = access.provision_tenant(slug.title(), slug, owner, "Gina Owner", PASSWORD)
+        return tenant, gina, tenancy.root_of(tenant)

@@ -11,11 +11,12 @@ from pathlib import Path
 
 CATALOG_PATH = Path(__file__).with_name("catalog.toml")
 
-PLATFORM, TENANT = "platform", "tenant"
 CORPORATE_ONLY, ANYWHERE = "corporate", "any"
 
 TENANT_OWNER = "agora.tenant_owner"
-PLATFORM_ADMIN = "agora.platform_admin"
+
+
+ALLOWED_FIELDS = {"module", "placement", "identity_class", "label", "permissions", "can_grant"}
 
 
 class CatalogError(ValueError):
@@ -26,9 +27,7 @@ class CatalogError(ValueError):
 class Role:
     key: str
     module: str
-    scope: str
     placement: str
-    reach_all: bool
     identity_class: bool
     label: str
     permissions: frozenset
@@ -63,8 +62,10 @@ def parse(text: str) -> Catalog:
         module = body["module"]
         if module not in modules or not key.startswith(module + "."):
             raise CatalogError(f"{key}: must be prefixed by its module key and the module must exist")
-        if body["scope"] not in (PLATFORM, TENANT) or body["placement"] not in (CORPORATE_ONLY, ANYWHERE):
-            raise CatalogError(f"{key}: bad scope or placement")
+        if body["placement"] not in (CORPORATE_ONLY, ANYWHERE):
+            raise CatalogError(f"{key}: bad placement")
+        if set(body) - ALLOWED_FIELDS:
+            raise CatalogError(f"{key}: unknown field(s) {sorted(set(body) - ALLOWED_FIELDS)} (there is no scope or reach: authority never crosses a tenant)")
         grants = set()
         for pattern in body.get("can_grant", []):
             matched = {k for k in keys if fnmatchcase(k, pattern)}
@@ -72,8 +73,7 @@ def parse(text: str) -> Catalog:
                 raise CatalogError(f"{key}: can_grant entry {pattern!r} matches no role")
             grants |= matched
         roles[key] = Role(
-            key=key, module=module, scope=body["scope"], placement=body["placement"],
-            reach_all=body.get("reach") == "all", identity_class=bool(body.get("identity_class")), label=body["label"],
+            key=key, module=module, placement=body["placement"], identity_class=bool(body.get("identity_class")), label=body["label"],
             permissions=frozenset(body.get("permissions", [])), can_grant=frozenset(grants),
         )
     catalog = Catalog(roles=roles, modules=modules)
@@ -92,12 +92,6 @@ def invariant_problems(catalog: Catalog) -> list[str]:
             if not target.can_grant <= role.can_grant:
                 extra = sorted(target.can_grant - role.can_grant)
                 problems.append(f"{role.key} may grant {granted}, whose own grant list exceeds its own: {extra}")
-            if role.scope == TENANT and target.scope == PLATFORM:
-                problems.append(f"tenant-scope role {role.key} may grant platform-scope role {granted}")
-        if role.scope == PLATFORM and role.module in catalog.audiences:
-            problems.append(f"platform-scope role {role.key} belongs to an audience module (it would reach client tokens)")
-        if role.reach_all and role.scope != PLATFORM:
-            problems.append(f"{role.key}: only platform-scope roles may have reach = all")
         if role.identity_class and not all(p.startswith("identity.") for p in role.permissions):
             problems.append(f"{role.key}: an identity-class role carries only identity.* permissions (admin does not imply use)")
         if role.module in catalog.audiences and role.permissions:

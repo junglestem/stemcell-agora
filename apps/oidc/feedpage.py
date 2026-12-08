@@ -43,7 +43,7 @@ def build_page(profile, after: int, limit: int, *, with_hashes: bool) -> dict:
             "password_hash": u.password if (with_hashes and u.is_active and grants and u.has_usable_password()) else None,
         })
     tenant_rows = [
-        {"id": str(t.pk), "slug": t.slug, "name": t.name, "is_platform": t.is_platform, "is_active": t.is_active}
+        {"id": str(t.pk), "slug": t.slug, "name": t.name, "is_active": t.is_active}
         for t in tenancy.tenants_by_ids(ids["tenant"]).values()
     ]
     node_rows = [

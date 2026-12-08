@@ -10,13 +10,6 @@ class InviteForm(forms.Form):
     email = forms.EmailField()
 
 
-class TenantForm(forms.Form):
-    name = forms.CharField(max_length=200, label="Tenant name")
-    slug = forms.SlugField(max_length=40, required=False, help_text="Optional; derived from the name")
-    owner_name = forms.CharField(max_length=200, label="First owner's name")
-    owner_email = forms.EmailField(label="First owner's email")
-
-
 class RenameForm(forms.Form):
     name = forms.CharField(max_length=200)
 

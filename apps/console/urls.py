@@ -6,8 +6,6 @@ app_name = "console"
 
 urlpatterns = [
     path("", views.home, name="home"),
-    path("platform/", views.platform_home, name="platform"),
-    path("platform/audit/", views.platform_audit, name="platform_audit"),
     path("t/<slug:slug>/", views.tenant_home, name="tenant"),
     path("t/<slug:slug>/sites/", views.sites, name="sites"),
     path("t/<slug:slug>/sites/create/", views.site_create, name="site_create"),

@@ -64,9 +64,6 @@ class SignInTests(TestCase):
         support_pages = ["/login/", "/password/reset/"]
         self.client.post("/login/", {"email": w.olive.email, "password": testkit.PASSWORD})
         support_pages += ["/", "/t/acme/", "/t/acme/people/", "/t/acme/sites/", "/t/acme/locations/", "/t/acme/audit/", "/account/password/"]
-        self.client.logout()
-        self.client.post("/login/", {"email": w.padmin.email, "password": testkit.PASSWORD})
-        support_pages += ["/platform/", "/platform/audit/"]
         for page in support_pages:
             response = self.client.get(page, follow=True)
             self.assertNotIn(settings.BREAKGLASS_LOGIN_PATH, response.content.decode(), page)
@@ -163,7 +160,7 @@ class ScopeTests(TestCase):
             self.assertEqual(self.client.get(f"{HOME}{path}").status_code, 404, path)
 
     def test_it_cannot_reach_the_management_console(self):
-        for path in ("/platform/", "/t/acme/", "/t/platform/people/"):
+        for path in ("/t/acme/", "/t/acme/people/", "/t/acme/audit/"):
             self.assertIn(self.client.get(path).status_code, (302, 404))
 
     def test_the_app_imports_nothing_from_identity_or_rbac(self):

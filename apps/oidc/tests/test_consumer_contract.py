@@ -120,7 +120,7 @@ class ConsumerStoryTests(TestCase):
         # a deactivation reaches an established session at refresh, and the cache after its next pull
         refreshed = self.client.post("/token/", {"grant_type": "refresh_token", "refresh_token": token["refresh_token"], "client_id": audience, "client_secret": self.secrets[audience]})
         self.assertEqual(refreshed.status_code, 200)
-        access.set_user_active(w.padmin, ann, False)
+        access.set_user_active(w.olive, ann, False)
         refused = self.client.post("/token/", {"grant_type": "refresh_token", "refresh_token": refreshed.json()["refresh_token"], "client_id": audience, "client_secret": self.secrets[audience]})
         self.assertEqual((refused.status_code, refused.json()["error"]), (400, "invalid_grant"))
         self.assertIsNotNone(cache.login("ann@acme.example", testkit.PASSWORD))  # not synced yet: the documented revocation window
@@ -128,7 +128,7 @@ class ConsumerStoryTests(TestCase):
         self.assertIsNone(cache.login("ann@acme.example", testkit.PASSWORD))
         self.assertFalse(cache.users[str(ann.pk)]["is_active"])
         self.assertIsNone(cache.users[str(ann.pk)]["password_hash"])
-        access.set_user_active(w.padmin, ann, True)
+        access.set_user_active(w.olive, ann, True)
 
     def test_the_shipped_declaration_with_its_push_lines_enabled_pushes_a_change_and_a_revocation_to_each_cache(self):
         """Issue #8, push-on-change: uncommenting the example's `push_url` lines subscribes both apps; a change and a deactivation then reach
@@ -157,7 +157,7 @@ class ConsumerStoryTests(TestCase):
         with mock.patch("apps.oidc.push.post", route):
             push.deliver_due(clock)  # a new subscription's first push: a heartbeat at the head
             access.revoke_role(self.w.olive, self.ann, self.w.north, "canopy.viewer")
-            access.set_user_active(self.w.padmin, self.ann, False)
+            access.set_user_active(self.w.olive, self.ann, False)
             push.deliver_due(clock + timedelta(seconds=2))
         for audience, cache in caches.items():
             row = cache.users[str(self.ann.pk)]

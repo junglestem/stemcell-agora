@@ -22,7 +22,7 @@ The claim set carried by the OIDC ID token and `/userinfo`, and by every user ro
 
 Rules:
 
-- **Per-audience filtering.** A token issued to the Moab client holds only `moab.*` roles; Canopy's holds only `canopy.*`. The platform module (`agora.*`) is never an audience: platform and tenant-administration roles never appear in any token or feed.
+- **Per-audience filtering.** A token issued to the Moab client holds only `moab.*` roles; Canopy's holds only `canopy.*`. The kernel module (`agora.*`) is never an audience: tenant-administration and locations roles never appear in any token or feed.
 - **Inactive means empty.** A deactivated user, a user whose membership in the node's tenant ended, and grants on a retired node or tenant all yield no entry. A newly created site appears in the next token of a corporate-level holder with no re-grant; revocation shows in the next token.
 - **Size.** The claim is O(roles × sites): about 4 KB per role at 100 sites (UUID node ids). Fine for tens of sites; plan a size alarm before hundreds.
 - **Role keys** are `<module>.<role>` from the central catalog (`apps/access/catalog.toml`), a repo file changed by pull request. Canopy's keys (`canopy.admin`, `canopy.manager`, `canopy.viewer`) are confirmed against Canopy's own roles; Moab's `owner` and `operator` are confirmed and `moab.viewer` is a placeholder until the Moab cutover. See [../consumer-contract.md](../consumer-contract.md).

@@ -12,7 +12,7 @@
 <p class="muted">Removing them also removes their access here. Their account is not deleted.</p>
 {% endif %}
 {% if can_deactivate %}
-<h2>Account (platform)</h2>
+<h2>Account</h2>
 <div class="row">
   {% if person.is_active %}<form method="post" class="inline" action="{% url 'console:account_state' tenant.slug person.pk %}">{% csrf_token %}<input type="hidden" name="action" value="deactivate"><button type="submit">Deactivate account</button></form>
   {% else %}<form method="post" class="inline" action="{% url 'console:account_state' tenant.slug person.pk %}">{% csrf_token %}<input type="hidden" name="action" value="reactivate"><button type="submit">Reactivate account</button></form>{% endif %}

@@ -1,26 +1,36 @@
 # Identity, org tree and access (the policy path)
 
-Authority: the kernel committee report as amended by the owner's Dec 7 rulings (jstem-devops #53); where they differ, the rulings win. This page is the model as built in K1 (`apps/tenancy`, `apps/accounts`, `apps/access`).
+Authority: the kernel committee report as amended by the owner's Dec 7 rulings (jstem-devops #53) and the Dec 8 ruling that removed the in-app platform layer (stemcell-agora#21); where they differ, the rulings win. This page is the model as built (`apps/tenancy`, `apps/accounts`, `apps/access`).
 
 ## Shapes
 
-- **Tenant**: the hard boundary. A client company is a tenant; so is the reserved **platform tenant**, which holds jungleSTEM's own staff.
+- **Tenant**: the hard boundary. A client company is a tenant. One suite instance serves one client, so an instance normally holds exactly one tenant; the entity stays because membership and the delegation boundary hang off it.
 - **Org tree**: per tenant, a corporate root and site children (two levels; a database trigger enforces it, same tenant, and that a node never moves tenant).
 - **User**: one global identity (UUID `sub`, case-insensitive unique email), created in the first migration of a custom user model. **Never deleted**, only deactivated; the database refuses `DELETE`. **Membership** ties a user to a tenant (a person can belong to several) and is itself ended, not deleted.
 - **Grant**: user × org node × **named per-module role** (`moab.operator`, `agora.tenant_admin`). Roles come from the central catalog `apps/access/catalog.toml`, a repo file changed by pull request. A grant is valid only while the node, the tenant and the user's membership are active.
-- **Platform authority is a platform tenant holding ordinary grants** (`agora.platform_admin`, `agora.platform_support`): no admin boolean exists anywhere (an architecture test fails if one appears). Their `reach = all` lets them act across tenants, and every such act is audited naming both tenants.
+- **There is no platform layer.** The **tenant owner** (`agora.tenant_owner`) is the top in-app authority. No role, permission, tenant or console scope sits above a tenant, nothing reaches across tenants, and no admin boolean exists anywhere (architecture tests assert the absence of each: `config/test_kernel_arch.py`). Who absorbed what the platform tier used to do:
+
+  | Function | Now |
+  | --- | --- |
+  | Create a tenant and its first owner | **Deploy-time provisioning from the CLI**: `manage.py bootstrap_tenant` ([deploy.md](deploy.md)). Runs once, refuses when any tenant exists, writes one actor-less audit entry. No UI, no service another module may call. |
+  | Retire or restore a tenant | Infrastructure (the shell). Not an in-app act. |
+  | Create and retire operating sites | The tenant owner (`identity.sites.manage`). |
+  | Deactivate and reactivate an account, correct or pseudonymize a name | The tenant owner (`identity.accounts.manage`), for an account **whose authority sits entirely inside their tenant** (see below). |
+  | Read everything / act across tenants | Nobody. Each audit trail is one tenant's. |
+  | jungleSTEM's own in-app access, where needed | An ordinary **named membership in the client tenant holding `agora.tenant_admin`**: invited by the client's tenant owner, visible in their audit log, revocable by them. jungleSTEM's other access is infrastructure: Render, the repo, management commands, [break-glass](breakglass.md). |
 
 ## Semantics
 
 - **Access implies downward.** A role at a node is the same role at every active descendant, never up or sideways. There are **no deny rules** in v1. The resolver expands this once (`apps/access/resolver.py`); tokens and the sync feed carry the expanded result ([schema/claims-v1.md](schema/claims-v1.md)).
-- **Named roles with `can_grant` ceilings.** A role lists the roles its holder may assign and revoke. The catalog is checked at load and by tests: the lists are closed under delegation (nobody can mint a role stronger than their own), platform roles are never tenant-grantable, and **administration does not imply use** (tenant owner and admin carry only identity permissions, no module-use role).
+- **Named roles with `can_grant` ceilings.** A role lists the roles its holder may assign and revoke. The catalog is checked at load and by tests: the lists are closed under delegation (nobody can mint a role stronger than their own), no role has a scope or reach beyond its own tenant, and **administration does not imply use** (tenant owner and admin carry only identity permissions, no module-use role).
 - **Delegated administration stays inside the subtree.** A tenant owner administers their tenant; a site administrator only their site and below. The tenant boundary is hard: a tenant admin cannot see, grant to or reference another tenant's nodes or users, and gets a 404, not a refusal that reveals existence.
 - **No self-escalation.** Changing your own grants or membership is always refused, and an authorization failure is reported before any structure check, so the reason cannot be used to probe.
-- **Last-holder guards.** The last tenant owner and the last platform administrator cannot be removed or deactivated.
+- **Last-owner guard.** The last tenant owner cannot be removed or deactivated, by anyone: there is no one above them to do it. Replace an owner by adding a second one first.
+- **Account lifecycle follows the hierarchy.** A tenant owner may deactivate and reactivate an account (never delete it: the identity remains the audit anchor, and deactivation revokes tokens and ends sessions) when the account's authority sits **entirely within their tenant**: its only active membership is in that tenant and it holds no grant anywhere else. An account that also reaches another tenant is refused (`outside_tenant`). Never self. Every such change is audited in the owner's tenant.
 
 ## One policy path, one audit
 
-Every grant, membership, user-lifecycle, tenant and structure change goes through `apps.access.services` (and locations through `apps.locations.services`, which calls it). Nothing else may call the policy-free primitives in accounts and tenancy: an AST test fails the build if it does. Each change writes an `AuditEntry` (actor, actor's tenant, target, node, action, detail, and `cross_tenant` for platform reach) **in the same transaction**; the audit table is append-only (the database refuses update, delete and truncate).
+Every grant, membership, user-lifecycle, tenant and structure change goes through `apps.access.services` (and locations through `apps.locations.services`, which calls it). Nothing else may call the policy-free primitives in accounts and tenancy: an AST test fails the build if it does. Each change writes an `AuditEntry` (actor, tenant, target, node, action, detail) **in the same transaction**; the actor-less exceptions are the deploy-time `bootstrap.tenant` entry and the upgrade migration's entries (`detail.via = "migration"`). Rows written before stemcell-agora#21 may carry `cross_tenant: true` and a platform `actor_tenant`: they are history and are not rewritten; the audit table is append-only (the database refuses update, delete and truncate).
 
 The identity feed does not rely on this discipline alone: database triggers record a feed change for any write that touches identity, whichever code made it ([sync-feed.md](sync-feed.md)).
 
@@ -28,11 +38,11 @@ The identity feed does not rely on this discipline alone: database triggers reco
 
 One location model; Agora is the system of record. **A production site is a location type, nothing more** (`kind` is `production_site`, `facility` or `customer_site`). Operating sites (production site, facility) have a 1:1 org node created in the same transaction, which is how grants reach them; customer sites have no node. Downstream associations (gateways, workflow instances, constraints) belong to later tiers and are not on the entity. Rows are archived, never deleted.
 
-Permissions: `platform.sites.manage` creates and retires sites; `locations.manage` at the site's node (or the tenant root for customer locations) edits; `locations.view` reads.
+Permissions: `identity.sites.manage` (the tenant owner) creates and retires operating sites; `locations.manage` at the site's node (or the tenant root for customer locations) edits and archives customer locations; `locations.view` reads. Administration does not imply use: the owner shapes the org tree but reads and edits locations only if a locations role is granted to them by another owner.
 
 ## The console
 
-One HTMX UI, `apps.console`, at two authority scopes (platform, and one tenant). A control the viewer's authority does not allow is **not rendered**; it is not disabled or greyed. A test asserts that no page carries a `disabled` attribute and that a tenant owner's pages lack the platform controls. There is no Django admin.
+One HTMX UI, `apps.console`, at tenant scope only (`/t/<slug>/`). A control the viewer's authority does not allow is **not rendered**; it is not disabled or greyed. A test asserts that no page carries a `disabled` attribute and that owner-only controls are absent for everyone else. There is no platform scope and no Django admin.
 
 ## Email
 
@@ -41,3 +51,14 @@ Transactional email goes through the outbox only (`apps.outbox`): the policy pat
 ## Not in K1 (deferred on purpose)
 
 Licensing or entitlements (owner ruling: billing lives outside the app); TOTP/2FA; a locations machine API and DRF; token introspection; deny rules; pruning of the feed log.
+
+## Upgrading an instance that was bootstrapped with the platform layer
+
+Migrations `access.0003_retire_platform_layer` then `tenancy.0003_remove_is_platform` run with the normal deploy (`migrate` is the pre-deploy step). They retire the old construct as **data** and mint no authority:
+
+- every grant of `agora.platform_admin` / `agora.platform_support` is revoked (one actor-less audit entry each, `detail.via = "migration"`);
+- every active membership in the platform tenant ends (audited), and the platform tenant and its corporate node are **retired**, not deleted (audit rows reference them);
+- the `is_platform` column and its uniqueness constraint are dropped. The tenant stays in the database as an ordinary retired tenant (slug `platform`) and appears in the identity feed as `is_active: false`; the tenant object no longer carries `is_platform` ([sync-feed.md](sync-feed.md));
+- the client tenant, its owner, its grants and everything else are untouched.
+
+The first platform administrator's account survives intact (same id and `sub`, still active, still able to sign in, full audit history) but holds **no standing**: no membership, no grant, no tenant visible in the console. Nothing converts them into a client-tenant member. If jungleSTEM needs in-app access, the client's tenant owner invites them and grants `agora.tenant_admin`. `bootstrap_tenant` refuses on an upgraded instance (a tenant exists).

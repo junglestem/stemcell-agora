@@ -1,0 +1,103 @@
+#!/usr/bin/env bash
+# Run the tests job inside a per-job container (the container-tier CI standard, jstem-devops #54).
+#
+# One invocation = one disposable sandbox:
+#   - a private Docker network, named for this job, with nothing published to the host (no host ports);
+#   - a Postgres 16 sidecar on that network, reachable only as `postgres:5432`, data on tmpfs;
+#   - a job container on the same network: non-root, all capabilities dropped, no docker socket, no host mounts,
+#     no runner environment or token; the checkout is copied in (docker cp), never bind-mounted, so nothing the
+#     job writes lands in the runner's persistent workspace;
+#   - an EXIT/INT/TERM trap that removes all three, so teardown happens at job end whether the job passed, failed or was cancelled.
+# Two invocations on one host share nothing but the daemon: different networks, names, filesystems.
+set -euo pipefail
+
+here=$(cd "$(dirname "$0")" && pwd)
+workspace=${GITHUB_WORKSPACE:-$(git -C "$here" rev-parse --show-toplevel)}
+job="${GITHUB_RUN_ID:-local}-${GITHUB_RUN_ATTEMPT:-1}-$(date +%s)-$$"
+net="ci-net-$job"
+pg="ci-pg-$job"
+ctr="ci-job-$job"
+img="agora-ci:$(sha256sum "$here/Dockerfile" | cut -c1-12)"
+labels=(--label "ci.sandbox=1" --label "ci.job=$job")
+
+MEM_LIMIT=${SANDBOX_MEMORY:-3g}
+CPU_LIMIT=${SANDBOX_CPUS:-4}
+
+# Workflow env wins. Defaults let a local invocation reach the same throwaway CI settings.
+: "${DJANGO_SECRET_KEY:=ci-only-not-a-secret}"
+: "${AGORA_ISSUER:=https://agora.ci.jstem.io}"
+
+declare -A secs
+mark=$(date +%s.%N)
+lap() { local now; now=$(date +%s.%N); secs[$1]=$(awk -v a="$now" -v b="$mark" 'BEGIN{printf "%.1f", a-b}'); mark=$now; }
+
+started=0
+teardown() {
+  local rc=$?
+  trap - EXIT INT TERM
+  [ "$started" = 1 ] && [ -z "${secs[run]:-}" ] && lap run   # a failed or cancelled run still reports how long it ran
+  mark=$(date +%s.%N)
+  docker rm -f -v "$ctr" "$pg" >/dev/null 2>&1 || true
+  docker network rm "$net" >/dev/null 2>&1 || true
+  lap teardown
+  echo "sandbox-timing job=$job network=${secs[network]:-0} postgres=${secs[postgres]:-0} image=${secs[image]:-0} copy_in=${secs[copy_in]:-0} run=${secs[run]:-0} teardown=${secs[teardown]:-0} (seconds)"
+  exit "$rc"
+}
+trap teardown EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+# bash only runs a trap between commands, so long-running docker calls below are run as a background child and waited
+# on: `wait` is interrupted by a trapped signal, which is what makes cancelling the step tear the sandbox down at once.
+
+echo "::group::Sandbox: private network and Postgres"
+echo "host=$(hostname) machine-id=$(cat /etc/machine-id)"
+docker network create "${labels[@]}" "$net" >/dev/null
+lap network
+docker run -d --name "$pg" --network "$net" --network-alias postgres "${labels[@]}" \
+  --cap-drop ALL --cap-add CHOWN --cap-add DAC_OVERRIDE --cap-add FOWNER --cap-add SETGID --cap-add SETUID \
+  --security-opt no-new-privileges --memory 1g --pids-limit 512 \
+  --tmpfs /var/lib/postgresql/data:rw,mode=1777,size=1g \
+  -e POSTGRES_USER=agora -e POSTGRES_PASSWORD=agora -e POSTGRES_DB=agora \
+  postgres:16 >/dev/null
+for i in $(seq 1 60); do
+  docker exec "$pg" pg_isready -U agora -d agora >/dev/null 2>&1 && break
+  [ "$i" = 60 ] && { echo "postgres did not become ready" >&2; docker logs "$pg" >&2; exit 1; }
+  sleep 1
+done
+lap postgres
+echo "network=$net postgres=$pg (no host ports published)"
+echo "published-ports=[$(docker port "$pg" | tr '\n' ' ')]"
+echo "port-bindings=$(docker inspect -f '{{json .HostConfig.PortBindings}}' "$pg")"
+echo "networks=$(docker inspect -f '{{range $k, $v := .NetworkSettings.Networks}}{{$k}} {{end}}' "$pg")"
+echo "::endgroup::"
+
+echo "::group::Sandbox: CI image $img"
+if ! docker image inspect "$img" >/dev/null 2>&1; then
+  echo "building $img (cold: first run on this host, or the Dockerfile changed)"
+  docker build --quiet -t "$img" "$here"
+fi
+lap image
+echo "::endgroup::"
+
+echo "::group::Sandbox: copy the checkout in"
+docker create --name "$ctr" --network "$net" "${labels[@]}" \
+  --user "$(id -u):$(id -g)" \
+  --cap-drop ALL --security-opt no-new-privileges \
+  --memory "$MEM_LIMIT" --memory-swap "$MEM_LIMIT" --cpus "$CPU_LIMIT" --pids-limit 2048 \
+  --tmpfs /tmp:rw,exec,mode=1777,size=2g \
+  -e HOME=/tmp/home -e CI=true -e GITHUB_ACTIONS=true -e PYTHONUNBUFFERED=1 \
+  -e DJANGO_SECRET_KEY -e AGORA_ISSUER \
+  -e DATABASE_URL=postgres://agora:agora@postgres:5432/agora \
+  "$img" bash tools/ci/sandbox/inner-tests.sh >/dev/null
+docker cp "$workspace/." "$ctr:/work"
+lap copy_in
+echo "job-container=$ctr port-bindings=$(docker inspect -f '{{json .HostConfig.PortBindings}}' "$ctr")"
+echo "::endgroup::"
+
+echo "Sandbox: running the tests job inside $ctr"
+started=1
+docker start -a "$ctr" &
+attach=$!
+wait "$attach" && rc=0 || rc=$?
+lap run
+[ "$rc" = 0 ] || exit "$rc"

@@ -47,4 +47,4 @@ Dependencies are declared in `pyproject.toml`; `requirements.txt` and `requireme
 
 ## CI
 
-One workflow, five required checks named exactly: `contracts`, `tests`, `sec-gitleaks`, `sec-pip-audit`, `sec-semgrep`, on `[self-hosted, herd]` runners. Secrets are env/vault only; gitleaks gates every commit.
+One workflow, five required checks named exactly: `contracts`, `tests`, `sec-gitleaks`, `sec-pip-audit`, `sec-semgrep`, on `[self-hosted, herd]` runners. The `tests` job runs in a per-job container on a private Docker network with its own Postgres, reached as `postgres:5432`; no service port is published on the host. Secrets are env/vault only; gitleaks gates every commit.

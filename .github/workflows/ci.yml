@@ -32,38 +32,16 @@ jobs:
   tests:
     runs-on: [self-hosted, herd, ubuntu]
     timeout-minutes: 20
-    services:
-      postgres:
-        image: postgres:16
-        env:
-          POSTGRES_USER: agora
-          POSTGRES_PASSWORD: agora
-          POSTGRES_DB: agora
-        ports: ["5432:5432"]
-        options: >-
-          --health-cmd "pg_isready -U agora"
-          --health-interval 5s
-          --health-timeout 5s
-          --health-retries 10
-    env:
-      DATABASE_URL: postgres://agora:agora@localhost:5432/agora
+    # Container tier (jstem-devops #54): the job runs inside its own job container on a per-job private Docker network,
+    # with its own Postgres reachable only as postgres:5432. No port is published on the host, so concurrent tests jobs
+    # on one box (any repo) share nothing: no port collisions, no cross-job data. Everything is torn down at job end.
+    # See tools/ci/sandbox/run-job.sh.
     steps:
       - uses: actions/checkout@v7.0.1
-      - uses: actions/setup-python@v7.1.0
         with:
-          python-version: ${{ env.PYTHON_VERSION }}
-          cache: pip
-          cache-dependency-path: requirements.txt
-      - run: pip install -r requirements.txt
-      - name: Django system check
-        run: python manage.py check
-      - name: Migrations are in sync with models
-        run: python manage.py makemigrations --check --dry-run
-      - name: Deploy-posture check (a key-less issuer fails closed; the CI key is generated here, never stored)
-        run: |
-          OIDC_RSA_PRIVATE_KEY="$(python manage.py generate_oidc_key)" python manage.py check --deploy --fail-level ERROR
-      - name: Test suite (RBAC semantics, sync feed, issuer, break-glass, console, locations, outbox)
-        run: python manage.py test --noinput
+          persist-credentials: false # the job container gets a copy of the checkout; keep the token out of it
+      - name: Tests in a per-job container (private network, own Postgres, no published ports)
+        run: tools/ci/sandbox/run-job.sh
 
   contracts:
     runs-on: [self-hosted, herd]

@@ -20,7 +20,7 @@ def _safe_next(request, default="/"):
 
 @never_cache
 def login_view(request):
-    reauth = bool(request.GET.get("reauth"))  # the issuer sets this for prompt=login / max_age: a signed-in user must sign in again
+    reauth = request.GET.get("reauth") == "1"  # the issuer sets this for prompt=login / max_age: a signed-in user must sign in again
     if request.user.is_authenticated and not reauth:
         return redirect(_safe_next(request))
     form = LoginForm(request.POST or None)

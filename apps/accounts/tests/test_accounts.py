@@ -117,6 +117,20 @@ class SignInTests(TestCase):
 
 
 @override_settings(EMAIL_BACKEND="django.core.mail.backends.locmem.EmailBackend")
+class ReauthParameterTests(TestCase):
+    """`?reauth=1` (set only by the issuer) makes a signed-in user sign in again; any other value is not a request to."""
+
+    def setUp(self):
+        accounts.create_user("sam@example.com", "Sam", testkit.PASSWORD)
+        self.client.post("/login/", {"email": "sam@example.com", "password": testkit.PASSWORD})
+
+    def test_only_the_exact_value_forces_a_fresh_sign_in(self):
+        self.assertContains(self.client.get("/login/?reauth=1"), "Confirm it is you")
+        for value in ("0", "false", "nan", "", "yes"):
+            response = self.client.get("/login/", {"reauth": value})
+            self.assertEqual(response.status_code, 302, value)  # already signed in, not asked to confirm
+
+
 class SetPasswordAndResetTests(TestCase):
     def link(self):
         outbox.drain()

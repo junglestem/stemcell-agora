@@ -63,3 +63,17 @@ Not run locally: gitleaks and semgrep (no binary or Docker here); they run in CI
 ## For the cutover work
 
 [docs/sync-feed.md](../sync-feed.md) is the cache-side contract (schema, auth, pull loop and reset rule, cache tables, cached-login algorithm, limits); its JSON example is checked against the live feed by `apps/oidc/tests/test_docs.py`, and `ReferenceCache` in `apps/oidc/tests/support.py` is a working consumer.
+
+## Follow-up: PR #6 `sec-semgrep` failure
+
+Session: 91af4fb2-a38a-4b6f-9eae-3f008a3b1abe
+
+`sec-semgrep` failed on the first CI run of PR #6 with one blocking finding, `python.django.security.nan-injection` at `apps/accounts/views.py:23`: `reauth = bool(request.GET.get("reauth"))` typecasts user input. The other four required checks were not affected.
+
+**Root cause, not suppression.** The finding was fair about the code even if not exploitable: `bool("0")` and `bool("false")` are `True`, so any non-empty `?reauth=` value, including `0`, forced a signed-in user back through the login form. The only producer is the issuer's `AuthorizeView`, which always sends exactly `reauth=1`, so the fix is an exact match: `reauth = request.GET.get("reauth") == "1"`. No `nosemgrep` comment was added.
+
+**Test.** `ReauthParameterTests` in `apps/accounts/tests/test_accounts.py`: `?reauth=1` shows "Confirm it is you" to a signed-in user; `0`, `false`, `nan`, empty and `yes` do not (the user is redirected as already signed in). The existing step-up tests in `apps/oidc/tests/test_issuer.py` still pass.
+
+**Verification.** I ran the exact CI command locally with the pinned version (`semgrep==1.187.0` via `uv`, since Docker is not permitted on this machine): same 168 tracked files and 55 rules, 0 findings (it reported 1 on the CI run). Accounts and issuer tests pass. The earlier whole-suite run and `lint-imports` were unaffected by this one-line change; CI re-runs all five checks on the pushed commit.
+
+Local note: the bundled Postgres under `.localdb` had stopped between sessions; `tools/localdb.py` restarts it (a stale `postmaster.pid` had to be removed first).

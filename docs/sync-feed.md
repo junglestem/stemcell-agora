@@ -1,6 +1,6 @@
 # Identity sync feed: the cache-side contract (ruling 5)
 
-Status: v1, implemented in K1 (`apps/oidc`). Audience: the Moab and Canopy cutover work, which builds the consuming side against this page.
+Status: v1, implemented in K1 (`apps/oidc`). Audience: the Moab and Canopy cutover work, which builds the consuming side against this page. The whole consumer-facing surface (sign-in, claims, roles, this feed) is pinned on one page: [consumer-contract.md](consumer-contract.md).
 Reference consumer: `ReferenceCache` in `apps/oidc/tests/support.py` (about thirty lines; the feed tests drive it, so this contract is executed, not just described).
 The shapes quoted here are checked against the live feed by `apps/oidc/tests/test_docs.py`.
 

@@ -244,6 +244,7 @@ OAUTH2_PROVIDER = {
     "REFRESH_TOKEN_REUSE_PROTECTION": True,
     "ALLOWED_REDIRECT_URI_SCHEMES": ["https", "http"] if DEBUG else ["https"],
     "OIDC_RP_INITIATED_LOGOUT_ENABLED": False,
+    "OIDC_RESPONSE_TYPES_SUPPORTED": ["code"],  # what discovery advertises: the only flow any client here uses (no hybrid, no implicit)
 }
 
 # --- Break-glass (suite standard, Dec 7, 2026): separate, unadvertised local login path; narrow scope; every use logged ----

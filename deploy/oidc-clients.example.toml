@@ -1,0 +1,41 @@
+# The client declarations for one stack's Agora: Moab and Canopy, each as a relying party (web) plus its identity-feed cache (sync).
+# Secret-free by design; client secrets live in the vault (docs/oidc-clients.md). Issue #8.
+#
+# Use: copy this file, replace every <stack> with the stack's name (the FQDNs are agora.<stack>.jstem.io, moab.<stack>.jstem.io,
+# canopy.<stack>.jstem.io), and point OIDC_CLIENTS_FILE at the copy (a Render secret file). An unedited copy is refused by the
+# apply step (`<stack>` is not a valid host), so a placeholder cannot reach production.
+#
+# The callback path is part of the contract with the app (docs/consumer-contract.md): /oidc/callback/ for both. Redirect URIs match
+# exactly, https only, so a path change in an app is a change to this file first.
+#
+# Moab's entries are registered now and are not used until the Moab cutover resumes (Moab is paused by the owner); a registered
+# client that nothing signs in with holds no token and costs nothing. Leave `sync:credentials` out of a sync client only for an app
+# that will never implement cached login (ruling 5a); both apps here do, so both keep it.
+
+[[clients]]
+id = "canopy"
+name = "Canopy"
+kind = "web"
+audience = "canopy"
+redirect_uris = ["https://canopy.<stack>.jstem.io/oidc/callback/"]
+
+[[clients]]
+id = "canopy-sync"
+name = "Canopy identity cache"
+kind = "sync"
+audience = "canopy"
+scopes = ["sync:read", "sync:credentials"]
+
+[[clients]]
+id = "moab"
+name = "Moab"
+kind = "web"
+audience = "moab"
+redirect_uris = ["https://moab.<stack>.jstem.io/oidc/callback/"]
+
+[[clients]]
+id = "moab-sync"
+name = "Moab identity cache"
+kind = "sync"
+audience = "moab"
+scopes = ["sync:read", "sync:credentials"]

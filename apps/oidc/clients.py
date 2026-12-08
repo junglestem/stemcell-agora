@@ -21,6 +21,8 @@ from apps.access import services as access
 from .models import ClientProfile
 
 ID_RE = re.compile(r"[a-z0-9][a-z0-9-]{1,40}")
+# A redirect URI is a real origin and path. DOT accepts anything URL-shaped, including an unfilled `<stack>` placeholder from the example file.
+URI_RE = re.compile(r"https?://[A-Za-z0-9]([A-Za-z0-9.\-]*[A-Za-z0-9])?(:\d+)?(/[^\s<>{}]*)?")
 DEFAULT_SCOPES = {ClientProfile.WEB: ["openid", "profile", "email"], ClientProfile.SYNC: ["sync:read", "sync:credentials"]}
 
 
@@ -53,6 +55,9 @@ def parse(text: str) -> list[Declared]:
         if audience not in access.audiences():
             raise ClientConfigError(f"{cid}: audience must be a catalog module with audience = true, got {audience!r}")
         uris = tuple(raw.get("redirect_uris", ()))
+        for uri in uris:
+            if not URI_RE.fullmatch(uri):
+                raise ClientConfigError(f"{cid}: redirect URI {uri!r} is not a plain http(s) origin and path (an unfilled placeholder?)")
         if kind == ClientProfile.WEB and not uris:
             raise ClientConfigError(f"{cid}: a web client needs redirect_uris")
         if kind == ClientProfile.SYNC and uris:

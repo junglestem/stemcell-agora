@@ -14,11 +14,15 @@ Agora is the OIDC issuer for its own stack (`apps.oidc`, over `django-oauth-tool
 
 Deliberately **not** mounted: DOT's own management UI (a second identity write path), the device flow, introspection and RP-initiated logout (nothing in K1 uses them; machine consumers use the feed). Every RFC 9700 hardening gate in DOT is on, including hashed token storage at rest.
 
+Discovery advertises exactly what is supported (RS256 only, response type `code`, PKCE `S256`, the claims below), so a relying party that trusts it cannot be led to an algorithm or flow Agora does not run.
+
 Tokens: ID token and access token live `OIDC_TOKEN_SECONDS` (default 300); a refresh token lives `OIDC_REFRESH_SECONDS` (default a day). The claims are in [schema/claims-v1.md](schema/claims-v1.md). Access tokens are opaque; a relying party reads claims from the ID token or `/userinfo`.
 
 A deactivated user is refused at refresh and has every token and authorization grant revoked in the same transaction as the deactivation. `auth_time` is DOT's `last_login` for the user, so across several devices it reflects the latest sign-in, not the session's; do not use it as a per-session proof beyond what `prompt=login` already guarantees (the sign-in just happened).
 
 ## Declaring clients
+
+Moab's and Canopy's declarations (a web client and a sync client each) are ready to copy from [`deploy/oidc-clients.example.toml`](../deploy/oidc-clients.example.toml): replace `<stack>`; an unreplaced placeholder is refused. What those clients may rely on is pinned in [consumer-contract.md](consumer-contract.md).
 
 A stack's clients are a TOML file, `OIDC_CLIENTS_FILE`, applied by `manage.py sync_oidc_clients` on every deploy. The file holds **no secret**.
 
@@ -28,7 +32,7 @@ id = "moab"                      # lower-case letters, digits, "-"
 name = "Moab"
 kind = "web"                     # a relying party: authorization code + PKCE
 audience = "moab"                # a catalog module with audience = true; the token carries only this module's roles
-redirect_uris = ["https://moab.acme.jstem.io/oidc/callback/"]      # https only outside DEBUG; exact match
+redirect_uris = ["https://moab.acme.jstem.io/oidc/callback/"]      # a plain origin and path (no placeholders); https only outside DEBUG; exact match
 
 [[clients]]
 id = "moab-sync"
@@ -55,5 +59,23 @@ A `web` client's scopes are within `openid profile email` (default all three); a
 
 ## Relying-party notes (for Moab and Canopy)
 
-- Two issuer URLs may be needed: the public FQDN (what `iss` must equal and where the browser is sent) and a stack-internal address for back-channel calls to `/token/`, `/userinfo/`, JWKS and the feed.
+- One issuer URL: the public FQDN is what `iss` must equal, where the browser is sent, **and** where back-channel calls to `/token/`, `/userinfo/`, the JWKS and the feed go. A stack-internal address is not an option: the allowed hosts are the issuer's, so any other `Host` is refused with `400`.
 - The relying party keeps no local users and creates none on first login: it identifies a `sub`, takes `grants` from the ID token, and reads the rest from its feed cache ([sync-feed.md](sync-feed.md)). Authorization is `node_id in grants[role]`.
+
+## Bringing Moab and Canopy up on a stack (owner steps)
+
+These need the Render workspace and the vault, so they are the owner's, not a script's. They follow the first deployment (issue #7) and use only what [deploy.md](deploy.md) already sets up.
+
+1. **Declaration file.** Copy [`deploy/oidc-clients.example.toml`](../deploy/oidc-clients.example.toml), replace `<stack>`, and add it to `agora-web` as a Render secret file. Set `OIDC_CLIENTS_FILE` to its path (Render mounts secret files under `/etc/secrets/`). Not ready for Moab yet (it is paused)? Delete the `moab` and `moab-sync` blocks from your copy and add them back at the Moab cutover; nothing else changes.
+2. **Secrets.** The pre-deploy hook runs `sync_oidc_clients --vault-only`, which refuses a new client whose secret is not supplied. Generate one per declared client (`python -c "import secrets; print(secrets.token_urlsafe(48))"`), vault each, and set them on `agora-web`: `OIDC_CLIENT_SECRET_CANOPY`, `OIDC_CLIENT_SECRET_CANOPY_SYNC` (and `OIDC_CLIENT_SECRET_MOAB`, `OIDC_CLIENT_SECRET_MOAB_SYNC`). The same value goes into the matching app's own environment: the web client's secret for the browser sign-in, the sync client's for the feed worker.
+3. **Deploy**, then check the result from the Render shell: `manage.py shell -c "from apps.oidc import services; print([(c['client_id'], c['kind'], c['audience'], c['redirect_uris']) for c in services.list_clients()])"` lists the four clients and their callbacks.
+4. **Prove it** with a throwaway test user holding one role in the audience (created in the console), from anywhere that reaches the issuer:
+
+   ```
+   CONTRACT_WEB_SECRET=… CONTRACT_SYNC_SECRET=… CONTRACT_USER_EMAIL=… CONTRACT_USER_PASSWORD=… \
+     python tools/check_consumer_contract.py --base-url https://agora.<stack>.jstem.io --audience canopy \
+       --redirect-uri https://canopy.<stack>.jstem.io/oidc/callback/
+   ```
+
+   All checks must pass; it writes nothing in Agora. Deactivate the test user afterwards.
+5. A **client secret rotation** later is `sync_oidc_clients --rotate <id>` (or the break-glass console); roll the new value into the app first if downtime matters (section above).

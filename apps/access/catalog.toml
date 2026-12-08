@@ -19,7 +19,13 @@
 #   can_grant   the roles its holder may assign (and revoke) at nodes where the holder's authority applies. "prefix.*" expands.
 #
 # Audience modules for tokens: moab, canopy. `agora` is the kernel's own module and is never an audience.
-# The moab.* and canopy.* roles are the S0 spike's placeholders until the Moab and Canopy cutover work confirms their real roles.
+# Client roles (issue #8, checked against each app's own role model on Dec 8, 2026):
+#   canopy.*  CONFIRMED against Canopy's roles table and policy (apps/accounts/policy.py): admin, manager, viewer. The S0 placeholder
+#             canopy.operator is gone: Canopy has no such role. Canopy's corporate flag is NOT a role: it is where the grant sits
+#             (placement "any": a grant at the corporate node reaches every site, a grant at a site reaches that site).
+#   moab.*    owner and operator are Moab's real roles (apps/access seed). moab.viewer is still an S0 placeholder that Moab does not
+#             have, kept only until the Moab cutover (paused by the owner) confirms or removes it; nothing may depend on it.
+#             Moab's `anonymous` role is its local kiosk/public view, not an identity, and has no key here.
 
 version = 1
 
@@ -126,11 +132,19 @@ label = "Moab viewer"
 permissions = []
 can_grant = []
 
-[roles."canopy.operator"]
+[roles."canopy.admin"]
 module = "canopy"
 scope = "tenant"
 placement = "any"
-label = "Canopy operator"
+label = "Canopy administrator"
+permissions = []
+can_grant = []
+
+[roles."canopy.manager"]
+module = "canopy"
+scope = "tenant"
+placement = "any"
+label = "Canopy manager"
 permissions = []
 can_grant = []
 

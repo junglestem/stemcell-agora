@@ -36,15 +36,18 @@ button:hover { border-color:var(--accent); }
 button.primary { background:var(--accent-fill); color:var(--on-accent); border-color:var(--accent-fill); }
 button.primary:hover { background:var(--accent-fill-hover); border-color:var(--accent-fill-hover); }
 
-/* header: jungleSTEM logo and product name left, an action cluster (.topbar-end) right; edge to edge. */
-.topbar { display:flex; align-items:center; gap:1rem; padding:.7rem 1.25rem; width:100%; }
-.brand { display:flex; align-items:center; gap:.55rem; min-width:0; text-decoration:none; color:var(--text); }
+/* header: jungleSTEM logo, product name and tagline left, an action cluster (.topbar-end) right; edge to edge.
+   The lockup matches Moab's shell: the tagline is small muted italics, immediately beside the product name. */
+.topbar { display:flex; align-items:center; flex-wrap:wrap; gap:.6rem 1rem; padding:.7rem 1.25rem; width:100%; }
+/* The lockup keeps the logo and the product name (min-width:auto). Only the tagline may shrink, so a tight row ellipsizes it instead of collapsing the logo over the nav. */
+.brand { display:flex; align-items:center; gap:.55rem; flex:0 1 auto; text-decoration:none; color:var(--text); }
 .brand-logo { height:2.25rem; width:auto; flex:none; margin-block:-.375rem; transform:translateY(-17.7%); }
 /* Logo size and centring. The png is a 1024x333 box whose lettering is only a band of it: the STEM capitals are
    115px tall (34.5% of the box) and sit 17.7% of the box height below its centre. So the box is sized for the lettering,
-   and translateY(-17.7%) lifts the lettering onto the same centre line the flex row centres the product name on.
+   and translateY(-17.7%) lifts the lettering onto the same centre line the flex row centres the product name and tagline on.
    The negative block margin trims the transparent padding out of layout. */
 .brand-name { font-weight:600; letter-spacing:.04em; }
+.brand-tagline { color:var(--muted); font-size:.75rem; font-style:italic; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; min-width:0; }
 /* the logo follows the effective theme: the original (white lettering) on dark, the light variant (black lettering,
    the original's white text masked to black) on light. theme.js sets data-theme to the effective theme; the media rule
    keeps system-following without script. */
@@ -52,7 +55,7 @@ button.primary:hover { background:var(--accent-fill-hover); border-color:var(--a
 @media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) .logo-dark { display:inline; } :root:not([data-theme="light"]) .logo-light { display:none; } }
 :root[data-theme="dark"] .logo-dark { display:inline; }
 :root[data-theme="dark"] .logo-light { display:none; }
-.topbar-end { margin-left:auto; display:flex; align-items:center; gap:.6rem; }
+.topbar-end { margin-left:auto; display:flex; align-items:center; gap:.6rem; flex:none; }
 
 /* page body: a 56rem reading column under the edge-to-edge header */
 .page { flex:1; width:100%; max-width:56rem; margin:0 auto; padding:1rem 1.25rem 1.5rem; }
@@ -78,13 +81,18 @@ a.app-tile:focus-visible, a.app-tile-off:focus-visible { outline:2px solid var(-
   .app-tile span, .app-tile-off span { position:absolute; width:1px; height:1px; overflow:hidden; clip:rect(0 0 0 0); clip-path:inset(50%); white-space:nowrap; }
   .profile-name { display:none; }
 }
+@media (max-width:600px) {
+  .brand-tagline { display:none; } /* no room beside the logo, the name and the buttons */
+  .brand-name { display:none; } /* the icon bar's current tile says which app this is */
+  .topbar { gap:.5rem; } .topbar-end { gap:.3rem; }
+}
 
 /* profile section: sits immediately right of the icon bar */
 .profile { display:flex; align-items:center; gap:.5rem; margin-left:.4rem; }
 .avatar { display:inline-grid; place-items:center; width:1.9rem; height:1.9rem; border-radius:50%; background:var(--accent-fill); color:var(--on-accent); font-weight:600; font-size:.85rem; }
 .profile-name { font-size:.85rem; max-width:12rem; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 button.link { border:0; padding:0; background:none; color:var(--accent); text-decoration:underline; }
-.topnav { display:flex; gap:.25rem; margin-left:1rem; }
+.topnav { display:flex; gap:.25rem; margin-left:1rem; flex:none; }
 .topnav a { padding:.3rem .6rem; border-radius:6px; text-decoration:none; color:var(--text); font-size:.9rem; }
 .topnav a:hover { background:var(--bubble); }
 .topnav a[aria-current="page"] { color:var(--accent); background:var(--sel-bg); }

@@ -54,6 +54,8 @@ class ChromeTests(ConsoleBase):
         order = re.findall(r'data-app-id="(\w+)"', body)
         self.assertEqual(order, ["agora", "moab", "canopy", "bazaar"])
         self.assertLess(body.index("app-switcher"), body.index('class="profile"'))
+        self.assertEqual(body.count('<em class="brand-tagline">smarter systems, brilliant business.</em>'), 1)
+        self.assertLess(body.index("brand-tagline"), body.index("app-switcher"))
         self.assertIn('aria-current="true"', body)
         self.assertEqual(re.search(r'<a class="app-tile" href="[^"]*" data-app-switcher data-app-id="agora" aria-current="true"', body) is not None, True)
         self.assertEqual(body.count('class="app-tile-off"'), 3)  # nothing else adopted: greyed, linking to junglestem.com

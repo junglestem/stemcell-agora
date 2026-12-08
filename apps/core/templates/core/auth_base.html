@@ -1,0 +1,17 @@
+{% extends "core/base.html" %}
+{% comment %}The shared sign-in card, as in Moab (the pattern source, shell/auth.html) and Canopy (registration/auth_base.html): a full-bleed backdrop, one
+centred card and its branding strip. The login page and every anonymous step of the password flows sit in it, so they read as one place.
+Pages fill the `card` block. The logo sits in the strip beside the product name, as in the app header; the strip band is a fixed dark colour in
+both themes, so the original (white lettering) logo serves both. The page follows the effective theme (theme.js, before paint) but has no header,
+and so no theme control: it renders in the effective theme and offers no way to change it.{% endcomment %}
+{% load static %}
+{% block bodyclass %}login-page{% endblock %}
+{% block header %}{% endblock %}
+{% block main %}
+  <main class="login-wrap">
+    <div class="login-card">
+      <div class="login-branding"><a class="login-home" href="/" aria-label="jungleSTEM Agora"><img class="login-logo" src="{% static 'core/img/junglestem-logo.png' %}" alt="" width="1024" height="333"><span class="brand-name">Agora</span></a></div>
+{% block card %}{% endblock %}
+    </div>
+  </main>
+{% endblock %}

@@ -8,6 +8,8 @@
   --accent:#4c7520; --on-accent:#ffffff; --bubble:#eceee9;
   --accent-fill:#4c7520; --accent-fill-hover:#3b5b18;
   --sel-bg:#e6edd9; --on-dark-ink:brightness(.3); --danger:#a12a1f; --ok:#2f6b1f;
+  --login-card:#faf7f0; --focus-ring:#416d20; /* the shared sign-in card surface and field focus outline (Moab, Canopy) */
+  --field-line:#7a857d; /* input borders: >= 3:1 on the card (WCAG 1.4.11); --line is a hairline divider, too faint to outline a field */
 }
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {
@@ -16,6 +18,7 @@
     --accent:#8dc63f; --on-accent:#ffffff; --bubble:#1b231e;
     --accent-fill:#4c7520; --accent-fill-hover:#3b5b18;
     --sel-bg:#1c2e12; --on-dark-ink:brightness(1); --danger:#ff8a7a; --ok:#8dc63f;
+    --login-card:#202022; --focus-ring:#acd774; --field-line:#6a766e;
   }
 }
 :root[data-theme="dark"] {
@@ -24,6 +27,7 @@
   --accent:#8dc63f; --on-accent:#ffffff; --bubble:#1b231e;
   --accent-fill:#4c7520; --accent-fill-hover:#3b5b18;
   --sel-bg:#1c2e12; --on-dark-ink:brightness(1); --danger:#ff8a7a; --ok:#8dc63f;
+  --login-card:#202022; --focus-ring:#acd774; --field-line:#6a766e;
 }
 * { box-sizing: border-box; }
 body { margin:0; background:var(--bg); color:var(--text); font:15px/1.5 system-ui, sans-serif; min-height:100dvh; display:flex; flex-direction:column; }
@@ -118,5 +122,27 @@ input:focus-visible, select:focus-visible, textarea:focus-visible { outline:2px 
 .tree { list-style:none; padding-left:1rem; margin:.2rem 0; } .tree > li { margin:.15rem 0; }
 .panel { border:1px solid var(--line); border-radius:8px; padding:.6rem .9rem; margin:.8rem 0; }
 .crumbs { font-size:.85rem; color:var(--muted); margin-bottom:.4rem; } .crumbs a { color:var(--muted); }
-.login-card { max-width:24rem; margin:3rem auto; }
+
+/* Sign in: the shared STEMcell login treatment (Moab's, which Canopy matches): a full-bleed backdrop, one centred card with a branding strip,
+   labelled-by-placeholder fields and a full-width green button. The card is opaque and theme-aware and carries all the text; the page has no
+   header and no theme switch (core/auth_base.html). Only the backdrop is product-specific: Agora has none ruled yet, so the page ground is the
+   suite's dark green-black; a backdrop image goes on .login-page as Moab's does (url(...) center / cover no-repeat). */
+.login-page { background:#0b1410; }
+.login-wrap { flex:1; display:flex; flex-direction:column; align-items:center; justify-content:center; gap:1.5rem; padding:1.25rem; }
+.login-card { width:100%; max-width:24rem; padding:1.75rem 2rem 2rem; background:var(--login-card); color:var(--text); border:1px solid var(--line); border-radius:8px; box-shadow:0 10px 40px rgba(0,0,0,.55); }
+.login-branding { display:flex; align-items:center; justify-content:center; gap:.5rem; margin-bottom:1.25rem; padding:.5rem; background:#0e1511; border:1px solid #2c372f; border-radius:5px; color:#e5ebe6; font-size:1.15rem; }
+.login-home { display:flex; align-items:center; gap:.55rem; color:inherit; text-decoration:none; }
+.login-home:focus-visible { outline-color:#8dc63f; }
+.login-logo { height:2.75rem; width:auto; flex:none; margin-block:-.5rem; transform:translateY(-17.7%); } /* the original (white lettering): the strip band is #0e1511 in both themes; sizing as the header logo, see above */
+.login { display:flex; flex-direction:column; gap:.75rem; }
+.login input { min-width:0; padding:.6rem .8rem; background:var(--login-card); border:1px solid var(--field-line); border-radius:8px; color:var(--text); font:inherit; }
+.login input::placeholder { color:var(--muted); opacity:1; }
+.login input:focus-visible { outline:2px solid var(--focus-ring); outline-offset:3px; } /* the border keeps its 3:1 colour */
+.login button, .login .button { padding:.6rem; border-radius:8px; }
+.login .button { display:block; text-align:center; text-decoration:none; background:var(--accent-fill); color:var(--on-accent); border:1px solid var(--accent-fill); }
+.login .button:hover { background:var(--accent-fill-hover); border-color:var(--accent-fill-hover); }
+.login-note { margin:0; color:var(--muted); font-size:.9rem; }
+.login-error { margin:0; color:var(--danger); font-size:.85rem; }
+.login-aside { margin:1rem 0 0; text-align:right; font-size:.75rem; } /* "Forgot password?", bottom-right under the form */
+.login-aside a { color:var(--muted); } .login-aside a:hover { text-decoration:underline; }
 .secret { font-family:ui-monospace, monospace; word-break:break-all; padding:.5rem; border:1px dashed var(--accent); border-radius:6px; }

@@ -1,6 +1,8 @@
-# Render Blueprint: stemcell-agora (Agora). *** STUB *** for later deploy work: nothing here has been applied to a Render
-# workspace, and no service named below exists yet. It mirrors the shape of stemcell-moab's Blueprint (web service +
-# managed Postgres + an env group) so the deploy ticket starts from a proven layout, not from a blank file.
+# Render Blueprint: stemcell-agora (Agora). *** STUB *** until applied: prepared for the first deployment (issue #7), but creating the
+# Blueprint in a Render workspace is the owner's account action, and no service named below exists until then (docs/deploy.md
+# lists the exact steps). It mirrors the shape of stemcell-moab's Blueprint (web service + managed Postgres + an env group).
+# The pre-deploy hook, start command and cron below were exercised end to end on a production-posture local stand-in
+# (docs/worklog/8ed1e9d6-80f7-482d-a230-2bb9c76825df.md, tools/smoke_launch.py).
 #
 # Not decided here (left for the deploy work, do not infer them from this stub):
 # - plan sizes and region (placeholders below match Moab's; revisit with the owner),
@@ -58,6 +60,8 @@ services:
       - key: OIDC_RSA_PRIVATE_KEY     # PEM from `manage.py generate_oidc_key`; the old key goes in OIDC_RSA_PRIVATE_KEY_INACTIVE during rotation
         sync: false
       - key: OIDC_CLIENTS_FILE        # path of the secret-free client declarations (a Render secret file); see docs/oidc-clients.md
+        sync: false
+      - key: BREAKGLASS_LOGIN_PATH    # an unguessable per-deployment path segment, never the default "local-access" (docs/breakglass.md)
         sync: false
       - key: BREAKGLASS_ALERT_TO      # where the "break-glass was used" email goes (queued here, sent by the cron)
         sync: false

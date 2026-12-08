@@ -27,7 +27,8 @@ A Django modular monolith in the STEMcell pattern (mirrors stemcell-moab): serve
 | `docs/` | front door, wiki layers, design notes, planning (approved kernel committee report and S0 spike report), work logs |
 | `spikes/` | throwaway spike code (S0: OIDC issuer, claims inheritance, and ruling-5 failover on the scaffold); kept outside the installed apps |
 | `tools/`, `security/` | CI helpers and the tracked pip-audit suppressions |
-| `render.yaml` | **stub** Render Blueprint (web, outbox cron, Postgres) for later deploy work |
+| `render.yaml` | Render Blueprint (web, outbox cron, Postgres), prepared for the first deployment, not yet applied (owner steps: [docs/deploy.md](docs/deploy.md)) |
+| `tools/smoke_launch.py` | launch smoke test: drives a running deployment over HTTP and checks the database |
 
 ## Develop
 

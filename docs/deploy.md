@@ -1,6 +1,6 @@
 # Deploying and operating Agora (kernel tier)
 
-Companion to the Render Blueprint stub (`render.yaml`, nothing applied yet). One Agora per client stack; the stack's own FQDN is the issuer.
+Companion to the Render Blueprint (`render.yaml`, prepared but not yet applied to a workspace). One Agora per client stack; the stack's own FQDN is the issuer.
 
 ## Environment
 
@@ -13,7 +13,8 @@ Names only; see `.env.example` for the full list and `docs/oidc-clients.md`, `do
 | `OIDC_RSA_PRIVATE_KEY` | web | PEM from `generate_oidc_key`, typed into the dashboard. `check --deploy` refuses to deploy without it. |
 | `OIDC_CLIENTS_FILE` | web | path of the secret-free client declarations ([oidc-clients.md](oidc-clients.md)) |
 | `OIDC_CLIENT_SECRET_<ID>` | web | supplies each new client's secret so the deploy hook never prints one |
-| `BREAKGLASS_ALERT_TO`, `BREAKGLASS_LOGIN_PATH` | web | |
+| `BREAKGLASS_LOGIN_PATH` | web | an unguessable per-deployment path segment; the default `local-access` is public in this repo, so do not ship it |
+| `BREAKGLASS_ALERT_TO` | web | |
 | `EMAIL_*` | cron only | SMTP credentials exist only on the service that sends |
 | `STEMCELL_SUITE_DEPLOYMENT`, `STEMCELL_SUITE_APPS` | web | the registry behind the suite icon bar |
 
@@ -28,6 +29,23 @@ From the Render shell, never from a committed script:
 1. `manage.py bootstrap_platform --email … --name …` creates the platform tenant and the first platform administrator (password from a prompt or `AGORA_BOOTSTRAP_PASSWORD`; refuses to run twice).
 2. `manage.py provision_breakglass --generate`: vault the printed password.
 3. Sign in at `/`, create the first client tenant and its owner invitation from the platform console.
+
+## First launch: owner steps, then smoke
+
+What only the owner can do (each needs the Render workspace, the DNS zone, or a secret that is not in the repo):
+
+1. **Pick the FQDN** `agora.<client>.jstem.io`. It is the OIDC issuer and permanent once any client binds to it.
+2. **Create the Blueprint** from `render.yaml` in the Render workspace (New > Blueprint). The dashboard prompts for every `sync: false` name: `AGORA_ISSUER` (the FQDN as `https://…`, no path), `OIDC_RSA_PRIVATE_KEY` (run `manage.py generate_oidc_key` locally, paste the PEM, vault the copy), `BREAKGLASS_LOGIN_PATH` (a random segment, vaulted with the break-glass password), `BREAKGLASS_ALERT_TO`, the `EMAIL_*` set on the cron service (set these **before** the first invite: a message that fails six times is marked failed, not retried forever), and `OIDC_CLIENTS_FILE` / `STEMCELL_SUITE_*` (leave empty for a standalone kernel with no suite app).
+3. **Add the custom domain** `agora.<client>.jstem.io` to `agora-web` and create the DNS record Render shows (a CNAME in the jstem.io zone); wait for the certificate.
+4. **First admin and break-glass** from the Render shell (see "First deploy" above). Vault the break-glass password with its path.
+
+Then run the smoke test from the same shell. It uses the real HTTP surface plus the database, so it needs the service's environment:
+
+```
+SMOKE_ADMIN_EMAIL=… SMOKE_ADMIN_PASSWORD=… python tools/smoke_launch.py --base-url https://agora.<client>.jstem.io
+```
+
+Add `--breakglass` (with `BREAKGLASS_PASSWORD` set) to also exercise the break-glass sign-in; that uses the account up, so run `rotate_breakglass --generate` straight afterwards and re-vault. The run creates throwaway `smoke-<stamp>` tenants and users (nothing is deleted); retire the tenants from the platform console, and deactivate the three `…@smoke.example` users, once it passes. Run it on a deployment being launched, never on one that holds client data.
 
 ## Routine operations
 

@@ -21,6 +21,9 @@ class RenderBlueprintStubTests(SimpleTestCase):
         self.assertIn("ipAllowList: []", CODE)  # private network only
         self.assertNotRegex(CODE.lower(), r"type: (worker|keyvalue)|redis")  # the only background job is the outbox cron
 
+    def test_the_breakglass_path_is_dashboard_only(self):
+        self.assertRegex(CODE, r"- key: BREAKGLASS_LOGIN_PATH\n\s+sync: false")  # never the public default, never a value in the repo
+
     def test_web_serves_core_and_checks_health(self):
         self.assertIn("startCommand: gunicorn config.wsgi:application --bind 0.0.0.0:$PORT", CODE)
         self.assertIn("healthCheckPath: /healthz", CODE)

@@ -1,0 +1,59 @@
+# Agora kernel S0 spike report
+
+Session: 153ff91e-bf31-4439-ab4c-7649d309ae02 · Dec 7, 2026 · Input: [committee report](kernel-committee-report.md) §5 S0 and the six owner rulings (§6) · Code: [`spikes/kernel_s0/`](../../spikes/kernel_s0/README.md)
+
+Reproduce: `uv pip install -r requirements-spike.txt && python spikes/kernel_s0/run_spike.py` (about a minute). Latest run: **72 checks, 59 PASS, 0 FAIL, 3 LIMIT (documented limitations that reproduced), 10 INFO (measurements)**. Run from a fresh venv built from the lock file.
+
+## Verdict
+
+The risky core holds. `django-oauth-toolkit` 3.4.2 works as the per-client issuer, inheritance expands into claims at issue time, and the ruling-5/5a failover works: with the issuer process killed, existing sessions carry on and **fresh logins succeed from a read-only cache, with the web process unable to write identity data at the database-privilege level**. DOT has real sharp edges (below), none of them disqualifying, and each has a known fix. On what was probed, the report's pre-qualified fallback (Authlib) is not needed. Recommended shape for K1 is at the end.
+
+## What was built (so the findings can be weighed)
+
+Two stacks as real processes with their own Postgres databases (ruling 1): an **issuer** (custom user model, org tree, role catalog as a repo file, DOT, an identity feed) and a **Moab-shaped client** (OIDC relying party, no `django.contrib.auth` and no user table, a cache, a sync worker). The issuer's `iss` is its own FQDN under jstem.io (ruling 4; fictional name, mapped to localhost by the harness). No licensing or entitlement code exists anywhere (ruling 3). Users are deactivated, never deleted; `PROTECT` foreign keys; pseudonymizing a display name keeps the `sub` (ruling 6). The scaffold's `apps/` and `config/` are untouched.
+
+## What held
+
+- **DOT as OIDC issuer.** Discovery at the spec path with `iss` = the bare FQDN; RS256 JWKS with `kid`; authorization code + PKCE (required, wrong verifier → `invalid_grant`); refresh rotation with reuse detection that revokes the token family; `userinfo` and the ID token share one claims function; `prompt=login` forces re-authentication and advances `auth_time` (the step-up basis).
+- **Inheritance in claims.** `grants` = `{role: [node ids]}`, expanded by one pure function. A corporate grant reaches every child site; a site grant never flows up or sideways; the same role reached by two paths collapses; a new site appears in the corporate owner's *next* token with no re-grant and not in a site-scoped user's; revocation shows in the next token. Audience filtering uses `request.client`: a Canopy token carries no Moab roles. The client authorizes with a string match (`node in grants[role]`).
+- **One claims builder, two paths.** The same builder produces the token claims and the sync feed; the cache's claims equal token-issued claims for every user.
+- **Ruling 5 sync.** One-way, pull-based, cursor-driven feed authenticated by an OAuth client-credentials token (`sync:read` = identity + effective grants; `sync:credentials` additionally releases password hashes, only for active users who hold a grant in that audience). Because users are never deleted, the feed is update-only: no tombstones. The cursor moves in the same transaction as the rows.
+- **Ruling 5a failover** (issuer process killed, connection refused). An existing session whose token claims had expired is served from the cache; `/login` detects the outage in ~3 ms and serves the cached-login form; **dave, who had never logged in at the client, logs in fresh** and gets the expected expanded grants; wrong password, deactivated user (synced earlier) and a user with no grant in the app are refused; a stale cache fails closed (configurable bound); sync fails cleanly and records why while the cache keeps serving. After recovery the issuer is used again, sessions re-attach by refresh, and a signing-key rotation made during the outage was absorbed (new key verified after a JWKS refetch on unknown `kid`; old key still published in the overlap window).
+- **No local identity write path.** The client's web process connects as a role with `SELECT` only on the cache tables; the sync worker is a separate process with the writer role. Every write attempt from the running web process (ORM update/create/delete, raw `UPDATE`, `TRUNCATE`) is denied by Postgres, up and during the outage. The client stack has no user or auth tables at all.
+- **Feed ordering.** Positions are handed out under a transaction-scoped advisory lock taken before `nextval`, so feed order equals commit order. Without it a client cursor can skip a slow committer (the standard outbox gap; the harness proves the ordering with two concurrent transactions but does not reproduce the failure without the lock).
+
+## What broke or bit (and the fix)
+
+1. **DOT does not check `is_active` on refresh.** A user deactivated by a raw `update()` still refreshed successfully (LIMIT reproduced). Fix: the single deactivation service revokes every refresh token and deletes access tokens; verified that refresh is then refused.
+2. **`prompt=none` returns HTTP 500** (`NotImplementedError` from oauthlib's `validate_silent_authorization`; DOT does not implement it). K1 must implement silent authorization or reject `prompt=none` cleanly before any client uses silent SSO checks.
+3. **Custom claims are silently dropped** unless the claim is mapped to a granted scope in the validator's `oidc_claim_scope` (read from DOT's source; mapped from the start, so not observed failing). `grants` is mapped to plain `openid`.
+4. **DOT accepts PKCE `plain` by default**; `COMPLIANT_BCP_RFC9700_PKCE_METHOD=True` refuses it (verified).
+5. **Mounting `oauth2_provider.urls` wholesale exposes DOT's management UI** (`applications/`, `authorized_tokens/`): a second identity write path the report forbids. Mount only `base_urlpatterns + oidc_urlpatterns`; mounting at the root is also what makes `iss` the bare FQDN.
+6. **Access tokens are opaque.** Claims travel in the ID token and `/userinfo`. Canopy's machine reads (client credentials) need introspection or a custom token generator. Not probed.
+7. **Discovery `claims_supported` is just `["sub"]`** when the claims hook is request-aware (cosmetic).
+8. **The signing key is one global setting** (no key table); rotation = environment change + restart, with `OIDC_RSA_PRIVATE_KEYS_INACTIVE` publishing the old key in JWKS. Fine for per-client stacks; the rotation drill is a deploy procedure, not a UI.
+9. **`jwcrypto` defaults to 60 s clock leeway** on `exp`; the RP sets 5 s. Matters because tokens live minutes.
+10. **Claim size is O(roles × sites).** A corporate grant over 25 / 100 / 500 sites (UUID node ids) is 1.0 / 4.0 / 20 KB per role (3 roles: 3 / 12 / 60 KB). Fine for tens of sites; plan shorter node ids or a size alarm before hundreds.
+11. **`mozilla-django-oidc` 5.0.2 is the wrong RP library for this design**: its default backend calls `UserModel.objects.create_user` on first login (checked in its source), which is exactly the local identity write path ruling 5 forbids. The hand-rolled RP (about 100 lines over `jwcrypto` + `requests`, both already DOT dependencies) needed no new packages; Authlib was not tried.
+12. **The RP needs two issuer URLs**: the public FQDN (what `iss` must equal, where the browser is sent) and the stack-internal address for back-channel calls.
+
+## Limits that reproduced (inherent to the design; the owner's call, not bugs)
+
+- **Sync-lag window.** A deactivation that has not synced when the issuer goes down still lets that user log in from the cache (frank). Revocation latency in an outage = the sync interval; online it is the token lifetime. A bounded stale-cache limit exists, but the ruling says work continues, so how long to keep serving a stale cache is a policy for the owner.
+- **Writes that bypass the services layer are invisible to the feed** (a raw `update()` synced 0 changes). The feed is only as honest as the single write path; K1 needs a database trigger so no path can skip the bump.
+- **Credential data is now in every cache.** The client's web role can read password hashes (not write). Mitigations built: hashes only for active users with a grant in that audience; a separate `sync:credentials` scope. Still true: an app compromise exposes those hashes, and every client app must support the issuer's hash algorithm (pin the algorithm set across the stamped stack).
+- Cached login costs about 100 ms of PBKDF2 per attempt (unknown-email and wrong-password timing matched: 104 vs 102 ms) and the spike has no throttle and no CSRF on the cached-login form. Both are K1 work, noted because an outage-time login endpoint is a brute-force target.
+
+## Not proven
+
+Machine consumers via client credentials and introspection; `max_age` step-up; RP-initiated and back-channel logout; the OIDC conformance suite; a second client (Canopy) actually running the RP and cache (only its audience filtering was exercised, at protocol level); the issuer's *database* being lost (the harness kills the web process; the design survives it since caches live in the clients' databases, but it was not run); a blackholed network (failover detection was timed against connection refused only); email; TOTP; the HTMX management UI; any Render deployment, real DNS or TLS. Also untested: whether per-client names like `agora.<client>.jstem.io` sit inside a `*.jstem.io` wildcard certificate (a wildcard covers one label), which matters only if wildcard certs are used instead of per-host certs.
+
+## Recommended shape for K1
+
+1. **Issuer** = `apps.oidc` over DOT, pinned (11 packages added to the lock, including DOT). Protocol endpoints only, at the root; `AgoraValidator` pattern as in the spike; client registrations declared in a file mapping client → audience module (the spike's `S0_CLIENT_MODULES` dict is the placeholder); deploy-time secrets and keys.
+2. **One claims builder** serving ID token, userinfo and the feed. Claims v1 = `{sub, email, name, grants: {role: [node ids]}}`, filtered to the audience. Publish the schema in `docs/schema/`.
+3. **One identity write path** (services) plus a database trigger backstop that bumps the feed, with the advisory-lock sequence. Deactivation also revokes tokens. Never delete.
+4. **Sync feed** as spiked: pull, cursor, client credentials, two scopes, per-audience projection of *expanded* claims (not the raw tree, so clients still never traverse it). Pull is recommended over push on reasoning (the issuer needs no client addresses, it self-heals after any gap, replays are idempotent); push was not built or compared. Postgres logical replication would give hard read-only for free, but couples every app's schema and database access to Agora's; not adopted, not tested.
+5. **Client side** = a small shared RP module (the spike's `oidc.py`, `identity.py`, `sync.py`) used by Moab and Canopy: no local user model, cache tables written only by a separate sync process under a separate DB role, cached login when the issuer is unreachable (4xx is not "down"), cache-mode sessions re-read the cache each request, a staleness bound, a login throttle and CSRF. Moab's migration from local users to shadow rows is separate work in Moab's repo.
+6. **Policy items to rule before S4**: sync interval (the revocation window in an outage) and what a stale cache does after N hours; whether `canopy`-style API consumers use introspection or JWT access tokens; whether a tenant entity survives inside a single-client stack (the spike needed none: users, nodes, grants were enough).
+7. **Build-sequence effect** (already folded into the report): the feed belongs in S3 and the shared RP + cache in S4, where it gates K1 acceptance; the failover drill moves into S7. Suggest S4 starts with the shared RP module, since both consumers need it.

@@ -24,7 +24,8 @@ A Django modular monolith in the STEMcell pattern (mirrors stemcell-moab): serve
 | `apps/oidc/` | the OIDC issuer (django-oauth-toolkit) and the ruling-5 identity sync feed |
 | `apps/breakglass/` | the one CLI-provisioned break-glass account and its narrow, fully logged console |
 | `apps/console/` | the one HTMX management UI, at platform and tenant scope |
-| `docs/` | front door, design notes, work logs |
+| `docs/` | front door, wiki layers, design notes, planning (approved kernel committee report and S0 spike report), work logs |
+| `spikes/` | throwaway spike code (S0: OIDC issuer, claims inheritance, and ruling-5 failover on the scaffold); kept outside the installed apps |
 | `tools/`, `security/` | CI helpers and the tracked pip-audit suppressions |
 | `render.yaml` | **stub** Render Blueprint (web, outbox cron, Postgres) for later deploy work |
 

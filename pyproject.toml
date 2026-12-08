@@ -27,6 +27,13 @@ localdb = [
     "pgserver==0.1.4",
 ]
 
+# S0 spike only (spikes/kernel_s0, jstem-devops #25): never installed in CI or production. requirements-spike.txt is its lock:
+#   uv pip compile pyproject.toml --extra spike --extra localdb -o requirements-spike.txt --python-version 3.12 --universal
+# The spike's HTTP/JWT code uses only DOT's own transitive dependencies (requests, jwcrypto, cryptography).
+spike = [
+    "django-oauth-toolkit==3.4.2",  # the OIDC issuer under evaluation
+]
+
 # Agora is an application, not a library: nothing here is built or published as a wheel. pyproject.toml is the
 # single source of project metadata, dependencies and tool configuration.
 [tool.uv]

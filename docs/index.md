@@ -17,8 +17,8 @@ A module is present when its app is in `INSTALLED_APPS`; there are no feature fl
 | `apps.core` | **installed** | The shell: `/healthz`, base layout and theme, Agora favicon, the suite icon bar (signed-in surfaces only), UTC/viewer-local time helpers, the login throttle. |
 | `apps.outbox` | **installed** | Transactional email through an outbox; the only code that sends mail. |
 | `apps.tenancy`, `apps.accounts`, `apps.access` | **installed** (kernel K1) | Identity and org-tree RBAC: tenants and the org tree, the custom user model and memberships, the role catalog, grants with `can_grant` ceilings, the single policy path and the append-only audit. [rbac.md](rbac.md) |
-| `apps.locations` | **installed** (kernel K1) | The one location model; a production site is a location type. |
-| `apps.oidc` | **installed** (kernel K1) | The OIDC issuer (django-oauth-toolkit) and the one-way identity sync feed for client caches. [oidc-clients.md](oidc-clients.md), [sync-feed.md](sync-feed.md), [claims v1](schema/claims-v1.md) |
+| `apps.locations` | **installed** (kernel K1) | The CRM location registry uses one location model; a production site is a location type. |
+| `apps.oidc` | **installed** (kernel K1) | The OIDC issuer (django-oauth-toolkit) and the one-way identity sync feed for read-only client caches. Central SSO spans STEMcell apps (#25), with one identity instance per client stack (ruling 1) and Agora as the sole writer (ruling 5). [oidc-clients.md](oidc-clients.md), [sync-feed.md](sync-feed.md), [claims v1](schema/claims-v1.md) |
 | `apps.breakglass` | **installed** (kernel K1) | The one break-glass local account: unadvertised path, narrow scope, every use logged. [breakglass.md](breakglass.md) |
 | `apps.console` | **installed** (kernel K1) | The one HTMX management UI at platform and tenant scope. |
 | notifications (kernel) | planned | Notification substrate shared by Canopy and Moab (the outbox is its first piece). Alerts ship through Canopy/Grafana rather than a notifier of our own (#52). |
@@ -33,6 +33,11 @@ A module is present when its app is in `INSTALLED_APPS`; there are no feature fl
 - [#52](https://github.com/junglestem/jstem-devops/issues/52) — workflow engine spike (ZEN + SpiffWorkflow vs the Eagle Bridges use case); open
 - [#51](https://github.com/junglestem/jstem-devops/issues/51) — Canopy platform direction (the stack Agora's notifications and twin state ride on)
 - [#25](https://github.com/junglestem/jstem-devops/issues/25) — SSO and app-switcher pattern across STEMcell apps
+
+## Planning
+
+- [Kernel committee report](planning/kernel-committee-report.md) — the approved synthesis for the kernel tier (identity, RBAC, locations, notifications), with the owner's six rulings (§6) and the amendment log (§8)
+- [Kernel S0 spike report](planning/kernel-s0-spike-report.md) — OIDC issuer, inheritance in claims, and the ruling-5 failover proven on the scaffold; findings and the recommended shape for K1 (code: [`spikes/kernel_s0/`](../spikes/kernel_s0/README.md), throwaway-grade)
 
 ## Repo
 

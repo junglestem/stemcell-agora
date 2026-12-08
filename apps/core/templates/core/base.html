@@ -5,7 +5,9 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="color-scheme" content="light dark">
   <title>{% block title %}Agora{% endblock %}</title>
-  <link rel="icon" href="data:,">
+  {# Agora mark: the temple icon from the junglestem brand set (as carried in Moab's suite assets) on the suite's dark surface; see apps/core/static/core/img/README.md #}
+  <link rel="icon" type="image/png" sizes="32x32" href="{% static 'core/img/favicon-32.png' %}">
+  <link rel="apple-touch-icon" href="{% static 'core/img/apple-touch-icon.png' %}">
   {# theme.js runs before first paint: it resolves the stored choice (system, light or dark) to the effective theme, so a remembered theme never flashes the other one #}
   <script src="{% static 'core/theme.js' %}"></script>
   <link rel="stylesheet" href="{% static 'core/base.css' %}">
@@ -14,22 +16,38 @@
   <script src="{% static 'core/local-time.js' %}" defer></script>
   {% block head %}{% endblock %}
 </head>
-{# hx-headers sends the CSRF token on every HTMX request. The token comes from the csrf_token tag so it works without sessions installed. #}
+{# hx-headers sends the CSRF token on every HTMX request. The token comes from the csrf_token tag so it works without a form on the page. #}
 <body class="{% block bodyclass %}{% endblock %}" hx-headers='{"X-CSRFToken": "{{ csrf_token }}"}'>
   {% block header %}
   <header class="topbar">
-    <a class="brand" href="{% url 'core:index' %}" aria-label="jungleSTEM Agora">
+    <a class="brand" href="/" aria-label="jungleSTEM Agora">
       {# the logo's dark-theme original and its light-theme variant; CSS shows the one that matches the effective theme #}
       <img class="brand-logo logo-dark" src="{% static 'core/img/junglestem-logo.png' %}" alt="" width="1024" height="333">
       <img class="brand-logo logo-light" src="{% static 'core/img/junglestem-logo-light.png' %}" alt="" width="1024" height="333">
       <span class="brand-name">Agora</span>
     </a>
+    <nav class="topnav" aria-label="Sections">{% block nav %}{% endblock %}</nav>
     <div class="topbar-end">
       {% block topbar %}{% endblock %}
+      {# Suite icon bar: signed-in surfaces only (owner ruling, Dec 7, 2026). `suite_bar` exists only for an authenticated user (core.context_processors.chrome), immediately left of the profile section, fixed order Agora, Moab, Canopy, Bazaar. An adopted app is a full-colour tile; a not-adopted one is greyed and links to its junglestem.com page; the current app is aria-current. #}
+      {% if suite_bar %}
+      <div id="app-switcher" class="app-switcher">
+        <nav class="app-bar" aria-label="Suite apps">
+          {% for t in suite_bar %}{% if t.adopted %}<a class="app-tile" href="{{ t.href }}" data-app-switcher data-app-id="{{ t.id }}"{% if t.current %} aria-current="true" title="{{ t.name }} (this app)"{% else %} target="_blank" rel="noopener" title="{{ t.name }}" aria-label="{{ t.name }} (opens in a new tab)"{% endif %}><img src="{% static t.icon %}" alt="" width="20" height="20"{% if t.on_dark %} class="on-dark"{% endif %}><span>{{ t.name }}</span></a>{% else %}<a class="app-tile-off" href="{{ t.href }}" data-app-id="{{ t.id }}" target="_blank" rel="noopener" title="{{ t.name }}: not adopted. Learn more on junglestem.com" aria-label="{{ t.name }} (not adopted; opens junglestem.com in a new tab)"><img src="{% static t.icon %}" alt="" width="20" height="20"{% if t.on_dark %} class="on-dark"{% endif %}><span>{{ t.name }}</span></a>{% endif %}{% endfor %}
+        </nav>
+      </div>
+      {% endif %}
+      {% if chrome_user %}
+      <div class="profile" title="Signed in as {{ chrome_user.email }}">
+        <span class="avatar" aria-hidden="true">{{ chrome_user.name|slice:":1"|upper }}</span>
+        <span class="profile-name">{{ chrome_user.name }}</span>
+        <form method="post" action="{{ logout_url }}">{% csrf_token %}<button type="submit" class="link">Sign out</button></form>
+      </div>
+      {% endif %}
     </div>
   </header>
   {% endblock %}
-  <main class="page">
+  <main class="page {% block pageclass %}{% endblock %}">
     {% block content %}{% endblock %}
   </main>
 </body>

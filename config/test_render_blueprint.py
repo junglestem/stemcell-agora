@@ -1,4 +1,5 @@
-"""render.yaml stub invariants: the resources it declares, one region, no previews, no credential value, no module flag.
+"""render.yaml stub invariants: the resources it declares, one region, no previews, no credential value, no module flag, and
+the kernel's deploy contract (issuer and key are dashboard-only, mail credentials live on the cron service alone).
 Text-level checks (no YAML dependency in the app). Full schema validation is `tools/render/validate_blueprint.py`."""
 import re
 from pathlib import Path
@@ -14,11 +15,11 @@ class RenderBlueprintStubTests(SimpleTestCase):
         self.assertIn("*** STUB ***", TEXT)
 
     def test_the_expected_resources_exist(self):
-        self.assertEqual(re.findall(r"^  - type: (\w+)", CODE, re.M), ["web"])
+        self.assertEqual(re.findall(r"^  - type: (\w+)", CODE, re.M), ["web", "cron"])
         self.assertEqual(re.findall(r"^  - name: (agora-\S+)", CODE, re.M), ["agora-shared", "agora-db"])
         self.assertIn('postgresMajorVersion: "16"', CODE)  # the version CI runs against
         self.assertIn("ipAllowList: []", CODE)  # private network only
-        self.assertNotRegex(CODE.lower(), r"type: (worker|cron|keyvalue)|redis")
+        self.assertNotRegex(CODE.lower(), r"type: (worker|keyvalue)|redis")  # the only background job is the outbox cron
 
     def test_web_serves_core_and_checks_health(self):
         self.assertIn("startCommand: gunicorn config.wsgi:application --bind 0.0.0.0:$PORT", CODE)
@@ -35,5 +36,34 @@ class RenderBlueprintStubTests(SimpleTestCase):
         self.assertNotRegex(CODE, r"(sk-|ghp_|github_pat_|gho_)")
         self.assertIn("generateValue: true", CODE)
         literals = dict(re.findall(r"- key: (\w+)\n\s+value: (.+)", CODE))
-        self.assertEqual(literals, {"DJANGO_DEBUG": '"false"', "PYTHON_VERSION": '"3.12.12"'})
+        self.assertEqual(literals, {"DJANGO_DEBUG": '"false"', "PYTHON_VERSION": '"3.12.12"'})  # (twice: web and cron; dict keeps one)
         self.assertNotRegex(CODE.lower(), r"admin_password|default_admin|install(ed)?_apps|enable_[a-z_]*module")
+
+
+def service_block(name: str) -> str:
+    match = re.search(rf"(?ms)^  - type: \w+\n    name: {name}\n(.*?)(?=^  - type: |^databases:)", CODE)
+    return match.group(1)
+
+
+class KernelDeployContractTests(SimpleTestCase):
+    def test_issuer_key_and_clients_are_dashboard_only_values(self):
+        web = service_block("agora-web")
+        for key in ("AGORA_ISSUER", "OIDC_RSA_PRIVATE_KEY", "OIDC_CLIENTS_FILE", "BREAKGLASS_ALERT_TO"):
+            self.assertRegex(web, rf"- key: {key}[^\n]*\n\s+sync: false", key)
+
+    def test_pre_deploy_migrates_applies_clients_without_printing_secrets_and_checks_the_deploy(self):
+        web = service_block("agora-web")
+        command = re.search(r"preDeployCommand: (.+)", web).group(1)
+        steps = [s.strip() for s in command.split("&&")]
+        self.assertEqual(steps, ["python manage.py migrate --noinput", "python manage.py sync_oidc_clients --vault-only", "python manage.py check --deploy --fail-level ERROR"])
+
+    def test_the_cron_sends_the_outbox_and_alone_holds_the_mail_credentials(self):
+        cron, web = service_block("agora-outbox"), service_block("agora-web")
+        self.assertIn('schedule: "* * * * *"', cron)
+        self.assertIn("startCommand: python manage.py send_outbox", cron)
+        for key in ("EMAIL_HOST", "EMAIL_HOST_USER", "EMAIL_HOST_PASSWORD", "EMAIL_FROM"):
+            self.assertRegex(cron, rf"- key: {key}\b")
+            self.assertNotIn(key, web)
+
+    def test_no_secret_or_break_glass_credential_is_declared_anywhere(self):
+        self.assertNotRegex(CODE, r"BREAKGLASS_PASSWORD|AGORA_BOOTSTRAP_PASSWORD|OIDC_CLIENT_SECRET")

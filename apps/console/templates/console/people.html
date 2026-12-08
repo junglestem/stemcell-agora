@@ -1,0 +1,6 @@
+{% extends "console/base.html" %}
+{% block title %}People · {{ tenant.name }}{% endblock %}
+{% block content %}
+<h1>People</h1>
+<div id="people-body">{% include "console/_people_body.html" %}</div>
+{% endblock %}

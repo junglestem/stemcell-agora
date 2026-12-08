@@ -12,6 +12,7 @@ dependencies = [
     "psycopg[binary]==3.3.9",  # Postgres driver (one database per instance)
     "gunicorn==27.0.1",        # production WSGI server (Render web service start command)
     "whitenoise==6.12.0",      # serves collectstatic output from the web process (no separate static host or CDN)
+    "django-oauth-toolkit==3.4.2",  # the OIDC issuer (S0 spike, PR #5): pulls jwcrypto, oauthlib, requests; protocol endpoints only
 ]
 
 [project.optional-dependencies]

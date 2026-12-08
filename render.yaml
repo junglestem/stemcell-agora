@@ -4,9 +4,18 @@
 #
 # Not decided here (left for the deploy work, do not infer them from this stub):
 # - plan sizes and region (placeholders below match Moab's; revisit with the owner),
-# - first-admin / identity bootstrap (identity is the kernel tier's design, jstem-devops #25 / #53; there is none yet),
-# - workers / cron jobs (the workflow engines, #52, are not integrated),
-# - the Eagle Bridges instance topology (one deployment per client instance is the working assumption).
+# - the Eagle Bridges instance topology (one deployment per client instance is the working assumption; one Agora per stack),
+# - the workflow engines (#52 is not integrated): there is no worker, only the outbox cron below,
+# - how the per-stack OIDC clients file and its OIDC_CLIENT_SECRET_<ID> values are provisioned (docs/oidc-clients.md).
+#
+# What the kernel adds to the deploy (docs/deploy.md has the runbook):
+# - AGORA_ISSUER: this stack's own FQDN (https, under .jstem.io). Permanent once clients bind to it. Settings refuse to start without it.
+# - OIDC_RSA_PRIVATE_KEY: the signing key (manage.py generate_oidc_key prints one). `check --deploy` in pre-deploy refuses a deploy without it.
+# - Pre-deploy applies migrations, then the client declarations in --vault-only mode (a log is retained, so a secret is never generated or
+#   printed there), then the deploy checks.
+# - Mail is outbox-only: the web service enqueues, the cron service below sends, so SMTP credentials exist on the cron service alone.
+# - The first admin and the break-glass account are provisioned by CLI from the Render shell (bootstrap_platform, provision_breakglass);
+#   no credential is in this file or in any environment variable of the web service.
 #
 # Rules that are not placeholders (same as Moab's):
 # - No credential value is in this file. Secrets are `generateValue` (Render creates them) or `sync: false`
@@ -33,7 +42,7 @@ services:
     region: ohio
     autoDeployTrigger: checksPass   # deploy a commit only after CI's checks pass
     buildCommand: pip install -r requirements.txt && python manage.py collectstatic --noinput
-    preDeployCommand: python manage.py migrate --noinput
+    preDeployCommand: python manage.py migrate --noinput && python manage.py sync_oidc_clients --vault-only && python manage.py check --deploy --fail-level ERROR
     startCommand: gunicorn config.wsgi:application --bind 0.0.0.0:$PORT --workers 2 --access-logfile -
     healthCheckPath: /healthz       # anonymous 200 JSON; touches the database, which pre-deploy has already migrated
     envVars:
@@ -44,6 +53,47 @@ services:
         fromDatabase:
           name: agora-db
           property: connectionString
+      - key: AGORA_ISSUER             # https://agora.<client>.jstem.io; the dashboard value is typed once and never changes
+        sync: false
+      - key: OIDC_RSA_PRIVATE_KEY     # PEM from `manage.py generate_oidc_key`; the old key goes in OIDC_RSA_PRIVATE_KEY_INACTIVE during rotation
+        sync: false
+      - key: OIDC_CLIENTS_FILE        # path of the secret-free client declarations (a Render secret file); see docs/oidc-clients.md
+        sync: false
+      - key: BREAKGLASS_ALERT_TO      # where the "break-glass was used" email goes (queued here, sent by the cron)
+        sync: false
+      - key: STEMCELL_SUITE_DEPLOYMENT
+        sync: false
+      - key: STEMCELL_SUITE_APPS      # JSON registry behind the suite icon bar
+        sync: false
+
+  - type: cron
+    name: agora-outbox
+    runtime: python
+    plan: starter
+    region: ohio
+    schedule: "* * * * *"           # every minute; the drain is idempotent and holds row locks (SKIP LOCKED), so overlap is safe
+    buildCommand: pip install -r requirements.txt
+    startCommand: python manage.py send_outbox
+    envVars:
+      - key: PYTHON_VERSION
+        value: "3.12.12"
+      - fromGroup: agora-shared
+      - key: DATABASE_URL
+        fromDatabase:
+          name: agora-db
+          property: connectionString
+      - key: AGORA_ISSUER             # settings need it to start; same value as the web service
+        sync: false
+      - key: EMAIL_HOST
+        sync: false
+      - key: EMAIL_PORT
+        sync: false
+      - key: EMAIL_HOST_USER
+        sync: false
+      - key: EMAIL_HOST_PASSWORD
+        sync: false
+      - key: EMAIL_FROM               # an address on the deployment's own sending domain (ruling 4)
+        sync: false
 
 databases:
   - name: agora-db

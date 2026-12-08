@@ -2,35 +2,63 @@
 #    uv pip compile pyproject.toml --extra dev -o requirements-dev.txt --python-version 3.12 --universal
 asgiref==3.13.0
     # via django
+certifi==2026.11.20
+    # via requests
+cffi==2.1.1 ; platform_python_implementation != 'PyPy'
+    # via cryptography
+charset-normalizer==3.5.3
+    # via requests
 click==8.5.1
     # via import-linter
+cryptography==51.0.1
+    # via jwcrypto
 django==5.2.19
+    # via
+    #   stemcell-agora (pyproject.toml)
+    #   django-oauth-toolkit
+django-oauth-toolkit==3.4.2
     # via stemcell-agora (pyproject.toml)
 grimp==3.20
     # via import-linter
 gunicorn==27.0.1
     # via stemcell-agora (pyproject.toml)
+idna==3.21
+    # via requests
 import-linter==2.17
     # via stemcell-agora (pyproject.toml)
+jwcrypto==1.6.3
+    # via django-oauth-toolkit
 markdown-it-py==4.3.0
     # via rich
 mdurl==0.1.2
     # via markdown-it-py
+oauthlib==4.0.1
+    # via django-oauth-toolkit
 psycopg==3.3.9
     # via stemcell-agora (pyproject.toml)
 psycopg-binary==3.3.9 ; implementation_name != 'pypy'
     # via psycopg
+pycparser==3.12 ; implementation_name != 'PyPy' and platform_python_implementation != 'PyPy'
+    # via cffi
 pygments==2.21.0
     # via rich
+requests==2.34.2
+    # via django-oauth-toolkit
 rich==15.0.0
     # via import-linter
 sqlparse==0.6.1
     # via django
-typing-extensions==4.16.0 ; python_full_version < '3.13'
-    # via psycopg
+typing-extensions==4.16.0
+    # via
+    #   jwcrypto
+    #   psycopg
 tzdata==2026.6 ; sys_platform == 'win32'
     # via
     #   django
     #   psycopg
+urllib3==2.8.0
+    # via
+    #   django-oauth-toolkit
+    #   requests
 whitenoise==6.12.0
     # via stemcell-agora (pyproject.toml)

@@ -9,5 +9,5 @@ Start at [README.md](README.md). Documentation front door: [docs/index.md](docs/
   `INSTALLED_APPS` membership, never a flag (enforced by `config/test_arch12_registration.py`).
 - Times: UTC stored, viewer-local displayed.
 - Secrets are env/vault only. Never commit a key; gitleaks gates every commit.
-- Scaffold state: no identity, no workflow engines (the #52 spike is open), no business logic yet.
+- State: the kernel K1 is built (identity, org-tree RBAC, locations, OIDC issuer, sync feed, break-glass, outbox). All grant and membership changes go through `apps.access.services`. No workflow engines (the #52 spike is open), no business logic yet.
 - Work logs: `docs/worklog/<session-id>.md`, one per session; PR bodies carry `Session: <session-id>`.

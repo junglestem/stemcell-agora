@@ -21,16 +21,17 @@ A module is present when its app is in `INSTALLED_APPS`; there are no feature fl
 | `apps.oidc` | **installed** (kernel K1) | The OIDC issuer (django-oauth-toolkit), the one-way identity sync feed for read-only client caches, and the push worker that delivers identity changes to registered consumers. Central SSO spans STEMcell apps (#25), with one identity instance per client stack (ruling 1) and Agora as the sole writer (ruling 5). [consumer-contract.md](consumer-contract.md) (what Moab and Canopy build against), [oidc-clients.md](oidc-clients.md), [sync-push.md](sync-push.md) (identity changes and revocations pushed to consumers), [sync-feed.md](sync-feed.md) (initial sync and recovery), [claims v1](schema/claims-v1.md) |
 | `apps.breakglass` | **installed** (kernel K1) | The one break-glass local account: unadvertised path, narrow scope, every use logged. [breakglass.md](breakglass.md) |
 | `apps.console` | **installed** (kernel K1) | The one HTMX management UI, at tenant scope only (the tenant owner is the top in-app authority; there is no platform layer). |
-| notifications (kernel) | planned | Notification substrate shared by Canopy and Moab (the outbox is its first piece). Alerts ship through Canopy/Grafana rather than a notifier of our own (#52). |
+| notifications (kernel) | planned | Notification substrate shared by Canopy and Moab (the outbox is its first piece). Alerts ship through Canopy/Grafana rather than a notifier of our own (jstem-devops #52, the historical alert-delivery note, not the engine spike). |
 | formulation | planned | Versioned formulation library, batch scaling. |
 | production | planned | Production runs, QC checkpoints, the electronic batch record. |
 | orders | planned | External order/CRM ingest into order workflows. |
-| workflow / rules | planned, **not decided** | GoRules ZEN + SpiffWorkflow is the candidate pair; the engine spike (#52) is still open, so nothing is integrated. |
+| workflow / rules | planned | Owner ruled SpiffWorkflow + GoRules ZEN, embedded as a library (Dec 8). The engines committee voted 3–0 for Approach A; the owner overruled the async pattern (Dec 9): Approach B, Huey + Redis as the job pattern. The synthesis (with the owner addendum) and the revised execution spec are filed for owner approval. Nothing is integrated. |
 
-## Design record (jstem-devops)
+## Design record
 
 - [#53](https://github.com/junglestem/jstem-devops/issues/53) — opportunity and rulings: the BatchMaster replacement for Eagle Bridges
-- [#52](https://github.com/junglestem/jstem-devops/issues/52) — workflow engine spike (ZEN + SpiffWorkflow vs the Eagle Bridges use case); open
+- [#52](https://github.com/junglestem/jstem-devops/issues/52) — historical. The workflow-engine spike moved to stemcell-agora #15. Not the open spike of record.
+- [#15](https://github.com/junglestem/stemcell-agora/issues/15) — the open spike of record: ZEN + SpiffWorkflow for Agora (moved from jstem-devops #52)
 - [#51](https://github.com/junglestem/jstem-devops/issues/51) — Canopy platform direction (the stack Agora's notifications and twin state ride on)
 - [#25](https://github.com/junglestem/jstem-devops/issues/25) — SSO and app-switcher pattern across STEMcell apps
 
@@ -38,6 +39,8 @@ A module is present when its app is in `INSTALLED_APPS`; there are no feature fl
 
 - [Kernel committee report](planning/kernel-committee-report.md) — the approved synthesis for the kernel tier (identity, RBAC, locations, notifications), with the owner's six rulings (§6) and the amendment log (§8)
 - [Kernel S0 spike report](planning/kernel-s0-spike-report.md) — OIDC issuer, inheritance in claims, and the ruling-5 failover proven on the scaffold; findings and the recommended shape for K1 (code: [`spikes/kernel_s0/`](../spikes/kernel_s0/README.md), throwaway-grade)
+- [Engines committee report](planning/engines-committee-report.md) — the Dec 9 synthesis for the workflow and rules engines (unanimous vote for Approach A, overruled on the async pattern by the owner's Dec 9 addendum at the end), with the chair's resolutions of the divergences (§5) and the four owner questions (§7); draft for owner approval
+- [Engines execution spec](planning/engines-execution-spec.md) — Approach B as specified: embedded SpiffWorkflow + ZEN, Postgres outbox drained by Huey workers, Redis as the broker; draft for owner approval
 
 ## Repo
 

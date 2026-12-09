@@ -10,6 +10,8 @@
   <link rel="apple-touch-icon" href="{% static 'core/img/apple-touch-icon.png' %}">
   {# theme.js runs before first paint: it resolves the stored choice (system, light or dark) to the effective theme, so a remembered theme never flashes the other one #}
   <script src="{% static 'core/theme.js' %}"></script>
+  {# right-panel.js also runs before first paint: it applies the remembered collapsed/expanded state of the events panel to <html> #}
+  <script src="{% static 'core/right-panel.js' %}"></script>
   <link rel="stylesheet" href="{% static 'core/base.css' %}">
   {# HTMX is vendored (pinned, see static/core/vendor/README.md); no CDN at runtime. defer: htmx binds after parse. #}
   <script src="{% static 'core/vendor/htmx.min.js' %}" defer></script>
@@ -80,6 +82,8 @@
       {% block content %}{% endblock %}
     </main>
     {% endblock %}
+    {# the events panel: signed-in only, like the suite icon bar. Anonymous surfaces (and the sign-in card) draw none. #}
+    {% block rightpanel %}{% if chrome_user %}{% include "core/_right_panel.html" %}{% endif %}{% endblock %}
   </div>
   {% endblock %}
   <script src="{% static 'core/profile-menu.js' %}" defer></script>

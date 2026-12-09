@@ -10,6 +10,7 @@
   --sel-bg:#e6edd9; --on-dark-ink:brightness(.3); --danger:#a12a1f; --ok:#2f6b1f;
   --login-card:#faf7f0; --focus-ring:#416d20; /* the shared sign-in card surface and field focus outline (Moab, Canopy) */
   --field-line:#7a857d; /* input borders: >= 3:1 on the card (WCAG 1.4.11); --line is a hairline divider, too faint to outline a field */
+  --header-rule-w:1px; --header-rule:var(--rail-border); /* the thin full-width line under the header: Canopy's two shared values (stemcell-canopy #107), --rail-border being its --ui-border in both themes */
   --header-h:54.375px; --header-font:system-ui, sans-serif; /* Canopy's rendered header (its root is 15px; these are px so Agora's 16px root does not rescale them) */
   --header-title:var(--text); --header-muted:var(--muted); --header-bubble:var(--bubble);
   --rail-border:#d8dfe3; --rail-border-strong:#aab7c0; --rail-hover:#eef3ee; --rail-selected:#ffffff; --rail-ink:#435560;
@@ -42,6 +43,7 @@ body { margin:0; background:var(--bg); color:var(--text); font:15px/1.5 "Segoe U
 a { color:var(--accent); }
 :focus-visible { outline:2px solid var(--accent); outline-offset:2px; }
 .muted { color:var(--muted); }
+.sr-only { position:absolute; width:1px; height:1px; margin:-1px; padding:0; overflow:hidden; clip:rect(0 0 0 0); white-space:nowrap; border:0; }
 
 button { background:transparent; color:var(--text); border:1px solid var(--line); border-radius:8px; padding:.35rem .75rem; cursor:pointer; font:inherit; }
 button:hover { border-color:var(--accent); }
@@ -51,7 +53,7 @@ button.primary:hover { background:var(--accent-fill-hover); border-color:var(--a
 /* Header geometry is Canopy's, which is Moab's rendered header, written in px. Agora's root stays 16px so the
    login card's rem lengths (conformed Dec 8) do not move; a rem here would be 6% larger than Canopy. No hairline:
    a bottom border would come out of the fixed height. */
-.topbar { display:flex; align-items:stretch; height:var(--header-h); padding-inline:20px; width:100%; position:sticky; top:0; z-index:3000; background:var(--bg); overflow:visible; }
+.topbar { display:flex; align-items:stretch; height:var(--header-h); padding-inline:20px; width:100%; position:sticky; top:0; z-index:3000; background:var(--bg); overflow:visible; box-shadow:inset 0 calc(var(--header-rule-w) * -1) 0 var(--header-rule); } /* the line is an inset shadow, not a border: a border would take its pixel out of the fixed header height and lift every centred item half a pixel (Canopy #107) */
 .topbar-row { display:flex; align-items:center; width:100%; min-width:0; height:100%; gap:11.25px; }
 .brand { display:flex; align-items:center; gap:8.8px; flex:0 1 auto; min-width:0; text-decoration:none; color:var(--header-title); }
 .brand-logo { height:36px; width:auto; flex:none; margin-block:-6px; transform:translateY(-17.7%); }
@@ -74,11 +76,15 @@ button.primary:hover { background:var(--accent-fill-hover); border-color:var(--a
 .topbar-end > form { margin:0; display:flex; }
 .topbar-end button.link { height:32px; display:inline-flex; align-items:center; white-space:nowrap; border:0; padding:0 8px; background:none; color:var(--accent); text-decoration:underline; border-radius:6px; }
 
-/* The signed-in shell is a row: icon rail, then the content column. No right panel (Agora has no events stream). */
-.layout { flex:1 1 auto; min-height:0; min-width:0; display:flex; flex-direction:column; }
+/* The signed-in shell is a row: icon rail, the content column, then the events panel (core/_right_panel.html). Without a rail the
+   page and the panel still sit side by side; the panel's width is a variable so collapsing it re-flows the content column. */
+.layout { --rb-w:270px; flex:1 1 auto; min-height:0; min-width:0; display:flex; flex-direction:column; }
+html[data-rightbar="collapsed"] .layout { --rb-w:48.75px; }
 .layout:has(> .sidebar) { display:grid; grid-template-columns:60px minmax(0, 1fr); grid-template-rows:minmax(0, 1fr); height:calc(100dvh - var(--header-h)); max-height:calc(100dvh - var(--header-h)); overflow:hidden; }
+.layout:has(> .rightbar) { display:grid; grid-template-columns:minmax(0, 1fr) var(--rb-w); grid-template-rows:minmax(0, 1fr); height:calc(100dvh - var(--header-h)); max-height:calc(100dvh - var(--header-h)); overflow:hidden; }
+.layout:has(> .sidebar):has(> .rightbar) { grid-template-columns:60px minmax(0, 1fr) var(--rb-w); }
 .page { box-sizing:border-box; min-width:0; width:auto; max-width:none; margin:0; padding:22.5px 22.5px 7.5px; }
-.layout:has(> .sidebar) > .page { height:100%; min-height:0; max-height:100%; overflow:auto; }
+.layout:has(> .sidebar) > .page, .layout:has(> .rightbar) > .page { height:100%; min-height:0; max-height:100%; overflow:auto; }
 .welcome { margin:4rem auto; text-align:center; color:var(--muted); }
 .welcome h1 { color:var(--text); margin:0 0 .5rem; }
 .welcome p { margin:.3rem 0; }
@@ -189,3 +195,29 @@ input:focus-visible, select:focus-visible, textarea:focus-visible { outline:2px 
 .login-aside { margin:1rem 0 0; text-align:right; font-size:.75rem; } /* "Forgot password?", bottom-right under the form */
 .login-aside a { color:var(--muted); } .login-aside a:hover { text-decoration:underline; }
 .secret { font-family:ui-monospace, monospace; word-break:break-all; padding:.5rem; border:1px dashed var(--accent); border-radius:6px; }
+
+/* Events panel (right bar). Canopy's: 270px wide (18rem at its 15px root) or 48.75px collapsed to a chevron, border-left in the rail's
+   border colour, cards with a 5px radius and no shadow, a 11.25px 600 muted section label. The collapsed state is html[data-rightbar]. */
+.rightbar { position:relative; display:flex; flex-direction:column; min-height:0; height:100%; overflow:hidden; background:var(--panel); border-left:1px solid var(--rail-border); transition:none; }
+.rb-toggle { align-self:flex-start; display:inline-flex; align-items:center; justify-content:center; width:32px; height:32px; margin:3px 9px; padding:0; border:1px solid transparent; border-radius:6px; color:var(--muted); flex:none; }
+.rb-toggle:hover { background:var(--rail-hover); border-color:var(--rail-border-strong); }
+.rb-toggle svg { width:16px; height:16px; fill:none; stroke:currentColor; stroke-width:2; stroke-linecap:round; stroke-linejoin:round; transition:transform .2s; }
+html[data-rightbar="collapsed"] .rb-toggle svg { transform:rotate(180deg); }
+html[data-rightbar="collapsed"] .rightbar-content { display:none; }
+.rightbar-content { display:flex; flex:1 1 auto; flex-direction:column; min-height:0; }
+.rb-head { padding:0 11.25px 7.5px; font-size:11.25px; font-weight:600; letter-spacing:.04em; color:var(--muted); }
+.rb-body { flex:1 1 auto; min-height:0; overflow-y:auto; padding:0 11.25px 15px; scrollbar-width:thin; scrollbar-color:var(--rail-border-strong) transparent; }
+.rb-cards { display:flex; flex-direction:column; gap:15px; }
+.rb-note { border:1px dashed var(--rail-border); border-radius:6px; padding:7.5px 11.25px; font-size:12px; color:var(--muted); }
+.rb-card { border:1px solid var(--rail-border); border-radius:5px; padding:7.5px 11.25px; background:var(--panel); }
+.rb-card header { display:flex; align-items:flex-start; justify-content:space-between; gap:11.25px; }
+.rb-type { font-size:12px; letter-spacing:.05em; text-transform:uppercase; color:var(--muted); }
+.rb-card.is-issue .rb-type { color:var(--danger); }
+.rb-title { font-size:14px; font-weight:600; line-height:1.4; }
+.rb-sub { margin-top:3.75px; font-size:12px; color:var(--muted); }
+.rb-desc, .rb-lines { margin-top:7.5px; font-size:13px; color:var(--text); opacity:.85; }
+.rb-lines > div + div { margin-top:3.75px; }
+.rb-foot { margin-top:7.5px; display:flex; flex-wrap:wrap; gap:3.75px 7.5px; font-size:11px; color:var(--muted); }
+.badge-danger { color:var(--danger); border-color:var(--danger); }
+.badge-ok { color:var(--ok); border-color:var(--ok); }
+@media (prefers-reduced-motion: reduce) { .rb-toggle svg { transition:none; } }

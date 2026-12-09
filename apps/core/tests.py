@@ -1,4 +1,5 @@
 """Smoke tests: the app boots, /healthz answers, the base layout renders, and the shell helpers behave."""
+import re
 from datetime import datetime, timedelta, timezone as dt_timezone
 
 from django.apps import apps
@@ -100,3 +101,28 @@ class TimeStandardTests(TestCase):
         self.assertEqual(str(services.zone_of("America/Denver")), "America/Denver")
         for bad in (None, "", "Not/AZone", "x" * 200, "../etc"):
             self.assertEqual(str(services.zone_of(bad)), "UTC")
+
+
+class HeaderLineTests(TestCase):
+    """The thin full-width line under the header (owner, #50): Canopy's restored geometry (stemcell-canopy #107), an inset shadow rather than
+    a border so the fixed 54.375px bar and its centring are untouched, in the rail's border colour, which is Canopy's --ui-border in both themes."""
+
+    def css(self):
+        from django.contrib.staticfiles import finders
+
+        return open(finders.find("core/base.css")).read()
+
+    def test_the_topbar_carries_a_one_pixel_inset_rule_and_no_border(self):
+        css = self.css()
+        self.assertIn("--header-rule-w:1px", css)
+        self.assertIn("--header-rule:var(--rail-border)", css)
+        rule = re.search(r"\n\.topbar \{([^}]*)\}", css).group(1)
+        self.assertIn("box-shadow:inset 0 calc(var(--header-rule-w) * -1) 0 var(--header-rule)", rule)
+        self.assertIn("width:100%", rule)  # full width
+        self.assertNotRegex(rule, r"border-bottom:\s*[1-9]")  # a border would take its pixel out of the fixed header height
+        self.assertIn("--header-h:54.375px", css)
+
+    def test_the_rule_colour_is_canopys_border_in_both_themes(self):
+        css = self.css()
+        dark = re.findall(r"--rail-border:(#[0-9a-f]{6})", css)
+        self.assertEqual(dark, ["#d8dfe3", "#3b4148", "#3b4148"])  # light, dark by system preference, dark by choice

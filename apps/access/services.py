@@ -370,6 +370,17 @@ def permissions_anywhere(actor, tenant: Tenant) -> frozenset:
     return frozenset(perms)
 
 
+def use_nodes(actor, tenant: Tenant) -> list[OrgNode]:
+    """Nodes of the tenant the actor may USE: where they hold a role that is not identity-class, and every active node below
+    (access implies downward). Administration does not imply use, so an owner or administrator with no use role gets none."""
+    auth = Authority(actor)
+    seen: dict = {}
+    for node, role in auth.local:
+        if node.tenant_id == tenant.pk and not role.identity_class:
+            seen.update({n.pk: n for n in tenancy.descendants_and_self(node) if n.is_active})
+    return list(seen.values())
+
+
 def visible_tenants(actor) -> list[Tenant]:
     """Tenants the actor may open in the console: those where they hold a grant carrying identity.view or locations.view."""
     auth = Authority(actor)

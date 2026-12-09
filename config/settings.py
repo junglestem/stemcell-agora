@@ -82,6 +82,7 @@ INSTALLED_APPS = [
     "apps.locations",
     "apps.oidc",
     "apps.breakglass",
+    "apps.notifications",
     "apps.console",
 ]
 

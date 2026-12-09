@@ -1,0 +1,27 @@
+{% load core_tags %}{% comment %}The events panel body, Canopy's card pattern (notifications/_events_panel.html): type label, title, a status pill for
+issue-type events, subtitle, description, detail lines, raised and cleared times; an empty state and a not-permitted state.{% endcomment %}
+<div class="rb-cards">
+  {% if not permitted %}
+    <div class="rb-note">Events are not available for your role.</div>
+  {% elif not events %}
+    <div class="rb-note">No recent events yet.</div>
+  {% endif %}
+  {% for event in events %}
+    <article class="rb-card{% if event.is_issue_related and not event.is_cleared %} is-issue{% endif %}">
+      <header>
+        <div>
+          <div class="rb-type">{{ event.get_event_type_display }}</div>
+          <div class="rb-title">{{ event.title }}</div>
+        </div>
+        {% if event.status_label %}<span class="badge {{ event.status_class }}">{{ event.status_label }}</span>{% endif %}
+      </header>
+      {% if event.subtitle %}<div class="rb-sub">{{ event.subtitle }}</div>{% endif %}
+      {% if event.description %}<div class="rb-desc">{{ event.description }}</div>{% endif %}
+      {% if event.detail_lines %}<div class="rb-lines">{% for line in event.detail_lines %}<div>{{ line }}</div>{% endfor %}</div>{% endif %}
+      <footer class="rb-foot">
+        <span>Raised {% utc_time event.raised_at %}</span>
+        {% if event.is_cleared %}<span>· Cleared {% utc_time event.cleared_at %}</span>{% endif %}
+      </footer>
+    </article>
+  {% endfor %}
+</div>

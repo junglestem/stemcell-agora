@@ -25,7 +25,7 @@ A module is present when its app is in `INSTALLED_APPS`; there are no feature fl
 | formulation | planned | Versioned formulation library, batch scaling. |
 | production | planned | Production runs, QC checkpoints, the electronic batch record. |
 | orders | planned | External order/CRM ingest into order workflows. |
-| workflow / rules | planned, **not decided** | GoRules ZEN + SpiffWorkflow is the candidate pair; the engine spike (#52) is still open, so nothing is integrated. |
+| workflow / rules | planned | Owner ruled SpiffWorkflow + GoRules ZEN, embedded as a library (Dec 8). The engines committee voted 3–0 for Approach A; the synthesis and the execution spec are filed for owner approval. Nothing is integrated. |
 
 ## Design record (jstem-devops)
 
@@ -38,6 +38,8 @@ A module is present when its app is in `INSTALLED_APPS`; there are no feature fl
 
 - [Kernel committee report](planning/kernel-committee-report.md) — the approved synthesis for the kernel tier (identity, RBAC, locations, notifications), with the owner's six rulings (§6) and the amendment log (§8)
 - [Kernel S0 spike report](planning/kernel-s0-spike-report.md) — OIDC issuer, inheritance in claims, and the ruling-5 failover proven on the scaffold; findings and the recommended shape for K1 (code: [`spikes/kernel_s0/`](../spikes/kernel_s0/README.md), throwaway-grade)
+- [Engines committee report](planning/engines-committee-report.md) — the Dec 9 synthesis for the workflow and rules engines (unanimous vote for Approach A), with the chair's resolutions of the divergences (§5) and the four owner questions (§7); draft for owner approval
+- [Engines execution spec](planning/engines-execution-spec.md) — Approach A as specified: fully embedded SpiffWorkflow + ZEN, no Huey/Redis, no new services; draft for owner approval
 
 ## Repo
 

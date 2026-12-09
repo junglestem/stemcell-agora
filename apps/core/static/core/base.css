@@ -175,9 +175,9 @@ input:focus-visible, select:focus-visible, textarea:focus-visible { outline:2px 
 /* Sign in: Canopy's box, suite-wide (owner ruling, Dec 9, 2026, issue #40): a full-bleed wallpaper, one centred card of Canopy's width (28rem) and
    padding, with the branding sitting directly on it (no strip panel, no border: the strip is the card's own colour), placeholder-labelled fields
    and a full-width green button. The card is opaque and theme-aware and carries all the text; the page has no header and no theme switch
-   (core/auth_base.html). The wallpaper is the owner-approved Greek agora image, bundled byte for byte (core/img/README.md), with no wash over it.
+   (core/auth_base.html). The wallpaper is the owner's Hallstatt photo (issue #58, replacing the Greek agora image), bundled byte for byte (core/img/README.md), with no wash over it.
    The scene is bright and the card is warm off-white in the light theme, so the card gets a defined edge (--login-edge) and a layered shadow. */
-.login-page { background:#0b1410 url("img/agora-login-wallpaper-approved.webp") center / cover no-repeat fixed; --login-edge:#a79f8d; }
+.login-page { background:#0b1410 url("img/agora-login-wallpaper-hallstatt.jpg") center / cover no-repeat fixed; --login-edge:#a79f8d; }
 :root[data-theme="dark"] .login-page { --login-edge:#4a4a4f; }
 @media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) .login-page { --login-edge:#4a4a4f; } }
 .login-wrap { flex:1; display:flex; flex-direction:column; align-items:center; justify-content:center; gap:1.5rem; padding:1.25rem; }

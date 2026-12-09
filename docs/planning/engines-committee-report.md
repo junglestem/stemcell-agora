@@ -144,3 +144,21 @@ Per the brief, UI/UX disagreement and the questions below go to the owner. None 
 ---
 
 *Chair's note on process: this report is the committee's single output. The three position papers and their branches (`plan/engines-claude`, `plan/engines-codex`, `plan/engines-grok`) stay as the record of the seats' reasoning. The four owner questions in §7 are presented to Charlie separately; the execution spec's core build does not wait on them.*
+
+---
+
+## Owner addendum (Dec 9, 2026)
+
+*Added after the report was filed. The committee's text above is unchanged and stands as the committee's record.*
+
+On issue #15 the owner ruled (Charlie, Dec 9, 2026) — an **override of the committee's Approach A on the async pattern**:
+
+> The committee voted unanimously for Approach A (no Huey/Redis; timers and effects drained by cron). The owner overrules: **Approach B stands. Huey + Redis is the job pattern for this stack** — it is already Canopy's pattern, and these jobs need to work the same way across the stack. Cron draining is the wrong mechanism for backlog-prone work: email can backlog, and a worker thread that can batch the work and refire is the better solution.
+>
+> How B is specced (chair's synthesis of the ruling with the committee's atomicity argument): the Postgres outbox remains the committed source of truth — effects are committed as intent rows inside the workflow advance transaction, never enqueued directly from a web request — and Huey workers drain the outbox, batching and retrying/refiring from the worker. Redis joins the Agora stack blueprint; the blueprint test asserting no Redis is changed by the engines build.
+>
+> The committee report stands as the committee's record. The execution spec is revised to Approach B per this ruling.
+
+**Effect on this report.** §4–§5 and §8 above record the committee's unanimous conclusion for Approach A; that conclusion is overruled on the async pattern only. Everything else the committee decided is unchanged: the embedded SpiffWorkflow and ZEN engines, versioned and pinned definitions, one-transaction advances, QC decisions in the advance transaction, RBAC-gated admin surfaces, the §5 resolutions, and the §7 owner questions. Approach C remains rejected. The committee's atomicity argument is preserved in the ruling's own terms: effect intent is committed in the advance transaction, and Redis is a broker, not a record.
+
+**Where the revision lives.** [engines-execution-spec.md](engines-execution-spec.md), revised to Approach B: §5 (the Huey-drained outbox replaces the cron drain), the Blueprint change (Key Value and a Huey worker; `config/test_render_blueprint.py`'s no-Redis assertion changed by the engines build), and steps E0, E4, E7 and E8.

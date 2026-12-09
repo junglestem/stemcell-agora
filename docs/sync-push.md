@@ -201,14 +201,14 @@ The feed is the single source of authorization once a session exists; the `grant
 Cached login (ruling 5a) refuses when the cache has gone too long without being confirmed current. The rule:
 
 - **The limit** is `policy.cached_login_max_age_seconds`, carried in **every** page (pushed or pulled). It is provisioned on Agora, once per deployment: `CACHED_LOGIN_MAX_AGE_SECONDS`, **default 28800 (8 hours)**, set in the Blueprint's shared env group. The consumer uses the value from the last page it applied; it should not hardcode one, and may expose a local override (default: none) only if the owner asks for per-app divergence.
-- **What is counted** is **reachable-but-unsynced** time only. The consumer keeps two timestamps: `last_contact_at`, the last moment it was confirmed current (a verified push that left it in step with `head`, a heartbeat while in step, or a pull that ended with `has_more` false); and `outage_since`, set when a reconciliation pull **or a back-channel sign-in call** fails as an outage (above) and cleared by the next contact.
+- **What is counted** is **reachable-but-unsynced** time only. Track `last_synced_at` (when a verified push or heartbeat confirmed the cache was at `head`, or a pull finished catching up), `outage_since` (the start of an open outage), and `outage_duration` (the total duration of completed outages since `last_synced_at`).
 
   ```
-  age = (outage_since or now) - last_contact_at
-  cached login (and every request of a cache-mode session) is refused when age > limit, or when there has never been a contact
+  age = (outage_since or now) - last_synced_at - outage_duration
+  cached login (and every request of a cache-mode session) is refused when age > limit, or when the cache has never been confirmed current
   ```
-- **The clock is suspended while Agora is unreachable**: `age` stops growing at `outage_since`, so an outage of any length never locks anyone out: **the cache does not expire during an outage** (owner ruling, Dec 9, 2026; the silent cache sign-in it serves is [consumer-contract.md](consumer-contract.md) section 6, with MFA off in outage mode).
-- **When Agora is restored**, the first contact (the next push, or the pull the consumer runs on noticing) sets `last_contact_at` and clears `outage_since`: sync resumes, and freshness evaluation resumes **from the restored contact** (age 0). The consumer's catch-up is the ordinary stream or pull.
+- **During an outage**, the first failed reconciliation pull or back-channel sign-in call that meets the outage definition sets `outage_since`. The clock stays paused for the duration of the outage.
+- **When Agora answers again**, a response establishing reachability (including a back-channel 2xx or 4xx) adds the elapsed outage to `outage_duration` and clears `outage_since`. Age resumes from its pre-outage value. When sync confirms the cache is current, set `last_synced_at` and clear both outage fields, resetting age to zero.
 - Reachable but unsynced is exactly the case the limit exists for: Agora answers but the cache is not being brought current (a rotated sync secret, a broken receiver, a subscription dropped). The age then grows until the cache is refused.
 - Reading: the limit applies to **new cached logins and to existing cache-mode sessions alike** (those re-read the cache on every request, and a stale cache is stale for both). The owner's ruling speaks of "cached-login freshness"; this is the consistent reading and is flagged on the issue for confirmation.
 
@@ -248,7 +248,7 @@ A consumer PR is conformant when each of these is true, and says where:
 2. Has one `apply(page)` used by both the receiver and the pull loop, with the rule of section 3, in one transaction with the cursor row locked (all five outcomes: applied, stale, gap, reset, and the epoch check first).
 3. Replies `200 {"cursor": <its cursor after processing>}` to every verified push.
 4. Ends all sessions of a user whose row is inactive or has no role of the app, and authorizes from the cache's `grants` (section 7); checked by a test that applies a deactivation push and then makes a request with an established session.
-5. Tracks `last_contact_at` and `outage_since`, uses `policy.cached_login_max_age_seconds`, and refuses cached login and cache-mode requests by the formula of section 8; a test shows an outage of days does not refuse and 8 h of reachable-but-unsynced time does.
+5. Tracks `last_synced_at`, `outage_since`, and `outage_duration`, uses `policy.cached_login_max_age_seconds`, and refuses cached login and cache-mode requests by the formula of section 8; a test shows an outage of days does not refuse and 8 h of reachable-but-unsynced time does.
 6. Runs a reconcile pull on the five triggers of section 6, including silence of `3 × heartbeat_seconds`, and treats an unreachable Agora as an outage, not an error.
 7. The receiver endpoint is POST-only, body-capped, writes only through the sync process's writer role (the web process stays `SELECT`-only on the cache), and logs no bodies.
 8. The path it mounts is the one in the clients file.

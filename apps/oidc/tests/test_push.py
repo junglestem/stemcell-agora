@@ -345,18 +345,18 @@ class OutageTests(PushTestCase):
                 self.assertFalse(self.deliver(settings.PUSH_BACKOFF_MAX_SECONDS + 1)[0]["ok"], (status, reply))
         self.assertGreaterEqual(self.sub.failures, 6)
 
-    def test_the_cached_login_clock_stops_in_an_outage_and_restarts_at_the_next_contact(self):
+    def test_the_cached_login_clock_stops_in_an_outage_and_resets_when_synced(self):
         """Owner ruling 2: freshness is reachable-but-unsynced time; outage time never locks users out."""
         cache, limit = self.cache, self.cache.max_age
         t0 = self.clock
-        cache.contact(t0)
+        cache.contact(t0, current=True)
         later = t0 + timedelta(hours=7)
         self.assertIsNotNone(cache.login("ann@acme.example", testkit.PASSWORD, now=later))  # 7 h reachable-but-unsynced: inside 8 h
-        cache.unreachable(t0 + timedelta(hours=2))  # Agora went away 2 h in
+        cache.unreachable(later)  # Agora went away 7 h in
         for hours in (9, 48, 24 * 14):
             self.assertIsNotNone(cache.login("ann@acme.example", testkit.PASSWORD, now=t0 + timedelta(hours=hours)), hours)  # never locked out
         back = t0 + timedelta(days=15)
-        cache.contact(back)  # Agora is restored and reached
+        cache.contact(back, current=True)  # sync confirms the cache is current
         self.assertEqual(cache.age(back), 0)
         self.assertIsNotNone(cache.login("ann@acme.example", testkit.PASSWORD, now=back + timedelta(hours=7, minutes=59)))
         self.assertIsNone(cache.login("ann@acme.example", testkit.PASSWORD, now=back + timedelta(seconds=limit + 1)))  # reachable and unsynced for > 8 h

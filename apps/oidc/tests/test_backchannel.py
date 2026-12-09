@@ -1,7 +1,11 @@
 """Back-channel credential validation (issue #34, docs/consumer-contract.md section 3): an app's own login screen sends what the user typed to
 Agora's token endpoint (the OAuth password grant, django-oauth-toolkit's standard machinery) and Agora, the sole credential authority, checks
 it with Django's `authenticate`. These tests are the app's side of that call: a registered login client, a user, the form-encoded POST."""
-from django.test import TestCase
+from datetime import timedelta
+from urllib.parse import urlparse
+
+from django.test import Client, TestCase
+from django.utils import timezone
 from oauth2_provider.models import AccessToken
 
 from apps.access import services as access
@@ -70,10 +74,38 @@ class BackchannelTests(TestCase):
     def test_the_email_is_matched_the_way_agoras_own_login_does(self):
         self.assertEqual(self.check(email="  ANN@Acme.Example ").status_code, 200)
 
-    def test_a_successful_validation_is_a_sign_in_for_auth_time(self):
-        self.assertIsNone(accounts.get_by_email("ann@acme.example").last_login)
+    def test_backchannel_success_leaves_the_browser_session_subject_to_max_age(self):
+        browser = Client()
+        support.sign_in(browser, self.ann.email)
+        old_login = timezone.now() - timedelta(minutes=10)
+        type(self.ann).objects.filter(pk=self.ann.pk).update(last_login=old_login)
+
         self.assertEqual(self.check().status_code, 200)
-        self.assertIsNotNone(accounts.get_by_email("ann@acme.example").last_login)
+        self.ann.refresh_from_db()
+        self.assertEqual(self.ann.last_login, old_login)
+
+        _, challenge = support.pkce_pair()
+        response = support.authorize(browser, "canopy", challenge=challenge, max_age="60")
+        self.assertEqual(response.status_code, 302)
+        self.assertEqual(urlparse(response["Location"]).path, "/login/")
+
+    def test_backchannel_success_resumes_cache_aging_while_sync_fails(self):
+        cache = support.ReferenceCache()
+        token = support.client_credentials(self.client, "moab-sync", self.secrets["moab-sync"], "sync:read sync:credentials").json()["access_token"]
+        now = timezone.now()
+        cache.apply(self.client.get("/sync/v1/feed", **support.bearer(token)).json(), now)
+        cache.unreachable(now + timedelta(hours=7))
+        recovered = now + timedelta(days=2)
+
+        self.assertEqual(self.client.get("/sync/v1/feed", **support.bearer("invalid")).status_code, 401)
+        self.assertEqual(self.check().status_code, 200)
+        cache.contact(recovered)
+
+        self.assertIsNone(cache.outage_since)
+        self.assertEqual(cache.last_synced_at, now)
+        self.assertEqual(cache.age(recovered), 7 * 3600)
+        self.assertIsNotNone(cache.login(self.ann.email, testkit.PASSWORD, now=recovered))
+        self.assertIsNone(cache.login(self.ann.email, testkit.PASSWORD, now=recovered + timedelta(hours=1, seconds=1)))
 
     def test_the_credentials_are_never_stored_by_the_token_endpoint(self):
         self.check()

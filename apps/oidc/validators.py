@@ -1,4 +1,3 @@
-from django.contrib.auth.models import update_last_login
 from oauth2_provider.oauth2_validators import OAuth2Validator
 
 from apps.accounts import services as accounts
@@ -45,7 +44,6 @@ class AgoraValidator(OAuth2Validator):
         user = accounts.authenticate_backchannel(username, password)
         if user is None or not claims_for(user, profile.audience)["grants"]:
             return False
-        update_last_login(None, user)  # the ID token's `auth_time`: this sign-in just happened
         request.user = user
         return True
 

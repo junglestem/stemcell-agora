@@ -4,6 +4,7 @@ import base64
 import hashlib
 import json
 import secrets
+from datetime import timedelta
 from urllib.parse import parse_qs, urlparse
 
 from django.test import override_settings
@@ -125,7 +126,8 @@ class ReferenceCache:
         self.reconcile_needed = False  # set when a push showed a gap or this cache was reset: the sync process pulls
         self.heartbeat_seconds = None
         self.max_age = None  # the cached-login limit Agora advertises in every page (`policy`); a deployment may only override it locally
-        self.last_contact, self.outage_since = None, None  # the freshness clock (ruling 2): see age()
+        self.last_synced_at = self.outage_since = None
+        self.outage_duration = timedelta()
 
     # --- the one apply rule: pulled and pushed pages go through here -------------------------------------------------------------
     def apply(self, page: dict, now=None) -> str:
@@ -152,12 +154,13 @@ class ReferenceCache:
             self.users[row["sub"]] = row
         self.cursor = page["next_cursor"]
         self.reconcile_needed = self.reconcile_needed and page["head"] > self.cursor
-        self.contact(now)
+        self.contact(now, current=self.cursor == page["head"])
         return "applied"
 
     def _reset(self):
         self.users, self.nodes, self.tenants, self.cursor, self.epoch = {}, {}, {}, 0, None
         self.reconcile_needed = True
+        self.last_synced_at = None
         return "reset"
 
     def pull(self, client, token, limit=500):
@@ -189,25 +192,29 @@ class ReferenceCache:
             return 400, {"error": "not a v1 push from this issuer"}
         self.heartbeat_seconds = claims["heartbeat_seconds"]
         self.apply(claims["page"], now)
-        if claims["page"]["after"] == claims["page"]["next_cursor"] == claims["page"]["head"] == self.cursor:
-            self.contact(now)  # in step with Agora: a heartbeat (or an empty push) is contact
         return 200, {"cursor": self.cursor}
 
     # --- freshness of cached login (owner ruling 2, Dec 8, 2026) ---------------------------------------------------------------
-    def contact(self, now=None):
-        """Any verified push that left this cache in step with Agora, any successful pull: Agora was reached and we are current."""
-        self.last_contact, self.outage_since = now, None
+    def contact(self, now=None, *, current=False):
+        """Resume the clock on reachability. Reset freshness only when sync confirms the cache is current."""
+        if now is None:
+            return
+        if current:
+            self.last_synced_at = now
+            self.outage_duration = timedelta()
+        elif self.outage_since is not None:
+            self.outage_duration += now - self.outage_since
+        self.outage_since = None
 
     def unreachable(self, now):
-        """A reconciliation pull failed as an OUTAGE (refused, timeout, DNS, 5xx): the clock stops where it stands."""
+        """An outage observed by sync or back-channel login pauses the freshness clock."""
         self.outage_since = self.outage_since or now
 
     def age(self, now) -> float:
-        """Seconds of reachable-but-unsynced time. Outage time is not counted; it never locks anyone out. The first contact after an
-        outage restarts the count from that contact."""
-        if self.last_contact is None:
+        """Seconds of reachable-but-unsynced time since the last confirmation of freshness."""
+        if self.last_synced_at is None:
             return float("inf")
-        return ((self.outage_since or now) - self.last_contact).total_seconds()
+        return ((self.outage_since or now) - self.last_synced_at - self.outage_duration).total_seconds()
 
     def claims(self, sub):
         u = self.users[sub]

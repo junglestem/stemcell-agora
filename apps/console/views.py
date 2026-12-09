@@ -17,8 +17,9 @@ from apps.access import services as access
 from apps.accounts import services as accounts
 from apps.locations import services as locations
 from apps.tenancy import services as tenancy
+from apps.units import services as units
 
-from .forms import InviteForm, LocationForm, RenameForm, SiteForm
+from .forms import ContainerEditForm, ContainerForm, InviteForm, LocationForm, PatternForm, RenameForm, SiteForm, UnitEditForm, UnitForm
 
 
 # --- plumbing -------------------------------------------------------------------------------------------------------------------
@@ -58,6 +59,8 @@ _NAV_SECTION = {
     "grant_add": "people", "grant_revoke": "people", "member_remove": "people", "account_state": "people",
     "sites": "sites", "site_create": "sites", "site_retire": "sites",
     "locations": "locations", "location_create": "locations", "location_edit": "locations", "location_archive": "locations",
+    "units": "units", "unit_create": "units", "unit_edit": "units", "unit_active": "units", "units_seed": "units",
+    "container_create": "units", "container_edit": "units", "container_active": "units", "pattern_edit": "units", "pattern_delete": "units",
     "tenant_audit": "audit",
 }
 
@@ -74,7 +77,7 @@ def base_context(request, **extra) -> dict:
         pa = request.perms_anywhere
         ctx.update(
             tenant=tenant, can_see_people="identity.view" in pa, can_see_sites=bool(pa & {"identity.view", "locations.view"}),
-            can_see_locations="locations.view" in pa, can_see_audit="identity.view" in request.root_perms,
+            can_see_locations="locations.view" in pa, can_see_units="units.view" in request.root_perms, can_see_audit="identity.view" in request.root_perms,
             can_invite="identity.invite" in request.root_perms and tenant.is_active,
             can_end_members="identity.members.end" in request.root_perms,
             can_manage_sites="identity.sites.manage" in request.root_perms and tenant.is_active,
@@ -370,6 +373,194 @@ def location_archive(request, location_id):
     except access.PolicyDenied:
         raise Http404("Not found.")
     return redirect("console:locations")
+
+
+# --- units, containers and patterns (issue #52) ----------------------------------------------------------------------------------
+# Tenant-level application configuration. Reading needs units.view at the corporate node (the tenant owner and the tenant administrators);
+# authoring needs units.manage (the tenant owner). A route a viewer may not use is a 404, and its controls are not rendered.
+def units_scope(*, author=False):
+    need = "units.manage" if author else "units.view"
+
+    def decorate(view):
+        @wraps(view)
+        def inner(request, *args, **kwargs):
+            if need not in request.root_perms:
+                raise Http404("Not found.")
+            return view(request, *args, **kwargs)
+
+        return tenant_scope(inner)
+
+    return decorate
+
+
+def _add_errors(form, exc) -> None:
+    for field, message in exc.errors.items():
+        form.add_error(field if field in form.fields else None, message)
+
+
+def _attempt(action):
+    """Run one authoring write. None on success, the UnitsError when the data is refused. A policy refusal or an unknown row is a 404: the
+    control was never offered."""
+    try:
+        action()
+    except (access.PolicyDenied, units.UnknownUnit, units.UnknownContainer):
+        raise Http404("Not found.")
+    except units.UnitsError as exc:
+        return exc
+    return None
+
+
+def _choices(data, *, retired=False):
+    """(unit choices, container choices) for the forms. Retired rows are offered only to edit a pattern that already sits on one."""
+    return (
+        [(u.code, f"{u.name} ({u.code})") for u in data["units"] if u.active or retired],
+        [(b.code, f"{b.name} ({b.code}), {b.unit.code}") for b in data["containers"] if b.active or retired],
+    )
+
+
+def _units_page(request, *, status=200, error="", **forms):
+    data = units.overview(request.user, request.tenant)
+    unit_choices, container_choices = _choices(data)
+    ctx = base_context(request, error=error, can_author="units.manage" in request.root_perms and request.tenant.is_active, **data)
+    if ctx["can_author"]:
+        ctx["unit_form"] = forms.get("unit_form") or UnitForm(initial={"scale": 1, "step": "0.1", "min_value": "0.1"})
+        ctx["container_form"] = forms.get("container_form") or ContainerForm(unit_choices=unit_choices)
+        ctx["pattern_form"] = forms.get("pattern_form") or PatternForm(unit_choices=unit_choices, container_choices=container_choices)
+    return render(request, "console/units.html", ctx, status=status)
+
+
+def _can_edit(request) -> bool:
+    return "units.manage" in request.root_perms and request.tenant.is_active
+
+
+@units_scope()
+def units_list(request):
+    return _units_page(request)
+
+
+@units_scope(author=True)
+@require_POST
+def unit_create(request):
+    form = UnitForm(request.POST)
+    if form.is_valid():
+        d = form.cleaned_data
+        exc = _attempt(lambda: units.create_unit(request.user, request.tenant, code=d["code"], name=d["name"], name_plural=d["name_plural"], symbol=d["symbol"], **form.pattern_facts()))
+        if exc is None:
+            return redirect("console:units")
+        _add_errors(form, exc)
+    return _units_page(request, status=400, unit_form=form)
+
+
+@units_scope(author=True)
+@require_POST
+def units_seed(request):
+    exc = _attempt(lambda: units.apply_starter(request.tenant, request.user))
+    if exc is not None:
+        return _units_page(request, status=400, error="; ".join(exc.errors.values()))
+    return redirect("console:units")
+
+
+@units_scope()
+@require_http_methods(["GET", "POST"])
+def unit_edit(request, code):
+    unit = units.get_unit(request.user, request.tenant, code)
+    if unit is None:
+        raise Http404("Not found.")
+    if request.method == "GET":
+        form = UnitEditForm(initial={"name": unit.name, "name_plural": unit.name_plural, "symbol": unit.symbol})
+        return render(request, "console/unit_edit.html", base_context(request, unit=unit, form=form, can_edit=_can_edit(request)))
+    if "units.manage" not in request.root_perms:
+        raise Http404("Not found.")
+    form = UnitEditForm(request.POST)
+    if form.is_valid():
+        exc = _attempt(lambda: units.update_unit(request.user, request.tenant, code, **form.cleaned_data))
+        if exc is None:
+            return redirect("console:unit_edit", code=code)
+        _add_errors(form, exc)
+    return render(request, "console/unit_edit.html", base_context(request, unit=unit, form=form, can_edit=_can_edit(request)), status=400)
+
+
+@units_scope(author=True)
+@require_POST
+def unit_active(request, code):
+    exc = _attempt(lambda: units.set_unit_active(request.user, request.tenant, code, request.POST.get("active") == "1"))
+    if exc is not None:
+        return _units_page(request, status=400, error="; ".join(exc.errors.values()))
+    return redirect("console:units")
+
+
+@units_scope(author=True)
+@require_POST
+def container_create(request):
+    form = ContainerForm(request.POST, unit_choices=_choices(units.overview(request.user, request.tenant))[0])
+    if form.is_valid():
+        exc = _attempt(lambda: units.create_container(request.user, request.tenant, **form.cleaned_data))
+        if exc is None:
+            return redirect("console:units")
+        _add_errors(form, exc)
+    return _units_page(request, status=400, container_form=form)
+
+
+@units_scope()
+@require_http_methods(["GET", "POST"])
+def container_edit(request, code):
+    box = units.get_container(request.user, request.tenant, code)
+    if box is None:
+        raise Http404("Not found.")
+    if request.method == "GET":
+        form = ContainerEditForm(initial={"name": box.name, "default_amount": format(box.default_amount.normalize(), "f")})
+        return render(request, "console/container_edit.html", base_context(request, box=box, form=form, can_edit=_can_edit(request)))
+    if "units.manage" not in request.root_perms:
+        raise Http404("Not found.")
+    form = ContainerEditForm(request.POST)
+    if form.is_valid():
+        exc = _attempt(lambda: units.update_container(request.user, request.tenant, code, **form.cleaned_data))
+        if exc is None:
+            return redirect("console:container_edit", code=code)
+        _add_errors(form, exc)
+    return render(request, "console/container_edit.html", base_context(request, box=box, form=form, can_edit=_can_edit(request)), status=400)
+
+
+@units_scope(author=True)
+@require_POST
+def container_active(request, code):
+    exc = _attempt(lambda: units.set_container_active(request.user, request.tenant, code, request.POST.get("active") == "1"))
+    if exc is not None:
+        return _units_page(request, status=400, error="; ".join(exc.errors.values()))
+    return redirect("console:units")
+
+
+@units_scope()
+@require_http_methods(["GET", "POST"])
+def pattern_edit(request):
+    """View or edit the pattern for (context, unit[, container]), named in the query string. Saving an existing key replaces it."""
+    data = units.overview(request.user, request.tenant)
+    choices = dict(zip(("unit_choices", "container_choices"), _choices(data, retired=True)))
+    if request.method == "POST":
+        if "units.manage" not in request.root_perms:
+            raise Http404("Not found.")
+        form = PatternForm(request.POST, **choices)
+        if form.is_valid():
+            d = form.cleaned_data
+            exc = _attempt(lambda: units.save_pattern(request.user, request.tenant, context=d["context"], unit=d["unit"], container=d["container"] or None, **form.pattern_facts()))
+            if exc is None:
+                return redirect("console:units")
+            _add_errors(form, exc)
+        return render(request, "console/pattern_edit.html", base_context(request, form=form, can_edit=_can_edit(request), pattern=None), status=400)
+    key = (request.GET.get("context", ""), request.GET.get("unit", ""), request.GET.get("container", ""))
+    pattern = next((p for p in data["patterns"] if (p.context, p.unit.code, p.container.code if p.container_id else "") == key), None)
+    if pattern is None:
+        raise Http404("Not found.")
+    return render(request, "console/pattern_edit.html", base_context(request, form=PatternForm.from_pattern(pattern, **choices), can_edit=_can_edit(request), pattern=pattern))
+
+
+@units_scope(author=True)
+@require_POST
+def pattern_delete(request):
+    exc = _attempt(lambda: units.delete_pattern(request.user, request.tenant, context=request.POST.get("context", ""), unit=request.POST.get("unit", ""), container=request.POST.get("container") or None))
+    if exc is not None:
+        return _units_page(request, status=400, error="; ".join(exc.errors.values()))
+    return redirect("console:units")
 
 
 # --- audit ----------------------------------------------------------------------------------------------------------------------

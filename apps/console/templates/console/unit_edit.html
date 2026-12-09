@@ -1,0 +1,13 @@
+{% extends "console/base.html" %}
+{% block title %}{{ unit.name }} · {{ tenant.name }}{% endblock %}
+{% block content %}
+<p class="crumbs"><a href="{% url 'console:units' %}">Units</a></p>
+<h1>{{ unit.name }} <span class="badge">{{ unit.code }}</span>{% if not unit.active %} <span class="badge off">retired</span>{% endif %}</h1>
+{% if can_edit %}
+<form method="post" class="stack">{% csrf_token %}{% include "console/_fields.html" %}<button class="primary" type="submit">Save</button></form>
+{% else %}
+<table>
+  <tr><th>Name</th><td>{{ unit.name }}</td></tr><tr><th>Plural</th><td>{{ unit.name_plural }}</td></tr><tr><th>Symbol</th><td>{{ unit.symbol }}</td></tr>
+</table>
+{% endif %}
+{% endblock %}

@@ -73,13 +73,14 @@ INSTALLED_APPS = [
     "django.contrib.staticfiles",
     "oauth2_provider",
     # The kernel tier. A module is present when its app is listed here; there are no flags. Layering (enforced by
-    # lint-imports): console > breakglass/oidc > locations > access > accounts > tenancy; outbox and core are leaves.
+    # lint-imports): console > breakglass/oidc > units > locations > access > accounts > tenancy; outbox and core are leaves.
     "apps.core",
     "apps.outbox",
     "apps.tenancy",
     "apps.accounts",
     "apps.access",
     "apps.locations",
+    "apps.units",
     "apps.oidc",
     "apps.breakglass",
     "apps.notifications",

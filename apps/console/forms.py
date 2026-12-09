@@ -63,3 +63,78 @@ class LocationForm(forms.Form):
 
 class SiteForm(LocationForm):
     kind = forms.ChoiceField(choices=locations.SITE_KIND_CHOICES)
+
+
+# --- units, containers and patterns (issue #52) ---------------------------------------------------------------------------------
+# Quantities stay text so nothing is rounded on the way in; apps.units.services parses and validates them exactly.
+NUMBER = {"inputmode": "decimal", "autocomplete": "off"}
+SHORT = {"style": "min-width:6rem;width:8rem"}
+
+
+class _PatternFields(forms.Form):
+    int_digits = forms.IntegerField(min_value=1, max_value=12, label="Integer digits", widget=forms.NumberInput(attrs=SHORT))
+    scale = forms.IntegerField(min_value=0, max_value=6, label="Decimal places", widget=forms.NumberInput(attrs=SHORT))
+    step = forms.CharField(max_length=40, widget=forms.TextInput(attrs=NUMBER | SHORT))
+    min_value = forms.CharField(max_length=40, label="Minimum", widget=forms.TextInput(attrs=NUMBER | SHORT))
+    max_value = forms.CharField(max_length=40, required=False, label="Maximum", help_text="Blank: as much as the width allows.", widget=forms.TextInput(attrs=NUMBER | SHORT))
+    grouping = forms.BooleanField(required=False, label="Group thousands (1,000)")
+
+    def pattern_facts(self) -> dict:
+        d = self.cleaned_data
+        return {k: d[k] for k in ("int_digits", "scale", "step", "min_value", "max_value", "grouping")}
+
+
+class UnitForm(_PatternFields):
+    """A new unit, with its default pattern."""
+
+    code = forms.CharField(max_length=16, help_text="Lowercase letters, digits, underscores. The stable key; it never changes.")
+    name = forms.CharField(max_length=64)
+    name_plural = forms.CharField(max_length=64, label="Plural")
+    symbol = forms.CharField(max_length=16)
+    field_order = ["code", "name", "name_plural", "symbol", "int_digits", "scale", "step", "min_value", "max_value", "grouping"]
+
+
+class UnitEditForm(forms.Form):
+    name = forms.CharField(max_length=64)
+    name_plural = forms.CharField(max_length=64, label="Plural")
+    symbol = forms.CharField(max_length=16)
+
+
+class ContainerForm(forms.Form):
+    code = forms.CharField(max_length=32, help_text="Lowercase letters, digits, underscores. The stable key; it never changes.")
+    name = forms.CharField(max_length=64)
+    unit = forms.ChoiceField(choices=())
+    default_amount = forms.CharField(max_length=40, widget=forms.TextInput(attrs=NUMBER | SHORT))
+
+    def __init__(self, *args, unit_choices=(), **kwargs):
+        super().__init__(*args, **kwargs)
+        self.fields["unit"].choices = [("", "Choose a unit")] + list(unit_choices)
+
+
+class ContainerEditForm(forms.Form):
+    name = forms.CharField(max_length=64)
+    default_amount = forms.CharField(max_length=40, widget=forms.TextInput(attrs=NUMBER | SHORT))
+
+
+class PatternForm(_PatternFields):
+    """The pattern for one (context, unit[, container]). Saving a key that exists replaces it."""
+
+    context = forms.CharField(max_length=32, help_text="Where it applies: default, fill, threshold, total, or a code a module defines.")
+    unit = forms.ChoiceField(choices=())
+    container = forms.ChoiceField(choices=(), required=False, help_text="Blank: the unit's own pattern. A container's pattern overrides its unit's.")
+    field_order = ["context", "unit", "container", "int_digits", "scale", "step", "min_value", "max_value", "grouping"]
+
+    def __init__(self, *args, unit_choices=(), container_choices=(), **kwargs):
+        super().__init__(*args, **kwargs)
+        self.fields["unit"].choices = [("", "Choose a unit")] + list(unit_choices)
+        self.fields["container"].choices = [("", "None (the unit's pattern)")] + list(container_choices)
+
+    @classmethod
+    def from_pattern(cls, pattern, **choices) -> "PatternForm":
+        initial = {
+            "context": pattern.context, "unit": pattern.unit.code, "container": pattern.container.code if pattern.container_id else "",
+            "int_digits": pattern.int_digits, "scale": pattern.scale, "grouping": pattern.grouping,
+            **{k: format(getattr(pattern, k).normalize(), "f") for k in ("step", "min_value")},
+            "max_value": format(pattern.max_value.normalize(), "f") if pattern.max_value is not None else "",
+        }
+        return cls(initial=initial, **choices)

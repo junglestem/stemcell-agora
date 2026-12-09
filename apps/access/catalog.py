@@ -15,6 +15,10 @@ CORPORATE_ONLY, ANYWHERE = "corporate", "any"
 
 TENANT_OWNER = "agora.tenant_owner"
 
+# What an identity-class role may carry besides identity.*: application configuration (read for administrators, authored by the owner).
+# Configuration is not business use, so "admin does not imply use" still holds. Each new configuration area adds its prefix here.
+CONFIG_PREFIXES = ("units.",)
+
 
 ALLOWED_FIELDS = {"module", "placement", "identity_class", "label", "permissions", "can_grant"}
 
@@ -92,8 +96,8 @@ def invariant_problems(catalog: Catalog) -> list[str]:
             if not target.can_grant <= role.can_grant:
                 extra = sorted(target.can_grant - role.can_grant)
                 problems.append(f"{role.key} may grant {granted}, whose own grant list exceeds its own: {extra}")
-        if role.identity_class and not all(p.startswith("identity.") for p in role.permissions):
-            problems.append(f"{role.key}: an identity-class role carries only identity.* permissions (admin does not imply use)")
+        if role.identity_class and not all(p.startswith(("identity.", *CONFIG_PREFIXES)) for p in role.permissions):
+            problems.append(f"{role.key}: an identity-class role carries only identity.* and configuration permissions (admin does not imply use)")
         if role.module in catalog.audiences and role.permissions:
             problems.append(f"{role.key}: client-module roles carry no kernel permissions")
     return problems

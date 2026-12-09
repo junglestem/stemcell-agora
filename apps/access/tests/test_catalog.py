@@ -37,7 +37,15 @@ class CatalogInvariantTests(SimpleTestCase):
         for key in ("agora.tenant_owner", "agora.tenant_admin"):
             role = self.catalog.roles[key]
             self.assertTrue(role.identity_class)
-            self.assertTrue(all(p.startswith("identity.") for p in role.permissions), key)
+            # identity.* plus application-configuration permissions (units.*, issue #52); never a business-use permission
+            self.assertTrue(all(p.startswith(("identity.", *cat.CONFIG_PREFIXES)) for p in role.permissions), key)
+            self.assertFalse({p for p in role.permissions if p.startswith(("locations.", "moab.", "canopy."))}, key)
+
+    def test_application_configuration_is_read_by_both_admin_tiers_and_authored_by_the_owner_alone(self):
+        owner, admin = self.catalog.roles["agora.tenant_owner"], self.catalog.roles["agora.tenant_admin"]
+        self.assertLessEqual({"units.view", "units.manage"}, owner.permissions)
+        self.assertIn("units.view", admin.permissions)
+        self.assertNotIn("units.manage", admin.permissions)
 
     def test_tenant_admin_cannot_mint_identity_class_roles(self):
         self.assertFalse(self.catalog.roles["agora.tenant_admin"].can_grant & {"agora.tenant_owner", "agora.tenant_admin"})
@@ -59,5 +67,5 @@ class CatalogInvariantTests(SimpleTestCase):
         with self.assertRaises(cat.CatalogError):  # a can_grant entry that names no role
             cat.parse(BASE.replace('"moab.*", "canopy.*",\n]\n\n[roles."agora.tenant_admin"]', '"moab.*", "nothing.*",\n]\n\n[roles."agora.tenant_admin"]', 1))
         with self.assertRaises(cat.CatalogError):
-            cat.parse(BASE.replace('permissions = ["identity.view", "identity.invite", "identity.members.end"]\ncan_grant = ["agora.locations_manager"',
+            cat.parse(BASE.replace('permissions = ["identity.view", "identity.invite", "identity.members.end", "units.view"]\ncan_grant = ["agora.locations_manager"',
                                    'permissions = ["identity.view", "locations.manage"]\ncan_grant = ["agora.locations_manager"', 1))

@@ -40,6 +40,10 @@ One location model; Agora is the system of record. **A production site is a loca
 
 Permissions: `identity.sites.manage` (the tenant owner) creates and retires operating sites; `locations.manage` at the site's node (or the tenant root for customer locations) edits and archives customer locations; `locations.view` reads. Administration does not imply use: the owner shapes the org tree but reads and edits locations only if a locations role is granted to them by another owner.
 
+## Units (application configuration)
+
+`units.view` (tenant owner and tenant administrator) reads units, containers and quantity patterns; `units.manage` (the tenant owner alone) authors them. Both are checked at the corporate node, and a tenant administrator is therefore read-only. These are the first **configuration** permissions: an identity-class role may carry `identity.*` and configuration permissions (`CONFIG_PREFIXES`), which keeps *admin does not imply use*. See [units.md](units.md), including where the #48 tier model slots in.
+
 ## The console
 
 One HTMX UI, `apps.console`, at tenant scope only, at the root of the stack's subdomain (`/`, `/people/`, `/sites/`, ...): the stack's one tenant is resolved from the deployment (the oldest tenant row, the one `bootstrap_tenant` made), never from the URL. Old `/t/<slug>/...` URLs redirect to the same path without the prefix. A control the viewer's authority does not allow is **not rendered**; it is not disabled or greyed. A test asserts that no page carries a `disabled` attribute and that owner-only controls are absent for everyone else. There is no platform scope and no Django admin.

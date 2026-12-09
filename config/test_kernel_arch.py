@@ -170,8 +170,9 @@ class PolicyPathTests(SimpleTestCase):
     def test_nothing_deletes_identity_rows(self):
         """Users, memberships, tenants, nodes and locations are deactivated or archived, never deleted (the database refuses it too).
         The only `.delete()` calls are on credentials and bookkeeping: a revoked grant row (the audit entry keeps the history),
-        OAuth tokens and authorization grants on deactivation, and login-throttle rows."""
-        sanctioned = {"apps/core/throttle.py": 2, "apps/access/services.py": 1, "apps/oidc/services.py": 2}
+        OAuth tokens and authorization grants on deactivation, login-throttle rows, and a quantity pattern row (apps.units: application
+        configuration, audited; units and containers are retired, never deleted)."""
+        sanctioned = {"apps/core/throttle.py": 2, "apps/access/services.py": 1, "apps/oidc/services.py": 2, "apps/units/services.py": 1}
         seen = {}
         for rel, tree in local_sources():
             for node in ast.walk(tree):

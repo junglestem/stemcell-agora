@@ -69,15 +69,15 @@ class SkeletonBootTests(TestCase):
         self.assertNotRegex(branding, r"\bbackground\s*:")  # and no colour of its own: it is the card's
         self.assertNotIn("border-radius", branding)
 
-    def test_the_wallpaper_is_the_owner_approved_file_byte_for_byte(self):
+    def test_the_wallpaper_is_the_owners_hallstatt_photo_byte_for_byte(self):
         import hashlib
 
         from django.contrib.staticfiles import finders
 
-        path = finders.find("core/img/agora-login-wallpaper-approved.webp")
+        path = finders.find("core/img/agora-login-wallpaper-hallstatt.jpg")
         self.assertIsNotNone(path)
-        self.assertEqual(hashlib.sha256(open(path, "rb").read()).hexdigest(), "0865a231a121288a679e23a02deb3819e059ad46a34119997156eb008a9eed42")
-        self.assertIn('url("img/agora-login-wallpaper-approved.webp")', open(finders.find("core/base.css")).read())
+        self.assertEqual(hashlib.sha256(open(path, "rb").read()).hexdigest(), "2c1938fef7bdf60ce637236e22a17e411c825e7d06ac1f749bab6fe549595af8")
+        self.assertIn('url("img/agora-login-wallpaper-hallstatt.jpg")', open(finders.find("core/base.css")).read())
 
     def test_the_stack_instance_name_sits_under_the_product_name_and_is_optional(self):
         with self.settings(AGORA_INSTANCE_NAME="jungleSTEM"):
@@ -98,7 +98,7 @@ class SkeletonBootTests(TestCase):
         for name in (
             "core/base.css", "core/theme.js", "core/local-time.js", "core/profile-menu.js", "core/vendor/htmx.min.js",
             "core/img/junglestem-logo.png", "core/img/junglestem-logo-light.png",
-            "core/img/favicon-32.png", "core/img/apple-touch-icon.png", "core/img/agora-login-wallpaper-approved.webp",
+            "core/img/favicon-32.png", "core/img/apple-touch-icon.png", "core/img/agora-login-wallpaper-hallstatt.jpg",
         ):
             self.assertIsNotNone(finders.find(name), name)
 

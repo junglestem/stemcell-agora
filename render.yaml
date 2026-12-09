@@ -66,6 +66,8 @@ services:
           property: connectionString
       - key: AGORA_ISSUER             # https://agora.<client>.jstem.io; the dashboard value is typed once and never changes
         sync: false
+      - key: AGORA_INSTANCE_NAME      # the stack's own name on the login screen, e.g. "jungleSTEM" (display only; empty hides it)
+        sync: false
       - key: OIDC_RSA_PRIVATE_KEY     # PEM from `manage.py generate_oidc_key`; the old key goes in OIDC_RSA_PRIVATE_KEY_INACTIVE during rotation
         sync: false
       - key: OIDC_CLIENTS_FILE        # path of the secret-free client declarations (a Render secret file); see docs/oidc-clients.md

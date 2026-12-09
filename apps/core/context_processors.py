@@ -3,6 +3,10 @@ from django.conf import settings
 from . import suite
 
 
+def instance(request):
+    return {"instance_name": settings.AGORA_INSTANCE_NAME}
+
+
 def chrome(request):
     """Shell chrome. The suite icon bar is a signed-in surface only (owner ruling, Dec 7, 2026): for an anonymous viewer
     nothing here is set, so no template can render it by accident."""

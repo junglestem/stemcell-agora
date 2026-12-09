@@ -3,7 +3,7 @@ import re
 from django.core import mail
 from django.test import TestCase, override_settings
 
-from apps.accounts import services as accounts
+from apps.accounts import services as accounts, views
 from apps.core import throttle
 from apps.outbox import services as outbox
 from apps.outbox.models import OutboxMessage
@@ -117,6 +117,41 @@ class SignInTests(TestCase):
 
 
 @override_settings(EMAIL_BACKEND="django.core.mail.backends.locmem.EmailBackend")
+class LoginScreenTests(TestCase):
+    """The screen itself (issue #40): the owner's rulings, as rendered."""
+
+    def setUp(self):
+        self.html = self.client.get("/login/").content.decode()
+
+    def test_the_identifier_is_the_email_address_and_is_never_called_a_username(self):
+        self.assertIn('name="email" type="email" placeholder="email" aria-label="Email"', self.html)
+        self.assertNotRegex(self.html.lower(), r'(placeholder|aria-label|title)="[^"]*username|>[^<]*username')  # (`autocomplete="username"` is the browser's token for it, not a label)
+
+    def test_the_product_name_and_the_tagline_in_lowercase_italics(self):
+        from django.contrib.staticfiles import finders
+
+        self.assertIn('<span class="login-tagline">smarter systems, brilliant business.</span>', self.html)
+        self.assertRegex(open(finders.find("core/base.css")).read(), r"\.login-tagline \{[^}]*font-size:\.75rem; font-style:italic")
+
+    def test_nothing_else_is_on_the_screen(self):
+        from django.conf import settings
+
+        lowered = self.html.lower()
+        for absent in ("sign up", "sign-up", "register", "create account", settings.BREAKGLASS_LOGIN_PATH, "break-glass", "breakglass", "local sign-in", "data-theme-option", "theme-item"):
+            self.assertNotIn(absent, lowered, absent)
+        self.assertEqual(self.html.count("<a "), 2)  # the logo's home link and "Forgot password?"
+        self.assertIn('<a href="/password/reset/">Forgot password?</a>', self.html)
+
+    def test_a_failed_sign_in_never_says_which_field_failed(self):
+        testkit.user("ann@acme.example")
+        wrong_password = self.client.post("/login/", {"email": "ann@acme.example", "password": "nope"}).content.decode()
+        unknown_account = self.client.post("/login/", {"email": "nobody@acme.example", "password": "nope"}).content.decode()
+        error = lambda html: re.search(r'<p class="login-error" role="alert">(.*?)</p>', html).group(1)  # noqa: E731
+        self.assertEqual(error(wrong_password), error(unknown_account))
+        self.assertEqual(error(wrong_password), views.LOGIN_FAILED)
+        self.assertNotRegex(error(wrong_password).lower(), r"password (is )?(wrong|incorrect|invalid)|no such|unknown|not found|username")
+
+
 class ReauthParameterTests(TestCase):
     """`?reauth=1` (set only by the issuer) makes a signed-in user sign in again; any other value is not a request to."""
 

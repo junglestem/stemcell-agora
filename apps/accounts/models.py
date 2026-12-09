@@ -67,3 +67,24 @@ class Membership(models.Model):
 
     def delete(self, *args, **kwargs):
         raise models.ProtectedError("Memberships are ended, never deleted.", {self})
+
+
+class ResetCode(models.Model):
+    """A one-time password-reset code issued to an app's login screen (docs/consumer-contract.md section 9). The app's screen collects the
+    email, Agora mails the code, the person types it back into the app's screen with their new password, and the app completes the reset
+    back-channel. Agora is the only place the password changes.
+
+    Only a keyed hash of the code is stored (the code is in the email, and nowhere else). A code is single use, expires, and dies after a few
+    wrong guesses; issuing a new code voids the older ones. Rows are kept as evidence (nothing here is ever deleted), and the live ones are
+    found by `used_at IS NULL`."""
+
+    user = models.ForeignKey(User, on_delete=models.PROTECT, related_name="reset_codes")
+    audience = models.CharField(max_length=40)  # the app the code was issued to; a code works from that app's login client only
+    code_hash = models.CharField(max_length=64)
+    created_at = models.DateTimeField(auto_now_add=True)
+    expires_at = models.DateTimeField()
+    attempts = models.PositiveSmallIntegerField(default=0)  # wrong guesses; the code dies at settings.RESET_CODE_MAX_ATTEMPTS
+    used_at = models.DateTimeField(null=True, blank=True)  # spent, voided by a newer code, or burned by wrong guesses
+
+    class Meta:
+        indexes = [models.Index(fields=["user", "used_at"], name="accounts_resetcode_live")]

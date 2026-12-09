@@ -17,6 +17,8 @@ Names only; see `.env.example` for the full list and `docs/oidc-clients.md`, `do
 | `OIDC_CLIENT_SECRET_<ID>` | web | supplies each new client's secret so the deploy hook never prints one |
 | `BREAKGLASS_LOGIN_PATH` | web | an unguessable per-deployment path segment; the default `local-access` is public in this repo, so do not ship it |
 | `BREAKGLASS_ALERT_TO` | web | |
+| `AGORA_INSTANCE_NAME` | web | the stack's own name, shown small under the product name on Agora's login screen: `jungleSTEM` on jungleSTEM's deployment, the client's name on theirs. Display only; empty hides the line |
+| `AGORA_RESET_CODE_MINUTES` | web | optional; how long a password-reset code for an app's login screen lives (default 30) |
 | `EMAIL_*` | cron only | SMTP credentials exist only on the service that sends |
 | `STEMCELL_SUITE_DEPLOYMENT`, `STEMCELL_SUITE_APPS` | web | the registry behind the suite icon bar |
 

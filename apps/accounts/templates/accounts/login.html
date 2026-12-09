@@ -2,8 +2,9 @@
 {% block title %}Sign in · Agora{% endblock %}
 {% block card %}
       {% comment %}
-      Agora is the suite's issuer, so unlike Moab/Canopy this sign-in identifies by email,
-      and answers an app's request for a fresh sign-in (`reauth`)
+      The identifier is the email address on every suite login screen (owner ruling, Dec 9, 2026): the field says "email", never "username".
+      An invalid sign-in gets one fixed sentence that never says which field failed. Nothing else is on the screen: no sign-up, no theme switch,
+      and no link to break-glass. This page also answers an app's request for a fresh sign-in (`reauth`)
       {% endcomment %}
       <form method="post" class="login"{% if reauth %} action="?reauth=1"{% endif %}>
         {% csrf_token %}

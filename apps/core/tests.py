@@ -1,4 +1,5 @@
 """Smoke tests: the app boots, /healthz answers, the base layout renders, and the shell helpers behave."""
+import re
 from datetime import datetime, timedelta, timezone as dt_timezone
 
 from django.apps import apps
@@ -42,15 +43,49 @@ class SkeletonBootTests(TestCase):
         self.assertEqual(brand.count("<img"), 2)
 
     def test_the_sign_in_surfaces_use_the_shared_card_not_the_header(self):
-        # the STEMcell login pattern (Moab, Canopy): one card, the original logo and product name in a fixed dark strip, no header, no theme control
+        # the suite login pattern (issue #40): Canopy's box, the branding sitting directly on the card, no header, no theme control
         for path in ("/login/", "/password/reset/", f"/{settings.BREAKGLASS_LOGIN_PATH}/login/"):
             html = self.client.get(path).content.decode()
             self.assertIn('class="login-page"', html, path)
             self.assertIn('<div class="login-card">', html, path)
-            self.assertIn('class="login-logo" src="/static/core/img/junglestem-logo.png"', html, path)
-            self.assertNotIn("junglestem-logo-light.png", html, path)  # the strip is dark in both themes, so the original serves both
+            self.assertIn('class="login-logo logo-dark" src="/static/core/img/junglestem-logo.png"', html, path)  # the logo follows the card's theme
+            self.assertIn('class="login-logo logo-light" src="/static/core/img/junglestem-logo-light.png"', html, path)
             self.assertNotIn('class="topbar"', html, path)
+            self.assertNotIn("data-theme-option", html, path)  # no suite login screen has a theme toggle
+            self.assertNotIn("AgoraTheme.set", html, path)
             self.assertEqual(html.count("<main"), 1, path)
+
+    def test_the_login_box_is_canopys_and_the_strip_is_seamless(self):
+        from django.contrib.staticfiles import finders
+
+        css = open(finders.find("core/base.css")).read()
+        card = re.search(r"\.login-card \{([^}]*)\}", css).group(1)
+        self.assertIn("max-width:28rem", card)  # Canopy's width
+        self.assertIn("padding:1.5rem 2rem 1.75rem", card)  # and padding
+        self.assertIn("var(--login-edge)", card)  # the card has a defined edge against the bright wallpaper...
+        self.assertIn("box-shadow", card)  # ...and a shadow
+        branding = re.search(r"\.login-branding \{([^}]*)\}", css).group(1)
+        self.assertNotRegex(branding, r"\bborder\s*:")  # no border around the logo strip
+        self.assertNotRegex(branding, r"\bbackground\s*:")  # and no colour of its own: it is the card's
+        self.assertNotIn("border-radius", branding)
+
+    def test_the_wallpaper_is_the_owner_approved_file_byte_for_byte(self):
+        import hashlib
+
+        from django.contrib.staticfiles import finders
+
+        path = finders.find("core/img/agora-login-wallpaper-approved.webp")
+        self.assertIsNotNone(path)
+        self.assertEqual(hashlib.sha256(open(path, "rb").read()).hexdigest(), "0865a231a121288a679e23a02deb3819e059ad46a34119997156eb008a9eed42")
+        self.assertIn('url("img/agora-login-wallpaper-approved.webp")', open(finders.find("core/base.css")).read())
+
+    def test_the_stack_instance_name_sits_under_the_product_name_and_is_optional(self):
+        with self.settings(AGORA_INSTANCE_NAME="jungleSTEM"):
+            html = self.client.get("/login/").content.decode()
+        self.assertIn('<span class="login-instance">jungleSTEM</span>', html)
+        self.assertLess(html.index('<span class="brand-name">Agora</span>'), html.index("login-instance"))
+        with self.settings(AGORA_INSTANCE_NAME=""):
+            self.assertNotIn("login-instance", self.client.get("/login/").content.decode())
 
     def test_the_root_requires_sign_in(self):
         response = self.client.get("/")
@@ -63,7 +98,7 @@ class SkeletonBootTests(TestCase):
         for name in (
             "core/base.css", "core/theme.js", "core/local-time.js", "core/profile-menu.js", "core/vendor/htmx.min.js",
             "core/img/junglestem-logo.png", "core/img/junglestem-logo-light.png",
-            "core/img/favicon-32.png", "core/img/apple-touch-icon.png",
+            "core/img/favicon-32.png", "core/img/apple-touch-icon.png", "core/img/agora-login-wallpaper-approved.webp",
         ):
             self.assertIsNotNone(finders.find(name), name)
 

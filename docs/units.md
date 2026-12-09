@@ -46,6 +46,7 @@ The catalog invariant "an identity-class role carries only `identity.*` permissi
 **A pull endpoint on the same sync credential as the identity feed.** `GET {issuer}/sync/v1/reference/units`, authenticated with a registered sync client's `client_credentials` token carrying `sync:read` (exactly the credential and scope Canopy already uses for `/sync/v1/feed`; no new client, no new scope). A user's token, a web client's, or a token without `sync:read` gets 401/403. The endpoint is read-only (405 for any write method).
 
 - It returns the **whole document** for the stack's tenant, current at call time, in a stable order. It is small (dozens of rows), so there is no cursor and nothing to replay.
+- The three sets (units, containers, patterns) are read from one database snapshot (REPEATABLE READ, read only), so the document is always internally consistent: every pattern names a unit and container that is in the same document, however writes interleave with the read.
 - `etag` (also the `ETag` header) is a hash of the content: it changes exactly when the data does. Send it back as `If-None-Match` and get `304` with no body when nothing changed.
 - Inactive units and containers are included with `active: false`, because they still resolve for records that carry them.
 - **Consumers apply the override rule themselves** from the `patterns` list (the rule above); the document carries the rows, not their resolution.
@@ -63,7 +64,7 @@ Not built, by design for now: **push-on-change** for reference data (identity ch
   "units": [{"code": "gal", "name": "Gallon", "name_plural": "Gallons", "symbol": "gal", "active": true}],
   "containers": [{"code": "drum", "name": "Drum", "unit": "gal", "default_amount": "55", "active": true}],
   "patterns": [
-    {"context": "default", "unit": "gal", "container": null, "int_digits": 6, "scale": 1, "step": "0.1", "min_value": "0.1", "max_value": null, "grouping": true},
+    {"context": "default", "unit": "gal", "container": null, "int_digits": 6, "scale": 1, "step": "1", "min_value": "0.1", "max_value": null, "grouping": true},
     {"context": "fill", "unit": "gal", "container": "drum", "int_digits": 3, "scale": 0, "step": "1", "min_value": "1", "max_value": "60", "grouping": false}
   ]
 }

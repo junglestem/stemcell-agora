@@ -16,11 +16,12 @@ to a built-in pattern.
 import hashlib
 import json
 import tomllib
+from contextlib import contextmanager
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
 
 from django.core.exceptions import ValidationError
-from django.db import transaction
+from django.db import connection, transaction
 from django.utils import timezone
 
 from apps.access import services as access
@@ -97,7 +98,17 @@ def _decimal(value, field, *, required=True) -> Decimal | None:
 
 
 def _places(number: Decimal) -> int:
-    return max(0, -number.normalize().as_tuple().exponent)
+    """Decimal places the value needs, counted exactly from its digits (never rounded to the arithmetic context: `normalize` and `quantize`
+    round or raise past 28 digits, so a huge or very long entry would be misjudged or crash)."""
+    _sign, digits, exponent = number.as_tuple()
+    if exponent >= 0 or not any(digits):
+        return 0
+    trailing = 0
+    for digit in reversed(digits):
+        if digit != 0 or trailing == -exponent:
+            break
+        trailing += 1
+    return -exponent - trailing
 
 
 def _int(value, field, low, high) -> int:
@@ -130,9 +141,10 @@ def _pattern_facts(fields: dict) -> dict:
     if errors:
         raise UnitsError(errors)
     shape = Pattern(int_digits=out["int_digits"], scale=out["scale"])
-    quantum = Decimal(1).scaleb(-out["scale"])
     if out["step"] <= 0:
         errors["step"] = "The step must be above zero."
+    elif out["step"] > shape.natural_max:
+        errors["step"] = "The step does not fit the pattern's width and decimal places."
     if out["min_value"] < 0:
         errors["min_value"] = "The minimum cannot be negative."
     if out["min_value"] > shape.natural_max:
@@ -144,7 +156,7 @@ def _pattern_facts(fields: dict) -> dict:
             errors["max_value"] = "The maximum cannot be below the minimum."
     for name in ("step", "min_value", "max_value"):
         value = out[name]
-        if name not in errors and value is not None and value != value.quantize(quantum):
+        if name not in errors and value is not None and _places(value) > out["scale"]:
             errors[name] = f"Use at most {out['scale']} decimal place(s), the pattern's scale."
     if errors:
         raise UnitsError(errors)
@@ -228,15 +240,42 @@ def _pattern_row(p: Pattern, unit_code: str, container_code: str | None) -> dict
     }
 
 
+@contextmanager
+def _one_snapshot():
+    """Every query inside sees the database as of one instant. PostgreSQL's default (READ COMMITTED) takes a fresh snapshot per statement,
+    so rows committed between two statements would show up in the second and not the first. Opened outermost, this transaction is
+    REPEATABLE READ and read only; opened inside a caller's transaction, that transaction's own isolation governs (it cannot be changed
+    after its first query)."""
+    nested = connection.in_atomic_block
+    with transaction.atomic():
+        if not nested:
+            with connection.cursor() as cursor:
+                cursor.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
+        yield
+
+
+def _units_of(tenant: Tenant) -> list:
+    return list(Unit.objects.filter(tenant=tenant).order_by("code"))
+
+
+def _containers_of(tenant: Tenant) -> list:
+    return list(Container.objects.filter(tenant=tenant).order_by("code"))
+
+
+def _patterns_of(tenant: Tenant) -> list:
+    return list(Pattern.objects.filter(unit__tenant=tenant))
+
+
 def reference_snapshot(tenant: Tenant) -> dict:
     """The tenant's units, containers and patterns, whole and in a stable order: the document consumers read (docs/units.md). Inactive
     units and containers are included with `active: false`, because they still resolve for records that carry them. The `etag` is a hash
-    of the content, so it changes exactly when the data does."""
-    units = list(Unit.objects.filter(tenant=tenant).order_by("code"))
+    of the content, so it changes exactly when the data does. The three sets are read from one database snapshot, so the document is
+    internally consistent however writes interleave: every pattern's unit and container is in it."""
+    with _one_snapshot():
+        units, boxes, rows = _units_of(tenant), _containers_of(tenant), _patterns_of(tenant)
     codes = {u.pk: u.code for u in units}
-    boxes = list(Container.objects.filter(tenant=tenant).order_by("code"))
     box_codes = {b.pk: b.code for b in boxes}
-    patterns = [_pattern_row(p, codes[p.unit_id], box_codes.get(p.container_id)) for p in Pattern.objects.filter(unit__tenant=tenant)]
+    patterns = [_pattern_row(p, codes[p.unit_id], box_codes.get(p.container_id)) for p in rows]
     patterns.sort(key=lambda r: (r["unit"], r["context"], r["container"] or ""))
     body = {
         "version": SNAPSHOT_VERSION,

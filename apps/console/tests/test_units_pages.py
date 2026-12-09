@@ -31,8 +31,8 @@ class UnitsPageTests(TestCase):
     def test_the_owner_sees_the_page_with_its_authoring_forms(self):
         body = self.owner.get("/units/").content.decode()
         self.assertIn("Gallon", body)
-        self.assertIn('action="/units/unit/create/"', body)
-        self.assertIn('action="/units/container/create/"', body)
+        self.assertIn('action="/units/new-unit/"', body)
+        self.assertIn('action="/units/new-container/"', body)
         self.assertIn("Retire", body)
         self.assertIn('aria-label="Units"', body)
 
@@ -41,7 +41,7 @@ class UnitsPageTests(TestCase):
         for text in ("Gallon", "Drum", "nnnnnn.d"):
             self.assertIn(text, body)
         self.assertIn("Read-only", body)
-        for absent in ("<form", "/units/unit/create/", "Retire", "Add a unit", "Save pattern"):
+        for absent in ("<form", "/units/new-unit/", "Retire", "Add a unit", "Save pattern"):
             self.assertNotIn(absent, body.replace('<form method="post" action="/logout/"', ""), absent)
         self.assertIn('aria-label="Units"', body)  # the section is in their rail
         for path in ("/units/unit/gal/", "/units/container/drum/", "/units/pattern/?context=default&unit=gal&container="):
@@ -53,10 +53,10 @@ class UnitsPageTests(TestCase):
     def test_every_authoring_route_is_a_404_for_a_tenant_administrator_and_changes_nothing(self):
         before = (Unit.objects.count(), Container.objects.count(), Pattern.objects.count(), AuditEntry.objects.count())
         posts = {
-            "/units/unit/create/": UNIT_POST,
+            "/units/new-unit/": UNIT_POST,
             "/units/unit/gal/": {"name": "X", "name_plural": "X", "symbol": "x"},
             "/units/unit/gal/active/": {"active": "0"},
-            "/units/container/create/": {"code": "pail", "name": "Pail", "unit": "gal", "default_amount": "5"},
+            "/units/new-container/": {"code": "pail", "name": "Pail", "unit": "gal", "default_amount": "5"},
             "/units/container/drum/": {"name": "X", "default_amount": "50"},
             "/units/container/drum/active/": {"active": "0"},
             "/units/pattern/": {"context": "fill", "unit": "gal", "int_digits": "2", "scale": "1", "step": "0.1", "min_value": "0.1"},
@@ -73,7 +73,7 @@ class UnitsPageTests(TestCase):
             client = signed_in(email)
             for path in ("/units/", "/units/unit/gal/", "/units/pattern/?context=default&unit=gal&container="):
                 self.assertEqual(client.get(path).status_code, 404, (email, path))
-            self.assertEqual(client.post("/units/unit/create/", UNIT_POST).status_code, 404, email)
+            self.assertEqual(client.post("/units/new-unit/", UNIT_POST).status_code, 404, email)
         body = signed_in("sid@acme.example").get("/").content.decode()
         self.assertNotIn('aria-label="Units"', body)
 
@@ -85,11 +85,11 @@ class UnitsPageTests(TestCase):
         self.assertIn("/login/", response["Location"])
 
     def test_the_owner_authors_through_the_pages(self):
-        r = self.owner.post("/units/unit/create/", UNIT_POST)
+        r = self.owner.post("/units/new-unit/", UNIT_POST)
         self.assertEqual(r.status_code, 302)
         self.assertEqual(Unit.objects.get(code="lb").name, "Pound")
         self.assertEqual(Pattern.objects.get(unit__code="lb", context="default").scale, 1)
-        r = self.owner.post("/units/container/create/", {"code": "pail", "name": "Pail", "unit": "gal", "default_amount": "5"})
+        r = self.owner.post("/units/new-container/", {"code": "pail", "name": "Pail", "unit": "gal", "default_amount": "5"})
         self.assertEqual(r.status_code, 302)
         r = self.owner.post("/units/pattern/", {"context": "fill", "unit": "gal", "container": "drum", "int_digits": "3", "scale": "0", "step": "1", "min_value": "1", "max_value": "60"})
         self.assertEqual(r.status_code, 302)
@@ -101,11 +101,32 @@ class UnitsPageTests(TestCase):
         self.assertEqual(self.owner.post("/units/pattern/delete/", {"context": "fill", "unit": "gal", "container": "drum"}).status_code, 302)
         self.assertFalse(Pattern.objects.filter(context="fill").exists())
 
+    def test_the_codes_create_and_seed_are_ordinary_codes_and_their_pages_route(self):
+        """Action paths contain a hyphen a code cannot, so a unit or container whose code is 'create', 'new' or 'seed' still has its pages."""
+        for code in ("create", "new", "seed", "active"):
+            r = self.owner.post("/units/new-unit/", {**UNIT_POST, "code": code, "symbol": code})
+            self.assertEqual(r.status_code, 302, code)
+            r = self.owner.post("/units/new-container/", {"code": code, "name": code, "unit": code, "default_amount": "5"})
+            self.assertEqual(r.status_code, 302, code)
+            for path in (f"/units/unit/{code}/", f"/units/container/{code}/"):
+                self.assertEqual(self.owner.get(path).status_code, 200, path)
+            page = self.owner.get("/units/").content.decode()
+            self.assertIn(f'href="/units/unit/{code}/"', page)
+            self.assertIn(f'href="/units/container/{code}/"', page)
+            self.assertEqual(self.owner.post(f"/units/unit/{code}/", {"name": "X", "name_plural": "X", "symbol": "x"}).status_code, 302)
+
+    def test_an_oversized_step_is_a_field_error_on_the_page(self):
+        for step in ("1e30", "1e20"):
+            r = self.owner.post("/units/new-unit/", {**UNIT_POST, "step": step})
+            self.assertEqual(r.status_code, 400, step)
+            self.assertIn("The step does not fit", r.content.decode())
+        self.assertFalse(Unit.objects.filter(code="lb").exists())
+
     def test_the_owner_sees_data_errors_beside_the_field_and_nothing_is_saved(self):
-        r = self.owner.post("/units/unit/create/", {**UNIT_POST, "code": "gal"})
+        r = self.owner.post("/units/new-unit/", {**UNIT_POST, "code": "gal"})
         self.assertEqual(r.status_code, 400)
         self.assertIn("already exists", r.content.decode())
-        r = self.owner.post("/units/container/create/", {"code": "huge", "name": "Huge", "unit": "gal", "default_amount": "9999999"})
+        r = self.owner.post("/units/new-container/", {"code": "huge", "name": "Huge", "unit": "gal", "default_amount": "9999999"})
         self.assertEqual(r.status_code, 400)
         self.assertFalse(Container.objects.filter(code="huge").exists())
         r = self.owner.post("/units/pattern/delete/", {"context": "default", "unit": "gal"})
@@ -122,5 +143,5 @@ class UnitsPageTests(TestCase):
         self.assertNotIn("Load the starter set", self.owner.get("/units/").content.decode())
 
     def test_authoring_is_shown_in_the_audit_trail(self):
-        self.owner.post("/units/unit/create/", UNIT_POST)
+        self.owner.post("/units/new-unit/", UNIT_POST)
         self.assertIn("unit.create", self.owner.get("/audit/").content.decode())

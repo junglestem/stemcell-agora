@@ -98,6 +98,34 @@ class PatternOverrideRuleTests(UnitsBase):
 
 
 class ValidationTests(UnitsBase):
+    def test_an_oversized_or_overlong_step_is_a_field_error_never_an_exception(self):
+        self.gallons()
+        base = dict(context="fill", unit="gal", int_digits=2, scale=1, min_value="0.1")
+        for step in ("1e30", "1e20", "1e999999", "100", "0.1000000000000000000000000000001", "1" + "0" * 40):
+            with self.assertRaises(units.UnitsError, msg=step) as ctx:
+                units.save_pattern(self.owner, self.w.acme, step=step, **base)
+            self.assertEqual(set(ctx.exception.errors), {"step"}, step)
+            with self.assertRaises(units.UnitsError, msg=step) as ctx:
+                units.create_unit(self.owner, self.w.acme, **{**GAL, "code": "lb", "int_digits": 2, "step": step})
+            self.assertEqual(set(ctx.exception.errors), {"step"}, step)
+        self.assertEqual(Unit.objects.count(), 1)
+        self.assertFalse(Pattern.objects.filter(context="fill").exists())
+        # the largest step that fits is accepted
+        units.save_pattern(self.owner, self.w.acme, step="99.9", **base)
+
+    def test_huge_or_overlong_minimums_maximums_and_amounts_are_field_errors_too(self):
+        self.gallons()
+        base = dict(context="fill", unit="gal", int_digits=2, scale=1, step="1", min_value="0.1")
+        for field in ("min_value", "max_value"):
+            for value in ("1e30", "0.1000000000000000000000000000001"):
+                with self.assertRaises(units.UnitsError, msg=(field, value)) as ctx:
+                    units.save_pattern(self.owner, self.w.acme, **{**base, field: value})
+                self.assertEqual(set(ctx.exception.errors), {field})
+        for amount in ("1e30", "5.0000000000000000000000000000001"):
+            with self.assertRaises(units.UnitsError, msg=amount) as ctx:
+                units.create_container(self.owner, self.w.acme, code="pail", name="Pail", unit="gal", default_amount=amount)
+            self.assertEqual(set(ctx.exception.errors), {"default_amount"})
+
     def test_a_unit_is_created_with_its_default_pattern_and_the_default_cannot_be_deleted(self):
         self.gallons()
         self.assertEqual(units.resolve_pattern(self.w.acme, "anything", "gal").context, "default")
@@ -289,6 +317,12 @@ class StarterSetTests(UnitsBase):
         self.assertEqual([u["code"] for u in snap["units"]], ["gal"])
         self.assertEqual({c["code"]: c["default_amount"] for c in snap["containers"]}, {"drum": "55", "bucket": "5"})
         self.assertEqual({p["context"] for p in snap["patterns"]}, {"default", "fill", "threshold", "total"})
+        # Canopy's starter values (stemcell-canopy apps/lookups migration 0002): every context steps by 1
+        steps = {p["context"]: (p["int_digits"], p["scale"], p["step"], p["min_value"], p["grouping"]) for p in snap["patterns"]}
+        self.assertEqual(steps, {
+            "default": (6, 1, "1", "0.1", True), "fill": (2, 1, "1", "0.1", False),
+            "threshold": (5, 1, "1", "0.1", False), "total": (7, 1, "1", "0", True),
+        })
         # adjustable: edit, retire, delete - and a second run puts nothing back
         units.update_container(self.owner, self.w.acme, "drum", name="Drum", default_amount="50")
         units.delete_pattern(self.owner, self.w.acme, context="threshold", unit="gal")
@@ -302,6 +336,7 @@ class StarterSetTests(UnitsBase):
         self.assertEqual(AuditEntry.objects.filter(action="units.seed", tenant=self.w.acme).count(), 1)
         template = units.starter_template()
         self.assertEqual([u["code"] for u in template["units"]], ["gal"])
+        self.assertEqual({p["context"]: p["step"] for p in template["patterns"]}, {"default": "1", "fill": "1", "threshold": "1", "total": "1"})
 
     def test_the_command_seeds_the_deployments_tenant_without_an_actor(self):
         call_command("seed_units")

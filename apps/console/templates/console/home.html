@@ -2,11 +2,6 @@
 {% block title %}Agora{% endblock %}
 {% block content %}
 <h1>Agora</h1>
-{% if visible_tenants %}
-<h2>Your tenants</h2>
-<ul>{% for t in visible_tenants %}<li><a href="{% url 'console:tenant' t.slug %}">{{ t.name }}</a>{% if not t.is_active %} <span class="badge off">retired</span>{% endif %}</li>{% endfor %}</ul>
-{% else %}
 <p class="muted">You are signed in, but you do not hold access to administer anything here. Your apps use your sign-in directly.</p>
 <p><a href="{% url 'accounts:change_password' %}">Change password</a></p>
-{% endif %}
 {% endblock %}

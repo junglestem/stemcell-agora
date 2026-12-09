@@ -1,22 +1,22 @@
 {% extends "console/base.html" %}
 {% block title %}{{ person.name }} · {{ tenant.name }}{% endblock %}
 {% block content %}
-<p class="crumbs"><a href="{% url 'console:people' tenant.slug %}">People</a></p>
+<p class="crumbs"><a href="{% url 'console:people' %}">People</a></p>
 <h1>{{ person.name }}</h1>
 <p>{{ person.email }} {% if membership.is_active %}<span class="badge ok">member</span>{% else %}<span class="badge off">membership ended</span>{% endif %}{% if not person.is_active %} <span class="badge off">account deactivated</span>{% endif %}</p>
 {% if error and not rows and not node_options %}<p class="flash error" role="alert">{{ error }}</p>{% endif %}
 <div id="grants-panel">{% include "console/_grants_panel.html" %}</div>
 {% if can_remove %}
 <h2>Membership</h2>
-<form method="post" action="{% url 'console:member_remove' tenant.slug person.pk %}">{% csrf_token %}<button type="submit">Remove from {{ tenant.name }}</button></form>
+<form method="post" action="{% url 'console:member_remove' person.pk %}">{% csrf_token %}<button type="submit">Remove from {{ tenant.name }}</button></form>
 <p class="muted">Removing them also removes their access here. Their account is not deleted.</p>
 {% endif %}
 {% if can_deactivate %}
 <h2>Account</h2>
 <div class="row">
-  {% if person.is_active %}<form method="post" class="inline" action="{% url 'console:account_state' tenant.slug person.pk %}">{% csrf_token %}<input type="hidden" name="action" value="deactivate"><button type="submit">Deactivate account</button></form>
-  {% else %}<form method="post" class="inline" action="{% url 'console:account_state' tenant.slug person.pk %}">{% csrf_token %}<input type="hidden" name="action" value="reactivate"><button type="submit">Reactivate account</button></form>{% endif %}
-  <form method="post" class="row" action="{% url 'console:account_state' tenant.slug person.pk %}">{% csrf_token %}<input type="hidden" name="action" value="rename"><label>Display name {{ rename_form.name }}</label><button type="submit">Rename</button></form>
+  {% if person.is_active %}<form method="post" class="inline" action="{% url 'console:account_state' person.pk %}">{% csrf_token %}<input type="hidden" name="action" value="deactivate"><button type="submit">Deactivate account</button></form>
+  {% else %}<form method="post" class="inline" action="{% url 'console:account_state' person.pk %}">{% csrf_token %}<input type="hidden" name="action" value="reactivate"><button type="submit">Reactivate account</button></form>{% endif %}
+  <form method="post" class="row" action="{% url 'console:account_state' person.pk %}">{% csrf_token %}<input type="hidden" name="action" value="rename"><label>Display name {{ rename_form.name }}</label><button type="submit">Rename</button></form>
 </div>
 {% endif %}
 {% endblock %}

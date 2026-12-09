@@ -9,14 +9,14 @@
     <td>{% if r.loc %}{{ r.loc.get_kind_display }}{% endif %}</td>
     <td>{% if r.node.is_active %}<span class="badge ok">active</span>{% else %}<span class="badge off">retired</span>{% endif %}</td>
     {% if can_manage_sites %}<td>{% if r.loc and r.node.is_active %}
-      <form method="post" class="inline" action="{% url 'console:site_retire' tenant.slug r.loc.pk %}">{% csrf_token %}<button type="submit">Retire</button></form>{% endif %}</td>{% endif %}
+      <form method="post" class="inline" action="{% url 'console:site_retire' r.loc.pk %}">{% csrf_token %}<button type="submit">Retire</button></form>{% endif %}</td>{% endif %}
   </tr>{% endfor %}
 </table>
 {% if can_manage_sites %}
 <h2>Add a site</h2>
 <p class="muted">A site is an org node and its location, created together.</p>
 {% if error %}<p class="flash error" role="alert">{{ error }}</p>{% endif %}
-<form method="post" action="{% url 'console:site_create' tenant.slug %}" class="stack">{% csrf_token %}
+<form method="post" action="{% url 'console:site_create' %}" class="stack">{% csrf_token %}
   {% include "console/_location_fields.html" %}
   <button class="primary" type="submit">Create site</button>
 </form>

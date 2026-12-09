@@ -23,6 +23,13 @@ def get_tenant(*, id=None, slug=None) -> Tenant | None:
     return Tenant.objects.filter(**({"id": id} if id is not None else {"slug": slug})).first()
 
 
+def deployment_tenant() -> Tenant | None:
+    """The stack's tenant. One stack serves one client on its own subdomain (ruling 1), so the tenant is the deployment's, not
+    something a URL names. It is the tenant the bootstrap command made: the oldest row. Any further rows (only `provision_tenant`
+    makes them) are not reachable through the console."""
+    return Tenant.objects.order_by("created_at", "id").first()
+
+
 def list_tenants() -> list[Tenant]:
     return list(Tenant.objects.order_by("name"))
 

@@ -50,7 +50,7 @@ class ChromeTests(ConsoleBase):
         self.assertIn("/login/", anon.get("/")["Location"])
 
     def test_the_icon_bar_is_on_signed_in_surfaces_in_fixed_order_left_of_the_profile(self):
-        body = self.html(self.olive_c, "/t/acme/")
+        body = self.html(self.olive_c, "/")
         order = re.findall(r'data-app-id="(\w+)"', body)
         self.assertEqual(order, ["agora", "moab", "canopy", "bazaar"])
         self.assertLess(body.index("app-switcher"), body.index('class="profile"'))
@@ -72,7 +72,7 @@ class ChromeTests(ConsoleBase):
 
     def test_template_comments_are_hidden_on_console_home_and_login(self):
         for client, path, comment in (
-            (self.olive_c, "/t/acme/", "Right cluster, fixed order"),
+            (self.olive_c, "/", "Right cluster, fixed order"),
             (Client(), "/login/", "Agora is the suite's issuer"),
         ):
             with self.subTest(path=path):
@@ -83,7 +83,7 @@ class ChromeTests(ConsoleBase):
 
     @override_settings(SUITE_APPS='[{"id": "moab", "origin": "https://moab.acme.jstem.io"}, {"id": "canopy", "origin": "https://canopy.acme.jstem.io"}]', SUITE_DEPLOYMENT="Acme")
     def test_adoption_comes_from_the_deployments_registry(self):
-        body = self.html(self.olive_c, "/t/acme/")
+        body = self.html(self.olive_c, "/")
         self.assertIn('href="https://moab.acme.jstem.io/" data-app-switcher data-app-id="moab"', body)
         self.assertIn('class="app-tile-off" href="https://junglestem.com/bazaar/"', body)
         registry = Client().get("/.well-known/stemcell-suite.json").json()
@@ -115,9 +115,9 @@ class ChromeTests(ConsoleBase):
 
 class TenantScopeOnlyTests(ConsoleBase):
     def test_a_single_tenant_owner_lands_in_their_tenant_and_the_console_has_no_platform_scope(self):
-        self.assertEqual(self.olive_c.get("/")["Location"], "/t/acme/")
-        for path in ("/t/acme/", "/people/"):
-            self.assertNotIn(">Platform<", self.html(self.olive_c, "/t/acme/"))
+        self.assertIn("Acme", self.html(self.olive_c, "/"))  # the overview is at the root: no redirect, no tenant in the path
+        for path in ("/", "/people/"):
+            self.assertNotIn(">Platform<", self.html(self.olive_c, path))
         for path in ("/platform/", "/platform/audit/"):
             self.assertEqual(self.olive_c.get(path).status_code, 404, path)  # not routed at all
         create_a_tenant = {"name": "Initech", "slug": "initech", "owner_name": "Peter", "owner_email": "peter@initech.example"}
@@ -125,37 +125,37 @@ class TenantScopeOnlyTests(ConsoleBase):
         self.assertIsNone(accounts.get_by_email("peter@initech.example"))
 
     def test_no_page_offers_to_create_a_tenant_or_read_across_tenants(self):
-        for path in ("/", "/t/acme/", "/t/acme/people/", "/t/acme/sites/", "/t/acme/audit/"):
+        for path in ("/", "/", "/people/", "/sites/", "/audit/"):
             body = self.html(self.olive_c, path) if path != "/" else self.olive_c.get(path, follow=True).content.decode()
             self.assertNotIn("Create a tenant", body, path)
             self.assertNotIn("all tenants", body.lower(), path)
 
     def test_owner_only_controls_are_absent_for_everyone_else(self):
         for client, expect in ((self.olive_c, True), (self.sid_c, False)):
-            person = self.html(client, f"/t/acme/people/{self.wes.pk}/")
+            person = self.html(client, f"/people/{self.wes.pk}/")
             self.assertEqual("Deactivate account" in person, expect)
             self.assertEqual("Rename" in person, expect)
-            sites = self.html(client, "/t/acme/sites/")
+            sites = self.html(client, "/sites/")
             self.assertEqual("Add a site" in sites, expect)
             self.assertEqual(">Retire<" in sites, expect)
 
     def test_the_account_controls_are_absent_on_your_own_page_and_for_accounts_that_reach_beyond_the_tenant(self):
         w = self.w
-        self.assertNotIn("Deactivate account", self.html(self.olive_c, f"/t/acme/people/{w.olive.pk}/"))
+        self.assertNotIn("Deactivate account", self.html(self.olive_c, f"/people/{w.olive.pk}/"))
         globex, gina, _ = w.second_tenant()
         access.invite_member(gina, globex, self.wes.email, "Wes")  # wes now reaches beyond Acme
-        person = self.html(self.olive_c, f"/t/acme/people/{self.wes.pk}/")
+        person = self.html(self.olive_c, f"/people/{self.wes.pk}/")
         self.assertNotIn("Deactivate account", person)
         self.assertNotIn("Rename", person)
-        posted = self.olive_c.post(f"/t/acme/people/{self.wes.pk}/account/", {"action": "deactivate"})
+        posted = self.olive_c.post(f"/people/{self.wes.pk}/account/", {"action": "deactivate"})
         self.assertEqual(posted.status_code, 400)
         self.assertIn("outside your tenant", posted.content.decode())
         self.wes.refresh_from_db()
         self.assertTrue(self.wes.is_active)
 
     def test_absent_means_absent_never_disabled_or_greyed(self):
-        pages = {self.olive_c: ["/t/acme/", "/t/acme/people/", f"/t/acme/people/{self.wes.pk}/", f"/t/acme/people/{self.olive_id()}/", "/t/acme/sites/", "/t/acme/audit/"],
-                 self.sid_c: ["/t/acme/", "/t/acme/people/", f"/t/acme/people/{self.wes.pk}/", "/t/acme/sites/"],
+        pages = {self.olive_c: ["/", "/people/", f"/people/{self.wes.pk}/", f"/people/{self.olive_id()}/", "/sites/", "/audit/"],
+                 self.sid_c: ["/", "/people/", f"/people/{self.wes.pk}/", "/sites/"],
                  }
         for client, paths in pages.items():
             for path in paths:
@@ -167,53 +167,89 @@ class TenantScopeOnlyTests(ConsoleBase):
         return self.w.olive.pk
 
     def test_navigation_only_lists_sections_the_viewer_can_open(self):
-        sid_home = self.html(self.sid_c, "/t/acme/")
+        sid_home = self.html(self.sid_c, "/")
         self.assertIn(">People<", sid_home)
         self.assertNotIn(">Audit<", sid_home)  # no identity.view at the corporate node
-        self.assertEqual(self.sid_c.get("/t/acme/audit/").status_code, 404)
+        self.assertEqual(self.sid_c.get("/audit/").status_code, 404)
         stranger = signed_in(self.wes.email)
         wes_home = stranger.get("/")
         self.assertEqual(wes_home.status_code, 200)  # a member with no admin authority has nothing to administer
-        self.assertNotIn("/t/acme/", wes_home.content.decode())
-        self.assertEqual(stranger.get("/t/acme/").status_code, 404)
+        self.assertNotIn("/people/", wes_home.content.decode())
+        self.assertEqual(stranger.get("/people/").status_code, 404)
 
-    def test_a_tenant_the_viewer_cannot_open_is_a_404_that_reveals_nothing(self):
+    def test_the_stacks_tenant_comes_from_the_deployment_and_another_tenant_is_not_reachable(self):
         w = self.w
         globex, gina, _ = w.second_tenant()
-        missing = self.olive_c.get("/t/no-such-tenant/")
-        hidden = self.olive_c.get("/t/globex/")
-        self.assertEqual((missing.status_code, hidden.status_code), (404, 404))
-        strip = lambda b: re.sub(rb'(?:"X-CSRFToken": "|csrfmiddlewaretoken" value=")[^"]*"', b"", b)  # noqa: E731  (the per-response CSRF token legitimately differs)
-        self.assertEqual(strip(missing.content), strip(hidden.content))
+        gina_c = signed_in(gina.email)
+        self.assertEqual(gina_c.get("/people/").status_code, 404)  # the stack's tenant is Acme (the oldest); Gina holds nothing there
+        self.assertNotIn("Globex", self.html(self.olive_c, "/"))
         gwen = member(gina, globex, "gwen@globex.example")
-        self.assertEqual(self.olive_c.get(f"/t/acme/people/{gwen.pk}/").status_code, 404)  # not a member of Acme
+        self.assertEqual(self.olive_c.get(f"/people/{gwen.pk}/").status_code, 404)  # not a member of Acme
+
+    def test_a_stack_with_no_tenant_has_no_console(self):
+        from unittest import mock
+        with mock.patch("apps.tenancy.services.deployment_tenant", return_value=None):
+            self.assertEqual(self.olive_c.get("/people/").status_code, 404)
+            self.assertEqual(self.olive_c.get("/").status_code, 200)  # the plain "nothing to administer" page
+
+
+class RootUrlTests(ConsoleBase):
+    def test_pages_live_at_the_root_and_nothing_routes_a_tenant_prefix(self):
+        from django.urls import reverse
+        self.assertEqual(reverse("console:home"), "/")
+        self.assertEqual(reverse("console:people"), "/people/")
+        self.assertEqual(reverse("console:person", args=[self.wes.pk]), f"/people/{self.wes.pk}/")
+        self.assertEqual(reverse("console:tenant_audit"), "/audit/")
+        for name in ("home", "sites", "people", "locations", "tenant_audit"):
+            self.assertFalse(reverse(f"console:{name}").startswith("/t/"), name)
+
+    def test_rendered_pages_carry_no_tenant_prefixed_link(self):
+        for path in ("/", "/people/", f"/people/{self.wes.pk}/", "/sites/", "/audit/"):
+            self.assertNotIn("/t/", self.html(self.olive_c, path), path)
+
+    def test_old_tenant_urls_redirect_to_the_same_path_without_the_prefix(self):
+        for old, new in (("/t/acme/", "/"), ("/t/acme/people/", "/people/"), (f"/t/acme/people/{self.wes.pk}/", f"/people/{self.wes.pk}/"),
+                         ("/t/whatever-slug/audit/", "/audit/"), ("/t/acme/people/?q=a&b=2", "/people/?q=a&b=2")):
+            response = Client().get(old)
+            self.assertEqual((response.status_code, response["Location"]), (301, new), old)
+        followed = self.olive_c.get("/t/acme/people/", follow=True)
+        self.assertEqual((followed.redirect_chain, followed.status_code), ([("/people/", 301)], 200))
+
+    def test_a_stale_post_to_an_old_url_keeps_its_method(self):
+        response = self.olive_c.post(f"/t/acme/people/{self.wes.pk}/account/", {"action": "deactivate"})
+        self.assertEqual((response.status_code, response["Location"]), (308, f"/people/{self.wes.pk}/account/"))
+
+    def test_the_old_url_redirect_is_never_an_open_redirect(self):
+        for evil in ("/t/acme//evil.example/", "/t/acme///evil.example/x", "/t/acme/%2Fevil.example/", "/t/acme/\\evil.example/", "/t/acme/%5Cevil.example/"):
+            location = Client().get(evil)["Location"]
+            self.assertTrue(location.startswith("/") and not location.startswith("//") and not location.startswith("/\\"), (evil, location))
 
 
 class PeopleAndGrantsTests(ConsoleBase):
-    def grant(self, client, tenant, user, node, role, hx=True):
-        return client.post(f"/t/{tenant}/people/{user.pk}/grants/add/", {"node": str(node.pk), "role": role}, **(HX if hx else {}))
+    def grant(self, client, user, node, role, hx=True):
+        return client.post(f"/people/{user.pk}/grants/add/", {"node": str(node.pk), "role": role}, **(HX if hx else {}))
 
     def test_a_tenant_owner_grants_through_htmx_and_the_panel_swaps_without_a_full_page(self):
         w = self.w
-        response = self.grant(self.olive_c, "acme", self.wes, w.north, "moab.operator")
+        response = self.grant(self.olive_c, self.wes, w.north, "moab.operator")
         body = response.content.decode()
         self.assertNotIn("<html", body)
         self.assertIn("Moab operator", body)
         self.assertEqual(access.effective_grants(self.wes, "moab"), {"moab.operator": [str(w.north.pk)]})
 
     def test_a_non_htmx_post_redirects_back_to_the_person(self):
-        response = self.grant(self.olive_c, "acme", self.wes, self.w.north, "moab.operator", hx=False)
+        response = self.grant(self.olive_c, self.wes, self.w.north, "moab.operator", hx=False)
         self.assertEqual(response.status_code, 302)
 
     def test_a_refused_grant_comes_back_as_a_message_in_the_same_panel(self):
         w = self.w
-        body = self.grant(self.sid_c, "acme", self.wes, w.south, "moab.operator").content.decode()  # sid administers North only
+        body = self.grant(self.sid_c, self.wes, w.south, "moab.operator").content.decode()  # sid administers North only
         self.assertIn("flash error", body)
         self.assertIn("may not assign", body)
         self.assertEqual(access.effective_grants(self.wes, "moab"), {})
 
     def test_the_forms_only_offer_what_the_viewer_may_assign(self):
-        body = self.html(self.sid_c, f"/t/acme/people/{self.wes.pk}/")
+        body = self.html(self.sid_c, f"/people/{self.wes.pk}/")
         options = re.search(r'<select name="node".*?</select>', body, re.S).group(0)
         self.assertIn("North", options)
         self.assertNotIn("South", options)
@@ -222,25 +258,25 @@ class PeopleAndGrantsTests(ConsoleBase):
         for absent in ("Tenant owner", "Tenant administrator", "Platform"):
             self.assertNotIn(absent, roles)
         self.assertIn("Moab operator", roles)
-        owner_body = self.html(self.olive_c, f"/t/acme/people/{self.wes.pk}/")
+        owner_body = self.html(self.olive_c, f"/people/{self.wes.pk}/")
         self.assertIn("Tenant owner", re.search(r'<select name="role".*?</select>', owner_body, re.S).group(0))
 
     def test_the_role_choices_follow_the_chosen_node(self):
         w = self.w
-        at_root = self.olive_c.get(f"/t/acme/people/{self.wes.pk}/roles-for/", {"node": str(w.acme_root.pk)}).content.decode()
-        at_site = self.olive_c.get(f"/t/acme/people/{self.wes.pk}/roles-for/", {"node": str(w.north.pk)}).content.decode()
+        at_root = self.olive_c.get(f"/people/{self.wes.pk}/roles-for/", {"node": str(w.acme_root.pk)}).content.decode()
+        at_site = self.olive_c.get(f"/people/{self.wes.pk}/roles-for/", {"node": str(w.north.pk)}).content.decode()
         self.assertIn("Tenant owner", at_root)
         self.assertNotIn("Tenant owner", at_site)  # corporate placement only
-        self.assertEqual(self.sid_c.get(f"/t/acme/people/{self.wes.pk}/roles-for/", {"node": str(w.south.pk)}).content.decode().strip(), "")
-        self.assertEqual(self.olive_c.get(f"/t/acme/people/{self.wes.pk}/roles-for/", {"node": "not-a-uuid"}).content.decode().strip(), "")
+        self.assertEqual(self.sid_c.get(f"/people/{self.wes.pk}/roles-for/", {"node": str(w.south.pk)}).content.decode().strip(), "")
+        self.assertEqual(self.olive_c.get(f"/people/{self.wes.pk}/roles-for/", {"node": "not-a-uuid"}).content.decode().strip(), "")
 
     def test_there_is_no_way_to_edit_your_own_access_in_the_ui_or_by_posting(self):
         w = self.w
-        body = self.html(self.olive_c, f"/t/acme/people/{w.olive.pk}/")
+        body = self.html(self.olive_c, f"/people/{w.olive.pk}/")
         self.assertIn("You cannot change your own access", body)
         self.assertNotIn('name="role"', body)
         self.assertNotIn("Remove from", body)
-        refused = self.grant(self.olive_c, "acme", w.olive, w.north, "moab.owner")
+        refused = self.grant(self.olive_c, w.olive, w.north, "moab.owner")
         self.assertIn("cannot change your own access", refused.content.decode())
         self.assertEqual(access.effective_grants(w.olive, "moab"), {})
 
@@ -248,55 +284,55 @@ class PeopleAndGrantsTests(ConsoleBase):
         w = self.w
         access.grant_role(w.olive, self.wes, w.north, "moab.operator")
         access.grant_role(w.olive, self.wes, w.south, "moab.operator")
-        sid_view = self.html(self.sid_c, f"/t/acme/people/{self.wes.pk}/")
+        sid_view = self.html(self.sid_c, f"/people/{self.wes.pk}/")
         self.assertEqual(sid_view.count("grants/revoke/"), 1 * 2)  # one form: action + hx-post, for North only
         self.assertIn("North", sid_view)
         self.assertNotIn("South", sid_view)  # outside sid's subtree: not even listed
-        response = self.olive_c.post(f"/t/acme/people/{self.wes.pk}/grants/revoke/", {"node": str(w.north.pk), "role": "moab.operator"}, **HX)
+        response = self.olive_c.post(f"/people/{self.wes.pk}/grants/revoke/", {"node": str(w.north.pk), "role": "moab.operator"}, **HX)
         self.assertNotIn("<html", response.content.decode())
         self.assertEqual(access.effective_grants(self.wes, "moab"), {"moab.operator": [str(w.south.pk)]})
 
-    def test_posting_a_node_from_another_tenant_through_your_own_slug_does_nothing(self):
+    def test_posting_a_node_from_another_tenant_does_nothing(self):
         w = self.w
         globex, gina, groot = w.second_tenant()
-        body = self.grant(self.olive_c, "acme", self.wes, groot, "moab.operator").content.decode()
+        body = self.grant(self.olive_c, self.wes, groot, "moab.operator").content.decode()
         self.assertIn("Choose a node", body)
-        revoked = self.olive_c.post(f"/t/acme/people/{self.wes.pk}/grants/revoke/", {"node": str(groot.pk), "role": "moab.operator"}, **HX)
+        revoked = self.olive_c.post(f"/people/{self.wes.pk}/grants/revoke/", {"node": str(groot.pk), "role": "moab.operator"}, **HX)
         self.assertIn("Unknown grant", revoked.content.decode())
 
     def test_invite_is_htmx_uniform_and_appears_in_the_list(self):
         w = self.w
         globex, gina, _ = w.second_tenant()
-        known = self.olive_c.post("/t/acme/people/invite/", {"name": "Gina", "email": gina.email}, **HX).content.decode()
-        fresh = self.olive_c.post("/t/acme/people/invite/", {"name": "New Person", "email": "newp@acme.example"}, **HX).content.decode()
+        known = self.olive_c.post("/people/invite/", {"name": "Gina", "email": gina.email}, **HX).content.decode()
+        fresh = self.olive_c.post("/people/invite/", {"name": "New Person", "email": "newp@acme.example"}, **HX).content.decode()
         message = lambda b: re.search(r'role="status">(.*?)</p>', b).group(1)  # noqa: E731
         self.assertEqual(message(known), message(fresh))
         self.assertNotIn("<html", fresh)
         self.assertIn("newp@acme.example", fresh)
 
     def test_a_site_admin_has_no_invite_form_and_posting_one_is_refused(self):
-        self.assertNotIn("Invite someone", self.html(self.sid_c, "/t/acme/people/"))
-        body = self.sid_c.post("/t/acme/people/invite/", {"name": "N", "email": "n@x.example"}, **HX).content.decode()
+        self.assertNotIn("Invite someone", self.html(self.sid_c, "/people/"))
+        body = self.sid_c.post("/people/invite/", {"name": "N", "email": "n@x.example"}, **HX).content.decode()
         self.assertIn("may not invite", body)
         self.assertIsNone(accounts.get_by_email("n@x.example"))
 
     def test_removing_a_member_works_and_a_forbidden_one_explains_itself(self):
         w = self.w
-        self.assertEqual(self.olive_c.post(f"/t/acme/people/{self.wes.pk}/remove/").status_code, 302)
+        self.assertEqual(self.olive_c.post(f"/people/{self.wes.pk}/remove/").status_code, 302)
         self.assertFalse(accounts.has_active_membership(self.wes, w.acme))
         co = member(w.olive, w.acme, "co@acme.example", (w.acme_root, "agora.tenant_owner"))
         adam = member(w.olive, w.acme, "adam@acme.example", (w.acme_root, "agora.tenant_admin"))
-        refused = signed_in(adam.email).post(f"/t/acme/people/{co.pk}/remove/")
+        refused = signed_in(adam.email).post(f"/people/{co.pk}/remove/")
         self.assertEqual(refused.status_code, 400)
         self.assertTrue(accounts.has_active_membership(co, w.acme))
 
     def test_a_tenant_owner_deactivates_and_reactivates_an_account_from_the_console(self):
-        url = f"/t/acme/people/{self.wes.pk}/account/"
-        self.assertEqual(self.olive_c.post(url, {"action": "deactivate"})["Location"], f"/t/acme/people/{self.wes.pk}/")
+        url = f"/people/{self.wes.pk}/account/"
+        self.assertEqual(self.olive_c.post(url, {"action": "deactivate"})["Location"], f"/people/{self.wes.pk}/")
         self.wes.refresh_from_db()
         self.assertFalse(self.wes.is_active)
-        self.assertIn("account deactivated", self.html(self.olive_c, f"/t/acme/people/{self.wes.pk}/"))
-        self.assertIn("Reactivate account", self.html(self.olive_c, f"/t/acme/people/{self.wes.pk}/"))
+        self.assertIn("account deactivated", self.html(self.olive_c, f"/people/{self.wes.pk}/"))
+        self.assertIn("Reactivate account", self.html(self.olive_c, f"/people/{self.wes.pk}/"))
         self.olive_c.post(url, {"action": "reactivate"})
         self.wes.refresh_from_db()
         self.assertTrue(self.wes.is_active)
@@ -305,20 +341,20 @@ class PeopleAndGrantsTests(ConsoleBase):
         self.assertEqual((self.wes.name, self.wes.is_active), ("Former employee 3", True))
 
     def test_a_site_administrator_cannot_deactivate_anyone(self):
-        refused = self.sid_c.post(f"/t/acme/people/{self.ann.pk}/account/", {"action": "deactivate"})
+        refused = self.sid_c.post(f"/people/{self.ann.pk}/account/", {"action": "deactivate"})
         self.assertEqual(refused.status_code, 400)
         self.ann.refresh_from_db()
         self.assertTrue(self.ann.is_active)
 
     def test_an_owner_cannot_deactivate_themselves_from_the_console(self):
-        refused = self.olive_c.post(f"/t/acme/people/{self.w.olive.pk}/account/", {"action": "deactivate"})
+        refused = self.olive_c.post(f"/people/{self.w.olive.pk}/account/", {"action": "deactivate"})
         self.assertEqual(refused.status_code, 400)
         self.assertIn("cannot change your own account", refused.content.decode())
 
     def test_every_post_needs_a_csrf_token(self):
         strict = Client(enforce_csrf_checks=True)
         strict.cookies = self.olive_c.cookies
-        for path in (f"/t/acme/people/{self.wes.pk}/grants/add/", "/t/acme/people/invite/", f"/t/acme/people/{self.wes.pk}/remove/"):
+        for path in (f"/people/{self.wes.pk}/grants/add/", "/people/invite/", f"/people/{self.wes.pk}/remove/"):
             self.assertEqual(strict.post(path, {}).status_code, 403, path)
 
 
@@ -328,35 +364,35 @@ class LocationUiTests(ConsoleBase):
         mgr = member(w.olive, w.acme, "m@acme.example", (w.acme_root, "agora.locations_manager"))
         viewer = member(w.olive, w.acme, "v@acme.example", (w.acme_root, "agora.locations_viewer"))
         mgr_c, viewer_c = signed_in(mgr.email), signed_in(viewer.email)
-        self.assertIn("Add a customer location", self.html(mgr_c, "/t/acme/locations/"))
-        self.assertNotIn("Add a customer location", self.html(viewer_c, "/t/acme/locations/"))
-        edit = f"/t/acme/locations/{w.loc_north.pk}/"
+        self.assertIn("Add a customer location", self.html(mgr_c, "/locations/"))
+        self.assertNotIn("Add a customer location", self.html(viewer_c, "/locations/"))
+        edit = f"/locations/{w.loc_north.pk}/"
         self.assertIn(">Save<", self.html(mgr_c, edit))
         self.assertNotIn(">Save<", self.html(viewer_c, edit))
         self.assertEqual(viewer_c.post(edit, {"name": "X"}).status_code, 404)
-        self.assertEqual(self.olive_c.get("/t/acme/locations/").status_code, 404)  # owner: no locations authority
+        self.assertEqual(self.olive_c.get("/locations/").status_code, 404)  # owner: no locations authority
 
     def test_a_manager_creates_edits_and_archives_a_customer_location(self):
         w = self.w
         mgr = member(w.olive, w.acme, "m@acme.example", (w.acme_root, "agora.locations_manager"))
         c = signed_in(mgr.email)
         data = {"name": "Ship-to 9", "address_line1": "9 Dock St", "city": "Nampa", "country": "us", "timezone": "America/Boise", "contacts": "Dee | dee@x.example | 555 | receiving", "external_refs": "invoicing = C-9"}
-        self.assertEqual(c.post("/t/acme/locations/create/", data).status_code, 302)
-        bad = c.post("/t/acme/locations/create/", {**data, "name": "Bad", "timezone": "Mars/Base"})
+        self.assertEqual(c.post("/locations/create/", data).status_code, 302)
+        bad = c.post("/locations/create/", {**data, "name": "Bad", "timezone": "Mars/Base"})
         self.assertEqual(bad.status_code, 400)
         self.assertContains(bad, "IANA time zone", status_code=400)
         loc = next(l for l in __import__("apps.locations.services", fromlist=["x"]).list_locations(mgr, w.acme) if l.name == "Ship-to 9")
         self.assertEqual((loc.country, loc.contacts[0]["role"], loc.external_refs), ("US", "receiving", {"invoicing": "C-9"}))
-        self.assertEqual(c.post(f"/t/acme/locations/{loc.pk}/", {**data, "city": "Meridian"}).status_code, 302)
-        self.assertEqual(c.post(f"/t/acme/locations/{loc.pk}/archive/").status_code, 302)
+        self.assertEqual(c.post(f"/locations/{loc.pk}/", {**data, "city": "Meridian"}).status_code, 302)
+        self.assertEqual(c.post(f"/locations/{loc.pk}/archive/").status_code, 302)
 
     def test_the_tenant_owner_creates_a_site_from_the_sites_page_and_a_locations_manager_cannot(self):
         w = self.w
         data = {"kind": "facility", "name": "East", "address_line1": "5 East Rd", "city": "Boise", "country": "US", "timezone": "America/Boise"}
-        self.assertEqual(self.olive_c.post("/t/acme/sites/create/", data).status_code, 302)
-        self.assertIn("East", self.html(self.olive_c, "/t/acme/sites/"))
+        self.assertEqual(self.olive_c.post("/sites/create/", data).status_code, 302)
+        self.assertIn("East", self.html(self.olive_c, "/sites/"))
         mgr = member(w.olive, w.acme, "m@acme.example", (w.acme_root, "agora.locations_manager"))
         mgr_c = signed_in(mgr.email)
-        self.assertNotIn("Add a site", self.html(mgr_c, "/t/acme/sites/"))
-        self.assertEqual(mgr_c.post("/t/acme/sites/create/", {**data, "name": "Rogue"}).status_code, 400)
-        self.assertNotIn("Rogue", self.html(self.olive_c, "/t/acme/sites/"))
+        self.assertNotIn("Add a site", self.html(mgr_c, "/sites/"))
+        self.assertEqual(mgr_c.post("/sites/create/", {**data, "name": "Rogue"}).status_code, 400)
+        self.assertNotIn("Rogue", self.html(self.olive_c, "/sites/"))

@@ -150,6 +150,19 @@ class SetPasswordAndResetTests(TestCase):
         self.assertEqual(self.client.get(path).status_code, 400)  # single use: the token bound the old hash
         self.assertEqual(self.client.post("/login/", {"email": "inv@example.com", "password": "a perfectly fine passphrase 9"}).status_code, 302)
 
+    def test_invite_and_reset_links_are_root_urls_on_the_issuer_with_no_tenant_prefix(self):
+        from django.conf import settings
+        user = accounts.create_user("root@example.com", "Root")
+        for send in (lambda: accounts.send_invite_email(user, "Acme"), lambda: accounts.send_reset_email(user)):
+            send()
+            outbox.drain()
+            url = re.search(r"https?://\S+/password/set/\S+", mail.outbox[-1].body).group(0)
+            self.assertTrue(url.startswith(settings.AGORA_ISSUER + "/password/set/"), url)
+            self.assertNotIn("/t/", url)
+        accounts.send_added_notice(user, "Acme")
+        outbox.drain()
+        self.assertIn(f"Sign in at {settings.AGORA_ISSUER}/.", mail.outbox[-1].body)
+
     def test_reset_answers_the_same_for_known_and_unknown_addresses_and_only_sends_to_known(self):
         accounts.create_user("known@example.com", "Known", testkit.PASSWORD)
         first = self.client.post("/password/reset/", {"email": "known@example.com"}).content.decode()

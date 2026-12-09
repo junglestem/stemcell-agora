@@ -15,7 +15,7 @@ class Command(BaseCommand):
 
     def add_arguments(self, parser):
         parser.add_argument("--tenant-name", required=True, help="the client's name, e.g. 'Eagle Bridges'")
-        parser.add_argument("--tenant-slug", default="", help="URL slug (default: derived from the name)")
+        parser.add_argument("--tenant-slug", default="", help="identifier, not part of any URL (default: derived from the name)")
         parser.add_argument("--owner-email", required=True)
         parser.add_argument("--owner-name", required=True)
 

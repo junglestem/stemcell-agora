@@ -1,14 +1,16 @@
-"""The one management UI, at tenant scope only (`/t/<slug>/`): there is no platform scope (issue #21). It writes only through
+"""The one management UI, at the root of the stack's subdomain: the stack has one tenant, designated by the FQDN and resolved from
+the deployment (`tenancy.deployment_tenant`), never from the URL (issues #21, #44). There is no platform scope. It writes only through
 `apps.access.services` / `apps.locations.services`, never to a model.
 
 Controls the viewer's authority does not cover are not rendered at all (the templates test capabilities computed here); the services
-re-check everything, so an absent control is a courtesy, never the protection. A tenant the viewer cannot open answers 404, so
-the response does not reveal that it exists."""
+re-check everything, so an absent control is a courtesy, never the protection. A viewer who may not open the tenant gets a 404."""
 from functools import wraps
 
 from django.contrib.auth.decorators import login_required
-from django.http import Http404
+from django.http import Http404, HttpResponseRedirect
 from django.shortcuts import redirect, render
+from django.urls import reverse
+from django.utils.http import url_has_allowed_host_and_scheme
 from django.views.decorators.http import require_http_methods, require_POST
 
 from apps.access import services as access
@@ -24,20 +26,26 @@ def is_htmx(request) -> bool:
     return request.headers.get("HX-Request") == "true"
 
 
+def open_tenant(request) -> bool:
+    """Attach the deployment's tenant and what the viewer may do there; False when there is none or they may not open it."""
+    tenant = tenancy.deployment_tenant()
+    if tenant is None or tenant.pk not in {t.pk for t in access.visible_tenants(request.user)}:
+        return False
+    request.tenant = tenant
+    request.auth = access.authority(request.user)
+    request.perms_anywhere = access.permissions_anywhere(request.user, tenant)
+    request.root = tenancy.root_of(tenant)
+    request.root_perms = request.auth.permissions_at(request.root)
+    return True
+
+
 def tenant_scope(view):
-    """Resolve `<slug>` to a tenant the viewer may open (else 404) and attach what they may do there."""
+    """Sign-in required, then the stack's tenant for a viewer who may open it (else 404)."""
     @wraps(view)
     @login_required
-    def wrapper(request, slug, *args, **kwargs):
-        tenant = tenancy.get_tenant(slug=slug)
-        visible = {t.pk for t in access.visible_tenants(request.user)}
-        if tenant is None or tenant.pk not in visible:
-            raise Http404("No such tenant.")
-        request.tenant = tenant
-        request.auth = access.authority(request.user)
-        request.perms_anywhere = access.permissions_anywhere(request.user, tenant)
-        request.root = tenancy.root_of(tenant)
-        request.root_perms = request.auth.permissions_at(request.root)
+    def wrapper(request, *args, **kwargs):
+        if not open_tenant(request):
+            raise Http404("Not found.")
         return view(request, *args, **kwargs)
 
     return wrapper
@@ -45,7 +53,7 @@ def tenant_scope(view):
 
 # Rail section for the current view. Sub-pages stay on their section (a person is still People).
 _NAV_SECTION = {
-    "home": "home", "tenant": "tenant",
+    "home": "home",
     "people": "people", "invite": "people", "person": "people", "roles_for": "people",
     "grant_add": "people", "grant_revoke": "people", "member_remove": "people", "account_state": "people",
     "sites": "sites", "site_create": "sites", "site_retire": "sites",
@@ -59,7 +67,6 @@ def base_context(request, **extra) -> dict:
     match = getattr(request, "resolver_match", None)
     ctx = {
         "tenant": None,
-        "visible_tenants": access.visible_tenants(request.user),
         "nav_current": _NAV_SECTION.get(match.url_name if match else "", ""),
     }
     tenant = getattr(request, "tenant", None)
@@ -85,20 +92,32 @@ def render_htmx_or_redirect(request, template, ctx, fallback_url):
 
 
 # --- home -----------------------------------------------------------------------------------------------------------------------
-@login_required
-def home(request):
-    ctx = base_context(request)
-    if len(ctx["visible_tenants"]) == 1:
-        return redirect("console:tenant", slug=ctx["visible_tenants"][0].slug)
-    return render(request, "console/home.html", ctx)
-
-
-# --- tenant scope ---------------------------------------------------------------------------------------------------------------
-@tenant_scope
-def tenant_home(request):
+def _overview(request):
     return render(request, "console/tenant_home.html", base_context(request))
 
 
+@login_required
+def home(request):
+    """The tenant's overview at `/`; a signed-in member with nothing to administer gets a plain page instead."""
+    if open_tenant(request):
+        return _overview(request)
+    return render(request, "console/home.html", base_context(request))
+
+
+def legacy_tenant_prefix(request, slug, rest):
+    """`/t/<slug>/<rest>` -> `/<rest>`, query string kept. 301 for reads; 308 for writes, so a stale form post is not turned into a GET.
+    The slug is ignored (the deployment names the tenant). Leading slashes are stripped so the target can never be protocol-relative."""
+    target = "/" + rest.lstrip("/\\")
+    if request.META.get("QUERY_STRING"):
+        target += "?" + request.META["QUERY_STRING"]
+    if not url_has_allowed_host_and_scheme(target, allowed_hosts={request.get_host()}, require_https=request.is_secure()):
+        target = "/"
+    response = HttpResponseRedirect(target)
+    response.status_code = 301 if request.method in ("GET", "HEAD") else 308
+    return response
+
+
+# --- tenant scope ---------------------------------------------------------------------------------------------------------------
 def _site_rows(request):
     """Each node with its location. The owner shapes the org tree without holding locations.view, so they get the location of a
     site (to retire it) through the narrower `identity.sites.manage` read."""
@@ -122,7 +141,7 @@ def site_create(request):
         facts = form.facts()
         try:
             locations.create_site(request.user, request.tenant, facts.pop("kind"), **facts)
-            return redirect("console:sites", slug=request.tenant.slug)
+            return redirect("console:sites")
         except access.PolicyDenied as exc:
             error = policy_message(exc)
         except locations.LocationError as exc:
@@ -141,7 +160,7 @@ def site_retire(request, location_id):
         locations.archive_location(request.user, loc)
     except access.PolicyDenied:
         raise Http404("Not found.")
-    return redirect("console:sites", slug=request.tenant.slug)
+    return redirect("console:sites")
 
 
 # --- people ---------------------------------------------------------------------------------------------------------------------
@@ -231,7 +250,7 @@ def grant_add(request, user_id):
             access.grant_role(request.user, user, node, request.POST.get("role", ""))
         except access.PolicyDenied as exc:
             error = policy_message(exc)
-    return render_htmx_or_redirect(request, "console/_grants_panel.html", _grants_ctx(request, user, membership, error=error), f"/t/{request.tenant.slug}/people/{user.pk}/")
+    return render_htmx_or_redirect(request, "console/_grants_panel.html", _grants_ctx(request, user, membership, error=error), reverse("console:person", args=[user.pk]))
 
 
 @tenant_scope
@@ -247,7 +266,7 @@ def grant_revoke(request, user_id):
             access.revoke_role(request.user, user, node, request.POST.get("role", ""))
         except access.PolicyDenied as exc:
             error = policy_message(exc)
-    return render_htmx_or_redirect(request, "console/_grants_panel.html", _grants_ctx(request, user, membership, error=error), f"/t/{request.tenant.slug}/people/{user.pk}/")
+    return render_htmx_or_redirect(request, "console/_grants_panel.html", _grants_ctx(request, user, membership, error=error), reverse("console:person", args=[user.pk]))
 
 
 @tenant_scope
@@ -260,7 +279,7 @@ def member_remove(request, user_id):
         ctx = _grants_ctx(request, user, membership, error=policy_message(exc))
         ctx.update(can_remove=True, can_deactivate=False, rename_form=RenameForm(initial={"name": user.name}))
         return render(request, "console/person.html", ctx, status=400)
-    return redirect("console:people", slug=request.tenant.slug)
+    return redirect("console:people")
 
 
 @tenant_scope
@@ -282,7 +301,7 @@ def account_state(request, user_id):
         ctx = _grants_ctx(request, user, membership, error=error)
         ctx.update(can_remove=False, can_deactivate=True, rename_form=RenameForm(initial={"name": user.name}))
         return render(request, "console/person.html", ctx, status=400)
-    return redirect("console:person", slug=request.tenant.slug, user_id=user.pk)
+    return redirect("console:person", user_id=user.pk)
 
 
 # --- locations ------------------------------------------------------------------------------------------------------------------
@@ -302,7 +321,7 @@ def location_create(request):
     if form.is_valid():
         try:
             locations.create_customer_location(request.user, request.tenant, **form.facts())
-            return redirect("console:locations", slug=request.tenant.slug)
+            return redirect("console:locations")
         except access.PolicyDenied as exc:
             error = policy_message(exc)
         except locations.LocationError as exc:
@@ -331,7 +350,7 @@ def location_edit(request, location_id):
         if form.is_valid():
             try:
                 locations.update_location(request.user, loc, **form.facts())
-                return redirect("console:location_edit", slug=request.tenant.slug, location_id=loc.pk)
+                return redirect("console:location_edit", location_id=loc.pk)
             except access.PolicyDenied as exc:
                 error = policy_message(exc)
             except locations.LocationError as exc:
@@ -350,7 +369,7 @@ def location_archive(request, location_id):
         locations.archive_location(request.user, loc)
     except access.PolicyDenied:
         raise Http404("Not found.")
-    return redirect("console:locations", slug=request.tenant.slug)
+    return redirect("console:locations")
 
 
 # --- audit ----------------------------------------------------------------------------------------------------------------------

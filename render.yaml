@@ -141,7 +141,7 @@ services:
     region: ohio
     schedule: "* * * * *"           # every minute; the drain is idempotent and holds row locks (SKIP LOCKED), so overlap is safe
     buildCommand: pip install -r requirements.txt
-    startCommand: python manage.py send_outbox
+    startCommand: python manage.py send_outbox; python manage.py trim_logs   # the admin logs' 12-month retention rides the existing cron (idempotent, one indexed delete): no new service
     envVars:
       - key: PYTHON_VERSION
         value: "3.12.12"

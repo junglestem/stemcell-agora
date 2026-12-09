@@ -4,9 +4,11 @@ A production site is a location *type* and nothing more: there is no gateway, wo
 and none belongs here. Whatever attaches to a site (rules, workflows, gateway bindings) is a downstream association that arrives
 with a later tier and does not change this entity. Locations are never deleted: they are archived.
 
-Operating sites (production_site, facility) are linked 1:1 to an org node, which is the RBAC scope, and are created together with
-it in one transaction. Customer sites are plain locations with no node (a corporate grant must not fan out over thousands of
-ship-to addresses).
+Operating sites (production_site, facility) are TENANT sites and client sites are CLIENT sites; both are linked 1:1 to an org node,
+which is the RBAC scope, and are created together with it in one transaction. A tenant site's node sits under the tenant company
+(the corporate root), a client site's under its client company (stemcell-agora#48; a database trigger holds the pairing). The site
+kind rules live here: tenant sites produce and hold inventory but never receive shipments; client sites only receive. The older
+`customer_site` is a ship-to address with no node and no company (it receives, it has no access scope of its own).
 """
 import uuid
 
@@ -15,9 +17,11 @@ from django.db.models import Q
 
 
 class Location(models.Model):
-    PRODUCTION_SITE, FACILITY, CUSTOMER_SITE = "production_site", "facility", "customer_site"
-    KINDS = [(PRODUCTION_SITE, "Production site"), (FACILITY, "Facility"), (CUSTOMER_SITE, "Customer site")]
-    OPERATING_KINDS = (PRODUCTION_SITE, FACILITY)
+    PRODUCTION_SITE, FACILITY, CUSTOMER_SITE, CLIENT_SITE = "production_site", "facility", "customer_site", "client_site"
+    KINDS = [(PRODUCTION_SITE, "Production site"), (FACILITY, "Facility"), (CUSTOMER_SITE, "Customer site"), (CLIENT_SITE, "Client site")]
+    OPERATING_KINDS = (PRODUCTION_SITE, FACILITY)  # the tenant's own sites
+    NODE_KINDS = OPERATING_KINDS + (CLIENT_SITE,)  # the kinds that have an org node (an access scope)
+    RECEIVING_KINDS = (CLIENT_SITE, CUSTOMER_SITE)  # where shipments go; a tenant site never receives one
 
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)  # stable: Canopy binds gateways to it
     tenant = models.ForeignKey("tenancy.Tenant", on_delete=models.PROTECT, related_name="locations")
@@ -36,6 +40,19 @@ class Location(models.Model):
     archived_at = models.DateTimeField(null=True, blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
+
+    @property
+    def is_tenant_site(self) -> bool:
+        """Produces and holds inventory for order fulfilment; never receives a shipment."""
+        return self.kind in self.OPERATING_KINDS
+
+    @property
+    def is_client_site(self) -> bool:
+        return self.kind == self.CLIENT_SITE
+
+    @property
+    def receives_shipments(self) -> bool:
+        return self.kind in self.RECEIVING_KINDS
 
     class Meta:
         constraints = [

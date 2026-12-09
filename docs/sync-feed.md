@@ -55,7 +55,9 @@ Errors: `401` (`invalid_token`) bad or expired token; `403` (`insufficient_scope
   ],
   "nodes": [
     {"id": "9b21…", "tenant": "f3a0…", "parent": null, "kind": "corporate", "name": "Acme Foods", "is_active": true},
-    {"id": "c47e…", "tenant": "f3a0…", "parent": "9b21…", "kind": "site", "name": "Boise plant", "is_active": true}
+    {"id": "d2a8…", "tenant": "f3a0…", "parent": "9b21…", "kind": "company", "name": "Eagle Foods", "is_active": true},
+    {"id": "c47e…", "tenant": "f3a0…", "parent": "9b21…", "kind": "site", "name": "Boise plant", "is_active": true},
+    {"id": "e91b…", "tenant": "f3a0…", "parent": "d2a8…", "kind": "site", "name": "Eagle dock", "is_active": true}
   ],
   "users": [
     {
@@ -87,7 +89,7 @@ Errors: `401` (`invalid_token`) bad or expired token; `403` (`insufficient_scope
 | `users[].tenants` | Active tenant memberships (ids). Empty for an inactive user. |
 | `users[].grants` | `{role key: [node ids]}`, **effective and already expanded** for this audience (a grant at a corporate node appears at every active site below it). Same builder as the ID token ([schema/claims-v1.md](schema/claims-v1.md)). Empty for an inactive user. |
 | `users[].password_hash` | Django `pbkdf2_sha256$iterations$salt$hash`, or `null` (see the scopes above). |
-| `nodes[].kind` | `corporate` (the tenant root) or `site`. `parent` is `null` for the root; the tree is two levels. |
+| `nodes[].kind` | `corporate` (the tenant company, the root), `company` (a client company, directly under the root) or `site`. `parent` is `null` for the root. A `site` whose parent is the root is a tenant site; a `site` whose parent is a `company` is a client site. The tree is three levels (root, company or tenant site, client site). A client treats an unknown future kind as a plain node and walks `parent`, never the kind. Added with the permissions model (stemcell-agora#48); additive, no existing field changed. |
 
 Authorization in the client is a string match: `node_id in grants[role]`. **A client never walks the tree and never expands inheritance itself.** The `nodes` and `tenants` tables exist for names and display, and for the client's own data scoping (for example "this record belongs to site X").
 

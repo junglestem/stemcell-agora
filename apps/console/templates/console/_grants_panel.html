@@ -1,16 +1,19 @@
 <h2>Access</h2>
+{% if side == "client" %}<p class="muted">Client user: read-only. The one change available is access to more sites inside their own company.</p>
+{% else %}<p class="muted">A role is the default for a kind of person. A rights override adds read, write, create or delete at a place, up to your own level and only where you hold it.</p>{% endif %}
 {% if error %}<p class="flash error" role="alert">{{ error }}</p>{% endif %}
 <table>
   <tr><th>Role</th><th>At</th><th></th></tr>
   {% for r in rows %}<tr>
-    <td>{{ r.role_label }}</td><td>{{ r.grant.node.name }} <span class="muted">{{ r.grant.node.get_kind_display|lower }}</span></td>
+    <td>{{ r.role_label }}</td><td>{{ r.grant.node.name }} <span class="muted">{{ r.grant.node.get_kind_display|lower }}{% if r.grant.node.kind == "site" and r.grant.node.parent.kind == "company" %}, {{ r.grant.node.parent.name }}{% endif %}</span></td>
     <td>{% if r.can_revoke %}<form method="post" class="inline" action="{% url 'console:grant_revoke' person.pk %}" hx-post="{% url 'console:grant_revoke' person.pk %}" hx-target="#grants-panel" hx-swap="innerHTML">{% csrf_token %}<input type="hidden" name="node" value="{{ r.grant.node.pk }}"><input type="hidden" name="role" value="{{ r.grant.role }}"><button type="submit">Remove</button></form>{% endif %}</td>
   </tr>{% empty %}<tr><td colspan="3" class="muted">No access granted.</td></tr>{% endfor %}
 </table>
+{% if is_owner %}<p class="muted">The tenant owner's access is fixed. It cannot be changed or removed from here.</p>{% endif %}
 {% if is_self %}<p class="muted">You cannot change your own access.</p>{% endif %}
 {% if node_options %}
 <form method="post" class="row" action="{% url 'console:grant_add' person.pk %}" hx-post="{% url 'console:grant_add' person.pk %}" hx-target="#grants-panel" hx-swap="innerHTML">{% csrf_token %}
-  <label>At <select name="node" hx-get="{% url 'console:roles_for' person.pk %}" hx-trigger="change" hx-target="#role-select" hx-swap="innerHTML">{% for n in node_options %}<option value="{{ n.pk }}">{{ n.name }} ({{ n.get_kind_display|lower }})</option>{% endfor %}</select></label>
+  <label>At <select name="node" hx-get="{% url 'console:roles_for' person.pk %}" hx-trigger="change" hx-target="#role-select" hx-swap="innerHTML">{% for n in node_options %}<option value="{{ n.pk }}">{{ n.name }} ({{ n.get_kind_display|lower }}{% if n.kind == "site" and n.parent.kind == "company" %}, {{ n.parent.name }}{% endif %})</option>{% endfor %}</select></label>
   <label>Role <select name="role" id="role-select">{% include "console/_role_options.html" %}</select></label>
   <button class="primary" type="submit">Grant</button>
 </form>

@@ -43,6 +43,8 @@ PRIMITIVES = {
         "set_tenant_active": {ACCESS},  # only access's actor-less restore_sole_tenant: a tenant is never retired or revived by a user
         "set_tenant_slug": {ACCESS},  # likewise (renames the reserved slug of the restored sole tenant)
         "create_site_node": {LOCATIONS},
+        "create_company_node": {LOCATIONS},
+        "retire_company_node": {LOCATIONS},
         "rename_node": {LOCATIONS},
         "set_node_active": {LOCATIONS},
     },
@@ -170,9 +172,10 @@ class PolicyPathTests(SimpleTestCase):
     def test_nothing_deletes_identity_rows(self):
         """Users, memberships, tenants, nodes and locations are deactivated or archived, never deleted (the database refuses it too).
         The only `.delete()` calls are on credentials and bookkeeping: a revoked grant row (the audit entry keeps the history),
-        OAuth tokens and authorization grants on deactivation, login-throttle rows, and a quantity pattern row (apps.units: application
-        configuration, audited; units and containers are retired, never deleted)."""
-        sanctioned = {"apps/core/throttle.py": 2, "apps/access/services.py": 1, "apps/oidc/services.py": 2, "apps/units/services.py": 1}
+        OAuth tokens and authorization grants on deactivation, login-throttle rows, the admin logs' 12-month retention trim (the
+        database refuses to delete a log entry any younger), and a quantity pattern row (apps.units: application configuration, audited;
+        units and containers are retired, never deleted)."""
+        sanctioned = {"apps/core/throttle.py": 2, "apps/access/services.py": 1, "apps/oidc/services.py": 2, "apps/logs/services.py": 1, "apps/units/services.py": 1}
         seen = {}
         for rel, tree in local_sources():
             for node in ast.walk(tree):

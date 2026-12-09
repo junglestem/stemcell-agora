@@ -56,3 +56,29 @@ class NotificationEvent(models.Model):
     @property
     def status_class(self) -> str:
         return "badge-ok" if self.is_cleared else "badge-danger"
+
+
+class NotificationProfile(models.Model):
+    """A user's notification master switch: the bell in their profile. Silencing it (`paused`) holds back every notification without
+    touching the subscription set, so turning it back on restores exactly what the person had chosen (a user on PTO silences
+    everything and turns it back on when they return). Absent row = the bell is on. Owner addendum 2 on #48."""
+
+    user = models.OneToOneField("accounts.User", on_delete=models.PROTECT, related_name="+")
+    paused = models.BooleanField(default=False)
+    updated_at = models.DateTimeField(auto_now=True)
+
+
+class NotificationOptIn(models.Model):
+    """One opt-in: this user wants this type of business event from this site. Scoped to a SITE at the user's own level and never
+    inherited (access inherits down the tree, subscriptions do not), individually switchable on and off. Nobody is subscribed to
+    anything until they say so (opt-in). The rows are the person's own preference; nobody else writes them. A subscription only
+    delivers while the person can still read the site: revoking access silences it without touching it."""
+
+    user = models.ForeignKey("accounts.User", on_delete=models.PROTECT, related_name="+")
+    node = models.ForeignKey("tenancy.OrgNode", on_delete=models.PROTECT, related_name="+")
+    event_type = models.CharField(max_length=40, choices=NotificationEvent.TYPES)
+    enabled = models.BooleanField(default=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        constraints = [models.UniqueConstraint(fields=["user", "node", "event_type"], name="notif_optin_unique")]

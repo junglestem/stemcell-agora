@@ -25,12 +25,20 @@ class Tenant(models.Model):
 
 
 class OrgNode(models.Model):
-    """A node of the org tree: a corporate root with site children. Two levels are enforced in the service layer and by a
-    database trigger (parent must be the tenant's corporate root); the schema itself allows any depth, so relaxing the
-    rule later needs no migration."""
+    """A node of the org tree (owner permissions model, stemcell-agora#48). Three kinds, three levels:
 
-    CORPORATE, SITE = "corporate", "site"
-    KINDS = [(CORPORATE, "Corporate"), (SITE, "Site")]
+        corporate   the tenant company: the root, a special case of a company. Its direct site children are TENANT sites.
+        company     a client company, directly under the root. Its site children are CLIENT sites.
+        site        a place. A site under the root is a tenant site (produces and holds inventory, receives no shipments); a
+                    site under a company is a client site (only receives). The side is the shape of the tree, never a flag.
+
+    The shape is enforced in the service layer and by a database trigger; the schema itself allows any depth, so relaxing
+    the rule later needs no migration. Nodes never move and never change kind."""
+
+    CORPORATE, COMPANY, SITE = "corporate", "company", "site"
+    KINDS = [(CORPORATE, "Tenant company"), (COMPANY, "Client company"), (SITE, "Site")]
+    # The four classes a node falls into (`tenancy.node_class`): the scoping vocabulary of the catalog's placements.
+    ROOT, CLIENT_COMPANY, TENANT_SITE, CLIENT_SITE = "root", "company", "tenant_site", "client_site"
 
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     tenant = models.ForeignKey(Tenant, on_delete=models.PROTECT, related_name="nodes")
@@ -43,7 +51,7 @@ class OrgNode(models.Model):
     class Meta:
         constraints = [
             models.CheckConstraint(
-                condition=Q(kind="corporate", parent__isnull=True) | Q(kind="site", parent__isnull=False),
+                condition=Q(kind="corporate", parent__isnull=True) | (Q(kind__in=["company", "site"]) & Q(parent__isnull=False)),
                 name="tenancy_kind_matches_parent",
             ),
             models.UniqueConstraint(fields=["tenant"], condition=Q(parent__isnull=True), name="tenancy_one_root_per_tenant"),

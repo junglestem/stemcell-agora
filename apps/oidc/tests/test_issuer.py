@@ -20,7 +20,7 @@ class IssuerTests(TestCase):
 
     def setUp(self):
         self.secrets = support.register_clients()
-        self.ann = member(self.w.olive, self.w.acme, "ann@acme.example", (self.w.acme_root, "moab.operator"), (self.w.north, "canopy.viewer"), (self.w.south, "agora.locations_viewer"))
+        self.ann = member(self.w.olive, self.w.acme, "ann@acme.example", (self.w.acme_root, "moab.operator"), (self.w.north, "canopy.viewer"), (self.w.south, "agora.right_view"))
 
     def tokens(self, client_id="moab", email="ann@acme.example", **extra):
         support.sign_in(self.client, email)
@@ -81,7 +81,7 @@ class IssuerTests(TestCase):
         self.assertEqual(claims["email"], "ann@acme.example")
         self.assertEqual(claims["grants"], {"moab.operator": sorted(str(n.pk) for n in (w.acme_root, w.north, w.south))})  # inherited, expanded
         self.assertNotIn("canopy.viewer", claims["grants"])  # another audience's role
-        self.assertNotIn("agora.locations_viewer", claims["grants"])  # kernel roles never reach client tokens
+        self.assertNotIn("agora.right_view", claims["grants"])  # kernel roles never reach client tokens
         self.assertLessEqual(claims["exp"] - claims["iat"], settings.OIDC_TOKEN_SECONDS)  # short-lived: minutes
         self.assertLessEqual(settings.OIDC_TOKEN_SECONDS, 600)
 

@@ -1,1 +1,1 @@
-{% for r in role_options %}<option value="{{ r.key }}">{{ r.label }}</option>{% endfor %}
+{% for label, roles in role_groups %}<optgroup label="{{ label }}">{% for r in roles %}<option value="{{ r.key }}">{{ r.label }}</option>{% endfor %}</optgroup>{% endfor %}

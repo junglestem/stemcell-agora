@@ -15,8 +15,8 @@ class LocationBase(TestCase):
     @classmethod
     def setUpTestData(cls):
         cls.w = testkit.World()
-        # Administration does not imply use: the owner shapes the org tree, a locations manager keeps the locations.
-        cls.mgr = member(cls.w.olive, cls.w.acme, "lm@acme.example", (cls.w.acme_root, "agora.locations_manager"))
+        # The owner shapes the org tree; a person holding the write/create/delete rights at the root keeps the locations.
+        cls.mgr = member(cls.w.olive, cls.w.acme, "lm@acme.example", *testkit.crud(cls.w.acme_root))
 
 
 class ModelShapeTests(LocationBase):
@@ -27,7 +27,7 @@ class ModelShapeTests(LocationBase):
             "id", "tenant", "node", "kind", "name", "address_line1", "address_line2", "city", "region", "postal_code", "country", "timezone",
             "contacts", "external_refs", "archived_at", "created_at", "updated_at",
         })
-        self.assertEqual([k for k, _ in Location.KINDS], ["production_site", "facility", "customer_site"])
+        self.assertEqual([k for k, _ in Location.KINDS], ["production_site", "facility", "customer_site", "client_site"])
         self.assertEqual(len([m for m in Location.__mro__ if m.__module__.startswith("apps.") and m is not Location]), 0)  # one model, no subclass per type
 
     def test_there_is_exactly_one_location_model_in_the_codebase(self):
@@ -64,19 +64,17 @@ class SiteCreationTests(LocationBase):
     def test_only_the_tenant_owner_creates_operating_sites(self):
         w = self.w
         admin = member(w.olive, w.acme, "adam@acme.example", (w.acme_root, "agora.tenant_admin"))
-        viewer = member(w.olive, w.acme, "v@acme.example", (w.acme_root, "agora.locations_viewer"))
+        viewer = member(w.olive, w.acme, "v@acme.example", (w.acme_root, "agora.right_view"))
         for actor in (self.mgr, admin, viewer):  # managing locations or administering people is not shaping the org tree
             with self.assertRaises(DENIED):
                 locations.create_site(actor, w.acme, "facility", name="Rogue", **ADDRESS)
         self.assertTrue(locations.create_site(w.olive, w.acme, "facility", name="Granted", **ADDRESS).node_id)
 
-    def test_retiring_a_site_is_the_owners_and_retiring_a_customer_location_is_the_managers(self):
+    def test_retiring_a_tenant_site_is_the_owners_and_archiving_a_customer_location_needs_delete(self):
         w = self.w
         with self.assertRaises(DENIED):
-            locations.archive_location(self.mgr, w.loc_south)
+            locations.archive_location(self.mgr, w.loc_south)  # delete rights do not shape the org tree
         cust = locations.create_customer_location(self.mgr, w.acme, name="Ship-to", **ADDRESS)
-        with self.assertRaises(DENIED):
-            locations.archive_location(w.olive, cust)
         locations.archive_location(self.mgr, cust)
         locations.archive_location(w.olive, w.loc_south)
 
@@ -126,8 +124,8 @@ class AuthorityTests(LocationBase):
     def setUp(self):
         w = self.w
         self.cust = locations.create_customer_location(self.mgr, w.acme, name="Ship-to 1", **ADDRESS)
-        self.mgr_north = member(w.olive, w.acme, "mn@acme.example", (w.north, "agora.locations_manager"))
-        self.viewer = member(w.olive, w.acme, "v@acme.example", (w.acme_root, "agora.locations_viewer"))
+        self.mgr_north = member(w.olive, w.acme, "mn@acme.example", *testkit.crud(w.north))
+        self.viewer = member(w.olive, w.acme, "v@acme.example", (w.acme_root, "agora.right_view"))
         self.none = member(w.olive, w.acme, "none@acme.example")
 
     def test_a_site_scoped_manager_edits_their_own_site_and_nothing_else(self):
@@ -147,7 +145,8 @@ class AuthorityTests(LocationBase):
 
     def test_visibility_follows_the_grant_and_a_stranger_sees_nothing(self):
         w = self.w
-        self.assertEqual({l.name for l in locations.list_locations(self.mgr_north, w.acme)}, {"North"})
+        # a tenant account reads everywhere (tier governs level, not reachability); someone with no grant reads nothing
+        self.assertEqual({l.name for l in locations.list_locations(self.mgr_north, w.acme)}, {"North", "South", "Ship-to 1"})
         self.assertEqual(locations.list_locations(self.none, w.acme), [])
         self.assertIsNone(locations.get_location(self.none, w.loc_north.pk))
 
@@ -161,20 +160,12 @@ class AuthorityTests(LocationBase):
         with self.assertRaises(DENIED):
             locations.create_customer_location(w.olive, globex, name="X", **ADDRESS)  # olive holds nothing in Globex
 
-    def test_owners_do_not_gain_location_management_from_being_owners(self):
-        """Admin does not imply use: an owner needs a locations grant (from another granter) to edit."""
+    def test_the_tenant_owner_has_global_full_crud_over_locations(self):
+        """The owner holds every permission at the root, by one grant (no bypass): they read and edit every location."""
         w = self.w
-        with self.assertRaises(DENIED):
-            locations.update_location(w.olive, w.loc_north, city="Nope")
-        co = member(w.olive, w.acme, "co@acme.example", (w.acme_root, "agora.tenant_owner"))
-        access.grant_role(co, w.olive, w.acme_root, "agora.locations_manager")
+        self.assertEqual(len(locations.list_locations(w.olive, w.acme)), 3)  # North, South and the ship-to set up above
         locations.update_location(w.olive, w.loc_north, city="Meridian")
-
-    def test_the_tenant_owner_reads_no_locations_without_a_locations_grant(self):
-        """Administration does not imply use, and there is no one above the owner whose authority would read everything."""
-        w = self.w
-        self.assertEqual(locations.list_locations(w.olive, w.acme), [])
-        self.assertEqual(len(locations.list_locations(self.mgr, w.acme)), 3)  # North, South and the ship-to set up above
+        locations.archive_location(w.olive, self.cust)
 
 
 class UpdateAndRetireTests(LocationBase):
@@ -182,7 +173,7 @@ class UpdateAndRetireTests(LocationBase):
         from apps.access.models import AuditEntry
 
         w = self.w
-        mgr = member(w.olive, w.acme, "m@acme.example", (w.north, "agora.locations_manager"))
+        mgr = member(w.olive, w.acme, "m@acme.example", *testkit.crud(w.north))
         locations.update_location(mgr, w.loc_north, city="Meridian", name="North")
         entry = AuditEntry.objects.get(action="location.update")
         self.assertEqual((entry.before, entry.after["city"]), ({"city": "Boise"}, "Meridian"))
@@ -192,14 +183,14 @@ class UpdateAndRetireTests(LocationBase):
 
     def test_the_kind_cannot_be_changed(self):
         w = self.w
-        mgr = member(w.olive, w.acme, "m@acme.example", (w.north, "agora.locations_manager"))
+        mgr = member(w.olive, w.acme, "m@acme.example", *testkit.crud(w.north))
         locations.update_location(mgr, w.loc_north, kind="customer_site", city="Meridian")  # `kind` is simply not an editable fact
         w.loc_north.refresh_from_db()
         self.assertEqual(w.loc_north.kind, "production_site")
 
     def test_renaming_a_site_renames_its_node(self):
         w = self.w
-        mgr = member(w.olive, w.acme, "m@acme.example", (w.north, "agora.locations_manager"))
+        mgr = member(w.olive, w.acme, "m@acme.example", *testkit.crud(w.north))
         locations.update_location(mgr, w.loc_north, name="North Plant")
         w.north.refresh_from_db()
         self.assertEqual(w.north.name, "North Plant")
@@ -220,7 +211,7 @@ class UpdateAndRetireTests(LocationBase):
 
     def test_only_the_owner_retires_an_operating_site_but_a_manager_archives_a_customer_site(self):
         w = self.w
-        mgr = member(w.olive, w.acme, "m@acme.example", (w.acme_root, "agora.locations_manager"))
+        mgr = member(w.olive, w.acme, "m@acme.example", *testkit.crud(w.acme_root))
         with self.assertRaises(DENIED):
             locations.archive_location(mgr, w.loc_north)
         cust = locations.create_customer_location(mgr, w.acme, name="Ship-to", **ADDRESS)

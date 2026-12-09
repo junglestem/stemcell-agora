@@ -11,6 +11,12 @@ entry in the same transaction:
   * no self-escalation: nobody changes their own grants, ever;
   * last owner: the last tenant owner cannot be removed or deactivated by anyone;
   * the target must be an active member of the node's tenant;
+  * the envelope rule (owner addendum 2 to #48): an actor assigns only roles whose permissions they hold themselves at that node,
+    so nobody gives away more than they hold and, authority being looked up on the node and its ancestors, nobody beyond their own
+    scope or sites. A per-user rights override is one of the narrow `right_*` roles, so it is bounded the same way;
+  * the account's side: a client-side account (a client manager or client site user) is read-only, full stop. It is granted only
+    client-side roles, and its one override is more sites inside its own company;
+  * the tenant owner is single and immutable: no actor changes its grants, membership or account state;
   * account lifecycle follows the hierarchy: a tenant owner may deactivate and reactivate an account whose authority sits entirely
     inside their tenant. Deactivation is never deletion: the identity stays as the audit anchor.
 
@@ -51,6 +57,8 @@ class Authority:
         self.actor = actor
         self.catalog = cat.load()
         self.local: list[tuple[OrgNode, cat.Role]] = []
+        self.is_client = False  # a client-side account: read-only, full stop
+        self._tenant_read: dict = {}  # tenant id -> the ".view" permissions its roles confer tenant-wide
         if actor is None or not actor.is_active:
             return
         tenant_ids = set(accounts.active_tenant_ids(actor))
@@ -59,6 +67,11 @@ class Authority:
             role = self.catalog.role(grant.role)
             if role is not None:
                 self.local.append((grant.node, role))
+        self.is_client = any(role.side == cat.CLIENT_SIDE for _node, role in self.local)
+        # tenant-wide read (catalog `tenant_read`): per tenant, computed once from the roles held anywhere in it
+        for gnode, role in self.local:
+            if role.tenant_read and not self.is_client:
+                self._tenant_read.setdefault(gnode.tenant_id, set()).update(role.tenant_read)
 
     def roles_at(self, node: OrgNode) -> set:
         """Roles held at or above the node, inside its own tenant."""
@@ -66,31 +79,105 @@ class Authority:
         return {role for gnode, role in self.local if gnode.tenant_id == node.tenant_id and gnode.pk in chain}
 
     def permissions_at(self, node: OrgNode) -> frozenset:
-        return frozenset(p for r in self.roles_at(node) for p in r.permissions)
+        """What the actor may do at the node: the permissions of the roles held at or above it, plus the tenant-wide read their roles
+        confer. A client-side account is cut down to read: nothing it holds can write, whatever a stored grant says."""
+        perms = {p for r in self.roles_at(node) for p in r.permissions} | self._tenant_read.get(node.tenant_id, set())
+        return frozenset(perms & cat.CLIENT_PERMISSIONS) if self.is_client else frozenset(perms)
 
     def has_permission(self, node: OrgNode, permission: str) -> bool:
         return permission in self.permissions_at(node)
 
     def can_assign(self, node: OrgNode, role_key: str) -> bool:
-        """May the actor assign (and so revoke) `role_key` at `node`: the ceiling of the roles they hold at or above it."""
-        return any(role_key in r.can_grant for r in self.roles_at(node))
+        """May the actor assign (and so revoke) `role_key` at `node`: the ceiling of the roles they hold at or above it AND the
+        envelope: the role carries nothing the actor does not hold at that node. Nobody can assign the tenant owner."""
+        role = self.catalog.role(role_key)
+        if role is None or role_key == cat.TENANT_OWNER or self.is_client:
+            return False
+        if not any(role_key in r.can_grant for r in self.roles_at(node)):
+            return False
+        return role.permissions <= self.permissions_at(node)
 
     def grantable_roles(self, node: OrgNode) -> list[cat.Role]:
-        """Roles the actor may assign at this node (ceiling and placement both satisfied), for the UI to offer. A role outside
-        this list is not rendered at all."""
-        ceiling = frozenset(k for r in self.roles_at(node) for k in r.can_grant)
+        """Roles the actor may assign at this node (ceiling, envelope and placement all satisfied), for the UI to offer. A role
+        outside this list is not rendered at all."""
         out = []
-        for key in sorted(ceiling):
+        for key in sorted({k for r in self.roles_at(node) for k in r.can_grant}):
             role = self.catalog.role(key)
-            if role is not None and _placement_problem(node, role) is None:
+            if role is not None and self.can_assign(node, key) and _placement_problem(node, role) is None:
                 out.append(role)
         return out
 
 
 def _placement_problem(node: OrgNode, role: cat.Role) -> tuple[str, str] | None:
-    if role.placement == cat.CORPORATE_ONLY and node.parent_id is not None:
-        return "placement", f"{role.label} can only be granted at the corporate node."
+    if tenancy.node_class(node) not in role.node_classes:
+        return "placement", f"{role.label} cannot be granted on a {_CLASS_LABEL[tenancy.node_class(node)]}."
     return None
+
+
+_CLASS_LABEL = {"root": "tenant company (the corporate node)", "company": "client company", "tenant_site": "tenant site", "client_site": "client site"}
+
+
+def _held_roles(user, tenant: Tenant) -> list[tuple[OrgNode, cat.Role]]:
+    """Every grant the user holds in the tenant (stored, whatever its node's state), for the side rules."""
+    out = []
+    for g in Grant.objects.filter(user=user, node__tenant=tenant).select_related("node__parent"):
+        role = cat.load().role(g.role)
+        if role is not None:
+            out.append((g.node, role))
+    return out
+
+
+def _side_problem(target, node: OrgNode, role: cat.Role) -> tuple[str, str] | None:
+    """The account-side rules (owner ruling: clients are read-only, full stop; a client user's only override is more sites within the
+    same company). An account is tenant-side or client-side, never both."""
+    held = _held_roles(target, node.tenant)
+    is_client = any(r.side == cat.CLIENT_SIDE for _n, r in held)
+    is_tenant = any(r.side == cat.TENANT_SIDE for _n, r in held)
+    if role.side == cat.CLIENT_SIDE:
+        if is_tenant:
+            return "side_conflict", "That person has tenant access, so they cannot also be a client user."
+        if any(not r.side for _n, r in held):
+            return "client_read_only", "That person holds app roles that a client user cannot have: clients are read-only."
+        companies = {c.pk for n, r in held if r.side == cat.CLIENT_SIDE and (c := tenancy.company_of(n))}
+        company = tenancy.company_of(node)
+        if companies and (company is None or company.pk not in companies):
+            return "other_company", "A client user's only access override is more sites inside their own company."
+    elif role.side == cat.TENANT_SIDE:
+        if is_client:
+            return "client_read_only", "That person is a client user: clients are read-only and cannot be given tenant rights."
+    elif is_client:
+        return "client_read_only", "That person is a client user: clients are read-only."
+    return None
+
+
+def account_side(user, tenant: Tenant) -> str:
+    """"client" for a client-side account (read-only, full stop), "tenant" for a tenant-side one, "" when no side-bearing role is held yet."""
+    sides = {r.side for _n, r in _held_roles(user, tenant)}
+    return cat.CLIENT_SIDE if cat.CLIENT_SIDE in sides else (cat.TENANT_SIDE if cat.TENANT_SIDE in sides else "")
+
+
+def grantable_to(actor, target, node: OrgNode) -> list[cat.Role]:
+    """Roles the actor may assign to THIS person at this node: the actor's own ceiling, envelope and placement, minus what the person's
+    side rules refuse. A client user is offered only more client-side sites inside their company; no rights override is offered."""
+    return [r for r in Authority(actor).grantable_roles(node) if _side_problem(target, node, r) is None]
+
+
+def grant_problem(target, node: OrgNode, role_key: str) -> tuple[str, str] | None:
+    """Would this role at this node be refused for THIS target on account-side grounds alone? For the UI to offer only what can
+    succeed; `grant_role` runs the same check."""
+    role = cat.load().role(role_key)
+    return _side_problem(target, node, role) if role is not None else ("unknown_role", "That role is not in the catalog.")
+
+
+def is_owner(user, tenant: Tenant) -> bool:
+    """Does this account hold the tenant owner seat (the one jungleSTEM account of the tenant)?"""
+    return Grant.objects.filter(user=user, node=tenancy.root_of(tenant), role=cat.TENANT_OWNER).exists()
+
+
+def _owner_guard(target, tenant: Tenant):
+    """The tenant owner is immutable: nobody changes their grants, membership or account state (self-change is refused on its own)."""
+    if is_owner(target, tenant):
+        raise PolicyDenied("owner_immutable", "The tenant owner's access cannot be changed.")
 
 
 def _need_active_actor(actor):
@@ -149,6 +236,7 @@ def grant_role(actor, target, node: OrgNode, role_key: str) -> Grant:
     # from the answer (no probing whether a user is a member of another tenant, for instance).
     if not Authority(actor).can_assign(node, role_key):
         raise PolicyDenied("ceiling", "You may not assign that role here.")
+    _owner_guard(target, node.tenant)
     if not node.is_active or not node.tenant.is_active:
         raise PolicyDenied("retired", "That site or tenant is retired.")
     problem = _placement_problem(node, role)
@@ -161,6 +249,9 @@ def grant_role(actor, target, node: OrgNode, role_key: str) -> Grant:
     existing = Grant.objects.filter(user=target, node=node, role=role_key).first()
     if existing is not None:
         return existing  # idempotent: no change, no audit row
+    problem = _side_problem(target, node, role)
+    if problem:
+        raise PolicyDenied(*problem)
     grant = Grant.objects.create(user=target, node=node, role=role_key, granted_by=actor)
     record_audit(
         "grant.add", actor=actor, target=target, tenant=node.tenant, node=node, role=role_key,
@@ -183,6 +274,7 @@ def revoke_role(actor, target, node: OrgNode, role_key: str, *, _via_membership_
     grant = Grant.objects.filter(user=target, node=node, role=role_key).first()
     if grant is None:
         return False
+    _owner_guard(target, node.tenant)
     _last_owner_guard(target, node, role_key)
     before = {"user": str(target.pk), "node": str(node.pk), "role": role_key}
     grant.delete()
@@ -209,8 +301,7 @@ def invite_member(actor, tenant: Tenant, email: str, name: str) -> InviteResult:
     tenant = tenancy.get_tenant(id=tenant.pk)
     if tenant is None or not tenant.is_active:
         raise PolicyDenied("retired", "That tenant is retired.")
-    root = tenancy.root_of(tenant)
-    if not Authority(actor).has_permission(root, "identity.invite"):
+    if "identity.invite" not in permissions_anywhere(actor, tenant):  # a site manager invites for their own site
         raise PolicyDenied("no_permission", "You may not invite people to this tenant.")
     try:
         email = accounts.normalize_email(email)
@@ -247,12 +338,12 @@ def end_membership(actor, tenant: Tenant, user) -> bool:
         raise PolicyDenied("unknown_tenant", "That tenant does not exist.")
     if actor.pk == user.pk:
         raise PolicyDenied("self_change", "You cannot remove your own membership.")
-    root = tenancy.root_of(tenant)
     auth = Authority(actor)
-    if not auth.has_permission(root, "identity.members.end"):
+    if "identity.members.end" not in permissions_anywhere(actor, tenant):
         raise PolicyDenied("no_permission", "You may not remove people from this tenant.")
     if not accounts.has_active_membership(user, tenant):
         return False
+    _owner_guard(user, tenant)
     grants = list(Grant.objects.filter(user=user, node__tenant=tenant).select_related("node__tenant", "node__parent"))
     for g in grants:
         if not auth.can_assign(g.node, g.role):
@@ -308,6 +399,7 @@ def set_user_active(actor, user, active: bool) -> bool:
     if actor.pk == user.pk:
         raise PolicyDenied("self_change", "You cannot change your own account state.")
     tenant = _managing_tenant(actor, user)
+    _owner_guard(user, tenant)
     if user.is_active == active:
         return False
     if not active:
@@ -370,26 +462,45 @@ def permissions_anywhere(actor, tenant: Tenant) -> frozenset:
     return frozenset(perms)
 
 
-def use_nodes(actor, tenant: Tenant) -> list[OrgNode]:
-    """Nodes of the tenant the actor may USE: where they hold a role that is not identity-class, and every active node below
-    (access implies downward). Administration does not imply use, so an owner or administrator with no use role gets none."""
+def readable_nodes(actor, tenant: Tenant) -> list[OrgNode]:
+    """Active nodes of the tenant where the actor may read business data (`data.view`): their own subtree and below (access implies
+    downward), plus, for a tenant account, every other node (tier governs level, not reachability). What a person can reach and so
+    may subscribe to. A client-side account reads its company's or its assigned sites only."""
     auth = Authority(actor)
-    seen: dict = {}
-    for node, role in auth.local:
-        if node.tenant_id == tenant.pk and not role.identity_class:
-            seen.update({n.pk: n for n in tenancy.descendants_and_self(node) if n.is_active})
-    return list(seen.values())
+    return [n for n in tenancy.nodes_of(tenant) if n.is_active and auth.has_permission(n, "data.view")]
 
 
 def visible_tenants(actor) -> list[Tenant]:
-    """Tenants the actor may open in the console: those where they hold a grant carrying identity.view or locations.view."""
+    """Tenants the actor may open in the console: those where they hold a grant carrying identity.view or data.view."""
     auth = Authority(actor)
     seen, out = set(), []
     for node, role in auth.local:
-        if node.tenant_id not in seen and role.permissions & {"identity.view", "locations.view"}:
+        if node.tenant_id not in seen and role.permissions & {"identity.view", "data.view"}:
             seen.add(node.tenant_id)
             out.append(node.tenant)
     return sorted(out, key=lambda t: t.name)
+
+
+# --- checks for code that consumes the model (orders, production, exports) ----------------------------------------------------------
+def can(actor, tenant: Tenant, permission: str, node: OrgNode | None = None) -> bool:
+    """May the actor do `permission` at `node`? Without a node (a resource-less check: create a company, export, read the logs of
+    the tenant) it is evaluated at the tenant's root, where the owner's one grant and the administrators' sit: no per-node
+    duplication and no blanket bypass."""
+    if actor is None or not actor.is_active:
+        return False
+    return Authority(actor).has_permission(node if node is not None else tenancy.root_of(tenant), permission)
+
+
+EXPORT_PERMISSION = {"business": "data.export", "config": "config.export"}
+
+
+def require_export(actor, tenant: Tenant, category: str) -> None:
+    """Authorize an export. Tenant administrators may export all client BUSINESS data; code is never exportable and application
+    configuration only by the owner (they hold config.export, nobody else does). Raises PolicyDenied."""
+    _need_active_actor(actor)
+    permission = EXPORT_PERMISSION.get(category)  # "code" and anything unknown: no permission exists, so nothing passes
+    if permission is None or not can(actor, tenant, permission):
+        raise PolicyDenied("no_permission", "You may not export that.")
 
 
 def audit_entries(actor, tenant: Tenant, limit: int = 100) -> list[AuditEntry]:

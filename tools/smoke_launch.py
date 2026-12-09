@@ -201,8 +201,8 @@ def main() -> int:
     other, _other_owner = access.provision_tenant(f"Smoke Other {stamp}", other_slug, f"other-{stamp}@smoke.example", "Other Owner", secrets.token_urlsafe(24))
     corp = tenancy.root_of(tenant)
     site_facts = {"address_line1": "1 Main St", "city": "Springfield", "region": "IL", "postal_code": "62701", "country": "US", "timezone": "UTC"}
-    r1 = admin.post(f"/sites/create/", {"kind": "production_site", "name": f"Plant A {stamp}", **site_facts})
-    r2 = admin.post(f"/sites/create/", {"kind": "facility", "name": f"Warehouse B {stamp}", **site_facts})
+    r1 = admin.post(f"/sites/create/", {"company": str(corp.pk), "kind": "production_site", "name": f"Plant A {stamp}", **site_facts})
+    r2 = admin.post(f"/sites/create/", {"company": str(corp.pk), "kind": "facility", "name": f"Warehouse B {stamp}", **site_facts})
     kids = [n for n in tenancy.nodes_of(tenant) if n.parent_id == corp.pk and stamp in n.name]
     check("org tree: the owner adds two child (site) nodes under the corporate node", r1.status_code == 302 and r2.status_code == 302 and len(kids) == 2 and all(k.tenant_id == tenant.pk for k in kids), f"corporate={corp.name!r} new children={sorted(k.name for k in kids)}")
     plant = Location.objects.get(tenant=tenant, name=f"Plant A {stamp}")
@@ -228,7 +228,7 @@ def main() -> int:
 
     g1 = grant(m1, corp, "moab.operator")
     g2 = grant(m2, kids[0], "moab.viewer")
-    gl = grant(m1, corp, "agora.locations_manager")  # administration does not imply use: the owner delegates locations to a manager
+    gl = grant(m1, corp, "agora.right_create")  # a per-user rights override: create (and read) business data at the root
     check("grant: per-module role assigned at the parent node / at one site", g1.status_code in (200, 302) and g2.status_code in (200, 302), f"{g1.status_code}/{g2.status_code}")
     eff1, eff2 = access.effective_grants(m1, "moab"), access.effective_grants(m2, "moab")
     nodes1 = {str(n) for n in eff1.get("moab.operator", [])}
@@ -240,7 +240,7 @@ def main() -> int:
     check("grant at a child does not reach its parent or sibling", nodes2 == {str(kids[0].pk)} and str(corp.pk) not in nodes2 and str(sibling.pk) not in nodes2, f"viewer nodes={len(nodes2)} (just {kids[0].name!r})")
     check("no access for roles not held (other module / other role)", not access.effective_grants(m1, "canopy") and "moab.owner" not in eff1, "canopy: none; moab.owner: none")
 
-    # locations are kept by a locations manager, not by the owner
+    # a person holding the create right keeps the customer locations
     manager = Client(args.base_url, args.host, args.forwarded_https)
     check("locations: the manager signs in", manager.login(m1_email, passwords[m1_email]) and gl.status_code in (200, 302), f"grant {gl.status_code}")
     r = manager.post(f"/locations/create/", {"name": f"Acme Receiving Dock {stamp}", **site_facts})
@@ -249,7 +249,7 @@ def main() -> int:
     check("locations: production-site location is a location type and nothing more (own org node, same model)", plant.kind == "production_site" and plant.node_id is not None and type(plant) is type(cust), f"kind={plant.kind} node={plant.node.name!r}")
     page = manager.get(f"/locations/")
     check("locations: listed in the console", f"Acme Receiving Dock {stamp}" in page.text, f"{page.status_code}")
-    check("owner does not read locations by being owner", admin.get(f"/locations/").status_code == 404, "GET locations 404 for the owner")
+    check("the tenant owner has global full CRUD: reads locations too", admin.get(f"/locations/").status_code == 200, "GET locations 200 for the owner")
 
     # --- 5. deactivation ----------------------------------------------------------------------------------------------------
     victim = Client(args.base_url, args.host, args.forwarded_https)

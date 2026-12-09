@@ -7,7 +7,7 @@
         |-- North (site)
         `-- South (site)
 
-There is no authority above the tenant owner, so there is no fixture for one. `second_tenant` adds a second, unrelated tenant to
+The tenant owner is global full CRUD and single (stemcell-agora#48); there is no authority above them, so there is no fixture for one. `second_tenant` adds a second, unrelated tenant to
 exercise the hard tenant boundary.
 """
 from functools import lru_cache
@@ -50,6 +50,12 @@ def member(actor, tenant, email: str, *roles, name: str = "", password: str = PA
     for node, role in roles:
         access.grant_role(actor, person, node, role)
     return person
+
+
+def crud(node):
+    """The rights overrides that together give read / write / create / delete business data at `node` and below: what the retired
+    locations manager carried, expressed as the model's own per-user rights (stemcell-agora#48)."""
+    return [(node, role) for role in ("agora.right_update", "agora.right_create", "agora.right_delete")]
 
 
 class World:

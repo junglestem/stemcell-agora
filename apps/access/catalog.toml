@@ -2,22 +2,50 @@
 # are a contract with app code in three repos, and a UI-edited catalog could invent roles no app understands. Tenant admins
 # assign from this catalog; they cannot add to it. Every change here is reviewable.
 #
-# Roles are NAMED and PER MODULE, never ranked (report §2.2). Escalation is governed by `can_grant`, an explicit ceiling per role.
+# This file is the permissions model of the owner's Dec 9, 2026 write-up (stemcell-agora#48) expressed as grants: the tiers are
+# named roles, a per-user override is a narrow named role (a "right") granted at a node, and nothing else is needed. Authorization
+# stays the one grant system: user x org node x role. Inheritance flows down; the tenant owner's grant sits ONCE at the root.
+#
+# Roles are NAMED and PER MODULE, never ranked (report §2.2). Escalation is governed by `can_grant`, an explicit ceiling per role,
+# AND by the envelope rule: nobody can assign a role carrying a permission they do not hold themselves at that node, so nobody
+# gives away more than they hold, and (because authority is looked up on the node and its ancestors) never beyond their own scope.
 # Invariants, enforced at load and by tests (apps/access/tests/test_catalog.py):
 #   * every `can_grant` entry exists, and a role's grant list is closed under delegation:
 #     for every Y in can_grant(R), can_grant(Y) is a subset of can_grant(R)  (nobody can mint a role more powerful than their own);
+#   * the envelope holds in the catalog itself: every role a role may grant carries only permissions the granter carries;
 #   * no role reaches across tenants: every role's authority applies inside the one tenant it is granted in (issue #21: there is
 #     no layer above the tenant owner; tests assert the absence);
-#   * admin does not imply use: tenant_owner / tenant_admin carry no module-use role of their own. An identity-class role carries identity.*
-#     permissions and, for application configuration, units.* (see below): configuration is neither identity nor business use.
+#   * the tenant owner is single and immutable: no role can grant it, and it carries every permission any role carries (global
+#     full CRUD, no restrictions, no hidden features: by holding them, not by a bypass);
+#   * the owner-only permissions (config.manage, config.export, identity.accounts.manage, identity.sites.manage) are carried by
+#     the tenant owner alone;
+#   * clients are read-only: a client-side role carries data.view and nothing else, and has no tenant-wide read and no can_grant.
 #
 # Fields
 #   module      the owning app; also the audience a role's grants are issued to in tokens and the sync feed.
-#   placement   "corporate" = only at the tenant's corporate node; "any" = at the corporate node or at a site.
-#   identity_class  true = administers who has access (tenant owner/admin); carries only identity.* permissions (and the application-configuration
-#                   permissions listed in apps/access/catalog.py CONFIG_PREFIXES): admin does not imply use.
+#   placement   where the role may be granted, by what the node IS (`tenancy.node_class`):
+#                 corporate     the tenant company (the root) only
+#                 tenant_site   a tenant site only (a site directly under the root)
+#                 tenant        the root or a tenant site (a tenant-side role never sits on a client node)
+#                 company       a client company only
+#                 client_site   a client site only
+#                 client        a client company or a client site
+#                 any           anywhere (the client-app roles; their enforcement is the consumer's)
+#   side        "tenant" | "client" | "" (neutral). An account is one side: tenant-side roles and client-side roles are never held
+#               together, and a client-side account is granted nothing but client-side roles (its one override is more sites
+#               inside its own company).
+#   identity_class  true = administers who has access (owner, admin, site manager).
 #   permissions what the role lets its holder do in the kernel's own UI and services, at the node it is held on and below.
+#   tenant_read permissions (".view" only) the role also confers across the WHOLE tenant wherever it is held: "read for other
+#               sites", and the reach of every tenant account into client sites (tier governs level, not reachability). Never
+#               write, never beyond the tenant, no per-node duplication.
 #   can_grant   the roles its holder may assign (and revoke) at nodes where the holder's authority applies. "prefix.*" expands.
+#
+# Permission vocabulary (kernel): identity.view / invite / members.end / accounts.manage / sites.manage; data.view / update /
+# create / delete / export (business data: products, orders, employees, client users, companies, locations, shipments, inventory);
+# config.view / manage / export (status definitions, workflows, business rules, alert rules: read-only for everyone below
+# the owner; code and configs are never exportable by tenant admins); logs.view (the admin logs, read-only); units.view / manage
+# (units, containers and quantity patterns, issue #52; see the tenant owner and tenant administrator below).
 #
 # Audience modules for tokens: moab, canopy. `agora` is the kernel's own module and is never an audience.
 # Client roles (issue #8, checked against each app's own role model on Dec 8, 2026):
@@ -28,7 +56,7 @@
 #             have, kept only until the Moab cutover (paused by the owner) confirms or removes it; nothing may depend on it.
 #             Moab's `anonymous` role is its local kiosk/public view, not an identity, and has no key here.
 
-version = 1
+version = 2
 
 [modules.agora]
 label = "Agora (kernel)"
@@ -42,46 +70,138 @@ audience = true
 label = "Canopy"
 audience = true
 
-# --- tenant delegated administration -----------------------------------------------------------------------------------------
+# --- the tenant owner: the one jungleSTEM account of the tenant --------------------------------------------------------------------
 [roles."agora.tenant_owner"]
 module = "agora"
+side = "tenant"
 identity_class = true
 placement = "corporate"
 label = "Tenant owner"
-# The tenant owner is the top in-app authority; the last-owner guard protects the seat. Two permissions are theirs alone:
-#   identity.accounts.manage  deactivate and reactivate (never delete) accounts whose authority sits entirely inside this tenant,
-#                             and correct or pseudonymize their display name;
-#   identity.sites.manage     create and retire operating sites (the org tree is the shape of who may do what, so it is identity-class).
-# Application configuration (issue #52; owner ruling on #48: configuration is authored jungleSTEM-side, tenant administrators get read-only views):
-#   units.view                read units, containers and quantity patterns;
-#   units.manage              author them. Held by the tenant owner only: the tenant administrator role carries units.view and nothing more.
-permissions = ["identity.view", "identity.invite", "identity.members.end", "identity.accounts.manage", "identity.sites.manage", "units.view", "units.manage"]
+# Application configuration, units (issue #52): units.view reads units, containers and quantity patterns, units.manage authors them.
+# units.manage is the tenant owner's alone; the tenant administrator carries units.view and nothing more. See docs/units.md.
+# Global full CRUD, no restrictions, nothing hidden: every permission in the vocabulary, held at the root (one grant, inherited down).
+# The seat is single and immutable: it is made at deploy time (`bootstrap_tenant`) and no role may grant, revoke or change it.
+permissions = [
+  "identity.view", "identity.invite", "identity.members.end", "identity.accounts.manage", "identity.sites.manage",
+  "data.view", "data.update", "data.create", "data.delete", "data.export",
+  "config.view", "config.manage", "config.export", "logs.view",
+  "units.view", "units.manage",
+]
 can_grant = [
-  "agora.tenant_owner", "agora.tenant_admin", "agora.locations_manager", "agora.locations_viewer",
+  "agora.tenant_admin", "agora.site_manager", "agora.site_user", "agora.client_manager", "agora.client_site_user",
+  "agora.right_view", "agora.right_update", "agora.right_create", "agora.right_delete",
   "moab.*", "canopy.*",
 ]
 
+# --- tenant tiers ------------------------------------------------------------------------------------------------------------------
 [roles."agora.tenant_admin"]
 module = "agora"
+side = "tenant"
 identity_class = true
-placement = "any"
+placement = "corporate"
 label = "Tenant administrator"
-permissions = ["identity.view", "identity.invite", "identity.members.end", "units.view"]
-can_grant = ["agora.locations_manager", "agora.locations_viewer", "moab.*", "canopy.*"]
+# Read-only configuration and logs; global CRUD of business data across tenant sites and client company sites; export of all
+# client business data (not code, not configs). Reaches every client company and site by inheritance from the root.
+permissions = [
+  "identity.view", "identity.invite", "identity.members.end",
+  "data.view", "data.update", "data.create", "data.delete", "data.export",
+  "config.view", "logs.view",
+  "units.view",
+]
+can_grant = [
+  "agora.site_manager", "agora.site_user", "agora.client_manager", "agora.client_site_user",
+  "agora.right_view", "agora.right_update", "agora.right_create", "agora.right_delete",
+  "moab.*", "canopy.*",
+]
 
-# --- locations -----------------------------------------------------------------------------------------------------------------
-[roles."agora.locations_manager"]
+[roles."agora.site_manager"]
 module = "agora"
-placement = "any"
-label = "Locations manager"
-permissions = ["locations.view", "locations.manage"]
+side = "tenant"
+identity_class = true
+placement = "tenant_site"
+label = "Tenant site manager"
+# As a tenant administrator, except CRUD only for their own site; read for the other tenant sites and for client sites (tenant_read).
+# No export: export is the administrator's tenant-wide right.
+permissions = [
+  "identity.view", "identity.invite", "identity.members.end",
+  "data.view", "data.update", "data.create", "data.delete",
+  "config.view", "logs.view",
+]
+tenant_read = ["data.view"]
+can_grant = [
+  "agora.site_user",
+  "agora.right_view", "agora.right_update", "agora.right_create", "agora.right_delete",
+  "moab.*", "canopy.*",
+]
+
+[roles."agora.site_user"]
+module = "agora"
+side = "tenant"
+placement = "tenant_site"
+label = "Tenant site user"
+# Read and write (not create, not delete) business data at their site; read elsewhere, including other tenant sites and client sites.
+permissions = ["data.view", "data.update"]
+tenant_read = ["data.view"]
 can_grant = []
 
-[roles."agora.locations_viewer"]
+# --- per-user rights overrides (owner addendum 2) ------------------------------------------------------------------------------------
+# The tier is the default; an admin adds a right at a node (a site or the root) up to their own level. A right is a grant of one of
+# these, so it is audited, revocable, expanded by inheritance and bounded by the envelope like every other grant. Overrides only
+# add: there are no deny rules, so lowering a person means granting the lower tier. A right cannot be given to a client-side account
+# (clients are read-only, full stop).
+[roles."agora.right_view"]
 module = "agora"
-placement = "any"
-label = "Locations viewer"
-permissions = ["locations.view"]
+side = "tenant"
+placement = "tenant"
+label = "Right: read"
+permissions = ["data.view"]
+tenant_read = ["data.view"]
+can_grant = []
+
+[roles."agora.right_update"]
+module = "agora"
+side = "tenant"
+placement = "tenant"
+label = "Right: write"
+permissions = ["data.view", "data.update"]
+tenant_read = ["data.view"]
+can_grant = []
+
+[roles."agora.right_create"]
+module = "agora"
+side = "tenant"
+placement = "tenant"
+label = "Right: create"
+permissions = ["data.view", "data.create"]
+tenant_read = ["data.view"]
+can_grant = []
+
+[roles."agora.right_delete"]
+module = "agora"
+side = "tenant"
+placement = "tenant"
+label = "Right: delete"
+permissions = ["data.view", "data.delete"]
+tenant_read = ["data.view"]
+can_grant = []
+
+# --- client tiers (read-only, full stop) -----------------------------------------------------------------------------------------------
+[roles."agora.client_manager"]
+module = "agora"
+side = "client"
+placement = "company"
+label = "Client manager"
+# Read across all of their client company's sites (a grant at the company reaches every site below it).
+permissions = ["data.view"]
+can_grant = []
+
+[roles."agora.client_site_user"]
+module = "agora"
+side = "client"
+placement = "client_site"
+label = "Client site user"
+# Read, at the assigned site only. The one override a client user can have is more of these, at other sites of the SAME company.
+permissions = ["data.view"]
 can_grant = []
 
 # --- client app roles (enforced by those apps from token claims / the sync cache) ----------------------------------------------

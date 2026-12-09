@@ -21,8 +21,9 @@ A Django modular monolith in the STEMcell pattern (mirrors stemcell-moab): serve
 | `apps/tenancy/` | tenants and the org tree (corporate root, site children) |
 | `apps/accounts/` | the custom user model, memberships, local sign-in and password flows |
 | `apps/access/` | the central role catalog, the grant resolver, **the single policy path** and the append-only audit |
-| `apps/locations/` | the one location model; a production site is a location type |
+| `apps/locations/` | the one location model; a production site is a location type; client companies' sites and the site-kind rules |
 | `apps/units/` | units, containers and quantity patterns (Operations/Units): authored by the tenant owner, read-only for tenant administrators, read by consumer stacks at `/sync/v1/reference/units`; [docs/units.md](docs/units.md) |
+| `apps/logs/` | the admin logs: business-process audit trail, 48-hour read-only view, 12-month retention |
 | `apps/oidc/` | the OIDC issuer (django-oauth-toolkit), the ruling-5 identity sync feed, and the push worker (`push_changes`) |
 | `apps/breakglass/` | the one CLI-provisioned break-glass account and its narrow, fully logged console |
 | `apps/console/` | the one HTMX management UI, at tenant scope (the tenant owner is the top in-app authority; there is no platform layer) |

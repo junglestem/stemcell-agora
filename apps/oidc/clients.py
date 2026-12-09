@@ -29,7 +29,21 @@ URI_RE = re.compile(r"https?://[A-Za-z0-9]([A-Za-z0-9.\-]*[A-Za-z0-9])?(:\d+)?(/
 # A push endpoint is where password hashes may be sent, so it is narrower than a redirect URI: https only, a DNS name under the stack's own
 # domain (never an address, never localhost), a plain path, no credentials, query or fragment.
 PUSH_URL_RE = re.compile(r"https://[A-Za-z0-9]([A-Za-z0-9.\-]*[A-Za-z0-9])?(:\d+)?(/[^\s<>{}?#]*)?")
-DEFAULT_SCOPES = {ClientProfile.WEB: ["openid", "profile", "email"], ClientProfile.SYNC: ["sync:read", "sync:credentials"]}
+DEFAULT_SCOPES = {
+    ClientProfile.WEB: ["openid", "profile", "email"],
+    ClientProfile.SYNC: ["sync:read", "sync:credentials"],
+    ClientProfile.LOGIN: ["openid", "profile", "email"],
+}
+IDENTITY_SCOPES = {"openid", "profile", "email"}
+
+
+# One grant type per client, fixed by its kind (DOT's `allows_grant_type` is what keeps a login client off the code flow and a web client
+# off the password grant). Looked up on the model class so the strings stay DOT's own.
+GRANT_BY_KIND = {
+    ClientProfile.WEB: lambda app: app.GRANT_AUTHORIZATION_CODE,
+    ClientProfile.SYNC: lambda app: app.GRANT_CLIENT_CREDENTIALS,
+    ClientProfile.LOGIN: lambda app: app.GRANT_PASSWORD,
+}
 
 
 class ClientConfigError(ValueError):
@@ -57,7 +71,7 @@ def parse(text: str) -> list[Declared]:
         seen.add(cid)
         kind = raw.get("kind")
         if kind not in DEFAULT_SCOPES:
-            raise ClientConfigError(f"{cid}: kind must be 'web' or 'sync'")
+            raise ClientConfigError(f"{cid}: kind must be 'web', 'sync' or 'login'")
         audience = raw.get("audience")
         if audience not in access.audiences():
             raise ClientConfigError(f"{cid}: audience must be a catalog module with audience = true, got {audience!r}")
@@ -67,10 +81,10 @@ def parse(text: str) -> list[Declared]:
                 raise ClientConfigError(f"{cid}: redirect URI {uri!r} is not a plain http(s) origin and path (an unfilled placeholder?)")
         if kind == ClientProfile.WEB and not uris:
             raise ClientConfigError(f"{cid}: a web client needs redirect_uris")
-        if kind == ClientProfile.SYNC and uris:
-            raise ClientConfigError(f"{cid}: a sync client takes no redirect_uris")
+        if kind != ClientProfile.WEB and uris:
+            raise ClientConfigError(f"{cid}: a {kind} client takes no redirect_uris")
         scopes = tuple(raw.get("scopes", DEFAULT_SCOPES[kind]))
-        allowed = {"openid", "profile", "email"} if kind == ClientProfile.WEB else {"sync:read", "sync:credentials"}
+        allowed = {"sync:read", "sync:credentials"} if kind == ClientProfile.SYNC else IDENTITY_SCOPES
         if not scopes or not set(scopes) <= allowed:
             raise ClientConfigError(f"{cid}: scopes for a {kind} client must be within {sorted(allowed)}")
         push_url = raw.get("push_url", "")
@@ -153,7 +167,7 @@ def apply(clients: list[Declared], *, vault_only: bool = False) -> list[Applied]
             app = Application(client_id=d.id, client_secret=plaintext)
         app.name = d.name
         app.client_type = Application.CLIENT_CONFIDENTIAL
-        app.authorization_grant_type = Application.GRANT_AUTHORIZATION_CODE if d.kind == ClientProfile.WEB else Application.GRANT_CLIENT_CREDENTIALS
+        app.authorization_grant_type = GRANT_BY_KIND[d.kind](Application)
         app.redirect_uris = " ".join(d.redirect_uris)
         app.skip_authorization = True  # first-party suite apps: no consent screen
         app.algorithm = Application.RS256_ALGORITHM

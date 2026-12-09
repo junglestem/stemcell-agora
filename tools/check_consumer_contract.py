@@ -6,7 +6,8 @@ access and no Agora code, so it runs from a client's side too. It writes nothing
     python tools/check_consumer_contract.py --base-url http://127.0.0.1:18081 --host agora.<stack>.jstem.io --forwarded-https ...   # a local run behind no proxy
 
 Secrets come from the environment only, never arguments:
-    CONTRACT_WEB_SECRET     the audience's web client secret (`canopy` / `moab`)
+    CONTRACT_LOGIN_SECRET   the audience's login client secret (`canopy-login` / `moab-login`): the back-channel credential check
+    CONTRACT_WEB_SECRET     the audience's web client secret (`canopy` / `moab`; the superseded redirect flow)
     CONTRACT_SYNC_SECRET    its sync client secret (`canopy-sync` / `moab-sync`), declared with sync:credentials
     CONTRACT_USER_EMAIL, CONTRACT_USER_PASSWORD   an ACTIVE user with at least one grant in this audience
 Exit status 1 when any check fails.
@@ -77,7 +78,7 @@ def main() -> int:
     ap.add_argument("--audience", required=True, choices=["canopy", "moab"])
     ap.add_argument("--redirect-uri", required=True, help="the redirect URI registered for the web client")
     args = ap.parse_args()
-    env = {k: os.environ.get(k, "") for k in ("CONTRACT_WEB_SECRET", "CONTRACT_SYNC_SECRET", "CONTRACT_USER_EMAIL", "CONTRACT_USER_PASSWORD")}
+    env = {k: os.environ.get(k, "") for k in ("CONTRACT_LOGIN_SECRET", "CONTRACT_WEB_SECRET", "CONTRACT_SYNC_SECRET", "CONTRACT_USER_EMAIL", "CONTRACT_USER_PASSWORD")}
     missing = [k for k, v in env.items() if not v]
     if missing:
         print("missing environment: " + ", ".join(missing), file=sys.stderr)
@@ -97,7 +98,25 @@ def main() -> int:
     check("jwks: at least one RS256 key, each with a kid", bool(published) and all(k.get("kid") and k.get("alg") == "RS256" for k in published), len(published))
     keys = jwk.JWKSet.from_json(raw_keys)
 
-    # 2. sign-in: code + PKCE, then every ID token check the contract lists
+    # 2a. sign-in as the app's own login screen does it: the back-channel credential check (the password grant of the login client)
+    tok = path(doc["token_endpoint"])
+    login = {"grant_type": "password", "scope": "openid profile email", "client_id": f"{aud}-login", "client_secret": env["CONTRACT_LOGIN_SECRET"]}
+    ok = agora.call("POST", tok, {**login, "username": env["CONTRACT_USER_EMAIL"], "password": env["CONTRACT_USER_PASSWORD"]})
+    check("back-channel: valid credentials are accepted for the login client", ok.status_code == 200 and "access_token" in ok.json(), ok.status_code)
+    if ok.status_code == 200:
+        me = agora.call("GET", path(doc["userinfo_endpoint"]), headers={"Authorization": f"Bearer {ok.json()['access_token']}"}).json()
+        check("back-channel: /userinfo/ names the identity (sub, email, grants only for this audience)", bool(me.get("sub")) and me.get("email") == env["CONTRACT_USER_EMAIL"].strip().lower()
+              and me.get("grants") and all(role.startswith(aud + ".") for role in me["grants"]), sorted(me.get("grants", {})))
+        revoked = agora.call("POST", "/revoke_token/", {"token": ok.json()["access_token"], "client_id": login["client_id"], "client_secret": login["client_secret"]})
+        check("back-channel: the token is revoked once the identity is read", revoked.status_code == 200, revoked.status_code)
+    wrong = agora.call("POST", tok, {**login, "username": env["CONTRACT_USER_EMAIL"], "password": "not the password at all"})
+    check("back-channel: invalid credentials are refused (invalid_grant)", wrong.status_code == 400 and wrong.json().get("error") == "invalid_grant", wrong.status_code)
+    stranger = agora.call("POST", tok, {**login, "client_id": "not-a-registered-client", "username": env["CONTRACT_USER_EMAIL"], "password": env["CONTRACT_USER_PASSWORD"]})
+    check("back-channel: an unregistered client is refused (invalid_client)", stranger.status_code == 401 and stranger.json().get("error") == "invalid_client", stranger.status_code)
+    wrong_kind = agora.call("POST", tok, {"grant_type": "password", "scope": "openid", "client_id": aud, "client_secret": env["CONTRACT_WEB_SECRET"], "username": env["CONTRACT_USER_EMAIL"], "password": env["CONTRACT_USER_PASSWORD"]})
+    check("back-channel: a web client may not use the password grant", wrong_kind.status_code == 400 and "access_token" not in wrong_kind.json(), wrong_kind.status_code)
+
+    # 2. the superseded redirect flow (still registered): code + PKCE, then every ID token check v2 listed
     check("sign-in at the issuer (local form)", agora.sign_in(env["CONTRACT_USER_EMAIL"], env["CONTRACT_USER_PASSWORD"]))
     verifier = secrets.token_urlsafe(48)
     challenge = base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest()).rstrip(b"=").decode()
@@ -146,9 +165,10 @@ def main() -> int:
                   isinstance(policy.get("cached_login_max_age_seconds"), int) and policy["cached_login_max_age_seconds"] > 0, policy)
         epoch = page["epoch"]
         users.update({u["sub"]: u for u in page["users"]})
-        if not page["has_more"] or page["next_cursor"] == cursor:
+        done = not page["has_more"] or page["next_cursor"] == cursor
+        cursor = page["next_cursor"]  # the cursor is where the last page ended, also when it was the last
+        if done:
             break
-        cursor = page["next_cursor"]
     me = users.get(claims["sub"], {})
     check("feed: the user's grants equal the ID token's (one builder)", me.get("grants") == claims["grants"])
     check("feed: only this audience's roles, never agora.*", all(r.startswith(aud + ".") for u in users.values() for r in u["grants"]))

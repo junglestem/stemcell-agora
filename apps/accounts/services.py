@@ -142,14 +142,24 @@ def set_password(user, raw_password: str):
 def authenticate_password(request, email: str, password: str):
     """Throttled password check. Returns the user, or None. A blocked caller gets None whether or not the password was right
     (and the blocked attempt is not counted again), so the throttle leaks nothing."""
-    ip = throttle.client_ip(request)
-    if throttle.is_blocked("login", email, ip):
+    return _throttled_authenticate(request, "login", throttle.client_ip(request), email, password)
+
+
+def authenticate_backchannel(email: str, password: str):
+    """The same check for an app's login screen validating credentials against Agora (the OAuth password grant, apps/oidc). Its own throttle
+    scope, so failures typed into an app's screen and into Agora's own do not lock each other out, and keyed by account only: the caller
+    is the app's server, whose address says nothing about the person typing (the app throttles by their address)."""
+    return _throttled_authenticate(None, "backchannel", None, email, password)
+
+
+def _throttled_authenticate(request, scope: str, ip: str | None, email: str, password: str):
+    if throttle.is_blocked(scope, email, ip):
         return None
     user = authenticate(request, email=email, password=password)
     if user is None:
-        throttle.record_failure("login", email, ip)
+        throttle.record_failure(scope, email, ip)
         return None
-    throttle.clear("login", email)
+    throttle.clear(scope, email)
     return user
 
 

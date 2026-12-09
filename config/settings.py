@@ -8,6 +8,7 @@ deliberately NOT: there is exactly one management UI (apps.console), and it only
 AUTH_USER_MODEL is custom from the first migration (apps.accounts.User).
 """
 import os
+import warnings
 from pathlib import Path
 from urllib.parse import parse_qs, unquote, urlparse
 
@@ -239,11 +240,14 @@ OAUTH2_PROVIDER = {
     },
     "DEFAULT_SCOPES": ["openid"],
     "PKCE_REQUIRED": True,
-    # Every RFC 9700 (OAuth security BCP) gate on: Agora uses the authorization-code flow with PKCE, refresh rotation and client
-    # credentials only, so nothing legacy is needed. PKCE_METHOD matters most: DOT accepts `plain` otherwise (S0 finding).
+    # Every RFC 9700 (OAuth security BCP) gate on except the password grant (below): Agora otherwise uses the authorization-code flow with PKCE,
+    # refresh rotation and client credentials, so nothing else legacy is needed. PKCE_METHOD matters most: DOT accepts `plain` otherwise (S0 finding).
     # TOKEN_STORAGE hashes tokens at rest, so a database copy holds no usable token.
     "COMPLIANT_BCP_RFC9700_IMPLICIT_GRANT": True,
-    "COMPLIANT_BCP_RFC9700_PASSWORD_GRANT": True,
+    # The one deliberate exception: RFC 9700 section 2.4 says the password grant MUST NOT be used, and it is ON here by the owner's ruling of
+    # Dec 9, 2026 (issue #34): apps present their own login screens and validate the typed credentials against Agora through it. DOT lets only
+    # a client REGISTERED with that grant use it (kind "login", apps/oidc/clients.py); every other client, web or sync, is refused it.
+    "COMPLIANT_BCP_RFC9700_PASSWORD_GRANT": False,
     "COMPLIANT_BCP_RFC9700_PKCE_METHOD": True,
     "COMPLIANT_BCP_RFC9700_ACCESS_TOKEN_TRANSPORT": True,
     "COMPLIANT_BCP_RFC9700_AUTHZ_RESPONSE_ISS": True,
@@ -260,6 +264,18 @@ OAUTH2_PROVIDER = {
     "ALLOWED_REDIRECT_URI_SCHEMES": ["https", "http"] if DEBUG else ["https"],
     "OIDC_RP_INITIATED_LOGOUT_ENABLED": False,
     "OIDC_RESPONSE_TYPES_SUPPORTED": ["code"],  # what discovery advertises: the only flow any client here uses (no hybrid, no implicit)
+}
+
+# DOT's warnings about the password grant (see OAUTH2_PROVIDER above) are the known, owner-ruled exception, not findings: the deploy check, and
+# a DeprecationWarning plus a log line that DOT emits on every password-grant request while the gate is off (one per sign-in, so unsilenced it
+# would bury the log). Nothing else is silenced.
+SILENCED_SYSTEM_CHECKS = ["oauth2_provider.W002"]
+warnings.filterwarnings("ignore", message="The OAuth 2.0 resource owner password credentials grant", category=DeprecationWarning)
+LOGGING = {
+    "version": 1,
+    "disable_existing_loggers": False,
+    "filters": {"password_grant_notice": {"()": "apps.oidc.logfilters.DropPasswordGrantNotice"}},
+    "loggers": {"oauth2_provider": {"filters": ["password_grant_notice"]}},
 }
 
 # --- Break-glass (suite standard, Dec 7, 2026): separate, unadvertised local login path; narrow scope; every use logged ----

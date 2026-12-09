@@ -27,11 +27,16 @@ def _hash(kind: str, value: str) -> str:
     return hmac.new(settings.SECRET_KEY.encode(), f"{kind}:{value.strip().lower()}".encode(), hashlib.sha256).hexdigest()
 
 
-def _keys(email: str, ip: str) -> list[str]:
-    return [_hash("email", email or ""), _hash("ip", ip or "")]
+def _keys(email: str, ip: str | None) -> list[str]:
+    """`ip=None` means "no address key": a back-channel caller is an app's server, so its address is the same for every user of that app
+    and would lock them all out together. The per-account key still holds; the app throttles by the real client address itself."""
+    keys = [_hash("email", email or "")]
+    if ip is not None:
+        keys.append(_hash("ip", ip))
+    return keys
 
 
-def is_blocked(scope: str, email: str, ip: str) -> bool:
+def is_blocked(scope: str, email: str, ip: str | None) -> bool:
     since = timezone.now() - timedelta(seconds=settings.LOGIN_THROTTLE_WINDOW_SECONDS)
     for key in _keys(email, ip):
         if LoginAttempt.objects.filter(scope=scope, key_hash=key, at__gte=since).count() >= settings.LOGIN_THROTTLE_MAX_FAILURES:
@@ -39,7 +44,7 @@ def is_blocked(scope: str, email: str, ip: str) -> bool:
     return False
 
 
-def record_failure(scope: str, email: str, ip: str) -> None:
+def record_failure(scope: str, email: str, ip: str | None) -> None:
     now = timezone.now()
     LoginAttempt.objects.bulk_create([LoginAttempt(scope=scope, key_hash=k) for k in _keys(email, ip)])
     # housekeeping: nothing older than four windows can matter

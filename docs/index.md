@@ -38,6 +38,7 @@ A module is present when its app is in `INSTALLED_APPS`; there are no feature fl
 
 - [Kernel committee report](planning/kernel-committee-report.md) — the approved synthesis for the kernel tier (identity, RBAC, locations, notifications), with the owner's six rulings (§6) and the amendment log (§8)
 - [Kernel S0 spike report](planning/kernel-s0-spike-report.md) — OIDC issuer, inheritance in claims, and the ruling-5 failover proven on the scaffold; findings and the recommended shape for K1 (code: [`spikes/kernel_s0/`](../spikes/kernel_s0/README.md), throwaway-grade)
+- [Engines position paper, Claude seat](planning/engines-position-claude.md) — the Claude seat's evaluation of options A/B/C for embedding SpiffWorkflow and ZEN (issue #15); a committee input, not a decision
 
 ## Repo
 

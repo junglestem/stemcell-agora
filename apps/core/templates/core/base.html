@@ -27,8 +27,10 @@
         <img class="brand-logo logo-light" src="{% static 'core/img/junglestem-logo-light.png' %}" alt="" width="1024" height="333">
         <span class="brand-name">Agora</span><em class="brand-tagline">smarter systems, brilliant business.</em>
       </a>
-      {# Right cluster, fixed order: feature controls (topbar block), then the suite icon bar, then the profile button.
-         Feature icons stay left of the suite links (jstem-devops #87). The bar is signed-in only (Dec 7, 2026). #}
+      {% comment %}
+      Right cluster, fixed order: feature controls (topbar block), then the suite icon bar, then the profile button.
+      Feature icons stay left of the suite links (jstem-devops #87). The bar is signed-in only (Dec 7, 2026).
+      {% endcomment %}
       <div class="topbar-end">
         {% block topbar %}{% endblock %}
         {% if suite_bar %}

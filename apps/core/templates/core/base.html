@@ -20,38 +20,66 @@
 <body class="{% block bodyclass %}{% endblock %}" hx-headers='{"X-CSRFToken": "{{ csrf_token }}"}'>
   {% block header %}
   <header class="topbar">
-    <a class="brand" href="/" aria-label="jungleSTEM Agora">
-      {# the logo's dark-theme original and its light-theme variant; CSS shows the one that matches the effective theme #}
-      <img class="brand-logo logo-dark" src="{% static 'core/img/junglestem-logo.png' %}" alt="" width="1024" height="333">
-      <img class="brand-logo logo-light" src="{% static 'core/img/junglestem-logo-light.png' %}" alt="" width="1024" height="333">
-      <span class="brand-name">Agora</span><em class="brand-tagline">smarter systems, brilliant business.</em>
-    </a>
-    <nav class="topnav" aria-label="Sections">{% block nav %}{% endblock %}</nav>
-    <div class="topbar-end">
-      {% block topbar %}{% endblock %}
-      {# Suite icon bar: signed-in surfaces only (owner ruling, Dec 7, 2026). `suite_bar` exists only for an authenticated user (core.context_processors.chrome), immediately left of the profile section, fixed order Agora, Moab, Canopy, Bazaar. An adopted app is a full-colour tile; a not-adopted one is greyed and links to its junglestem.com page; the current app is aria-current. #}
-      {% if suite_bar %}
-      <div id="app-switcher" class="app-switcher">
-        <nav class="app-bar" aria-label="Suite apps">
-          {% for t in suite_bar %}{% if t.adopted %}<a class="app-tile" href="{{ t.href }}" data-app-switcher data-app-id="{{ t.id }}"{% if t.current %} aria-current="true" title="{{ t.name }} (this app)"{% else %} target="_blank" rel="noopener" title="{{ t.name }}" aria-label="{{ t.name }} (opens in a new tab)"{% endif %}><img src="{% static t.icon %}" alt="" width="20" height="20"{% if t.on_dark %} class="on-dark"{% endif %}><span>{{ t.name }}</span></a>{% else %}<a class="app-tile-off" href="{{ t.href }}" data-app-id="{{ t.id }}" target="_blank" rel="noopener" title="{{ t.name }}: not adopted. Learn more on junglestem.com" aria-label="{{ t.name }} (not adopted; opens junglestem.com in a new tab)"><img src="{% static t.icon %}" alt="" width="20" height="20"{% if t.on_dark %} class="on-dark"{% endif %}><span>{{ t.name }}</span></a>{% endif %}{% endfor %}
-        </nav>
+    <div class="topbar-row">
+      <a class="brand" href="/" aria-label="jungleSTEM Agora">
+        {# the logo's dark-theme original and its light-theme variant; CSS shows the one that matches the effective theme #}
+        <img class="brand-logo logo-dark" src="{% static 'core/img/junglestem-logo.png' %}" alt="" width="1024" height="333">
+        <img class="brand-logo logo-light" src="{% static 'core/img/junglestem-logo-light.png' %}" alt="" width="1024" height="333">
+        <span class="brand-name">Agora</span><em class="brand-tagline">smarter systems, brilliant business.</em>
+      </a>
+      {# Right cluster, fixed order: feature controls (topbar block), then the suite icon bar, then the profile button.
+         Feature icons stay left of the suite links (jstem-devops #87). The bar is signed-in only (Dec 7, 2026). #}
+      <div class="topbar-end">
+        {% block topbar %}{% endblock %}
+        {% if suite_bar %}
+        <div id="app-switcher" class="app-switcher">
+          <nav class="app-bar" aria-label="Suite apps">
+            {% for t in suite_bar %}{% if t.adopted %}<a class="app-tile" href="{{ t.href }}" data-app-switcher data-app-id="{{ t.id }}"{% if t.current %} aria-current="true" title="{{ t.name }} (this app)"{% else %} target="_blank" rel="noopener" title="{{ t.name }}" aria-label="{{ t.name }} (opens in a new tab)"{% endif %}><img src="{% static t.icon %}" alt="" width="20" height="20"{% if t.on_dark %} class="on-dark"{% endif %}><span>{{ t.name }}</span></a>{% else %}<a class="app-tile-off" href="{{ t.href }}" data-app-id="{{ t.id }}" target="_blank" rel="noopener" title="{{ t.name }}: not adopted. Learn more on junglestem.com" aria-label="{{ t.name }} (not adopted; opens junglestem.com in a new tab)"><img src="{% static t.icon %}" alt="" width="20" height="20"{% if t.on_dark %} class="on-dark"{% endif %}><span>{{ t.name }}</span></a>{% endif %}{% endfor %}
+          </nav>
+        </div>
+        {% endif %}
+        {% if chrome_user %}
+        <div class="profile">
+          <button type="button" id="profile-button" class="avatar" aria-haspopup="menu" aria-expanded="false" aria-controls="profile-menu" aria-label="Account menu" title="Signed in as {{ chrome_user.email }}">{{ chrome_user.name|slice:":1"|upper }}</button>
+          <div id="profile-menu" class="profile-pop" role="menu" aria-label="Account" hidden>
+            <div id="menu-main">
+              <div class="profile-id">
+                <span class="avatar" aria-hidden="true">{{ chrome_user.name|slice:":1"|upper }}</span>
+                <span class="profile-who">
+                  <span class="profile-name">{{ chrome_user.name }}</span>
+                  <span class="profile-email">{{ chrome_user.email }}</span>
+                </span>
+              </div>
+              <div class="profile-sep" role="separator"></div>
+              <button type="button" id="theme-item" role="menuitem" class="mi" aria-haspopup="menu" aria-expanded="false" aria-controls="theme-menu"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/></svg>Theme<svg class="chev" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg></button>
+              <a class="mi" href="{% url 'accounts:change_password' %}" role="menuitem"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>Change password</a>
+              <div class="profile-sep" role="separator"></div>
+              <form method="post" action="{{ logout_url }}" role="none">{% csrf_token %}<button type="submit" role="menuitem" class="mi"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4M16 17l5-5-5-5M21 12H9"/></svg>Sign out</button></form>
+            </div>
+            <div id="theme-menu" role="menu" aria-label="Theme" hidden>
+              <button type="button" id="theme-back" role="menuitem" class="mi mi-back"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="m15 6-6 6 6 6"/></svg>Back</button>
+              <button type="button" role="menuitemradio" class="mi" data-theme-option="system" aria-checked="false"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/></svg>System<svg class="tick" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg></button>
+              <button type="button" role="menuitemradio" class="mi" data-theme-option="light" aria-checked="false"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg>Light<svg class="tick" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg></button>
+              <button type="button" role="menuitemradio" class="mi" data-theme-option="dark" aria-checked="false"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/></svg>Dark<svg class="tick" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg></button>
+            </div>
+          </div>
+        </div>
+        {% endif %}
       </div>
-      {% endif %}
-      {% if chrome_user %}
-      <div class="profile" title="Signed in as {{ chrome_user.email }}">
-        <span class="avatar" aria-hidden="true">{{ chrome_user.name|slice:":1"|upper }}</span>
-        <span class="profile-name">{{ chrome_user.name }}</span>
-        <form method="post" action="{{ logout_url }}">{% csrf_token %}<button type="submit" class="link">Sign out</button></form>
-      </div>
-      {% endif %}
     </div>
   </header>
   {% endblock %}
-  {# `main` is a block so the anonymous sign-in surfaces (core/auth_base.html) can supply their own landmark instead of nesting one in .page #}
-  {% block main %}
-  <main class="page {% block pageclass %}{% endblock %}">
-    {% block content %}{% endblock %}
-  </main>
+  {% block frame %}
+  <div class="layout">
+    {% block sidebar %}{% endblock %}
+    {# `main` is a block so the anonymous sign-in surfaces (core/auth_base.html) can supply their own landmark instead of nesting one in .page #}
+    {% block main %}
+    <main id="main" class="page {% block pageclass %}{% endblock %}">
+      {% block content %}{% endblock %}
+    </main>
+    {% endblock %}
+  </div>
   {% endblock %}
+  <script src="{% static 'core/profile-menu.js' %}" defer></script>
 </body>
 </html>

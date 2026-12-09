@@ -10,6 +10,10 @@
   --sel-bg:#e6edd9; --on-dark-ink:brightness(.3); --danger:#a12a1f; --ok:#2f6b1f;
   --login-card:#faf7f0; --focus-ring:#416d20; /* the shared sign-in card surface and field focus outline (Moab, Canopy) */
   --field-line:#7a857d; /* input borders: >= 3:1 on the card (WCAG 1.4.11); --line is a hairline divider, too faint to outline a field */
+  --header-h:54.375px; --header-font:system-ui, sans-serif; /* Canopy's rendered header (its root is 15px; these are px so Agora's 16px root does not rescale them) */
+  --header-title:var(--text); --header-muted:var(--muted); --header-bubble:var(--bubble);
+  --rail-border:#d8dfe3; --rail-border-strong:#aab7c0; --rail-hover:#eef3ee; --rail-selected:#ffffff; --rail-ink:#435560;
+  --rail-tip:#24353f; --rail-tip-text:#faf7f0;
 }
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {
@@ -19,6 +23,8 @@
     --accent-fill:#4c7520; --accent-fill-hover:#3b5b18;
     --sel-bg:#1c2e12; --on-dark-ink:brightness(1); --danger:#ff8a7a; --ok:#8dc63f;
     --login-card:#202022; --focus-ring:#acd774; --field-line:#6a766e;
+    --rail-border:#3b4148; --rail-border-strong:#69727c; --rail-hover:#34393f; --rail-selected:#242426; --rail-ink:#c2c5c7;
+    --rail-tip:#dedfe0; --rail-tip-text:#181819;
   }
 }
 :root[data-theme="dark"] {
@@ -28,9 +34,11 @@
   --accent-fill:#4c7520; --accent-fill-hover:#3b5b18;
   --sel-bg:#1c2e12; --on-dark-ink:brightness(1); --danger:#ff8a7a; --ok:#8dc63f;
   --login-card:#202022; --focus-ring:#acd774; --field-line:#6a766e;
+  --rail-border:#3b4148; --rail-border-strong:#69727c; --rail-hover:#34393f; --rail-selected:#242426; --rail-ink:#c2c5c7;
+  --rail-tip:#dedfe0; --rail-tip-text:#181819;
 }
 * { box-sizing: border-box; }
-body { margin:0; background:var(--bg); color:var(--text); font:15px/1.5 system-ui, sans-serif; min-height:100dvh; display:flex; flex-direction:column; }
+body { margin:0; background:var(--bg); color:var(--text); font:15px/1.5 "Segoe UI", -apple-system, BlinkMacSystemFont, Roboto, "Helvetica Neue", Arial, sans-serif; min-height:100dvh; display:flex; flex-direction:column; }
 a { color:var(--accent); }
 :focus-visible { outline:2px solid var(--accent); outline-offset:2px; }
 .muted { color:var(--muted); }
@@ -40,18 +48,20 @@ button:hover { border-color:var(--accent); }
 button.primary { background:var(--accent-fill); color:var(--on-accent); border-color:var(--accent-fill); }
 button.primary:hover { background:var(--accent-fill-hover); border-color:var(--accent-fill-hover); }
 
-/* header: jungleSTEM logo, product name and tagline left, an action cluster (.topbar-end) right; edge to edge.
-   The lockup matches Moab's shell: the tagline is small muted italics, immediately beside the product name. */
-.topbar { display:flex; align-items:center; flex-wrap:wrap; gap:.6rem 1rem; padding:.7rem 1.25rem; width:100%; }
-/* The lockup keeps the logo and the product name (min-width:auto). Only the tagline may shrink, so a tight row ellipsizes it instead of collapsing the logo over the nav. */
-.brand { display:flex; align-items:center; gap:.55rem; flex:0 1 auto; text-decoration:none; color:var(--text); }
-.brand-logo { height:2.25rem; width:auto; flex:none; margin-block:-.375rem; transform:translateY(-17.7%); }
+/* Header geometry is Canopy's, which is Moab's rendered header, written in px. Agora's root stays 16px so the
+   login card's rem lengths (conformed Dec 8) do not move; a rem here would be 6% larger than Canopy. No hairline:
+   a bottom border would come out of the fixed height. */
+.topbar { display:flex; align-items:stretch; height:var(--header-h); padding-inline:20px; width:100%; position:sticky; top:0; z-index:3000; background:var(--bg); overflow:visible; }
+.topbar-row { display:flex; align-items:center; width:100%; min-width:0; height:100%; gap:11.25px; }
+.brand { display:flex; align-items:center; gap:8.8px; flex:0 1 auto; min-width:0; text-decoration:none; color:var(--header-title); }
+.brand-logo { height:36px; width:auto; flex:none; margin-block:-6px; transform:translateY(-17.7%); }
 /* Logo size and centring. The png is a 1024x333 box whose lettering is only a band of it: the STEM capitals are
    115px tall (34.5% of the box) and sit 17.7% of the box height below its centre. So the box is sized for the lettering,
    and translateY(-17.7%) lifts the lettering onto the same centre line the flex row centres the product name and tagline on.
    The negative block margin trims the transparent padding out of layout. */
 .brand-name { font-weight:600; letter-spacing:.04em; }
-.brand-tagline { color:var(--muted); font-size:.75rem; font-style:italic; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; min-width:0; }
+.topbar .brand-name { font-family:var(--header-font); color:var(--header-title); font-size:15px; font-weight:600; line-height:1.5; letter-spacing:.04em; white-space:nowrap; }
+.topbar .brand-tagline { color:var(--header-muted); font-family:var(--header-font); font-size:12px; line-height:1.5; font-style:italic; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; min-width:0; }
 /* the logo follows the effective theme: the original (white lettering) on dark, the light variant (black lettering,
    the original's white text masked to black) on light. theme.js sets data-theme to the effective theme; the media rule
    keeps system-following without script. */
@@ -59,51 +69,84 @@ button.primary:hover { background:var(--accent-fill-hover); border-color:var(--a
 @media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) .logo-dark { display:inline; } :root:not([data-theme="light"]) .logo-light { display:none; } }
 :root[data-theme="dark"] .logo-dark { display:inline; }
 :root[data-theme="dark"] .logo-light { display:none; }
-.topbar-end { margin-left:auto; display:flex; align-items:center; gap:.6rem; flex:none; }
+/* Feature controls, then the suite bar, then the profile button. 9.6px is Canopy's shell-controls gap. */
+.topbar-end { margin-left:auto; display:flex; align-items:center; gap:9.6px; flex:none; }
+.topbar-end > form { margin:0; display:flex; }
+.topbar-end button.link { height:32px; display:inline-flex; align-items:center; white-space:nowrap; border:0; padding:0 8px; background:none; color:var(--accent); text-decoration:underline; border-radius:6px; }
 
-/* page body: a 56rem reading column under the edge-to-edge header */
-.page { flex:1; width:100%; max-width:56rem; margin:0 auto; padding:1rem 1.25rem 1.5rem; }
+/* The signed-in shell is a row: icon rail, then the content column. No right panel (Agora has no events stream). */
+.layout { flex:1 1 auto; min-height:0; min-width:0; display:flex; flex-direction:column; }
+.layout:has(> .sidebar) { display:grid; grid-template-columns:60px minmax(0, 1fr); grid-template-rows:minmax(0, 1fr); height:calc(100dvh - var(--header-h)); max-height:calc(100dvh - var(--header-h)); overflow:hidden; }
+.page { box-sizing:border-box; min-width:0; width:auto; max-width:none; margin:0; padding:22.5px 22.5px 7.5px; }
+.layout:has(> .sidebar) > .page { height:100%; min-height:0; max-height:100%; overflow:auto; }
 .welcome { margin:4rem auto; text-align:center; color:var(--muted); }
 .welcome h1 { color:var(--text); margin:0 0 .5rem; }
 .welcome p { margin:.3rem 0; }
 
-/* Suite icon bar (signed-in surfaces only). Adopted app = full-colour tile; current app = aria-current marker; not adopted = greyed link to its
-   junglestem.com page. Wide screens show the label beside the icon; narrow screens keep order and icons and the label falls back to the tooltip. */
+/* Icon rail. Width, padding and item pitch are Canopy's rendered px (4rem, .5rem/.25rem/1.5rem, .25rem, 40px, 1.125rem at a 15px root). */
+.sidebar { position:relative; display:flex; flex-direction:column; width:60px; height:100%; min-height:0; overflow:hidden; background:var(--panel); border-right:1px solid var(--rail-border); }
+.sidebar nav { flex:1 1 auto; min-height:0; overflow-x:hidden; overflow-y:auto; overscroll-behavior:contain; scrollbar-width:thin; scrollbar-color:var(--rail-border-strong) transparent; }
+.sidebar nav::-webkit-scrollbar { width:4px; }
+.sidebar nav::-webkit-scrollbar-thumb { background:var(--rail-border-strong); border-radius:999px; }
+.rail-nav { display:flex; flex-direction:column; gap:11.25px; width:100%; padding:7.5px 3.75px 22.5px; }
+.rail-nav ul { display:flex; flex-direction:column; gap:3.75px; margin:0; padding:0; list-style:none; }
+.sidebar-link { position:relative; display:flex; align-items:center; justify-content:center; gap:0; box-sizing:border-box; min-height:40px; padding:3.75px 7.5px; border:1px solid transparent; border-radius:4px; color:var(--rail-ink); font-size:13.125px; font-weight:500; line-height:18.75px; text-decoration:none; }
+.sidebar-link svg { flex:none; width:16.875px; height:16.875px; }
+.sidebar-link:hover, .sidebar-link:focus-visible { anchor-name:--nav-tip; background:var(--rail-hover); border-color:transparent; }
+.sidebar-link[aria-current="page"] { background:var(--rail-selected); color:var(--rail-ink); box-shadow:none; }
+.nav-tip { --nav-tip-half:10.125px; position:fixed; position-anchor:--nav-tip; left:calc(anchor(right) + 6.75px); top:max(var(--nav-tip-half), min(anchor(center), calc(100dvh - var(--nav-tip-half)))); z-index:45; transform:translateY(-50%); padding:4.5px 8.25px; border-radius:4px; background:var(--rail-tip); color:var(--rail-tip-text); font-size:11.25px; font-weight:600; line-height:1.2; white-space:nowrap; pointer-events:none; opacity:0; visibility:hidden; }
+.sidebar-link:hover .nav-tip, .sidebar-link:focus-visible .nav-tip { opacity:1; visibility:visible; }
+
+/* Suite icon bar (signed-in surfaces only), immediately left of the profile button. Tile geometry is Canopy's px. */
 .app-switcher { display:flex; align-items:center; }
-.app-bar { display:flex; align-items:center; gap:.1rem; }
-.app-tile, .app-tile-off { position:relative; display:inline-flex; align-items:center; gap:.4rem; height:2rem; padding:0 .5rem; border-radius:6px; color:var(--text); font-size:.8rem; line-height:1; text-decoration:none; white-space:nowrap; }
+.app-bar { display:flex; align-items:center; gap:1.6px; }
+.app-tile, .app-tile-off { position:relative; display:inline-flex; align-items:center; gap:6.4px; height:32px; padding:0 8px; border-radius:6px; color:var(--header-title); font-size:12.8px; line-height:1; text-decoration:none; white-space:nowrap; }
 .app-tile img, .app-tile-off img { width:20px; height:20px; object-fit:contain; flex:none; }
-a.app-tile:hover, a.app-tile:focus-visible, a.app-tile-off:hover, a.app-tile-off:focus-visible { background:var(--bubble); }
+a.app-tile:hover, a.app-tile:focus-visible, a.app-tile-off:hover, a.app-tile-off:focus-visible { background:var(--header-bubble); }
 a.app-tile:focus-visible, a.app-tile-off:focus-visible { outline:2px solid var(--accent); outline-offset:-2px; }
 .app-tile[aria-current="true"] { color:var(--accent); background:var(--sel-bg); box-shadow:inset 0 -2px 0 var(--accent); }
-.app-tile-off { color:var(--muted); }
+.app-tile-off { color:var(--header-muted); }
 .app-tile-off img { filter:grayscale(1); opacity:.45; }
 .on-dark { filter:var(--on-dark-ink); }
 .app-tile-off img.on-dark { filter:grayscale(1) var(--on-dark-ink); }
-@media (max-width: 48rem) {
-  .app-tile, .app-tile-off { padding:0 .4rem; }
+@media (max-width:768px) {
+  .app-tile, .app-tile-off { padding:0 6.4px; }
   .app-tile span, .app-tile-off span { position:absolute; width:1px; height:1px; overflow:hidden; clip:rect(0 0 0 0); clip-path:inset(50%); white-space:nowrap; }
-  .profile-name { display:none; }
 }
 @media (max-width:600px) {
   .brand-tagline { display:none; } /* no room beside the logo, the name and the buttons */
   .brand-name { display:none; } /* the icon bar's current tile says which app this is */
-  .topbar { gap:.5rem; } .topbar-end { gap:.3rem; }
+  .topbar { padding-inline:9px; }
+  .topbar-row { gap:3.75px; }
+  .app-tile, .app-tile-off { padding:0 4.8px; }
 }
 
-/* profile section: sits immediately right of the icon bar */
-.profile { display:flex; align-items:center; gap:.5rem; margin-left:.4rem; }
-.avatar { display:inline-grid; place-items:center; width:1.9rem; height:1.9rem; border-radius:50%; background:var(--accent-fill); color:var(--on-accent); font-weight:600; font-size:.85rem; }
-.profile-name { font-size:.85rem; max-width:12rem; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+/* Profile button: 32px, immediately right of the suite bar. The name and sign-out live in the menu so they cannot shift the button. */
+.profile { position:relative; display:flex; }
+.topbar-end > .profile > button.avatar { display:inline-flex; align-items:center; justify-content:center; width:32px; height:32px; padding:0; border:1px solid #4c7520; border-radius:6px; background:#4c7520; color:#fff; font-family:var(--header-font); font-size:14.4px; font-weight:600; line-height:1; flex:none; cursor:pointer; }
+.topbar-end > .profile > button.avatar:hover { background:#3b5b18; border-color:#3b5b18; }
+.profile-pop { position:absolute; right:0; top:calc(100% + 6px); width:247.5px; max-width:calc(100vw - 27px); max-height:calc(100dvh - var(--header-h) - 15px); overflow:auto; background:var(--panel); color:var(--text); border:1px solid var(--line); border-radius:10px; padding:6px; box-shadow:0 6px 24px rgb(0 0 0 / 18%); z-index:1; }
+.profile-pop[hidden], #theme-menu[hidden], #menu-main[hidden] { display:none; }
+.profile-id { display:flex; align-items:center; gap:10.5px; padding:9px 9.75px; }
+.profile-id .avatar { display:inline-flex; align-items:center; justify-content:center; width:33px; height:33px; border-radius:6px; background:#4c7520; color:#fff; font-weight:600; font-size:14.4px; }
+.profile-who { display:flex; flex-direction:column; min-width:0; }
+.profile-name, .profile-email { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.profile-name { font-weight:700; font-size:15px; }
+.profile-email { color:var(--muted); font-size:12px; }
+.profile-sep { height:1px; background:var(--line); margin:5.25px 3.75px; }
+.profile-pop .mi { display:flex; align-items:center; gap:11.25px; width:100%; padding:9px 9.75px; border:0; border-radius:6px; background:transparent; color:var(--text); text-align:left; text-decoration:none; font-size:14.25px; line-height:1.3; cursor:pointer; }
+.profile-pop .mi:hover, .profile-pop .mi:focus-visible { background:var(--rail-hover); }
+.profile-pop .mi svg { flex:none; fill:none; stroke:currentColor; stroke-width:2; stroke-linecap:round; stroke-linejoin:round; }
+.profile-pop .mi .ico { width:18px; height:18px; color:var(--muted); }
+.profile-pop .mi .chev, .profile-pop .mi .tick { width:16.5px; height:16.5px; margin-left:auto; color:var(--muted); }
+.profile-pop .mi .tick { visibility:hidden; }
+.profile-pop .mi[aria-checked="true"] { background:var(--sel-bg); color:var(--accent); font-weight:600; }
+.profile-pop .mi[aria-checked="true"] .tick { visibility:visible; }
+.profile-pop .mi[aria-checked="true"] .ico { color:inherit; }
 button.link { border:0; padding:0; background:none; color:var(--accent); text-decoration:underline; }
-.topnav { display:flex; gap:.25rem; margin-left:1rem; flex:none; }
-.topnav a { padding:.3rem .6rem; border-radius:6px; text-decoration:none; color:var(--text); font-size:.9rem; }
-.topnav a:hover { background:var(--bubble); }
-.topnav a[aria-current="page"] { color:var(--accent); background:var(--sel-bg); }
 
 /* console components: tables, forms, flashes, badges. Out-of-scope controls are not rendered at all, so there is no disabled style. */
-.page.wide { max-width:72rem; }
-h1 { font-size:1.4rem; margin:.2rem 0 .8rem; } h2 { font-size:1.1rem; margin:1.4rem 0 .5rem; } h3 { font-size:1rem; margin:1rem 0 .4rem; }
+h1 { font-size:20.25px; letter-spacing:.01em; margin:.2rem 0 .8rem; } h2 { font-size:1.1rem; margin:1.4rem 0 .5rem; } h3 { font-size:1rem; margin:1rem 0 .4rem; }
 table { width:100%; border-collapse:collapse; font-size:.9rem; }
 th, td { text-align:left; padding:.4rem .5rem; border-bottom:1px solid var(--line); vertical-align:top; }
 th { color:var(--muted); font-weight:500; font-size:.8rem; text-transform:uppercase; letter-spacing:.04em; }

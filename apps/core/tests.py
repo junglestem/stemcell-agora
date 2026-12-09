@@ -61,7 +61,7 @@ class SkeletonBootTests(TestCase):
         from django.contrib.staticfiles import finders
 
         for name in (
-            "core/base.css", "core/theme.js", "core/local-time.js", "core/vendor/htmx.min.js",
+            "core/base.css", "core/theme.js", "core/local-time.js", "core/profile-menu.js", "core/vendor/htmx.min.js",
             "core/img/junglestem-logo.png", "core/img/junglestem-logo-light.png",
             "core/img/favicon-32.png", "core/img/apple-touch-icon.png",
         ):
@@ -73,8 +73,10 @@ class SkeletonBootTests(TestCase):
         css = open(finders.find("core/base.css")).read().lower()
         for token in ("#181819", "#faf7f0", "#8dc63f"):
             self.assertIn(token, css)
-        self.assertRegex(css, r"\.brand-tagline \{[^}]*font-size:\.75rem;[^}]*font-style:italic")
+        self.assertRegex(css, r"\.brand-tagline \{[^}]*font-size:12px;[^}]*font-style:italic")
         self.assertRegex(css, r"@media \(max-width:600px\) \{[^}]*\.brand-tagline \{ display:none;")
+        self.assertIn("--header-h:54.375px", css)
+        self.assertRegex(css, r"\.sidebar \{[^}]*width:60px")
 
 
 class TimeStandardTests(TestCase):

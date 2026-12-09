@@ -7,7 +7,7 @@ and so no theme control: it renders in the effective theme and offers no way to 
 {% load static %}
 {% block bodyclass %}login-page{% endblock %}
 {% block header %}{% endblock %}
-{% block main %}
+{% block frame %}
   <main class="login-wrap">
     <div class="login-card">
       <div class="login-branding"><a class="login-home" href="/" aria-label="jungleSTEM Agora"><img class="login-logo" src="{% static 'core/img/junglestem-logo.png' %}" alt="" width="1024" height="333"><span class="brand-name">Agora</span></a></div>

@@ -64,6 +64,8 @@ class SkeletonBootTests(TestCase):
         self.assertIn("padding:1.5rem 2rem 1.75rem", card)  # and padding
         self.assertIn("var(--login-edge)", card)  # the card has a defined edge against the bright wallpaper...
         self.assertIn("box-shadow", card)  # ...and a shadow
+        self.assertIn("background:color-mix(in srgb, var(--login-card) 60%, transparent)", card)  # the surface is 60% opaque (owner ruling, Dec 9, 2026)...
+        self.assertNotRegex(card, r"(?<![-\w])opacity\s*:")  # ...as a translucent colour, never `opacity`, which would fade the contents too
         branding = re.search(r"\.login-branding \{([^}]*)\}", css).group(1)
         self.assertNotRegex(branding, r"\bborder\s*:")  # no border around the logo strip
         self.assertNotRegex(branding, r"\bbackground\s*:")  # and no colour of its own: it is the card's

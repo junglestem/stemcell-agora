@@ -168,6 +168,29 @@ class LegacyInstanceUpgradeTests(TestCase):
         self.assertTrue(self.Node.objects.get(pk=site.pk).is_active)
         self.assertTrue(self.Grant.objects.filter(user=owner, node=site, role="moab.operator").exists())
 
+    def converted_sole_tenant(self, name):
+        tenant, root, owner, support, named = self.sole_tenant_instance()
+        tenant.name = name
+        tenant.save(update_fields=["name"])
+        MIGRATION.retire_platform_layer(self.old, None)
+        return self.Tenant.objects.get(pk=tenant.pk)
+
+    def test_a_sole_tenant_whose_name_slugifies_to_empty_gets_the_tenant_id(self):
+        tenant = self.converted_sole_tenant("!!!")
+        self.assertEqual(tenant.slug, str(tenant.pk))
+        self.assertNotEqual(tenant.slug, "platform")
+        self.assertTrue(tenant.is_active)
+        self.assertFalse(tenant.is_platform)
+        self.assertEqual(self.Audit.objects.get(action="tenant.convert").after["slug"], str(tenant.pk))
+
+    def test_a_sole_tenant_whose_name_slugifies_to_platform_gets_the_tenant_id(self):
+        tenant = self.converted_sole_tenant("Platform")
+        self.assertEqual(tenant.slug, str(tenant.pk))
+        self.assertNotEqual(tenant.slug, "platform")
+        self.assertTrue(tenant.is_active)
+        self.assertFalse(tenant.is_platform)
+        self.assertEqual(self.Audit.objects.get(action="tenant.convert").after["slug"], str(tenant.pk))
+
     def test_with_a_separate_client_tenant_the_platform_tenant_is_still_retired_not_converted(self):
         """The case the migration was written for: nothing about the sole-tenant path may leak into it."""
         ptenant, proot, client, croot, padmin, psupport, owner, named = self.legacy_instance()
@@ -217,8 +240,8 @@ class RestoreSoleTenantTests(TestCase):
         call_command("restore_sole_tenant", *args, stdout=out)
         return out.getvalue()
 
-    def retired_sole_tenant(self, *, support=True):
-        tenant, root = tenancy.create_tenant("jungleSTEM", "platform")
+    def retired_sole_tenant(self, *, support=True, name="jungleSTEM"):
+        tenant, root = tenancy.create_tenant(name, "platform")
         owner, sam, nina, gone = (accounts.create_user(e, e.split("@")[0], testkit.PASSWORD) for e in ("owner@jungle.example", "sam@jungle.example", "nina@jungle.example", "gone@jungle.example"))
         for u in (owner, sam, nina, gone):
             accounts.add_membership(u, tenant)
@@ -326,10 +349,63 @@ class RestoreSoleTenantTests(TestCase):
         self.assertFalse(Grant.objects.filter(user=sam).exists())
         self.assertTrue(self.run_command("--owner-email", "owner@jungle.example"))  # naming the existing owner is fine (idempotent)
 
-    def test_an_explicit_slug_wins_and_a_reserved_one_is_not_accepted(self):
+    def test_an_explicit_slug_wins_and_a_later_override_on_the_active_tenant_is_ignored(self):
         tenant, root, owner, sam, nina, gone = self.retired_sole_tenant()
         out = self.run_command("--slug", "jungle")
         self.assertEqual(tenancy.get_tenant(id=tenant.pk).slug, "jungle")
         self.assertIn("slug 'platform' -> 'jungle'", out)
-        self.assertIn("reserved", self.run_command("--slug", "platform"))  # the reserved name is never put back, and the operator is told
+        # The tenant is active. A second run does not process --slug, reserved or otherwise.
+        counts = (AuditEntry.objects.count(), Grant.objects.count())
+        again = self.run_command("--slug", "platform")
+        self.assertIn("nothing to restore", again)
+        self.assertNotIn("reserved", again)
         self.assertEqual(tenancy.get_tenant(id=tenant.pk).slug, "jungle")
+        self.assertEqual((AuditEntry.objects.count(), Grant.objects.count()), counts)
+
+    def test_a_reserved_slug_requested_while_the_tenant_is_still_retired_uses_the_name(self):
+        tenant, root, owner, sam, nina, gone = self.retired_sole_tenant()
+        out = self.run_command("--slug", "platform")
+        self.assertEqual(tenancy.get_tenant(id=tenant.pk).slug, "junglestem")
+        self.assertIn("reserved", out)
+        self.assertIn("slug 'platform' -> 'junglestem'", out)
+        self.assertTrue(tenancy.get_tenant(id=tenant.pk).is_active)
+
+    def test_restore_uses_the_tenant_id_when_the_name_slugifies_to_empty(self):
+        tenant, root, owner, sam, nina, gone = self.retired_sole_tenant(name="!!!")
+        out = self.run_command()
+        restored = tenancy.get_tenant(id=tenant.pk)
+        self.assertEqual(restored.slug, str(tenant.pk))
+        self.assertNotEqual(restored.slug, "platform")
+        self.assertIn("tenant id", out)
+        self.assertEqual(AuditEntry.objects.get(action="tenant.convert", tenant=tenant).after["slug"], str(tenant.pk))
+
+    def test_restore_uses_the_tenant_id_when_the_name_slugifies_to_platform(self):
+        tenant, root, owner, sam, nina, gone = self.retired_sole_tenant(name="Platform")
+        out = self.run_command()
+        restored = tenancy.get_tenant(id=tenant.pk)
+        self.assertEqual(restored.slug, str(tenant.pk))
+        self.assertNotEqual(restored.slug, "platform")
+        self.assertIn("tenant id", out)
+        self.assertEqual(AuditEntry.objects.get(action="tenant.convert", tenant=tenant).after["slug"], str(tenant.pk))
+
+    def test_an_unrelated_active_sole_tenant_ignores_a_slug_override(self):
+        tenant, root = tenancy.create_tenant("Acme", "acme")
+        owner = accounts.create_user("pat@acme.example", "Pat", testkit.PASSWORD)
+        accounts.add_membership(owner, tenant)
+        Grant.objects.create(user=owner, node=root, role="agora.tenant_owner")
+        counts = (AuditEntry.objects.count(), Grant.objects.count())
+        self.assertIn("nothing to restore", self.run_command("--slug", "renamed"))
+        self.assertEqual(tenancy.get_tenant(id=tenant.pk).slug, "acme")
+        self.assertEqual((AuditEntry.objects.count(), Grant.objects.count()), counts)
+
+    def test_an_unrelated_active_sole_tenant_ignores_an_owner_override(self):
+        """A live member with no effective owner is not minted one: the override never runs without a retirement record."""
+        tenant, root = tenancy.create_tenant("Acme", "acme")
+        member = accounts.create_user("pat@acme.example", "Pat", testkit.PASSWORD)
+        accounts.add_membership(member, tenant)
+        counts = (AuditEntry.objects.count(), Grant.objects.count())
+        self.assertIn("nothing to restore", self.run_command("--owner-email", "pat@acme.example"))
+        self.assertFalse(Grant.objects.filter(user=member).exists())
+        self.assertEqual(tenancy.get_tenant(id=tenant.pk).slug, "acme")
+        self.assertTrue(tenancy.get_tenant(id=tenant.pk).is_active)
+        self.assertEqual((AuditEntry.objects.count(), Grant.objects.count()), counts)

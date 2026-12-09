@@ -70,7 +70,7 @@ The first platform administrator's account survives intact (same id and `sub`, s
 - the tenant, its corporate node, every membership and every grant of a role that still exists stay exactly as they are (for example `moab.owner`);
 - each `agora.platform_admin` grant is **replaced** by `agora.tenant_owner` at the corporate node, granted by no one, as `provision_tenant` does at bootstrap (a revoke and an add, both audited). Same person, same standing, minus a reach above the tenant that no longer exists; nobody else gains anything;
 - each `agora.platform_support` grant is revoked and replaced by nothing (the person keeps their membership);
-- the reserved slug `platform` becomes one derived from the tenant's name (the tenant id is unchanged), the platform flag is cleared, and one `tenant.convert` audit entry records it.
+- the reserved slug `platform` becomes one derived from the tenant's name, or the tenant id when the name slugifies to nothing or to `platform` (the tenant id itself is unchanged), the platform flag is cleared, and one `tenant.convert` audit entry records it.
 
 `bootstrap_tenant` refuses on an upgraded instance (a tenant exists).
 
@@ -82,12 +82,12 @@ Version 1 of `access.0003` treated path B like path A: on the jungleSTEM stack (
 python manage.py restore_sole_tenant [--slug …] [--owner-email …]
 ```
 
-It reads what the migration recorded in its own audit rows and undoes it, in one transaction: the tenant and corporate node are reactivated, the memberships the migration ended come back (a person who had already left before it ran stays gone), the grants it revoked are re-made (`agora.platform_admin` as `agora.tenant_owner`; `agora.platform_support` is reported and not restored), and the reserved slug is replaced. Each change is an actor-less `management command` audit entry.
+It reads what the migration recorded in its own audit rows and undoes it, in one transaction: the tenant and corporate node are reactivated, the memberships the migration ended come back (a person who had already left before it ran stays gone), the grants it revoked are re-made (`agora.platform_admin` as `agora.tenant_owner`; `agora.platform_support` is reported and not restored), and the reserved slug is replaced (from the name, or the tenant id when the name slugifies to nothing or to `platform`). Each change is an actor-less `management command` audit entry.
 
 It is idempotent and conservative:
 
-- on a tenant that is already active (hand-repaired, converted by the corrected migration, or restored once already) it changes nothing, so re-running never hands back access that was revoked later;
-- it refuses unless the instance has exactly one tenant and the audit record shows the migration, not a person, retired it;
+- on a tenant that is already active (hand-repaired, converted by the corrected migration, or restored once already) it changes nothing, and `--slug` and `--owner-email` are ignored, so re-running never hands back access that was revoked later and never renames or assigns an owner without a retirement record;
+- it refuses unless the instance has exactly one tenant and the audit record shows the migration, not a person, retired it; both overrides run only after that check;
 - if the record names no first administrator, it fails and rolls back whole rather than leave an ownerless instance; `--owner-email` names the owner (an active member, and only while the tenant has none).
 
 An instance already repaired by hand needs nothing.

@@ -7,13 +7,14 @@ class Command(BaseCommand):
     help = (
         "Repair an instance whose ONLY tenant was retired by the original migration access.0003 (stemcell-agora#32): reactivate the tenant "
         "and its corporate node, restore the memberships and grants the migration removed (the first administrator becomes the tenant owner), "
-        "and replace the reserved slug. Safe to re-run: on an active tenant it changes nothing. Refuses on an instance with more than one "
-        "tenant, and on a tenant that was not retired by that migration. Nothing is deleted; every change is one actor-less audit entry."
+        "and replace the reserved slug. Safe to re-run: on an active tenant it changes nothing and ignores --slug and --owner-email. "
+        "Refuses on an instance with more than one tenant, and on a tenant that was not retired by that migration. Nothing is deleted; "
+        "every change is one actor-less audit entry."
     )
 
     def add_arguments(self, parser):
-        parser.add_argument("--slug", default="", help="the tenant's new slug (default: derived from its name when it still has the reserved one)")
-        parser.add_argument("--owner-email", default="", help="name the tenant owner, only when the record shows none and the tenant has none")
+        parser.add_argument("--slug", default="", help="the tenant's new slug, applied only while restoring a tenant the migration retired (default: its name, or its id when that slugifies to nothing or to the reserved name)")
+        parser.add_argument("--owner-email", default="", help="name the tenant owner, only while restoring a tenant the migration retired that has none")
 
     def handle(self, *args, **opts):
         try:

@@ -22,8 +22,9 @@ B. The platform tenant is the instance's ONLY tenant (a single-tenant stack boot
     at bootstrap (one revoke and one add audit entry each). That is the same person keeping the same standing, minus the reach above
     the tenant that no longer exists; nobody else gains anything;
   * each `agora.platform_support` grant is revoked and replaced by nothing (support staff keep their membership, no grant);
-  * the reserved slug `platform` becomes one derived from the tenant's name (the tenant id, which everything references, is unchanged);
-    the platform flag is cleared (one `tenant.convert` audit entry).
+  * the reserved slug `platform` becomes one derived from the tenant's name, or the tenant id when the name slugifies to
+    nothing or to `platform` (the tenant id, which everything references, is unchanged); the platform flag is cleared
+    (one `tenant.convert` audit entry).
 
 A database with no platform tenant (a fresh install, or an instance bootstrapped after this change) is a no-op. The next tenancy
 migration drops the `is_platform` column, so this runs first.
@@ -79,6 +80,17 @@ def retire_tenants(apps, platform_ids):
               before={"is_active": True}, after={"is_active": False})
 
 
+def _replacement_slugs(name, pk):
+    """Slugs that may replace the reserved word `platform`. The name when it slugifies to something usable, then the
+    tenant id, which is stable, unique to this row, and never empty or `platform`."""
+    slug = slugify(name or "")[:40]
+    if slug and slug != "platform":
+        yield slug
+    fallback = slugify(str(pk))[:40]
+    if fallback and fallback != "platform" and fallback != slug:
+        yield fallback
+
+
 def convert_sole_tenant(apps, tenant):
     """Path B: the platform tenant is the instance's only tenant. Keep it whole; swap the removed roles for what survives of them."""
     Tenant, OrgNode, Grant = apps.get_model("tenancy", "Tenant"), apps.get_model("tenancy", "OrgNode"), apps.get_model("access", "Grant")
@@ -97,9 +109,11 @@ def convert_sole_tenant(apps, tenant):
 
     before = {"slug": tenant.slug, "is_platform": True}
     if tenant.slug == "platform":
-        slug = slugify(tenant.name)[:40]
-        if slug and slug != "platform" and not Tenant.objects.filter(slug=slug).exclude(pk=tenant.pk).exists():
-            tenant.slug = slug
+        taken = set(Tenant.objects.exclude(pk=tenant.pk).values_list("slug", flat=True))
+        for slug in _replacement_slugs(tenant.name, tenant.pk):
+            if slug not in taken:
+                tenant.slug = slug
+                break
     tenant.is_platform = False
     tenant.save(update_fields=["slug", "is_platform"])
     audit("tenant.convert", tenant=tenant, node=root, before=before, after={"slug": tenant.slug, "is_platform": False})

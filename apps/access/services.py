@@ -469,12 +469,31 @@ def _restore_audit(action, report: RestoreReport, *, user=None, node=None, role=
     return record_audit(action, actor=None, target=user, tenant=report.tenant, node=node, role=role, before=before, after=after, detail=dict(RESTORE_DETAIL))
 
 
-def _set_slug(report: RestoreReport, root: OrgNode, wanted: str) -> None:
-    tenant, target = report.tenant, slugify(wanted)[:40]
+def _replacement_slug(tenant: Tenant) -> str:
+    """A slug that replaces the reserved word. The name when it slugifies to something other than empty or `platform`;
+    otherwise the tenant id, which is stable and never that word."""
+    slug = slugify(tenant.name or "")[:40]
+    if slug and slug != "platform":
+        return slug
+    return slugify(str(tenant.pk))[:40]
+
+
+def _set_slug(report: RestoreReport, root: OrgNode, explicit: str) -> None:
+    """Apply an operator slug, or replace a reserved one. An unusable explicit slug is reported and does not win: the
+    reserved slug is still replaced from the name, or from the tenant id when the name slugifies to nothing or `platform`."""
+    tenant, note, target = report.tenant, "", ""
+    if explicit:
+        target = slugify(explicit)[:40]
+        if not target or target == "platform":
+            note = "slug: 'platform' is the reserved name being replaced" if target == "platform" else "slug: the requested slug is empty"
+            target = ""
+    if not target and tenant.slug == "platform":
+        target = _replacement_slug(tenant)
+        if not note and target == slugify(str(tenant.pk))[:40]:
+            note = "slug: the name does not yield a usable slug; using the tenant id"
+    if note:
+        report.skipped.append(note)
     if not target or target == tenant.slug:
-        return
-    if target == "platform":
-        report.skipped.append("slug: 'platform' is the reserved name being replaced")
         return
     old = tenant.slug
     try:
@@ -492,7 +511,7 @@ def _replay_retirement(report: RestoreReport, root: OrgNode, slug: str) -> None:
     tenancy.set_tenant_active(tenant, True)
     _restore_audit("tenant.restore", report, node=root, before={"is_active": False}, after={"is_active": True})
     report.changes.append("tenant and corporate node reactivated")
-    _set_slug(report, root, slug or (tenant.name if tenant.slug == "platform" else ""))
+    _set_slug(report, root, slug)
 
     for entry in _retirement_entries(tenant, "membership.end"):
         user = entry.target_user
@@ -547,22 +566,25 @@ def _ensure_owner(report: RestoreReport, root: OrgNode, owner_email: str) -> Non
 def restore_sole_tenant(*, slug: str = "", owner_email: str = "") -> RestoreReport:
     """Repair an instance whose ONLY tenant was retired by the original access.0003 (stemcell-agora#32): reactivate it, restore the
     memberships and grants that migration removed (the first administrator becomes the tenant owner), and give a reserved slug a
-    proper one. Idempotent: on a tenant that is already active it changes nothing (so re-running never undoes a later, deliberate
-    revoke), and an instance converted by the corrected migration needs no repair. All or nothing, one actor-less audit row per
-    change. Refuses unless the tenant is the instance's only one, and unless the record shows the migration (not a person) retired it.
-    Fails, rolling back, if the tenant would be left without an owner: pass `owner_email` to name one."""
+    proper one. Idempotent: on a tenant that is already active it changes nothing, and neither override is applied (so re-running
+    never undoes a later, deliberate revoke, and never renames or assigns an owner on a tenant the migration did not retire). An
+    instance converted by the corrected migration needs no repair. All or nothing, one actor-less audit row per change. Refuses
+    unless the tenant is the instance's only one, and unless the record shows the migration (not a person) retired it. Both
+    overrides run only after that check. Fails, rolling back, if the tenant would be left without an owner: pass `owner_email`
+    to name one."""
     tenants = tenancy.list_tenants()
     if len(tenants) != 1:
         raise PolicyDenied("not_sole_tenant", "This repair is for an instance with exactly one tenant.")
     tenant = tenants[0]
-    root = tenancy.root_of(tenant)
     report = RestoreReport(tenant)
-    if not tenant.is_active:
-        if not _retirement_entries(tenant, "tenant.retire").exists():
-            raise PolicyDenied("retired_deliberately", "The tenant was not retired by the platform-layer migration; it is not restored from here.")
-        _replay_retirement(report, root, slug)
-    elif slug:
-        _set_slug(report, root, slug)
+    # Already active: this is not the retired tenant the command repairs. Return before either override so an ordinary
+    # sole tenant cannot be renamed, and a member cannot be minted into an owner, with no retirement record.
+    if tenant.is_active:
+        return report
+    if not _retirement_entries(tenant, "tenant.retire").exists():
+        raise PolicyDenied("retired_deliberately", "The tenant was not retired by the platform-layer migration; it is not restored from here.")
+    root = tenancy.root_of(tenant)
+    _replay_retirement(report, root, slug)
     if owner_email:
         _ensure_owner(report, root, owner_email)
     if not _active_holders(cat.TENANT_OWNER, root):

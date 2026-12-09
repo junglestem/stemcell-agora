@@ -430,9 +430,9 @@ class DeactivationTests(Base):
         w = self.w
         adam = member(w.olive, w.acme, "adam@acme.example", (w.acme_root, "agora.tenant_admin"))
         self.client.post("/login/", {"email": "adam@acme.example", "password": testkit.PASSWORD})
-        self.assertEqual(self.client.get("/t/acme/people/").status_code, 200)
+        self.assertEqual(self.client.get("/people/").status_code, 200)
         access.set_user_active(w.olive, adam, False)
-        response = self.client.get("/t/acme/people/")
+        response = self.client.get("/people/")
         self.assertEqual(response.status_code, 302)
         self.assertIn("/login/", response["Location"])
 

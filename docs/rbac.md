@@ -42,7 +42,7 @@ Permissions: `identity.sites.manage` (the tenant owner) creates and retires oper
 
 ## The console
 
-One HTMX UI, `apps.console`, at tenant scope only (`/t/<slug>/`). A control the viewer's authority does not allow is **not rendered**; it is not disabled or greyed. A test asserts that no page carries a `disabled` attribute and that owner-only controls are absent for everyone else. There is no platform scope and no Django admin.
+One HTMX UI, `apps.console`, at tenant scope only, at the root of the stack's subdomain (`/`, `/people/`, `/sites/`, ...): the stack's one tenant is resolved from the deployment (the oldest tenant row, the one `bootstrap_tenant` made), never from the URL. Old `/t/<slug>/...` URLs redirect to the same path without the prefix. A control the viewer's authority does not allow is **not rendered**; it is not disabled or greyed. A test asserts that no page carries a `disabled` attribute and that owner-only controls are absent for everyone else. There is no platform scope and no Django admin.
 
 ## Email
 

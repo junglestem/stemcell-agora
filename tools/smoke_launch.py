@@ -165,7 +165,7 @@ def main() -> int:
     admin = Client(args.base_url, args.host, args.forwarded_https)
     ok = admin.login(admin_email, admin_pw)
     landing = admin.get("/")
-    check("local sign-in: the tenant owner signs in and lands in their tenant console", ok and landing.status_code == 302 and landing.headers.get("Location", "").startswith("/t/"), f"login 302 + / {landing.status_code} -> {landing.headers.get('Location')}")
+    check("local sign-in: the tenant owner signs in and the console is at the root (no tenant path prefix)", ok and landing.status_code == 200 and "/t/" not in landing.text, f"login 302 + / {landing.status_code}")
     check("local sign-in: there is no platform console (the console is tenant scope only)", admin.get("/platform/").status_code == 404, "GET /platform/ 404")
     flags = admin.cookie_flags.get("sessionid", {})
     check("session cookie is HttpOnly + SameSite=Lax" + (" + Secure" if args.forwarded_https or args.base_url.startswith("https") else ""), bool(flags) and flags["httponly"] and flags["samesite"].lower() == "lax" and (flags["secure"] or not (args.forwarded_https or args.base_url.startswith("https"))), str(flags))
@@ -193,24 +193,23 @@ def main() -> int:
 
     # --- 4. org tree, locations, grants -------------------------------------------------------------------------------------
     m1_email, m2_email = (f"{n}-{stamp}@smoke.example" for n in ("member-corp", "member-site"))
-    slug = landing.headers["Location"].split("/")[2] if landing.status_code == 302 and landing.headers.get("Location", "").startswith("/t/") else ""
-    tenant = tenancy.get_tenant(slug=slug)
-    if tenant is None:
-        print("The owner did not land in a tenant console; cannot continue.", file=sys.stderr)
+    tenant = tenancy.deployment_tenant()
+    if tenant is None or landing.status_code != 200:
+        print("The owner did not reach the tenant console at '/'; cannot continue.", file=sys.stderr)
         return 1
     other_slug = f"smoke-other-{stamp}"
     other, _other_owner = access.provision_tenant(f"Smoke Other {stamp}", other_slug, f"other-{stamp}@smoke.example", "Other Owner", secrets.token_urlsafe(24))
     corp = tenancy.root_of(tenant)
     site_facts = {"address_line1": "1 Main St", "city": "Springfield", "region": "IL", "postal_code": "62701", "country": "US", "timezone": "UTC"}
-    r1 = admin.post(f"/t/{slug}/sites/create/", {"kind": "production_site", "name": f"Plant A {stamp}", **site_facts})
-    r2 = admin.post(f"/t/{slug}/sites/create/", {"kind": "facility", "name": f"Warehouse B {stamp}", **site_facts})
+    r1 = admin.post(f"/sites/create/", {"kind": "production_site", "name": f"Plant A {stamp}", **site_facts})
+    r2 = admin.post(f"/sites/create/", {"kind": "facility", "name": f"Warehouse B {stamp}", **site_facts})
     kids = [n for n in tenancy.nodes_of(tenant) if n.parent_id == corp.pk and stamp in n.name]
     check("org tree: the owner adds two child (site) nodes under the corporate node", r1.status_code == 302 and r2.status_code == 302 and len(kids) == 2 and all(k.tenant_id == tenant.pk for k in kids), f"corporate={corp.name!r} new children={sorted(k.name for k in kids)}")
     plant = Location.objects.get(tenant=tenant, name=f"Plant A {stamp}")
 
     # invites -> real set-password links -> the invited users sign in
     for email, nm in ((m1_email, "Member Corp"), (m2_email, "Member Site")):
-        r = admin.post(f"/t/{slug}/people/invite/", {"name": nm, "email": email})
+        r = admin.post(f"/people/invite/", {"name": nm, "email": email})
         check(f"invite {nm} queues an invite email (outbox)", r.status_code in (200, 302) and bool(invite_link(email)), f"{r.status_code}")
     passwords = {}
     for email in (m1_email, m2_email):
@@ -225,7 +224,7 @@ def main() -> int:
     m1, m2 = accounts.get_by_email(m1_email), accounts.get_by_email(m2_email)
 
     def grant(user, node, role):
-        return admin.post(f"/t/{slug}/people/{user.pk}/grants/add/", {"node": str(node.pk), "role": role})
+        return admin.post(f"/people/{user.pk}/grants/add/", {"node": str(node.pk), "role": role})
 
     g1 = grant(m1, corp, "moab.operator")
     g2 = grant(m2, kids[0], "moab.viewer")
@@ -244,19 +243,19 @@ def main() -> int:
     # locations are kept by a locations manager, not by the owner
     manager = Client(args.base_url, args.host, args.forwarded_https)
     check("locations: the manager signs in", manager.login(m1_email, passwords[m1_email]) and gl.status_code in (200, 302), f"grant {gl.status_code}")
-    r = manager.post(f"/t/{slug}/locations/create/", {"name": f"Acme Receiving Dock {stamp}", **site_facts})
+    r = manager.post(f"/locations/create/", {"name": f"Acme Receiving Dock {stamp}", **site_facts})
     cust = Location.objects.filter(tenant=tenant, name=f"Acme Receiving Dock {stamp}").first()
     check("locations: plain location (customer site, no org node) created", r.status_code == 302 and cust is not None and cust.node_id is None, f"kind={getattr(cust, 'kind', None)}")
     check("locations: production-site location is a location type and nothing more (own org node, same model)", plant.kind == "production_site" and plant.node_id is not None and type(plant) is type(cust), f"kind={plant.kind} node={plant.node.name!r}")
-    page = manager.get(f"/t/{slug}/locations/")
+    page = manager.get(f"/locations/")
     check("locations: listed in the console", f"Acme Receiving Dock {stamp}" in page.text, f"{page.status_code}")
-    check("owner does not read locations by being owner", admin.get(f"/t/{slug}/locations/").status_code == 404, "GET locations 404 for the owner")
+    check("owner does not read locations by being owner", admin.get(f"/locations/").status_code == 404, "GET locations 404 for the owner")
 
     # --- 5. deactivation ----------------------------------------------------------------------------------------------------
     victim = Client(args.base_url, args.host, args.forwarded_https)
     check("member can authenticate before deactivation", victim.login(m1_email, passwords[m1_email]) and victim.get("/").status_code in (200, 302), "login + / 200 or 302 (to their tenant console)")
     uid_before = m1.pk
-    r = admin.post(f"/t/{slug}/people/{m1.pk}/account/", {"action": "deactivate"})
+    r = admin.post(f"/people/{m1.pk}/account/", {"action": "deactivate"})
     check("deactivate: the tenant owner deactivates the user", r.status_code == 302, f"{r.status_code}")
     m1.refresh_from_db()
     check("deactivate: the user record remains (inactive), same id", m1.pk == uid_before and m1.is_active is False, f"id={str(m1.pk)[:8]}… is_active={m1.is_active}")

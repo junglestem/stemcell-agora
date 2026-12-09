@@ -1,7 +1,7 @@
 {% extends "console/base.html" %}
 {% block title %}{{ loc.name }} · {{ tenant.name }}{% endblock %}
 {% block content %}
-<p class="crumbs"><a href="{% url 'console:locations' tenant.slug %}">Locations</a></p>
+<p class="crumbs"><a href="{% url 'console:locations' %}">Locations</a></p>
 <h1>{{ loc.name }} <span class="badge">{{ loc.get_kind_display }}</span>{% if loc.archived_at %} <span class="badge off">archived</span>{% endif %}</h1>
 <p class="muted">Stable id {{ loc.pk }}</p>
 {% if error %}<p class="flash error" role="alert">{{ error }}</p>{% endif %}
@@ -13,5 +13,5 @@
   <tr><th>Time zone</th><td>{{ loc.timezone }}</td></tr>
 </table>
 {% endif %}
-{% if can_archive %}<form method="post" action="{% url 'console:location_archive' tenant.slug loc.pk %}">{% csrf_token %}<button type="submit">Archive</button></form>{% endif %}
+{% if can_archive %}<form method="post" action="{% url 'console:location_archive' loc.pk %}">{% csrf_token %}<button type="submit">Archive</button></form>{% endif %}
 {% endblock %}

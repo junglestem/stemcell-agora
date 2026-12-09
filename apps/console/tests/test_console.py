@@ -70,6 +70,17 @@ class ChromeTests(ConsoleBase):
         self.assertEqual(body.count('class="app-tile-off"'), 3)  # nothing else adopted: greyed, linking to junglestem.com
         self.assertIn("https://junglestem.com/moab/", body)
 
+    def test_template_comments_are_hidden_on_console_home_and_login(self):
+        for client, path, comment in (
+            (self.olive_c, "/t/acme/", "Right cluster, fixed order"),
+            (Client(), "/login/", "Agora is the suite's issuer"),
+        ):
+            with self.subTest(path=path):
+                body = self.html(client, path)
+                self.assertNotIn(comment, body)
+                self.assertNotIn("{#", body)
+                self.assertNotIn("#}", body)
+
     @override_settings(SUITE_APPS='[{"id": "moab", "origin": "https://moab.acme.jstem.io"}, {"id": "canopy", "origin": "https://canopy.acme.jstem.io"}]', SUITE_DEPLOYMENT="Acme")
     def test_adoption_comes_from_the_deployments_registry(self):
         body = self.html(self.olive_c, "/t/acme/")

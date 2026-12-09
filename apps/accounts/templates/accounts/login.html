@@ -1,7 +1,10 @@
 {% extends "core/auth_base.html" %}
 {% block title %}Sign in · Agora{% endblock %}
 {% block card %}
-      {# Agora is the suite's issuer, so unlike Moab/Canopy this sign-in identifies by email, and answers an app's request for a fresh sign-in (`reauth`) #}
+      {% comment %}
+      Agora is the suite's issuer, so unlike Moab/Canopy this sign-in identifies by email,
+      and answers an app's request for a fresh sign-in (`reauth`)
+      {% endcomment %}
       <form method="post" class="login"{% if reauth %} action="?reauth=1"{% endif %}>
         {% csrf_token %}
         <input type="hidden" name="next" value="{{ next }}">

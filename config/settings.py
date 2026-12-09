@@ -107,6 +107,7 @@ TEMPLATES = [
             "context_processors": [
                 "django.template.context_processors.request",
                 "apps.core.context_processors.chrome",  # suite icon bar (signed-in only) and the signed-in user's display data
+                "apps.core.context_processors.instance",  # the stack's own name (the login screen shows it)
             ],
         },
     },
@@ -163,6 +164,15 @@ SESSION_SAVE_EVERY_REQUEST = False
 # Login throttle (apps.core.throttle): failures per key (email) and per client address within the window.
 LOGIN_THROTTLE_MAX_FAILURES = int(os.environ.get("AGORA_LOGIN_MAX_FAILURES", "8"))
 LOGIN_THROTTLE_WINDOW_SECONDS = int(os.environ.get("AGORA_LOGIN_WINDOW_SECONDS", "900"))
+
+# The stack's own name, shown small under the product name on Agora's login screen (issue #40): "jungleSTEM" on jungleSTEM's deployment, the
+# client's name on theirs. Display only; empty hides the line. Not the issuer and not a tenant name (a stack may serve one client's several
+# companies), so it is set per deployment.
+AGORA_INSTANCE_NAME = os.environ.get("AGORA_INSTANCE_NAME", "").strip()[:60]
+
+# Password-reset codes for app login screens (docs/consumer-contract.md section 9): how long a code lives, and how many wrong guesses burn it.
+RESET_CODE_MINUTES = int(os.environ.get("AGORA_RESET_CODE_MINUTES", "30"))
+RESET_CODE_MAX_ATTEMPTS = 5
 
 # --- The OIDC issuer (ruling 4: this deployment's own FQDN under jstem.io; configured, never hardcoded) -------------------
 ISSUER_DOMAIN = ".jstem.io"

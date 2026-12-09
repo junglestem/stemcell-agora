@@ -1,17 +1,23 @@
+import functools
 import json
 from urllib.parse import parse_qsl, urlencode, urlparse
 
 from django.conf import settings
 from django.http import HttpResponseRedirect, JsonResponse
 from django.utils import timezone
+from django.views.decorators.csrf import csrf_exempt
 from django.views.decorators.http import require_safe
 from oauth2_provider.exceptions import OAuthToolkitError
 from oauth2_provider.oauth2_backends import get_oauthlib_core
 from oauth2_provider.views import AuthorizationView, ConnectDiscoveryInfoView
 from oauthlib.common import add_params_to_uri
 
+from apps.accounts import services as accounts
+
 from . import feedpage
+from .claims import claims_for
 from .models import ClientProfile
+from .validators import AgoraValidator
 
 
 class AuthorizeView(AuthorizationView):
@@ -118,3 +124,86 @@ def sync_feed(request):
     response = JsonResponse(feedpage.build_page(profile, after, limit, with_hashes=with_hashes))
     response["Cache-Control"] = "no-store"
     return response
+
+
+# --- password reset for an app's login screen (docs/consumer-contract.md section 9) -------------------------------------------------
+# The back-channel half of "Forgot password?" on a consumer's own login screen. Same client authentication as /token/ (HTTP basic or form
+# post, django-oauth-toolkit's own check of the stored hash), and only a registered `login` client may call: that is the client that already
+# holds the right to ask Agora about credentials for its audience. Agora renders nothing and the user never visits it; the browser never talks
+# to Agora. Nothing in the answers says whether an account exists.
+
+def _login_client(request):
+    """The authenticated `login` client's profile, or None (the caller answers 401 invalid_client, the same as /token/)."""
+    from oauthlib.common import Request
+
+    # DOT reads the Authorization header under its Django META name and the form fields from the body, as /token/ hands them over.
+    oauth = Request(request.build_absolute_uri(), http_method=request.method, body=request.POST.dict(), headers={"HTTP_AUTHORIZATION": request.META.get("HTTP_AUTHORIZATION", "")})
+    oauth.client = None
+    if not AgoraValidator().authenticate_client(oauth):
+        return None
+    profile = ClientProfile.objects.filter(application_id=oauth.client.pk).first()
+    return profile if profile is not None and profile.kind == ClientProfile.LOGIN else None
+
+
+def _reset_json(payload: dict, status=200):
+    response = JsonResponse(payload, status=status)
+    response["Cache-Control"] = "no-store"
+    response["Pragma"] = "no-cache"
+    return response
+
+
+def _reset_endpoint(fields: tuple):
+    """Shared shell: POST only, no CSRF (a server-to-server call with no cookie), the client authenticated, the named form fields present.
+
+    A wrong method is answered here, not by @require_POST. That decorator returns Django's HTML 405 before this shell can set the JSON body
+    and Cache-Control: no-store that docs/consumer-contract.md section 9 requires of every response."""
+    def decorate(view):
+        @csrf_exempt
+        @functools.wraps(view)
+        def wrapped(request):
+            if request.method != "POST":
+                response = _reset_json({"error": "method_not_allowed"}, 405)
+                response["Allow"] = "POST"
+                return response
+            profile = _login_client(request)
+            if profile is None:
+                response = _reset_json({"error": "invalid_client"}, 401)
+                response["WWW-Authenticate"] = 'Basic realm="agora"'
+                return response
+            values = {name: request.POST.get(name, "") for name in fields}
+            if not all(values.values()) or "\x00" in "".join(values.values()):
+                return _reset_json({"error": "invalid_request"}, 400)
+            entitled = lambda user: bool(claims_for(user, profile.audience)["grants"])  # noqa: E731 - the same entitlement as the credential check
+            return view(profile, entitled, **values)
+        return wrapped
+    return decorate
+
+
+@_reset_endpoint(("email",))
+def reset_request(profile, entitled, *, email):
+    """Issue: mail the account a reset code, if it is an active account that holds a role in this client's audience. Always `202 accepted`."""
+    accounts.request_reset_code(email, audience=profile.audience, app_name=profile.audience.title(), entitled=entitled)
+    return _reset_json({"status": "accepted"}, 202)
+
+
+@_reset_endpoint(("email", "code"))
+def reset_validate(profile, entitled, *, email, code):
+    """Validate: is this (email, code) a live pair? Lets the app's screen move on to its new-password step. Does not spend the code."""
+    try:
+        accounts.check_reset_code(email, audience=profile.audience, code=code, entitled=entitled)
+    except accounts.ResetCodeInvalid:
+        return _reset_json({"error": "invalid_code"}, 400)
+    return _reset_json({"valid": True})
+
+
+@_reset_endpoint(("email", "code", "new_password"))
+def reset_complete(profile, entitled, *, email, code, new_password):
+    """Complete: spend the code and set the password. A password the validators refuse is `400 invalid_password` with their messages and the
+    code stays live; any code problem is the one `400 invalid_code`."""
+    try:
+        accounts.complete_reset(email, audience=profile.audience, code=code, new_password=new_password, entitled=entitled)
+    except accounts.ResetCodeInvalid:
+        return _reset_json({"error": "invalid_code"}, 400)
+    except accounts.PasswordRejected as exc:
+        return _reset_json({"error": "invalid_password", "messages": exc.messages}, 400)
+    return _reset_json({"status": "ok"})

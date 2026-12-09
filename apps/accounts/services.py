@@ -4,12 +4,19 @@ The primitives (create_user, set_active, rename, add_membership, end_membership)
 row. They are called only by `apps.access.services` (the single policy path) and by the bootstrap command; a test enforces
 that. Everything else here (authentication, login, set-password) is safe for any caller.
 """
+import hashlib
+import hmac
+import secrets
+from datetime import timedelta
+
 from django.conf import settings
 from django.contrib.auth import authenticate, get_user_model, login as django_login, logout as django_logout
+from django.contrib.auth import password_validation
 from django.contrib.auth.tokens import default_token_generator
 from django.core.exceptions import ValidationError
 from django.core.validators import validate_email
 from django.db import transaction
+from django.db.models import F
 from django.urls import reverse
 from django.utils import timezone
 from django.utils.http import urlsafe_base64_decode, urlsafe_base64_encode
@@ -19,7 +26,7 @@ from apps.core import throttle
 from apps.core.signals import user_deactivated
 from apps.outbox import services as outbox
 
-from .models import Membership
+from .models import Membership, ResetCode
 
 User = get_user_model()
 
@@ -234,3 +241,124 @@ def user_from_token(uidb64: str, token: str):
     if user is None or not user.is_active or not default_token_generator.check_token(user, token):
         return None
     return user
+
+
+# --- password reset for an app's login screen (docs/consumer-contract.md section 9) ---------------------------------------
+# The same lifecycle as the browser flow above (Agora alone changes the password), driven from an app's own screen: Agora mails a short
+# code instead of a link, because the person finishes on the app's screen and Agora renders nothing for it. The caller (apps.oidc) has
+# authenticated the registered login client; this seam owns the code, its limits and the mail.
+CODE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"  # no 0/O/1/I: it is read off an email and typed
+CODE_LENGTH = 8  # 32**8 = 2**40 combinations, behind a 5-guess cap per code and the per-account throttle
+THROTTLE_REQUEST = "reset-code-request"
+THROTTLE_GUESS = "reset-code-guess"
+
+
+class ResetCodeInvalid(AccountsError):
+    """The code is wrong, expired, spent or not this account's: one answer, never which."""
+
+
+class PasswordRejected(AccountsError):
+    def __init__(self, messages: list[str]):
+        super().__init__("; ".join(messages))
+        self.messages = messages
+
+
+def _lock_account(user):
+    """The account row, locked until the surrounding transaction ends. Same shape as tenancy.lock_tenant: take the shared
+    parent row before any child row is locked or written, and read it after the lock so a caller that waited sees what the
+    transaction ahead of it committed. Issue, check and complete all serialize here, so two requests cannot each insert a
+    code the other's void missed, and two completions cannot each hold a different code row and then wait on each other.
+    Needs a transaction (it raises outside one)."""
+    return User.objects.select_for_update().get(pk=user.pk)
+
+
+def _normalize_code(code: str) -> str:
+    return "".join(c for c in (code or "").upper() if c.isalnum())
+
+
+def _code_hash(user, audience: str, code: str) -> str:
+    key = settings.SECRET_KEY.encode()
+    return hmac.new(key, f"reset-code:{user.pk}:{audience}:{_normalize_code(code)}".encode(), hashlib.sha256).hexdigest()
+
+
+def _live_codes(user, audience: str):
+    return ResetCode.objects.filter(user=user, audience=audience, used_at__isnull=True, expires_at__gt=timezone.now(), attempts__lt=settings.RESET_CODE_MAX_ATTEMPTS)
+
+
+def request_reset_code(email: str, *, audience: str, app_name: str, entitled) -> None:
+    """Mail a reset code to the account, if there is one that may use this app. Always returns normally and does the same visible work whether or
+    not the address is known, the account is active, or `entitled(user)` (the caller's "holds a role in this audience") is true. Throttled per
+    account only (the caller is the app's server, whose address says nothing about the person; the app throttles by their address) and every
+    request counts; a throttled request is silently dropped."""
+    email = (email or "").strip().lower()
+    if throttle.is_blocked(THROTTLE_REQUEST, email, None):
+        return
+    throttle.record_failure(THROTTLE_REQUEST, email, None)
+    user = get_by_email(email)
+    if user is None or not user.is_active or not entitled(user):
+        return
+    with transaction.atomic():
+        user = _lock_account(user)  # before the void and the insert, so a second request cannot insert a code this one does not void
+        ResetCode.objects.filter(user=user, audience=audience, used_at__isnull=True).update(used_at=timezone.now())  # a new code voids the old ones
+        code = "".join(secrets.choice(CODE_ALPHABET) for _ in range(CODE_LENGTH))
+        ResetCode.objects.create(user=user, audience=audience, code_hash=_code_hash(user, audience, code), expires_at=timezone.now() + timedelta(minutes=settings.RESET_CODE_MINUTES))
+        shown = f"{code[:4]}-{code[4:]}"
+        outbox.enqueue(
+            user.email,
+            f"Your {app_name} password reset code",
+            f"Hello {user.name},\n\nSomeone (hopefully you) asked to reset your {app_name} password.\n"
+            f"Your reset code is:\n\n    {shown}\n\n"
+            f"Enter it on the {app_name} sign-in screen, with the new password you want. It works once and expires in {settings.RESET_CODE_MINUTES} minutes.\n\n"
+            "If this was not you, ignore this message; your password has not changed.\n",
+            kind="reset-code",
+        )
+
+
+def _verify_code(email: str, audience: str, code: str, entitled):
+    """Inside the caller's transaction: (user, locked code row) when `code` matches this account's newest live code, else None. The account row
+    is locked before the code row. A wrong guess is counted against the account's throttle and against that code, and a blocked account gets None
+    even for the right code (and is not counted again), so nothing leaks. The caller must raise ResetCodeInvalid for None only AFTER its
+    transaction ends, or the count rolls back."""
+    email = (email or "").strip().lower()
+    if throttle.is_blocked(THROTTLE_GUESS, email, None):
+        return None
+    user = get_by_email(email)
+    candidate = _code_hash(user or User(), audience, code)  # an unknown account does the same work
+    row = None
+    if user is not None and user.is_active and entitled(user):
+        user = _lock_account(user)  # before the code row, so two completions cannot each hold a different code
+        row = _live_codes(user, audience).select_for_update().order_by("-id").first()
+    if row is not None and hmac.compare_digest(row.code_hash, candidate):
+        return user, row
+    throttle.record_failure(THROTTLE_GUESS, email, None)
+    if row is not None:
+        ResetCode.objects.filter(pk=row.pk).update(attempts=F("attempts") + 1)
+    return None
+
+
+def check_reset_code(email: str, *, audience: str, code: str, entitled) -> None:
+    """Is this (email, code) a live pair for this app? Does not spend the code. Raises ResetCodeInvalid otherwise."""
+    with transaction.atomic():
+        found = _verify_code(email, audience, code, entitled)
+    if found is None:
+        raise ResetCodeInvalid("invalid")
+
+
+def complete_reset(email: str, *, audience: str, code: str, new_password: str, entitled) -> None:
+    """Spend the code and set the password (Django's validators, the same ones as the browser flow). Raises ResetCodeInvalid for any code
+    problem, PasswordRejected (with the validator's messages) when the password is not acceptable, in which case the code is NOT spent: the
+    person has proven the mailbox and may try another password."""
+    with transaction.atomic():
+        found = _verify_code(email, audience, code, entitled)
+        if found is not None:
+            user, _row = found
+            try:
+                password_validation.validate_password(new_password, user)
+            except ValidationError as exc:
+                raise PasswordRejected(list(exc.messages)) from exc
+            set_password(user, new_password)
+            ResetCode.objects.filter(user=user, used_at__isnull=True).update(used_at=timezone.now())  # this app's and every other app's: the old credential is gone
+            for scope in (THROTTLE_GUESS, "login", "backchannel"):
+                throttle.clear(scope, user.email)  # someone who has just proved the mailbox is not locked out by their own earlier typos
+    if found is None:
+        raise ResetCodeInvalid("invalid")

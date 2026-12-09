@@ -18,4 +18,8 @@ protocol = [
 urlpatterns = [
     path("", include((protocol, "oauth2_provider"), namespace="oauth2_provider")),
     path("sync/v1/feed", views.sync_feed, name="sync_feed"),
+    # The consumer-facing half of "Forgot password?" on an app's own login screen: server to server, registered login clients only.
+    path("backchannel/password-reset/request/", views.reset_request, name="backchannel_reset_request"),
+    path("backchannel/password-reset/validate/", views.reset_validate, name="backchannel_reset_validate"),
+    path("backchannel/password-reset/complete/", views.reset_complete, name="backchannel_reset_complete"),
 ]

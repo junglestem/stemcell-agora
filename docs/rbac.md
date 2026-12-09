@@ -87,6 +87,7 @@ It reads what the migration recorded in its own audit rows and undoes it, in one
 It is idempotent and conservative:
 
 - on a tenant that is already active (hand-repaired, converted by the corrected migration, or restored once already) it changes nothing, and `--slug` and `--owner-email` are ignored, so re-running never hands back access that was revoked later and never renames or assigns an owner without a retirement record;
+- two runs at once are serialised on the tenant row: the first repairs, the second re-reads the committed result, finds the tenant active and changes nothing (neither override is applied);
 - it refuses unless the instance has exactly one tenant and the audit record shows the migration, not a person, retired it; both overrides run only after that check;
 - if the record names no first administrator, it fails and rolls back whole rather than leave an ownerless instance; `--owner-email` names the owner (an active member, and only while the tenant has none).
 

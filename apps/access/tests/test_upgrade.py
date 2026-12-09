@@ -5,6 +5,7 @@ real migration function, and checks what the upgraded instance looks like."""
 import importlib
 import io
 import os
+import threading
 from unittest import mock
 
 from django.apps import apps as live_apps
@@ -12,7 +13,7 @@ from django.core.management import call_command
 from django.core.management.base import CommandError
 from django.db import connection
 from django.db.migrations.loader import MigrationLoader
-from django.test import TestCase
+from django.test import TestCase, TransactionTestCase
 
 from apps.access import services as access
 from apps.access.models import AuditEntry, Grant
@@ -409,3 +410,70 @@ class RestoreSoleTenantTests(TestCase):
         self.assertEqual(tenancy.get_tenant(id=tenant.pk).slug, "acme")
         self.assertTrue(tenancy.get_tenant(id=tenant.pk).is_active)
         self.assertEqual((AuditEntry.objects.count(), Grant.objects.count()), counts)
+
+
+class RestoreSoleTenantConcurrencyTests(TransactionTestCase):
+    """Two overlapping repair runs, each on its own database connection (so each really is a separate transaction). The append-only
+    tables refuse TRUNCATE, which is how a TransactionTestCase resets the database, so those guards are lifted around that reset only."""
+
+    GUARDS = """SELECT c.relname, t.tgname FROM pg_trigger t JOIN pg_class c ON c.oid = t.tgrelid
+                WHERE t.tgfoid = 'agora_forbid_change'::regproc AND (t.tgtype & 32) = 32"""  # tgtype bit 32: fires on TRUNCATE
+
+    def _set_guards(self, action):
+        with connection.cursor() as cur:
+            cur.execute(self.GUARDS)
+            for table, trigger in cur.fetchall():
+                cur.execute(f'ALTER TABLE "{table}" {action} TRIGGER "{trigger}"')
+
+    def _fixture_teardown(self):
+        self._set_guards("DISABLE")
+        try:
+            super()._fixture_teardown()
+        finally:
+            self._set_guards("ENABLE")
+
+    def test_overlapping_runs_with_different_slugs_repair_once_and_the_loser_changes_nothing(self):
+        tenant, *_ = RestoreSoleTenantTests.retired_sole_tenant(self)
+        first_in, second_at_lock, release_first = threading.Event(), threading.Event(), threading.Event()
+        results, errors = {}, []
+        real_replay, real_lock = access._replay_retirement, tenancy.lock_tenant
+
+        def replay(*args, **kwargs):  # the first run holds its transaction open here, after deciding the tenant is inactive
+            if threading.current_thread().name == "first":
+                first_in.set()
+                self.assertTrue(release_first.wait(15))
+            return real_replay(*args, **kwargs)
+
+        def lock(*args, **kwargs):  # tell the test the second run has arrived at the point where it decides
+            if threading.current_thread().name == "second":
+                second_at_lock.set()
+            return real_lock(*args, **kwargs)
+
+        def run(name, slug):
+            try:
+                results[name] = access.restore_sole_tenant(slug=slug)
+            except BaseException as exc:  # reported on the main thread
+                errors.append(exc)
+            finally:
+                connection.close()
+
+        with mock.patch.object(access, "_replay_retirement", replay), mock.patch.object(tenancy, "lock_tenant", lock):
+            first = threading.Thread(target=run, args=("first", "alpha"), name="first")
+            second = threading.Thread(target=run, args=("second", "beta"), name="second")
+            first.start()
+            self.assertTrue(first_in.wait(15))
+            second.start()
+            self.assertTrue(second_at_lock.wait(15))
+            second.join(1)  # the second run must be held at the tenant, not racing past it
+            self.assertTrue(second.is_alive())
+            release_first.set()
+            first.join(30)
+            second.join(30)
+        self.assertEqual(errors, [])
+        self.assertEqual(results["first"].changes[0], "tenant and corporate node reactivated")
+        self.assertEqual(results["second"].changes, [])
+        current = tenancy.get_tenant(id=tenant.pk)
+        self.assertTrue(current.is_active)
+        self.assertEqual(current.slug, "alpha")  # the loser's slug did not replace the winner's
+        for action in ("tenant.restore", "tenant.convert"):
+            self.assertEqual(AuditEntry.objects.filter(action=action).count(), 1, action)

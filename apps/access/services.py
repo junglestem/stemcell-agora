@@ -567,7 +567,8 @@ def restore_sole_tenant(*, slug: str = "", owner_email: str = "") -> RestoreRepo
     """Repair an instance whose ONLY tenant was retired by the original access.0003 (stemcell-agora#32): reactivate it, restore the
     memberships and grants that migration removed (the first administrator becomes the tenant owner), and give a reserved slug a
     proper one. Idempotent: on a tenant that is already active it changes nothing, and neither override is applied (so re-running
-    never undoes a later, deliberate revoke, and never renames or assigns an owner on a tenant the migration did not retire). An
+    never undoes a later, deliberate revoke, and never renames or assigns an owner on a tenant the migration did not retire), and that
+    includes a run that lost a race to a concurrent repair: the tenant row is locked before its state is read. An
     instance converted by the corrected migration needs no repair. All or nothing, one actor-less audit row per change. Refuses
     unless the tenant is the instance's only one, and unless the record shows the migration (not a person) retired it. Both
     overrides run only after that check. Fails, rolling back, if the tenant would be left without an owner: pass `owner_email`
@@ -575,7 +576,9 @@ def restore_sole_tenant(*, slug: str = "", owner_email: str = "") -> RestoreRepo
     tenants = tenancy.list_tenants()
     if len(tenants) != 1:
         raise PolicyDenied("not_sole_tenant", "This repair is for an instance with exactly one tenant.")
-    tenant = tenants[0]
+    # Lock the row, then decide. Two runs that read the tenant as inactive before either wrote would both replay the retirement
+    # (a second rename over the first, a doubled audit trail). The lock serialises them and the loser re-reads the winner's commit.
+    tenant = tenancy.lock_tenant(tenants[0].pk)
     report = RestoreReport(tenant)
     # Already active: this is not the retired tenant the command repairs. Return before either override so an ordinary
     # sole tenant cannot be renamed, and a member cannot be minted into an owner, with no retirement record.

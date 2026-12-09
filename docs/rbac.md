@@ -54,11 +54,40 @@ Licensing or entitlements (owner ruling: billing lives outside the app); TOTP/2F
 
 ## Upgrading an instance that was bootstrapped with the platform layer
 
-Migrations `access.0003_retire_platform_layer` then `tenancy.0003_remove_is_platform` run with the normal deploy (`migrate` is the pre-deploy step). They retire the old construct as **data** and mint no authority:
+Migrations `access.0003_retire_platform_layer` then `tenancy.0003_remove_is_platform` run with the normal deploy (`migrate` is the pre-deploy step). They retire the old construct as **data**. What `access.0003` does depends on the shape of the instance (stemcell-agora#32):
+
+**A. The platform tenant sits alongside a separate client tenant** (the case the removal was written for). Nothing is minted:
 
 - every grant of `agora.platform_admin` / `agora.platform_support` is revoked (one actor-less audit entry each, `detail.via = "migration"`);
 - every active membership in the platform tenant ends (audited), and the platform tenant and its corporate node are **retired**, not deleted (audit rows reference them);
 - the `is_platform` column and its uniqueness constraint are dropped. The tenant stays in the database as an ordinary retired tenant (slug `platform`) and appears in the identity feed as `is_active: false`; the tenant object no longer carries `is_platform` ([sync-feed.md](sync-feed.md));
 - the client tenant, its owner, its grants and everything else are untouched.
 
-The first platform administrator's account survives intact (same id and `sub`, still active, still able to sign in, full audit history) but holds **no standing**: no membership, no grant, no tenant visible in the console. Nothing converts them into a client-tenant member. If jungleSTEM needs in-app access, the client's tenant owner invites them and grants `agora.tenant_admin`. `bootstrap_tenant` refuses on an upgraded instance (a tenant exists).
+The first platform administrator's account survives intact (same id and `sub`, still active, still able to sign in, full audit history) but holds **no standing**: no membership, no grant, no tenant visible in the console. Nothing converts them into a client-tenant member. If jungleSTEM needs in-app access, the client's tenant owner invites them and grants `agora.tenant_admin`.
+
+**B. The platform tenant is the only tenant** (a single-tenant stack bootstrapped with `bootstrap_platform`, where the client's own tenant carried the platform flag; jungleSTEM's own stack). The tenant is **converted**, not retired, because retiring the only tenant leaves no owner, no members and no way back in the app:
+
+- the tenant, its corporate node, every membership and every grant of a role that still exists stay exactly as they are (for example `moab.owner`);
+- each `agora.platform_admin` grant is **replaced** by `agora.tenant_owner` at the corporate node, granted by no one, as `provision_tenant` does at bootstrap (a revoke and an add, both audited). Same person, same standing, minus a reach above the tenant that no longer exists; nobody else gains anything;
+- each `agora.platform_support` grant is revoked and replaced by nothing (the person keeps their membership);
+- the reserved slug `platform` becomes one derived from the tenant's name (the tenant id is unchanged), the platform flag is cleared, and one `tenant.convert` audit entry records it.
+
+`bootstrap_tenant` refuses on an upgraded instance (a tenant exists).
+
+### An instance that already ran the original migration (stemcell-agora#32)
+
+Version 1 of `access.0003` treated path B like path A: on the jungleSTEM stack (Dec 8, 2026) it retired the only tenant, revoked the owner's grants and ended the memberships. Migrations do not re-run, so an instance in that state is repaired from the shell, once:
+
+```
+python manage.py restore_sole_tenant [--slug …] [--owner-email …]
+```
+
+It reads what the migration recorded in its own audit rows and undoes it, in one transaction: the tenant and corporate node are reactivated, the memberships the migration ended come back (a person who had already left before it ran stays gone), the grants it revoked are re-made (`agora.platform_admin` as `agora.tenant_owner`; `agora.platform_support` is reported and not restored), and the reserved slug is replaced. Each change is an actor-less `management command` audit entry.
+
+It is idempotent and conservative:
+
+- on a tenant that is already active (hand-repaired, converted by the corrected migration, or restored once already) it changes nothing, so re-running never hands back access that was revoked later;
+- it refuses unless the instance has exactly one tenant and the audit record shows the migration, not a person, retired it;
+- if the record names no first administrator, it fails and rolls back whole rather than leave an ownerless instance; `--owner-email` names the owner (an active member, and only while the tenant has none).
+
+An instance already repaired by hand needs nothing.

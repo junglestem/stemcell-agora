@@ -124,6 +124,20 @@ def set_tenant_active(tenant: Tenant, active: bool) -> Tenant:
     return tenant
 
 
+@transaction.atomic
+def set_tenant_slug(tenant: Tenant, slug: str) -> Tenant:
+    slug = slugify(slug)[:40]
+    if not slug:
+        raise TenancyError("The tenant needs a slug.")
+    try:
+        with transaction.atomic():
+            tenant.slug = slug
+            tenant.save(update_fields=["slug"])
+    except IntegrityError as exc:
+        raise TenancyError("A tenant with that slug exists.") from exc
+    return tenant
+
+
 def tenants_by_ids(ids) -> dict:
     return {t.pk: t for t in Tenant.objects.filter(pk__in=list(ids))}
 

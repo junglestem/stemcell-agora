@@ -96,9 +96,7 @@ def home(request):
 # --- tenant scope ---------------------------------------------------------------------------------------------------------------
 @tenant_scope
 def tenant_home(request):
-    tree = [(n, [c for c in tenancy.nodes_of(request.tenant) if c.parent_id == n.pk]) for n in tenancy.nodes_of(request.tenant) if n.parent_id is None]
-    return render(request, "console/tenant_home.html", base_context(
-        request, tree=tree, member_count=len(accounts.members_of(request.tenant, active_only=True)) if "identity.view" in request.perms_anywhere else None))
+    return render(request, "console/tenant_home.html", base_context(request))
 
 
 def _site_rows(request):

@@ -1,14 +1,2 @@
 {% extends "console/base.html" %}
 {% block title %}{{ tenant.name }} · Agora{% endblock %}
-{% block content %}
-<h1>{{ tenant.name }}{% if not tenant.is_active %} <span class="badge off">retired</span>{% endif %}</h1>
-<h2>Org tree</h2>
-<ul class="tree">
-{% for root, kids in tree %}
-  <li><strong>{{ root.name }}</strong> <span class="muted">corporate</span>
-    <ul class="tree">{% for k in kids %}<li>{{ k.name }}{% if not k.is_active %} <span class="badge off">retired</span>{% endif %}</li>{% empty %}<li class="muted">No sites.</li>{% endfor %}</ul>
-  </li>
-{% endfor %}
-</ul>
-{% if member_count is not None %}<p>{{ member_count }} active member{{ member_count|pluralize }}. <a href="{% url 'console:people' tenant.slug %}">People</a></p>{% endif %}
-{% endblock %}

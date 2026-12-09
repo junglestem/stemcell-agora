@@ -263,6 +263,15 @@ class PasswordRejected(AccountsError):
         self.messages = messages
 
 
+def _lock_account(user):
+    """The account row, locked until the surrounding transaction ends. Same shape as tenancy.lock_tenant: take the shared
+    parent row before any child row is locked or written, and read it after the lock so a caller that waited sees what the
+    transaction ahead of it committed. Issue, check and complete all serialize here, so two requests cannot each insert a
+    code the other's void missed, and two completions cannot each hold a different code row and then wait on each other.
+    Needs a transaction (it raises outside one)."""
+    return User.objects.select_for_update().get(pk=user.pk)
+
+
 def _normalize_code(code: str) -> str:
     return "".join(c for c in (code or "").upper() if c.isalnum())
 
@@ -289,6 +298,7 @@ def request_reset_code(email: str, *, audience: str, app_name: str, entitled) ->
     if user is None or not user.is_active or not entitled(user):
         return
     with transaction.atomic():
+        user = _lock_account(user)  # before the void and the insert, so a second request cannot insert a code this one does not void
         ResetCode.objects.filter(user=user, audience=audience, used_at__isnull=True).update(used_at=timezone.now())  # a new code voids the old ones
         code = "".join(secrets.choice(CODE_ALPHABET) for _ in range(CODE_LENGTH))
         ResetCode.objects.create(user=user, audience=audience, code_hash=_code_hash(user, audience, code), expires_at=timezone.now() + timedelta(minutes=settings.RESET_CODE_MINUTES))
@@ -305,9 +315,10 @@ def request_reset_code(email: str, *, audience: str, app_name: str, entitled) ->
 
 
 def _verify_code(email: str, audience: str, code: str, entitled):
-    """Inside the caller's transaction: (user, locked code row) when `code` matches this account's newest live code, else None. A wrong guess is
-    counted against the account's throttle and against that code, and a blocked account gets None even for the right code (and is not counted
-    again), so nothing leaks. The caller must raise ResetCodeInvalid for None only AFTER its transaction ends, or the count rolls back."""
+    """Inside the caller's transaction: (user, locked code row) when `code` matches this account's newest live code, else None. The account row
+    is locked before the code row. A wrong guess is counted against the account's throttle and against that code, and a blocked account gets None
+    even for the right code (and is not counted again), so nothing leaks. The caller must raise ResetCodeInvalid for None only AFTER its
+    transaction ends, or the count rolls back."""
     email = (email or "").strip().lower()
     if throttle.is_blocked(THROTTLE_GUESS, email, None):
         return None
@@ -315,6 +326,7 @@ def _verify_code(email: str, audience: str, code: str, entitled):
     candidate = _code_hash(user or User(), audience, code)  # an unknown account does the same work
     row = None
     if user is not None and user.is_active and entitled(user):
+        user = _lock_account(user)  # before the code row, so two completions cannot each hold a different code
         row = _live_codes(user, audience).select_for_update().order_by("-id").first()
     if row is not None and hmac.compare_digest(row.code_hash, candidate):
         return user, row

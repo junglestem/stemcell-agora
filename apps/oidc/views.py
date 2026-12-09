@@ -6,7 +6,7 @@ from django.conf import settings
 from django.http import HttpResponseRedirect, JsonResponse
 from django.utils import timezone
 from django.views.decorators.csrf import csrf_exempt
-from django.views.decorators.http import require_POST, require_safe
+from django.views.decorators.http import require_safe
 from oauth2_provider.exceptions import OAuthToolkitError
 from oauth2_provider.oauth2_backends import get_oauthlib_core
 from oauth2_provider.views import AuthorizationView, ConnectDiscoveryInfoView
@@ -153,12 +153,18 @@ def _reset_json(payload: dict, status=200):
 
 
 def _reset_endpoint(fields: tuple):
-    """Shared shell: POST only, no CSRF (a server-to-server call with no cookie), the client authenticated, the named form fields present."""
+    """Shared shell: POST only, no CSRF (a server-to-server call with no cookie), the client authenticated, the named form fields present.
+
+    A wrong method is answered here, not by @require_POST. That decorator returns Django's HTML 405 before this shell can set the JSON body
+    and Cache-Control: no-store that docs/consumer-contract.md section 9 requires of every response."""
     def decorate(view):
         @csrf_exempt
-        @require_POST
         @functools.wraps(view)
         def wrapped(request):
+            if request.method != "POST":
+                response = _reset_json({"error": "method_not_allowed"}, 405)
+                response["Allow"] = "POST"
+                return response
             profile = _login_client(request)
             if profile is None:
                 response = _reset_json({"error": "invalid_client"}, 401)

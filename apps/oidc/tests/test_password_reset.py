@@ -108,7 +108,11 @@ class ResetCoordinationTests(TestCase):
         self.assertEqual(OutboxMessage.objects.count(), 1)
 
     def test_post_only_and_nothing_is_cached(self):
-        self.assertEqual(self.client.get(REQUEST).status_code, 405)
+        for path in (REQUEST, VALIDATE, COMPLETE):
+            for method in ("get", "put", "delete"):
+                response = getattr(self.client, method)(path)
+                self.assertEqual((response.status_code, response.json(), response["Allow"], response["Cache-Control"]), (405, {"error": "method_not_allowed"}, "POST", "no-store"), (method, path))
+                self.assertIn("application/json", response["Content-Type"])
         response = self.call(REQUEST, email="ann@acme.example")
         self.assertEqual(response["Cache-Control"], "no-store")
 

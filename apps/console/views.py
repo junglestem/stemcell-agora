@@ -43,9 +43,25 @@ def tenant_scope(view):
     return wrapper
 
 
+# Rail section for the current view. Sub-pages stay on their section (a person is still People).
+_NAV_SECTION = {
+    "home": "home", "tenant": "tenant",
+    "people": "people", "invite": "people", "person": "people", "roles_for": "people",
+    "grant_add": "people", "grant_revoke": "people", "member_remove": "people", "account_state": "people",
+    "sites": "sites", "site_create": "sites", "site_retire": "sites",
+    "locations": "locations", "location_create": "locations", "location_edit": "locations", "location_archive": "locations",
+    "tenant_audit": "audit",
+}
+
+
 def base_context(request, **extra) -> dict:
     """Navigation and capability flags every page shares. Templates render a section or control only if its flag is true."""
-    ctx = {"tenant": None, "visible_tenants": access.visible_tenants(request.user)}
+    match = getattr(request, "resolver_match", None)
+    ctx = {
+        "tenant": None,
+        "visible_tenants": access.visible_tenants(request.user),
+        "nav_current": _NAV_SECTION.get(match.url_name if match else "", ""),
+    }
     tenant = getattr(request, "tenant", None)
     if tenant is not None:
         pa = request.perms_anywhere

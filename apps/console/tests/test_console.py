@@ -54,6 +54,15 @@ class ChromeTests(ConsoleBase):
         order = re.findall(r'data-app-id="(\w+)"', body)
         self.assertEqual(order, ["agora", "moab", "canopy", "bazaar"])
         self.assertLess(body.index("app-switcher"), body.index('class="profile"'))
+        self.assertIn('id="profile-button"', body)
+        switcher_end = body.index("</nav>", body.index("app-switcher"))
+        between = body[switcher_end:body.index('class="profile"')]
+        self.assertNotIn("<a ", between)
+        self.assertNotIn("<button", between)
+        menu = body[body.index('id="profile-menu"'):body.index("</header>")]
+        self.assertIn("Sign out", menu)
+        self.assertIn('<aside class="sidebar"', body)
+        self.assertIn('aria-current="page"', body)
         self.assertEqual(body.count('<em class="brand-tagline">smarter systems, brilliant business.</em>'), 1)
         self.assertLess(body.index("brand-tagline"), body.index("app-switcher"))
         self.assertIn('aria-current="true"', body)

@@ -31,10 +31,13 @@ ROLES = {"canopy": ("canopy.manager", "canopy.viewer"), "moab": ("moab.owner", "
 
 
 class DeclarationTests(SimpleTestCase):
-    def test_the_example_declares_moab_and_canopy_each_as_web_plus_sync(self):
+    def test_the_example_declares_moab_and_canopy_each_as_login_plus_web_plus_sync(self):
         got = {d.id: (d.kind, d.audience, d.scopes) for d in clients.parse(SHIPPED)}
         full, web = ("sync:read", "sync:credentials"), ("openid", "profile", "email")
-        self.assertEqual(got, {"canopy": ("web", "canopy", web), "canopy-sync": ("sync", "canopy", full), "moab": ("web", "moab", web), "moab-sync": ("sync", "moab", full)})
+        self.assertEqual(got, {
+            "canopy-login": ("login", "canopy", web), "canopy": ("web", "canopy", web), "canopy-sync": ("sync", "canopy", full),
+            "moab-login": ("login", "moab", web), "moab": ("web", "moab", web), "moab-sync": ("sync", "moab", full),
+        })
 
     def test_the_declared_callbacks_are_the_ones_the_contract_page_documents(self):
         for d in clients.parse(SHIPPED):
@@ -77,11 +80,27 @@ class ConsumerStoryTests(TestCase):
         self.assertEqual(doc["code_challenge_methods_supported"], ["S256"])
         self.assertEqual(set(doc["token_endpoint_auth_methods_supported"]), {"client_secret_post", "client_secret_basic"})
         self.assertTrue({"sub", "email", "name", "grants"} <= set(doc["claims_supported"]))
-        self.assertTrue({"authorization_code", "refresh_token", "client_credentials"} <= set(doc["grant_types_supported"]))
+        self.assertTrue({"authorization_code", "refresh_token", "client_credentials", "password"} <= set(doc["grant_types_supported"]))
         self.assertTrue(doc["authorization_response_iss_parameter_supported"])
         self.assertNotIn("end_session_endpoint", doc)
         for key in ("authorization_endpoint", "token_endpoint", "userinfo_endpoint", "jwks_uri"):
             self.assertTrue(doc[key].startswith(settings.AGORA_ISSUER + "/"), key)
+
+    def test_back_channel_login_from_the_shipped_declaration_names_the_same_identity_the_cache_holds(self):
+        """The app's own login screen (docs/consumer-contract.md section 3): validate typed credentials, resolve `sub`, authorize from the cache."""
+        for audience in ("canopy", "moab"):
+            with self.subTest(audience=audience):
+                login = f"{audience}-login"
+                ok = self.client.post("/token/", {"grant_type": "password", "username": "ann@acme.example", "password": testkit.PASSWORD, "scope": "openid profile email", "client_id": login, "client_secret": self.secrets[login]})
+                self.assertEqual(ok.status_code, 200, ok.content)
+                info = self.client.get("/userinfo/", **bearer(ok.json()["access_token"])).json()
+                cache = ReferenceCache()
+                cache.pull(self.client, self.sync_token(audience))
+                self.assertEqual(info["sub"], str(self.ann.pk))
+                self.assertEqual(cache.claims(info["sub"])["grants"], info["grants"])  # the app signs in on Agora's word and authorizes from the cache
+                self.assertEqual(set(info["grants"]), set(ROLES[audience]))
+                bad = self.client.post("/token/", {"grant_type": "password", "username": "ann@acme.example", "password": "wrong password entirely", "client_id": login, "client_secret": self.secrets[login]})
+                self.assertEqual((bad.status_code, bad.json()["error"]), (400, "invalid_grant"))
 
     def test_the_whole_story_for_each_audience(self):
         for audience in ("canopy", "moab"):

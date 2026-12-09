@@ -6,7 +6,7 @@ The shapes quoted here are checked against the live feed by `apps/oidc/tests/tes
 
 ## What the feed is
 
-Agora is the **only writer** of users, tenants, org nodes and grants. A client app (Moab, Canopy) keeps a **read-only local cache** of the part of that data it needs, filled by pulling this feed. The cache exists for two things: authorization claims for sessions the client has already established, and, during an Agora outage, signing users in without Agora (ruling 5a).
+Agora is the **only writer** of users, tenants, org nodes and grants. A client app (Moab, Canopy) keeps a **read-only local cache** of the part of that data it needs, filled by pulling this feed. The cache exists for two things: authorization claims for sessions the client has already established, and, during an Agora outage, signing users in without Agora (ruling 5a), silently, through the same login screen the app always shows ([consumer-contract.md](consumer-contract.md) section 6).
 
 - One-directional: nothing a client sends changes Agora. The only write path into the cache is the sync worker.
 - Two paths, one page. Changes are **pushed** to the consumer as they commit ([sync-push.md](sync-push.md)); this endpoint is **pulled** for the first fill, after a reset, to close a gap the push showed, and as a slow safety check. A pushed page and a pulled page have exactly the same shape, built by the same code, and are applied by the same rule (below). A client that was down catches up from its cursor by either path.
@@ -141,13 +141,13 @@ The cache is local tables in the client's own database. Suggested shape (names a
 | `identity_tenant` | `id` | slug, name, is_active |
 | `identity_node` | `id` | tenant_id, parent_id, kind, name, is_active |
 | `identity_user` | `sub` | email (lower-case, indexed), name, is_active, password_hash (nullable), tenants (array or join table), grants (JSON) |
-| `identity_sync_state` | single row | cursor, epoch, `max_age_seconds` (from `policy`), `last_contact_at`, `outage_since`, `reconcile_needed`, last_error |
+| `identity_sync_state` | single row | cursor, epoch, `max_age_seconds` (from `policy`), `last_synced_at`, `outage_since`, `outage_duration`, `reconcile_needed`, last_error |
 
-**Read-only means enforced, not intended.** S0 proved the shape: the client's web process connects with a database role that has `SELECT` only on these tables, and a separate sync process connects as the writer role. A web-process bug or an injection then cannot mint a user or a grant. The client has **no local user table, no `django.contrib.auth` users, and no local grant editor**: a session identifies a `sub`, and everything else is read from the cache or from the ID token claims. Do not use `mozilla-django-oidc`'s default backend: it creates users on first login, which is the write path ruling 5 forbids.
+**Read-only means enforced, not intended.** S0 proved the shape: the client's web process connects with a database role that has `SELECT` only on these tables, and a separate sync process connects as the writer role. A web-process bug or an injection then cannot mint a user or a grant. The client has **no local user table, no `django.contrib.auth` users, and no local grant editor**: a session identifies a `sub`, and everything else is read from the cache or, for the sign-in itself, from `/userinfo/`. The app's login runs on Django's built-in auth machinery over this cache (a backend whose user object is keyed by `sub`), never on a backend that creates users on first login (`mozilla-django-oidc`'s default does): that is the write path ruling 5 forbids.
 
 ## Cached login (ruling 5a): signing in when Agora is down
 
-Normal sign-in is OIDC authorization code with PKCE against Agora. Only when Agora is **unreachable** (connection refused, timeout, or 5xx from the issuer; a 4xx such as `login_required` or `access_denied` is Agora answering, not an outage) may the client offer its local form, and only if `sync:credentials` is in use:
+Normal sign-in is the app's own login screen validating the typed credentials against Agora back-channel (the password grant of [consumer-contract.md](consumer-contract.md) section 3). Only when Agora is **unreachable** (connection refused, timeout, or 5xx from the issuer; a 4xx such as `invalid_grant` is Agora answering, not an outage) does the app authenticate against its cache instead, **silently** (the same form and no visible difference; no MFA step in this mode), and only if `sync:credentials` is in use:
 
 ```
 cached_login(email, password):
@@ -162,9 +162,9 @@ cached_login(email, password):
 
 - Verify with Django's `check_password` or an equivalent PBKDF2-SHA256 implementation. **PBKDF2-SHA256 is the only algorithm Agora issues** (its hashers are pinned), so a client needs no other. If the iteration count in a hash exceeds what the client is willing to spend, refuse the hash rather than skip the check.
 - A user with no grant in the app has `password_hash: null`, which is why they cannot cached-login: they were never entitled to the app.
-- Cache-mode sessions re-read the cache on every request, so a deactivation or revocation that has synced takes effect at the next request. Sessions that came through OIDC carry ID-token claims and refresh through the token endpoint when Agora is up.
-- **The freshness limit** is the owner's (ruling of Dec 8, 2026): **8 hours by default**, provisioned on Agora per deployment (`CACHED_LOGIN_MAX_AGE_SECONDS`) and carried in every page as `policy.cached_login_max_age_seconds`. It counts **reachable-but-unsynced time only**: `age = (outage_since or now) - last_contact_at`, so the clock is **suspended while Agora is unreachable** (an outage never locks anyone out) and freshness evaluation resumes from the first contact after restoration. The exact rule, what counts as contact, and its application to existing cache-mode sessions are in [sync-push.md](sync-push.md), section 8. The client should expose `age` to its operators.
-- Keep CSRF protection and the same login throttle on this form. Do not log the password or the hash.
+- Cache-mode sessions re-read the cache on every request, so a deactivation or revocation that has synced takes effect at the next request. So do sessions that began with a back-channel validation: both identify a `sub` and nothing else, and the app holds no token for either.
+- **The freshness limit** is the owner's (ruling of Dec 8, 2026): **8 hours by default**, provisioned on Agora per deployment (`CACHED_LOGIN_MAX_AGE_SECONDS`) and carried in every page as `policy.cached_login_max_age_seconds`. It counts **reachable-but-unsynced time only**: `age = (outage_since or now) - last_synced_at - outage_duration`, so the clock is **suspended while Agora is unreachable** (an outage never locks anyone out) and freshness evaluation resumes from the first contact after restoration. The exact rule, what counts as contact, and its application to existing cache-mode sessions are in [sync-push.md](sync-push.md), section 8. The client should expose `age` to its operators.
+- Keep CSRF protection and the same login throttle on this form. Do not log the password or the hash. A password changed at Agora during an outage is not in the cache yet: the last synced hash rules until the cache catches up.
 
 ## Limits that are inherent to the design (do not engineer around them silently)
 

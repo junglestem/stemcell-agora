@@ -6,7 +6,7 @@ Status: v1 of the push, Agora side built and tested. Audience: the Canopy receiv
 
 - **Push-on-change is the mechanism.** Agora pushes every identity change and every revocation to a registered consumer as it commits. It is less chatty than polling and it is what carries the revocation guarantee of issue #9.
 - **Pull is for initial sync and recovery only.** `GET /sync/v1/feed` stays, unchanged in purpose: a consumer's first fill, a reset, a detected gap, and a slow safety check. It is **not** the change path: a consumer does not poll it on an interval to learn changes.
-- **Outage never locks users out.** The cached-login age limit does not run while Agora is unreachable (see "Freshness" below).
+- **Outage never locks users out.** The cached-login age limit does not run while Agora is unreachable (see "Freshness" below). Since Dec 9, 2026 that cached login is **silent**: it is the fallback behind the app's own login screen, not a separate form ([consumer-contract.md](consumer-contract.md) section 6).
 
 ## The idea in one paragraph
 
@@ -174,26 +174,26 @@ A consumer knows it is out of step from any of:
 
 Each is answered the same way: **pull from the cursor** per the loop in [sync-feed.md](sync-feed.md) until `has_more` is false (a reset pulls from zero). A pull is just pages applied by the same rule, so a push arriving in the middle is harmless.
 
-A pull that cannot reach Agora (refused, timeout, DNS, 5xx; [consumer-contract.md](consumer-contract.md) section 6) is an **outage**, not a fault in the consumer: keep serving the cache and keep trying; the next push or successful pull ends it.
+A pull **or a back-channel sign-in call** that cannot reach Agora (refused, timeout, DNS, 5xx; [consumer-contract.md](consumer-contract.md) section 6) is an **outage**, not a fault in the consumer: keep serving the cache and keep trying; the next push or successful pull ends it.
 
 ## 7. Revocation: what a pushed user row obliges
 
 The revocation guarantee is: **a change made in Agora takes effect in the consumer on that user's next request, within seconds while the consumer is connected, not at the next token expiry.**
 
-On applying a user row, the consumer must act on **every session of that `sub`**, whether it began through OIDC or through cached login:
+On applying a user row, the consumer must act on **every session of that `sub`**, whether it began with a back-channel validation by Agora or with a silent cached login:
 
 | The row says | The consumer |
 | --- | --- |
 | `is_active: false`, or `grants` has no role of this app (`{}`) | **Ends every session of that user now**, and refuses cached login. |
-| `grants` differ from before | The very next request is authorized against the new grants. Authorization reads `grants` **from the cache**, not from the ID token claims captured at sign-in (a session identifies a `sub` and nothing else). |
+| `grants` differ from before | The very next request is authorized against the new grants. Authorization reads `grants` **from the cache**, not from the claims captured at sign-in (a session identifies a `sub` and nothing else; the claims read at sign-in served that sign-in only). |
 | `password_hash` changed | The next cached login checks the new hash only. |
 
-The feed is the single source of authorization once a session exists; the ID token's `grants` serve the first request and a cache that has never synced. Online, Agora also revokes the user's refresh tokens at deactivation, so a refresh answers `invalid_grant` ([consumer-contract.md](consumer-contract.md) section 3); that remains the backstop when the push path is down (revocation latency then is the token lifetime, as in v1).
+The feed is the single source of authorization once a session exists; the `grants` returned at sign-in (`/userinfo/`) serve that first request and a cache that has never synced. An app holds no token for an established session (the back-channel token is revoked once the identity is read, [consumer-contract.md](consumer-contract.md) section 3), so there is no refresh to fail: **when the push path is down the backstop is the reconcile pull** (below) and the app's own session lifetime.
 
 | Situation | Time from the change to the user losing access in the consumer |
 | --- | --- |
 | Consumer connected (the normal case) | Seconds: commit, `NOTIFY`, push, apply; the next request. |
-| Push path broken, Agora up | Up to three heartbeat intervals to notice the silence, then one pull; and the token lifetime as the outer bound for an OIDC session. |
+| Push path broken, Agora up | Up to three heartbeat intervals to notice the silence, then one pull (and at worst the 15-minute safety reconcile); the app's session lifetime is the outer bound. |
 | Agora down (outage) | Not deliverable: the consumer cannot hear the change. This is the inherent window ([sync-feed.md](sync-feed.md), Limits), bounded by what had synced before the outage. |
 
 ## 8. Freshness of cached login (owner ruling, Dec 8, 2026)
@@ -201,21 +201,21 @@ The feed is the single source of authorization once a session exists; the ID tok
 Cached login (ruling 5a) refuses when the cache has gone too long without being confirmed current. The rule:
 
 - **The limit** is `policy.cached_login_max_age_seconds`, carried in **every** page (pushed or pulled). It is provisioned on Agora, once per deployment: `CACHED_LOGIN_MAX_AGE_SECONDS`, **default 28800 (8 hours)**, set in the Blueprint's shared env group. The consumer uses the value from the last page it applied; it should not hardcode one, and may expose a local override (default: none) only if the owner asks for per-app divergence.
-- **What is counted** is **reachable-but-unsynced** time only. The consumer keeps two timestamps: `last_contact_at`, the last moment it was confirmed current (a verified push that left it in step with `head`, a heartbeat while in step, or a pull that ended with `has_more` false); and `outage_since`, set when a reconciliation pull fails as an outage (above) and cleared by the next contact.
+- **What is counted** is **reachable-but-unsynced** time only. Track `last_synced_at` (when a verified push or heartbeat confirmed the cache was at `head`, or a pull finished catching up), `outage_since` (the start of an open outage), and `outage_duration` (the total duration of completed outages since `last_synced_at`).
 
   ```
-  age = (outage_since or now) - last_contact_at
-  cached login (and every request of a cache-mode session) is refused when age > limit, or when there has never been a contact
+  age = (outage_since or now) - last_synced_at - outage_duration
+  cached login (and every request of a cache-mode session) is refused when age > limit, or when the cache has never been confirmed current
   ```
-- **The clock is suspended while Agora is unreachable**: `age` stops growing at `outage_since`, so an outage of any length never locks anyone out.
-- **When Agora is restored**, the first contact (the next push, or the pull the consumer runs on noticing) sets `last_contact_at` and clears `outage_since`: sync resumes, and freshness evaluation resumes **from the restored contact** (age 0). The consumer's catch-up is the ordinary stream or pull.
+- **During an outage**, the first failed reconciliation pull or back-channel sign-in call that meets the outage definition sets `outage_since`. The clock stays paused for the duration of the outage.
+- **When Agora answers again**, a response establishing reachability (including a back-channel 2xx or 4xx) adds the elapsed outage to `outage_duration` and clears `outage_since`. Age resumes from its pre-outage value. When sync confirms the cache is current, set `last_synced_at` and clear both outage fields, resetting age to zero.
 - Reachable but unsynced is exactly the case the limit exists for: Agora answers but the cache is not being brought current (a rotated sync secret, a broken receiver, a subscription dropped). The age then grows until the cache is refused.
 - Reading: the limit applies to **new cached logins and to existing cache-mode sessions alike** (those re-read the cache on every request, and a stale cache is stale for both). The owner's ruling speaks of "cached-login freshness"; this is the consistent reading and is flagged on the issue for confirmation.
 
 ## 9. Security of the push
 
 - **Authenticity** is the signature. The receiver has no other authentication, so it must verify before it does anything else, and reject on any failure. It is reachable by anyone who can reach the URL: keep the body cap, do no work before verification beyond reading the body, and rate-limit by source if the platform allows.
-- **No shared secret** exists to provision or leak: the receiver needs only the public JWKS it already fetches for ID tokens.
+- **No shared secret** exists to provision or leak: the receiver needs only the public JWKS, which it fetches to verify the signature.
 - **Replay**: a captured push can be replayed to the receiver for `exp` (five minutes). The apply rule makes a replayed page STALE (ignored) unless the consumer has not moved since, in which case the page is the genuine next change applied a little early. One residual: a replay of a push from **before** an epoch change, within five minutes of it, makes a consumer reset and refill. That costs one pull, and cannot grant or keep access.
 - **Transport**: https only, certificate verified, redirects not followed by Agora. The push URL is on `.jstem.io` by construction.
 - **Credential data in the body.** A push to a consumer with `sync:credentials` carries `password_hash` (PBKDF2-SHA256) for users entitled to that app, exactly as the feed does, over TLS to a URL the owner declared. If that is not acceptable for a deployment, drop `sync:credentials` from the sync client (no hashes anywhere, no cached login).
@@ -248,7 +248,7 @@ A consumer PR is conformant when each of these is true, and says where:
 2. Has one `apply(page)` used by both the receiver and the pull loop, with the rule of section 3, in one transaction with the cursor row locked (all five outcomes: applied, stale, gap, reset, and the epoch check first).
 3. Replies `200 {"cursor": <its cursor after processing>}` to every verified push.
 4. Ends all sessions of a user whose row is inactive or has no role of the app, and authorizes from the cache's `grants` (section 7); checked by a test that applies a deactivation push and then makes a request with an established session.
-5. Tracks `last_contact_at` and `outage_since`, uses `policy.cached_login_max_age_seconds`, and refuses cached login and cache-mode requests by the formula of section 8; a test shows an outage of days does not refuse and 8 h of reachable-but-unsynced time does.
+5. Tracks `last_synced_at`, `outage_since`, and `outage_duration`, uses `policy.cached_login_max_age_seconds`, and refuses cached login and cache-mode requests by the formula of section 8; a test shows an outage of days does not refuse and 8 h of reachable-but-unsynced time does.
 6. Runs a reconcile pull on the five triggers of section 6, including silence of `3 × heartbeat_seconds`, and treats an unreachable Agora as an outage, not an error.
 7. The receiver endpoint is POST-only, body-capped, writes only through the sync process's writer role (the web process stays `SELECT`-only on the cache), and logs no bodies.
 8. The path it mounts is the one in the clients file.

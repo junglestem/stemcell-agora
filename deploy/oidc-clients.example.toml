@@ -1,5 +1,6 @@
-# The client declarations for one stack's Agora: Moab and Canopy, each as a relying party (web) plus its identity-feed cache (sync).
-# Secret-free by design; client secrets live in the vault (docs/oidc-clients.md). Issue #8.
+# The client declarations for one stack's Agora: Moab and Canopy, each as a login screen (login: the back-channel credential check its own
+# sign-in form calls, issue #34), a relying party (web: the redirect flow, superseded for sign-in by the login client but still registered) and
+# its identity-feed cache (sync). Secret-free by design; client secrets live in the vault (docs/oidc-clients.md). Issue #8.
 #
 # Use: copy this file, replace every <stack> with the stack's name (the FQDNs are agora.<stack>.jstem.io, moab.<stack>.jstem.io,
 # canopy.<stack>.jstem.io), and point OIDC_CLIENTS_FILE at the copy (a Render secret file). An unedited copy is refused by the
@@ -16,6 +17,16 @@
 # out below because a subscription before the app has built its receiver only produces failed deliveries; uncomment it (and replace <stack>)
 # when the app's receiver is deployed. The host must be a DNS name under .jstem.io (identity data is never pushed anywhere else), https only.
 
+# A `login` client is how an app's OWN login screen validates what the user typed: the app's server posts the credentials to Agora's token
+# endpoint (OAuth password grant) with this client's id and secret, and gets back the identity (docs/consumer-contract.md section 3). It takes no
+# redirect URI, can ask only for openid/profile/email, and is the only kind that may use the password grant.
+
+[[clients]]
+id = "canopy-login"
+name = "Canopy login screen"
+kind = "login"
+audience = "canopy"
+
 [[clients]]
 id = "canopy"
 name = "Canopy"
@@ -30,6 +41,12 @@ kind = "sync"
 audience = "canopy"
 scopes = ["sync:read", "sync:credentials"]
 # push_url = "https://canopy.<stack>.jstem.io/sync/push/"
+
+[[clients]]
+id = "moab-login"
+name = "Moab login screen"
+kind = "login"
+audience = "moab"
 
 [[clients]]
 id = "moab"

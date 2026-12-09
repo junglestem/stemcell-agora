@@ -16,12 +16,14 @@ entry in the same transaction:
 
 There are no deny rules, and no boolean on the user: authority is ordinary grants.
 
-The only writes made without an actor are the deploy-time provisioning of the tenant and its first owner (`bootstrap_tenant`, run
-from the command line): there is no one to authorize them.
+The only writes made without an actor are deploy-time, from the command line, where there is no one to authorize them: the
+provisioning of the tenant and its first owner (`bootstrap_tenant`) and the one-off repair of a sole tenant that the original
+platform-layer migration retired (`restore_sole_tenant`, issue #32).
 """
 from dataclasses import dataclass, field
 
 from django.db import transaction
+from django.utils.text import slugify
 
 from apps.accounts import services as accounts
 from apps.tenancy import services as tenancy
@@ -441,3 +443,153 @@ def bootstrap_tenant(name: str, slug: str, owner_email: str, owner_name: str, pa
     if tenancy.list_tenants():
         raise PolicyDenied("already_bootstrapped", "A tenant already exists; bootstrap runs once.")
     return provision_tenant(name, slug, owner_email, owner_name, password)
+
+
+# --- restoring a sole tenant that the original access.0003 retired (issue #32; deploy time, from the command line; no actor) -------
+RESTORE_DETAIL = {"via": "management command", "issue": "stemcell-agora#32", "reason": "restoring a sole tenant retired by access.0003"}
+# Grants written by the ORIGINAL access.0003 (stemcell-agora#21) carry these keys in their audit rows. The catalog no longer defines them,
+# so the mapping is spelled out here: the first administrator becomes the tenant owner (as `provision_tenant` makes one); support staff
+# get nothing back.
+_LEGACY_OWNER_ROLE, _LEGACY_SUPPORT_ROLE = "agora.platform_admin", "agora.platform_support"
+
+
+@dataclass
+class RestoreReport:
+    tenant: Tenant
+    changes: list = field(default_factory=list)  # what was done, one line each
+    skipped: list = field(default_factory=list)  # what could not be restored, and why
+
+
+def _retirement_entries(tenant: Tenant, action: str):
+    """The audit rows the original access.0003 wrote for `tenant`: the only signature that it, not a person, retired it."""
+    return AuditEntry.objects.filter(tenant=tenant, action=action, detail__via="migration", detail__issue="stemcell-agora#21").order_by("id")
+
+
+def _restore_audit(action, report: RestoreReport, *, user=None, node=None, role="", before=None, after=None):
+    return record_audit(action, actor=None, target=user, tenant=report.tenant, node=node, role=role, before=before, after=after, detail=dict(RESTORE_DETAIL))
+
+
+def _replacement_slug(tenant: Tenant) -> str:
+    """A slug that replaces the reserved word. The name when it slugifies to something other than empty or `platform`;
+    otherwise the tenant id, which is stable and never that word."""
+    slug = slugify(tenant.name or "")[:40]
+    if slug and slug != "platform":
+        return slug
+    return slugify(str(tenant.pk))[:40]
+
+
+def _set_slug(report: RestoreReport, root: OrgNode, explicit: str) -> None:
+    """Apply an operator slug, or replace a reserved one. An unusable explicit slug is reported and does not win: the
+    reserved slug is still replaced from the name, or from the tenant id when the name slugifies to nothing or `platform`."""
+    tenant, note, target = report.tenant, "", ""
+    if explicit:
+        target = slugify(explicit)[:40]
+        if not target or target == "platform":
+            note = "slug: 'platform' is the reserved name being replaced" if target == "platform" else "slug: the requested slug is empty"
+            target = ""
+    if not target and tenant.slug == "platform":
+        target = _replacement_slug(tenant)
+        if not note and target == slugify(str(tenant.pk))[:40]:
+            note = "slug: the name does not yield a usable slug; using the tenant id"
+    if note:
+        report.skipped.append(note)
+    if not target or target == tenant.slug:
+        return
+    old = tenant.slug
+    try:
+        tenancy.set_tenant_slug(tenant, target)
+    except tenancy.TenancyError as exc:
+        raise PolicyDenied("invalid", str(exc)) from exc
+    _restore_audit("tenant.convert", report, node=root, before={"slug": old}, after={"slug": tenant.slug})
+    report.changes.append(f"slug {old!r} -> {tenant.slug!r}")
+
+
+def _replay_retirement(report: RestoreReport, root: OrgNode, slug: str) -> None:
+    """Undo, from its own audit rows, what the original access.0003 did to this tenant: reactivate it and its root, end the
+    retirement of the memberships it ended, and re-make the grants it revoked (the removed roles mapped as described above)."""
+    tenant = report.tenant
+    tenancy.set_tenant_active(tenant, True)
+    _restore_audit("tenant.restore", report, node=root, before={"is_active": False}, after={"is_active": True})
+    report.changes.append("tenant and corporate node reactivated")
+    _set_slug(report, root, slug)
+
+    for entry in _retirement_entries(tenant, "membership.end"):
+        user = entry.target_user
+        membership = accounts.get_membership(user, tenant) if user else None
+        if membership is not None and not membership.is_active:
+            accounts.add_membership(user, tenant)
+            _restore_audit("membership.restore", report, user=user, before={"active": False}, after={"active": True})
+            report.changes.append(f"membership restored: {user.email}")
+
+    for entry in _retirement_entries(tenant, "grant.revoke"):
+        was = entry.before or {}
+        role_key = {_LEGACY_OWNER_ROLE: cat.TENANT_OWNER, _LEGACY_SUPPORT_ROLE: None}.get(was.get("role"), was.get("role"))
+        user, node = accounts.get_user(was.get("user")), tenancy.get_node(was.get("node"))
+        label = f"{was.get('role')} for {entry.target_email}"
+        if role_key is None:
+            report.skipped.append(f"{label}: platform support has no equivalent and is not restored")
+            continue
+        role = cat.load().role(role_key)
+        if user is None or node is None or node.tenant_id != tenant.pk or role is None:
+            report.skipped.append(f"{label}: the user, node or role no longer exists")
+            continue
+        if role_key == cat.TENANT_OWNER:
+            node = root
+        if _placement_problem(node, role) or not accounts.has_active_membership(user, tenant):
+            report.skipped.append(f"{label}: not placeable here, or the user is not an active member")
+            continue
+        if Grant.objects.filter(user=user, node=node, role=role_key).exists():
+            continue
+        Grant.objects.create(user=user, node=node, role=role_key, granted_by=None)
+        _restore_audit("grant.add", report, user=user, node=node, role=role_key, before=None, after={"user": str(user.pk), "node": str(node.pk), "role": role_key})
+        report.changes.append(f"grant restored: {role_key} for {user.email}" + (f" (was {was['role']})" if role_key != was.get("role") else ""))
+
+
+def _ensure_owner(report: RestoreReport, root: OrgNode, owner_email: str) -> None:
+    """Name the tenant's owner when the record names none. Refused when the tenant already has one: this is repair of an ownerless
+    instance, not a second way to hand out authority outside the policy path."""
+    user = accounts.get_by_email(owner_email)
+    if user is None or not user.is_active or not accounts.has_active_membership(user, report.tenant):
+        raise PolicyDenied("not_member", "That address is not an active member of the tenant.")
+    holders = _active_holders(cat.TENANT_OWNER, root)
+    if user.pk in holders:
+        return
+    if holders:
+        raise PolicyDenied("owner_exists", "The tenant already has an owner; add owners in the app.")
+    Grant.objects.create(user=user, node=root, role=cat.TENANT_OWNER, granted_by=None)
+    _restore_audit("grant.add", report, user=user, node=root, role=cat.TENANT_OWNER, before=None,
+                   after={"user": str(user.pk), "node": str(root.pk), "role": cat.TENANT_OWNER})
+    report.changes.append(f"owner named: {user.email}")
+
+
+@transaction.atomic
+def restore_sole_tenant(*, slug: str = "", owner_email: str = "") -> RestoreReport:
+    """Repair an instance whose ONLY tenant was retired by the original access.0003 (stemcell-agora#32): reactivate it, restore the
+    memberships and grants that migration removed (the first administrator becomes the tenant owner), and give a reserved slug a
+    proper one. Idempotent: on a tenant that is already active it changes nothing, and neither override is applied (so re-running
+    never undoes a later, deliberate revoke, and never renames or assigns an owner on a tenant the migration did not retire), and that
+    includes a run that lost a race to a concurrent repair: the tenant row is locked before its state is read. An
+    instance converted by the corrected migration needs no repair. All or nothing, one actor-less audit row per change. Refuses
+    unless the tenant is the instance's only one, and unless the record shows the migration (not a person) retired it. Both
+    overrides run only after that check. Fails, rolling back, if the tenant would be left without an owner: pass `owner_email`
+    to name one."""
+    tenants = tenancy.list_tenants()
+    if len(tenants) != 1:
+        raise PolicyDenied("not_sole_tenant", "This repair is for an instance with exactly one tenant.")
+    # Lock the row, then decide. Two runs that read the tenant as inactive before either wrote would both replay the retirement
+    # (a second rename over the first, a doubled audit trail). The lock serialises them and the loser re-reads the winner's commit.
+    tenant = tenancy.lock_tenant(tenants[0].pk)
+    report = RestoreReport(tenant)
+    # Already active: this is not the retired tenant the command repairs. Return before either override so an ordinary
+    # sole tenant cannot be renamed, and a member cannot be minted into an owner, with no retirement record.
+    if tenant.is_active:
+        return report
+    if not _retirement_entries(tenant, "tenant.retire").exists():
+        raise PolicyDenied("retired_deliberately", "The tenant was not retired by the platform-layer migration; it is not restored from here.")
+    root = tenancy.root_of(tenant)
+    _replay_retirement(report, root, slug)
+    if owner_email:
+        _ensure_owner(report, root, owner_email)
+    if not _active_holders(cat.TENANT_OWNER, root):
+        raise PolicyDenied("no_owner", "No owner could be restored: the record shows no first administrator. Name one with --owner-email.")
+    return report

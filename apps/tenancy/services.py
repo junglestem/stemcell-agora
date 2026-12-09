@@ -27,6 +27,13 @@ def list_tenants() -> list[Tenant]:
     return list(Tenant.objects.order_by("name"))
 
 
+def lock_tenant(tenant_id) -> Tenant:
+    """The tenant row, locked until the surrounding transaction ends, and read AFTER the lock is held: a caller that waited
+    sees what the transaction ahead of it committed. For a decision on the tenant's state that must not race a concurrent writer.
+    Needs a transaction (it raises outside one)."""
+    return Tenant.objects.select_for_update().get(pk=tenant_id)
+
+
 def get_node(node_id) -> OrgNode | None:
     return OrgNode.objects.select_related("tenant", "parent").filter(pk=node_id).first()
 
@@ -121,6 +128,20 @@ def set_tenant_active(tenant: Tenant, active: bool) -> Tenant:
     tenant.is_active = active
     tenant.save(update_fields=["is_active"])
     OrgNode.objects.filter(tenant=tenant, parent__isnull=True).update(is_active=active)
+    return tenant
+
+
+@transaction.atomic
+def set_tenant_slug(tenant: Tenant, slug: str) -> Tenant:
+    slug = slugify(slug)[:40]
+    if not slug:
+        raise TenancyError("The tenant needs a slug.")
+    try:
+        with transaction.atomic():
+            tenant.slug = slug
+            tenant.save(update_fields=["slug"])
+    except IntegrityError as exc:
+        raise TenancyError("A tenant with that slug exists.") from exc
     return tenant
 
 

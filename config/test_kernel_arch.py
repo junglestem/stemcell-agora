@@ -31,14 +31,17 @@ LICENSING_WORDS = re.compile(r"licen[sc]|entitle|subscription|billing|invoice|se
 # (owning app, function) -> modules that may call it, relative to the repo root
 ACCESS = "apps/access/services.py"
 BOOTSTRAP = "apps/access/management/commands/bootstrap_tenant.py"
+RESTORE = "apps/access/management/commands/restore_sole_tenant.py"
 LOCATIONS = "apps/locations/services.py"
 PRIMITIVES = {
     "accounts": {fn: {ACCESS} for fn in ("create_user", "set_active", "rename", "add_membership", "end_membership", "set_password")},
     # Deploy-time provisioning has no actor, so only the command may call it: no service, view or other app.
-    "access": {"provision_tenant": {BOOTSTRAP}, "bootstrap_tenant": {BOOTSTRAP}},
+    # restore_sole_tenant (issue #32) is the one-off repair of a sole tenant the original platform-layer migration retired: also actor-less.
+    "access": {"provision_tenant": {BOOTSTRAP}, "bootstrap_tenant": {BOOTSTRAP}, "restore_sole_tenant": {RESTORE}},
     "tenancy": {
         "create_tenant": {ACCESS},
-        "set_tenant_active": set(),  # no in-app caller: a tenant is retired from the shell by infrastructure access, never by a user
+        "set_tenant_active": {ACCESS},  # only access's actor-less restore_sole_tenant: a tenant is never retired or revived by a user
+        "set_tenant_slug": {ACCESS},  # likewise (renames the reserved slug of the restored sole tenant)
         "create_site_node": {LOCATIONS},
         "rename_node": {LOCATIONS},
         "set_node_active": {LOCATIONS},
@@ -279,14 +282,15 @@ class NoPlatformLayerTests(SimpleTestCase):
     def test_tenant_provisioning_is_reachable_only_from_the_deploy_time_command(self):
         """The one actor-less write: nothing in the web UI or any service may create a tenant or an owner. (The PRIMITIVES table in
         the policy-path test enforces the callers; this asserts the table says so and that the web layer exposes no such route.)"""
-        self.assertEqual(PRIMITIVES["access"], {"provision_tenant": {BOOTSTRAP}, "bootstrap_tenant": {BOOTSTRAP}})
+        self.assertEqual(PRIMITIVES["access"], {"provision_tenant": {BOOTSTRAP}, "bootstrap_tenant": {BOOTSTRAP}, "restore_sole_tenant": {RESTORE}})
         self.assertEqual(PRIMITIVES["tenancy"]["create_tenant"], {ACCESS})
         self.assertTrue((ROOT / BOOTSTRAP).exists())
+        self.assertTrue((ROOT / RESTORE).exists())
         self.assertFalse((APPS_DIR / "access/management/commands/bootstrap_platform.py").exists())
         for rel, tree in local_sources():
             if rel.startswith("apps/console/"):
                 for app, fn, line in primitive_calls(tree):
-                    self.assertNotIn(fn, {"provision_tenant", "bootstrap_tenant", "create_tenant"}, f"{rel}:{line}")
+                    self.assertNotIn(fn, {"provision_tenant", "bootstrap_tenant", "create_tenant", "restore_sole_tenant"}, f"{rel}:{line}")
 
     def test_the_detector_catches_a_reintroduced_identifier(self):
         tree = ast.parse("def platform_home(request):\n    return access.platform_permissions(request.user)\n")

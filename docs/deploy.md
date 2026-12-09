@@ -32,7 +32,7 @@ From the Render shell, never from a committed script:
 2. `manage.py provision_breakglass --generate`: vault the printed password.
 3. Sign in at `/` as the owner and invite the client's people. jungleSTEM staff who need in-app access are invited like anyone else and granted `agora.tenant_admin` by the owner.
 
-**Upgrading an instance bootstrapped before stemcell-agora#21** (it has a platform tenant): the deploy's `migrate` retires it as data; see [rbac.md](rbac.md), "Upgrading an instance that was bootstrapped with the platform layer". Do not run `bootstrap_tenant` there.
+**Upgrading an instance bootstrapped before stemcell-agora#21** (it has a platform tenant): the deploy's `migrate` handles it as data. Alongside a client tenant it retires the platform tenant; when it is the instance's only tenant it is converted and kept (owner, memberships and grants intact). See [rbac.md](rbac.md), "Upgrading an instance that was bootstrapped with the platform layer". Do not run `bootstrap_tenant` there. An instance whose only tenant was already retired by the first version of that migration is repaired with `manage.py restore_sole_tenant` (same section; stemcell-agora#32).
 
 ## First launch: owner steps, then smoke
 

@@ -1,10 +1,11 @@
 {% extends "core/base.html" %}
-{% block title %}Change password · Agora{% endblock %}
+{% block title %}My Settings · Agora{% endblock %}
 {% block content %}
 <p class="crumbs"><a href="/">Home</a></p>
-<h1>Change password</h1>
+<h1>My Settings</h1>
+<h2>Change password</h2>
 {% if done %}<p class="flash">Password changed. Your other sessions have been signed out.</p>{% endif %}
-<form method="post" class="stack">{% csrf_token %}
+<form method="post" action="{% url 'accounts:change_password' %}" class="stack">{% csrf_token %}
   <label>{{ form.current.label }} {{ form.current }}</label>{{ form.current.errors }}
   <label>{{ form.password.label }} {{ form.password }}</label>{{ form.password.errors }}
   <label>{{ form.confirm.label }} {{ form.confirm }}</label>{{ form.confirm.errors }}

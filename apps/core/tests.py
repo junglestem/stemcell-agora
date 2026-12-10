@@ -55,13 +55,15 @@ class SkeletonBootTests(TestCase):
             self.assertNotIn("AgoraTheme.set", html, path)
             self.assertEqual(html.count("<main"), 1, path)
 
-    def test_the_profile_menu_card_surface_is_40_percent_and_its_contents_stay_solid(self):
+    def test_the_profile_menu_card_uses_the_suite_card_recipe_and_its_contents_stay_solid(self):
         from django.contrib.staticfiles import finders
 
-        # owner ruling, Dec 9, 2026 (issue #68): the same technique as the login card, a translucent colour and never `opacity`
+        # owner ruling, Dec 10, 2026 (issue #78): the website menu-card recipe, 50% surface + 14px backdrop blur; a translucent colour, never `opacity`
         css = open(finders.find("core/base.css")).read()
         card = re.search(r"\.profile-pop \{([^}]*)\}", css).group(1)
-        self.assertIn("background:color-mix(in srgb, var(--panel) 40%, transparent)", card)
+        self.assertIn("background:color-mix(in srgb, var(--panel) 50%, transparent)", card)
+        self.assertIn("backdrop-filter:blur(14px)", card)
+        self.assertIn("-webkit-backdrop-filter:blur(14px)", card)
         self.assertNotRegex(card, r"(?<![-\w])opacity\s*:")
         for rule in re.findall(r"\.profile-pop[^{]*\{([^}]*)\}", css):
             self.assertNotRegex(rule, r"(?<![-\w])opacity\s*:")  # no item, icon or control on the card is faded
@@ -77,7 +79,9 @@ class SkeletonBootTests(TestCase):
         self.assertNotRegex(card, r"\d\s*rem\b")  # no rem on the card: it would not follow the card font
         self.assertIn("var(--login-edge)", card)  # the card has a defined edge against the bright wallpaper...
         self.assertIn("box-shadow", card)  # ...and a shadow
-        self.assertIn("background:color-mix(in srgb, var(--login-card) 40%, transparent)", card)  # the surface is 40% opaque (owner ruling, Dec 9, 2026)...
+        self.assertIn("background:color-mix(in srgb, var(--login-card) 50%, transparent)", card)  # the surface is the suite recipe: 50% (owner ruling, Dec 10, 2026, issue #78)...
+        self.assertIn("backdrop-filter:blur(14px)", card)  # ...plus the 14px backdrop blur
+        self.assertIn("-webkit-backdrop-filter:blur(14px)", card)
         self.assertNotRegex(card, r"(?<![-\w])opacity\s*:")  # ...as a translucent colour, never `opacity`, which would fade the contents too
         branding = re.search(r"\.login-branding \{([^}]*)\}", css).group(1)
         self.assertNotRegex(branding, r"\bborder\s*:")  # no border around the logo strip

@@ -1,17 +1,19 @@
 {% comment %}
-The events right panel, Canopy's pattern (templates/includes/right_panel.html): a collapsible right bar, chevron toggle at its top-left,
+The events right panel, Canopy's pattern (templates/includes/right_panel.html): a collapsible right bar, chevron toggle (in a .rb-toggle-row, as in Canopy) at its top-left,
 whose "Events" section is loaded by HTMX into #rb-events-panel on load, when revealed, when the panel is expanded, and on a refresh tick.
 Signed-in only (the include is guarded by chrome_user in base.html). The content is Agora's own business events (apps.notifications),
 not Canopy's device telemetry. hx-preserve keeps the bar across HTMX navigations. The collapsed state is html[data-rightbar] (right-panel.js).
 {% endcomment %}
 <aside id="rightbar" class="rightbar" aria-label="Events" hx-preserve>
-  <button type="button" id="rb-toggle" class="rb-toggle" aria-controls="rb-content" aria-expanded="true" title="Hide events">
-    {# chevron-right when open; flips to left when collapsed #}
-    <svg viewBox="0 0 24 24" aria-hidden="true"><polyline points="9 6 15 12 9 18"/></svg>
-    <span class="sr-only">Toggle events panel</span>
-  </button>
+  <div class="rb-toggle-row">
+    <button type="button" id="rb-toggle" class="rb-toggle" aria-controls="rb-content" aria-expanded="true" title="Hide events">
+      {# chevron-right when open; flips to left when collapsed #}
+      <svg viewBox="0 0 24 24" aria-hidden="true"><polyline points="9 6 15 12 9 18"/></svg>
+      <span class="sr-only">Toggle events panel</span>
+    </button>
+  </div>
   <div id="rb-content" class="rightbar-content">
-    <div class="rb-head">Events</div>
+    <div class="rb-head"><div class="nav-label">Events</div></div>
     <div class="rb-body">
       <div id="rb-events-panel"
            hx-get="{% url 'notifications:events_panel' %}"

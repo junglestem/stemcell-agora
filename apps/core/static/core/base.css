@@ -205,14 +205,20 @@ input:focus-visible, select:focus-visible, textarea:focus-visible { outline:2px 
 /* Events panel (right bar). Canopy's: 270px wide (18rem at its 15px root) or 48.75px collapsed to a chevron, border-left in the rail's
    border colour, cards with a 5px radius and no shadow, a 11.25px 600 muted section label. The collapsed state is html[data-rightbar]. */
 .rightbar { position:relative; display:flex; flex-direction:column; min-height:0; height:100%; overflow:hidden; background:var(--panel); border-left:1px solid var(--rail-border); transition:none; }
-.rb-toggle { align-self:flex-start; display:inline-flex; align-items:center; justify-content:center; width:32px; height:32px; margin:3px 9px; padding:0; border:1px solid transparent; border-radius:6px; color:var(--muted); flex:none; }
+/* Geometry is Canopy's rendered values, measured (docs/worklog, #74), written in px because Canopy's root is 15px and Agora's is 16px: the toggle sits in a
+   .rb-toggle-row (px-3 py-1 = 11.25px / 3.75px; 9px inline when collapsed), the button is 30px (2rem) with a 15px (1rem) chevron and no margin of its own. */
+.rb-toggle-row { display:flex; align-items:center; justify-content:flex-start; flex:none; padding:3.75px 11.25px; }
+html[data-rightbar="collapsed"] .rb-toggle-row { padding-inline:9px; }
+.rb-toggle { display:inline-flex; align-items:center; justify-content:center; width:30px; height:30px; margin:0; padding:0; border:1px solid transparent; border-radius:6px; color:var(--muted); flex:none; }
 .rb-toggle:hover { background:var(--rail-hover); border-color:var(--rail-border-strong); }
-.rb-toggle svg { width:16px; height:16px; fill:none; stroke:currentColor; stroke-width:2; stroke-linecap:round; stroke-linejoin:round; transition:transform .2s; }
+.rb-toggle svg { width:15px; height:15px; fill:none; stroke:currentColor; stroke-width:2; stroke-linecap:round; stroke-linejoin:round; transition:transform .2s; }
 html[data-rightbar="collapsed"] .rb-toggle svg { transform:rotate(180deg); }
 html[data-rightbar="collapsed"] .rightbar-content { display:none; }
 .rightbar-content { display:flex; flex:1 1 auto; flex-direction:column; min-height:0; }
-.rb-head { padding:0 11.25px 7.5px; font-size:11.25px; font-weight:600; letter-spacing:.04em; color:var(--muted); }
-.rb-body { flex:1 1 auto; min-height:0; overflow-y:auto; padding:0 11.25px 15px; scrollbar-width:thin; scrollbar-color:var(--rail-border-strong) transparent; }
+/* Canopy's #rightbar .rb-head (flex, pt-3 pb-2, mb-2) around a .nav-label of 11.25px / 600 / .04em on a 1.4286 line (text-sm's ratio on Canopy's 11.25px override); .rb-body's mt (Canopy's mt-2) keeps the cards where Canopy's are. */
+.rb-head { display:flex; align-items:center; gap:7.5px; padding:11.25px 11.25px 7.5px; margin-bottom:7.5px; font-weight:600; }
+.rb-head .nav-label { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-size:11.25px; font-weight:600; line-height:1.428571; letter-spacing:.04em; color:var(--muted); }
+.rb-body { flex:1 1 auto; min-height:0; overflow-y:auto; margin-top:7.5px; padding:0 11.25px 15px; scrollbar-width:thin; scrollbar-color:var(--rail-border-strong) transparent; }
 .rb-cards { display:flex; flex-direction:column; gap:15px; }
 .rb-note { border:1px dashed var(--rail-border); border-radius:6px; padding:7.5px 11.25px; font-size:12px; color:var(--muted); }
 .rb-card { border:1px solid var(--rail-border); border-radius:5px; padding:7.5px 11.25px; background:var(--panel); }

@@ -70,6 +70,23 @@ class ChromeTests(ConsoleBase):
         self.assertEqual(body.count('class="app-tile-off"'), 3)  # nothing else adopted: greyed, linking to junglestem.com
         self.assertIn("https://junglestem.com/moab/", body)
 
+    def test_the_profile_menu_carries_help_after_the_separator_and_before_sign_out(self):
+        # Canopy's pattern (templates/includes/profile_menu.html): the guide item sits after the last separator, before Sign out
+        body = self.html(self.olive_c, "/")
+        menu = body[body.index('id="profile-menu"'):body.index("</header>")]
+        main = menu[:menu.index('id="theme-menu"')]
+        self.assertIn('<a id="guide-item" role="menuitem" class="mi" href="/application/help/view">', main)
+        self.assertLess(main.rindex('role="separator"'), main.index('id="guide-item"'))
+        self.assertLess(main.index('id="guide-item"'), main.index("Sign out"))
+
+    def test_the_help_page_renders_for_a_signed_in_user_and_not_for_an_anonymous_one(self):
+        body = self.html(self.olive_c, "/application/help/view")
+        self.assertIn("<h1>Help</h1>", body)
+        self.assertIn('id="profile-menu"', body)
+        anon = Client().get("/application/help/view")
+        self.assertEqual(anon.status_code, 302)
+        self.assertIn("/login/", anon["Location"])
+
     def test_template_comments_are_hidden_on_console_home_and_login(self):
         for client, path, comment in (
             (self.olive_c, "/", "Right cluster, fixed order"),

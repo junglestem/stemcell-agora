@@ -1,3 +1,4 @@
+from django.contrib.auth.decorators import login_required
 from django.db import connection
 from django.http import JsonResponse
 from django.shortcuts import render
@@ -21,6 +22,13 @@ def suite_registry(request):
     response = JsonResponse(suite.registry(suite.own_origin(request)))
     response["Cache-Control"] = "public, max-age=300"
     return response
+
+
+@login_required
+@require_safe
+def app_help_view(request):
+    """The in-app help page the profile menu's Help item opens (Canopy's `app_help_view` pattern, issue #64)."""
+    return render(request, "core/help.html")
 
 
 def permission_denied(request, exception=None):

@@ -17,6 +17,7 @@
 root_packages =
     apps
     config
+    relay
 
 [importlinter:contract:app-independence]
 name = Local apps are independent; the only seam is <app>.services
@@ -89,3 +90,27 @@ forbidden_modules =
 unmatched_ignore_imports_alerting = warn
 ignore_imports =
     apps.*.tests.** -> config.testkit
+
+[importlinter:contract:relay-standalone]
+# The mail relay is a standalone service, not an app: it holds the Graph secret and nothing of Agora's, so it imports no Agora code.
+name = The mail relay imports no Agora code (apps, config)
+type = forbidden
+source_modules =
+    relay
+forbidden_modules =
+    apps
+    config
+
+[importlinter:contract:relay-unreferenced]
+# The other direction: Agora reaches the relay over SMTP, never by import, so the Graph code stays out of the web and worker processes.
+# The one carve-out is the end-to-end test that runs the relay on loopback to prove Agora's drain works against it.
+name = Agora imports nothing from the mail relay
+type = forbidden
+source_modules =
+    apps
+    config
+forbidden_modules =
+    relay
+unmatched_ignore_imports_alerting = warn
+ignore_imports =
+    config.test_agora_relay_e2e -> relay.**

@@ -16,7 +16,8 @@ A Django modular monolith in the STEMcell pattern (mirrors stemcell-moab): serve
 | --- | --- |
 | `config/` | settings, root URLconf, WSGI, `testkit.py` (shared test fixtures), architecture tests |
 | `apps/core/` | the shell: `/healthz`, base layout and theme, favicon, the suite icon bar, time helpers, login throttle |
-| `apps/outbox/` | transactional email: enqueue in the caller's transaction, drain by command |
+| `apps/outbox/` | transactional email: enqueue in the caller's transaction, drain by command (submits to the relay) |
+| `relay/` | the suite mail relay: a private SMTP-submission service that alone talks Microsoft Graph, one credential per submitting service ([docs/mail-relay.md](docs/mail-relay.md)) |
 | `apps/tenancy/` | tenants and the org tree (corporate root, site children) |
 | `apps/accounts/` | the custom user model, memberships, local sign-in and password flows |
 | `apps/access/` | the central role catalog, the grant resolver, **the single policy path** and the append-only audit |
@@ -27,7 +28,7 @@ A Django modular monolith in the STEMcell pattern (mirrors stemcell-moab): serve
 | `docs/` | front door, wiki layers, design notes, planning (kernel committee report, S0 spike report, engines committee report and execution spec), work logs |
 | `spikes/` | throwaway spike code (S0: OIDC issuer, claims inheritance, and ruling-5 failover on the scaffold); kept outside the installed apps |
 | `tools/`, `security/` | CI helpers and the tracked pip-audit suppressions |
-| `render.yaml` | Render Blueprint (web, outbox cron, Postgres), prepared for the first deployment, not yet applied (owner steps: [docs/deploy.md](docs/deploy.md)) |
+| `render.yaml` | Render Blueprint (web, push worker, mail relay, outbox cron, Postgres), prepared for the first deployment, not yet applied (owner steps: [docs/deploy.md](docs/deploy.md)) |
 | `tools/smoke_launch.py` | launch smoke test: drives a running deployment over HTTP and checks the database |
 
 ## Develop

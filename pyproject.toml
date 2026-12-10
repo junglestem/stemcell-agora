@@ -13,6 +13,8 @@ dependencies = [
     "gunicorn==27.0.1",        # production WSGI server (Render web service start command)
     "whitenoise==6.12.0",      # serves collectstatic output from the web process (no separate static host or CDN)
     "django-oauth-toolkit==3.4.2",  # the OIDC issuer (S0 spike, PR #5): pulls jwcrypto, oauthlib, requests; protocol endpoints only
+    "aiosmtpd==1.4.6",         # the mail relay's SMTP submission listener (relay/, #62); only the relay service runs it
+    "msal==1.40.0",            # the mail relay's Graph client-credentials token (Canopy's MailboxClient uses it too); only the relay runs it
 ]
 
 [project.optional-dependencies]

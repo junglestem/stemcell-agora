@@ -295,6 +295,9 @@ BREAKGLASS_ALERT_TO = os.environ.get("BREAKGLASS_ALERT_TO", "").strip()
 BREAKGLASS_SESSION_SECONDS = 30 * 60
 
 # --- Transactional email, outbox only (apps.outbox drains it; nothing else sends mail) -------------------------------------
+# Agora submits by SMTP to the suite mail relay (relay/, stemcell-agora #62) over the private network: EMAIL_HOST is the relay's
+# private address, EMAIL_HOST_USER is the identity "agora" and EMAIL_HOST_PASSWORD is Agora's own generated relay credential. The
+# relay alone talks Microsoft Graph; there is no Graph code or Graph secret in this process.
 EMAIL_BACKEND = os.environ.get(
     "EMAIL_BACKEND", "django.core.mail.backends.console.EmailBackend" if DEBUG else "django.core.mail.backends.smtp.EmailBackend"
 )
@@ -302,7 +305,8 @@ EMAIL_HOST = os.environ.get("EMAIL_HOST", "")
 EMAIL_PORT = int(os.environ.get("EMAIL_PORT", "587"))
 EMAIL_HOST_USER = os.environ.get("EMAIL_HOST_USER", "")
 EMAIL_HOST_PASSWORD = os.environ.get("EMAIL_HOST_PASSWORD", "")  # secret: env/vault only
-EMAIL_USE_TLS = _bool("EMAIL_USE_TLS", True)
+EMAIL_USE_TLS = _bool("EMAIL_USE_TLS", True)  # the Blueprint sets it off for the relay's private-network listener (no certificate there)
+EMAIL_TIMEOUT = int(os.environ.get("EMAIL_TIMEOUT", "90"))  # the relay's Graph call is bounded at about 60 s; never wait forever
 DEFAULT_FROM_EMAIL = os.environ.get("EMAIL_FROM", "agora@localhost")  # the deployment's configured sending domain (ruling 4)
 
 # --- Suite chrome: the registry behind the icon bar and /.well-known/stemcell-suite.json (same env names as Moab) --------

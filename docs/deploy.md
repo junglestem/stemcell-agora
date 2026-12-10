@@ -19,7 +19,8 @@ Names only; see `.env.example` for the full list and `docs/oidc-clients.md`, `do
 | `BREAKGLASS_ALERT_TO` | web | |
 | `AGORA_INSTANCE_NAME` | web | the stack's own name, shown small under the product name on Agora's login screen: `jungleSTEM` on jungleSTEM's deployment, the client's name on theirs. Display only; empty hides the line |
 | `AGORA_RESET_CODE_MINUTES` | web | optional; how long a password-reset code for an app's login screen lives (default 30) |
-| `EMAIL_*` | cron only | SMTP credentials exist only on the service that sends |
+| `EMAIL_*` | cron only | the outbox drain's send target: the relay's private address (wired by `fromService`), `EMAIL_HOST_USER=agora`, and `EMAIL_HOST_PASSWORD`, Agora's own generated relay credential. Agora's credential exists on the cron service alone; no Graph code or secret is in the web service or the cron |
+| `GRAPH_EMAIL_*`, `RELAY_CREDENTIAL_*` | `agora-relay` only | the mail relay's Microsoft Graph app and each submitting service's own credential ([mail-relay.md](mail-relay.md)). The Graph set is declared on the relay service and nowhere else, in no env group |
 | `STEMCELL_SUITE_DEPLOYMENT`, `STEMCELL_SUITE_APPS` | web | the registry behind the suite icon bar |
 
 ## Deploy sequence
@@ -41,7 +42,7 @@ From the Render shell, never from a committed script:
 What only the owner can do (each needs the Render workspace, the DNS zone, or a secret that is not in the repo):
 
 1. **Pick the FQDN** `agora.<client>.jstem.io`. It is the OIDC issuer and permanent once any client binds to it.
-2. **Create the Blueprint** from `render.yaml` in the Render workspace (New > Blueprint). The dashboard prompts for every `sync: false` name: `AGORA_ISSUER` (the FQDN as `https://…`, no path), `OIDC_RSA_PRIVATE_KEY` (run `manage.py generate_oidc_key` locally, paste the PEM, vault the copy), `BREAKGLASS_LOGIN_PATH` (a random segment, vaulted with the break-glass password), `BREAKGLASS_ALERT_TO`, the `EMAIL_*` set on the cron service (set these **before** the first invite: a message that fails six times is marked failed, not retried forever), and `OIDC_CLIENTS_FILE` / `STEMCELL_SUITE_*` (leave empty for a standalone kernel with no suite app).
+2. **Create the Blueprint** from `render.yaml` in the Render workspace (New > Blueprint). The dashboard prompts for every `sync: false` name: `AGORA_ISSUER` (the FQDN as `https://…`, no path), `OIDC_RSA_PRIVATE_KEY` (run `manage.py generate_oidc_key` locally, paste the PEM, vault the copy), `BREAKGLASS_LOGIN_PATH` (a random segment, vaulted with the break-glass password), `BREAKGLASS_ALERT_TO`, the `agora-relay` set (`GRAPH_EMAIL_*` and the per-service `RELAY_CREDENTIAL_*`, which the provisioning pipeline places; [mail-relay.md](mail-relay.md)), `EMAIL_HOST_PASSWORD` and `EMAIL_FROM` on the cron service (the relay and these **before** the first invite: a message that fails six times is marked failed, not retried forever), and `OIDC_CLIENTS_FILE` / `STEMCELL_SUITE_*` (leave empty for a standalone kernel with no suite app).
 3. **Add the custom domain** `agora.<client>.jstem.io` to `agora-web` and create the DNS record Render shows (a CNAME in the jstem.io zone); wait for the certificate.
 4. **First owner and break-glass** from the Render shell (see "First deploy" above). Vault the break-glass password with its path.
 
@@ -56,7 +57,7 @@ Add `--breakglass` (with `BREAKGLASS_PASSWORD` set) to also exercise the break-g
 ## Routine operations
 
 - **Identity push:** the `agora-push` background worker runs `push_changes` continuously (it wakes on Postgres NOTIFY at commit, with a five-second idle timer as the safety net). It exists because pushing "as it happens" cannot be a cron; it is one more billed service, and folding the outbox drain into it (dropping the cron) is possible and the owner's footprint call. `manage.py push_status` shows each consumer's reported position against the feed head, the last successful delivery and the last error; a consumer that keeps failing shows there first, and nothing is lost meanwhile (its position does not move). A consumer is subscribed by `push_url` in the clients file ([oidc-clients.md](oidc-clients.md)); the worker needs the signing key and the database and nothing else.
-- **Mail:** the `agora-outbox` cron runs `send_outbox` each minute. A growing backlog is `manage.py shell -c "from apps.outbox import services; print(services.pending_count())"`; after six failed attempts a message stays visible as failed rather than retrying forever.
+- **Mail:** the `agora-outbox` cron runs `send_outbox` each minute and submits to `agora-relay` (the suite mail relay, a private service; each submission is logged there with its identity, recipients, subject and outcome: [mail-relay.md](mail-relay.md)). A growing backlog is `manage.py shell -c "from apps.outbox import services; print(services.pending_count())"`; after six failed attempts a message stays visible as failed rather than retrying forever.
 - **Signing key rotation, client secrets, redirect URIs:** [oidc-clients.md](oidc-clients.md).
 - **After restoring the database from a backup:** `manage.py resync_feed --new-epoch`, so every client cache discards what it holds and starts over ([sync-feed.md](sync-feed.md)); the push stream follows (a consumer's reset is answered by pushes from zero).
 - **Break-glass used:** [breakglass.md](breakglass.md).

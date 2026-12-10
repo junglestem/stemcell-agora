@@ -7,7 +7,7 @@
 # Not decided here (left for the deploy work, do not infer them from this stub):
 # - plan sizes and region (placeholders below match Moab's; revisit with the owner),
 # - the Eagle Bridges instance topology (one deployment per client instance is the working assumption; one Agora per stack),
-# - the workflow engines (#52 is not integrated): the only worker is the identity push worker below (issue #8), and the outbox cron,
+# - the workflow engines (#52 is not integrated): the only background worker is the identity push worker below (issue #8), plus the outbox cron and the mail relay,
 # - how the per-stack OIDC clients file and its OIDC_CLIENT_SECRET_<ID> values are provisioned (docs/oidc-clients.md).
 #
 # What the kernel adds to the deploy (docs/deploy.md has the runbook):
@@ -19,7 +19,11 @@
 #   (one-minute floor). It signs each push with the issuer key, so it holds OIDC_RSA_PRIVATE_KEY (a second service holds the key: the cost of
 #   signed pushes). It reads and writes only the database; it has no mail credentials and no client secrets. It is one more billed service;
 #   running the outbox drain inside it (and dropping the cron) is possible and is the owner's footprint call, not made here.
-# - Mail is outbox-only: the web service enqueues, the cron service below sends, so SMTP credentials exist on the cron service alone.
+# - Mail is outbox-only: the web service enqueues, the cron service below drains the outbox, so Agora's relay credential exists on the cron
+#   service alone. The cron submits by SMTP to `agora-relay`, the suite mail relay (issue #62, docs/mail-relay.md): a private service, never
+#   public, that alone talks Microsoft Graph. GRAPH_EMAIL_* is declared on that one service and in no env group; no Graph code or secret is in
+#   the web service or the cron. Each submitting service (agora, canopy, grafana) holds its own generated relay credential: the provisioning
+#   pipeline generates them and places each in the relay's environment and in its owner's (names only here, never values).
 # - The first tenant owner and the break-glass account are provisioned by CLI from the Render shell (bootstrap_tenant, provision_breakglass);
 #   no credential is in this file or in any environment variable of the web service.
 #
@@ -101,6 +105,35 @@ services:
       - key: OIDC_RSA_PRIVATE_KEY     # signs every push; same PEM as the web service (and the inactive key is not needed: pushes are signed with the current key only)
         sync: false
 
+  # The suite mail relay (jstem-devops #92, stemcell-agora #62): SMTP submission in, Microsoft Graph out. A PRIVATE service: Render gives it a
+  # name on the workspace's private network and no public URL, and a background worker cannot accept inbound connections. It reads nothing
+  # from the database and joins no env group: its environment is exactly what is declared here (docs/mail-relay.md lists every variable).
+  # GRAPH_EMAIL_* is declared HERE ONLY. The pipeline places the values at provisioning (or the owner types them); none is in this file.
+  - type: pserv
+    name: agora-relay
+    runtime: python
+    plan: starter
+    region: ohio
+    buildCommand: pip install -r requirements.txt
+    startCommand: python -m relay   # listens on $PORT (Render's private-service port, default 10000), private network only
+    envVars:
+      - key: PYTHON_VERSION
+        value: "3.12.12"
+      - key: GRAPH_EMAIL_TENANT_ID      # the deployment's Entra tenant
+        sync: false
+      - key: GRAPH_EMAIL_CLIENT_ID      # the deployment's Entra app (Mail.Send, application permission)
+        sync: false
+      - key: GRAPH_EMAIL_CLIENT_SECRET  # the Graph app secret: lives in this one place and nowhere else
+        sync: false
+      - key: GRAPH_EMAIL_USER_ID        # the deployment's notifications mailbox; the only identity the relay ever sends as
+        sync: false
+      - key: RELAY_CREDENTIAL_AGORA     # one generated credential per submitting service; the SMTP user name is the lower-cased suffix
+        sync: false
+      - key: RELAY_CREDENTIAL_CANOPY    # empty or unset = that identity is disabled
+        sync: false
+      - key: RELAY_CREDENTIAL_GRAFANA
+        sync: false
+
   - type: cron
     name: agora-outbox
     runtime: python
@@ -119,15 +152,24 @@ services:
           property: connectionString
       - key: AGORA_ISSUER             # settings need it to start; same value as the web service
         sync: false
-      - key: EMAIL_HOST
-        sync: false
+      # Agora's sending goes to the relay: the EMAIL_* names are unchanged, the values now point at agora-relay (issue #62).
+      - key: EMAIL_HOST               # the relay's private address, wired by Render; never a public host
+        fromService:
+          type: pserv
+          name: agora-relay
+          property: host
       - key: EMAIL_PORT
+        fromService:
+          type: pserv
+          name: agora-relay
+          property: port
+      - key: EMAIL_USE_TLS            # the private-network listener has no certificate; AUTH over it never leaves the workspace network
+        value: "0"
+      - key: EMAIL_HOST_USER          # Agora's identity at the relay
+        value: agora
+      - key: EMAIL_HOST_PASSWORD      # Agora's own generated relay credential; the same value as RELAY_CREDENTIAL_AGORA on agora-relay
         sync: false
-      - key: EMAIL_HOST_USER
-        sync: false
-      - key: EMAIL_HOST_PASSWORD
-        sync: false
-      - key: EMAIL_FROM               # an address on the deployment's own sending domain (ruling 4)
+      - key: EMAIL_FROM               # the deployment's notifications mailbox address (the relay always sends as that mailbox, whatever From is submitted)
         sync: false
 
 databases:

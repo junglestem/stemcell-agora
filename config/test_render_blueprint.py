@@ -15,7 +15,7 @@ class RenderBlueprintStubTests(SimpleTestCase):
         self.assertIn("*** STUB ***", TEXT)
 
     def test_the_expected_resources_exist(self):
-        self.assertEqual(re.findall(r"^  - type: (\w+)", CODE, re.M), ["web", "worker", "cron"])
+        self.assertEqual(re.findall(r"^  - type: (\w+)", CODE, re.M), ["web", "worker", "pserv", "cron"])
         self.assertEqual(re.findall(r"^  - name: (agora-\S+)", CODE, re.M), ["agora-shared", "agora-db"])
         self.assertIn('postgresMajorVersion: "16"', CODE)  # the version CI runs against
         self.assertIn("ipAllowList: []", CODE)  # private network only
@@ -39,7 +39,10 @@ class RenderBlueprintStubTests(SimpleTestCase):
         self.assertNotRegex(CODE, r"(sk-|ghp_|github_pat_|gho_)")
         self.assertIn("generateValue: true", CODE)
         literals = dict(re.findall(r"- key: (\w+)\n\s+value: (.+)", CODE))
-        self.assertEqual(literals, {"DJANGO_DEBUG": '"false"', "PYTHON_VERSION": '"3.12.12"', "CACHED_LOGIN_MAX_AGE_SECONDS": '"28800"'})  # (python version repeats per service; dict keeps one)
+        self.assertEqual(
+            literals,
+            {"DJANGO_DEBUG": '"false"', "PYTHON_VERSION": '"3.12.12"', "CACHED_LOGIN_MAX_AGE_SECONDS": '"28800"', "EMAIL_USE_TLS": '"0"', "EMAIL_HOST_USER": "agora"},
+        )  # (python version repeats per service; dict keeps one). The two EMAIL_ literals are public facts: the relay identity name and TLS off on the private listener
         self.assertNotRegex(CODE.lower(), r"admin_password|default_admin|install(ed)?_apps|enable_[a-z_]*module")
 
 
@@ -60,13 +63,41 @@ class KernelDeployContractTests(SimpleTestCase):
         steps = [s.strip() for s in command.split("&&")]
         self.assertEqual(steps, ["python manage.py migrate --noinput", "python manage.py sync_oidc_clients --vault-only", "python manage.py check --deploy --fail-level ERROR"])
 
-    def test_the_cron_sends_the_outbox_and_alone_holds_the_mail_credentials(self):
+    def test_the_cron_drains_the_outbox_to_the_relay_and_alone_holds_agoras_relay_credential(self):
         cron, web = service_block("agora-outbox"), service_block("agora-web")
         self.assertIn('schedule: "* * * * *"', cron)
         self.assertIn("startCommand: python manage.py send_outbox", cron)
-        for key in ("EMAIL_HOST", "EMAIL_HOST_USER", "EMAIL_HOST_PASSWORD", "EMAIL_FROM"):
+        for key in ("EMAIL_HOST", "EMAIL_PORT", "EMAIL_USE_TLS", "EMAIL_HOST_USER", "EMAIL_HOST_PASSWORD", "EMAIL_FROM"):
             self.assertRegex(cron, rf"- key: {key}\b")
             self.assertNotIn(key, web)
+        # the send target is the relay's private address, wired by Render from the relay service, never typed in
+        for key in ("EMAIL_HOST", "EMAIL_PORT"):
+            self.assertRegex(cron, rf"- key: {key}\n\s+fromService:\n\s+type: pserv\n\s+name: agora-relay\n\s+property: (host|port)")
+        self.assertRegex(cron, r"- key: EMAIL_HOST_USER[^\n]*\n\s+value: agora\n")  # Agora's identity at the relay
+        self.assertRegex(cron, r"- key: EMAIL_HOST_PASSWORD[^\n]*\n\s+sync: false")  # its own generated credential, never a value here
+
+    def test_the_relay_is_a_private_service_in_the_worker_tier(self):
+        relay = service_block("agora-relay")
+        self.assertRegex(TEXT, r"(?m)^  - type: pserv\n    name: agora-relay\n")  # private: Render gives a pserv no public URL
+        self.assertIn("startCommand: python -m relay", relay)
+        self.assertNotRegex(relay, r"healthCheckPath|domains:|customDomain")  # nothing public is attached to it
+        self.assertNotRegex(relay, r"DATABASE_URL|fromDatabase|fromGroup")  # no database, no shared env group
+
+    def test_graph_email_is_declared_on_the_relay_only(self):
+        relay = service_block("agora-relay")
+        for key in ("GRAPH_EMAIL_TENANT_ID", "GRAPH_EMAIL_CLIENT_ID", "GRAPH_EMAIL_CLIENT_SECRET", "GRAPH_EMAIL_USER_ID"):
+            self.assertRegex(relay, rf"- key: {key}\b[^\n]*\n\s+sync: false", key)  # dashboard/pipeline-only, never a value in the repo
+        self.assertEqual(CODE.count("GRAPH_EMAIL"), 4)  # nowhere else in the file: no other service, no env group
+        group = re.search(r"(?ms)^envVarGroups:\n(.*?)^services:", CODE).group(1)
+        self.assertNotRegex(group, r"GRAPH_EMAIL|RELAY_CREDENTIAL")
+        for name in ("agora-web", "agora-push", "agora-outbox"):
+            self.assertNotRegex(service_block(name), r"GRAPH_EMAIL|RELAY_CREDENTIAL", name)
+
+    def test_each_submitting_service_has_its_own_credential_variable_and_none_has_a_value(self):
+        relay = service_block("agora-relay")
+        for identity in ("AGORA", "CANOPY", "GRAFANA"):
+            self.assertRegex(relay, rf"- key: RELAY_CREDENTIAL_{identity}\n\s+sync: false")
+        self.assertNotRegex(CODE, r"RELAY_CREDENTIAL_\w+\n\s+(value|generateValue)")
 
     def test_the_push_worker_runs_the_worker_command_and_holds_the_signing_key_but_no_mail_or_client_secrets(self):
         worker, web = service_block("agora-push"), service_block("agora-web")
@@ -74,7 +105,7 @@ class KernelDeployContractTests(SimpleTestCase):
         for key in ("AGORA_ISSUER", "OIDC_RSA_PRIVATE_KEY"):
             self.assertRegex(worker, rf"- key: {key}[^\n]*\n\s+sync: false", key)  # dashboard-only, like the web service's
         self.assertRegex(worker, r"- key: DATABASE_URL\n\s+fromDatabase:\n\s+name: agora-db")
-        self.assertNotRegex(worker, r"EMAIL_|OIDC_CLIENT|OIDC_CLIENTS_FILE|BREAKGLASS|STEMCELL_SUITE")  # nothing it does not need
+        self.assertNotRegex(worker, r"EMAIL_|GRAPH_|RELAY_|OIDC_CLIENT|OIDC_CLIENTS_FILE|BREAKGLASS|STEMCELL_SUITE")  # nothing it does not need
         self.assertIn("fromGroup: agora-shared", worker)
         self.assertNotIn("push_changes", web)
 

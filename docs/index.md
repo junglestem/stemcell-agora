@@ -15,7 +15,8 @@ A module is present when its app is in `INSTALLED_APPS`; there are no feature fl
 | Module | Status | Role |
 | --- | --- | --- |
 | `apps.core` | **installed** | The shell: `/healthz`, base layout and theme, Agora favicon, the suite icon bar (signed-in surfaces only), UTC/viewer-local time helpers, the login throttle. |
-| `apps.outbox` | **installed** | Transactional email through an outbox; the only code that sends mail. |
+| `apps.outbox` | **installed** | Transactional email through an outbox; the only code in Agora that sends mail, by SMTP to the suite mail relay. |
+| `relay/` | **built** (not an app) | The suite mail relay (stemcell-agora #62): a private service in the worker tier, SMTP submission in with a credential per service, Microsoft Graph out as the notifications mailbox. [mail-relay.md](mail-relay.md) |
 | `apps.tenancy`, `apps.accounts`, `apps.access` | **installed** (kernel K1) | Identity and org-tree RBAC: tenants and the org tree, the custom user model and memberships, the role catalog, grants with `can_grant` ceilings, the single policy path and the append-only audit. [rbac.md](rbac.md) |
 | `apps.locations` | **installed** (kernel K1) | The CRM location registry uses one location model; a production site is a location type. |
 | `apps.oidc` | **installed** (kernel K1) | The OIDC issuer (django-oauth-toolkit), the one-way identity sync feed for read-only client caches, and the push worker that delivers identity changes to registered consumers. Central SSO spans STEMcell apps (#25), with one identity instance per client stack (ruling 1) and Agora as the sole writer (ruling 5). [consumer-contract.md](consumer-contract.md) (what Moab and Canopy build against), [oidc-clients.md](oidc-clients.md), [sync-push.md](sync-push.md) (identity changes and revocations pushed to consumers), [sync-feed.md](sync-feed.md) (initial sync and recovery), [claims v1](schema/claims-v1.md) |

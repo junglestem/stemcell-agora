@@ -1,0 +1,61 @@
+# The generic unit reference set, shipped as TEMPLATE data and copied into an instance's own rows (`manage.py seed_units`, or the
+# Units page for the tenant owner when the instance has none). It is the set Canopy carries today. Once copied the rows are ordinary:
+# the instance adjusts, adds and retires them, and this file never touches them again. Client-specific units, containers and patterns
+# are authored in the deployed instance and never land here.
+#
+# Steps are 1 in all four contexts, as Canopy seeds them (a stepper moves 54.5 -> 55.5), though the amounts keep one decimal place.
+# Gallon: `default` nnnnnn.d (grouped); `fill` nn.d, 0.1 to 99.9 (the amount a container fills with); `threshold` nnnnn.d from 0.1;
+# `total` nnnnnnn.d from 0 (computed balances, where zero is valid).
+version = 1
+
+[[units]]
+code = "gal"
+name = "Gallon"
+name_plural = "Gallons"
+symbol = "gal"
+
+[[containers]]
+code = "drum"
+name = "Drum"
+unit = "gal"
+default_amount = "55"
+
+[[containers]]
+code = "bucket"
+name = "Bucket"
+unit = "gal"
+default_amount = "5"
+
+[[patterns]]
+context = "default"
+unit = "gal"
+int_digits = 6
+scale = 1
+step = "1"
+min_value = "0.1"
+grouping = true
+
+[[patterns]]
+context = "fill"
+unit = "gal"
+int_digits = 2
+scale = 1
+step = "1"
+min_value = "0.1"
+
+[[patterns]]
+context = "threshold"
+unit = "gal"
+int_digits = 5
+scale = 1
+step = "1"
+min_value = "0.1"
+
+[[patterns]]
+context = "total"
+unit = "gal"
+int_digits = 7
+scale = 1
+step = "1"
+min_value = "0"
+grouping = true

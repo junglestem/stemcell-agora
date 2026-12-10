@@ -3,7 +3,7 @@ import json
 from urllib.parse import parse_qsl, urlencode, urlparse
 
 from django.conf import settings
-from django.http import HttpResponseRedirect, JsonResponse
+from django.http import HttpResponse, HttpResponseRedirect, JsonResponse
 from django.utils import timezone
 from django.views.decorators.csrf import csrf_exempt
 from django.views.decorators.http import require_safe
@@ -13,6 +13,8 @@ from oauth2_provider.views import AuthorizationView, ConnectDiscoveryInfoView
 from oauthlib.common import add_params_to_uri
 
 from apps.accounts import services as accounts
+from apps.tenancy import services as tenancy
+from apps.units import services as units
 
 from . import feedpage
 from .claims import claims_for
@@ -123,6 +125,32 @@ def sync_feed(request):
 
     response = JsonResponse(feedpage.build_page(profile, after, limit, with_hashes=with_hashes))
     response["Cache-Control"] = "no-store"
+    return response
+
+
+@require_safe
+def sync_reference(request):
+    """Agora-provided reference data for a consumer stack: units, containers and quantity patterns (issue #52; contract: docs/units.md).
+    Read-only, whole-document, pull. Same client authentication as the identity feed: a registered sync client with `sync:read`. The body is
+    the deployment's tenant's current data; its `etag` (also the ETag header) changes exactly when the data does, so a consumer revalidates
+    with If-None-Match and takes a 304 when nothing changed. A consumer never writes these; they are authored in Agora."""
+    valid, r = get_oauthlib_core().verify_request(request, scopes=["sync:read"])
+    if not valid:
+        return _unauthorized()
+    profile = ClientProfile.objects.filter(application_id=r.client.pk).first()
+    if profile is None or profile.kind != ClientProfile.SYNC:
+        return _unauthorized("insufficient_scope", 403)
+    tenant = tenancy.deployment_tenant()
+    if tenant is None:
+        return JsonResponse({"error": "no_tenant"}, status=404)
+    snapshot = units.reference_snapshot(tenant)
+    etag = f'"{snapshot["etag"]}"'
+    if etag in {t.strip() for t in request.headers.get("If-None-Match", "").split(",")}:
+        response = HttpResponse(status=304)
+    else:
+        response = JsonResponse({"tenant": str(tenant.pk), **snapshot})
+    response["ETag"] = etag
+    response["Cache-Control"] = "private, no-cache"
     return response
 
 

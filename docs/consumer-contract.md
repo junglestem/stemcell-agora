@@ -19,6 +19,7 @@ On **Dec 9, 2026** the owner also ruled that **forgot password works in place on
 | Revoke | `POST {issuer}/revoke_token/` | The login client revokes the token it was given once it has read the identity. |
 | Authorize | `GET {issuer}/authorize/` | The superseded redirect flow (web clients; section 2). **Not the sign-in path**: an app never sends a user here. code + PKCE **S256 only**; `prompt=login`, `prompt=none`, `max_age`; success and error redirects carry `iss` (RFC 9207). |
 | Identity feed | `GET {issuer}/sync/v1/feed?after=<cursor>&limit=<n>` with a sync client's token | [sync-feed.md](sync-feed.md). Initial sync and recovery. |
+| Reference data: units, containers, patterns | `GET {issuer}/sync/v1/reference/units` with a sync client's token (`sync:read`) | [units.md](units.md). Whole document, `ETag`/`If-None-Match`, read-only; Agora authors, the consumer reads. |
 | Identity push | `POST {push_url}` **on the consumer**, called by Agora | A signed feed page, [sync-push.md](sync-push.md). The consumer mounts the URL; Agora's declaration of the sync client names it (`push_url`). The change path. |
 
 Not mounted, so do not build on them: introspection, device flow, RP-initiated logout, dynamic registration, DOT's management UI. Agora's own `/login/` is for Agora; an app does not post to it.

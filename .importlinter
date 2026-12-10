@@ -42,12 +42,13 @@ ignore_imports =
     apps.core.** -> apps.core.**
 
 [importlinter:contract:layers]
-name = Kernel apps depend downward only (console > breakglass > oidc > locations > access > accounts > tenancy)
+name = Kernel apps depend downward only (console > breakglass > oidc > units > locations > access > accounts > tenancy)
 type = layers
 layers =
     console
     breakglass
     oidc
+    units
     locations
     access
     accounts

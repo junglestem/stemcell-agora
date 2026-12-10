@@ -1,0 +1,14 @@
+{% extends "console/base.html" %}
+{% block title %}{{ box.name }} · {{ tenant.name }}{% endblock %}
+{% block content %}
+<p class="crumbs"><a href="{% url 'console:units' %}">Units</a></p>
+<h1>{{ box.name }} <span class="badge">{{ box.code }}</span>{% if not box.active %} <span class="badge off">retired</span>{% endif %}</h1>
+<p class="muted">Holds {{ box.unit.name_plural }} ({{ box.unit.code }}). The code and the unit never change.</p>
+{% if can_edit %}
+<form method="post" class="stack">{% csrf_token %}{% include "console/_fields.html" %}<button class="primary" type="submit">Save</button></form>
+{% else %}
+<table>
+  <tr><th>Name</th><td>{{ box.name }}</td></tr><tr><th>Default amount</th><td>{{ box.default_amount|floatformat:"-6" }} {{ box.unit.symbol }}</td></tr>
+</table>
+{% endif %}
+{% endblock %}

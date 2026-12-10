@@ -31,8 +31,9 @@ Pre-deploy: `migrate` → `sync_oidc_clients --vault-only` → `check --deploy -
 From the Render shell, never from a committed script:
 
 1. `manage.py bootstrap_tenant --tenant-name … --owner-email … --owner-name …` creates the client's tenant and its first owner, the top in-app authority (password from a prompt or `AGORA_BOOTSTRAP_PASSWORD`; refuses to run twice, and on any instance that already has a tenant). One suite instance serves one client; there is no platform console and no in-app way to create another tenant.
-2. `manage.py provision_breakglass --generate`: vault the printed password.
-3. Sign in at `/` as the owner and invite the client's people. jungleSTEM staff who need in-app access are invited like anyone else and granted `agora.tenant_admin` by the owner.
+2. `manage.py seed_units` copies the generic unit set (gallons, drum and bucket, their patterns) into the tenant as ordinary rows to adjust in the console ([units.md](units.md)); it does nothing once the tenant has units. Optional: the tenant owner can load it from the Units page instead.
+3. `manage.py provision_breakglass --generate`: vault the printed password.
+4. Sign in at `/` as the owner and invite the client's people. jungleSTEM staff who need in-app access are invited like anyone else and granted `agora.tenant_admin` by the owner.
 
 **Upgrading an instance bootstrapped before stemcell-agora#21** (it has a platform tenant): the deploy's `migrate` handles it as data. Alongside a client tenant it retires the platform tenant; when it is the instance's only tenant it is converted and kept (owner, memberships and grants intact). See [rbac.md](rbac.md), "Upgrading an instance that was bootstrapped with the platform layer". Do not run `bootstrap_tenant` there. An instance whose only tenant was already retired by the first version of that migration is repaired with `manage.py restore_sole_tenant` (same section; stemcell-agora#32).
 

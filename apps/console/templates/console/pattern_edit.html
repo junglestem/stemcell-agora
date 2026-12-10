@@ -1,0 +1,21 @@
+{% extends "console/base.html" %}
+{% block title %}Pattern · {{ tenant.name }}{% endblock %}
+{% block content %}
+<p class="crumbs"><a href="{% url 'console:units' %}">Units</a></p>
+<h1>Pattern{% if pattern %}: {{ pattern.context }} <span class="badge">{{ pattern.unit.code }}{% if pattern.container %}/{{ pattern.container.code }}{% endif %}</span>{% endif %}</h1>
+{% if can_edit %}
+<form method="post" class="stack">{% csrf_token %}{% include "console/_fields.html" %}<button class="primary" type="submit">Save</button></form>
+{% if pattern %}
+<form method="post" action="{% url 'console:pattern_delete' %}">{% csrf_token %}
+  <input type="hidden" name="context" value="{{ pattern.context }}"><input type="hidden" name="unit" value="{{ pattern.unit.code }}"><input type="hidden" name="container" value="{{ pattern.container.code }}">
+  <button type="submit">Delete pattern</button> <span class="muted">A unit's default pattern cannot be deleted.</span>
+</form>
+{% endif %}
+{% elif pattern %}
+<table>
+  <tr><th>Format</th><td><code>{{ pattern.mask }}</code></td></tr><tr><th>Step</th><td>{{ pattern.step|floatformat:"-6" }}</td></tr>
+  <tr><th>Minimum</th><td>{{ pattern.min_value|floatformat:"-6" }}</td></tr><tr><th>Maximum</th><td>{% if pattern.max_value is not None %}{{ pattern.max_value|floatformat:"-6" }}{% else %}as much as the width allows{% endif %}</td></tr>
+  <tr><th>Grouping</th><td>{{ pattern.grouping|yesno:"yes,no" }}</td></tr>
+</table>
+{% endif %}
+{% endblock %}

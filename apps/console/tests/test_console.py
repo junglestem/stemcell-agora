@@ -6,6 +6,8 @@ from django.test import Client, TestCase, override_settings
 
 from apps.access import services as access
 from apps.accounts import services as accounts
+from apps.locations import services as locations
+from apps.tenancy import services as tenancy
 from config import testkit
 from config.testkit import member
 
@@ -27,7 +29,7 @@ class ConsoleBase(TestCase):
     def setUp(self):
         w = self.w
         self.ann = member(w.olive, w.acme, "ann@acme.example", (w.acme_root, "moab.operator"))
-        self.sid = member(w.olive, w.acme, "sid@acme.example", (w.north, "agora.tenant_admin"))
+        self.sid = member(w.olive, w.acme, "sid@acme.example", (w.north, "agora.site_manager"))
         self.wes = member(w.olive, w.acme, "wes@acme.example")
         self.olive_c, self.sid_c = (signed_in(e) for e in ("olive@acme.example", "sid@acme.example"))
 
@@ -248,22 +250,29 @@ class PeopleAndGrantsTests(ConsoleBase):
 
     def test_a_tenant_owner_grants_through_htmx_and_the_panel_swaps_without_a_full_page(self):
         w = self.w
-        response = self.grant(self.olive_c, self.wes, w.north, "moab.operator")
+        response = self.grant(self.olive_c, self.wes, w.north, "agora.right_view")
         body = response.content.decode()
         self.assertNotIn("<html", body)
-        self.assertIn("Moab operator", body)
-        self.assertEqual(access.effective_grants(self.wes, "moab"), {"moab.operator": [str(w.north.pk)]})
+        self.assertIn("Right: read", body)
+        self.assertEqual({g.role for g in access.grants_of_user(w.olive, self.wes, w.acme)}, {"agora.right_view"})
+
+    def test_the_superseded_app_roles_are_refused_through_the_console_too(self):
+        w = self.w
+        for role in ("moab.operator", "canopy.viewer"):
+            body = self.grant(self.olive_c, self.wes, w.north, role).content.decode()
+            self.assertIn("may not assign", body)
+        self.assertEqual(access.grants_of_user(w.olive, self.wes, w.acme), [])
 
     def test_a_non_htmx_post_redirects_back_to_the_person(self):
-        response = self.grant(self.olive_c, self.wes, self.w.north, "moab.operator", hx=False)
+        response = self.grant(self.olive_c, self.wes, self.w.north, "agora.right_view", hx=False)
         self.assertEqual(response.status_code, 302)
 
     def test_a_refused_grant_comes_back_as_a_message_in_the_same_panel(self):
         w = self.w
-        body = self.grant(self.sid_c, self.wes, w.south, "moab.operator").content.decode()  # sid administers North only
+        body = self.grant(self.sid_c, self.wes, w.south, "agora.right_view").content.decode()  # sid administers North only
         self.assertIn("flash error", body)
         self.assertIn("may not assign", body)
-        self.assertEqual(access.effective_grants(self.wes, "moab"), {})
+        self.assertEqual(access.grants_of_user(w.olive, self.wes, w.acme), [])
 
     def test_the_forms_only_offer_what_the_viewer_may_assign(self):
         body = self.html(self.sid_c, f"/people/{self.wes.pk}/")
@@ -274,16 +283,22 @@ class PeopleAndGrantsTests(ConsoleBase):
         roles = re.search(r'<select name="role".*?</select>', body, re.S).group(0)
         for absent in ("Tenant owner", "Tenant administrator", "Platform"):
             self.assertNotIn(absent, roles)
-        self.assertIn("Moab operator", roles)
+        self.assertIn("Tenant site user", roles)
+        for retired in ("Moab", "Canopy"):
+            self.assertNotIn(retired, roles)  # the app ladders are no longer offered to anyone
         owner_body = self.html(self.olive_c, f"/people/{self.wes.pk}/")
-        self.assertIn("Tenant owner", re.search(r'<select name="role".*?</select>', owner_body, re.S).group(0))
+        owner_roles = re.search(r'<select name="role".*?</select>', owner_body, re.S).group(0)
+        self.assertIn("Tenant administrator", owner_roles)
+        self.assertNotIn("Tenant owner", owner_roles)  # nobody grants the owner seat
+        self.assertIn("Rights override", owner_roles)  # the granular overrides sit in their own group
 
     def test_the_role_choices_follow_the_chosen_node(self):
         w = self.w
         at_root = self.olive_c.get(f"/people/{self.wes.pk}/roles-for/", {"node": str(w.acme_root.pk)}).content.decode()
         at_site = self.olive_c.get(f"/people/{self.wes.pk}/roles-for/", {"node": str(w.north.pk)}).content.decode()
-        self.assertIn("Tenant owner", at_root)
-        self.assertNotIn("Tenant owner", at_site)  # corporate placement only
+        self.assertIn("Tenant administrator", at_root)
+        self.assertNotIn("Tenant administrator", at_site)  # the root only: administrators are global
+        self.assertIn("Tenant site manager", at_site)
         self.assertEqual(self.sid_c.get(f"/people/{self.wes.pk}/roles-for/", {"node": str(w.south.pk)}).content.decode().strip(), "")
         self.assertEqual(self.olive_c.get(f"/people/{self.wes.pk}/roles-for/", {"node": "not-a-uuid"}).content.decode().strip(), "")
 
@@ -293,28 +308,28 @@ class PeopleAndGrantsTests(ConsoleBase):
         self.assertIn("You cannot change your own access", body)
         self.assertNotIn('name="role"', body)
         self.assertNotIn("Remove from", body)
-        refused = self.grant(self.olive_c, w.olive, w.north, "moab.owner")
+        refused = self.grant(self.olive_c, w.olive, w.north, "agora.right_view")
         self.assertIn("cannot change your own access", refused.content.decode())
-        self.assertEqual(access.effective_grants(w.olive, "moab"), {})
+        self.assertEqual({g.role for g in access.grants_of_user(w.olive, w.olive, w.acme)}, {"agora.tenant_owner"})
 
     def test_revoking_is_offered_only_where_allowed_and_works_through_htmx(self):
         w = self.w
-        access.grant_role(w.olive, self.wes, w.north, "moab.operator")
-        access.grant_role(w.olive, self.wes, w.south, "moab.operator")
+        access.grant_role(w.olive, self.wes, w.north, "agora.right_view")
+        access.grant_role(w.olive, self.wes, w.south, "agora.right_view")
         sid_view = self.html(self.sid_c, f"/people/{self.wes.pk}/")
         self.assertEqual(sid_view.count("grants/revoke/"), 1 * 2)  # one form: action + hx-post, for North only
         self.assertIn("North", sid_view)
         self.assertNotIn("South", sid_view)  # outside sid's subtree: not even listed
-        response = self.olive_c.post(f"/people/{self.wes.pk}/grants/revoke/", {"node": str(w.north.pk), "role": "moab.operator"}, **HX)
+        response = self.olive_c.post(f"/people/{self.wes.pk}/grants/revoke/", {"node": str(w.north.pk), "role": "agora.right_view"}, **HX)
         self.assertNotIn("<html", response.content.decode())
-        self.assertEqual(access.effective_grants(self.wes, "moab"), {"moab.operator": [str(w.south.pk)]})
+        self.assertEqual([(g.node_id, g.role) for g in access.grants_of_user(w.olive, self.wes, w.acme)], [(w.south.pk, "agora.right_view")])
 
     def test_posting_a_node_from_another_tenant_does_nothing(self):
         w = self.w
         globex, gina, groot = w.second_tenant()
-        body = self.grant(self.olive_c, self.wes, groot, "moab.operator").content.decode()
+        body = self.grant(self.olive_c, self.wes, groot, "agora.right_view").content.decode()
         self.assertIn("Choose a node", body)
-        revoked = self.olive_c.post(f"/people/{self.wes.pk}/grants/revoke/", {"node": str(groot.pk), "role": "moab.operator"}, **HX)
+        revoked = self.olive_c.post(f"/people/{self.wes.pk}/grants/revoke/", {"node": str(groot.pk), "role": "agora.right_view"}, **HX)
         self.assertIn("Unknown grant", revoked.content.decode())
 
     def test_invite_is_htmx_uniform_and_appears_in_the_list(self):
@@ -327,17 +342,23 @@ class PeopleAndGrantsTests(ConsoleBase):
         self.assertNotIn("<html", fresh)
         self.assertIn("newp@acme.example", fresh)
 
-    def test_a_site_admin_has_no_invite_form_and_posting_one_is_refused(self):
-        self.assertNotIn("Invite someone", self.html(self.sid_c, "/people/"))
-        body = self.sid_c.post("/people/invite/", {"name": "N", "email": "n@x.example"}, **HX).content.decode()
+    def test_a_site_user_has_no_invite_form_and_posting_one_is_refused_but_a_site_manager_may_invite(self):
+        w = self.w
+        ula = member(w.olive, w.acme, "ula@acme.example", (w.north, "agora.site_user"))
+        ula_c = signed_in(ula.email)
+        self.assertEqual(ula_c.get("/people/").status_code, 404)
+        body = ula_c.post("/people/invite/", {"name": "N", "email": "n@x.example"}, **HX).content.decode()
         self.assertIn("may not invite", body)
         self.assertIsNone(accounts.get_by_email("n@x.example"))
+        self.assertIn("Invite someone", self.html(self.sid_c, "/people/"))
+        self.sid_c.post("/people/invite/", {"name": "N", "email": "n@x.example"}, **HX)
+        self.assertIsNotNone(accounts.get_by_email("n@x.example"))
 
     def test_removing_a_member_works_and_a_forbidden_one_explains_itself(self):
         w = self.w
         self.assertEqual(self.olive_c.post(f"/people/{self.wes.pk}/remove/").status_code, 302)
         self.assertFalse(accounts.has_active_membership(self.wes, w.acme))
-        co = member(w.olive, w.acme, "co@acme.example", (w.acme_root, "agora.tenant_owner"))
+        co = member(w.olive, w.acme, "co@acme.example", (w.acme_root, "agora.tenant_admin"))  # a peer administrator: not theirs to remove
         adam = member(w.olive, w.acme, "adam@acme.example", (w.acme_root, "agora.tenant_admin"))
         refused = signed_in(adam.email).post(f"/people/{co.pk}/remove/")
         self.assertEqual(refused.status_code, 400)
@@ -378,8 +399,8 @@ class PeopleAndGrantsTests(ConsoleBase):
 class LocationUiTests(ConsoleBase):
     def test_locations_ui_follows_the_permissions(self):
         w = self.w
-        mgr = member(w.olive, w.acme, "m@acme.example", (w.acme_root, "agora.locations_manager"))
-        viewer = member(w.olive, w.acme, "v@acme.example", (w.acme_root, "agora.locations_viewer"))
+        mgr = member(w.olive, w.acme, "m@acme.example", *testkit.crud(w.acme_root))
+        viewer = member(w.olive, w.acme, "v@acme.example", (w.acme_root, "agora.right_view"))
         mgr_c, viewer_c = signed_in(mgr.email), signed_in(viewer.email)
         self.assertIn("Add a customer location", self.html(mgr_c, "/locations/"))
         self.assertNotIn("Add a customer location", self.html(viewer_c, "/locations/"))
@@ -387,29 +408,83 @@ class LocationUiTests(ConsoleBase):
         self.assertIn(">Save<", self.html(mgr_c, edit))
         self.assertNotIn(">Save<", self.html(viewer_c, edit))
         self.assertEqual(viewer_c.post(edit, {"name": "X"}).status_code, 404)
-        self.assertEqual(self.olive_c.get("/locations/").status_code, 404)  # owner: no locations authority
+        self.assertIn("Add a customer location", self.html(self.olive_c, "/locations/"))  # the owner: global full CRUD
 
     def test_a_manager_creates_edits_and_archives_a_customer_location(self):
         w = self.w
-        mgr = member(w.olive, w.acme, "m@acme.example", (w.acme_root, "agora.locations_manager"))
+        mgr = member(w.olive, w.acme, "m@acme.example", *testkit.crud(w.acme_root))
         c = signed_in(mgr.email)
         data = {"name": "Ship-to 9", "address_line1": "9 Dock St", "city": "Nampa", "country": "us", "timezone": "America/Boise", "contacts": "Dee | dee@x.example | 555 | receiving", "external_refs": "invoicing = C-9"}
         self.assertEqual(c.post("/locations/create/", data).status_code, 302)
         bad = c.post("/locations/create/", {**data, "name": "Bad", "timezone": "Mars/Base"})
         self.assertEqual(bad.status_code, 400)
-        self.assertContains(bad, "IANA time zone", status_code=400)
+        self.assertContains(bad, "Select a valid choice", status_code=400)  # the zone is a dropdown
         loc = next(l for l in __import__("apps.locations.services", fromlist=["x"]).list_locations(mgr, w.acme) if l.name == "Ship-to 9")
         self.assertEqual((loc.country, loc.contacts[0]["role"], loc.external_refs), ("US", "receiving", {"invoicing": "C-9"}))
         self.assertEqual(c.post(f"/locations/{loc.pk}/", {**data, "city": "Meridian"}).status_code, 302)
         self.assertEqual(c.post(f"/locations/{loc.pk}/archive/").status_code, 302)
 
-    def test_the_tenant_owner_creates_a_site_from_the_sites_page_and_a_locations_manager_cannot(self):
+    def test_the_tenant_owner_creates_a_site_from_the_sites_page_and_a_person_with_crud_rights_cannot_make_a_tenant_site(self):
         w = self.w
-        data = {"kind": "facility", "name": "East", "address_line1": "5 East Rd", "city": "Boise", "country": "US", "timezone": "America/Boise"}
+        data = {"company": str(w.acme_root.pk), "kind": "facility", "name": "East", "address_line1": "5 East Rd", "city": "Boise", "country": "US", "timezone": "America/Boise"}
         self.assertEqual(self.olive_c.post("/sites/create/", data).status_code, 302)
         self.assertIn("East", self.html(self.olive_c, "/sites/"))
-        mgr = member(w.olive, w.acme, "m@acme.example", (w.acme_root, "agora.locations_manager"))
+        mgr = member(w.olive, w.acme, "m@acme.example", *testkit.crud(w.acme_root))
         mgr_c = signed_in(mgr.email)
-        self.assertNotIn("Add a site", self.html(mgr_c, "/sites/"))
+        page = self.html(mgr_c, "/sites/")
+        self.assertNotIn("(tenant company)", page)  # the tenant company is not in this person's Company list: shaping the org tree is the owner's
         self.assertEqual(mgr_c.post("/sites/create/", {**data, "name": "Rogue"}).status_code, 400)
         self.assertNotIn("Rogue", self.html(self.olive_c, "/sites/"))
+
+
+class CompanyAndSiteLinkTests(ConsoleBase):
+    """The owner's console direction on #48: a new site picks its company from the Company dropdown; the chain is user -> site -> company;
+    the site timezone is a dropdown, not free text."""
+
+    SITE = {"name": "Eagle Dock", "address_line1": "5 East Rd", "city": "Boise", "country": "US", "timezone": "America/Boise"}
+
+    def test_a_site_is_linked_to_a_company_chosen_from_the_dropdown_and_a_client_site_needs_no_type(self):
+        w = self.w
+        self.assertEqual(self.olive_c.post("/companies/create/", {"name": "Eagle Foods"}).status_code, 302)
+        company = next(n for n in tenancy.nodes_of(w.acme) if n.name == "Eagle Foods")
+        page = self.html(self.olive_c, "/sites/")
+        select = re.search(r'<select name="company".*?</select>', page, re.S).group(0)
+        self.assertIn("Acme (tenant company)", select)
+        self.assertIn("Eagle Foods", select)
+        self.assertEqual(self.olive_c.post("/sites/create/", {**self.SITE, "company": str(company.pk)}).status_code, 302)
+        dock = next(n for n in tenancy.nodes_of(w.acme) if n.name == "Eagle Dock")
+        self.assertEqual((dock.parent_id, tenancy.node_class(dock)), (company.pk, "client_site"))
+        self.assertEqual(locations.location_of_node(dock.pk).kind, "client_site")
+        self.assertIn("Eagle Foods", self.html(self.olive_c, "/sites/"))  # the company shows beside its site
+
+    def test_a_tenant_site_needs_its_type_and_a_made_up_company_is_refused(self):
+        w = self.w
+        bad = self.olive_c.post("/sites/create/", {**self.SITE, "name": "Plant", "company": str(w.acme_root.pk)})
+        self.assertEqual(bad.status_code, 400)
+        self.assertContains(bad, "Choose a production site or a facility", status_code=400)
+        other = self.olive_c.post("/sites/create/", {**self.SITE, "name": "Plant", "company": str(w.north.pk)})  # a site is not a company
+        self.assertEqual(other.status_code, 400)
+        self.assertEqual([n.name for n in tenancy.nodes_of(w.acme) if n.name == "Plant"], [])
+
+    def test_the_timezone_is_a_dropdown_of_zone_names_not_free_text(self):
+        page = self.html(self.olive_c, "/sites/")
+        select = re.search(r'<select name="timezone".*?</select>', page, re.S).group(0)
+        for zone in ("America/Boise", "Europe/London", "UTC"):
+            self.assertIn(f'value="{zone}"', select)
+        self.assertNotRegex(page, r'<input[^>]*name="timezone"')
+        bad = self.olive_c.post("/sites/create/", {**self.SITE, "name": "Zed", "company": str(self.w.acme_root.pk), "kind": "facility", "timezone": "Mars/Base"})
+        self.assertEqual(bad.status_code, 400)
+
+    def test_a_clients_grant_row_names_the_company_its_site_sits_under(self):
+        w = self.w
+        co = locations.create_company(w.olive, w.acme, "Eagle Foods")
+        dock = locations.create_client_site(w.olive, co, name="Eagle Dock", **testkit.ADDRESS)
+        cy = member(w.olive, w.acme, "cy@eagle.example", (dock.node, "agora.client_site_user"))
+        body = self.html(self.olive_c, f"/people/{cy.pk}/")
+        self.assertIn("Eagle Dock", body)
+        self.assertIn("Eagle Foods", body)
+        self.assertIn("Client user: read-only", body)
+        options = re.search(r'<select name="node".*?</select>', body, re.S).group(0)
+        self.assertIn("Eagle Foods", options)  # the only places on offer are inside their own company
+        for absent in ("North", "South", "Acme"):
+            self.assertNotIn(absent, options)

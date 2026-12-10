@@ -7,7 +7,7 @@
         |-- North (site)
         `-- South (site)
 
-There is no authority above the tenant owner, so there is no fixture for one. `second_tenant` adds a second, unrelated tenant to
+The tenant owner is global full CRUD and single (stemcell-agora#48); there is no authority above them, so there is no fixture for one. `second_tenant` adds a second, unrelated tenant to
 exercise the hard tenant boundary.
 """
 from functools import lru_cache
@@ -17,6 +17,7 @@ from cryptography.hazmat.primitives.asymmetric import rsa
 from django.conf import settings
 
 from apps.access import services as access
+from apps.access.models import Grant
 from apps.accounts import services as accounts
 from apps.locations import services as locations
 from apps.tenancy import services as tenancy
@@ -41,15 +42,31 @@ def user(email: str, name: str = "", password: str = PASSWORD):
     return accounts.create_user(email, name or email.split("@")[0].title(), password)
 
 
+def stored_grant(person, node, role: str):
+    """A `canopy.*` / `moab.*` row exactly as one stored BEFORE Option A (nothing can grant these any more; they are not migrated). Written
+    straight to the table, which is the only way such a row can exist now. It shows in the legacy `grants` claim and nothing else."""
+    return Grant.objects.create(user=person, node=node, role=role, granted_by=None)
+
+
 def member(actor, tenant, email: str, *roles, name: str = "", password: str = PASSWORD):
-    """Invite `email` into `tenant` as `actor`, set a password, and grant each (node, role)."""
+    """Invite `email` into `tenant` as `actor`, set a password, and grant each (node, role). A `canopy.*` / `moab.*` role is written as a
+    stored legacy row (`stored_grant`): the catalog no longer lets anyone grant them."""
     access.invite_member(actor, tenant, email, name or email.split("@")[0].title())
     person = accounts.get_by_email(email)
     if password:
         accounts.set_password(person, password)
     for node, role in roles:
-        access.grant_role(actor, person, node, role)
+        if role.split(".")[0] in access.audiences():
+            stored_grant(person, node, role)
+        else:
+            access.grant_role(actor, person, node, role)
     return person
+
+
+def crud(node):
+    """The rights overrides that together give read / write / create / delete business data at `node` and below: what the retired
+    locations manager carried, expressed as the model's own per-user rights (stemcell-agora#48)."""
+    return [(node, role) for role in ("agora.right_update", "agora.right_create", "agora.right_delete")]
 
 
 class World:

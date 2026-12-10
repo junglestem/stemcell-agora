@@ -69,8 +69,8 @@ class PushTestCase(TestCase):
     def setUp(self):
         w = self.w
         self.secrets = support.register_clients()
-        self.ann = member(w.olive, w.acme, "ann@acme.example", (w.acme_root, "moab.operator"), (w.north, "canopy.viewer"))
-        self.bob = member(w.olive, w.acme, "bob@acme.example", (w.north, "moab.viewer"))
+        self.ann = member(w.olive, w.acme, "ann@acme.example", (w.acme_root, "agora.tenant_admin"), (w.acme_root, "moab.operator"), (w.north, "canopy.viewer"))
+        self.bob = member(w.olive, w.acme, "bob@acme.example", (w.north, "agora.site_manager"), (w.north, "moab.viewer"))
         self.jwks = self.client.get("/.well-known/jwks.json").content.decode()
         self.cache = ReferenceCache()
         self.token = support.client_credentials(self.client, self.CLIENT, self.secrets[self.CLIENT], "sync:read sync:credentials" if self.CLIENT == "moab-sync" else "sync:read").json()["access_token"]
@@ -105,7 +105,7 @@ class DeliveryTests(PushTestCase):
 
     def test_a_grant_change_reaches_the_cache_by_push_with_no_pull(self):
         w = self.w
-        access.grant_role(w.olive, self.bob, w.south, "moab.operator")
+        testkit.stored_grant(self.bob, w.south, "moab.operator")
         self.assertEqual(len(self.deliver(1)), 1)
         self.assertEqual(self.cache.users[str(self.bob.pk)]["grants"], {"moab.operator": [str(w.south.pk)], "moab.viewer": [str(w.north.pk)]})
         self.assertEqual(self.cache.cursor, oidc.feed_head())
@@ -131,9 +131,14 @@ class DeliveryTests(PushTestCase):
         self.assertNotEqual(row["password_hash"], old_hash)
         self.assertIsNotNone(self.cache.login("ann@acme.example", "a brand new passphrase 77"))
         self.assertIsNone(self.cache.login("ann@acme.example", testkit.PASSWORD))
-        access.revoke_role(w.olive, self.ann, w.acme_root, "moab.operator")
+        access.revoke_role(w.olive, self.ann, w.acme_root, "moab.operator")  # a stored legacy row: removable, and it never entitled her
         self.deliver(1)
         self.assertEqual(self.cache.users[str(self.ann.pk)]["grants"], {})
+        self.assertIsNotNone(self.cache.login("ann@acme.example", "a brand new passphrase 77"))  # her tier is what entitles her
+        access.revoke_role(w.olive, self.ann, w.acme_root, "agora.tenant_admin")
+        self.deliver(1)
+        row = self.cache.users[str(self.ann.pk)]
+        self.assertEqual((row["tier"], row["rights"]), ("", {}))
         self.assertIsNone(self.cache.login("ann@acme.example", "a brand new passphrase 77"))  # no access in the app: out of cached login too
 
     def test_an_idle_subscription_is_quiet_until_the_heartbeat_interval(self):
@@ -147,7 +152,7 @@ class DeliveryTests(PushTestCase):
 
     def test_deliveries_to_one_consumer_are_paced_and_bursts_coalesce(self):
         w = self.w
-        access.grant_role(w.olive, self.bob, w.south, "moab.operator")
+        testkit.stored_grant(self.bob, w.south, "moab.operator")
         self.deliver(1)
         access.set_user_active(w.olive, self.bob, False)
         self.assertEqual(self.deliver(0.1), [])  # inside the pacing floor
@@ -157,7 +162,7 @@ class DeliveryTests(PushTestCase):
     def test_a_push_is_exactly_a_feed_page(self):
         """One page shape, one builder: what is pushed for (after, next] equals what a pull of the same range returns."""
         before = self.cache.cursor
-        access.grant_role(self.w.olive, self.bob, self.w.south, "moab.operator")
+        testkit.stored_grant(self.bob, self.w.south, "moab.operator")
         self.deliver(1)
         pushed = claims_of(self.wire.sent[-1])["page"]
         self.assertEqual(pushed, self.feed(after=before).json())
@@ -173,7 +178,7 @@ class DeliveryTests(PushTestCase):
         self.assertEqual(self.cache.max_age, 3600)
 
     def test_only_the_consumers_own_audience_and_scope_are_pushed(self):
-        access.grant_role(self.w.olive, self.bob, self.w.south, "moab.operator")
+        testkit.stored_grant(self.bob, self.w.south, "moab.operator")
         self.deliver(1)
         page = claims_of(self.wire.sent[-1])["page"]
         roles = {role for u in page["users"] for role in u["grants"]}
@@ -186,7 +191,7 @@ class CanopyCredentialScopeTests(PushTestCase):
     CLIENT = "canopy-sync"
 
     def test_a_consumer_without_the_credentials_scope_is_never_pushed_a_hash(self):
-        access.grant_role(self.w.olive, self.bob, self.w.south, "canopy.manager")
+        testkit.stored_grant(self.bob, self.w.south, "canopy.manager")
         access.set_user_active(self.w.olive, self.ann, False)
         self.deliver(1)
         pushed = [u for body in self.wire.sent for u in claims_of(body)["page"]["users"]]
@@ -198,7 +203,7 @@ class CanopyCredentialScopeTests(PushTestCase):
 class OrderAndGapTests(PushTestCase):
     def test_a_lost_push_is_sent_again_from_the_consumers_cursor_with_nothing_missing(self):
         w = self.w
-        access.grant_role(w.olive, self.bob, w.south, "moab.operator")
+        testkit.stored_grant(self.bob, w.south, "moab.operator")
         self.wire.drop_next = 1
         report = self.deliver(1)
         self.assertFalse(report[0]["ok"])
@@ -215,7 +220,7 @@ class OrderAndGapTests(PushTestCase):
         w = self.w
         cursor = self.cache.cursor
         self.wire.reply_override = lambda cache: {"cursor": oidc.feed_head()}  # a faulty consumer claims it has everything
-        access.grant_role(w.olive, self.bob, w.south, "moab.operator")
+        testkit.stored_grant(self.bob, w.south, "moab.operator")
         self.deliver(1)
         self.assertEqual(self.cache.cursor, cursor)  # it applied nothing
         self.wire.reply_override = None
@@ -234,7 +239,7 @@ class OrderAndGapTests(PushTestCase):
     def test_without_a_pull_the_consumers_reply_alone_repairs_a_gap(self):
         w = self.w
         self.wire.reply_override = lambda cache: {"cursor": oidc.feed_head()}
-        access.grant_role(w.olive, self.bob, w.south, "moab.operator")
+        testkit.stored_grant(self.bob, w.south, "moab.operator")
         self.deliver(1)
         self.wire.reply_override = None
         access.set_user_active(w.olive, self.ann, False)
@@ -246,7 +251,7 @@ class OrderAndGapTests(PushTestCase):
     def test_an_old_push_replayed_after_a_newer_one_cannot_bring_a_revoked_user_back(self):
         """The ordering danger: a delayed page that still shows the user active, arriving after the page that deactivated them."""
         w = self.w
-        access.grant_role(w.olive, self.bob, w.south, "moab.operator")  # a change that carries bob's row while he is active
+        testkit.stored_grant(self.bob, w.south, "moab.operator")  # a change that carries bob's row while he is active
         self.deliver(1)
         older = self.wire.sent[-1]
         self.assertTrue(claims_of(older)["page"]["users"][0]["is_active"])
@@ -260,7 +265,7 @@ class OrderAndGapTests(PushTestCase):
 
     def test_a_stale_push_never_wipes_the_cache_even_though_its_head_is_behind_the_cursor(self):
         """Regression for the restore backstop: it applies only to a page that follows the cursor exactly, never to an overtaken one."""
-        access.grant_role(self.w.olive, self.bob, self.w.south, "moab.operator")
+        testkit.stored_grant(self.bob, self.w.south, "moab.operator")
         self.deliver(1)
         older = self.wire.sent[-1]
         access.set_user_active(self.w.olive, self.bob, False)
@@ -271,7 +276,7 @@ class OrderAndGapTests(PushTestCase):
         self.assertEqual((self.cache.users, self.cache.cursor, self.cache.epoch is not None), (users, oidc.feed_head(), True))
 
     def test_the_same_push_twice_is_harmless(self):
-        access.grant_role(self.w.olive, self.bob, self.w.south, "moab.operator")
+        testkit.stored_grant(self.bob, self.w.south, "moab.operator")
         self.deliver(1)
         snapshot = (dict(self.cache.users), self.cache.cursor)
         self.cache.receive_push(self.wire.sent[-1], self.jwks, issuer=ISSUER, client_id=self.CLIENT)
@@ -279,7 +284,7 @@ class OrderAndGapTests(PushTestCase):
 
     def test_a_pull_and_a_push_meeting_in_a_consumer_apply_in_order_whichever_arrives_first(self):
         w = self.w
-        access.grant_role(w.olive, self.bob, w.south, "moab.operator")
+        testkit.stored_grant(self.bob, w.south, "moab.operator")
         pulled = self.feed(after=self.cache.cursor).json()  # the pull's response is in flight...
         self.deliver(1)  # ...while the push for the same range lands first
         self.assertEqual(self.cache.apply(pulled), "stale")
@@ -291,7 +296,7 @@ class OrderAndGapTests(PushTestCase):
         for _ in range(2):
             access.set_user_active(w.olive, self.bob, False)
             access.set_user_active(w.olive, self.bob, True)
-        access.grant_role(w.olive, self.bob, w.south, "moab.operator")
+        testkit.stored_grant(self.bob, w.south, "moab.operator")
         pages, clock = 0, 1
         while self.cache.cursor < oidc.feed_head():
             self.assertTrue(self.deliver(clock), "a push per pass until caught up")

@@ -24,7 +24,7 @@ class LocationForm(forms.Form):
     region = forms.CharField(max_length=100, required=False, label="State / region")
     postal_code = forms.CharField(max_length=20, required=False, label="Postal code")
     country = COUNTRY
-    timezone = forms.CharField(max_length=64, label="Time zone (IANA)", initial="UTC")
+    timezone = forms.ChoiceField(choices=[(z, z) for z in locations.timezone_names()], label="Time zone", initial="UTC")
     contacts = forms.CharField(required=False, widget=forms.Textarea(attrs={"rows": 3}), label="Shipping contacts", help_text="One per line: name | email | phone | role")
     external_refs = forms.CharField(required=False, widget=forms.Textarea(attrs={"rows": 2}), label="External references", help_text="One per line: system = id")
 
@@ -62,7 +62,23 @@ class LocationForm(forms.Form):
 
 
 class SiteForm(LocationForm):
-    kind = forms.ChoiceField(choices=locations.SITE_KIND_CHOICES)
+    """A new site. It is linked to a company chosen from a dropdown of the Company list (the tenant company, or a client company): the tenant
+    company's sites are the tenant's own (production site or facility), a client company's are client sites."""
+
+    company = forms.ChoiceField(choices=[])
+    kind = forms.ChoiceField(choices=[("", "(client sites are always client sites)")] + list(locations.SITE_KIND_CHOICES), required=False,
+                             label="Type (tenant sites)")
+
+    def __init__(self, *args, companies=(), **kwargs):
+        super().__init__(*args, **kwargs)
+        self.fields["company"].choices = [(str(n.pk), f"{n.name} (tenant company)" if n.kind == "corporate" else n.name) for n in companies]
+        self.root_ids = {str(n.pk) for n in companies if n.kind == "corporate"}
+
+    def clean(self):
+        data = super().clean()
+        if data.get("company") in self.root_ids and not data.get("kind"):
+            self.add_error("kind", "Choose a production site or a facility for a tenant site.")
+        return data
 
 
 # --- units, containers and patterns (issue #52) ---------------------------------------------------------------------------------

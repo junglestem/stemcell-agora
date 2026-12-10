@@ -9,7 +9,7 @@ Secrets come from the environment only, never arguments:
     CONTRACT_LOGIN_SECRET   the audience's login client secret (`canopy-login` / `moab-login`): the back-channel credential check
     CONTRACT_WEB_SECRET     the audience's web client secret (`canopy` / `moab`; the superseded redirect flow)
     CONTRACT_SYNC_SECRET    its sync client secret (`canopy-sync` / `moab-sync`), declared with sync:credentials
-    CONTRACT_USER_EMAIL, CONTRACT_USER_PASSWORD   an ACTIVE user with at least one grant in this audience
+    CONTRACT_USER_EMAIL, CONTRACT_USER_PASSWORD   an ACTIVE user this audience reaches (Option A: the tenant owner, or for Moab any tier with read access)
 Exit status 1 when any check fails.
 """
 import argparse
@@ -105,8 +105,8 @@ def main() -> int:
     check("back-channel: valid credentials are accepted for the login client", ok.status_code == 200 and "access_token" in ok.json(), ok.status_code)
     if ok.status_code == 200:
         me = agora.call("GET", path(doc["userinfo_endpoint"]), headers={"Authorization": f"Bearer {ok.json()['access_token']}"}).json()
-        check("back-channel: /userinfo/ names the identity (sub, email, grants only for this audience)", bool(me.get("sub")) and me.get("email") == env["CONTRACT_USER_EMAIL"].strip().lower()
-              and me.get("grants") and all(role.startswith(aud + ".") for role in me["grants"]), sorted(me.get("grants", {})))
+        check("back-channel: /userinfo/ names the identity (sub, email, a tier and view-only rights, legacy grants only for this audience)", bool(me.get("sub")) and me.get("email") == env["CONTRACT_USER_EMAIL"].strip().lower()
+              and bool(me.get("tier")) and bool(me.get("rights", {}).get("view")) and set(me["rights"]) == {"view"} and all(role.startswith(aud + ".") for role in me.get("grants", {})), (me.get("tier"), sorted(me.get("rights", {}))))
         revoked = agora.call("POST", "/revoke_token/", {"token": ok.json()["access_token"], "client_id": login["client_id"], "client_secret": login["client_secret"]})
         check("back-channel: the token is revoked once the identity is read", revoked.status_code == 200, revoked.status_code)
     wrong = agora.call("POST", tok, {**login, "username": env["CONTRACT_USER_EMAIL"], "password": "not the password at all"})
@@ -139,10 +139,10 @@ def main() -> int:
     claims = json.loads(jwt.JWT(jwt=token["id_token"], key=keys, algs=["RS256"], check_claims={"iss": issuer, "aud": aud}).claims)
     check("id token: RS256 signature, iss, aud verified against the JWKS", True)
     check("id token: nonce matches, exp within five minutes of iat", claims.get("nonce") == nonce and 0 < claims["exp"] - claims["iat"] <= 600, claims["exp"] - claims["iat"])
-    check("claims: sub, email, name, grants only for this audience", {"sub", "email", "name", "grants"} <= set(claims) and claims["grants"]
-          and all(role.startswith(aud + ".") for role in claims["grants"]), sorted(claims["grants"]))
+    check("claims: sub, email, name, tier, rights (view only), and legacy grants only for this audience", {"sub", "email", "name", "grants", "tier", "rights"} <= set(claims) and bool(claims["tier"])
+          and set(claims["rights"]) == {"view"} and bool(claims["rights"]["view"]) and all(role.startswith(aud + ".") for role in claims["grants"]), (claims.get("tier"), sorted(claims["rights"])))
     info = agora.call("GET", path(doc["userinfo_endpoint"]), headers={"Authorization": f"Bearer {token['access_token']}"}).json()
-    check("userinfo equals the ID token claims", all(info.get(k) == claims[k] for k in ("sub", "email", "name", "grants")))
+    check("userinfo equals the ID token claims", all(info.get(k) == claims[k] for k in ("sub", "email", "name", "grants", "tier", "rights")))
     again = agora.call("POST", path(doc["token_endpoint"]), {"grant_type": "refresh_token", "refresh_token": token["refresh_token"], "client_id": aud, "client_secret": env["CONTRACT_WEB_SECRET"]})
     check("refresh: rotates the refresh token", again.status_code == 200 and again.json()["refresh_token"] != token["refresh_token"])
     replay = agora.call("POST", path(doc["token_endpoint"]), {"grant_type": "refresh_token", "refresh_token": token["refresh_token"], "client_id": aud, "client_secret": env["CONTRACT_WEB_SECRET"]})
@@ -172,9 +172,10 @@ def main() -> int:
     me = users.get(claims["sub"], {})
     check("feed: the user's grants equal the ID token's (one builder)", me.get("grants") == claims["grants"])
     check("feed: only this audience's roles, never agora.*", all(r.startswith(aud + ".") for u in users.values() for r in u["grants"]))
+    check("feed: the user's tier and rights equal the ID token's (one builder)", (me.get("tier"), me.get("rights")) == (claims.get("tier"), claims.get("rights")))
     check("feed: a cached login works from the cache alone (PBKDF2-SHA256)", bool(me.get("password_hash")) and pbkdf2_ok(env["CONTRACT_USER_PASSWORD"], me["password_hash"]))
     check("feed: a wrong password does not", not pbkdf2_ok("not the password", me.get("password_hash", "pbkdf2_sha256$1$x$y")))
-    check("feed: only entitled active users carry a hash", all(u["password_hash"] is None for u in users.values() if not (u["is_active"] and u["grants"])))
+    check("feed: only entitled active users carry a hash", all(u["password_hash"] is None for u in users.values() if not (u["is_active"] and u["tier"] is not None)))
     check("feed: stable epoch and head >= cursor", bool(epoch) and page["head"] >= cursor)
     follow = agora.call("GET", "/sync/v1/feed", params={"after": cursor, "limit": 500}, headers=auth).json()
     check("feed: a page after the cursor is empty and follows it (after == next_cursor == the cursor)", (follow["after"], follow["next_cursor"], follow["users"]) == (cursor, cursor, []), (follow["after"], follow["next_cursor"]))

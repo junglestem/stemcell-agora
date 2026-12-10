@@ -1,0 +1,29 @@
+{% extends "core/base.html" %}
+{% block title %}Notifications · Agora{% endblock %}
+{% block content %}
+<p class="crumbs"><a href="/">Home</a></p>
+<h1>Notifications</h1>
+<h2>Bell</h2>
+<form method="post" class="row">{% csrf_token %}
+  <input type="hidden" name="action" value="bell">
+  {% if bell_on %}<span class="badge ok">on</span><input type="hidden" name="bell" value="off"><button type="submit">Silence all notifications</button>
+  {% else %}<span class="badge off">silenced</span><input type="hidden" name="bell" value="on"><button type="submit">Turn notifications back on</button>{% endif %}
+</form>
+<p class="muted">The bell silences everything without changing your subscriptions. Turn it back on and they are exactly as you left them.</p>
+<h2>Subscriptions</h2>
+<p class="muted">Agora notifications are about business events. Subscribe site by site; nothing is on until you choose it, and a subscription never carries over from a company to its sites. Device and sensor alerts are Canopy's.</p>
+{% if error %}<p class="flash error" role="alert">{{ error }}</p>{% endif %}
+{% if rows %}
+<form method="post" class="stack">{% csrf_token %}
+  <input type="hidden" name="action" value="subscriptions">
+  <table>
+    <tr><th>Site</th>{% for key, label in types %}<th>{{ label }}</th>{% endfor %}</tr>
+    {% for r in rows %}<tr>
+      <td>{{ r.node.name }}</td>
+      {% for c in r.cells %}<td><input type="checkbox" name="sub" value="{{ c.value }}" aria-label="{{ r.node.name }}: {{ c.label }}"{% if c.on %} checked{% endif %}></td>{% endfor %}
+    </tr>{% endfor %}
+  </table>
+  <button class="primary" type="submit">Save subscriptions</button>
+</form>
+{% else %}<p class="muted">You do not have access to any site yet.</p>{% endif %}
+{% endblock %}

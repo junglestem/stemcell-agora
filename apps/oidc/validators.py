@@ -2,7 +2,7 @@ from oauth2_provider.oauth2_validators import OAuth2Validator
 
 from apps.accounts import services as accounts
 
-from .claims import claims_for
+from .claims import claims_for, entitled
 from .models import ClientProfile
 
 
@@ -12,11 +12,11 @@ def profile_of(client) -> ClientProfile | None:
 
 class AgoraValidator(OAuth2Validator):
     # DOT only emits a claim when a granted scope is mapped to it (S0 finding: an unmapped custom claim is silently dropped).
-    oidc_claim_scope = {**OAuth2Validator.oidc_claim_scope, "grants": "openid"}
+    oidc_claim_scope = {**OAuth2Validator.oidc_claim_scope, "grants": "openid", "tier": "openid", "rights": "openid"}
 
     def get_discovery_claims(self, request):
         """What discovery's `claims_supported` says (docs/schema/claims-v1.md); DOT's default would advertise `sub` alone."""
-        return ["sub", "email", "name", "grants", "auth_time", "nonce"]
+        return ["sub", "email", "name", "grants", "tier", "rights", "auth_time", "nonce"]
 
     def get_additional_claims(self, request):
         """Called for the ID token and /userinfo. `request.client` is the OAuth application, which is the audience filter. A client
@@ -25,7 +25,7 @@ class AgoraValidator(OAuth2Validator):
         if profile is None or profile.kind not in (ClientProfile.WEB, ClientProfile.LOGIN):
             return {}
         claims = claims_for(request.user, profile.audience)
-        return {"email": claims["email"], "name": claims["name"], "grants": claims["grants"]}
+        return {key: claims[key] for key in ("email", "name", "grants", "tier", "rights")}
 
     def validate_user(self, username, password, client, request, *args, **kwargs):
         """The back-channel credential check (OAuth password grant, docs/consumer-contract.md section 3): an app's own login screen sends what the
@@ -35,14 +35,14 @@ class AgoraValidator(OAuth2Validator):
         Three locks beyond the password, none of which says which one failed (every refusal is the same `invalid_grant`):
           * only a `login` client, which DOT already restricts to the password grant by its registration (a web or sync client, an unknown
             client or a wrong secret never reaches here);
-          * the user must hold at least one role in the client's audience, the same entitlement that gives a user a password hash in that app's
-            cache, so Agora never vouches for someone the app would refuse anyway;
+          * the user must be in the client's audience reach (a tier the audience serves, with something to read), the same entitlement that
+            gives a user a password hash in that app's cache, so Agora never vouches for someone the app would refuse anyway;
           * an inactive user never authenticates (the backend)."""
         profile = profile_of(client)
         if profile is None or profile.kind != ClientProfile.LOGIN or "\x00" in username:  # NUL: no such account, and the database refuses the lookup
             return False
         user = accounts.authenticate_backchannel(username, password)
-        if user is None or not claims_for(user, profile.audience)["grants"]:
+        if user is None or not entitled(claims_for(user, profile.audience)):
             return False
         request.user = user
         return True

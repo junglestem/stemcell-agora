@@ -11,7 +11,7 @@ Agora is the **only writer** of users, tenants, org nodes and grants. A client a
 - One-directional: nothing a client sends changes Agora. The only write path into the cache is the sync worker.
 - Two paths, one page. Changes are **pushed** to the consumer as they commit ([sync-push.md](sync-push.md)); this endpoint is **pulled** for the first fill, after a reset, to close a gap the push showed, and as a slow safety check. A pushed page and a pulled page have exactly the same shape, built by the same code, and are applied by the same rule (below). A client that was down catches up from its cursor by either path.
 - Replay-safe: every page carries the **current** state of each entity that changed, never a delta of a delta, and a page is applied only when it follows the cache's own cursor, so applying a page twice, or an old page that was overtaken, changes nothing. There are no tombstones: users, tenants and nodes are deactivated (`is_active: false`), never deleted.
-- Per audience: a feed client belongs to one audience module (`moab`, `canopy`). It receives only that module's roles in `grants`. Kernel roles (`agora.*`: tenant owner and admin, locations) never appear in any feed.
+- Per audience: a feed client belongs to one audience module (`moab`, `canopy`). Each user row carries the audience's projection of the user's `tier` and `rights` (Option A, [schema/claims-v1.md](schema/claims-v1.md)): Canopy is shown the tenant owner and tenant administrator, view only; Moab every tier with read access, view only. Everyone else has `tier: ""`. The legacy `grants` map carries only that module's stored roles. Kernel roles (`agora.*`: tenant owner and admin, locations) never appear as role keys in any feed; their effect arrives as `tier` and `rights`.
 - Not carried: locations. Agora is the system of record for them, but a location machine API is a later tier's work (K2/S5). A client that needs locations today does not get them from this feed.
 
 ## Endpoint and authentication
@@ -29,7 +29,7 @@ POST {issuer}/token/   grant_type=client_credentials  scope="sync:read sync:cred
 
 | Scope | Releases |
 | --- | --- |
-| `sync:read` | tenants, nodes, users with identity and **effective grants** for the client's audience. Required. |
+| `sync:read` | tenants, nodes, users with identity and the effective **`tier` and `rights`** for the client's audience (and the legacy `grants`). Required. |
 | `sync:credentials` | additionally `password_hash`, and only for users who are active, have at least one grant in the client's audience, and have a usable password. Everyone else gets `null`. |
 
 Declare the credential scope only for a client that implements cached login. A client that omits it never holds a hash. Access tokens live minutes (`OIDC_TOKEN_SECONDS`, default 300): fetch a fresh one when the feed answers 401, do not cache one past its `expires_in`.
@@ -55,7 +55,9 @@ Errors: `401` (`invalid_token`) bad or expired token; `403` (`insufficient_scope
   ],
   "nodes": [
     {"id": "9b21…", "tenant": "f3a0…", "parent": null, "kind": "corporate", "name": "Acme Foods", "is_active": true},
-    {"id": "c47e…", "tenant": "f3a0…", "parent": "9b21…", "kind": "site", "name": "Boise plant", "is_active": true}
+    {"id": "d2a8…", "tenant": "f3a0…", "parent": "9b21…", "kind": "company", "name": "Eagle Foods", "is_active": true},
+    {"id": "c47e…", "tenant": "f3a0…", "parent": "9b21…", "kind": "site", "name": "Boise plant", "is_active": true},
+    {"id": "e91b…", "tenant": "f3a0…", "parent": "d2a8…", "kind": "site", "name": "Eagle dock", "is_active": true}
   ],
   "users": [
     {
@@ -64,7 +66,9 @@ Errors: `401` (`invalid_token`) bad or expired token; `403` (`insufficient_scope
       "name": "Olive Owner",
       "is_active": true,
       "tenants": ["f3a0…"],
-      "grants": {"moab.operator": ["9b21…", "c47e…"]},
+      "grants": {},
+      "tier": "tenant_owner",
+      "rights": {"view": ["9b21…", "c47e…"]},
       "password_hash": "pbkdf2_sha256$1000000$…$…"
     }
   ]
@@ -85,11 +89,13 @@ Errors: `401` (`invalid_token`) bad or expired token; `403` (`insufficient_scope
 | `tenants[]`, `nodes[]`, `users[]` | Current state of each entity that changed in this page. A user row appears when that user's identity, membership or grants changed, **or when a node or tenant that affects their reach changed**. Absence of a row means "unchanged", never "removed". |
 | `users[].sub` | The stable user id, the OIDC `sub`. Key the cache by it; email can change. |
 | `users[].tenants` | Active tenant memberships (ids). Empty for an inactive user. |
-| `users[].grants` | `{role key: [node ids]}`, **effective and already expanded** for this audience (a grant at a corporate node appears at every active site below it). Same builder as the ID token ([schema/claims-v1.md](schema/claims-v1.md)). Empty for an inactive user. |
+| `users[].tier` | The highest tier the user holds (`tenant_owner`, `tenant_admin`, `site_manager`, `site_user`; client side `client_manager`, `client_site_user`), or `""` (empty) when this audience does not reach the user (always empty for an inactive user). Same builder as the ID token ([schema/claims-v1.md](schema/claims-v1.md)). |
+| `users[].rights` | `{verb: [node ids]}` for `view`, `update`, `create`, `delete`: **effective and already expanded** for this audience (a right held at a corporate node appears at every active site below it; tenant-wide read and the client read-only cut-down applied). Both audiences are shown `view` only, so a write verb never appears. `{}` when `tier` is `""`. |
+| `users[].grants` | Legacy: `{role key: [node ids]}`, the audience's own stored `canopy.*` / `moab.*` roles, expanded. Nothing grants those roles any more and they confer nothing; do not authorize from them. Empty for an inactive user. |
 | `users[].password_hash` | Django `pbkdf2_sha256$iterations$salt$hash`, or `null` (see the scopes above). |
-| `nodes[].kind` | `corporate` (the tenant root) or `site`. `parent` is `null` for the root; the tree is two levels. |
+| `nodes[].kind` | `corporate` (the tenant company, the root), `company` (a client company, directly under the root) or `site`. `parent` is `null` for the root. A `site` whose parent is the root is a tenant site; a `site` whose parent is a `company` is a client site. The tree is three levels (root, company or tenant site, client site). A client treats an unknown future kind as a plain node and walks `parent`, never the kind. Added with the permissions model (stemcell-agora#48); additive, no existing field changed. |
 
-Authorization in the client is a string match: `node_id in grants[role]`. **A client never walks the tree and never expands inheritance itself.** The `nodes` and `tenants` tables exist for names and display, and for the client's own data scoping (for example "this record belongs to site X").
+Authorization in the client is a string match: `node_id in rights[verb]`. **A client never walks the tree and never expands inheritance itself.** The `nodes` and `tenants` tables exist for names and display, and for the client's own data scoping (for example "this record belongs to site X").
 
 ## The one apply rule, and the pull loop
 
@@ -140,7 +146,7 @@ The cache is local tables in the client's own database. Suggested shape (names a
 | --- | --- | --- |
 | `identity_tenant` | `id` | slug, name, is_active |
 | `identity_node` | `id` | tenant_id, parent_id, kind, name, is_active |
-| `identity_user` | `sub` | email (lower-case, indexed), name, is_active, password_hash (nullable), tenants (array or join table), grants (JSON) |
+| `identity_user` | `sub` | email (lower-case, indexed), name, is_active, password_hash (nullable), tenants (array or join table), tier (string, empty when not reached), rights (JSON), grants (JSON, legacy) |
 | `identity_sync_state` | single row | cursor, epoch, `max_age_seconds` (from `policy`), `last_synced_at`, `outage_since`, `outage_duration`, `reconcile_needed`, last_error |
 
 **Read-only means enforced, not intended.** S0 proved the shape: the client's web process connects with a database role that has `SELECT` only on these tables, and a separate sync process connects as the writer role. A web-process bug or an injection then cannot mint a user or a grant. The client has **no local user table, no `django.contrib.auth` users, and no local grant editor**: a session identifies a `sub`, and everything else is read from the cache or, for the sign-in itself, from `/userinfo/`. The app's login runs on Django's built-in auth machinery over this cache (a backend whose user object is keyed by `sub`), never on a backend that creates users on first login (`mozilla-django-oidc`'s default does): that is the write path ruling 5 forbids.
@@ -156,12 +162,12 @@ cached_login(email, password):
     user = identity_user where email == lower(strip(email))
     hash = user.password_hash if user else DUMMY_PBKDF2_HASH                    # equal work for unknown emails
     ok = constant-time PBKDF2 check(password, hash)
-    require ok and user and user.is_active and user.password_hash and user.grants (for this app is non-empty)
+    require ok and user and user.is_active and user.password_hash and user.tier != ""   # reach, never "grants is non-empty"
     session = {sub: user.sub, mode: "cache"}                                     # claims are re-read from the cache on every request
 ```
 
 - Verify with Django's `check_password` or an equivalent PBKDF2-SHA256 implementation. **PBKDF2-SHA256 is the only algorithm Agora issues** (its hashers are pinned), so a client needs no other. If the iteration count in a hash exceeds what the client is willing to spend, refuse the hash rather than skip the check.
-- A user with no grant in the app has `password_hash: null`, which is why they cannot cached-login: they were never entitled to the app.
+- A user the app's audience does not reach (`tier: ""`) has `password_hash: null`, which is why they cannot cached-login: they were never entitled to the app.
 - Cache-mode sessions re-read the cache on every request, so a deactivation or revocation that has synced takes effect at the next request. So do sessions that began with a back-channel validation: both identify a `sub` and nothing else, and the app holds no token for either.
 - **The freshness limit** is the owner's (ruling of Dec 8, 2026): **8 hours by default**, provisioned on Agora per deployment (`CACHED_LOGIN_MAX_AGE_SECONDS`) and carried in every page as `policy.cached_login_max_age_seconds`. It counts **reachable-but-unsynced time only**: `age = (outage_since or now) - last_synced_at - outage_duration`, so the clock is **suspended while Agora is unreachable** (an outage never locks anyone out) and freshness evaluation resumes from the first contact after restoration. The exact rule, what counts as contact, and its application to existing cache-mode sessions are in [sync-push.md](sync-push.md), section 8. The client should expose `age` to its operators.
 - Keep CSRF protection and the same login throttle on this form. Do not log the password or the hash. A password changed at Agora during an outage is not in the cache yet: the last synced hash rules until the cache catches up.

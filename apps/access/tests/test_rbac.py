@@ -80,7 +80,7 @@ class InheritanceTests(Base):
 
     def test_effective_grants_are_audience_filtered(self):
         w = self.w
-        ann = member(w.olive, w.acme, "ann@acme.example", (w.acme_root, "moab.operator"), (w.north, "canopy.viewer"), (w.north, "agora.locations_viewer"))
+        ann = member(w.olive, w.acme, "ann@acme.example", (w.acme_root, "moab.operator"), (w.north, "canopy.viewer"), (w.north, "agora.right_view"))
         self.assertEqual(set(self.effective(ann, "moab")), {"moab.operator"})
         self.assertEqual(set(self.effective(ann, "canopy")), {"canopy.viewer"})
         self.assertEqual(self.effective(ann, "agora"), self.effective(ann, "agora"))  # kernel roles are not an audience (claims never ask for it)
@@ -88,7 +88,7 @@ class InheritanceTests(Base):
     def test_kernel_roles_are_never_in_any_audiences_grants(self):
         """The owner holds agora.tenant_owner (and more, below); none of the kernel's roles is a client audience's."""
         w = self.w
-        adam = member(w.olive, w.acme, "adam@acme.example", (w.acme_root, "agora.tenant_admin"), (w.acme_root, "agora.locations_manager"))
+        adam = member(w.olive, w.acme, "adam@acme.example", (w.acme_root, "agora.tenant_admin"), (w.acme_root, "agora.right_update"))
         for module in access.audiences():
             self.assertEqual(self.effective(w.olive, module), {})
             self.assertEqual(self.effective(adam, module), {})
@@ -111,23 +111,23 @@ class DelegationBoundaryTests(Base):
     def setUp(self):
         w = self.w
         self.admin_all = member(w.olive, w.acme, "adam@acme.example", (w.acme_root, "agora.tenant_admin"))
-        self.admin_north = member(w.olive, w.acme, "sid@acme.example", (w.north, "agora.tenant_admin"))
+        self.admin_north = member(w.olive, w.acme, "sid@acme.example", (w.north, "agora.site_manager"))  # the site-scoped administrator
         self.worker = member(w.olive, w.acme, "wes@acme.example")
         self.globex, self.gina, self.globex_root = w.second_tenant()
 
     def test_a_tenant_owner_staffs_a_site_on_their_own_authority(self):
         w = self.w
-        access.grant_role(w.olive, self.worker, w.north, "moab.operator")
-        self.assertEqual(self.effective(self.worker), {"moab.operator": [str(w.north.pk)]})
+        access.grant_role(w.olive, self.worker, w.north, "agora.right_view")
+        self.assertEqual(self.effective(self.worker, "agora"), {"agora.right_view": [str(w.north.pk)]})
         entry = self.audit(action="grant.add", target_user=self.worker).get()
         self.assertEqual((entry.actor_id, entry.tenant_id, entry.actor_tenant_id), (w.olive.pk, w.acme.pk, w.acme.pk))
         self.assertFalse(entry.detail.get("cross_tenant"))
 
     def test_a_site_admin_acts_only_inside_their_own_subtree(self):
         w = self.w
-        access.grant_role(self.admin_north, self.worker, w.north, "moab.operator")
-        self.assertEqual(codes(access.grant_role, self.admin_north, self.worker, w.south, "moab.operator"), "ceiling")  # sibling site
-        self.assertEqual(codes(access.grant_role, self.admin_north, self.worker, w.acme_root, "moab.operator"), "ceiling")  # up
+        access.grant_role(self.admin_north, self.worker, w.north, "agora.right_view")
+        self.assertEqual(codes(access.grant_role, self.admin_north, self.worker, w.south, "agora.right_view"), "ceiling")  # sibling site
+        self.assertEqual(codes(access.grant_role, self.admin_north, self.worker, w.acme_root, "agora.right_view"), "ceiling")  # up
         self.assertEqual(codes(access.revoke_role, self.admin_north, self.admin_all, w.acme_root, "agora.tenant_admin"), "ceiling")
 
     def test_a_tenant_admin_cannot_assign_identity_class_roles(self):
@@ -149,24 +149,25 @@ class DelegationBoundaryTests(Base):
         self.assertEqual(codes(access.grant_role, w.olive, gwen, self.globex_root, "moab.operator"), "ceiling")
         self.assertEqual(codes(access.invite_member, w.olive, self.globex, "x@y.example", "X"), "no_permission")
         # and Globex's owner cannot reach Acme's nodes by naming them
-        self.assertEqual(codes(access.grant_role, self.gina, self.worker, w.north, "moab.operator"), "ceiling")
+        self.assertEqual(codes(access.grant_role, self.gina, self.worker, w.north, "agora.right_view"), "ceiling")
         self.assertEqual(codes(access.end_membership, self.gina, w.acme, self.worker), "no_permission")
 
     def test_the_target_must_be_an_active_member_of_the_nodes_tenant(self):
         w = self.w
         outsider = accounts.create_user("out@elsewhere.example", "Out Sider", testkit.PASSWORD)
-        self.assertEqual(codes(access.grant_role, w.olive, outsider, w.north, "moab.operator"), "not_member")
+        self.assertEqual(codes(access.grant_role, w.olive, outsider, w.north, "agora.right_view"), "not_member")
         gwen = member(self.gina, self.globex, "gwen@globex.example")  # a member of Globex only
-        self.assertEqual(codes(access.grant_role, w.olive, gwen, w.north, "moab.operator"), "not_member")
+        self.assertEqual(codes(access.grant_role, w.olive, gwen, w.north, "agora.right_view"), "not_member")
 
     def test_unknown_roles_and_placement(self):
         w = self.w
         self.assertEqual(codes(access.grant_role, w.olive, self.worker, w.north, "moab.superuser"), "unknown_role")
-        self.assertEqual(codes(access.grant_role, w.olive, self.worker, w.north, "agora.tenant_owner"), "placement")  # corporate node only
+        self.assertEqual(codes(access.grant_role, w.olive, self.worker, w.north, "agora.tenant_admin"), "placement")  # the root only: administrators are global
+        self.assertEqual(codes(access.grant_role, w.olive, self.worker, w.north, "agora.tenant_owner"), "ceiling")  # nobody grants the owner seat
 
     def test_nothing_crosses_a_tenant_so_every_audit_row_names_exactly_one(self):
         w = self.w
-        access.grant_role(w.olive, self.worker, w.north, "moab.viewer")
+        access.grant_role(w.olive, self.worker, w.north, "agora.right_view")
         for entry in self.audit(tenant=w.acme):
             self.assertEqual(entry.actor_tenant_id, entry.tenant_id)
             self.assertNotIn("cross_tenant", entry.detail)
@@ -190,15 +191,15 @@ class DelegationBoundaryTests(Base):
     def test_an_inactive_actor_can_do_nothing(self):
         w = self.w
         accounts.set_active(self.admin_all, False)
-        self.assertEqual(codes(access.grant_role, self.admin_all, self.worker, w.north, "moab.operator"), "inactive_actor")
+        self.assertEqual(codes(access.grant_role, self.admin_all, self.worker, w.north, "agora.right_view"), "inactive_actor")
 
 
 class NoSelfEscalationTests(Base):
     def test_nobody_changes_their_own_grants(self):
         w = self.w
         adam = member(w.olive, w.acme, "adam@acme.example", (w.acme_root, "agora.tenant_admin"))
-        self.assertEqual(codes(access.grant_role, adam, adam, w.north, "moab.operator"), "self_change")  # inside his own ceiling, still refused
-        self.assertEqual(codes(access.grant_role, w.olive, w.olive, w.north, "moab.owner"), "self_change")
+        self.assertEqual(codes(access.grant_role, adam, adam, w.north, "agora.right_view"), "self_change")  # inside his own ceiling, still refused
+        self.assertEqual(codes(access.grant_role, w.olive, w.olive, w.north, "agora.right_view"), "self_change")
         self.assertEqual(codes(access.revoke_role, adam, adam, w.acme_root, "agora.tenant_admin"), "self_change")
         self.assertEqual(codes(access.end_membership, w.olive, w.acme, w.olive), "self_change")
         self.assertEqual(codes(access.set_user_active, w.olive, w.olive, False), "self_change")
@@ -225,37 +226,27 @@ class NoSelfEscalationTests(Base):
 
 
 class LastOwnerTests(Base):
-    """The tenant owner is the top in-app authority, so nothing sits above them to remove the last one: the guard binds everyone.
-    By construction only an owner can touch an owner's grant, and removing the sole owner would need a second one; the explicit guard
-    is the belt to those braces."""
+    """The tenant owner is the one jungleSTEM account of the tenant: single and immutable (stemcell-agora#48). Nothing can grant the seat, so
+    there is never a second owner to remove one with; the explicit last-owner guard is the belt to those braces. The deeper rules
+    (nobody changes the owner's access) are in test_permissions_model."""
 
-    def test_with_two_owners_one_may_remove_the_other_and_the_survivor_is_then_untouchable(self):
+    def test_the_seat_cannot_be_granted_so_there_is_never_a_second_owner(self):
         w = self.w
-        co = member(w.olive, w.acme, "co@acme.example", (w.acme_root, "agora.tenant_owner"))
-        self.assertTrue(access.revoke_role(co, w.olive, w.acme_root, "agora.tenant_owner"))  # two owners: allowed
-        admin = member(co, w.acme, "adam@acme.example", (w.acme_root, "agora.tenant_admin"))
-        self.assertEqual(codes(access.revoke_role, admin, co, w.acme_root, "agora.tenant_owner"), "ceiling")
-        self.assertEqual(codes(access.end_membership, admin, w.acme, co), "ceiling")
-        self.assertEqual(codes(access.revoke_role, co, co, w.acme_root, "agora.tenant_owner"), "self_change")
-        self.assertEqual(codes(access.end_membership, co, w.acme, co), "self_change")
-        self.assertEqual(codes(access.set_user_active, admin, co, False), "no_permission")  # an admin cannot deactivate an owner
+        wes = member(w.olive, w.acme, "wes@acme.example")
+        self.assertEqual(codes(access.grant_role, w.olive, wes, w.acme_root, "agora.tenant_owner"), "ceiling")
 
-    def test_the_guard_refuses_everyone_for_the_sole_owner_and_lets_a_pair_through(self):
+    def test_the_guard_refuses_everyone_for_the_sole_owner(self):
         w = self.w
         with self.assertRaises(DENIED) as raised:
             access._last_owner_guard(w.olive, w.acme_root, "agora.tenant_owner")
         self.assertEqual(raised.exception.code, "last_owner")
-        member(w.olive, w.acme, "co@acme.example", (w.acme_root, "agora.tenant_owner"))
-        access._last_owner_guard(w.olive, w.acme_root, "agora.tenant_owner")  # two owners: does not raise
         access._last_owner_guard(w.olive, w.acme_root, "agora.tenant_admin")  # only the owner seat is guarded
 
-    def test_an_owner_can_deactivate_another_owner_and_is_then_the_sole_owner(self):
+    def test_nobody_can_end_or_deactivate_the_owner(self):
         w = self.w
-        co = member(w.olive, w.acme, "co@acme.example", (w.acme_root, "agora.tenant_owner"))
-        self.assertTrue(access.set_user_active(w.olive, co, False))  # a deactivated owner no longer counts as a holder
-        with self.assertRaises(DENIED) as raised:
-            access._last_owner_guard(w.olive, w.acme_root, "agora.tenant_owner")
-        self.assertEqual(raised.exception.code, "last_owner")
+        adam = member(w.olive, w.acme, "adam@acme.example", (w.acme_root, "agora.tenant_admin"))
+        self.assertEqual(codes(access.end_membership, adam, w.acme, w.olive), "owner_immutable")
+        self.assertEqual(codes(access.set_user_active, adam, w.olive, False), "no_permission")
         self.assertEqual(codes(access.set_user_active, w.olive, w.olive, False), "self_change")
 
 
@@ -266,16 +257,16 @@ class AuditTests(Base):
         w = self.w
         wes = member(w.olive, w.acme, "wes@acme.example")
         before = AuditEntry.objects.count()
-        access.grant_role(w.olive, wes, w.north, "moab.operator")
+        access.grant_role(w.olive, wes, w.north, "agora.right_view")
         self.assertEqual(AuditEntry.objects.count(), before + 1)
-        access.grant_role(w.olive, wes, w.north, "moab.operator")  # idempotent: no change, no entry
+        access.grant_role(w.olive, wes, w.north, "agora.right_view")  # idempotent: no change, no entry
         self.assertEqual(AuditEntry.objects.count(), before + 1)
-        access.revoke_role(w.olive, wes, w.north, "moab.operator")
+        access.revoke_role(w.olive, wes, w.north, "agora.right_view")
         entries = list(AuditEntry.objects.order_by("-id")[:2])
         self.assertEqual([e.action for e in entries], ["grant.revoke", "grant.add"])
         revoke = entries[0]
-        self.assertEqual((revoke.actor_email, revoke.target_email, revoke.role, revoke.module), ("olive@acme.example", "wes@acme.example", "moab.operator", "moab"))
-        self.assertEqual(revoke.before, {"user": str(wes.pk), "node": str(w.north.pk), "role": "moab.operator"})
+        self.assertEqual((revoke.actor_email, revoke.target_email, revoke.role, revoke.module), ("olive@acme.example", "wes@acme.example", "agora.right_view", "agora"))
+        self.assertEqual(revoke.before, {"user": str(wes.pk), "node": str(w.north.pk), "role": "agora.right_view"})
         self.assertIsNone(revoke.after)
 
     def test_a_rolled_back_change_leaves_neither_the_grant_nor_an_entry(self):
@@ -289,7 +280,7 @@ class AuditTests(Base):
             pass
 
         with self.assertRaises(Boom), transaction.atomic():
-            access.grant_role(w.olive, wes, w.north, "moab.operator")
+            access.grant_role(w.olive, wes, w.north, "agora.right_view")
             raise Boom
         self.assertFalse(Grant.objects.filter(user=wes).exists())
         self.assertEqual(AuditEntry.objects.count(), before)
@@ -319,7 +310,7 @@ class AuditTests(Base):
         self.assertTrue(AuditEntry.objects.exists())
 
     def test_provisioning_invites_membership_and_structure_are_audited_too(self):
-        member(self.w.olive, self.w.acme, "wes@acme.example", (self.w.north, "moab.operator"))
+        member(self.w.olive, self.w.acme, "wes@acme.example", (self.w.north, "agora.right_view"))
         actions = set(self.audit().values_list("action", flat=True))
         self.assertLessEqual({"bootstrap.tenant", "user.create", "membership.add", "grant.add", "site.create"}, actions)
         boot = self.audit(action="bootstrap.tenant").get()
@@ -354,7 +345,7 @@ class DeactivationTests(Base):
 
     def test_a_tenant_owner_deactivates_and_reactivates_their_tenants_accounts_and_it_is_audited(self):
         w = self.w
-        wes = member(w.olive, w.acme, "wes@acme.example", (w.north, "moab.operator"))
+        wes = member(w.olive, w.acme, "wes@acme.example", (w.north, "agora.right_view"))
         adam = member(w.olive, w.acme, "adam@acme.example", (w.acme_root, "agora.tenant_admin"))
         self.assertEqual(codes(access.set_user_active, adam, wes, False), "no_permission")  # an administrator is not the owner
         self.assertTrue(access.set_user_active(w.olive, wes, False))
@@ -369,7 +360,7 @@ class DeactivationTests(Base):
     def test_an_account_whose_authority_reaches_beyond_the_tenant_is_not_the_owners_to_deactivate(self):
         w = self.w
         globex, gina, groot = w.second_tenant()
-        wes = member(w.olive, w.acme, "wes@acme.example", (w.north, "moab.operator"))
+        wes = member(w.olive, w.acme, "wes@acme.example", (w.north, "agora.right_view"))
         access.invite_member(gina, globex, "wes@acme.example", "Wes")  # wes now belongs to two tenants
         for actor in (w.olive, gina):
             self.assertEqual(codes(access.set_user_active, actor, wes, False), "outside_tenant")
@@ -396,7 +387,7 @@ class DeactivationTests(Base):
         globex, gina, groot = w.second_tenant()
         wes = member(w.olive, w.acme, "wes@acme.example")
         access.invite_member(gina, globex, "wes@acme.example", "Wes")
-        access.grant_role(gina, wes, groot, "moab.viewer")
+        access.grant_role(gina, wes, groot, "agora.right_view")
         accounts.end_membership(wes, globex)  # a raw primitive, as a bypass would do: the grant row stays
         self.assertTrue(Grant.objects.filter(user=wes, node__tenant=globex).exists())
         self.assertEqual(codes(access.set_user_active, w.olive, wes, False), "outside_tenant")
@@ -418,13 +409,13 @@ class DeactivationTests(Base):
 
     def test_a_deactivated_user_cannot_authenticate_has_no_claims_and_no_authority(self):
         w = self.w
-        adam = member(w.olive, w.acme, "adam@acme.example", (w.acme_root, "agora.tenant_admin"), (w.acme_root, "moab.operator"))
+        adam = member(w.olive, w.acme, "adam@acme.example", (w.acme_root, "agora.tenant_admin"), (w.acme_root, "agora.right_view"))
         wes = member(w.olive, w.acme, "wes@acme.example")
         access.set_user_active(w.olive, adam, False)
         self.assertIsNone(accounts.authenticate_password(_request(), "adam@acme.example", testkit.PASSWORD))
         self.assertEqual(access.effective_grants(adam, "moab"), {})
-        self.assertEqual(codes(access.grant_role, adam, wes, w.north, "moab.operator"), "inactive_actor")
-        self.assertEqual(access.users_with("moab.operator", w.north), [])
+        self.assertEqual(codes(access.grant_role, adam, wes, w.north, "agora.right_view"), "inactive_actor")
+        self.assertEqual(access.users_with("agora.right_view", w.north), [])
 
     def test_a_deactivated_users_open_session_ends_on_the_next_request(self):
         w = self.w
@@ -438,14 +429,14 @@ class DeactivationTests(Base):
 
     def test_reactivation_restores_the_account_but_the_grants_it_kept(self):
         w = self.w
-        wes = member(w.olive, w.acme, "wes@acme.example", (w.north, "moab.operator"))
+        wes = member(w.olive, w.acme, "wes@acme.example", (w.north, "agora.right_view"))
         access.set_user_active(w.olive, wes, False)
         access.set_user_active(w.olive, wes, True)
-        self.assertEqual(access.effective_grants(wes, "moab"), {"moab.operator": [str(w.north.pk)]})
+        self.assertEqual(access.effective_grants(wes, "agora"), {"agora.right_view": [str(w.north.pk)]})
 
     def test_pseudonymizing_a_name_keeps_the_sub_and_the_attribution(self):
         w = self.w
-        wes = member(w.olive, w.acme, "wes@acme.example", (w.north, "moab.operator"))
+        wes = member(w.olive, w.acme, "wes@acme.example", (w.north, "agora.right_view"))
         sub = wes.pk
         access.rename_user(w.olive, wes, "Former employee 0042")
         wes.refresh_from_db()
@@ -457,7 +448,7 @@ class DeactivationTests(Base):
 class MembershipTests(Base):
     def test_ending_a_membership_removes_the_users_grants_and_a_readd_does_not_resurrect_them(self):
         w = self.w
-        wes = member(w.olive, w.acme, "wes@acme.example", (w.north, "moab.operator"))
+        wes = member(w.olive, w.acme, "wes@acme.example", (w.north, "agora.right_view"))
         self.assertTrue(access.end_membership(w.olive, w.acme, wes))
         self.assertEqual(access.effective_grants(wes, "moab"), {})
         self.assertEqual(self.audit(action="grant.revoke", target_user=wes).get().detail["via"], "membership.end")
@@ -467,7 +458,7 @@ class MembershipTests(Base):
     def test_a_tenant_admin_cannot_remove_someone_whose_access_they_could_not_revoke(self):
         w = self.w
         adam = member(w.olive, w.acme, "adam@acme.example", (w.acme_root, "agora.tenant_admin"))
-        co = member(w.olive, w.acme, "co@acme.example", (w.acme_root, "agora.tenant_owner"))
+        co = member(w.olive, w.acme, "co@acme.example", (w.acme_root, "agora.tenant_admin"))  # a peer: an administrator cannot revoke administrator
         self.assertEqual(codes(access.end_membership, adam, w.acme, co), "ceiling")
 
     def test_invites_answer_identically_for_new_and_existing_addresses(self):
@@ -479,10 +470,12 @@ class MembershipTests(Base):
         self.assertTrue(accounts.has_active_membership(gina, w.acme))
         self.assertEqual(access.effective_grants(gina, "moab"), {})  # membership, not access
 
-    def test_inviting_requires_the_invite_permission_at_the_corporate_node(self):
+    def test_inviting_requires_the_invite_permission_somewhere_in_the_tenant(self):
         w = self.w
-        sid = member(w.olive, w.acme, "sid@acme.example", (w.north, "agora.tenant_admin"))  # site-scoped admin
-        self.assertEqual(codes(access.invite_member, sid, w.acme, "n@x.example", "N"), "no_permission")
+        sid = member(w.olive, w.acme, "sid@acme.example", (w.north, "agora.site_manager"))  # a site manager invites for their site
+        ula = member(w.olive, w.acme, "ula@acme.example", (w.north, "agora.site_user"))
+        self.assertEqual(codes(access.invite_member, ula, w.acme, "n@x.example", "N"), "no_permission")
+        self.assertEqual(access.invite_member(sid, w.acme, "n@x.example", "N").email, "n@x.example")
 
     def test_a_deactivated_global_user_stays_deactivated_when_reinvited(self):
         w = self.w
@@ -520,7 +513,7 @@ class BootstrapTests(TestCase):
         access.provision_tenant("One", "same", "a@one.example", "A", testkit.PASSWORD)
         self.assertEqual(codes(access.provision_tenant, "Two", "same", "b@two.example", "B", testkit.PASSWORD), "invalid")
 
-    def test_the_org_tree_is_two_levels_and_tenant_bound_in_the_database(self):
+    def test_the_org_tree_shape_is_tenant_bound_in_the_database(self):
         from apps.tenancy.models import OrgNode
 
         t1, r1 = tenancy.create_tenant("One", "one")

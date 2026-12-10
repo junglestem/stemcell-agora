@@ -1,5 +1,14 @@
 """Locations' seam. Every write is authorized through `apps.access.services` (permissions come from the central role catalog)
-and leaves an audit entry in the same transaction. A site is created with its org node in one call, so the two cannot drift."""
+and leaves an audit entry in the same transaction. A site is created with its org node in one call, so the two cannot drift.
+
+Locations are business data, so they follow the model's verbs (stemcell-agora#48): read = data.view, edit = data.update, create =
+data.create, archive = data.delete, each at the location's own node (a tenant site manager edits only their site; the tenant
+administrators' root grant covers every site, client sites included). Shaping the tenant's OWN org tree (creating and retiring tenant
+sites) stays the owner's `identity.sites.manage`. Client companies and their sites are the administrators' business data.
+
+The site-kind rules (tenant sites produce and hold inventory and never receive shipments; client sites only receive; production
+sources and every product, order and shipment association are tenant sites only) are the `require_*` and listing functions below:
+anything that associates a site goes through them, so the rule is held in one place."""
 from zoneinfo import ZoneInfo
 
 from django.db import IntegrityError, transaction
@@ -11,7 +20,14 @@ from apps.tenancy import services as tenancy
 from .models import Location
 
 OrgNode, Tenant = tenancy.OrgNode, tenancy.Tenant  # type names only
-SITE_KIND_CHOICES = [(Location.PRODUCTION_SITE, "Production site"), (Location.FACILITY, "Facility")]
+SITE_KIND_CHOICES = [(Location.PRODUCTION_SITE, "Production site"), (Location.FACILITY, "Facility")]  # a TENANT site's kind
+
+def timezone_names() -> list[str]:
+    """The IANA zone names a site's timezone is chosen from (a dropdown, not free text): the region zones plus UTC, sorted."""
+    from zoneinfo import available_timezones
+
+    return sorted(z for z in available_timezones() if "/" in z and not z.startswith(("Etc/", "posix/", "right/"))) + ["UTC"]
+
 
 ADDRESS_FIELDS = ("name", "address_line1", "address_line2", "city", "region", "postal_code", "country", "timezone", "contacts", "external_refs")
 CONTACT_KEYS = ("name", "email", "phone", "role")
@@ -91,7 +107,7 @@ def get_location(actor, location_id) -> Location | None:
     loc = Location.objects.select_related("tenant", "node__parent").filter(pk=location_id).first()
     if loc is None:
         return None
-    return loc if "locations.view" in access.authority(actor).permissions_at(_node_for(loc)) else None
+    return loc if "data.view" in access.authority(actor).permissions_at(_node_for(loc)) else None
 
 
 def list_locations(actor, tenant: Tenant, *, include_archived: bool = False) -> list[Location]:
@@ -100,20 +116,50 @@ def list_locations(actor, tenant: Tenant, *, include_archived: bool = False) -> 
     qs = Location.objects.filter(tenant=tenant).select_related("node__parent", "tenant").order_by("kind", "name")
     if not include_archived:
         qs = qs.filter(archived_at__isnull=True)
-    return [loc for loc in qs if "locations.view" in auth.permissions_at(_node_for(loc))]
+    return [loc for loc in qs if "data.view" in auth.permissions_at(_node_for(loc))]
 
 
 def get_site(actor, location_id) -> Location | None:
-    """An operating site's location, for whoever shapes the org tree (identity.sites.manage at the tenant root). The tenant owner
-    holds no locations.view (administration does not imply use), yet must be able to retire a site; this read is for that alone."""
+    """A site's location, for whoever may retire it: a tenant site by whoever shapes the org tree (identity.sites.manage at the tenant
+    root), a client site by whoever may delete there (data.delete at its node)."""
     loc = Location.objects.select_related("tenant", "node__parent").filter(pk=location_id, node__isnull=False).first()
     if loc is None:
         return None
-    return loc if access.authority(actor).has_permission(tenancy.root_of(loc.tenant), "identity.sites.manage") else None
+    return loc if access.authority(actor).has_permission(_node_for(loc) if loc.is_client_site else tenancy.root_of(loc.tenant), _retire_permission(loc)) else None
+
+
+def _retire_permission(loc: Location) -> str:
+    return "identity.sites.manage" if loc.kind in Location.OPERATING_KINDS else "data.delete"
 
 
 def can_manage(actor, loc: Location) -> bool:
-    return "locations.manage" in access.authority(actor).permissions_at(_node_for(loc))
+    return "data.update" in access.authority(actor).permissions_at(_node_for(loc))
+
+
+# --- site-kind rules ------------------------------------------------------------------------------------------------------------
+def production_sources(actor, tenant: Tenant) -> list[Location]:
+    """The sites a dropdown may offer as a production source or as the site a product, order or shipment is associated with: tenant
+    sites only, active, and only those the actor may read. Client sites never appear."""
+    return [loc for loc in list_locations(actor, tenant) if loc.is_tenant_site]
+
+
+def receiving_locations(actor, tenant: Tenant) -> list[Location]:
+    """The places a shipment may be addressed to: client sites (and legacy customer ship-to addresses). Never a tenant site."""
+    return [loc for loc in list_locations(actor, tenant) if loc.receives_shipments]
+
+
+def require_association_site(loc: Location) -> Location:
+    """A production source, and every product, order or shipment association, is a tenant site. Raises LocationError."""
+    if not loc.is_tenant_site or loc.archived_at is not None:
+        raise LocationError({"location": "Production sources and product, order and shipment associations are active tenant sites only."})
+    return loc
+
+
+def require_receiving_site(loc: Location) -> Location:
+    """A shipment is received by a client site, never by a tenant site (tenant sites produce and hold inventory). Raises LocationError."""
+    if not loc.receives_shipments or loc.archived_at is not None:
+        raise LocationError({"location": "Shipments are received by active client sites only; tenant sites do not receive shipments."})
+    return loc
 
 
 def location_of_node(node_id):
@@ -142,7 +188,7 @@ def create_site(actor, tenant: Tenant, kind: str, **fields) -> Location:
 def create_customer_location(actor, tenant: Tenant, **fields) -> Location:
     """A customer ship-to location: no org node, managed at the tenant level."""
     root = tenancy.root_of(tenant)
-    access.require_permission(actor, "locations.manage", root)
+    access.require_permission(actor, "data.create", root)
     if not tenant.is_active:
         raise LocationError({"name": "The tenant is retired."})
     facts = clean({f: fields.get(f, "") for f in ADDRESS_FIELDS if f not in ("contacts", "external_refs")} | {"contacts": fields.get("contacts"), "external_refs": fields.get("external_refs")})
@@ -153,9 +199,9 @@ def create_customer_location(actor, tenant: Tenant, **fields) -> Location:
 
 @transaction.atomic
 def update_location(actor, location: Location, **fields) -> Location:
-    """Change location facts (never the kind). Authority: locations.manage at the site's node (or the tenant root for a customer site)."""
+    """Change location facts (never the kind). Authority: data.update at the site's node (or the tenant root for a customer site)."""
     loc = Location.objects.select_related("tenant", "node__parent").select_for_update(of=("self",)).get(pk=location.pk)
-    access.require_permission(actor, "locations.manage", _node_for(loc))
+    access.require_permission(actor, "data.update", _node_for(loc))
     if loc.archived_at is not None:
         raise LocationError({"name": "This location is archived."})
     facts = clean({k: v for k, v in fields.items() if k in ADDRESS_FIELDS})
@@ -178,9 +224,10 @@ def update_location(actor, location: Location, **fields) -> Location:
 
 @transaction.atomic
 def archive_location(actor, location: Location) -> Location:
-    """Archive a location. An operating site is retired with its node (identity.sites.manage); a customer location needs locations.manage."""
+    """Archive a location. A tenant site is retired with its node (identity.sites.manage at the root); a client site or customer
+    location needs data.delete (at the site's node, or the root for a customer location)."""
     loc = Location.objects.select_related("tenant", "node__parent").select_for_update(of=("self",)).get(pk=location.pk)
-    access.require_permission(actor, "identity.sites.manage" if loc.node_id else "locations.manage", tenancy.root_of(loc.tenant))  # both are held at the tenant root
+    access.require_permission(actor, _retire_permission(loc), _node_for(loc) if loc.is_client_site else tenancy.root_of(loc.tenant))
     if loc.archived_at is not None:
         return loc
     loc.archived_at = timezone.now()
@@ -190,3 +237,62 @@ def archive_location(actor, location: Location) -> Location:
     access.record_audit("site.retire" if loc.node_id else "location.archive", actor=actor, tenant=loc.tenant, node=_node_for(loc),
                         before={"archived": False}, after={"archived": True, "location": str(loc.pk)})
     return loc
+
+
+# --- client companies and their sites (the administrators' business data) -----------------------------------------------------------
+@transaction.atomic
+def create_company(actor, tenant: Tenant, name: str) -> OrgNode:
+    """A client company, directly under the tenant company. Authority: data.create at the tenant root (resource-less)."""
+    access.require_permission(actor, "data.create", tenancy.root_of(tenant))
+    try:
+        company = tenancy.create_company_node(tenant, name)
+    except tenancy.TenancyError as exc:
+        raise LocationError({"name": str(exc)}) from exc
+    access.record_audit("company.create", actor=actor, tenant=tenant, node=company, after={"company": str(company.pk), "name": company.name})
+    return company
+
+
+@transaction.atomic
+def create_client_site(actor, company: OrgNode, **fields) -> Location:
+    """A client site: its org node under the client company and its location, in one transaction. Authority: data.create at the company."""
+    company = tenancy.get_node(company.pk)
+    if company is None or company.kind != OrgNode.COMPANY:
+        raise LocationError({"company": "A client site goes under a client company."})
+    access.require_permission(actor, "data.create", company)
+    facts = clean({f: fields.get(f, "") for f in ADDRESS_FIELDS if f not in ("contacts", "external_refs")} | {"contacts": fields.get("contacts"), "external_refs": fields.get("external_refs")})
+    try:
+        node = tenancy.create_site_node(company.tenant, facts["name"], company=company)
+    except tenancy.TenancyError as exc:
+        raise LocationError({"name": str(exc)}) from exc
+    loc = Location.objects.create(tenant=company.tenant, node=node, kind=Location.CLIENT_SITE, **facts)
+    access.record_audit("site.create", actor=actor, tenant=company.tenant, node=node, after=_snapshot(loc) | {"location": str(loc.pk), "company": str(company.pk)})
+    return loc
+
+
+@transaction.atomic
+def archive_company(actor, company: OrgNode) -> OrgNode:
+    """Retire a client company and every client site under it (grants stay stored but no longer reach them). Authority: data.delete at the company."""
+    company = tenancy.get_node(company.pk)
+    if company is None or company.kind != OrgNode.COMPANY:
+        raise LocationError({"company": "That is not a client company."})
+    access.require_permission(actor, "data.delete", company)
+    if company.is_active:
+        for site_loc in Location.objects.filter(node__parent=company, archived_at__isnull=True):
+            site_loc.archived_at = timezone.now()
+            site_loc.save(update_fields=["archived_at", "updated_at"])
+        tenancy.retire_company_node(company)
+        access.record_audit("company.retire", actor=actor, tenant=company.tenant, node=company, before={"is_active": True}, after={"is_active": False})
+    return company
+
+
+@transaction.atomic
+def add_site(actor, company: OrgNode, kind: str = "", **fields) -> Location:
+    """A new site under the chosen company (the link chain is user -> site -> company). Chosen the tenant company (the root), it is a TENANT
+    site of `kind` production_site or facility (the owner's `identity.sites.manage`); chosen a client company, it is a CLIENT site (the
+    administrators' `data.create`, and `kind` is ignored). One entry point for the console's company dropdown."""
+    company = tenancy.get_node(company.pk)
+    if company is None or company.kind == OrgNode.SITE:
+        raise LocationError({"company": "Choose a company."})
+    if company.kind == OrgNode.CORPORATE:
+        return create_site(actor, company.tenant, kind, **fields)
+    return create_client_site(actor, company, **fields)

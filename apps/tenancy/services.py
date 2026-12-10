@@ -64,6 +64,30 @@ def ancestors_and_self(node: OrgNode) -> list[OrgNode]:
     return chain
 
 
+def node_class(node: OrgNode) -> str:
+    """Where a node sits in the model: ROOT (the tenant company), CLIENT_COMPANY, TENANT_SITE (a site directly under the root) or
+    CLIENT_SITE (a site under a client company). The tree's shape is the only source: there is no flag to drift."""
+    if node.kind == OrgNode.CORPORATE:
+        return OrgNode.ROOT
+    if node.kind == OrgNode.COMPANY:
+        return OrgNode.CLIENT_COMPANY
+    parent = node.parent
+    return OrgNode.CLIENT_SITE if parent is not None and parent.kind == OrgNode.COMPANY else OrgNode.TENANT_SITE
+
+
+def company_of(node: OrgNode) -> OrgNode | None:
+    """The client company a node belongs to (itself, or the parent of a client site); None for the tenant's own nodes."""
+    if node.kind == OrgNode.COMPANY:
+        return node
+    if node.kind == OrgNode.SITE and node.parent is not None and node.parent.kind == OrgNode.COMPANY:
+        return node.parent
+    return None
+
+
+def client_companies(tenant: Tenant) -> list[OrgNode]:
+    return list(OrgNode.objects.filter(tenant=tenant, kind=OrgNode.COMPANY).order_by("name"))
+
+
 def descendants_and_self(node: OrgNode) -> list[OrgNode]:
     out, stack = [], [node]
     while stack:
@@ -98,16 +122,31 @@ def create_tenant(name: str, slug: str = "") -> tuple[Tenant, OrgNode]:
 
 
 @transaction.atomic
-def create_site_node(tenant: Tenant, name: str) -> OrgNode:
-    """A site under the tenant's corporate root (the only legal parent in v1)."""
+def create_site_node(tenant: Tenant, name: str, company: OrgNode | None = None) -> OrgNode:
+    """A site: under the tenant's corporate root (a tenant site) or, when `company` is given, under that client company (a client site)."""
+    if not tenant.is_active:
+        raise TenancyError("The tenant is retired.")
+    name = _clean_name(name)
+    if company is not None and (company.tenant_id != tenant.pk or company.kind != OrgNode.COMPANY or not company.is_active):
+        raise TenancyError("A client site goes under an active client company of this tenant.")
+    try:
+        with transaction.atomic():
+            return OrgNode.objects.create(tenant=tenant, parent=company or root_of(tenant), kind=OrgNode.SITE, name=name)
+    except IntegrityError as exc:
+        raise TenancyError("A site with that name already exists in this tenant.") from exc
+
+
+@transaction.atomic
+def create_company_node(tenant: Tenant, name: str) -> OrgNode:
+    """A client company, directly under the tenant company (the corporate root)."""
     if not tenant.is_active:
         raise TenancyError("The tenant is retired.")
     name = _clean_name(name)
     try:
         with transaction.atomic():
-            return OrgNode.objects.create(tenant=tenant, parent=root_of(tenant), kind=OrgNode.SITE, name=name)
+            return OrgNode.objects.create(tenant=tenant, parent=root_of(tenant), kind=OrgNode.COMPANY, name=name)
     except IntegrityError as exc:
-        raise TenancyError("A site with that name already exists in this tenant.") from exc
+        raise TenancyError("A node with that name already exists in this tenant.") from exc
 
 
 @transaction.atomic
@@ -128,6 +167,15 @@ def set_node_active(node: OrgNode, active: bool) -> OrgNode:
     node.is_active = active
     node.save(update_fields=["is_active"])
     return node
+
+
+@transaction.atomic
+def retire_company_node(company: OrgNode) -> OrgNode:
+    """Retire a client company with every site under it (a site under a retired company must not stay reachable)."""
+    OrgNode.objects.filter(parent=company).update(is_active=False)
+    company.is_active = False
+    company.save(update_fields=["is_active"])
+    return company
 
 
 @transaction.atomic

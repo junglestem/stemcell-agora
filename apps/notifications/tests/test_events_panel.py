@@ -6,6 +6,7 @@ from pathlib import Path
 from django.test import Client, TestCase
 from django.utils import timezone
 
+from apps.locations import services as locations
 from apps.notifications import services
 from apps.notifications.models import NotificationEvent as E
 from config import testkit
@@ -30,34 +31,51 @@ class PanelBase(TestCase):
     def setUp(self):
         w = self.w
         self.north, self.south = w.north, w.south
-        self.ann = member(w.olive, w.acme, "ann@acme.example", (self.north, "moab.operator"))  # a use role at North only
-        self.corp = member(w.olive, w.acme, "corp@acme.example", (w.acme_root, "canopy.viewer"))  # a use role at the corporate node
-        self.sid = member(w.olive, w.acme, "sid@acme.example", (self.north, "agora.tenant_admin"))  # administration only
+        self.company = locations.create_company(w.olive, w.acme, "Eagle Foods")
+        self.client_loc = locations.create_client_site(w.olive, self.company, name="Eagle Dock", **testkit.ADDRESS)
+        self.dock = self.client_loc.node
+        self.ann = member(w.olive, w.acme, "ann@acme.example", (self.north, "agora.site_user"))  # tenant account: reads everywhere
+        self.corp = member(w.olive, w.acme, "corp@acme.example", (w.acme_root, "agora.tenant_admin"))
+        self.cli = member(w.olive, w.acme, "cli@eagle.example", (self.dock, "agora.client_site_user"))  # client: its own site only
+        self.moab = member(w.olive, w.acme, "mo@acme.example", (self.north, "moab.operator"))  # a client-app role: not Agora business data
         self.wes = member(w.olive, w.acme, "wes@acme.example")  # a member with no grant
         self.at_north = services.record_event(w.acme, self.north, E.ORDER_SHIPPED, "Order SO-1042 shipped", subtitle="Eagle Bridges", detail_lines=["2 pallets", "Carrier: ACME Freight"])
         self.at_south = services.record_event(w.acme, self.south, E.LOW_INVENTORY, "Low inventory: resin 40", description="Below the reorder point.")
 
+    def subscribe(self, user, node, *types, enabled=True):
+        for kind in types or [k for k, _ in E.TYPES]:
+            services.set_subscription(user, node, kind, enabled=enabled)
+
 
 class PanelContentTests(PanelBase):
-    def test_a_viewer_sees_the_events_of_their_sites_only_newest_first(self):
+    def test_a_viewer_sees_the_events_of_the_sites_and_types_they_subscribed_to_newest_first(self):
+        self.subscribe(self.ann, self.north)
         later = services.record_event(self.w.acme, self.north, E.ORDER_UPDATED, "Order SO-1042 updated", raised_at=timezone.now() + timedelta(minutes=5))
         body = signed_in("ann@acme.example").get(PANEL).content.decode()
         self.assertIn("Order SO-1042 shipped", body)
-        self.assertNotIn("Low inventory", body)  # South is outside Ann's reach
+        self.assertNotIn("Low inventory", body)  # South is readable by Ann (tenant account) but she did not opt in there
         self.assertLess(body.index(later.title), body.index("Order SO-1042 shipped"))
 
-    def test_a_corporate_grant_reaches_every_site(self):
+    def test_nothing_is_on_until_the_person_opts_in(self):
         body = signed_in("corp@acme.example").get(PANEL).content.decode()
-        self.assertIn("Order SO-1042 shipped", body)
+        self.assertIn("not subscribed to any site yet", body)
+        self.assertNotIn("Order SO-1042", body)
+        self.subscribe(self.corp, self.south, E.LOW_INVENTORY)
+        body = signed_in("corp@acme.example").get(PANEL).content.decode()
         self.assertIn("Low inventory: resin 40", body)
+        self.assertNotIn("Order SO-1042 shipped", body)  # a type is its own opt-in too
 
     def test_the_card_carries_type_title_subtitle_description_detail_lines_and_utc_times(self):
+        self.subscribe(self.corp, self.north)
+        self.subscribe(self.corp, self.south)
         body = signed_in("corp@acme.example").get(PANEL).content.decode()
         for text in ("Order shipped", "Order SO-1042 shipped", "Eagle Bridges", "2 pallets", "Carrier: ACME Freight", "Below the reorder point."):
             self.assertIn(text, body)
         self.assertRegex(body, r'Raised <time datetime="\d{4}-\d\d-\d\dT[\d:]+Z" data-local>')
 
     def test_issue_type_events_get_a_status_pill_and_one_off_events_do_not(self):
+        self.subscribe(self.corp, self.north)
+        self.subscribe(self.corp, self.south)
         body = signed_in("corp@acme.example").get(PANEL).content.decode()
         shipped = body[body.index("Order SO-1042 shipped"):]
         self.assertNotIn("badge", shipped[:shipped.index("</article>")])
@@ -69,20 +87,29 @@ class PanelContentTests(PanelBase):
         self.assertRegex(body, r"· Cleared <time")
 
     def test_card_text_is_escaped(self):
+        self.subscribe(self.ann, self.north)
         services.record_event(self.w.acme, self.north, E.ORDER_UPDATED, "<script>alert(1)</script>")
         body = signed_in("ann@acme.example").get(PANEL).content.decode()
         self.assertNotIn("<script>alert(1)</script>", body)
         self.assertIn("&lt;script&gt;", body)
 
     def test_empty_state(self):
+        self.subscribe(self.ann, self.north)
         E.objects.all().delete()
         self.assertIn("No recent events yet.", signed_in("ann@acme.example").get(PANEL).content.decode())
 
-    def test_not_permitted_state_for_no_grant_and_for_administration_without_use(self):
-        for email in ("wes@acme.example", "sid@acme.example", "olive@acme.example"):
+    def test_not_permitted_state_for_no_grant_and_for_a_client_app_role_alone(self):
+        for email in ("wes@acme.example", "mo@acme.example"):
             body = signed_in(email).get(PANEL).content.decode()
             self.assertIn("Events are not available for your role.", body, email)
             self.assertNotIn("Order SO-1042", body, email)
+
+    def test_a_client_user_sees_only_their_own_sites_events(self):
+        services.record_event(self.w.acme, self.dock, E.ORDER_SHIPPED, "Order SO-2001 shipped to Eagle")
+        self.subscribe(self.cli, self.dock)
+        body = signed_in("cli@eagle.example").get(PANEL).content.decode()
+        self.assertIn("Order SO-2001 shipped to Eagle", body)
+        self.assertNotIn("Order SO-1042", body)
 
 
 class PanelAccessTests(PanelBase):

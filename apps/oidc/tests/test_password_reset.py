@@ -35,7 +35,7 @@ class ResetCoordinationTests(TestCase):
     def setUp(self):
         self.secrets = support.register_clients()
         self.secrets.update({a.client_id: a.secret for a in clients.apply(clients.parse(LOGIN_CLIENTS))})
-        self.ann = member(self.w.olive, self.w.acme, "ann@acme.example", (self.w.north, "canopy.viewer"))
+        self.ann = member(self.w.olive, self.w.acme, "ann@acme.example", (self.w.acme_root, "agora.tenant_admin"), (self.w.north, "canopy.viewer"))
         OutboxMessage.objects.all().delete()  # the fixtures' invitations
 
     def call(self, path, client_id="canopy-login", secret=None, **fields):
@@ -61,7 +61,7 @@ class ResetCoordinationTests(TestCase):
         self.assertNotIn(code, ResetCode.objects.get().code_hash)
 
     def test_the_answer_is_the_same_for_an_unknown_inactive_or_unentitled_account_and_nothing_is_queued(self):
-        accounts.set_active(member(self.w.olive, self.w.acme, "gone@acme.example", (self.w.north, "canopy.viewer")), False)
+        accounts.set_active(member(self.w.olive, self.w.acme, "gone@acme.example", (self.w.acme_root, "agora.tenant_admin"), (self.w.north, "canopy.viewer")), False)
         member(self.w.olive, self.w.acme, "moab-only@acme.example", (self.w.acme_root, "moab.operator"))
         OutboxMessage.objects.all().delete()
         known = self.call(REQUEST, email="ann@acme.example")
@@ -121,7 +121,7 @@ class ResetCoordinationTests(TestCase):
         self.assertEqual(self.call(COMPLETE, email="ann@acme.example", code="X").status_code, 400)
 
     def test_a_code_works_only_from_the_audience_it_was_issued_to(self):
-        member(self.w.olive, self.w.acme, "both@acme.example", (self.w.north, "canopy.viewer"), (self.w.acme_root, "moab.operator"))
+        member(self.w.olive, self.w.acme, "both@acme.example", (self.w.acme_root, "agora.tenant_admin"), (self.w.north, "canopy.viewer"), (self.w.acme_root, "moab.operator"))
         OutboxMessage.objects.all().delete()
         _, code = self.request_code(email="both@acme.example")
         self.assertEqual(self.call(VALIDATE, client_id="moab-login", email="both@acme.example", code=code).status_code, 400)

@@ -1,13 +1,13 @@
 # Identity, org tree and access (the policy path)
 
-Authority: the kernel committee report as amended by the owner's Dec 7 rulings (jstem-devops #53) and the Dec 8 ruling that removed the in-app platform layer (stemcell-agora#21); where they differ, the rulings win. This page is the model as built (`apps/tenancy`, `apps/accounts`, `apps/access`).
+Authority: the kernel committee report as amended by the owner's Dec 7 rulings (jstem-devops #53), the Dec 8 ruling that removed the in-app platform layer (stemcell-agora#21) and the owner's Dec 9 permissions model (stemcell-agora#48, [below](#the-permissions-model)); where they differ, the rulings win. This page is the model as built (`apps/tenancy`, `apps/accounts`, `apps/access`).
 
 ## Shapes
 
 - **Tenant**: the hard boundary. A client company is a tenant. One suite instance serves one client, so an instance normally holds exactly one tenant; the entity stays because membership and the delegation boundary hang off it.
-- **Org tree**: per tenant, a corporate root and site children (two levels; a database trigger enforces it, same tenant, and that a node never moves tenant).
+- **Org tree**: per tenant, three levels: the corporate root (the tenant company), client companies and tenant sites directly under it, and client sites under a client company. A database trigger enforces the shape, the same tenant, and that a node never moves or changes kind.
 - **User**: one global identity (UUID `sub`, case-insensitive unique email), created in the first migration of a custom user model. **Never deleted**, only deactivated; the database refuses `DELETE`. **Membership** ties a user to a tenant (a person can belong to several) and is itself ended, not deleted.
-- **Grant**: user × org node × **named per-module role** (`moab.operator`, `agora.tenant_admin`). Roles come from the central catalog `apps/access/catalog.toml`, a repo file changed by pull request. A grant is valid only while the node, the tenant and the user's membership are active.
+- **Grant**: user × org node × **named per-module role** (`agora.tenant_admin`; the client-app roles such as `moab.operator` are retired as grantable, see below). Roles come from the central catalog `apps/access/catalog.toml`, a repo file changed by pull request. A grant is valid only while the node, the tenant and the user's membership are active.
 - **There is no platform layer.** The **tenant owner** (`agora.tenant_owner`) is the top in-app authority. No role, permission, tenant or console scope sits above a tenant, nothing reaches across tenants, and no admin boolean exists anywhere (architecture tests assert the absence of each: `config/test_kernel_arch.py`). Who absorbed what the platform tier used to do:
 
   | Function | Now |
@@ -17,16 +17,47 @@ Authority: the kernel committee report as amended by the owner's Dec 7 rulings (
   | Create and retire operating sites | The tenant owner (`identity.sites.manage`). |
   | Deactivate and reactivate an account, correct or pseudonymize a name | The tenant owner (`identity.accounts.manage`), for an account **whose authority sits entirely inside their tenant** (see below). |
   | Read everything / act across tenants | Nobody. Each audit trail is one tenant's. |
-  | jungleSTEM's own in-app access, where needed | An ordinary **named membership in the client tenant holding `agora.tenant_admin`**: invited by the client's tenant owner, visible in their audit log, revocable by them. jungleSTEM's other access is infrastructure: Render, the repo, management commands, [break-glass](breakglass.md). |
+  | jungleSTEM's own in-app access | **The tenant owner seat itself**, held by the one jungleSTEM account (owner ruling, Dec 9: the named membership IS the owner; this supersedes the Dec 8 framing of a named `tenant_admin`). jungleSTEM's other access is infrastructure: Render, the repo, management commands, [break-glass](breakglass.md). |
 
 ## Semantics
 
 - **Access implies downward.** A role at a node is the same role at every active descendant, never up or sideways. There are **no deny rules** in v1. The resolver expands this once (`apps/access/resolver.py`); tokens and the sync feed carry the expanded result ([schema/claims-v1.md](schema/claims-v1.md)).
-- **Named roles with `can_grant` ceilings.** A role lists the roles its holder may assign and revoke. The catalog is checked at load and by tests: the lists are closed under delegation (nobody can mint a role stronger than their own), no role has a scope or reach beyond its own tenant, and **administration does not imply use** (tenant owner and admin carry only identity permissions, no module-use role).
+- **Named roles with `can_grant` ceilings and the envelope.** A role lists the roles its holder may assign and revoke, and an actor may assign only a role whose permissions they hold themselves at that node. The catalog is checked at load and by tests: the lists are closed under delegation, every grantable role sits inside its granter's permissions, no role has a scope or reach beyond its own tenant, and the owner holds every permission and cannot be granted. (The Dec 8 line "administration does not imply use" is superseded: the owner and the administrators hold business-data rights, see below.)
 - **Delegated administration stays inside the subtree.** A tenant owner administers their tenant; a site administrator only their site and below. The tenant boundary is hard: a tenant admin cannot see, grant to or reference another tenant's nodes or users, and gets a 404, not a refusal that reveals existence.
 - **No self-escalation.** Changing your own grants or membership is always refused, and an authorization failure is reported before any structure check, so the reason cannot be used to probe.
-- **Last-owner guard.** The last tenant owner cannot be removed or deactivated, by anyone: there is no one above them to do it. Replace an owner by adding a second one first.
+- **The owner is single and immutable.** There is one owner seat per tenant, made at deploy time; no role can grant it. Nobody (administrators included) can grant to, revoke from, end the membership of or deactivate the owner account (`owner_immutable`). The last-owner guard stays as a second lock. Rotating the owner is a deploy-time act, not an in-app one.
 - **Account lifecycle follows the hierarchy.** A tenant owner may deactivate and reactivate an account (never delete it: the identity remains the audit anchor, and deactivation revokes tokens and ends sessions) when the account's authority sits **entirely within their tenant**: its only active membership is in that tenant and it holds no grant anywhere else. An account that also reaches another tenant is refused (`outside_tenant`). Never self. Every such change is audited in the owner's tenant.
+
+## The permissions model
+
+The owner's Dec 9, 2026 model (stemcell-agora#48 and its addenda), expressed in the existing grant graph (user × org node × role) and the catalog (`apps/access/catalog.toml`). It adds roles, a company level in the tree and a few guards; it replaces no machinery. **Moab and Canopy now read it from the claims** (Option A, owner ruling Dec 9, 2026): the token, `/userinfo`, the sync feed and the push carry each user's `tier` (highest of the six held) and inheritance-expanded `rights` (`view`/`update`/`create`/`delete` to node ids), built once by `apps/oidc/claims.py` from the same permissions the console uses, and the apps enforce `node_id in rights[verb]`. Canopy's reach is the tenant owner and the tenant administrator, view only; Moab's is every tier with read access, view only; entitlement (back-channel login, reset, the feed's `password_hash`) follows that reach. The `canopy.*` and `moab.*` roles are no longer grantable by anyone (not in any `can_grant`, an invariant); rows stored earlier are not migrated, stay readable in the legacy `grants` claim, add nothing to `rights`, and can still be removed (`Authority.can_revoke`). See [schema/claims-v1.md](schema/claims-v1.md).
+
+**Structure.** One tenant per stack. The tenant company is the root, a special case of a company; client companies sit under it, and client sites under them. Tenant sites sit directly under the root. The side of a site is the shape of the tree (`tenancy.node_class`), never a flag. Operator grants sit once at the root; inheritance covers every descendant; a check with no resource evaluates at the root (`access.can(actor, tenant, permission)`); there is no blanket bypass (the owner simply holds every permission).
+
+| Tier | Where granted | Business data (orders, products, locations, client users, companies …) | Configuration, logs | Export |
+| --- | --- | --- | --- | --- |
+| Tenant owner (the one jungleSTEM account) | root | full CRUD everywhere | read, manage | business data and configuration (never code) |
+| Tenant administrator | root | full CRUD everywhere, client companies and sites included | read-only; logs | business data only |
+| Tenant site manager | a tenant site | CRUD at their site; read everywhere else | read-only at their site; their site's logs | none |
+| Tenant site user | a tenant site | read and write (not create, not delete) at their site; read everywhere else | none | none |
+| Client manager | a client company | read across the company's sites | none | none |
+| Client site user | a client site | read at the assigned site only | none | none |
+
+All tenant accounts reach client sites: the catalog's `tenant_read` gives every tenant-side role read across the whole tenant, once, wherever the role is held (no per-node duplication, never write). Clients are read-only, full stop: a client-side role carries `data.view` and nothing else, a client-side account is cut down to read at evaluation whatever is stored, and a client account is granted no tenant role and no app role.
+
+**Per-user overrides** (the user edit screen). The tier is the default; an admin adds a right at a place with a `right_*` role (read, write, create, delete), which is an ordinary audited grant. Overrides only add (no deny rules). The envelope rule: you assign only what you hold, at the place you hold it, so tenant administrators operate globally and site managers inside their site. A client user's one override is more client sites inside their own company (`other_company` otherwise); no rights controls exist for them.
+
+**Site-kind rules** (`apps.locations.services`). Tenant sites (production site, facility) produce and hold inventory and never receive shipments; client sites only receive. `production_sources`, `receiving_locations`, `require_association_site` and `require_receiving_site` hold the rule for every dropdown and association (production sources and all product, order and shipment associations are tenant sites only; shipments go to client sites). The pairing of a location kind with its node's place in the tree is also a database trigger.
+
+**Account rules.** An account is tenant-side or client-side, never both (`side_conflict`, `client_read_only`). Accounts are deactivated, never deleted; Agora is the only writer.
+
+**Export.** `access.require_export(actor, tenant, category)`: tenant administrators export business data; configuration only by the owner; code never.
+
+**Notifications** (`apps.notifications`). Agora raises and delivers business events only; device telemetry is Canopy's. Subscriptions are opt-in per site and per event type, at the person's own level, individually switchable, and never inherited from a company or the root. The profile bell is the master switch: it silences delivery without touching the subscription set. A subscription delivers only while the person can still read the site.
+
+**Admin logs** (`apps.logs`). Status changes, notifications, sign-offs and system events, written through `logs.services.record`. Read-only in the console (`/logs/`, needs `logs.view`), as a rolling 48-hour window; kept 12 months and trimmed by `manage.py trim_logs` (a database trigger refuses any other delete and every update). They are the business-process audit trail as well as a troubleshooting aid.
+
+**Upgrading an instance.** `access.0004` converts grants of the retired roles (`locations_viewer` to `right_view`; `locations_manager` to the three write rights; a `tenant_admin` held at a site to `site_manager`), one actor-less audit entry per change. An instance with more than one owner grant (the old model allowed it) keeps them until the owner decides which seat stays; nothing new can be granted.
 
 ## One policy path, one audit
 
@@ -38,11 +69,11 @@ The identity feed does not rely on this discipline alone: database triggers reco
 
 One location model; Agora is the system of record. **A production site is a location type, nothing more** (`kind` is `production_site`, `facility` or `customer_site`). Operating sites (production site, facility) have a 1:1 org node created in the same transaction, which is how grants reach them; customer sites have no node. Downstream associations (gateways, workflow instances, constraints) belong to later tiers and are not on the entity. Rows are archived, never deleted.
 
-Permissions: `identity.sites.manage` (the tenant owner) creates and retires operating sites; `locations.manage` at the site's node (or the tenant root for customer locations) edits and archives customer locations; `locations.view` reads. Administration does not imply use: the owner shapes the org tree but reads and edits locations only if a locations role is granted to them by another owner.
+Locations are business data and follow the model's verbs: read is `data.view`, edit `data.update`, create `data.create`, archive `data.delete`, each at the location's own node. `identity.sites.manage` (the tenant owner) still creates and retires the tenant's own sites; client companies and client sites are the administrators' (`data.create`/`data.delete`). The retired `locations_manager`/`locations_viewer` roles were converted by `access.0004` into the equivalent rights.
 
 ## Units (application configuration)
 
-`units.view` (tenant owner and tenant administrator) reads units, containers and quantity patterns; `units.manage` (the tenant owner alone) authors them. Both are checked at the corporate node, and a tenant administrator is therefore read-only. These are the first **configuration** permissions: an identity-class role may carry `identity.*` and configuration permissions (`CONFIG_PREFIXES`), which keeps *admin does not imply use*. See [units.md](units.md), including where the #48 tier model slots in.
+`units.view` (tenant owner and tenant administrator) reads units, containers and quantity patterns; `units.manage` (the tenant owner alone) authors them. Both are checked at the corporate node, and a tenant administrator is therefore read-only. They sit alongside #48's `config.*` permissions as ordinary catalog permissions. See [units.md](units.md), including where the #48 tier model slots in.
 
 ## The console
 

@@ -9,7 +9,7 @@ from apps.accounts import services as accounts
 from apps.tenancy import services as tenancy
 
 from . import services
-from .claims import ClaimsBuilder
+from .claims import ClaimsBuilder, entitled
 from .models import FeedChange
 
 FEED_PAGE_MAX = 500
@@ -35,12 +35,12 @@ def build_page(profile, after: int, limit: int, *, with_hashes: bool) -> dict:
         u = users.get(uid)
         if u is None:
             continue
-        grants = builder.grants(u)
+        claims = builder.build(u)
         user_rows.append({
             "sub": str(u.pk), "email": u.email, "name": u.name, "is_active": u.is_active,
             "tenants": sorted(tenants_of.get(u.pk, [])) if u.is_active else [],
-            "grants": grants,
-            "password_hash": u.password if (with_hashes and u.is_active and grants and u.has_usable_password()) else None,
+            "grants": claims["grants"], "tier": claims["tier"], "rights": claims["rights"],
+            "password_hash": u.password if (with_hashes and u.is_active and entitled(claims) and u.has_usable_password()) else None,
         })
     tenant_rows = [
         {"id": str(t.pk), "slug": t.slug, "name": t.name, "is_active": t.is_active}

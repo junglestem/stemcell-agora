@@ -11,11 +11,12 @@ from django.http import Http404, HttpResponseRedirect
 from django.shortcuts import redirect, render
 from django.urls import reverse
 from django.utils.http import url_has_allowed_host_and_scheme
-from django.views.decorators.http import require_http_methods, require_POST
+from django.views.decorators.http import require_http_methods, require_POST, require_safe
 
 from apps.access import services as access
 from apps.accounts import services as accounts
 from apps.locations import services as locations
+from apps.logs import services as logs
 from apps.tenancy import services as tenancy
 from apps.units import services as units
 
@@ -57,11 +58,11 @@ _NAV_SECTION = {
     "home": "home",
     "people": "people", "invite": "people", "person": "people", "roles_for": "people",
     "grant_add": "people", "grant_revoke": "people", "member_remove": "people", "account_state": "people",
-    "sites": "sites", "site_create": "sites", "site_retire": "sites",
+    "sites": "sites", "site_create": "sites", "site_retire": "sites", "company_create": "sites", "company_retire": "sites",
     "locations": "locations", "location_create": "locations", "location_edit": "locations", "location_archive": "locations",
     "units": "units", "unit_create": "units", "unit_edit": "units", "unit_active": "units", "units_seed": "units",
     "container_create": "units", "container_edit": "units", "container_active": "units", "pattern_edit": "units", "pattern_delete": "units",
-    "tenant_audit": "audit",
+    "tenant_audit": "audit", "logs": "logs",
 }
 
 
@@ -76,11 +77,13 @@ def base_context(request, **extra) -> dict:
     if tenant is not None:
         pa = request.perms_anywhere
         ctx.update(
-            tenant=tenant, can_see_people="identity.view" in pa, can_see_sites=bool(pa & {"identity.view", "locations.view"}),
-            can_see_locations="locations.view" in pa, can_see_units="units.view" in request.root_perms, can_see_audit="identity.view" in request.root_perms,
-            can_invite="identity.invite" in request.root_perms and tenant.is_active,
-            can_end_members="identity.members.end" in request.root_perms,
+            tenant=tenant, can_see_people="identity.view" in pa, can_see_sites=bool(pa & {"identity.view", "data.view"}),
+            can_see_locations="data.view" in pa, can_see_units="units.view" in request.root_perms, can_see_audit="identity.view" in request.root_perms,
+            can_see_logs="logs.view" in pa,
+            can_invite="identity.invite" in pa and tenant.is_active,  # a site manager invites for their own site
+            can_end_members="identity.members.end" in pa,
             can_manage_sites="identity.sites.manage" in request.root_perms and tenant.is_active,
+            can_manage_clients="data.create" in request.root_perms and tenant.is_active,
         )
     ctx.update(extra)
     return ctx
@@ -126,31 +129,63 @@ def _site_rows(request):
     site (to retire it) through the narrower `identity.sites.manage` read."""
     by_node = {l.node_id: l for l in locations.list_locations(request.user, request.tenant, include_archived=True) if l.node_id}
     shapes_tree = "identity.sites.manage" in request.root_perms
-    return [{"node": n, "loc": by_node.get(n.pk) or (locations.location_of_node(n.pk) if shapes_tree else None)} for n in tenancy.nodes_of(request.tenant)]
+    rows = []
+    for n in tenancy.nodes_of(request.tenant):
+        loc = by_node.get(n.pk) or (locations.location_of_node(n.pk) if shapes_tree else None)
+        if n.kind == tenancy.OrgNode.COMPANY:
+            can_retire = n.is_active and request.auth.has_permission(n, "data.delete")
+        else:
+            can_retire = bool(loc and n.is_active and locations.get_site(request.user, loc.pk))
+        rows.append({"node": n, "loc": loc, "side": _SIDE[tenancy.node_class(n)], "can_retire": can_retire})
+    return rows
+
+
+_SIDE = {"root": "tenant", "company": "client", "tenant_site": "tenant", "client_site": "client"}
+
+
+def _company_choices(request) -> list:
+    """The Company list a new site links to: the tenant company (only for whoever shapes the org tree) and the active client companies
+    (only for whoever may create business data). A choice the viewer could not act on is not offered."""
+    out = []
+    if "identity.sites.manage" in request.root_perms and request.tenant.is_active:
+        out.append(request.root)
+    if "data.create" in request.root_perms and request.tenant.is_active:
+        out += [n for n in tenancy.nodes_of(request.tenant) if n.kind == tenancy.OrgNode.COMPANY and n.is_active]
+    return out
+
+
+def _sites_ctx(request, **extra):
+    choices = _company_choices(request)
+    ctx = dict(rows=_site_rows(request), form=SiteForm(companies=choices), company_form=RenameForm(), can_add_site=bool(choices), error="")
+    ctx.update(extra)
+    return base_context(request, **ctx)
 
 
 @tenant_scope
 def sites(request):
-    if not request.perms_anywhere & {"identity.view", "locations.view"}:
+    if not request.perms_anywhere & {"identity.view", "data.view"}:
         raise Http404("Not found.")
-    return render(request, "console/sites.html", base_context(request, rows=_site_rows(request), form=SiteForm(), error=""))
+    return render(request, "console/sites.html", _sites_ctx(request))
 
 
 @tenant_scope
 @require_POST
 def site_create(request):
-    form, error = SiteForm(request.POST), ""
+    """A new site, linked to the company chosen from the Company dropdown: the tenant company makes a tenant site, a client company a client site."""
+    form, error = SiteForm(request.POST, companies=_company_choices(request)), ""
     if form.is_valid():
         facts = form.facts()
+        company = tenancy.get_node(facts.pop("company"))
+        kind = facts.pop("kind")
         try:
-            locations.create_site(request.user, request.tenant, facts.pop("kind"), **facts)
+            locations.add_site(request.user, company, kind, **facts)
             return redirect("console:sites")
         except access.PolicyDenied as exc:
             error = policy_message(exc)
         except locations.LocationError as exc:
             for field, message in exc.errors.items():
                 form.add_error(field if field in form.fields else None, message)
-    return render(request, "console/sites.html", base_context(request, rows=_site_rows(request), form=form, error=error), status=400)
+    return render(request, "console/sites.html", _sites_ctx(request, form=form, error=error), status=400)
 
 
 @tenant_scope
@@ -162,6 +197,34 @@ def site_retire(request, location_id):
     try:
         locations.archive_location(request.user, loc)
     except access.PolicyDenied:
+        raise Http404("Not found.")
+    return redirect("console:sites")
+
+
+@tenant_scope
+@require_POST
+def company_create(request):
+    form, error = RenameForm(request.POST), ""
+    if form.is_valid():
+        try:
+            locations.create_company(request.user, request.tenant, form.cleaned_data["name"])
+            return redirect("console:sites")
+        except access.PolicyDenied as exc:
+            error = policy_message(exc)
+        except locations.LocationError as exc:
+            error = "; ".join(exc.errors.values())
+    return render(request, "console/sites.html", _sites_ctx(request, company_form=form, error=error), status=400)
+
+
+@tenant_scope
+@require_POST
+def company_retire(request, node_id):
+    company = tenancy.get_node(node_id)
+    if company is None or company.tenant_id != request.tenant.pk or company.kind != tenancy.OrgNode.COMPANY:
+        raise Http404("Not found.")
+    try:
+        locations.archive_company(request.user, company)
+    except (access.PolicyDenied, locations.LocationError):
         raise Http404("Not found.")
     return redirect("console:sites")
 
@@ -203,31 +266,41 @@ def _person(request, user_id):
 def _grants_ctx(request, user, membership, *, error="", note=""):
     auth = access.authority(request.user)
     is_self = request.user.pk == user.pk
+    immutable = access.is_owner(user, request.tenant)  # the tenant owner's access is read-only from everyone's perspective
     grants = access.grants_of_user(request.user, user, request.tenant)
-    rows = [{"grant": g, "role_label": access.role_label(g.role), "can_revoke": (not is_self) and auth.can_assign(g.node, g.role)} for g in grants]
+    rows = [{"grant": g, "role_label": access.role_label(g.role), "can_revoke": (not is_self) and not immutable and auth.can_revoke(g.node, g.role)} for g in grants]
     options = []
-    if membership.is_active and user.is_active and not is_self and request.tenant.is_active:
+    if membership.is_active and user.is_active and not is_self and not immutable and request.tenant.is_active:
         for node in tenancy.nodes_of(request.tenant):
-            if node.is_active and auth.grantable_roles(node):
+            if node.is_active and access.grantable_to(request.user, user, node):
                 options.append(node)
-    roles = auth.grantable_roles(options[0]) if options else []
-    return base_context(request, person=user, membership=membership, rows=rows, is_self=is_self, node_options=options, role_options=roles, error=error, note=note)
+    roles = access.grantable_to(request.user, user, options[0]) if options else []
+    return base_context(request, person=user, membership=membership, rows=rows, is_self=is_self, node_options=options, role_groups=role_groups(roles),
+                        side=access.account_side(user, request.tenant), is_owner=immutable, error=error, note=note)
+
+
+def role_groups(roles) -> list[tuple[str, list]]:
+    """The role <select>'s groups: the tier (the default for a kind of person) and the rights overrides (granular read / write / create / delete)."""
+    tiers = [r for r in roles if not r.key.startswith("agora.right_")]
+    rights = [r for r in roles if r.key.startswith("agora.right_")]
+    return [(label, group) for label, group in (("Roles", tiers), ("Rights override (adds to the role, at this place)", rights)) if group]
 
 
 @tenant_scope
 def person(request, user_id):
     user, membership = _person(request, user_id)
     ctx = _grants_ctx(request, user, membership)
-    ctx.update(can_remove=ctx["can_end_members"] and membership.is_active and request.user.pk != user.pk, can_deactivate=request.user.pk != user.pk and access.can_manage_account(request.user, user), rename_form=RenameForm(initial={"name": user.name}))
+    ctx.update(can_remove=ctx["can_end_members"] and membership.is_active and request.user.pk != user.pk and not ctx["is_owner"], can_deactivate=request.user.pk != user.pk and access.can_manage_account(request.user, user), rename_form=RenameForm(initial={"name": user.name}))
     return render(request, "console/person.html", ctx)
 
 
 @tenant_scope
 def roles_for(request, user_id):
     """The role <select> for a chosen node: only roles the viewer may assign there."""
+    user, _membership = _person(request, user_id)
     node = tenancy.get_node(request.GET.get("node", "")) if _valid_uuid(request.GET.get("node", "")) else None
-    roles = request.auth.grantable_roles(node) if node is not None and node.tenant_id == request.tenant.pk else []
-    return render(request, "console/_role_options.html", {"role_options": roles})
+    roles = access.grantable_to(request.user, user, node) if node is not None and node.tenant_id == request.tenant.pk else []
+    return render(request, "console/_role_options.html", {"role_groups": role_groups(roles)})
 
 
 def _valid_uuid(value) -> bool:
@@ -310,10 +383,10 @@ def account_state(request, user_id):
 # --- locations ------------------------------------------------------------------------------------------------------------------
 @tenant_scope
 def location_list(request):
-    if "locations.view" not in request.perms_anywhere:
+    if "data.view" not in request.perms_anywhere:
         raise Http404("Not found.")
     items = locations.list_locations(request.user, request.tenant)
-    can_create = "locations.manage" in request.root_perms and request.tenant.is_active
+    can_create = "data.create" in request.root_perms and request.tenant.is_active
     return render(request, "console/locations.html", base_context(request, items=items, form=LocationForm(), can_create=can_create, error=""))
 
 
@@ -561,6 +634,19 @@ def pattern_delete(request):
     if exc is not None:
         return _units_page(request, status=400, error="; ".join(exc.errors.values()))
     return redirect("console:units")
+
+
+# --- logs -----------------------------------------------------------------------------------------------------------------------
+@tenant_scope
+@require_safe
+def logs_view(request):
+    """The admin logs: read-only, the last 48 hours (the in-system log keeps 12 months, the view shows recent activity). No write
+    route exists; a POST is a 405."""
+    try:
+        entries = logs.recent(request.user, request.tenant)
+    except access.PolicyDenied:
+        raise Http404("Not found.")
+    return render(request, "console/logs.html", base_context(request, entries=entries, hours=logs.VIEW_HOURS))
 
 
 # --- audit ----------------------------------------------------------------------------------------------------------------------

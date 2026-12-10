@@ -48,7 +48,7 @@ class BackchannelTests(TestCase):
     def setUp(self):
         self.secrets = support.register_clients()
         self.secrets.update({a.client_id: a.secret for a in clients.apply(clients.parse(LOGIN_CLIENTS))})
-        self.ann = member(self.w.olive, self.w.acme, "ann@acme.example", (self.w.north, "canopy.viewer"), (self.w.acme_root, "moab.operator"))
+        self.ann = member(self.w.olive, self.w.acme, "ann@acme.example", (self.w.acme_root, "agora.tenant_admin"), (self.w.north, "canopy.viewer"), (self.w.acme_root, "moab.operator"))
 
     def check(self, email="ann@acme.example", password=testkit.PASSWORD, client_id="canopy-login", **extra):
         return validate(self.client, client_id, self.secrets.get(client_id, "x"), email, password, **extra)
@@ -143,7 +143,7 @@ class BackchannelTests(TestCase):
         self.assertEqual(self.check().json()["error"], "invalid_grant")
 
     def test_a_user_with_no_role_in_the_clients_audience_is_refused_even_with_the_right_password(self):
-        member(self.w.olive, self.w.acme, "bea@acme.example", (self.w.north, "moab.operator"))
+        member(self.w.olive, self.w.acme, "bea@acme.example", (self.w.north, "agora.site_manager"), (self.w.north, "moab.operator"))
         self.assertEqual(self.check(email="bea@acme.example").json()["error"], "invalid_grant")  # canopy: no role there
         self.assertEqual(self.check(email="bea@acme.example", client_id="moab-login").status_code, 200)
 
@@ -198,7 +198,7 @@ class BackchannelTests(TestCase):
     def test_the_lockout_is_per_account_not_per_app_so_one_apps_failures_do_not_lock_everyone_out(self):
         """The caller of a back-channel check is the app's server: one address for all of its users. Keying on it would let eight typos
         from eight different people lock every user of that app out."""
-        member(self.w.olive, self.w.acme, "bea@acme.example", (self.w.north, "canopy.viewer"))
+        member(self.w.olive, self.w.acme, "bea@acme.example", (self.w.acme_root, "agora.tenant_admin"), (self.w.north, "canopy.viewer"))
         for n in range(10):
             self.check(email=f"typo{n}@acme.example", password="wrong-password-1")
         self.assertEqual(self.check(email="bea@acme.example").status_code, 200)

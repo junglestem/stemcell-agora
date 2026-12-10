@@ -184,7 +184,7 @@ class KeyRotationTests(TestCase):
         support.sign_in(self.client, "olive@acme.example")
         from config.testkit import member
 
-        member(w.olive, w.acme, "ann@acme.example", (w.acme_root, "moab.operator"))
+        member(w.olive, w.acme, "ann@acme.example", (w.acme_root, "agora.tenant_admin"), (w.acme_root, "moab.operator"))
         self.client.logout()
         support.sign_in(self.client, "ann@acme.example")
         old_token = support.login_and_tokens(self.client, "ann@acme.example", "moab", secrets_)["id_token"]

@@ -9,6 +9,8 @@ urlpatterns = [
     path("sites/", views.sites, name="sites"),
     path("sites/create/", views.site_create, name="site_create"),
     path("sites/<str:location_id>/retire/", views.site_retire, name="site_retire"),
+    path("companies/create/", views.company_create, name="company_create"),
+    path("companies/<uuid:node_id>/retire/", views.company_retire, name="company_retire"),
     path("people/", views.people, name="people"),
     path("people/invite/", views.invite, name="invite"),
     path("people/<uuid:user_id>/", views.person, name="person"),
@@ -32,6 +34,7 @@ urlpatterns = [
     path("units/pattern/", views.pattern_edit, name="pattern_edit"),
     path("units/pattern/delete/", views.pattern_delete, name="pattern_delete"),
     path("audit/", views.tenant_audit, name="tenant_audit"),
+    path("logs/", views.logs_view, name="logs"),
     # Old multi-tenant URLs (`/t/<slug>/...`): kept as permanent redirects to the same path at the root, so bookmarks and old links work.
     re_path(r"^t/(?P<slug>[-\w]+)/(?P<rest>.*)$", views.legacy_tenant_prefix, name="legacy_tenant_prefix"),
 ]

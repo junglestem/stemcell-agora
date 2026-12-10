@@ -63,9 +63,22 @@ def set_password(request, uidb64, token):
     return render(request, "accounts/set_password.html", {"form": form})
 
 
+def _settings_page(request, form, done=False):
+    return render(request, "accounts/settings.html", {"form": form, "done": done})
+
+
+@login_required
+@never_cache
+def account_profile_view(request):
+    """My Settings (Canopy's `account_profile_view` pattern): the signed-in user's own account page. Password change lives here."""
+    return _settings_page(request, ChangePasswordForm(user=request.user))
+
+
 @login_required
 @never_cache
 def change_password(request):
+    """The password form's endpoint. It renders the My Settings page (a GET shows it, a POST re-shows it with the result), so
+    the route keeps working and the form lives in one place."""
     form = ChangePasswordForm(request.POST or None, user=request.user)
     done = False
     if request.method == "POST" and form.is_valid():
@@ -73,4 +86,4 @@ def change_password(request):
         update_session_auth_hash(request, request.user)  # keep this session; every other session ends (the hash changed)
         done = True
         form = ChangePasswordForm(user=request.user)
-    return render(request, "accounts/change_password.html", {"form": form, "done": done})
+    return _settings_page(request, form, done)

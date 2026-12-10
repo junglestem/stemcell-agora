@@ -1,7 +1,7 @@
 import re
 
 from django.core import mail
-from django.test import TestCase, override_settings
+from django.test import Client, TestCase, override_settings
 
 from apps.accounts import services as accounts, views
 from apps.core import throttle
@@ -114,6 +114,28 @@ class SignInTests(TestCase):
         self.assertContains(ok, "Password changed")
         self.assertEqual(self.client.get("/account/password/").status_code, 200)  # this session survives
         self.assertEqual(other.get("/account/password/").status_code, 302)  # the other does not
+
+
+    def test_my_settings_holds_the_password_form_and_the_old_route_still_works(self):
+        self.post()
+        settings_page = self.client.get("/account/profile")
+        self.assertContains(settings_page, "<h1>My Settings</h1>")
+        self.assertContains(settings_page, 'action="/account/password/"')
+        self.assertContains(settings_page, "Current password")
+        self.assertContains(self.client.get("/account/password/"), "<h1>My Settings</h1>")
+        self.assertEqual(Client().get("/account/profile")["Location"].split("?")[0], "/login/")
+
+    def test_the_profile_menu_has_my_settings_and_no_change_password_item(self):
+        self.post()
+        body = self.client.get("/account/profile").content.decode()
+        menu = body[body.index('id="profile-menu"'):body.index("</header>")]
+        main = menu[:menu.index('id="theme-menu"')]
+        self.assertIn('href="/account/profile" role="menuitem">', main)
+        self.assertIn("My Settings</a>", main)
+        self.assertNotIn("Change password", main)
+        self.assertNotIn("/account/password/", main)
+        self.assertLess(main.index("Theme"), main.index("My Settings"))
+        self.assertLess(main.index("My Settings"), main.rindex('role="separator"'))
 
 
 @override_settings(EMAIL_BACKEND="django.core.mail.backends.locmem.EmailBackend")

@@ -131,7 +131,7 @@ a.app-tile:focus-visible, a.app-tile-off:focus-visible { outline:2px solid var(-
 .profile { position:relative; display:flex; }
 .topbar-end > .profile > button.avatar { display:inline-flex; align-items:center; justify-content:center; width:32px; height:32px; padding:0; border:1px solid #4c7520; border-radius:6px; background:#4c7520; color:#fff; font-family:var(--header-font); font-size:14.4px; font-weight:600; line-height:1; flex:none; cursor:pointer; }
 .topbar-end > .profile > button.avatar:hover { background:#3b5b18; border-color:#3b5b18; }
-.profile-pop { position:absolute; right:0; top:calc(100% + 6px); width:247.5px; max-width:calc(100vw - 27px); max-height:calc(100dvh - var(--header-h) - 15px); overflow:auto; background:var(--panel); color:var(--text); border:1px solid var(--line); border-radius:10px; padding:6px; box-shadow:0 6px 24px rgb(0 0 0 / 18%); z-index:1; }
+.profile-pop { position:absolute; right:0; top:calc(100% + 6px); width:247.5px; max-width:calc(100vw - 27px); max-height:calc(100dvh - var(--header-h) - 15px); overflow:auto; background:color-mix(in srgb, var(--panel) 60%, transparent); color:var(--text); border:1px solid var(--line); border-radius:10px; padding:6px; box-shadow:0 6px 24px rgb(0 0 0 / 18%); z-index:1; }
 .profile-pop[hidden], #theme-menu[hidden], #menu-main[hidden] { display:none; }
 .profile-id { display:flex; align-items:center; gap:10.5px; padding:9px 9.75px; }
 .profile-id .avatar { display:inline-flex; align-items:center; justify-content:center; width:33px; height:33px; border-radius:6px; background:#4c7520; color:#fff; font-weight:600; font-size:14.4px; }

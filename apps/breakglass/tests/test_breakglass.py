@@ -63,7 +63,7 @@ class SignInTests(TestCase):
         w = testkit.World()
         support_pages = ["/login/", "/password/reset/"]
         self.client.post("/login/", {"email": w.olive.email, "password": testkit.PASSWORD})
-        support_pages += ["/", "/people/", "/sites/", "/locations/", "/audit/", "/account/password/"]
+        support_pages += ["/", "/people/", "/sites/", "/companies/", "/locations/", "/audit/", "/account/password/"]
         for page in support_pages:
             response = self.client.get(page, follow=True)
             self.assertNotIn(settings.BREAKGLASS_LOGIN_PATH, response.content.decode(), page)

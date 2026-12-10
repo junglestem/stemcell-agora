@@ -3,8 +3,6 @@ issue-type events, subtitle, description, detail lines, raised and cleared times
 <div class="rb-cards">
   {% if not permitted %}
     <div class="rb-note">Events are not available for your role.</div>
-  {% elif silenced %}
-    <div class="rb-note">Notifications are silenced: the bell in your <a href="{% url 'notifications:profile' %}">notification settings</a> is off. Your subscriptions are unchanged.</div>
   {% elif not subscribed %}
     <div class="rb-note">You are not subscribed to any site yet. Choose sites and events in your <a href="{% url 'notifications:profile' %}">notification settings</a>.</div>
   {% elif not events %}

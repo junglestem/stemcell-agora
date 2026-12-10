@@ -1,4 +1,4 @@
-"""Opt-in per-site subscriptions and the profile bell (owner addenda 2 and 3 on #48)."""
+"""Opt-in per-site subscriptions (owner addenda 2 and 3 on #48; the profile bell was retired in #82)."""
 from django.test import Client, TestCase
 
 from apps.access import services as access
@@ -6,7 +6,6 @@ from apps.locations import services as locations
 from apps.notifications import services
 from apps.notifications.models import NotificationEvent as E
 from apps.notifications.models import NotificationOptIn as Opt
-from apps.notifications.models import NotificationProfile
 from config import testkit
 from config.testkit import member
 
@@ -100,55 +99,51 @@ class OptInTests(Base):
         self.assertEqual(services.recipients(self.shipped(self.w.north)), [])
 
 
-class BellTests(Base):
-    def test_the_bell_silences_everything_and_leaves_the_subscription_set_exactly_as_it_was(self):
+class PanelTests(Base):
+    def test_the_panel_has_no_silenced_state_and_shows_exactly_what_was_subscribed(self):
         w = self.w
-        for kind in (E.ORDER_SHIPPED, E.LOW_INVENTORY):
-            services.set_subscription(self.ann, w.north, kind, enabled=True)
-        services.set_subscription(self.ann, w.south, E.ORDER_SHIPPED, enabled=True)
-        services.set_subscription(self.ann, w.south, E.LOW_INVENTORY, enabled=False)
-        snapshot = sorted(Opt.objects.filter(user=self.ann).values_list("node_id", "event_type", "enabled"))
+        self.assertEqual(services.Panel._fields, ("permitted", "subscribed", "events"))
+        services.set_subscription(self.ann, w.north, E.ORDER_SHIPPED, enabled=True)
         event = self.shipped(w.north)
-        self.assertEqual(services.recipients(event), [self.ann])
-
-        services.set_bell(self.ann, on=False)  # the owner's PTO case
-        self.assertEqual(services.recipients(event), [])
+        self.shipped(w.south)  # not subscribed
         panel = services.events_for(self.ann, w.acme)
-        self.assertEqual((panel.silenced, panel.events), (True, []))
-        self.assertEqual(sorted(Opt.objects.filter(user=self.ann).values_list("node_id", "event_type", "enabled")), snapshot)  # untouched
+        self.assertEqual((panel.permitted, panel.subscribed, [e.pk for e in panel.events]), (True, True, [event.pk]))
 
-        services.set_bell(self.ann, on=True)
-        self.assertEqual(services.recipients(event), [self.ann])
-        self.assertEqual([e.pk for e in services.events_for(self.ann, w.acme).events], [event.pk])
-        self.assertEqual(sorted(Opt.objects.filter(user=self.ann).values_list("node_id", "event_type", "enabled")), snapshot)
-
-    def test_the_bell_is_per_person(self):
+    def test_subscriptions_are_per_person(self):
         services.set_subscription(self.ann, self.w.north, E.ORDER_SHIPPED, enabled=True)
         services.set_subscription(self.cy, self.dock, E.ORDER_SHIPPED, enabled=True)
-        services.set_bell(self.ann, on=False)
         self.assertEqual(services.recipients(self.shipped(self.dock)), [self.cy])
-        self.assertTrue(NotificationProfile.objects.get(user=self.ann).paused)
-        self.assertFalse(services.bell_paused(self.cy))
+        self.assertEqual(services.recipients(self.shipped(self.w.north)), [self.ann])
+
+    def test_the_bell_is_gone_from_the_service_layer_and_the_schema(self):
+        self.assertFalse(hasattr(services, "set_bell") or hasattr(services, "bell_paused"))
+        from django.apps import apps
+
+        with self.assertRaises(LookupError):
+            apps.get_model("notifications", "NotificationProfile")
 
 
 class ProfilePageTests(Base):
-    def test_the_profile_page_sets_the_bell_and_the_subscription_matrix_for_the_signed_in_person_only(self):
+    def test_the_profile_page_sets_the_subscription_matrix_for_the_signed_in_person_only(self):
         w = self.w
         c = signed_in("ann@acme.example")
         body = c.get(PROFILE).content.decode()
-        for text in ("Silence all notifications", "North", "South", "Order shipped", "Low inventory", "Eagle Dock"):
+        for text in ("North", "South", "Order shipped", "Low inventory", "Eagle Dock"):
             self.assertIn(text, body)
+        for gone in ("Bell", "bell", "Silence all", "Turn notifications back on"):
+            self.assertNotIn(gone, body)  # the control is gone from the page
         self.assertNotIn(">Acme<", body.split("<table")[1])  # sites only: the tenant company is not a row
         c.post(PROFILE, {"action": "subscriptions", "sub": [f"{w.north.pk}:order_shipped", f"{self.dock.pk}:low_inventory"]})
         self.assertEqual(set(Opt.objects.filter(user=self.ann, enabled=True).values_list("node__name", "event_type")), {("North", "order_shipped"), ("Eagle Dock", "low_inventory")})
         c.post(PROFILE, {"action": "subscriptions", "sub": [f"{w.north.pk}:order_shipped"]})  # unticking switches off, it does not delete
         self.assertEqual(Opt.objects.filter(user=self.ann).count(), 2)
         self.assertEqual(Opt.objects.filter(user=self.ann, enabled=True).count(), 1)
-        c.post(PROFILE, {"action": "bell", "bell": "off"})
-        self.assertIn("Turn notifications back on", c.get(PROFILE).content.decode())
-        self.assertIn("silenced", c.get(PANEL).content.decode())
-        c.post(PROFILE, {"action": "bell", "bell": "on"})
-        self.assertEqual(Opt.objects.filter(user=self.ann, enabled=True).count(), 1)  # back exactly as left
+        before = sorted(Opt.objects.filter(user=self.ann).values_list("node_id", "event_type", "enabled"))
+        self.assertEqual(c.post(PROFILE, {"action": "bell", "bell": "off"}).status_code, 302)  # retired action: an unknown action, like any other
+        self.assertEqual(sorted(Opt.objects.filter(user=self.ann).values_list("node_id", "event_type", "enabled")), before)  # no state changed
+        self.assertEqual(Opt.objects.filter(user=self.ann, enabled=True).count(), 1)
+        self.assertEqual(c.get(PANEL).content.decode().count("silenced"), 0)
+        self.assertEqual(len(services.events_for(self.ann, w.acme).events), 0)  # nothing raised yet; and it is not "silenced", just empty
         self.assertEqual(Opt.objects.filter(user__in=[self.cy, self.wes]).count(), 0)  # nobody else's set moved
 
     def test_a_client_sees_only_their_own_site_on_the_page_and_cannot_post_another(self):

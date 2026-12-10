@@ -58,16 +58,6 @@ class NotificationEvent(models.Model):
         return "badge-ok" if self.is_cleared else "badge-danger"
 
 
-class NotificationProfile(models.Model):
-    """A user's notification master switch: the bell in their profile. Silencing it (`paused`) holds back every notification without
-    touching the subscription set, so turning it back on restores exactly what the person had chosen (a user on PTO silences
-    everything and turns it back on when they return). Absent row = the bell is on. Owner addendum 2 on #48."""
-
-    user = models.OneToOneField("accounts.User", on_delete=models.PROTECT, related_name="+")
-    paused = models.BooleanField(default=False)
-    updated_at = models.DateTimeField(auto_now=True)
-
-
 class NotificationOptIn(models.Model):
     """One opt-in: this user wants this type of business event from this site. Scoped to a SITE at the user's own level and never
     inherited (access inherits down the tree, subscriptions do not), individually switchable on and off. Nobody is subscribed to

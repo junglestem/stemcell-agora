@@ -5,9 +5,9 @@ missed, low inventory). Device and telemetry notifications belong to Canopy (own
 business list is refused here.
 
 Delivery follows three things, all of which must hold: reach (the viewer can read the site: `data.view` there, inheritance and the
-tenant-wide read of tenant accounts included), an opt-in subscription for that site and type that is switched on, and the profile bell
-(the master switch, which silences without touching the subscriptions). Subscriptions are per SITE, at the user's own level, and are
-never inherited from a company or the root. Every raised or cleared event also leaves a line in the admin logs (apps.logs).
+tenant-wide read of tenant accounts included) and an opt-in subscription for that site and type that is switched on. There is no master
+switch: device-level notification control is the person's own. Subscriptions are per SITE, at the user's own level, and are never
+inherited from a company or the root. Every raised or cleared event also leaves a line in the admin logs (apps.logs).
 """
 from typing import NamedTuple
 
@@ -19,7 +19,7 @@ from apps.access import services as access
 from apps.logs import services as logs
 from apps.tenancy import services as tenancy
 
-from .models import NotificationEvent, NotificationProfile, NotificationOptIn
+from .models import NotificationEvent, NotificationOptIn
 
 PANEL_LIMIT = 25
 TYPES = frozenset(k for k, _ in NotificationEvent.TYPES)
@@ -54,40 +54,26 @@ def clear_event(event: NotificationEvent, *, at=None) -> NotificationEvent:
 
 class Panel(NamedTuple):
     permitted: bool  # False when the viewer can read no site at all (the panel says events are not available for their role)
-    silenced: bool  # the profile bell is off: nothing is shown, and no subscription has been touched
     subscribed: bool  # the viewer has at least one switched-on subscription
     events: list
 
 
 def events_for(actor, tenant, *, limit=PANEL_LIMIT) -> Panel:
-    """The viewer's events panel: newest events of the sites and types they subscribed to, while the bell is on and they can still read
-    the site."""
+    """The viewer's events panel: newest events of the sites and types they subscribed to, while they can still read the site."""
     readable = {n.pk for n in access.readable_nodes(actor, tenant)}
     if not readable:
-        return Panel(False, False, False, [])
+        return Panel(False, False, [])
     pairs = {(node_id, kind) for node_id, kind in _enabled(actor) if node_id in readable}
-    silenced = bell_paused(actor)
-    if silenced or not pairs:
-        return Panel(True, silenced, bool(pairs), [])
+    if not pairs:
+        return Panel(True, False, [])
     wanted = Q()
     for node_id, kind in pairs:
         wanted |= Q(node_id=node_id, event_type=kind)
-    return Panel(True, False, True, list(NotificationEvent.objects.filter(wanted, tenant=tenant)[:limit]))
+    return Panel(True, True, list(NotificationEvent.objects.filter(wanted, tenant=tenant)[:limit]))
 
 
 def _enabled(user):
     return NotificationOptIn.objects.filter(user=user, enabled=True).values_list("node_id", "event_type")
-
-
-# --- the profile bell ------------------------------------------------------------------------------------------------------------
-def bell_paused(user) -> bool:
-    return NotificationProfile.objects.filter(user=user, paused=True).exists()
-
-
-def set_bell(user, *, on: bool) -> bool:
-    """The master switch. Off silences every notification and leaves the subscription set exactly as it is; on restores it."""
-    NotificationProfile.objects.update_or_create(user=user, defaults={"paused": not on})
-    return on
 
 
 # --- subscriptions (the user's own) --------------------------------------------------------------------------------------------------
@@ -121,11 +107,11 @@ def subscriptions_of(user, tenant) -> dict:
 
 
 def recipients(event: NotificationEvent) -> list:
-    """Who an event reaches now: active people with that site and type switched on, the bell on, and the site still readable. For the
+    """Who an event reaches now: active people with that site and type switched on and the site still readable. For the
     delivery channel (the mail relay is separate work) and for tests."""
     out = []
     subs = NotificationOptIn.objects.filter(node=event.node, event_type=event.event_type, enabled=True, user__is_active=True).select_related("user")
     for sub in subs:
-        if not bell_paused(sub.user) and access.can(sub.user, event.tenant, "data.view", event.node):
+        if access.can(sub.user, event.tenant, "data.view", event.node):
             out.append(sub.user)
     return out

@@ -53,7 +53,7 @@ All tenant accounts reach client sites: the catalog's `tenant_read` gives every 
 
 **Export.** `access.require_export(actor, tenant, category)`: tenant administrators export business data; configuration only by the owner; code never.
 
-**Notifications** (`apps.notifications`). Agora raises and delivers business events only; device telemetry is Canopy's. Subscriptions are opt-in per site and per event type, at the person's own level, individually switchable, and never inherited from a company or the root. The profile bell is the master switch: it silences delivery without touching the subscription set. A subscription delivers only while the person can still read the site.
+**Notifications** (`apps.notifications`). Agora raises and delivers business events only; device telemetry is Canopy's. Subscriptions are opt-in per site and per event type, at the person's own level, individually switchable, and never inherited from a company or the root. There is no master switch (retired, #82); a subscription delivers only while the person can still read the site.
 
 **Admin logs** (`apps.logs`). Status changes, notifications, sign-offs and system events, written through `logs.services.record`. Read-only in the console (`/logs/`, needs `logs.view`), as a rolling 48-hour window; kept 12 months and trimmed by `manage.py trim_logs` (a database trigger refuses any other delete and every update). They are the business-process audit trail as well as a troubleshooting aid.
 

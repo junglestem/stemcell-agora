@@ -81,9 +81,6 @@ class SiteForm(LocationForm):
         return data
 
 
-    kind = forms.ChoiceField(choices=locations.SITE_KIND_CHOICES)
-
-
 # --- units, containers and patterns (issue #52) ---------------------------------------------------------------------------------
 # Quantities stay text so nothing is rounded on the way in; apps.units.services parses and validates them exactly.
 NUMBER = {"inputmode": "decimal", "autocomplete": "off"}

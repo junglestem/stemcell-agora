@@ -25,7 +25,7 @@ class UnitsBase(TestCase):
         # A tenant administrator at the corporate node: the read-only tier.
         self.admin = member(w.olive, w.acme, "ada@acme.example", (w.acme_root, "agora.tenant_admin"))
         # A tenant administrator whose authority is a single site: not tenant-level, so not configuration.
-        self.site_admin = member(w.olive, w.acme, "sid@acme.example", (w.north, "agora.tenant_admin"))
+        self.site_admin = member(w.olive, w.acme, "sid@acme.example", (w.north, "agora.site_manager"))
         self.operator = member(w.olive, w.acme, "ann@acme.example", (w.acme_root, "moab.operator"))
 
     def gallons(self):

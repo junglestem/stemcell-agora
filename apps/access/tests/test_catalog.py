@@ -63,7 +63,7 @@ class CatalogInvariantTests(SimpleTestCase):
     def test_a_site_manager_is_the_admin_scoped_to_one_site_with_read_elsewhere_and_no_export(self):
         manager, admin = self.catalog.roles["agora.site_manager"], self.catalog.roles["agora.tenant_admin"]
         self.assertEqual(manager.placement, "tenant_site")
-        self.assertEqual(manager.permissions, admin.permissions - {"data.export"})
+        self.assertEqual(manager.permissions, admin.permissions - {"data.export", "units.view"})  # no export; Units (#52) are read by the owner and administrator only
         self.assertEqual(manager.tenant_read, frozenset({"data.view"}))
 
     def test_a_site_user_reads_and_writes_but_never_creates_or_deletes(self):

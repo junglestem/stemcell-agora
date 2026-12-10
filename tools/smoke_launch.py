@@ -243,13 +243,13 @@ def main() -> int:
     # a person holding the create right keeps the customer locations
     manager = Client(args.base_url, args.host, args.forwarded_https)
     check("locations: the manager signs in", manager.login(m1_email, passwords[m1_email]) and gl.status_code in (200, 302), f"grant {gl.status_code}")
-    r = manager.post(f"/locations/create/", {"name": f"Acme Receiving Dock {stamp}", **site_facts})
+    r = manager.post("/sites/customer/create/", {"name": f"Acme Receiving Dock {stamp}", **site_facts})
     cust = Location.objects.filter(tenant=tenant, name=f"Acme Receiving Dock {stamp}").first()
     check("locations: plain location (customer site, no org node) created", r.status_code == 302 and cust is not None and cust.node_id is None, f"kind={getattr(cust, 'kind', None)}")
     check("locations: production-site location is a location type and nothing more (own org node, same model)", plant.kind == "production_site" and plant.node_id is not None and type(plant) is type(cust), f"kind={plant.kind} node={plant.node.name!r}")
-    page = manager.get(f"/locations/")
-    check("locations: listed in the console", f"Acme Receiving Dock {stamp}" in page.text, f"{page.status_code}")
-    check("the tenant owner has global full CRUD: reads locations too", admin.get(f"/locations/").status_code == 200, "GET locations 200 for the owner")
+    page = manager.get("/sites/")
+    check("locations: customer site listed on the Sites page", f"Acme Receiving Dock {stamp}" in page.text, f"{page.status_code}")
+    check("the tenant owner has global full CRUD: reads locations too", admin.get("/sites/").status_code == 200, "GET sites 200 for the owner")
 
     # --- 5. deactivation ----------------------------------------------------------------------------------------------------
     victim = Client(args.base_url, args.host, args.forwarded_https)

@@ -42,14 +42,6 @@ Order, top to bottom (owner direction, #54): Home, People, Sites, Companies, the
         </a>
       </li>
       {% endif %}
-      {% if can_see_locations %}
-      <li>
-        <a href="{% url 'console:locations' %}" class="sidebar-link" aria-label="Locations"{% if nav_current == "locations" %} aria-current="page"{% endif %}>
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 10c0 6-8 12-8 12s-8-6-8-12a8 8 0 0 1 16 0z"/><circle cx="12" cy="10" r="3"/></svg>
-          <span class="nav-tip" role="tooltip">Locations</span>
-        </a>
-      </li>
-      {% endif %}
       {% if can_see_units %}
       <li>
         <a href="{% url 'console:units' %}" class="sidebar-link" aria-label="Units"{% if nav_current == "units" %} aria-current="page"{% endif %}>

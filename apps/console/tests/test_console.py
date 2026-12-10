@@ -219,7 +219,7 @@ class RootUrlTests(ConsoleBase):
         self.assertEqual(reverse("console:people"), "/people/")
         self.assertEqual(reverse("console:person", args=[self.wes.pk]), f"/people/{self.wes.pk}/")
         self.assertEqual(reverse("console:tenant_audit"), "/audit/")
-        for name in ("home", "sites", "people", "locations", "tenant_audit"):
+        for name in ("home", "sites", "people", "tenant_audit"):
             self.assertFalse(reverse(f"console:{name}").startswith("/t/"), name)
 
     def test_rendered_pages_carry_no_tenant_prefixed_link(self):
@@ -396,33 +396,86 @@ class PeopleAndGrantsTests(ConsoleBase):
             self.assertEqual(strict.post(path, {}).status_code, 403, path)
 
 
-class LocationUiTests(ConsoleBase):
-    def test_locations_ui_follows_the_permissions(self):
-        w = self.w
-        mgr = member(w.olive, w.acme, "m@acme.example", *testkit.crud(w.acme_root))
-        viewer = member(w.olive, w.acme, "v@acme.example", (w.acme_root, "agora.right_view"))
-        mgr_c, viewer_c = signed_in(mgr.email), signed_in(viewer.email)
-        self.assertIn("Add a customer location", self.html(mgr_c, "/locations/"))
-        self.assertNotIn("Add a customer location", self.html(viewer_c, "/locations/"))
-        edit = f"/locations/{w.loc_north.pk}/"
-        self.assertIn(">Save<", self.html(mgr_c, edit))
-        self.assertNotIn(">Save<", self.html(viewer_c, edit))
-        self.assertEqual(viewer_c.post(edit, {"name": "X"}).status_code, 404)
-        self.assertIn("Add a customer location", self.html(self.olive_c, "/locations/"))  # the owner: global full CRUD
+class CustomerSiteTests(ConsoleBase):
+    """The Sites page is the one console surface for every location kind (#80): customer sites (ship-to addresses, no org node) are listed
+    and added there, under the same data.* verbs the removed Locations page used."""
 
-    def test_a_manager_creates_edits_and_archives_a_customer_location(self):
+    ADDR = {"name": "Ship-to 9", "address_line1": "9 Dock St", "city": "Nampa", "region": "ID", "country": "us"}
+
+    def setUp(self):
+        super().setUp()
+        self.mgr = member(self.w.olive, self.w.acme, "m@acme.example", *testkit.crud(self.w.acme_root))
+        self.mgr_c = signed_in(self.mgr.email)
+
+    def test_the_sites_page_lists_and_creates_a_customer_site_end_to_end(self):
         w = self.w
-        mgr = member(w.olive, w.acme, "m@acme.example", *testkit.crud(w.acme_root))
-        c = signed_in(mgr.email)
-        data = {"name": "Ship-to 9", "address_line1": "9 Dock St", "city": "Nampa", "country": "us", "timezone": "America/Boise", "contacts": "Dee | dee@x.example | 555 | receiving", "external_refs": "invoicing = C-9"}
-        self.assertEqual(c.post("/locations/create/", data).status_code, 302)
-        bad = c.post("/locations/create/", {**data, "name": "Bad", "timezone": "Mars/Base"})
+        c = self.mgr_c
+        page = self.html(c, "/sites/")
+        self.assertIn("Add a customer site", page)
+        self.assertIn("North", page)  # operating sites are still listed
+        self.assertNotRegex(page, r'<select name="customer_company"')
+        form = re.search(r'<form[^>]*action="/sites/customer/create/".*?</form>', page, re.S).group(0)
+        self.assertNotIn('name="company"', form)  # no company dropdown, and no time zone, contacts or references: name and address only
+        for absent in ("timezone", "contacts", "external_refs", "kind"):
+            self.assertNotIn(f'name="{absent}"', form)
+        before = set(tenancy.nodes_of(w.acme))
+        self.assertEqual(c.post("/sites/customer/create/", self.ADDR).status_code, 302)
+        self.assertEqual(set(tenancy.nodes_of(w.acme)), before)  # no org node
+        loc = next(l for l in locations.list_locations(self.mgr, w.acme) if l.name == "Ship-to 9")
+        self.assertEqual((loc.kind, loc.node_id, loc.country, loc.timezone, loc.tenant_id), ("customer_site", None, "US", "UTC", w.acme.pk))
+        page = self.html(c, "/sites/")
+        self.assertIn("Ship-to 9", page)
+        self.assertIn("Ship-to address, no org node", page)
+        self.assertIn("ship-to", page)
+        self.assertIn("Customer site", page)
+        bad = c.post("/sites/customer/create/", {**self.ADDR, "name": "Bad", "country": "USA"})
         self.assertEqual(bad.status_code, 400)
-        self.assertContains(bad, "Select a valid choice", status_code=400)  # the zone is a dropdown
-        loc = next(l for l in __import__("apps.locations.services", fromlist=["x"]).list_locations(mgr, w.acme) if l.name == "Ship-to 9")
-        self.assertEqual((loc.country, loc.contacts[0]["role"], loc.external_refs), ("US", "receiving", {"invoicing": "C-9"}))
-        self.assertEqual(c.post(f"/locations/{loc.pk}/", {**data, "city": "Meridian"}).status_code, 302)
-        self.assertEqual(c.post(f"/locations/{loc.pk}/archive/").status_code, 302)
+        self.assertContains(bad, "Ensure this value has at most 2 characters", status_code=400)
+        self.assertEqual(c.post("/sites/customer/create/", {**self.ADDR, "name": "", "city": ""}).status_code, 400)
+
+    def test_the_owner_can_add_a_customer_site_and_a_viewer_can_only_see_it(self):
+        w = self.w
+        self.assertEqual(self.olive_c.post("/sites/customer/create/", self.ADDR).status_code, 302)
+        viewer = member(w.olive, w.acme, "v@acme.example", (w.acme_root, "agora.right_view"))
+        viewer_c = signed_in(viewer.email)
+        page = self.html(viewer_c, "/sites/")
+        self.assertIn("Ship-to 9", page)  # data.view at the root lists it
+        self.assertNotIn("Add a customer site", page)  # data.create is absent: the control is not rendered
+        self.assertNotIn(">Retire<", page)
+        self.assertEqual(viewer_c.post("/sites/customer/create/", {**self.ADDR, "name": "Rogue"}).status_code, 400)  # and the service refuses it
+        loc = next(l for l in locations.list_locations(self.mgr, w.acme) if l.name == "Ship-to 9")
+        self.assertEqual(viewer_c.post(f"/sites/{loc.pk}/retire/").status_code, 404)
+        self.assertNotIn("Rogue", self.html(self.olive_c, "/sites/"))
+
+    def test_a_site_manager_reads_customer_sites_through_their_tenant_wide_view_and_cannot_add_or_retire(self):
+        self.assertEqual(self.olive_c.post("/sites/customer/create/", self.ADDR).status_code, 302)
+        page = self.html(self.sid_c, "/sites/")  # the site manager role carries tenant-wide data.view, as it did for the old Locations page
+        self.assertIn("Ship-to 9", page)
+        self.assertNotIn("Add a customer site", page)
+        self.assertNotIn(">Retire<", page)
+        self.assertEqual(self.sid_c.post("/sites/customer/create/", self.ADDR).status_code, 400)
+        loc = next(l for l in locations.list_locations(self.mgr, self.w.acme) if l.name == "Ship-to 9")
+        self.assertEqual(self.sid_c.post(f"/sites/{loc.pk}/retire/").status_code, 404)
+
+    def test_a_customer_site_is_retired_from_the_sites_page(self):
+        w = self.w
+        c = self.mgr_c
+        c.post("/sites/customer/create/", self.ADDR)
+        loc = next(l for l in locations.list_locations(self.mgr, w.acme) if l.name == "Ship-to 9")
+        self.assertIn(f'action="/sites/{loc.pk}/retire/"', self.html(c, "/sites/"))
+        self.assertEqual(c.post(f"/sites/{loc.pk}/retire/").status_code, 302)
+        self.assertEqual([l for l in locations.list_locations(self.mgr, w.acme) if l.name == "Ship-to 9"], [])
+        self.assertIn("retired", self.html(c, "/sites/"))
+
+    def test_the_removed_locations_page_is_gone(self):
+        w = self.w
+        for path in ("/locations/", "/locations/create/", f"/locations/{w.loc_north.pk}/", f"/locations/{w.loc_north.pk}/archive/"):
+            self.assertEqual(self.olive_c.get(path).status_code, 404, path)
+            self.assertEqual(self.olive_c.post(path, {}).status_code, 404, path)
+        from django.urls import NoReverseMatch, reverse
+        for name in ("locations", "location_create", "location_edit", "location_archive"):
+            with self.assertRaises(NoReverseMatch):
+                reverse(f"console:{name}", **({"args": [w.loc_north.pk]} if name in ("location_edit", "location_archive") else {}))
 
     def test_the_tenant_owner_creates_a_site_from_the_sites_page_and_a_person_with_crud_rights_cannot_make_a_tenant_site(self):
         w = self.w
@@ -508,6 +561,8 @@ class CompanyAndSiteLinkTests(ConsoleBase):
         self.assertEqual([l for l in labels if l in ("Home", "People", "Sites", "Companies", "Audit")], ["Home", "People", "Sites", "Companies", "Audit"])
         self.assertEqual(labels[-1], "Audit")
         self.assertEqual(labels[:4], ["Home", "People", "Sites", "Companies"])
+        self.assertNotIn("Locations", labels)  # Sites is the one surface for every location kind (#80)
+        self.assertNotIn("/locations/", body)
 
     def test_a_clients_grant_row_names_the_company_its_site_sits_under(self):
         w = self.w

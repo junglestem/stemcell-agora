@@ -20,7 +20,7 @@ from apps.logs import services as logs
 from apps.tenancy import services as tenancy
 from apps.units import services as units
 
-from .forms import ContainerEditForm, ContainerForm, InviteForm, LocationForm, PatternForm, RenameForm, SiteForm, UnitEditForm, UnitForm
+from .forms import ContainerEditForm, ContainerForm, CustomerSiteForm, InviteForm, PatternForm, RenameForm, SiteForm, UnitEditForm, UnitForm
 
 
 # --- plumbing -------------------------------------------------------------------------------------------------------------------
@@ -58,9 +58,8 @@ _NAV_SECTION = {
     "home": "home",
     "people": "people", "invite": "people", "person": "people", "roles_for": "people",
     "grant_add": "people", "grant_revoke": "people", "member_remove": "people", "account_state": "people",
-    "sites": "sites", "site_create": "sites", "site_retire": "sites",
+    "sites": "sites", "site_create": "sites", "customer_site_create": "sites", "site_retire": "sites",
     "companies": "companies", "company_create": "companies", "company_retire": "companies",
-    "locations": "locations", "location_create": "locations", "location_edit": "locations", "location_archive": "locations",
     "units": "units", "unit_create": "units", "unit_edit": "units", "unit_active": "units", "units_seed": "units",
     "container_create": "units", "container_edit": "units", "container_active": "units", "pattern_edit": "units", "pattern_delete": "units",
     "tenant_audit": "audit", "logs": "logs",
@@ -79,7 +78,7 @@ def base_context(request, **extra) -> dict:
         pa = request.perms_anywhere
         ctx.update(
             tenant=tenant, can_see_people="identity.view" in pa, can_see_sites=bool(pa & {"identity.view", "data.view"}), can_see_companies=bool(pa & {"identity.view", "data.view"}),
-            can_see_locations="data.view" in pa, can_see_units="units.view" in request.root_perms, can_see_audit="identity.view" in request.root_perms,
+            can_see_units="units.view" in request.root_perms, can_see_audit="identity.view" in request.root_perms,
             can_see_logs="logs.view" in pa,
             can_invite="identity.invite" in pa and tenant.is_active,  # a site manager invites for their own site
             can_end_members="identity.members.end" in pa,
@@ -126,16 +125,23 @@ def legacy_tenant_prefix(request, slug, rest):
 
 # --- tenant scope ---------------------------------------------------------------------------------------------------------------
 def _site_rows(request):
-    """The tenant's sites (tenant and client), each with its location and the company it is linked to. The owner shapes the org tree
-    without holding locations.view, so they get the location of a site (to retire it) through the narrower `identity.sites.manage` read."""
-    by_node = {l.node_id: l for l in locations.list_locations(request.user, request.tenant, include_archived=True) if l.node_id}
+    """The tenant's sites, then its customer sites. A tenant or client site shows its location and the company it is linked to; the owner
+    shapes the org tree without holding locations.view, so they get the location of a site (to retire it) through the narrower
+    `identity.sites.manage` read. A customer site is a ship-to address with no org node and no company: it is listed to whoever may view
+    business data at the tenant root, and retired by whoever may delete there (the services re-check both)."""
+    visible = locations.list_locations(request.user, request.tenant, include_archived=True)
+    by_node = {l.node_id: l for l in visible if l.node_id}
     shapes_tree = "identity.sites.manage" in request.root_perms
     rows = []
     for n in tenancy.nodes_of(request.tenant):
         if n.kind != tenancy.OrgNode.SITE:
             continue
         loc = by_node.get(n.pk) or (locations.location_of_node(n.pk) if shapes_tree else None)
-        rows.append({"node": n, "loc": loc, "side": _SIDE[tenancy.node_class(n)], "can_retire": bool(loc and n.is_active and locations.get_site(request.user, loc.pk))})
+        rows.append({"name": n.name, "company": n.parent.name, "loc": loc, "customer": False, "active": n.is_active, "side": _SIDE[tenancy.node_class(n)],
+                     "can_retire": bool(loc and n.is_active and locations.get_site(request.user, loc.pk))})
+    can_delete = "data.delete" in request.root_perms
+    rows += [{"name": l.name, "company": "", "loc": l, "customer": True, "active": l.archived_at is None, "side": "ship-to", "can_retire": can_delete and l.archived_at is None}
+             for l in visible if not l.node_id]
     return rows
 
 
@@ -165,9 +171,14 @@ def _company_choices(request) -> list:
     return out
 
 
+def _can_add_customer_site(request) -> bool:
+    return "data.create" in request.root_perms and request.tenant.is_active
+
+
 def _sites_ctx(request, **extra):
     choices = _company_choices(request)
-    ctx = dict(rows=_site_rows(request), form=SiteForm(companies=choices), can_add_site=bool(choices), error="")
+    ctx = dict(rows=_site_rows(request), form=SiteForm(companies=choices), can_add_site=bool(choices), error="",
+               customer_form=CustomerSiteForm(auto_id="customer_%s"), can_add_customer_site=_can_add_customer_site(request), customer_error="")
     ctx.update(extra)
     return base_context(request, **ctx)
 
@@ -207,9 +218,37 @@ def site_create(request):
 
 @tenant_scope
 @require_POST
+def customer_site_create(request):
+    """A new customer site (a ship-to address): name and address only, no company and no org node."""
+    form, error = CustomerSiteForm(request.POST, auto_id="customer_%s"), ""
+    if form.is_valid():
+        try:
+            locations.create_customer_location(request.user, request.tenant, **form.facts())
+            return redirect("console:sites")
+        except access.PolicyDenied as exc:
+            error = policy_message(exc)
+        except locations.LocationError as exc:
+            for field, message in exc.errors.items():
+                form.add_error(field if field in form.fields else None, message)
+    return render(request, "console/sites.html", _sites_ctx(request, customer_form=form, customer_error=error), status=400)
+
+
+def _retirable_site(request, location_id):
+    """The location a Retire button names: a tenant or client site (by `get_site`), else a customer site (a location with no org node)."""
+    if not _valid_uuid(location_id):
+        return None
+    loc = locations.get_site(request.user, location_id)
+    if loc is None:
+        loc = locations.get_location(request.user, location_id)
+        loc = loc if loc is not None and not loc.node_id else None
+    return loc if loc is not None and loc.tenant_id == request.tenant.pk else None
+
+
+@tenant_scope
+@require_POST
 def site_retire(request, location_id):
-    loc = locations.get_site(request.user, location_id) if _valid_uuid(location_id) else None
-    if loc is None or loc.tenant_id != request.tenant.pk:
+    loc = _retirable_site(request, location_id)
+    if loc is None:
         raise Http404("Not found.")
     try:
         locations.archive_location(request.user, loc)
@@ -405,74 +444,6 @@ def account_state(request, user_id):
         ctx.update(can_remove=False, can_deactivate=True, rename_form=RenameForm(initial={"name": user.name}))
         return render(request, "console/person.html", ctx, status=400)
     return redirect("console:person", user_id=user.pk)
-
-
-# --- locations ------------------------------------------------------------------------------------------------------------------
-@tenant_scope
-def location_list(request):
-    if "data.view" not in request.perms_anywhere:
-        raise Http404("Not found.")
-    items = locations.list_locations(request.user, request.tenant)
-    can_create = "data.create" in request.root_perms and request.tenant.is_active
-    return render(request, "console/locations.html", base_context(request, items=items, form=LocationForm(), can_create=can_create, error=""))
-
-
-@tenant_scope
-@require_POST
-def location_create(request):
-    form, error = LocationForm(request.POST), ""
-    if form.is_valid():
-        try:
-            locations.create_customer_location(request.user, request.tenant, **form.facts())
-            return redirect("console:locations")
-        except access.PolicyDenied as exc:
-            error = policy_message(exc)
-        except locations.LocationError as exc:
-            for field, message in exc.errors.items():
-                form.add_error(field if field in form.fields else None, message)
-    items = locations.list_locations(request.user, request.tenant)
-    return render(request, "console/locations.html", base_context(request, items=items, form=form, can_create=True, error=error), status=400)
-
-
-def _location(request, location_id):
-    loc = locations.get_location(request.user, location_id) if _valid_uuid(location_id) else None
-    if loc is None or loc.tenant_id != request.tenant.pk:
-        raise Http404("Not found.")
-    return loc
-
-
-@tenant_scope
-@require_http_methods(["GET", "POST"])
-def location_edit(request, location_id):
-    loc = _location(request, location_id)
-    can_edit = locations.can_manage(request.user, loc) and loc.archived_at is None
-    form, error = (LocationForm(request.POST) if request.method == "POST" else LocationForm.from_location(loc)), ""
-    if request.method == "POST":
-        if not can_edit:
-            raise Http404("Not found.")
-        if form.is_valid():
-            try:
-                locations.update_location(request.user, loc, **form.facts())
-                return redirect("console:location_edit", location_id=loc.pk)
-            except access.PolicyDenied as exc:
-                error = policy_message(exc)
-            except locations.LocationError as exc:
-                for field, message in exc.errors.items():
-                    form.add_error(field if field in form.fields else None, message)
-        return render(request, "console/location_edit.html", base_context(request, loc=loc, form=form, can_edit=can_edit, error=error), status=400)
-    return render(request, "console/location_edit.html", base_context(request, loc=loc, form=form, can_edit=can_edit, error=error,
-                                                                     can_archive=can_edit and not loc.node_id))
-
-
-@tenant_scope
-@require_POST
-def location_archive(request, location_id):
-    loc = _location(request, location_id)
-    try:
-        locations.archive_location(request.user, loc)
-    except access.PolicyDenied:
-        raise Http404("Not found.")
-    return redirect("console:locations")
 
 
 # --- units, containers and patterns (issue #52) ----------------------------------------------------------------------------------

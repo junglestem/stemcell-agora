@@ -14,8 +14,8 @@ class RenameForm(forms.Form):
     name = forms.CharField(max_length=200)
 
 
-class LocationForm(forms.Form):
-    """Location facts. Contacts and external references are line-oriented text (one per line) to keep the page light."""
+class AddressForm(forms.Form):
+    """The facts every location has: a name and an address."""
 
     name = forms.CharField(max_length=200)
     address_line1 = forms.CharField(max_length=200, label="Address")
@@ -24,6 +24,22 @@ class LocationForm(forms.Form):
     region = forms.CharField(max_length=100, required=False, label="State / region")
     postal_code = forms.CharField(max_length=20, required=False, label="Postal code")
     country = COUNTRY
+
+    def facts(self) -> dict:
+        return dict(self.cleaned_data)
+
+
+class CustomerSiteForm(AddressForm):
+    """A new customer site: a ship-to address, name and address only. It has no company and no org node; its time zone is stored as UTC
+    (the model requires one, and a ship-to address has no operating hours to display)."""
+
+    def facts(self) -> dict:
+        return super().facts() | {"timezone": "UTC"}
+
+
+class SiteFactsForm(AddressForm):
+    """An operating site's facts. Contacts and external references are line-oriented text (one per line) to keep the page light."""
+
     timezone = forms.ChoiceField(choices=[(z, z) for z in locations.timezone_names()], label="Time zone", initial="UTC")
     contacts = forms.CharField(required=False, widget=forms.Textarea(attrs={"rows": 3}), label="Shipping contacts", help_text="One per line: name | email | phone | role")
     external_refs = forms.CharField(required=False, widget=forms.Textarea(attrs={"rows": 2}), label="External references", help_text="One per line: system = id")
@@ -48,20 +64,13 @@ class LocationForm(forms.Form):
         return out
 
     def facts(self) -> dict:
-        d = dict(self.cleaned_data)
+        d = super().facts()
         d["contacts"] = self.parse_contacts(d.get("contacts", ""))
         d["external_refs"] = self.parse_refs(d.get("external_refs", ""))
         return d
 
-    @classmethod
-    def from_location(cls, loc) -> "LocationForm":
-        initial = {f: getattr(loc, f) for f in ("name", "address_line1", "address_line2", "city", "region", "postal_code", "country", "timezone")}
-        initial["contacts"] = "\n".join(" | ".join(c.get(k, "") for k in ("name", "email", "phone", "role")) for c in loc.contacts)
-        initial["external_refs"] = "\n".join(f"{k} = {v}" for k, v in loc.external_refs.items())
-        return cls(initial=initial)
 
-
-class SiteForm(LocationForm):
+class SiteForm(SiteFactsForm):
     """A new site. It is linked to a company chosen from a dropdown of the Company list (the tenant company, or a client company): the tenant
     company's sites are the tenant's own (production site or facility), a client company's are client sites."""
 

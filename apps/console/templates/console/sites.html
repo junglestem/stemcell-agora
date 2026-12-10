@@ -6,9 +6,10 @@
 <table>
   <tr><th>Name</th><th>Company</th><th>Side</th><th>Type</th><th>State</th><th></th></tr>
   {% for r in rows %}<tr>
-    <td>{{ r.node.name }}</td><td>{{ r.node.parent.name }}</td><td><span class="muted">{{ r.side }}</span></td>
+    <td>{{ r.name }}{% if r.customer %}<br><span class="muted">Ship-to address, no org node: {{ r.loc.address_line1 }}, {{ r.loc.city }}{% if r.loc.region %}, {{ r.loc.region }}{% endif %}, {{ r.loc.country }}</span>{% endif %}</td>
+    <td>{% if r.customer %}<span class="muted">none</span>{% else %}{{ r.company }}{% endif %}</td><td><span class="muted">{{ r.side }}</span></td>
     <td>{% if r.loc %}{{ r.loc.get_kind_display }}{% endif %}</td>
-    <td>{% if r.node.is_active %}<span class="badge ok">active</span>{% else %}<span class="badge off">retired</span>{% endif %}</td>
+    <td>{% if r.active %}<span class="badge ok">active</span>{% else %}<span class="badge off">retired</span>{% endif %}</td>
     <td>{% if r.can_retire %}{% if r.loc %}
       <form method="post" class="inline" action="{% url 'console:site_retire' r.loc.pk %}">{% csrf_token %}<button type="submit">Retire</button></form>
       {% endif %}{% endif %}</td>
@@ -20,6 +21,15 @@
 <form method="post" action="{% url 'console:site_create' %}" class="stack">{% csrf_token %}
   {% include "console/_location_fields.html" %}
   <button class="primary" type="submit">Create site</button>
+</form>
+{% endif %}
+{% if can_add_customer_site %}
+<h2>Add a customer site</h2>
+<p class="muted">A customer site is a ship-to address: a name and an address. It has no company and no org node, and nobody signs in to it.</p>
+{% if customer_error %}<p class="flash error" role="alert">{{ customer_error }}</p>{% endif %}
+<form method="post" action="{% url 'console:customer_site_create' %}" class="stack">{% csrf_token %}
+  {% with form=customer_form %}{% include "console/_location_fields.html" %}{% endwith %}
+  <button class="primary" type="submit">Add customer site</button>
 </form>
 {% endif %}
 {% endblock %}

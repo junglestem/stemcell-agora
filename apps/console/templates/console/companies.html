@@ -1,0 +1,22 @@
+{% extends "console/base.html" %}
+{% block title %}Companies · {{ tenant.name }}{% endblock %}
+{% block content %}
+<h1>Companies</h1>
+<p class="muted">The Company list. A site is linked to one of these companies when it is created, on the <a href="{% url 'console:sites' %}">Sites</a> page, and a person is linked to a site.</p>
+{% if error %}<p class="flash error" role="alert">{{ error }}</p>{% endif %}
+<table>
+  <tr><th>Name</th><th>Level</th><th>Active sites</th><th>State</th><th></th></tr>
+  {% for r in rows %}<tr>
+    <td>{{ r.node.name }}</td><td>{{ r.node.get_kind_display }} <span class="muted">{{ r.side }}</span></td><td>{{ r.sites }}</td>
+    <td>{% if r.node.is_active %}<span class="badge ok">active</span>{% else %}<span class="badge off">retired</span>{% endif %}</td>
+    <td>{% if r.can_retire %}<form method="post" class="inline" action="{% url 'console:company_retire' r.node.pk %}">{% csrf_token %}<button type="submit">Retire</button></form>{% endif %}</td>
+  </tr>{% endfor %}
+</table>
+{% if can_manage_clients %}
+<h2>Add a client company</h2>
+<form method="post" action="{% url 'console:company_create' %}" class="row">{% csrf_token %}
+  <label>Name {{ company_form.name }}</label>
+  <button class="primary" type="submit">Create company</button>
+</form>
+{% endif %}
+{% endblock %}

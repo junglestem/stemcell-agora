@@ -58,7 +58,8 @@ _NAV_SECTION = {
     "home": "home",
     "people": "people", "invite": "people", "person": "people", "roles_for": "people",
     "grant_add": "people", "grant_revoke": "people", "member_remove": "people", "account_state": "people",
-    "sites": "sites", "site_create": "sites", "site_retire": "sites", "company_create": "sites", "company_retire": "sites",
+    "sites": "sites", "site_create": "sites", "site_retire": "sites",
+    "companies": "companies", "company_create": "companies", "company_retire": "companies",
     "locations": "locations", "location_create": "locations", "location_edit": "locations", "location_archive": "locations",
     "units": "units", "unit_create": "units", "unit_edit": "units", "unit_active": "units", "units_seed": "units",
     "container_create": "units", "container_edit": "units", "container_active": "units", "pattern_edit": "units", "pattern_delete": "units",
@@ -77,7 +78,7 @@ def base_context(request, **extra) -> dict:
     if tenant is not None:
         pa = request.perms_anywhere
         ctx.update(
-            tenant=tenant, can_see_people="identity.view" in pa, can_see_sites=bool(pa & {"identity.view", "data.view"}),
+            tenant=tenant, can_see_people="identity.view" in pa, can_see_sites=bool(pa & {"identity.view", "data.view"}), can_see_companies=bool(pa & {"identity.view", "data.view"}),
             can_see_locations="data.view" in pa, can_see_units="units.view" in request.root_perms, can_see_audit="identity.view" in request.root_perms,
             can_see_logs="logs.view" in pa,
             can_invite="identity.invite" in pa and tenant.is_active,  # a site manager invites for their own site
@@ -125,19 +126,29 @@ def legacy_tenant_prefix(request, slug, rest):
 
 # --- tenant scope ---------------------------------------------------------------------------------------------------------------
 def _site_rows(request):
-    """Each node with its location. The owner shapes the org tree without holding locations.view, so they get the location of a
-    site (to retire it) through the narrower `identity.sites.manage` read."""
+    """The tenant's sites (tenant and client), each with its location and the company it is linked to. The owner shapes the org tree
+    without holding locations.view, so they get the location of a site (to retire it) through the narrower `identity.sites.manage` read."""
     by_node = {l.node_id: l for l in locations.list_locations(request.user, request.tenant, include_archived=True) if l.node_id}
     shapes_tree = "identity.sites.manage" in request.root_perms
     rows = []
     for n in tenancy.nodes_of(request.tenant):
+        if n.kind != tenancy.OrgNode.SITE:
+            continue
         loc = by_node.get(n.pk) or (locations.location_of_node(n.pk) if shapes_tree else None)
-        if n.kind == tenancy.OrgNode.COMPANY:
-            can_retire = n.is_active and request.auth.has_permission(n, "data.delete")
-        else:
-            can_retire = bool(loc and n.is_active and locations.get_site(request.user, loc.pk))
-        rows.append({"node": n, "loc": loc, "side": _SIDE[tenancy.node_class(n)], "can_retire": can_retire})
+        rows.append({"node": n, "loc": loc, "side": _SIDE[tenancy.node_class(n)], "can_retire": bool(loc and n.is_active and locations.get_site(request.user, loc.pk))})
     return rows
+
+
+def _company_rows(request):
+    """The Company list: the tenant company (the root) and every client company, each with the number of active sites linked to it."""
+    nodes = tenancy.nodes_of(request.tenant)
+    counts = {}
+    for n in nodes:
+        if n.kind == tenancy.OrgNode.SITE and n.is_active:
+            counts[n.parent_id] = counts.get(n.parent_id, 0) + 1
+    return [{"node": n, "side": _SIDE[tenancy.node_class(n)], "sites": counts.get(n.pk, 0),
+             "can_retire": n.kind == tenancy.OrgNode.COMPANY and n.is_active and request.auth.has_permission(n, "data.delete")}
+            for n in nodes if n.kind in (tenancy.OrgNode.CORPORATE, tenancy.OrgNode.COMPANY)]
 
 
 _SIDE = {"root": "tenant", "company": "client", "tenant_site": "tenant", "client_site": "client"}
@@ -156,7 +167,13 @@ def _company_choices(request) -> list:
 
 def _sites_ctx(request, **extra):
     choices = _company_choices(request)
-    ctx = dict(rows=_site_rows(request), form=SiteForm(companies=choices), company_form=RenameForm(), can_add_site=bool(choices), error="")
+    ctx = dict(rows=_site_rows(request), form=SiteForm(companies=choices), can_add_site=bool(choices), error="")
+    ctx.update(extra)
+    return base_context(request, **ctx)
+
+
+def _companies_ctx(request, **extra):
+    ctx = dict(rows=_company_rows(request), company_form=RenameForm(), error="")
     ctx.update(extra)
     return base_context(request, **ctx)
 
@@ -201,6 +218,16 @@ def site_retire(request, location_id):
     return redirect("console:sites")
 
 
+# --- companies ------------------------------------------------------------------------------------------------------------------
+@tenant_scope
+def companies(request):
+    """The Company section: the tenant company and the client companies. A client's sites are added under a company on the Sites page,
+    where the company is chosen from this list."""
+    if not request.perms_anywhere & {"identity.view", "data.view"}:
+        raise Http404("Not found.")
+    return render(request, "console/companies.html", _companies_ctx(request))
+
+
 @tenant_scope
 @require_POST
 def company_create(request):
@@ -208,12 +235,12 @@ def company_create(request):
     if form.is_valid():
         try:
             locations.create_company(request.user, request.tenant, form.cleaned_data["name"])
-            return redirect("console:sites")
+            return redirect("console:companies")
         except access.PolicyDenied as exc:
             error = policy_message(exc)
         except locations.LocationError as exc:
             error = "; ".join(exc.errors.values())
-    return render(request, "console/sites.html", _sites_ctx(request, company_form=form, error=error), status=400)
+    return render(request, "console/companies.html", _companies_ctx(request, company_form=form, error=error), status=400)
 
 
 @tenant_scope
@@ -226,7 +253,7 @@ def company_retire(request, node_id):
         locations.archive_company(request.user, company)
     except (access.PolicyDenied, locations.LocationError):
         raise Http404("Not found.")
-    return redirect("console:sites")
+    return redirect("console:companies")
 
 
 # --- people ---------------------------------------------------------------------------------------------------------------------

@@ -144,7 +144,7 @@ class TenantScopeOnlyTests(ConsoleBase):
         self.assertIsNone(accounts.get_by_email("peter@initech.example"))
 
     def test_no_page_offers_to_create_a_tenant_or_read_across_tenants(self):
-        for path in ("/", "/", "/people/", "/sites/", "/audit/"):
+        for path in ("/", "/", "/people/", "/sites/", "/companies/", "/audit/"):
             body = self.html(self.olive_c, path) if path != "/" else self.olive_c.get(path, follow=True).content.decode()
             self.assertNotIn("Create a tenant", body, path)
             self.assertNotIn("all tenants", body.lower(), path)
@@ -173,8 +173,8 @@ class TenantScopeOnlyTests(ConsoleBase):
         self.assertTrue(self.wes.is_active)
 
     def test_absent_means_absent_never_disabled_or_greyed(self):
-        pages = {self.olive_c: ["/", "/people/", f"/people/{self.wes.pk}/", f"/people/{self.olive_id()}/", "/sites/", "/audit/"],
-                 self.sid_c: ["/", "/people/", f"/people/{self.wes.pk}/", "/sites/"],
+        pages = {self.olive_c: ["/", "/people/", f"/people/{self.wes.pk}/", f"/people/{self.olive_id()}/", "/sites/", "/companies/", "/audit/"],
+                 self.sid_c: ["/", "/people/", f"/people/{self.wes.pk}/", "/sites/", "/companies/"],
                  }
         for client, paths in pages.items():
             for path in paths:
@@ -223,7 +223,7 @@ class RootUrlTests(ConsoleBase):
             self.assertFalse(reverse(f"console:{name}").startswith("/t/"), name)
 
     def test_rendered_pages_carry_no_tenant_prefixed_link(self):
-        for path in ("/", "/people/", f"/people/{self.wes.pk}/", "/sites/", "/audit/"):
+        for path in ("/", "/people/", f"/people/{self.wes.pk}/", "/sites/", "/companies/", "/audit/"):
             self.assertNotIn("/t/", self.html(self.olive_c, path), path)
 
     def test_old_tenant_urls_redirect_to_the_same_path_without_the_prefix(self):
@@ -474,6 +474,40 @@ class CompanyAndSiteLinkTests(ConsoleBase):
         self.assertNotRegex(page, r'<input[^>]*name="timezone"')
         bad = self.olive_c.post("/sites/create/", {**self.SITE, "name": "Zed", "company": str(self.w.acme_root.pk), "kind": "facility", "timezone": "Mars/Base"})
         self.assertEqual(bad.status_code, 400)
+
+    def test_companies_have_their_own_section_and_the_sites_page_lists_only_sites(self):
+        w = self.w
+        co = locations.create_company(w.olive, w.acme, "Eagle Foods")
+        locations.create_client_site(w.olive, co, name="Eagle Dock", **testkit.ADDRESS)
+        companies = self.html(self.olive_c, "/companies/")
+        self.assertIn("Eagle Foods", companies)
+        self.assertIn("Acme", companies)  # the tenant company heads the list
+        self.assertIn("Add a client company", companies)
+        self.assertNotIn("Eagle Dock", companies)
+        sites = self.html(self.olive_c, "/sites/")
+        self.assertIn("Eagle Dock", sites)
+        self.assertNotIn("Add a client company", sites)
+        self.assertNotRegex(sites, r"<td>Eagle Foods</td><td><span[^>]*>client</span></td><td></td>")  # a company is not a row of the sites table
+        self.assertEqual(self.olive_c.post("/companies/create/", {"name": "Eagle Foods"}).status_code, 400)  # names are unique
+        self.assertEqual(self.olive_c.post(f"/companies/{co.pk}/retire/").status_code, 302)
+        self.assertIn("retired", self.html(self.olive_c, "/companies/"))
+
+    def test_the_company_section_offers_create_and_retire_only_to_whoever_may_act(self):
+        w = self.w
+        co = locations.create_company(w.olive, w.acme, "Eagle Foods")
+        page = self.html(self.sid_c, "/companies/")  # a site administrator may read the list
+        self.assertNotIn("Add a client company", page)
+        self.assertNotIn(">Retire<", page)
+        self.assertEqual(self.sid_c.post("/companies/create/", {"name": "Rogue Co"}).status_code, 400)
+        self.assertEqual(self.sid_c.post(f"/companies/{co.pk}/retire/").status_code, 404)
+        self.assertEqual(signed_in(self.wes.email).get("/companies/").status_code, 404)
+
+    def test_the_rail_runs_home_people_sites_companies_then_audit_last(self):
+        body = self.html(self.olive_c, "/")
+        labels = re.findall(r'aria-label="([^"]+)"', body.split('aria-label="Primary"', 1)[1].split("</aside>", 1)[0])
+        self.assertEqual([l for l in labels if l in ("Home", "People", "Sites", "Companies", "Audit")], ["Home", "People", "Sites", "Companies", "Audit"])
+        self.assertEqual(labels[-1], "Audit")
+        self.assertEqual(labels[:4], ["Home", "People", "Sites", "Companies"])
 
     def test_a_clients_grant_row_names_the_company_its_site_sits_under(self):
         w = self.w

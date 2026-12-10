@@ -50,8 +50,8 @@ button:hover { border-color:var(--accent); }
 button.primary { background:var(--accent-fill); color:var(--on-accent); border-color:var(--accent-fill); }
 button.primary:hover { background:var(--accent-fill-hover); border-color:var(--accent-fill-hover); }
 
-/* Header geometry is Canopy's, which is Moab's rendered header, written in px. Agora's root stays 16px so the
-   login card's rem lengths (conformed Dec 8) do not move; a rem here would be 6% larger than Canopy. No hairline:
+/* Header geometry is Canopy's, which is Moab's rendered header, written in px. Agora's root stays 16px, so a rem here
+   would be 6% larger than Canopy; the login card is in em of its own 15px font (issue #72). No hairline:
    a bottom border would come out of the fixed height. */
 .topbar { display:flex; align-items:stretch; height:var(--header-h); padding-inline:20px; width:100%; position:sticky; top:0; z-index:3000; background:var(--bg); overflow:visible; box-shadow:inset 0 calc(var(--header-rule-w) * -1) 0 var(--header-rule); } /* the line is an inset shadow, not a border: a border would take its pixel out of the fixed header height and lift every centred item half a pixel (Canopy #107) */
 .topbar-row { display:flex; align-items:center; width:100%; min-width:0; height:100%; gap:11.25px; }
@@ -172,33 +172,34 @@ input:focus-visible, select:focus-visible, textarea:focus-visible { outline:2px 
 .panel { border:1px solid var(--line); border-radius:8px; padding:.6rem .9rem; margin:.8rem 0; }
 .crumbs { font-size:.85rem; color:var(--muted); margin-bottom:.4rem; } .crumbs a { color:var(--muted); }
 
-/* Sign in: Canopy's box, suite-wide (owner ruling, Dec 9, 2026, issue #40): a full-bleed wallpaper, one centred card of Canopy's width (28rem) and
-   padding, with the branding sitting directly on it (no strip panel, no border: the strip is the card's own colour), placeholder-labelled fields
+/* Sign in: Canopy's box, suite-wide (owner ruling, Dec 9, 2026, issue #40): a full-bleed wallpaper, one centred card of Moab's rendered size (owner ruling, Dec 9, 2026, issue #72: 28em of a 15px card font, so 420px with its border, padding 1.5em 2em 1.75em) and
+   Moab's rhythm, every length in em of that font, with the branding sitting directly on it (no strip panel, no border: the strip is the card's own colour), placeholder-labelled fields
    and a full-width green button. The card surface is 40% opaque (owner ruling, Dec 9, 2026, replacing 60%: a translucent colour, not `opacity`, so the contents stay solid), theme-aware, and carries all the text; the page has no header and no theme switch
    (core/auth_base.html). The wallpaper is the owner's Hallstatt photo (issue #58, replacing the Greek agora image), bundled byte for byte (core/img/README.md), with no wash over it.
    The scene is bright and the card is warm off-white in the light theme, so the card gets a defined edge (--login-edge) and a layered shadow. */
 .login-page { background:#0b1410 url("img/agora-login-wallpaper-hallstatt.jpg") center / cover no-repeat fixed; --login-edge:#a79f8d; }
 :root[data-theme="dark"] .login-page { --login-edge:#4a4a4f; }
 @media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) .login-page { --login-edge:#4a4a4f; } }
-.login-wrap { flex:1; display:flex; flex-direction:column; align-items:center; justify-content:center; gap:1.5rem; padding:1.25rem; }
-.login-card { width:100%; max-width:28rem; padding:1.5rem 2rem 1.75rem; background:color-mix(in srgb, var(--login-card) 40%, transparent); color:var(--text); border:1px solid var(--login-edge); border-radius:8px; box-shadow:0 0 0 1px rgba(0,0,0,.12), 0 2px 6px rgba(0,0,0,.25), 0 14px 44px rgba(0,0,0,.5); }
-@media (max-width:30rem) { .login-card { padding:1.25rem 1.25rem 1.5rem; } }
-.login-branding { display:flex; flex-direction:column; align-items:center; gap:.15rem; margin-bottom:1.25rem; text-align:center; color:var(--text); font-size:1.15rem; } /* no panel, no border: the card shows through */
-.login-home { display:flex; align-items:center; gap:.55rem; color:inherit; text-decoration:none; }
+.login-wrap { flex:1; display:flex; flex-direction:column; align-items:center; justify-content:center; gap:1.5rem; padding:1.25em; font-size:15px; } /* the page gutter in the card's own 15px, as Moab's */
+.login-card { font-size:15px; width:100%; max-width:28em; padding:1.5em 2em 1.75em; background:color-mix(in srgb, var(--login-card) 40%, transparent); color:var(--text); border:1px solid var(--login-edge); border-radius:8px; box-shadow:0 0 0 1px rgba(0,0,0,.12), 0 2px 6px rgba(0,0,0,.25), 0 14px 44px rgba(0,0,0,.5); }
+@media (max-width:30rem) { .login-card { padding:1.25em 1.25em 1.5em; } }
+.login-branding { display:flex; flex-direction:column; align-items:center; gap:.1em; margin-bottom:1.25em; padding:.5em .75em; text-align:center; color:var(--text); } /* no panel, no border: the card shows through. Padding, gap and margin are Moab's strip, so the fields start at the same height */
+.login-home { display:flex; align-items:center; gap:.55em; color:inherit; text-decoration:none; }
 .login-home:focus-visible { outline-color:var(--focus-ring); }
-.login-logo { height:2.75rem; width:auto; flex:none; margin-block:-.5rem; transform:translateY(-17.7%); } /* sizing as the header logo, see above */
-.login-tagline { color:var(--muted); font-size:.75rem; font-style:italic; }
-.login-instance { color:var(--muted); font-size:.7rem; letter-spacing:.08em; }
-.login { display:flex; flex-direction:column; gap:.75rem; }
-.login input { min-width:0; padding:.6rem .8rem; background:var(--login-card); border:1px solid var(--field-line); border-radius:8px; color:var(--text); font:inherit; }
+.login-home .brand-name { font-size:1.15em; line-height:1; }
+.login-logo { height:2.75em; width:auto; flex:none; margin-block:-.5em; transform:translateY(-17.7%); } /* sizing as the header logo, see above */
+.login-tagline { color:var(--muted); font-size:.75em; font-style:italic; }
+.login-instance { color:var(--muted); font-size:.7em; letter-spacing:.08em; } /* Agora's own line, absent on a stack with no instance name; when present it adds its own height to the strip */
+.login { display:flex; flex-direction:column; gap:.75em; }
+.login input { min-width:0; padding:.6em .8em; background:var(--login-card); border:1px solid var(--field-line); border-radius:8px; color:var(--text); font:inherit; }
 .login input::placeholder { color:var(--muted); opacity:1; }
 .login input:focus-visible { outline:2px solid var(--focus-ring); outline-offset:3px; } /* the border keeps its 3:1 colour */
-.login button, .login .button { padding:.6rem; border-radius:8px; }
+.login button, .login .button { padding:.6em; border-radius:8px; }
 .login .button { display:block; text-align:center; text-decoration:none; background:var(--accent-fill); color:var(--on-accent); border:1px solid var(--accent-fill); }
 .login .button:hover { background:var(--accent-fill-hover); border-color:var(--accent-fill-hover); }
-.login-note { margin:0; color:var(--muted); font-size:.9rem; }
-.login-error { margin:0; color:var(--danger); font-size:.85rem; }
-.login-aside { margin:1rem 0 0; text-align:right; font-size:.75rem; } /* "Forgot password?", bottom-right under the form */
+.login-note { margin:0; color:var(--muted); font-size:.9em; }
+.login-error { margin:0; color:var(--danger); font-size:.875em; }
+.login-aside { margin:1.3333em 0 0; text-align:right; font-size:.75em; } /* "Forgot password?", bottom-right under the form: a 15px margin at the aside's own .75em size, as Moab's */
 .login-aside a { color:var(--muted); } .login-aside a:hover { text-decoration:underline; }
 .secret { font-family:ui-monospace, monospace; word-break:break-all; padding:.5rem; border:1px dashed var(--accent); border-radius:6px; }
 

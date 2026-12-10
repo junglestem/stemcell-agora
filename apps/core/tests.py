@@ -66,13 +66,15 @@ class SkeletonBootTests(TestCase):
         for rule in re.findall(r"\.profile-pop[^{]*\{([^}]*)\}", css):
             self.assertNotRegex(rule, r"(?<![-\w])opacity\s*:")  # no item, icon or control on the card is faded
 
-    def test_the_login_box_is_canopys_and_the_strip_is_seamless(self):
+    def test_the_login_box_is_moabs_and_the_strip_is_seamless(self):
         from django.contrib.staticfiles import finders
 
         css = open(finders.find("core/base.css")).read()
         card = re.search(r"\.login-card \{([^}]*)\}", css).group(1)
-        self.assertIn("max-width:28rem", card)  # Canopy's width
-        self.assertIn("padding:1.5rem 2rem 1.75rem", card)  # and padding
+        self.assertIn("font-size:15px", card)  # Moab's card font (owner ruling, Dec 9, 2026, issue #72): the card's em lengths are px at 15
+        self.assertIn("max-width:28em", card)  # Moab's width: 420px rendered with the border
+        self.assertIn("padding:1.5em 2em 1.75em", card)  # and padding
+        self.assertNotRegex(card, r"\d\s*rem\b")  # no rem on the card: it would not follow the card font
         self.assertIn("var(--login-edge)", card)  # the card has a defined edge against the bright wallpaper...
         self.assertIn("box-shadow", card)  # ...and a shadow
         self.assertIn("background:color-mix(in srgb, var(--login-card) 40%, transparent)", card)  # the surface is 40% opaque (owner ruling, Dec 9, 2026)...

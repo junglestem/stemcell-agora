@@ -153,7 +153,7 @@ class LoginScreenTests(TestCase):
         from django.contrib.staticfiles import finders
 
         self.assertIn('<span class="login-tagline">smarter systems, brilliant business.</span>', self.html)
-        self.assertRegex(open(finders.find("core/base.css")).read(), r"\.login-tagline \{[^}]*font-size:\.75rem; font-style:italic")
+        self.assertRegex(open(finders.find("core/base.css")).read(), r"\.login-tagline \{[^}]*font-size:\.75em; font-style:italic")
 
     def test_nothing_else_is_on_the_screen(self):
         from django.conf import settings

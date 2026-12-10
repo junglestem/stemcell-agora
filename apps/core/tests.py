@@ -58,10 +58,10 @@ class SkeletonBootTests(TestCase):
     def test_the_profile_menu_card_uses_the_suite_card_recipe_and_its_contents_stay_solid(self):
         from django.contrib.staticfiles import finders
 
-        # owner ruling, Dec 10, 2026 (issue #78): the website menu-card recipe, 50% surface + 14px backdrop blur; a translucent colour, never `opacity`
+        # owner ruling, Dec 10, 2026 (issue #78): the website menu-card recipe, 75% surface + 14px backdrop blur; a translucent colour, never `opacity`
         css = open(finders.find("core/base.css")).read()
         card = re.search(r"\.profile-pop \{([^}]*)\}", css).group(1)
-        self.assertIn("background:color-mix(in srgb, var(--panel) 50%, transparent)", card)
+        self.assertIn("background:color-mix(in srgb, var(--panel) 75%, transparent)", card)
         self.assertIn("backdrop-filter:blur(14px)", card)
         self.assertIn("-webkit-backdrop-filter:blur(14px)", card)
         self.assertNotRegex(card, r"(?<![-\w])opacity\s*:")
@@ -79,7 +79,7 @@ class SkeletonBootTests(TestCase):
         self.assertNotRegex(card, r"\d\s*rem\b")  # no rem on the card: it would not follow the card font
         self.assertIn("var(--login-edge)", card)  # the card has a defined edge against the bright wallpaper...
         self.assertIn("box-shadow", card)  # ...and a shadow
-        self.assertIn("background:color-mix(in srgb, var(--login-card) 50%, transparent)", card)  # the surface is the suite recipe: 50% (owner ruling, Dec 10, 2026, issue #78)...
+        self.assertIn("background:color-mix(in srgb, var(--login-card) 75%, transparent)", card)  # the surface is the suite recipe: 75% (owner ruling, Dec 10, 2026, issue #78, amended from 50%)...
         self.assertIn("backdrop-filter:blur(14px)", card)  # ...plus the 14px backdrop blur
         self.assertIn("-webkit-backdrop-filter:blur(14px)", card)
         self.assertNotRegex(card, r"(?<![-\w])opacity\s*:")  # ...as a translucent colour, never `opacity`, which would fade the contents too

@@ -20,7 +20,7 @@ class IssuerTests(TestCase):
 
     def setUp(self):
         self.secrets = support.register_clients()
-        self.ann = member(self.w.olive, self.w.acme, "ann@acme.example", (self.w.acme_root, "moab.operator"), (self.w.north, "canopy.viewer"), (self.w.south, "agora.right_view"))
+        self.ann = member(self.w.olive, self.w.acme, "ann@acme.example", (self.w.acme_root, "agora.tenant_admin"), (self.w.acme_root, "moab.operator"), (self.w.north, "canopy.viewer"), (self.w.south, "agora.right_view"))
 
     def tokens(self, client_id="moab", email="ann@acme.example", **extra):
         support.sign_in(self.client, email)
@@ -97,11 +97,16 @@ class IssuerTests(TestCase):
         self.assertEqual({k: info[k] for k in ("sub", "email", "name", "grants")}, {k: claims[k] for k in ("sub", "email", "name", "grants")})
 
     def test_kernel_administrators_get_no_kernel_roles_in_any_token(self):
-        """The tenant owner holds agora.* roles only; the `agora` module is not an audience, so their tokens carry no grants at all."""
+        """The tenant owner holds agora.* roles only; the `agora` module is not an audience, so their tokens carry no role keys at all in
+        `grants`. What the seat does carry, in both audiences, is Option A's tier and a view list of every node (it holds every permission,
+        and bootstrap grants it nothing else)."""
+        w = self.w
         for client_id in ("moab", "canopy"):
             self.client.logout()
             claims = support.verified_claims(self.client, self.tokens(client_id, email="olive@acme.example")["id_token"])
             self.assertEqual(claims["grants"], {})
+            self.assertEqual(claims["tier"], "tenant_owner")
+            self.assertEqual(claims["rights"], {"view": sorted(str(n.pk) for n in (w.acme_root, w.north, w.south))})
 
     def test_pkce_is_mandatory_and_only_s256_is_accepted(self):
         support.sign_in(self.client, "ann@acme.example")
@@ -156,7 +161,7 @@ class IssuerTests(TestCase):
         w = self.w
         token = self.tokens("moab")
         access.revoke_role(w.olive, self.ann, w.acme_root, "moab.operator")
-        access.grant_role(w.olive, self.ann, w.south, "moab.viewer")
+        testkit.stored_grant(self.ann, w.south, "moab.viewer")
         refreshed = self.client.post("/token/", {"grant_type": "refresh_token", "refresh_token": token["refresh_token"], "client_id": "moab", "client_secret": self.secrets["moab"]}).json()
         self.assertEqual(support.verified_claims(self.client, refreshed["id_token"])["grants"], {"moab.viewer": [str(w.south.pk)]})
 

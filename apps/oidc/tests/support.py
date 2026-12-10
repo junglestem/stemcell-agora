@@ -218,7 +218,7 @@ class ReferenceCache:
 
     def claims(self, sub):
         u = self.users[sub]
-        return {"sub": u["sub"], "email": u["email"], "name": u["name"], "grants": u["grants"]}
+        return {"sub": u["sub"], "email": u["email"], "name": u["name"], "grants": u["grants"], "tier": u["tier"], "rights": u["rights"]}
 
     def login(self, email, password, *, now=None):
         """Credential check against the cache alone (ruling 5a): the user, or None. Given `now`, it refuses when the cache has gone longer
@@ -228,6 +228,6 @@ class ReferenceCache:
         if now is not None and (self.max_age is None or self.age(now) > self.max_age):
             return None
         for u in self.users.values():
-            if u["email"] == email.strip().lower() and u["is_active"] and u["password_hash"] and u["grants"]:
+            if u["email"] == email.strip().lower() and u["is_active"] and u["password_hash"] and u["tier"] is not None:  # entitled = in the audience's reach (the tier), never a non-empty grants map
                 return u if check_password(password, u["password_hash"]) else None
         return None

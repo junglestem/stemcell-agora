@@ -125,7 +125,9 @@ class CatalogInvariantTests(SimpleTestCase):
         site_user_block = BASE[BASE.index('[roles."agora.site_user"]'):BASE.index("# --- per-user rights overrides")]
 
         broken(admin_block, admin_block.replace('"agora.site_manager",', '"agora.site_manager", "agora.tenant_owner",', 1))  # grants the owner seat
-        broken(admin_block, admin_block.replace('"canopy.*",', '"nothing.*",', 1))  # a can_grant entry that names no role
+        broken(admin_block, admin_block.replace('"agora.site_manager",', '"agora.site_manager", "nothing.*",', 1))  # a can_grant entry that names no role
+        broken(admin_block, admin_block.replace('"agora.site_manager",', '"agora.site_manager", "canopy.viewer",', 1))  # the superseded app ladders are not offered
+        broken(admin_block, admin_block.replace('"agora.site_manager",', '"agora.site_manager", "moab.*",', 1))
         broken(admin_block, admin_block.replace('"config.view", "logs.view",', '"config.view", "config.manage", "logs.view",', 1))  # an owner-only permission
         broken(manager_block, manager_block.replace('"data.view", "data.update", "data.create", "data.delete",', '"data.view",', 1))  # the envelope: it grants a right it lacks
         broken(client_block, client_block.replace('permissions = ["data.view"]', 'permissions = ["data.view", "data.update"]', 1))  # a client that can write

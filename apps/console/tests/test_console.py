@@ -250,22 +250,29 @@ class PeopleAndGrantsTests(ConsoleBase):
 
     def test_a_tenant_owner_grants_through_htmx_and_the_panel_swaps_without_a_full_page(self):
         w = self.w
-        response = self.grant(self.olive_c, self.wes, w.north, "moab.operator")
+        response = self.grant(self.olive_c, self.wes, w.north, "agora.right_view")
         body = response.content.decode()
         self.assertNotIn("<html", body)
-        self.assertIn("Moab operator", body)
-        self.assertEqual(access.effective_grants(self.wes, "moab"), {"moab.operator": [str(w.north.pk)]})
+        self.assertIn("Right: read", body)
+        self.assertEqual({g.role for g in access.grants_of_user(w.olive, self.wes, w.acme)}, {"agora.right_view"})
+
+    def test_the_superseded_app_roles_are_refused_through_the_console_too(self):
+        w = self.w
+        for role in ("moab.operator", "canopy.viewer"):
+            body = self.grant(self.olive_c, self.wes, w.north, role).content.decode()
+            self.assertIn("may not assign", body)
+        self.assertEqual(access.grants_of_user(w.olive, self.wes, w.acme), [])
 
     def test_a_non_htmx_post_redirects_back_to_the_person(self):
-        response = self.grant(self.olive_c, self.wes, self.w.north, "moab.operator", hx=False)
+        response = self.grant(self.olive_c, self.wes, self.w.north, "agora.right_view", hx=False)
         self.assertEqual(response.status_code, 302)
 
     def test_a_refused_grant_comes_back_as_a_message_in_the_same_panel(self):
         w = self.w
-        body = self.grant(self.sid_c, self.wes, w.south, "moab.operator").content.decode()  # sid administers North only
+        body = self.grant(self.sid_c, self.wes, w.south, "agora.right_view").content.decode()  # sid administers North only
         self.assertIn("flash error", body)
         self.assertIn("may not assign", body)
-        self.assertEqual(access.effective_grants(self.wes, "moab"), {})
+        self.assertEqual(access.grants_of_user(w.olive, self.wes, w.acme), [])
 
     def test_the_forms_only_offer_what_the_viewer_may_assign(self):
         body = self.html(self.sid_c, f"/people/{self.wes.pk}/")
@@ -276,7 +283,9 @@ class PeopleAndGrantsTests(ConsoleBase):
         roles = re.search(r'<select name="role".*?</select>', body, re.S).group(0)
         for absent in ("Tenant owner", "Tenant administrator", "Platform"):
             self.assertNotIn(absent, roles)
-        self.assertIn("Moab operator", roles)
+        self.assertIn("Tenant site user", roles)
+        for retired in ("Moab", "Canopy"):
+            self.assertNotIn(retired, roles)  # the app ladders are no longer offered to anyone
         owner_body = self.html(self.olive_c, f"/people/{self.wes.pk}/")
         owner_roles = re.search(r'<select name="role".*?</select>', owner_body, re.S).group(0)
         self.assertIn("Tenant administrator", owner_roles)
@@ -299,28 +308,28 @@ class PeopleAndGrantsTests(ConsoleBase):
         self.assertIn("You cannot change your own access", body)
         self.assertNotIn('name="role"', body)
         self.assertNotIn("Remove from", body)
-        refused = self.grant(self.olive_c, w.olive, w.north, "moab.owner")
+        refused = self.grant(self.olive_c, w.olive, w.north, "agora.right_view")
         self.assertIn("cannot change your own access", refused.content.decode())
-        self.assertEqual(access.effective_grants(w.olive, "moab"), {})
+        self.assertEqual({g.role for g in access.grants_of_user(w.olive, w.olive, w.acme)}, {"agora.tenant_owner"})
 
     def test_revoking_is_offered_only_where_allowed_and_works_through_htmx(self):
         w = self.w
-        access.grant_role(w.olive, self.wes, w.north, "moab.operator")
-        access.grant_role(w.olive, self.wes, w.south, "moab.operator")
+        access.grant_role(w.olive, self.wes, w.north, "agora.right_view")
+        access.grant_role(w.olive, self.wes, w.south, "agora.right_view")
         sid_view = self.html(self.sid_c, f"/people/{self.wes.pk}/")
         self.assertEqual(sid_view.count("grants/revoke/"), 1 * 2)  # one form: action + hx-post, for North only
         self.assertIn("North", sid_view)
         self.assertNotIn("South", sid_view)  # outside sid's subtree: not even listed
-        response = self.olive_c.post(f"/people/{self.wes.pk}/grants/revoke/", {"node": str(w.north.pk), "role": "moab.operator"}, **HX)
+        response = self.olive_c.post(f"/people/{self.wes.pk}/grants/revoke/", {"node": str(w.north.pk), "role": "agora.right_view"}, **HX)
         self.assertNotIn("<html", response.content.decode())
-        self.assertEqual(access.effective_grants(self.wes, "moab"), {"moab.operator": [str(w.south.pk)]})
+        self.assertEqual([(g.node_id, g.role) for g in access.grants_of_user(w.olive, self.wes, w.acme)], [(w.south.pk, "agora.right_view")])
 
     def test_posting_a_node_from_another_tenant_does_nothing(self):
         w = self.w
         globex, gina, groot = w.second_tenant()
-        body = self.grant(self.olive_c, self.wes, groot, "moab.operator").content.decode()
+        body = self.grant(self.olive_c, self.wes, groot, "agora.right_view").content.decode()
         self.assertIn("Choose a node", body)
-        revoked = self.olive_c.post(f"/people/{self.wes.pk}/grants/revoke/", {"node": str(groot.pk), "role": "moab.operator"}, **HX)
+        revoked = self.olive_c.post(f"/people/{self.wes.pk}/grants/revoke/", {"node": str(groot.pk), "role": "agora.right_view"}, **HX)
         self.assertIn("Unknown grant", revoked.content.decode())
 
     def test_invite_is_htmx_uniform_and_appears_in_the_list(self):

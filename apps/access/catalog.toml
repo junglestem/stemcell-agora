@@ -48,12 +48,14 @@
 # (units, containers and quantity patterns, issue #52; see the tenant owner and tenant administrator below).
 #
 # Audience modules for tokens: moab, canopy. `agora` is the kernel's own module and is never an audience.
-# Client roles (issue #8, checked against each app's own role model on Dec 8, 2026):
-#   canopy.*  CONFIRMED against Canopy's roles table and policy (apps/accounts/policy.py): admin, manager, viewer. The S0 placeholder
-#             canopy.operator is gone: Canopy has no such role. Canopy's corporate flag is NOT a role: it is where the grant sits
-#             (placement "any": a grant at the corporate node reaches every site, a grant at a site reaches that site).
-#   moab.*    owner and operator are Moab's real roles (apps/access seed). moab.viewer is still an S0 placeholder that Moab does not
-#             have, kept only until the Moab cutover (paused by the owner) confirms or removes it; nothing may depend on it.
+# The client apps no longer get their access from roles granted here. Option A (owner, Dec 9, 2026): the tokens, /userinfo and the sync
+# feed carry the user's `tier` (the highest of the six held) and `rights` (view/update/create/delete -> node ids, inheritance expanded),
+# computed from the permissions above, and the apps enforce that model (apps/oidc/claims.py). Canopy's reach is the tenant owner and the
+# tenant administrator, view only; Moab's is every tier that can read, view only. So no role below can grant a `canopy.*` or `moab.*`
+# role (an invariant: catalog.invariant_problems). The keys stay defined only so rows stored before this change are still read, and
+# still appear in the legacy `grants` claim; they add no node to `rights` and entitle nobody. There is no migration of those rows.
+#   canopy.*  were confirmed against Canopy's roles table (admin, manager, viewer); superseded as above.
+#   moab.*    owner and operator were Moab's real roles; moab.viewer was an S0 placeholder; superseded as above.
 #             Moab's `anonymous` role is its local kiosk/public view, not an identity, and has no key here.
 
 version = 2
@@ -90,7 +92,6 @@ permissions = [
 can_grant = [
   "agora.tenant_admin", "agora.site_manager", "agora.site_user", "agora.client_manager", "agora.client_site_user",
   "agora.right_view", "agora.right_update", "agora.right_create", "agora.right_delete",
-  "moab.*", "canopy.*",
 ]
 
 # --- tenant tiers ------------------------------------------------------------------------------------------------------------------
@@ -111,7 +112,6 @@ permissions = [
 can_grant = [
   "agora.site_manager", "agora.site_user", "agora.client_manager", "agora.client_site_user",
   "agora.right_view", "agora.right_update", "agora.right_create", "agora.right_delete",
-  "moab.*", "canopy.*",
 ]
 
 [roles."agora.site_manager"]
@@ -131,7 +131,6 @@ tenant_read = ["data.view"]
 can_grant = [
   "agora.site_user",
   "agora.right_view", "agora.right_update", "agora.right_create", "agora.right_delete",
-  "moab.*", "canopy.*",
 ]
 
 [roles."agora.site_user"]
@@ -204,7 +203,7 @@ label = "Client site user"
 permissions = ["data.view"]
 can_grant = []
 
-# --- client app roles (enforced by those apps from token claims / the sync cache) ----------------------------------------------
+# --- superseded client app roles (stored rows only; not grantable, see the header) --------------------------------------------
 [roles."moab.owner"]
 module = "moab"
 placement = "any"

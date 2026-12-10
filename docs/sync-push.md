@@ -71,6 +71,8 @@ The body is a JWT signed with the issuer's key (RS256, the same key and `kid` as
         "is_active": false,
         "tenants": [],
         "grants": {},
+        "tier": "",
+        "rights": {},
         "password_hash": null
       }
     ]
@@ -160,7 +162,7 @@ Any non-200, a body that is not `{"cursor": <integer>}`, a redirect (never follo
 - **Heartbeat.** When nothing changed, Agora still sends an **empty page** every `PUSH_HEARTBEAT_SECONDS` (60 s): `after == next_cursor == head`, no rows. It proves the stream and Agora are alive, tells the consumer `head` (so a consumer behind it sees it), and makes the consumer's silence meaningful.
 - **A new subscription** starts with a heartbeat at the current head, not a replay of history: the consumer does its initial sync by **pull** and its cursor then meets the stream. (A consumer that skips the pull is back-filled by pushes anyway, via the GAP reply.)
 - **Isolation.** Each subscription is its own stream. A slow or failing consumer delays nobody else; a send has a `PUSH_TIMEOUT_SECONDS` (10 s) limit.
-- **What is in the page** is exactly what the feed would carry for that sync client: its audience's roles, `password_hash` only with `sync:credentials` and only for active, entitled users, never an `agora.*` role, never the break-glass account.
+- **What is in the page** is exactly what the feed would carry for that sync client: its audience's projection (`tier`, `rights`, and the legacy stored roles in `grants`), `password_hash` only with `sync:credentials` and only for active, entitled users, never an `agora.*` role, never the break-glass account.
 
 ## 6. Detecting a gap and reconciling by pull
 
@@ -184,11 +186,11 @@ On applying a user row, the consumer must act on **every session of that `sub`**
 
 | The row says | The consumer |
 | --- | --- |
-| `is_active: false`, or `grants` has no role of this app (`{}`) | **Ends every session of that user now**, and refuses cached login. |
-| `grants` differ from before | The very next request is authorized against the new grants. Authorization reads `grants` **from the cache**, not from the claims captured at sign-in (a session identifies a `sub` and nothing else; the claims read at sign-in served that sign-in only). |
+| `is_active: false`, or `tier` is `""` (the app does not reach this user) | **Ends every session of that user now**, and refuses cached login. |
+| `tier` or `rights` differ from before | The very next request is authorized against the new `rights`. Authorization reads `rights` **from the cache**, not from the claims captured at sign-in (a session identifies a `sub` and nothing else; the claims read at sign-in served that sign-in only). |
 | `password_hash` changed | The next cached login checks the new hash only. |
 
-The feed is the single source of authorization once a session exists; the `grants` returned at sign-in (`/userinfo/`) serve that first request and a cache that has never synced. An app holds no token for an established session (the back-channel token is revoked once the identity is read, [consumer-contract.md](consumer-contract.md) section 3), so there is no refresh to fail: **when the push path is down the backstop is the reconcile pull** (below) and the app's own session lifetime.
+The feed is the single source of authorization once a session exists; the `tier` and `rights` returned at sign-in (`/userinfo/`) serve that first request and a cache that has never synced. An app holds no token for an established session (the back-channel token is revoked once the identity is read, [consumer-contract.md](consumer-contract.md) section 3), so there is no refresh to fail: **when the push path is down the backstop is the reconcile pull** (below) and the app's own session lifetime.
 
 | Situation | Time from the change to the user losing access in the consumer |
 | --- | --- |
@@ -247,7 +249,7 @@ A consumer PR is conformant when each of these is true, and says where:
 1. Verifies the JWS as in section 2: RS256 only, `typ`, `iss`, `aud` = its sync client id, `exp` **required and checked**, JWKS refetch on an unknown `kid`; a failing push is `400` and changes nothing.
 2. Has one `apply(page)` used by both the receiver and the pull loop, with the rule of section 3, in one transaction with the cursor row locked (all five outcomes: applied, stale, gap, reset, and the epoch check first).
 3. Replies `200 {"cursor": <its cursor after processing>}` to every verified push.
-4. Ends all sessions of a user whose row is inactive or has no role of the app, and authorizes from the cache's `grants` (section 7); checked by a test that applies a deactivation push and then makes a request with an established session.
+4. Ends all sessions of a user whose row is inactive or whose `tier` is empty for the app, and authorizes from the cache's `rights` (section 7); checked by a test that applies a deactivation push and then makes a request with an established session.
 5. Tracks `last_synced_at`, `outage_since`, and `outage_duration`, uses `policy.cached_login_max_age_seconds`, and refuses cached login and cache-mode requests by the formula of section 8; a test shows an outage of days does not refuse and 8 h of reachable-but-unsynced time does.
 6. Runs a reconcile pull on the five triggers of section 6, including silence of `3 × heartbeat_seconds`, and treats an unreachable Agora as an outage, not an error.
 7. The receiver endpoint is POST-only, body-capped, writes only through the sync process's writer role (the web process stays `SELECT`-only on the cache), and logs no bodies.

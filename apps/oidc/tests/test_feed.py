@@ -23,8 +23,8 @@ class FeedTestCase(TestCase):
     def setUp(self):
         w = self.w
         self.secrets = support.register_clients()
-        self.ann = member(w.olive, w.acme, "ann@acme.example", (w.acme_root, "moab.operator"), (w.north, "canopy.viewer"))
-        self.bob = member(w.olive, w.acme, "bob@acme.example", (w.north, "moab.viewer"))
+        self.ann = member(w.olive, w.acme, "ann@acme.example", (w.acme_root, "agora.tenant_admin"), (w.acme_root, "moab.operator"), (w.north, "canopy.viewer"))
+        self.bob = member(w.olive, w.acme, "bob@acme.example", (w.north, "agora.site_manager"), (w.north, "moab.viewer"))
         self.nogrants = member(w.olive, w.acme, "nogrants@acme.example")
         self.token = self.sync_token("moab-sync", "sync:read sync:credentials")
 
@@ -105,19 +105,19 @@ class FeedContentTests(FeedTestCase):
             self.client.logout()
             support.sign_in(self.client, email)
             claims = support.verified_claims(self.client, support.login_and_tokens(self.client, email, "moab", self.secrets)["id_token"])
-            self.assertEqual(cache.claims(claims["sub"]), {k: claims[k] for k in ("sub", "email", "name", "grants")})
+            self.assertEqual(cache.claims(claims["sub"]), {k: claims[k] for k in ("sub", "email", "name", "grants", "tier", "rights")})
 
     def test_password_hashes_only_with_the_credentials_scope_and_only_for_entitled_active_users(self):
         w = self.w
         cache = self.synced()
         self.assertTrue(cache.users[str(self.ann.pk)]["password_hash"].startswith("pbkdf2_sha256$"))
         self.assertIsNone(cache.users[str(self.nogrants.pk)]["password_hash"])  # no access in this audience: no credential check data
-        self.assertIsNone(cache.users[str(w.olive.pk)]["password_hash"])
+        self.assertTrue(cache.users[str(w.olive.pk)]["password_hash"].startswith("pbkdf2_sha256$"))  # the owner holds no app role, and is in reach
         read_only = self.synced(self.sync_token("moab-sync", "sync:read"))
         self.assertTrue(all(u["password_hash"] is None for u in read_only.users.values()))
         invited = accounts.create_user("pending@acme.example", "Pending")  # never chose a password
         access.invite_member(w.olive, w.acme, invited.email, "Pending")
-        access.grant_role(w.olive, invited, w.north, "moab.viewer")
+        testkit.stored_grant(invited, w.north, "moab.viewer")
         self.assertIsNone(self.synced().users[str(invited.pk)]["password_hash"])
 
     def test_cached_login_works_from_the_cache_alone_and_refuses_the_right_people(self):
@@ -193,7 +193,7 @@ class FeedChangeTests(FeedTestCase):
     def test_an_incremental_pull_returns_exactly_what_changed(self):
         w = self.w
         cache = self.synced()
-        access.grant_role(w.olive, self.bob, w.south, "moab.operator")
+        testkit.stored_grant(self.bob, w.south, "moab.operator")
         page = self.feed(after=cache.cursor).json()
         self.assertEqual([u["sub"] for u in page["users"]], [str(self.bob.pk)])
         self.assertEqual(page["users"][0]["grants"], {"moab.operator": [str(w.south.pk)], "moab.viewer": [str(w.north.pk)]})
@@ -276,8 +276,8 @@ class FeedHonestyTests(FeedTestCase):
             cur.execute("SELECT prosrc FROM pg_proc WHERE proname = 'agora_feed_touch'")
             self.assertIn("pg_advisory_xact_lock", cur.fetchone()[0])  # taken BEFORE the insert, held to commit
         with transaction.atomic():
-            access.grant_role(self.w.olive, self.nogrants, self.w.north, "moab.viewer")
-            access.grant_role(self.w.olive, self.nogrants, self.w.south, "moab.viewer")
+            testkit.stored_grant(self.nogrants, self.w.north, "moab.viewer")
+            testkit.stored_grant(self.nogrants, self.w.south, "moab.viewer")
         with transaction.atomic():
             access.revoke_role(self.w.olive, self.nogrants, self.w.south, "moab.viewer")
         seqs = list(FeedChange.objects.order_by("seq").values_list("seq", flat=True))

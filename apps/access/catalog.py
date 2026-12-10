@@ -28,6 +28,13 @@ TENANT_OWNER = "agora.tenant_owner"
 # Carried by the tenant owner alone (catalog invariant): the permissions nobody below the owner may hold or give.
 OWNER_ONLY_PERMISSIONS = frozenset({"config.manage", "config.export", "identity.accounts.manage", "identity.sites.manage"})
 CLIENT_PERMISSIONS = frozenset({"data.view"})  # all a client-side account is ever allowed to do (clients are read-only, full stop)
+# The tiers, highest first (the claims' `tier` is the highest one held; a tier is the role key without its module prefix). An account is
+# tenant-side or client-side, so each side has its own ladder.
+TENANT_TIERS = ("agora.tenant_owner", "agora.tenant_admin", "agora.site_manager", "agora.site_user")
+CLIENT_TIERS = ("agora.client_manager", "agora.client_site_user")
+KERNEL_MODULE = "agora"
+# The claims' `rights`: verb -> the business-data permission that decides it.
+VERBS = {"view": "data.view", "update": "data.update", "create": "data.create", "delete": "data.delete"}
 
 ALLOWED_FIELDS = {"module", "placement", "identity_class", "label", "permissions", "can_grant", "side", "tenant_read"}
 
@@ -117,8 +124,13 @@ def invariant_problems(catalog: Catalog) -> list[str]:
             problems.append(f"{TENANT_OWNER} must carry every permission in the vocabulary (global full CRUD, nothing hidden); missing {sorted(vocabulary - owner.permissions)}")
         if owner.placement != CORPORATE_ONLY:
             problems.append(f"{TENANT_OWNER} sits at the root only")
+    for tier in TENANT_TIERS + CLIENT_TIERS:
+        if tier not in catalog.roles:
+            problems.append(f"{tier} is a tier but is not defined")
     for role in catalog.roles.values():
         for granted in role.can_grant:
+            if catalog.roles[granted].module in catalog.audiences:
+                problems.append(f"{role.key} may grant {granted}: the client-app roles are retired as grantable (the tier and rights claims replaced them)")
             target = catalog.roles[granted]
             if not target.can_grant <= role.can_grant:
                 extra = sorted(target.can_grant - role.can_grant)

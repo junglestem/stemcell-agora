@@ -18,6 +18,7 @@ from apps.units import services as units
 
 from . import feedpage
 from .claims import claims_for
+from .claims import entitled as in_reach
 from .models import ClientProfile
 from .validators import AgoraValidator
 
@@ -201,7 +202,7 @@ def _reset_endpoint(fields: tuple):
             values = {name: request.POST.get(name, "") for name in fields}
             if not all(values.values()) or "\x00" in "".join(values.values()):
                 return _reset_json({"error": "invalid_request"}, 400)
-            entitled = lambda user: bool(claims_for(user, profile.audience)["grants"])  # noqa: E731 - the same entitlement as the credential check
+            entitled = lambda user: in_reach(claims_for(user, profile.audience))  # noqa: E731 - the same entitlement as the credential check
             return view(profile, entitled, **values)
         return wrapped
     return decorate

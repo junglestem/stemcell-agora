@@ -6,6 +6,7 @@ Yard); Bridge Co is a second client company with one (Bridge Dock). Every person
 from django.db import DatabaseError, transaction
 from django.test import TestCase
 
+from apps.access import catalog as cat
 from apps.access import services as access
 from apps.access.models import AuditEntry, Grant
 from apps.locations import services as locations
@@ -138,11 +139,15 @@ class EnvelopeTests(ModelBase):
         w = self.w
         auth = access.authority(self.mgr)
         offered = {r.key for r in auth.grantable_roles(w.north)}
-        self.assertEqual(offered, {"agora.site_user", "agora.right_view", "agora.right_update", "agora.right_create", "agora.right_delete",
-                                   "moab.operator", "moab.owner", "moab.viewer", "canopy.admin", "canopy.manager", "canopy.viewer"})
+        self.assertEqual(offered, {"agora.site_user", "agora.right_view", "agora.right_update", "agora.right_create", "agora.right_delete"})
         self.assertEqual(auth.grantable_roles(w.south), [])
-        for key in offered - {r for r in offered if r.startswith(("moab.", "canopy."))}:
+        for key in offered:
             access.grant_role(self.mgr, self.nobody, w.north, key)
+        # Option A: the app ladders are offered to nobody and refused to everybody, at any node, whoever asks
+        for actor in (w.olive, self.admin, self.mgr):
+            self.assertFalse({r.key for r in access.authority(actor).grantable_roles(w.north)} & set(cat.load().roles_of_module("moab") | cat.load().roles_of_module("canopy")))
+            for role in sorted(cat.load().roles_of_module("moab") | cat.load().roles_of_module("canopy")):
+                self.assertEqual(codes(access.grant_role, actor, self.user, w.north, role), "ceiling", (actor.email, role))
         admin_offered = {r.key for r in access.authority(self.admin).grantable_roles(self.dock.node)}
         self.assertEqual(admin_offered & {"agora.client_site_user"}, {"agora.client_site_user"})
         self.assertFalse(admin_offered & {"agora.right_update", "agora.site_user", "agora.client_manager"})  # placement: tenant roles stay off client nodes
@@ -191,9 +196,9 @@ class ClientReadOnlyTests(ModelBase):
         self.assertEqual({g.role for g in Grant.objects.filter(user=self.cuser)}, {"agora.client_site_user"})
 
     def test_a_client_holds_no_app_role_either_their_one_override_is_more_sites(self):
-        for role in ("canopy.viewer", "moab.viewer"):
-            self.assertEqual(codes(access.grant_role, self.w.olive, self.cuser, self.dock.node, role), "client_read_only", role)
-        tenant_app_user = member(self.w.olive, self.w.acme, "ta@acme.example", (self.w.north, "canopy.viewer"))
+        for role in ("canopy.viewer", "moab.viewer"):  # refused outright now (not grantable by anyone); a stored row still cannot be joined to a client
+            self.assertEqual(codes(access.grant_role, self.w.olive, self.cuser, self.dock.node, role), "ceiling", role)
+        tenant_app_user = member(self.w.olive, self.w.acme, "ta@acme.example", (self.w.north, "canopy.viewer"))  # a stored legacy row
         self.assertEqual(codes(access.grant_role, self.admin, tenant_app_user, self.dock.node, "agora.client_site_user"), "client_read_only")
 
     def test_a_client_manager_cannot_write_through_the_services(self):
@@ -367,7 +372,7 @@ class SiteKindTests(ModelBase):
         from apps.oidc import feedpage  # noqa: F401  (imported to prove the module still loads with the new kind)
 
         grants = access.grant_resolver("canopy")
-        access.grant_role(self.w.olive, self.nobody, self.eagle, "canopy.viewer")
+        testkit.stored_grant(self.nobody, self.eagle, "canopy.viewer")  # a stored legacy row: nothing can grant it now
         self.assertEqual(sorted(grants.__class__(["canopy.viewer"]).grants_for(self.nobody.pk)["canopy.viewer"]),
                          sorted(str(n.pk) for n in (self.eagle, self.dock.node, self.yard.node)))  # a company grant reaches its client sites, nothing else
 
@@ -375,8 +380,9 @@ class SiteKindTests(ModelBase):
 class OwnerImmutabilityTests(ModelBase):
     def test_nobody_can_grant_to_revoke_from_or_remove_the_tenant_owner(self):
         w = self.w
-        self.assertEqual(codes(access.grant_role, self.admin, w.olive, w.north, "moab.viewer"), "owner_immutable")
-        self.assertEqual(codes(access.grant_role, self.mgr, w.olive, w.north, "canopy.viewer"), "owner_immutable")
+        self.assertEqual(codes(access.grant_role, self.admin, w.olive, w.north, "agora.right_view"), "owner_immutable")
+        self.assertEqual(codes(access.grant_role, self.mgr, w.olive, w.north, "agora.right_view"), "owner_immutable")
+        self.assertEqual(codes(access.grant_role, self.admin, w.olive, w.north, "moab.viewer"), "ceiling")  # the app ladders are not grantable at all
         self.assertEqual(codes(access.revoke_role, self.admin, w.olive, w.acme_root, "agora.tenant_owner"), "ceiling")
         self.assertEqual(codes(access.end_membership, self.admin, w.acme, w.olive), "owner_immutable")
         self.assertEqual(codes(access.set_user_active, self.admin, w.olive, False), "no_permission")
@@ -409,7 +415,7 @@ class OwnerImmutabilityTests(ModelBase):
         self.assertIn("The tenant owner's access is fixed", body)
         for absent in ("grants/revoke/", 'name="role"', "Remove from", "Deactivate account"):
             self.assertNotIn(absent, body, absent)
-        posted = c.post(f"/people/{self.w.olive.pk}/grants/add/", {"node": str(self.w.north.pk), "role": "moab.viewer"}, HTTP_HX_REQUEST="true")
+        posted = c.post(f"/people/{self.w.olive.pk}/grants/add/", {"node": str(self.w.north.pk), "role": "agora.right_view"}, HTTP_HX_REQUEST="true")
         self.assertIn("cannot be changed", posted.content.decode())
         self.assertEqual({g.role for g in Grant.objects.filter(user=self.w.olive)}, {"agora.tenant_owner"})
 

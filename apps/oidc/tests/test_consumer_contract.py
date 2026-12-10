@@ -66,7 +66,7 @@ class ConsumerStoryTests(TestCase):
     def setUp(self):
         w = self.w
         self.secrets = {a.client_id: a.secret for a in clients.apply(clients.parse(SHIPPED))}
-        self.ann = member(w.olive, w.acme, "ann@acme.example", (w.acme_root, "canopy.manager"), (w.north, "canopy.viewer"), (w.acme_root, "moab.owner"), (w.south, "moab.operator"))
+        self.ann = member(w.olive, w.acme, "ann@acme.example", (w.acme_root, "agora.tenant_admin"), (w.acme_root, "canopy.manager"), (w.north, "canopy.viewer"), (w.acme_root, "moab.owner"), (w.south, "moab.operator"))
 
     def sync_token(self, audience):
         response = support.client_credentials(self.client, f"{audience}-sync", self.secrets[f"{audience}-sync"], "sync:read sync:credentials")
@@ -220,7 +220,7 @@ class ContractPageDriftTests(TestCase):
         from apps.oidc.claims import claims_for
 
         w = testkit.World()
-        user = member(w.olive, w.acme, "ann@acme.example", (w.north, "canopy.viewer"))
+        user = member(w.olive, w.acme, "ann@acme.example", (w.acme_root, "agora.tenant_admin"), (w.north, "canopy.viewer"))
         example = json.loads(re.search(r"```json\n(.*?)\n```", CONTRACT.split("## 4. Claims and roles", 1)[1], re.S).group(1).replace("…", ""))
         self.assertEqual(set(example), set(claims_for(user, "canopy")))
 

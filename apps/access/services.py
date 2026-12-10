@@ -36,7 +36,7 @@ from apps.tenancy import services as tenancy
 
 from . import catalog as cat
 from .models import AuditEntry, Grant
-from .resolver import Resolver, expand  # noqa: F401  (re-exported: the claims builder and the engine surface use them)
+from .resolver import AccessResolver, Resolver, expand  # noqa: F401  (re-exported: the claims builder and the engine surface use them)
 
 OrgNode, Tenant = tenancy.OrgNode, tenancy.Tenant  # type names only; the model classes belong to tenancy
 
@@ -96,6 +96,16 @@ class Authority:
         if not any(role_key in r.can_grant for r in self.roles_at(node)):
             return False
         return role.permissions <= self.permissions_at(node)
+
+    def can_revoke(self, node: OrgNode, role_key: str) -> bool:
+        """May the actor remove `role_key` at `node`? Exactly `can_assign`, except for a superseded client-app role (`canopy.*`, `moab.*`):
+        nobody may grant those any more (Option A), but rows stored before then are not migrated, so they must stay removable or they
+        would block ending a membership and managing the account for ever. Those are removable by whoever administers identity at or
+        above the node (the owner, an administrator, a site manager: the roles that could grant them before)."""
+        role = self.catalog.role(role_key)
+        if role is not None and role.module in self.catalog.audiences:
+            return not self.is_client and any(r.identity_class for r in self.roles_at(node))
+        return self.can_assign(node, role_key)
 
     def grantable_roles(self, node: OrgNode) -> list[cat.Role]:
         """Roles the actor may assign at this node (ceiling, envelope and placement all satisfied), for the UI to offer. A role
@@ -269,7 +279,7 @@ def revoke_role(actor, target, node: OrgNode, role_key: str, *, _via_membership_
         raise PolicyDenied("unknown_node", "That node does not exist.")
     if actor.pk == target.pk:
         raise PolicyDenied("self_change", "You cannot change your own access.")
-    if not Authority(actor).can_assign(node, role_key):
+    if not Authority(actor).can_revoke(node, role_key):
         raise PolicyDenied("ceiling", "You may not remove that role here.")
     grant = Grant.objects.filter(user=target, node=node, role=role_key).first()
     if grant is None:
@@ -346,7 +356,7 @@ def end_membership(actor, tenant: Tenant, user) -> bool:
     _owner_guard(user, tenant)
     grants = list(Grant.objects.filter(user=user, node__tenant=tenant).select_related("node__tenant", "node__parent"))
     for g in grants:
-        if not auth.can_assign(g.node, g.role):
+        if not auth.can_revoke(g.node, g.role):
             raise PolicyDenied("ceiling", "This person holds access you are not allowed to remove, so you cannot remove them.")
     for g in grants:
         revoke_role(actor, user, g.node, g.role, _via_membership_end=True)
@@ -374,7 +384,7 @@ def _managing_tenant(actor, user) -> Tenant:
     if member_of != {tenant.pk} or Grant.objects.filter(user=user).exclude(node__tenant=tenant).exists():
         raise PolicyDenied("outside_tenant", "That account has access outside your tenant, so you cannot manage it.")
     for g in Grant.objects.filter(user=user, node__tenant=tenant).select_related("node__parent", "node__tenant"):
-        if not auth.can_assign(g.node, g.role):
+        if not auth.can_revoke(g.node, g.role):
             raise PolicyDenied("ceiling", "This person holds access you are not allowed to remove, so you cannot manage their account.")
     return tenant
 
@@ -521,6 +531,11 @@ def effective_grants(user, module: str) -> dict:
 def grant_resolver(module: str) -> Resolver:
     """A resolver for an audience module's roles: the claims builder and the sync feed share it, so token claims and the cache cannot disagree."""
     return Resolver(cat.load().roles_of_module(module))
+
+
+def access_resolver() -> AccessResolver:
+    """The tier and rights of users (`access_for(user_id)`), for the claims builder: one policy, expanded once, for the token, /userinfo and the feed."""
+    return AccessResolver()
 
 
 def users_with(role: str, node: OrgNode) -> list:

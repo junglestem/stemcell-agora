@@ -8,7 +8,7 @@ Agora is the OIDC issuer and the **sole credential authority** for its own stack
 | --- | --- |
 | `/.well-known/openid-configuration`, `/.well-known/jwks.json` | discovery and the signing keys (RS256, `kid`) |
 | `/token/` | **the password grant for `login` clients: the app's back-channel credential check** (below); client credentials for sync clients; and, for the superseded redirect flow, code exchange and refresh (rotating, reuse detected: a replayed refresh token revokes the family) |
-| `/userinfo/`, `/revoke_token/` | the identity of the user whose credentials were just validated (`sub`, `email`, `name`, `grants`); the app revokes the token once it has read it |
+| `/userinfo/`, `/revoke_token/` | the identity of the user whose credentials were just validated (`sub`, `email`, `name`, `grants`, `tier`, `rights`); the app revokes the token once it has read it |
 | `/authorize/` | the superseded redirect flow: authorization code with **PKCE S256 only**; supports `prompt=login`, `prompt=none` and `max_age`. Still mounted for `web` clients; no app signs a user in through it |
 | `/backchannel/password-reset/request/`, `…/validate/`, `…/complete/` | **forgot password for an app's own login screen** (issue #40): a registered `login` client's server issues, checks and completes a reset; generic answers, code by email through the outbox. Contract: [consumer-contract.md](consumer-contract.md) section 9 |
 | `/sync/v1/feed` | the identity feed (initial sync and recovery), see [sync-feed.md](sync-feed.md). Changes are **pushed** to a sync client's `push_url`: [sync-push.md](sync-push.md) |
@@ -32,7 +32,7 @@ A stack's clients are a TOML file, `OIDC_CLIENTS_FILE`, applied by `manage.py sy
 id = "moab-login"                # lower-case letters, digits, "-"
 name = "Moab login screen"
 kind = "login"                   # the app's own login screen: its server validates typed credentials back-channel (password grant)
-audience = "moab"                # the roles Agora checks the user holds, and the only grants it reports; no redirect_uris, openid/profile/email only
+audience = "moab"                # the audience Agora checks the user is in the reach of (the tier and rights it reports are this audience's projection); no redirect_uris, openid/profile/email only
 
 [[clients]]
 id = "moab"
@@ -71,7 +71,7 @@ A `login` client takes no `redirect_uris` and no `push_url`; its grant (`passwor
 What an app's server sends and what it gets back is pinned in [consumer-contract.md](consumer-contract.md) section 3; what Agora does with it:
 
 - `POST /token/` with `grant_type=password`, `username` (the email), `password`, `scope`, and the login client's credentials. Agora checks the pair with Django's `authenticate` through its one `EmailBackend` (PBKDF2 hashing, inactive users refused, an equalising dummy hash for unknown emails), the same path as its own login screen.
-- A user is refused (`400 invalid_grant`, the same answer for every reason) when the password is wrong, the account is unknown or deactivated, the account is **throttled**, or the user holds **no role in the client's audience**. A client that is not a `login` client is refused before any password is checked (so a web or sync client is no password oracle); an unknown client or wrong secret is `401 invalid_client`.
+- A user is refused (`400 invalid_grant`, the same answer for every reason) when the password is wrong, the account is unknown or deactivated, the account is **throttled**, or the audience does **not reach** the user (`tier` empty: Canopy reaches the tenant owner and tenant administrator, Moab every tier with read access). A client that is not a `login` client is refused before any password is checked (so a web or sync client is no password oracle); an unknown client or wrong secret is `401 invalid_client`.
 - **Throttling** is the project's existing login throttle (`apps/core/throttle.py`): 8 failures per account in 15 minutes by default (`AGORA_LOGIN_MAX_FAILURES`, `AGORA_LOGIN_WINDOW_SECONDS`), in its own scope (`backchannel`) so failures typed into an app's screen and into Agora's own screen do not lock each other out. It is per account only: the caller is the app's server, so one address stands for all of that app's users and counting it would lock them out together. Per-address throttling is the app's, on its own form.
 - A success clears that account's failure count, and issues an access token (and a refresh token the app does not use) with `sub` resolvable at `/userinfo/`. DOT issues no ID token for this grant.
 
@@ -79,14 +79,14 @@ What an app's server sends and what it gets back is pinned in [consumer-contract
 
 Same client authentication as `/token/` (DOT's own check of the stored secret hash, HTTP basic or form post), and only a `login` client may call: a web client, a sync client, an unknown client or a wrong secret is `401 invalid_client`. The wire contract is [consumer-contract.md](consumer-contract.md) section 9; what Agora does:
 
-- **Request** looks the account up by email, and only for an **active** account holding **a role in the client's audience** (the same entitlement as the credential check) creates a `ResetCode` and **commits one outbox row** carrying the code. The answer is `202 accepted` in every case, throttled or not. Nothing is sent from the request; the outbox's drain sends it.
+- **Request** looks the account up by email, and only for an **active** account **in the client's audience reach** (the same entitlement as the credential check) creates a `ResetCode` and **commits one outbox row** carrying the code. The answer is `202 accepted` in every case, throttled or not. Nothing is sent from the request; the outbox's drain sends it.
 - A code is eight characters from a 32-letter alphabet, kept only as an HMAC-SHA256 of (user, audience, code) under the secret key, single use, **30 minutes** (`AGORA_RESET_CODE_MINUTES`), bound to the audience of the client that asked, dead after **5 wrong guesses**, and voided by a newer code or by a completed reset. Wrong guesses also count against the account's throttle (`reset-code-guess`, per account only, the project's usual 8 in 15 minutes); requests count in `reset-code-request`. A blocked account gets the ordinary refusal even for the right code.
 - **Complete** verifies, runs Django's password validators (a refusal does not spend the code), sets the password through `apps.accounts.services`, voids the account's other codes, and clears its failed-sign-in counts. The password change reaches consumers' caches through the feed trigger like any other.
 
 ## Relying-party notes (for Moab and Canopy)
 
 - One issuer URL: the public FQDN is what `iss` must equal, where the browser is sent, **and** where back-channel calls to `/token/`, `/userinfo/`, the JWKS and the feed go. A stack-internal address is not an option: the allowed hosts are the issuer's, so any other `Host` is refused with `400`.
-- The relying party creates no users on first login: it identifies a `sub`, takes `grants` from `/userinfo/` for the sign-in itself, and reads the rest from its feed cache ([sync-feed.md](sync-feed.md)). Authorization is `node_id in grants[role]`.
+- The relying party creates no users on first login: it identifies a `sub`, takes `tier` and `rights` from `/userinfo/` for the sign-in itself, and reads the rest from its feed cache ([sync-feed.md](sync-feed.md)). Authorization is `node_id in rights[verb]`.
 
 ## Bringing Moab and Canopy up on a stack (owner steps)
 

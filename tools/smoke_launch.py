@@ -226,19 +226,19 @@ def main() -> int:
     def grant(user, node, role):
         return admin.post(f"/people/{user.pk}/grants/add/", {"node": str(node.pk), "role": role})
 
-    g1 = grant(m1, corp, "moab.operator")
-    g2 = grant(m2, kids[0], "moab.viewer")
+    g1 = grant(m1, corp, "agora.right_update")  # the client-app roles (moab.*, canopy.*) are no longer grantable (Option A): their access is the tier and rights claims
+    g2 = grant(m2, kids[0], "agora.right_view")
     gl = grant(m1, corp, "agora.right_create")  # a per-user rights override: create (and read) business data at the root
     check("grant: per-module role assigned at the parent node / at one site", g1.status_code in (200, 302) and g2.status_code in (200, 302), f"{g1.status_code}/{g2.status_code}")
-    eff1, eff2 = access.effective_grants(m1, "moab"), access.effective_grants(m2, "moab")
-    nodes1 = {str(n) for n in eff1.get("moab.operator", [])}
-    check("grant at parent implies access downward to every child node", {str(corp.pk), *(str(k.pk) for k in kids)} <= nodes1, f"moab.operator reaches {len(nodes1)} nodes: corporate + {len(nodes1) - 1} sites")
+    eff1, eff2 = access.effective_grants(m1, "agora"), access.effective_grants(m2, "agora")
+    nodes1 = {str(n) for n in eff1.get("agora.right_update", [])}
+    check("grant at parent implies access downward to every child node", {str(corp.pk), *(str(k.pk) for k in kids)} <= nodes1, f"agora.right_update reaches {len(nodes1)} nodes: corporate + {len(nodes1) - 1} sites")
     other_nodes = {str(n.pk) for n in tenancy.nodes_of(other)}
     check("no access outside the granted subtree: the other tenant", not (nodes1 & other_nodes), "other tenant's nodes absent from the grant")
-    nodes2 = {str(n) for n in eff2.get("moab.viewer", [])}
+    nodes2 = {str(n) for n in eff2.get("agora.right_view", [])}
     sibling = kids[1]
     check("grant at a child does not reach its parent or sibling", nodes2 == {str(kids[0].pk)} and str(corp.pk) not in nodes2 and str(sibling.pk) not in nodes2, f"viewer nodes={len(nodes2)} (just {kids[0].name!r})")
-    check("no access for roles not held (other module / other role)", not access.effective_grants(m1, "canopy") and "moab.owner" not in eff1, "canopy: none; moab.owner: none")
+    check("no access for roles not held (other module / other role)", not access.effective_grants(m1, "canopy") and "agora.right_delete" not in eff1, "canopy: none; agora.right_delete: none")
 
     # a person holding the create right keeps the customer locations
     manager = Client(args.base_url, args.host, args.forwarded_https)
@@ -263,7 +263,7 @@ def main() -> int:
     check("deactivate: a fresh sign-in is refused", not again.login(m1_email, passwords[m1_email]), "no session issued")
     r = victim.get("/")
     check("deactivate: the existing session ends on its next request", r.status_code == 302 and "/login/" in r.headers.get("Location", ""), f"{r.status_code} -> {r.headers.get('Location')}")
-    check("deactivate: effective grants are empty", access.effective_grants(m1, "moab") == {}, "")
+    check("deactivate: effective grants are empty", access.effective_grants(m1, "agora") == {}, "")
     from django.db import DatabaseError, transaction
 
     try:  # raw SQL, so the ORM's PROTECT never gets a say: this is the database's own refusal
@@ -275,7 +275,7 @@ def main() -> int:
     check("users are never deleted: DELETE refused by the database", deleted_refused and m1.__class__.objects.filter(pk=m1.pk).exists(), why)
 
     # --- 6. audit -----------------------------------------------------------------------------------------------------------
-    grant_rows = list(AuditEntry.objects.filter(action="grant.add", tenant=tenant, role__in=["moab.operator", "moab.viewer"]).order_by("id"))
+    grant_rows = list(AuditEntry.objects.filter(action="grant.add", tenant=tenant, role__in=["agora.right_update", "agora.right_view"]).order_by("id"))
     actions = sorted(set(AuditEntry.objects.filter(tenant=tenant).values_list("action", flat=True)))
     deact = AuditEntry.objects.filter(action="user.deactivate", target_user=m1).first()
     check("audit: grant assignments recorded (actor, target, role, node)", len(grant_rows) >= 2 and all(g.actor_email == admin_email and g.node_id for g in grant_rows), f"{len(grant_rows)} entries; actions in tenant: {actions}")

@@ -268,7 +268,7 @@ def _grants_ctx(request, user, membership, *, error="", note=""):
     is_self = request.user.pk == user.pk
     immutable = access.is_owner(user, request.tenant)  # the tenant owner's access is read-only from everyone's perspective
     grants = access.grants_of_user(request.user, user, request.tenant)
-    rows = [{"grant": g, "role_label": access.role_label(g.role), "can_revoke": (not is_self) and not immutable and auth.can_assign(g.node, g.role)} for g in grants]
+    rows = [{"grant": g, "role_label": access.role_label(g.role), "can_revoke": (not is_self) and not immutable and auth.can_revoke(g.node, g.role)} for g in grants]
     options = []
     if membership.is_active and user.is_active and not is_self and not immutable and request.tenant.is_active:
         for node in tenancy.nodes_of(request.tenant):

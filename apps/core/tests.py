@@ -55,13 +55,13 @@ class SkeletonBootTests(TestCase):
             self.assertNotIn("AgoraTheme.set", html, path)
             self.assertEqual(html.count("<main"), 1, path)
 
-    def test_the_profile_menu_card_surface_is_60_percent_and_its_contents_stay_solid(self):
+    def test_the_profile_menu_card_surface_is_40_percent_and_its_contents_stay_solid(self):
         from django.contrib.staticfiles import finders
 
         # owner ruling, Dec 9, 2026 (issue #68): the same technique as the login card, a translucent colour and never `opacity`
         css = open(finders.find("core/base.css")).read()
         card = re.search(r"\.profile-pop \{([^}]*)\}", css).group(1)
-        self.assertIn("background:color-mix(in srgb, var(--panel) 60%, transparent)", card)
+        self.assertIn("background:color-mix(in srgb, var(--panel) 40%, transparent)", card)
         self.assertNotRegex(card, r"(?<![-\w])opacity\s*:")
         for rule in re.findall(r"\.profile-pop[^{]*\{([^}]*)\}", css):
             self.assertNotRegex(rule, r"(?<![-\w])opacity\s*:")  # no item, icon or control on the card is faded

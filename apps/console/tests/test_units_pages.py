@@ -23,7 +23,7 @@ class UnitsPageTests(TestCase):
         member(w.olive, w.acme, "ada@acme.example", (w.acme_root, "agora.tenant_admin"))
         member(w.olive, w.acme, "sid@acme.example", (w.north, "agora.tenant_admin"))
         member(w.olive, w.acme, "ann@acme.example", (w.acme_root, "moab.operator"))
-        member(w.olive, w.acme, "lou@acme.example", (w.acme_root, "agora.locations_viewer"))
+        member(w.olive, w.acme, "lou@acme.example", (w.north, "agora.site_user"))
         units.create_unit(w.olive, w.acme, **GAL)
         units.create_container(w.olive, w.acme, code="drum", name="Drum", unit="gal", default_amount="55")
         self.owner, self.admin = signed_in("olive@acme.example"), signed_in("ada@acme.example")

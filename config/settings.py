@@ -114,6 +114,7 @@ TEMPLATES = [
                 "django.template.context_processors.request",
                 "apps.core.context_processors.chrome",  # suite icon bar (signed-in only) and the signed-in user's display data
                 "apps.core.context_processors.instance",  # the stack's own name (the login screen shows it)
+                "apps.console.context_processors.shell",  # the left rail's context for My Settings (an accounts page drawn in the console shell)
             ],
         },
     },

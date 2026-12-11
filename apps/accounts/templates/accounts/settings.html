@@ -1,4 +1,5 @@
-{% extends "core/base.html" %}
+{% extends "console/base.html" %}
+{% comment %}Extends the console shell like every console page, so the left rail and the middle panel come with it (#89). The rail's context comes from apps.console.context_processors.shell.{% endcomment %}
 {% block title %}My Settings · Agora{% endblock %}
 {% block content %}
 <p class="crumbs"><a href="/">Home</a></p>

@@ -37,6 +37,10 @@ import-linter==2.17
     # via stemcell-agora (pyproject.toml)
 jwcrypto==1.6.3
     # via django-oauth-toolkit
+lxml==6.2.1
+    # via
+    #   stemcell-agora (pyproject.toml)
+    #   spiffworkflow
 markdown-it-py==4.3.0
     # via rich
 mdurl==0.1.2
@@ -61,6 +65,8 @@ requests==2.34.2
     #   msal
 rich==15.0.0
     # via import-linter
+spiffworkflow==3.2.0
+    # via stemcell-agora (pyproject.toml)
 sqlparse==0.6.1
     # via django
 typing-extensions==4.16.0

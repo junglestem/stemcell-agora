@@ -87,6 +87,8 @@ INSTALLED_APPS = [
     "apps.rules",
     "apps.notifications",
     "apps.console",
+    # The engine tier (engines E2, #86): present only when listed. A kernel-only stack omits it and runs unchanged.
+    "apps.workflow",
 ]
 
 MIDDLEWARE = [

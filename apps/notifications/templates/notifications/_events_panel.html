@@ -4,7 +4,7 @@ issue-type events, subtitle, description, detail lines, raised and cleared times
   {% if not permitted %}
     <div class="rb-note">Events are not available for your role.</div>
   {% elif not subscribed %}
-    <div class="rb-note">You are not subscribed to any site yet. Choose sites and events in your <a href="{% url 'notifications:profile' %}">notification settings</a>.</div>
+    <div class="rb-note">You are not subscribed to any site yet. Choose sites and events in your <a href="{% url 'accounts:account_profile_view' %}#subscriptions">notification settings</a>.</div>
   {% elif not events %}
     <div class="rb-note">No recent events yet.</div>
   {% endif %}

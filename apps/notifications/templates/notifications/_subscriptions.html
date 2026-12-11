@@ -1,14 +1,8 @@
-{% extends "core/base.html" %}
-{% block title %}Notifications · Agora{% endblock %}
-{% block content %}
-<p class="crumbs"><a href="/">Home</a></p>
-<h1>Notifications</h1>
-<h2>Subscriptions</h2>
+<h2 id="subscriptions">Notifications</h2>
 <p class="muted">Agora notifications are about business events. Subscribe site by site; nothing is on until you choose it, and a subscription never carries over from a company to its sites. Device and sensor alerts are Canopy's.</p>
 {% if error %}<p class="flash error" role="alert">{{ error }}</p>{% endif %}
 {% if rows %}
-<form method="post" class="stack">{% csrf_token %}
-  <input type="hidden" name="action" value="subscriptions">
+<form method="post" action="{% url 'notifications:save_subscriptions' %}" class="stack">{% csrf_token %}
   <table>
     <tr><th>Site</th>{% for key, label in types %}<th>{{ label }}</th>{% endfor %}</tr>
     {% for r in rows %}<tr>
@@ -19,4 +13,3 @@
   <button class="primary" type="submit">Save subscriptions</button>
 </form>
 {% else %}<p class="muted">You do not have access to any site yet.</p>{% endif %}
-{% endblock %}

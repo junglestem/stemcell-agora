@@ -30,7 +30,7 @@ A module is present when its app is in `INSTALLED_APPS`; there are no feature fl
 | production | planned | Production runs, QC checkpoints, the electronic batch record. |
 | orders | planned | External order/CRM ingest into order workflows. |
 | `apps.rules` | **installed** (engines E1, issue #85) | The rules engine core: versioned, immutable GoRules ZEN decision definitions (stored as text, hash-checked, frozen by the database once published), the loader callback, JDM lint (function nodes refused), and `apps.rules.services.evaluate`, which validates the input shape first and fails closed, returning the decision evidence. No workflow integration yet (E2 onward). [Execution spec §4](planning/engines-execution-spec.md) |
-| workflow | planned | SpiffWorkflow, embedded (owner ruling Dec 8). The engines committee voted 3–0 for Approach A; the owner overruled the async pattern (Dec 9): Approach B, Huey + Redis as the job pattern. The execution spec is filed for owner approval. `apps.workflow` is not built yet. |
+| `apps.workflow` | **installed** (engines E2, core only) | SpiffWorkflow embedded as a library (owner ruling, Dec 8): process definitions and instances as Postgres rows, the transactional runner, the handler registry, and the `start` / `complete` / `deliver_message` / `tick` services. No WorkItem projection, event table, effects, drain or admin surface yet (E3–E6). [workflow.md](workflow.md) |
 
 ## Design record
 
@@ -45,7 +45,7 @@ A module is present when its app is in `INSTALLED_APPS`; there are no feature fl
 - [Kernel committee report](planning/kernel-committee-report.md) — the approved synthesis for the kernel tier (identity, RBAC, locations, notifications), with the owner's six rulings (§6) and the amendment log (§8)
 - [Kernel S0 spike report](planning/kernel-s0-spike-report.md) — OIDC issuer, inheritance in claims, and the ruling-5 failover proven on the scaffold; findings and the recommended shape for K1 (code: [`spikes/kernel_s0/`](../spikes/kernel_s0/README.md), throwaway-grade)
 - [Engines committee report](planning/engines-committee-report.md) — the Dec 9 synthesis for the workflow and rules engines (unanimous vote for Approach A, overruled on the async pattern by the owner's Dec 9 addendum at the end), with the chair's resolutions of the divergences (§5) and the four owner questions (§7); draft for owner approval
-- [Engines execution spec](planning/engines-execution-spec.md) — Approach B as specified: embedded SpiffWorkflow + ZEN, Postgres outbox drained by Huey workers, Redis as the broker; draft for owner approval
+- [Engines execution spec](planning/engines-execution-spec.md) — Approach B as specified: embedded SpiffWorkflow + ZEN, Postgres outbox drained by Huey workers, Redis as the broker; draft for owner approval. §3 carries the E0 spike corrections (state blob is text, never JSONB)
 
 ## Repo
 

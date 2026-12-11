@@ -31,6 +31,10 @@ idna==3.21
     # via requests
 jwcrypto==1.6.3
     # via django-oauth-toolkit
+lxml==6.2.1
+    # via
+    #   stemcell-agora (pyproject.toml)
+    #   spiffworkflow
 msal==1.40.0
     # via stemcell-agora (pyproject.toml)
 oauthlib==4.0.1
@@ -47,6 +51,8 @@ requests==2.34.2
     # via
     #   django-oauth-toolkit
     #   msal
+spiffworkflow==3.2.0
+    # via stemcell-agora (pyproject.toml)
 sqlparse==0.6.1
     # via django
 typing-extensions==4.16.0

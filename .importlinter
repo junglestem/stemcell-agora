@@ -115,3 +115,24 @@ forbidden_modules =
 unmatched_ignore_imports_alerting = warn
 ignore_imports =
     config.test_agora_relay_e2e -> relay.**
+
+[importlinter:contract:workflow-seam]
+# The engine tier (engines execution spec §2, issue #86). The workflow app never imports a domain app: domain apps reach it through
+# apps.workflow.services (the app-independence contract above already limits every app to <app>.services, so a product app that appears
+# later may import apps.workflow.services and apps.rules.services and nothing deeper; no contract here names an app the repo does not
+# contain yet). In the other direction apps.workflow may reach ONE other app, apps.rules.services (the decision engine, E1), plus the
+# shared kernel apps.core. Domain behaviour reaches BPMN only through the handler registry (register_handler, called from the domain
+# app's AppConfig.ready()): the dependency points from the domain app to the engine, never back. Direct imports only, as for break-glass.
+name = apps.workflow imports no other app except apps.rules.services (and apps.core)
+type = forbidden
+allow_indirect_imports = True
+source_modules =
+    apps.workflow
+forbidden_modules =
+    apps.*
+unmatched_ignore_imports_alerting = warn
+ignore_imports =
+    apps.workflow.** -> apps.workflow.**
+    apps.workflow.** -> apps.core.**
+    apps.workflow.** -> apps.rules.services
+    apps.workflow.tests.** -> apps.**

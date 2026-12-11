@@ -4,7 +4,7 @@ Agora is jungleSTEM's business operations product: formulation, production, orde
 
 Design record: junglestem/jstem-devops #53 (opportunity + rulings), #51 (Canopy platform direction), #25 (SSO pattern). The workflow-engine spike moved from jstem-devops #52 to stemcell-agora #15. #52 is historical and is not the open spike of record. This repo holds the code and its own docs; decisions live in the record.
 
-Status: kernel K1 (Dec 7, 2026): the skinny standalone kernel is built: identity, org-tree RBAC, locations, the OIDC issuer, the identity sync feed with push-on-change to registered consumers, break-glass access and the outbox. There is no workflow engine yet (the open spike of record is stemcell-agora #15) and no formulation, production or orders logic yet.
+Status: kernel K1 (Dec 7, 2026): the skinny standalone kernel is built: identity, org-tree RBAC, locations, the OIDC issuer, the identity sync feed with push-on-change to registered consumers, break-glass access and the outbox. The workflow engine core (`apps.workflow`, SpiffWorkflow embedded; engines step E2, stemcell-agora #86) is built per the execution spec; the rules engine, evidence tables, effects and Huey worker, publish pipeline and admin surfaces are later steps (the open spike of record is stemcell-agora #15). There is no formulation, production or orders logic yet.
 
 Documentation front door: [docs/index.md](docs/index.md) (product definition, module map, design-record links).
 

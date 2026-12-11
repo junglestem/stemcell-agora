@@ -132,6 +132,38 @@ class ChromeTests(ConsoleBase):
             self.assertEqual(self.olive_c.get(path).status_code, 404, path)
 
 
+class MySettingsShellTests(ConsoleBase):
+    """My Settings and its Change password form are an accounts page drawn inside the console shell (#89): the left rail, the middle
+    panel and the events panel all present, in that order, exactly as on a console page."""
+
+    def assertInShell(self, body):
+        rail, main, events = (body.find(marker) for marker in ('<aside class="sidebar"', '<main id="main"', 'id="rightbar"'))
+        self.assertTrue(0 < rail < main < events, (rail, main, events))
+        self.assertIn('<a href="/people/" class="sidebar-link" aria-label="People"', body)
+        content = body[main:body.index("</main>")]
+        self.assertIn("<h1>My Settings</h1>", content)
+        self.assertIn("Change password", content)
+
+    def test_both_routes_render_in_the_middle_panel_with_the_rail_intact(self):
+        for path in ("/account/profile", "/account/password/"):
+            self.assertInShell(self.html(self.olive_c, path))
+
+    def test_a_failed_and_a_successful_change_stay_in_the_shell(self):
+        self.assertInShell(self.olive_c.post("/account/password/", {"current": "wrong", "password": "x", "confirm": "y"}).content.decode())
+        done = self.olive_c.post("/account/password/", {"current": PW, "password": "a-Better-Pass-2026!", "confirm": "a-Better-Pass-2026!"}).content.decode()
+        self.assertIn("Password changed.", done)
+        self.assertInShell(done)
+
+    def test_a_member_with_no_console_sections_still_gets_the_rail_with_only_home(self):
+        body = self.html(signed_in("wes@acme.example"), "/account/profile")
+        self.assertIn('<aside class="sidebar"', body)
+        self.assertIn('aria-label="Home"', body)
+        self.assertNotIn('aria-label="People"', body)
+
+    def test_the_rail_context_is_not_computed_for_other_pages(self):
+        self.assertNotIn('<aside class="sidebar"', self.html(self.olive_c, "/application/help/view"))
+
+
 class TenantScopeOnlyTests(ConsoleBase):
     def test_a_single_tenant_owner_lands_in_their_tenant_and_the_console_has_no_platform_scope(self):
         self.assertIn("Acme", self.html(self.olive_c, "/"))  # the overview is at the root: no redirect, no tenant in the path

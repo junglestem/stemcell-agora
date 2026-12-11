@@ -1,12 +1,15 @@
 from django.contrib.auth.decorators import login_required
 from django.http import HttpResponse
 from django.shortcuts import redirect, render
+from django.urls import reverse
 from django.views.decorators.cache import never_cache
-from django.views.decorators.http import require_http_methods, require_safe
+from django.views.decorators.http import require_POST, require_safe
 
 from apps.tenancy import services as tenancy
 
 from . import services
+
+SESSION_ERROR = "subscriptions_error"  # read back (and cleared) by the subscriptions_section tag
 
 
 @never_cache
@@ -23,26 +26,21 @@ def events_panel(request):
 
 @never_cache
 @login_required
-@require_http_methods(["GET", "POST"])
-def profile(request):
-    """The signed-in person's notification settings: their per-site subscriptions. Always about themselves."""
+@require_POST
+def save_subscriptions(request):
+    """The My Settings subscription form's endpoint: set the signed-in person's own per-site subscriptions, then go back to My Settings.
+    Like the password form's endpoint it is POST-only; the controls themselves are drawn by the `subscriptions_section` tag."""
     tenant = tenancy.deployment_tenant()
-    sites = services.subscribable_sites(request.user, tenant) if tenant else []
-    error = ""
-    if request.method == "POST":
-        if request.POST.get("action") == "subscriptions" and tenant:
-            site_by_id = {str(n.pk): n for n in sites}
-            current = services.subscriptions_of(request.user, tenant)
-            try:
-                for node in sites:
-                    for key, _label in services.NotificationEvent.TYPES:
-                        wanted = f"{node.pk}:{key}" in request.POST.getlist("sub")
-                        if wanted != current.get((node.pk, key), False):
-                            services.set_subscription(request.user, site_by_id[str(node.pk)], key, enabled=wanted)
-            except services.SubscriptionError as exc:
-                error = str(exc)
-        if not error:
-            return redirect("notifications:profile")
-    current = services.subscriptions_of(request.user, tenant) if tenant else {}
-    rows = [{"node": n, "cells": [{"key": k, "label": label, "value": f"{n.pk}:{k}", "on": current.get((n.pk, k), False)} for k, label in services.NotificationEvent.TYPES]} for n in sites]
-    return render(request, "notifications/profile.html", {"rows": rows, "types": services.NotificationEvent.TYPES, "error": error})
+    if tenant:
+        sites = services.subscribable_sites(request.user, tenant)
+        current = services.subscriptions_of(request.user, tenant)
+        wanted_values = set(request.POST.getlist("sub"))
+        try:
+            for node in sites:
+                for key, _label in services.NotificationEvent.TYPES:
+                    wanted = f"{node.pk}:{key}" in wanted_values
+                    if wanted != current.get((node.pk, key), False):
+                        services.set_subscription(request.user, node, key, enabled=wanted)
+        except services.SubscriptionError as exc:
+            request.session[SESSION_ERROR] = str(exc)
+    return redirect(reverse("accounts:account_profile_view") + "#subscriptions")

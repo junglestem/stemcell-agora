@@ -1,4 +1,5 @@
 {% extends "console/base.html" %}
+{% load notification_tags %}
 {% comment %}Extends the console shell like every console page, so the left rail and the middle panel come with it (#89). The rail's context comes from apps.console.context_processors.shell.{% endcomment %}
 {% block title %}My Settings · Agora{% endblock %}
 {% block content %}
@@ -12,4 +13,5 @@
   <label>{{ form.confirm.label }} {{ form.confirm }}</label>{{ form.confirm.errors }}
   <button class="primary" type="submit">Change password</button>
 </form>
+{% subscriptions_section %}
 {% endblock %}

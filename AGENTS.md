@@ -9,5 +9,5 @@ Start at [README.md](README.md). Documentation front door: [docs/index.md](docs/
   `INSTALLED_APPS` membership, never a flag (enforced by `config/test_arch12_registration.py`).
 - Times: UTC stored, viewer-local displayed.
 - Secrets are env/vault only. Never commit a key; gitleaks gates every commit.
-- State: the kernel K1 is built (identity, org-tree RBAC, locations, OIDC issuer, sync feed + push-on-change, break-glass, outbox, and the suite mail relay in `relay/`: SMTP in, Graph out, the only holder of the Graph secret). All grant and membership changes go through `apps.access.services`. No workflow engines yet (the open spike of record is stemcell-agora #15, moved from jstem-devops #52), no business logic yet.
+- State: the kernel K1 is built (identity, org-tree RBAC, locations, OIDC issuer, sync feed + push-on-change, break-glass, outbox, and the suite mail relay in `relay/`: SMTP in, Graph out, the only holder of the Graph secret). All grant and membership changes go through `apps.access.services`. The rules engine core is built (`apps.rules`, engines E1: ZEN decision definitions and `evaluate`, no workflow integration); no workflow engine yet (the issue of record is stemcell-agora #15, moved from jstem-devops #52), no business logic yet.
 - Work logs: `docs/worklog/<session-id>.md`, one per session; PR bodies carry `Session: <session-id>`.

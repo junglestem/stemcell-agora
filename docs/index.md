@@ -29,7 +29,8 @@ A module is present when its app is in `INSTALLED_APPS`; there are no feature fl
 | formulation | planned | Versioned formulation library, batch scaling. |
 | production | planned | Production runs, QC checkpoints, the electronic batch record. |
 | orders | planned | External order/CRM ingest into order workflows. |
-| workflow / rules | planned | Owner ruled SpiffWorkflow + GoRules ZEN, embedded as a library (Dec 8). The engines committee voted 3–0 for Approach A; the owner overruled the async pattern (Dec 9): Approach B, Huey + Redis as the job pattern. The synthesis (with the owner addendum) and the revised execution spec are filed for owner approval. Nothing is integrated. |
+| `apps.rules` | **installed** (engines E1, issue #85) | The rules engine core: versioned, immutable GoRules ZEN decision definitions (stored as text, hash-checked, frozen by the database once published), the loader callback, JDM lint (function nodes refused), and `apps.rules.services.evaluate`, which validates the input shape first and fails closed, returning the decision evidence. No workflow integration yet (E2 onward). [Execution spec §4](planning/engines-execution-spec.md) |
+| workflow | planned | SpiffWorkflow, embedded (owner ruling Dec 8). The engines committee voted 3–0 for Approach A; the owner overruled the async pattern (Dec 9): Approach B, Huey + Redis as the job pattern. The execution spec is filed for owner approval. `apps.workflow` is not built yet. |
 
 ## Design record
 

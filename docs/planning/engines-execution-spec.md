@@ -38,11 +38,14 @@ Two new Django apps, both ordinary `INSTALLED_APPS` members when the engine tier
 ```
 apps/
   rules/
-    models.py        DecisionDefinition (key, version, JDM JSON, content hash,
+    models.py        DecisionDefinition (key, version, JDM as text, content hash,
                      status draft|published|superseded, publisher, timestamps)
-    services.py      evaluate(key, version, context) -> Decision
-                     publish / import_definition / lint (called by workflow lint too)
-    loader.py        the ZenEngine loader callback: reads DecisionDefinition rows
+    services.py      evaluate(key, version, context, *, trace=False) -> Decision
+                     replay(evidence) / import_definition / publish / lint
+                     (lint is called by workflow lint too)
+    loader.py        the ZenEngine loader callback: reads DecisionDefinition rows,
+                     caches the parsed content per immutable version
+    jdm.py           JDM lint (node allow-list) and the input-shape check (pure functions)
   workflow/
     models.py        ProcessDefinition, ProcessInstance, WorkItem,
                      WorkflowEvent, Effect (job rows)
@@ -98,14 +101,22 @@ apps/
 
 ## 4. ZEN integration
 
-**Definitions.** `DecisionDefinition(key, version, jdm_json, content_hash, status, publisher, timestamps)` — immutable once published, exactly as for BPMN. The SDK is constructed with its **loader callback** reading these rows (`apps.rules.loader`), so the exact pinned version's bytes are what evaluate. There is no file store, no container, no second copy of the decisions.
+**Definitions.** `DecisionDefinition(key, version, jdm, content_hash, status, publisher, timestamps)` — immutable once published, exactly as for BPMN. The SDK is constructed with its **loader callback** reading these rows (`apps.rules.loader`), so the exact pinned version's bytes are what evaluate. There is no file store, no container, no second copy of the decisions.
+
+- **Stored as text, never jsonb.** The JDM is a `TextField` holding the document exactly as imported, and `content_hash` is the SHA-256 of those UTF-8 bytes. `jsonb` re-serializes, so a hash taken at import would stop matching what is stored (E0 finding 1). A database CHECK ties the hash to the stored bytes, and the loader re-checks it on load.
+- **Immutability is enforced by the database, not assumed.** The SDK enforces none of it: an in-place `UPDATE` of a published row was served immediately (E0 finding 6). A trigger (on the append-only audit-table pattern) lets a draft change and be discarded, lets a draft become published, lets a published row become superseded, and refuses everything else: no edit of key, version, bytes, hash or publisher, no way back to draft, no delete, no truncate. A superseded version still evaluates, because replay needs it.
+- **The loader.** The SDK calls the callback on every evaluate with the version in the key (`qc.ph@2`), on the calling thread and inside the caller's open transaction. The callback returns a cached `ZenDecisionContent` per `(key, version, content_hash)` for published and superseded rows (the parse is the dominant cost, E0 finding 6); each call still reads the row's status and hash, so a row that was rolled back or replaced never serves stale content. Drafts are never cached. Before anything is returned the stored bytes must hash to `content_hash` and the document must pass lint, so a row written around the service cannot reach the engine.
+- **JDM lint** (`apps.rules.jdm`, run at import and publish and again at load) is an allow-list: input, output, decision-table, expression and switch nodes. **Function nodes are refused** (arbitrary JavaScript as data), as are decision nodes (a nested call resolves by key and would escape version pinning) and custom nodes. The input node must declare the input's shape as a JSON Schema in its `schema` field, within a small supported subset (types, `properties`, `required`, `items`, `enum`, bounds, `additionalProperties`), so that the shape declared is the shape enforced.
 
 **Evaluation.** `apps.rules.services.evaluate(key, version, context) -> Decision(outcome, output, trace|None)`:
 
 - Called from BPMN service tasks (via a registered handler, conventionally `*.qc.evaluate`) **inside the advance transaction** — the QC decision commits in the same transaction as the workflow step that consumed it. There is no async QC path.
-- The input is assembled deterministically from the step's data (the measurement revision, and the spec limits and scale taken from the instance's `formulation_pin` — not from a live formulation row) and validated against the decision's expected shape before evaluation.
-- **Evidence, written with the step:** a `WorkflowEvent` of type `decision` carrying the decision key, version, content hash, engine version (`zen-engine` package version), the full input, the full output (outcome + reasons + applied limits), and the SDK trace if the spike (§8, step E0) proves trace capture; trace absence does not block — input/output/version/hash are the required reproducibility record.
-- **Fail closed.** Missing fields, type mismatches, or an engine fault raise into the advance, which parks the instance `needs_attention` with the error. A decision never defaults to pass.
+- The input is assembled deterministically from the step's data (the measurement revision, and the spec limits and scale taken from the instance's `formulation_pin` — not from a live formulation row). It must be plain JSON data (a `Decimal`, a set or NaN is refused, not coerced); `evaluate` takes a private copy, so what is evidenced is exactly what was evaluated.
+- **Validate before evaluating.** The copy is checked against the shape the decision's input node declares (§4 Definitions), and the engine is not called if it does not conform. This is required, not optional: the engine fails open on bad input. A missing field, a wrong type, a `null` and an out-of-range value all return an empty result with no error on a table without a catch-all (E0 finding 2). Our check is stricter than the engine's: a boolean is never a number, and a missing field and a `null` are both failures.
+- **Evidence.** `evaluate` returns it as the `Decision`: decision key, version, content hash, engine version (`zen-engine` package version), the full input, the `outcome`, the full output (outcome + reasons + applied limits), and the SDK trace when requested (`trace=True`). Trace capture is confirmed on the pinned engine (E0 gate c): a per-node record keyed by node id, naming the matched decision-table rule; it is off by default. `Decision.evidence()` is the JSON-serializable form. Writing it as a `WorkflowEvent` of type `decision`, in the same transaction as the step, is the workflow app's job (E3); `apps.rules` returns it and writes nothing.
+- **Outcome convention.** Every decision's result carries an `outcome` string (`pass`, `hold`, `fail`, or whatever the graph's vocabulary is); `Decision.outcome` is that field and `output` is the whole result.
+- **Fail closed.** Every way a decision can fail to be a decision raises a `RulesError` subclass: an unknown, draft or untrusted definition, an input that does not conform, an engine fault, an **empty or unmatched result**, a result with no outcome. The raise goes into the advance, which parks the instance `needs_attention` with the error. A decision never defaults to pass. An author who wants "no rule matched" to be an answer writes a catch-all rule.
+- **Replay.** `replay(evidence)` re-evaluates a recorded input against the definition it names and raises `ReplayMismatch` if the definition's hash differs or the output does not reproduce. A different engine version is reported, not a mismatch: reproducing across an engine upgrade is the point of the upgrade gate (§8).
 
 **Limits resolve from the formulation pin.** Spec limits (e.g. a pH window) are the spec rows captured in `formulation_pin` at start (§3). Later tasks and QC read those rows and the scale from the instance pin. They do not query a formulation table and they do not use the version that is published now. The JDM holds the shape of the judgement (out-of-range → retest → deviation). Most QC "rule changes" are limit changes and never touch decision authoring; they take effect when the next run starts on the new formulation version. The product app that will own formulation approval is planned, not part of this build. Until it exists, E7 supplies the pin as a fixture.
 

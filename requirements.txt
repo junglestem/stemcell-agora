@@ -63,3 +63,5 @@ urllib3==2.8.0
     #   requests
 whitenoise==6.12.0
     # via stemcell-agora (pyproject.toml)
+zen-engine==2.1.8
+    # via stemcell-agora (pyproject.toml)

@@ -15,6 +15,7 @@ dependencies = [
     "django-oauth-toolkit==3.4.2",  # the OIDC issuer (S0 spike, PR #5): pulls jwcrypto, oauthlib, requests; protocol endpoints only
     "aiosmtpd==1.4.6",         # the mail relay's SMTP submission listener (relay/, #62); only the relay service runs it
     "msal==1.40.0",            # the mail relay's Graph client-credentials token (Canopy's MailboxClient uses it too); only the relay runs it
+    "zen-engine==2.1.8",       # the rules engine (GoRules ZEN, apps.rules): in-process decision evaluation, abi3 manylinux wheel, no new service (E0 spike, #15)
 ]
 
 [project.optional-dependencies]

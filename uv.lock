@@ -768,6 +768,7 @@ dependencies = [
     { name = "msal" },
     { name = "psycopg", extra = ["binary"] },
     { name = "whitenoise" },
+    { name = "zen-engine" },
 ]
 
 [package.optional-dependencies]
@@ -793,6 +794,7 @@ requires-dist = [
     { name = "pgserver", marker = "extra == 'localdb'", specifier = "==0.1.4" },
     { name = "psycopg", extras = ["binary"], specifier = "==3.3.9" },
     { name = "whitenoise", specifier = "==6.12.0" },
+    { name = "zen-engine", specifier = "==2.1.8" },
 ]
 provides-extras = ["dev", "localdb", "spike"]
 
@@ -830,4 +832,17 @@ source = { registry = "https://pypi.org/simple" }
 sdist = { url = "https://files.pythonhosted.org/packages/cb/2a/55b3f3a4ec326cd077c1c3defeee656b9298372a69229134d930151acd01/whitenoise-6.12.0.tar.gz", hash = "sha256:f723ebb76a112e98816ff80fcea0a6c9b8ecde835f8ddda25df7a30a3c2db6ad", size = 26841, upload-time = "2026-02-27T00:05:42.028Z" }
 wheels = [
     { url = "https://files.pythonhosted.org/packages/db/eb/d5583a11486211f3ebd4b385545ae787f32363d453c19fffd81106c9c138/whitenoise-6.12.0-py3-none-any.whl", hash = "sha256:fc5e8c572e33ebf24795b47b6a7da8da3c00cff2349f5b04c02f28d0cc5a3cc2", size = 20302, upload-time = "2026-02-27T00:05:40.086Z" },
+]
+
+[[package]]
+name = "zen-engine"
+version = "2.1.8"
+source = { registry = "https://pypi.org/simple" }
+sdist = { url = "https://files.pythonhosted.org/packages/f0/cc/8960894f3bcaf39ee1829004b1565afac2a08546b72397978e8a3c3b9129/zen_engine-2.1.8.tar.gz", hash = "sha256:1412cf232a241870db4ad10a534fa159daa70e928d57a428c50eb47c492530d5", size = 730486, upload-time = "2026-11-20T09:21:47.614Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/64/6d/86dce0acdd6604dccd31a5317db01518655e67865759bd29d19e8e32e667/zen_engine-2.1.8-cp38-abi3-macosx_10_12_x86_64.whl", hash = "sha256:226b90a2599343abf4f286538398256ed48e91de90917eca394af0f663641f26", size = 10259678, upload-time = "2026-11-20T09:21:33.572Z" },
+    { url = "https://files.pythonhosted.org/packages/4e/78/4d305a715fa3c350e58080e5f82eae8f07721eb048f8dc4a36e49b4ac172/zen_engine-2.1.8-cp38-abi3-macosx_11_0_arm64.whl", hash = "sha256:29a16bf17d46f694dde3e753d0c1468e18fcca11d7764aad959ca10abc512196", size = 9440966, upload-time = "2026-11-20T09:21:37.298Z" },
+    { url = "https://files.pythonhosted.org/packages/0a/08/800fb6cdce2d87211ce8d9a526964758f7de04a8a0f1aebb356b03489747/zen_engine-2.1.8-cp38-abi3-manylinux_2_28_aarch64.whl", hash = "sha256:b6e5d2c1bffa2542c2737c36368d5bff899e15625b82571929f3a4d47ee51ac4", size = 9734859, upload-time = "2026-11-20T09:21:39.974Z" },
+    { url = "https://files.pythonhosted.org/packages/13/d3/8ea3b9eee3fa078c7bb99a5f56212d3d67cdeaf443b0b669e0d0f39906d3/zen_engine-2.1.8-cp38-abi3-manylinux_2_28_x86_64.whl", hash = "sha256:e2d56f24b53f2f47c05b03e9fb07d5900f2a7d6df0627f26d78da6cf03b64d98", size = 10493783, upload-time = "2026-11-20T09:21:42.89Z" },
+    { url = "https://files.pythonhosted.org/packages/92/95/c22459fae20b832274a0fd23db6a7c410c161037d7806026140500456505/zen_engine-2.1.8-cp38-abi3-win_amd64.whl", hash = "sha256:07fa33c518ce4a48450ecafb546c411c2244ff3191728e6f175c1bdab2e1c7df", size = 10805744, upload-time = "2026-11-20T09:21:45.522Z" },
 ]

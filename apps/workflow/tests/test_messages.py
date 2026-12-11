@@ -1,6 +1,7 @@
 from django.test import TestCase
+from SpiffWorkflow.util.task import TaskState
 
-from apps.workflow import services
+from apps.workflow import engine, services
 from apps.workflow.models import AdvanceReceipt, ProcessInstance
 
 from . import bpmn, support
@@ -20,6 +21,23 @@ class DeliverMessageTests(TestCase):
         result = services.deliver_message("O-1", "payment_received", {"paid": True}, "evt-1")
         self.assertEqual((result.status, result.revision, result.replayed), ("waiting", 2, False))
         self.assertEqual(ProcessInstance.objects.get(pk=self.iid).version, 2)
+
+    def test_the_payload_is_merged_into_the_data_of_the_catching_task(self):
+        # the order fixture's message catch sets no spiffworkflow:messageVariable, where SpiffWorkflow alone would drop the payload
+        services.deliver_message("O-1", "payment_received", {"paid": True, "amount": 10}, "evt-1")
+        instance = ProcessInstance.objects.get(pk=self.iid)
+        wf = engine.load(instance.state, instance)
+        (payment,) = wf.get_tasks(spec_name="payment")
+        self.assertEqual(payment.state, TaskState.COMPLETED)
+        self.assertEqual((payment.data["paid"], payment.data["amount"]), (True, 10))
+        self.assertEqual(payment.data["order_id"], "O-1")  # the existing data is kept
+        # and it flows on: once the other branches are done, the task after the join can read what the message carried
+        for index, name in enumerate(("produce", "ship")):
+            task = next(t for t in services.open_tasks(self.iid) if t.task_name == name)
+            services.complete(self.iid, task.task_id, {}, idempotency_key=f"k{index}")
+        instance = ProcessInstance.objects.get(pk=self.iid)
+        (review,) = engine.load(instance.state, instance).get_tasks(spec_name="review")
+        self.assertEqual((review.data["paid"], review.data["amount"]), (True, 10))
 
     def test_a_duplicate_event_id_returns_the_original_outcome_and_does_nothing(self):
         first = services.deliver_message("O-1", "payment_received", {"paid": True}, "evt-1")

@@ -25,6 +25,7 @@ from SpiffWorkflow.exceptions import TaskNotFoundException
 from SpiffWorkflow.bpmn.script_engine import PythonScriptEngine, TaskDataEnvironment
 from SpiffWorkflow.bpmn.serializer import BpmnWorkflowSerializer
 from SpiffWorkflow.bpmn.specs.event_definitions.timer import TimerEventDefinition
+from SpiffWorkflow.bpmn.specs.mixins.events.event_types import CatchingEvent
 from SpiffWorkflow.spiff.parser.process import VALIDATOR, SpiffBpmnParser
 from SpiffWorkflow.spiff.serializer.config import SPIFF_CONFIG
 from SpiffWorkflow.spiff.specs.event_definitions import MessageEventDefinition
@@ -139,8 +140,29 @@ def waiting_for_message(wf: BpmnWorkflow, name: str) -> bool:
     return any(ev.event_type.endswith("MessageEventDefinition") and ev.name == name for ev in wf.waiting_events())
 
 
+def _message_catchers(wf: BpmnWorkflow, name: str) -> dict:
+    """The tasks waiting on message `name` that have not yet fired, keyed by task id."""
+    return {
+        t.id: t
+        for t in wf.get_tasks(state=TaskState.WAITING)
+        if isinstance(t.task_spec, CatchingEvent)
+        and isinstance(t.task_spec.event_definition, MessageEventDefinition)
+        and t.task_spec.event_definition.name == name
+        and not t.task_spec.event_definition.has_fired(t)
+    }
+
+
 def send_message(wf: BpmnWorkflow, name: str, payload: dict) -> None:
+    """Hand the message to the engine, then merge `payload` into the data of each task that caught it (before the engine steps run).
+
+    SpiffWorkflow 3.2.0 only copies a payload into task data when the message declares `spiffworkflow:messageVariable` (nested under
+    that name, which still happens if a definition sets it); the §3 subset does not require it, so the service contract is this merge,
+    the same way `complete` applies form data before `task.run()`."""
+    candidates = _message_catchers(wf, name)
     wf.send_event(BpmnEvent(MessageEventDefinition(name), payload=payload))
+    for task in candidates.values():
+        if task.task_spec.event_definition.has_fired(task):
+            task.data.update(copy.deepcopy(payload))
 
 
 def ready_manual_tasks(wf: BpmnWorkflow) -> list:

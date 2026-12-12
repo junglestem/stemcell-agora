@@ -81,6 +81,18 @@ class ChromeTests(ConsoleBase):
         self.assertLess(main.rindex('role="separator"'), main.index('id="guide-item"'))
         self.assertLess(main.index('id="guide-item"'), main.index("Sign out"))
 
+    def test_the_profile_menu_carries_privacy_policy_in_the_bottom_group_between_help_and_sign_out(self):
+        # #93, suite standard: same slot in Agora, Moab and Canopy; the website page is canonical and opens in a new tab
+        body = self.html(self.olive_c, "/")
+        menu = body[body.index('id="profile-menu"'):body.index("</header>")]
+        main = menu[:menu.index('id="theme-menu"')]
+        self.assertIn(
+            '<a id="privacy-item" role="menuitem" class="mi" href="https://junglestem.com/privacy-policy/" target="_blank" rel="noopener">', main)
+        self.assertIn("</svg>Privacy Policy</a>", main)
+        self.assertLess(main.rindex('role="separator"'), main.index('id="privacy-item"'))
+        self.assertLess(main.index('id="guide-item"'), main.index('id="privacy-item"'))
+        self.assertLess(main.index('id="privacy-item"'), main.index("Sign out"))
+
     def test_the_help_page_renders_for_a_signed_in_user_and_not_for_an_anonymous_one(self):
         body = self.html(self.olive_c, "/application/help/view")
         self.assertIn("<h1>Help</h1>", body)

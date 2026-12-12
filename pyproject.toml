@@ -8,7 +8,7 @@ requires-python = ">=3.12"
 #   uv pip compile pyproject.toml -o requirements.txt --python-version 3.12 --universal
 # Footprint rule: every line here needs a reason.
 dependencies = [
-    "django==5.2.19",          # the framework
+    "django==5.2.20",          # the framework
     "psycopg[binary]==3.3.9",  # Postgres driver (one database per instance)
     "gunicorn==27.0.1",        # production WSGI server (Render web service start command)
     "whitenoise==6.12.0",      # serves collectstatic output from the web process (no separate static host or CDN)

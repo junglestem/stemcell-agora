@@ -1,5 +1,6 @@
 """Mental Break scores and the leaderboard (#363, current since #450): the score events, the gamer tag, the rollup and what the board shows. All of it is local to the tenant (#380): a test at the end
 pins that no outbound stats sync exists. The drawer in a real browser is `frontend/test/browser.leaderboard.mjs`."""
+import json
 import uuid
 from datetime import datetime, timedelta, timezone as tz
 from unittest import mock

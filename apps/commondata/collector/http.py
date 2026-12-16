@@ -1,5 +1,11 @@
-"""The one HTTP exit the pollers use. Tests pass a transport and never open a socket."""
+"""The one HTTP exit the pollers use. Tests pass a transport and never open a socket.
+
+Collector calls are verified HTTPS. HTTP, and TLS verification turned off, are refused before
+a byte is sent. A string ``verify`` is a path to a trusted private CA bundle.
+"""
 import json
+import os
+from urllib.parse import urlsplit
 
 from apps.commondata.collector.errors import PollError
 
@@ -32,6 +38,11 @@ class Http:
         self.timeout = timeout
 
     def request(self, method, url, **kwargs):
+        if urlsplit(str(url)).scheme != "https":
+            raise PollError("insecure_target")
+        verify = kwargs.get("verify", True)
+        if verify is False or (isinstance(verify, str) and not os.path.isfile(verify)):
+            raise PollError("insecure_target")
         kwargs["timeout"] = _pair(kwargs.get("timeout", self.timeout))
         kwargs.setdefault("allow_redirects", False)
         try:

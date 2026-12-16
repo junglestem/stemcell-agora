@@ -12,6 +12,8 @@ from datetime import datetime, timedelta, timezone
 from apps.commondata.collector.errors import NotConfigured, PollError
 from apps.commondata.collector.stage import Outcome, Record
 
+from apps.commondata.collector.scope import scope_values
+
 from .common import base_url, setting
 
 PRISM_GROUP = "PRISM Alerts"
@@ -30,7 +32,7 @@ _BUCKET = re.compile(r"[A-Za-z0-9_.-]+")
 _ORG_ID = re.compile(r"[0-9a-f]{16}")
 
 
-def poll(credentials, settings, *, now, timeout, state_cursor, http, sleep=None, prober=None):
+def poll(credentials, settings, *, now, timeout, state_cursor, http, sleep=None, prober=None, target_scope=None):
     influx_ready = _ready(credentials, settings, "INFLUX_PRISM_READ_TOKEN", "INFLUX_URL", "INFLUX_ORG", "INFLUX_PRISM_BUCKET")
     grafana_ready = _ready(credentials, settings, "GRAFANA_READ_TOKEN", "GRAFANA_URL")
     if not influx_ready and not grafana_ready:
@@ -39,13 +41,14 @@ def poll(credentials, settings, *, now, timeout, state_cursor, http, sleep=None,
     failed = False
     error_class = None
     cursor = None
+    projects = scope_values(target_scope, "project")
     if influx_ready:
-        influx_records, cursor, influx_error = _influx(http, credentials, settings, now, state_cursor)
+        influx_records, cursor, influx_error = _influx(http, credentials, settings, now, state_cursor, projects)
         records.extend(influx_records)
         if influx_error:
             failed, error_class = True, influx_error
     if grafana_ready:
-        grafana_records, grafana_error = _grafana(http, credentials, settings, now)
+        grafana_records, grafana_error = _grafana(http, credentials, settings, now, projects)
         records.extend(grafana_records)
         if grafana_error:
             failed, error_class = True, grafana_error
@@ -58,10 +61,19 @@ def _ready(credentials, settings, credential, *names):
     return all(setting(settings, name) for name in names)
 
 
-def _influx(http, credentials, settings, now, state_cursor):
+def _bind(records, project):
+    for record in records:
+        record.scope = {"project": project}
+    return records
+
+
+def _influx(http, credentials, settings, now, state_cursor, projects):
     bucket = setting(settings, "INFLUX_PRISM_BUCKET")
     if not _BUCKET.fullmatch(bucket):
         raise PollError("invalid_settings")
+    if projects and bucket not in projects:
+        refused = [Record("influx_readings", "window", state="failed", error_class="out_of_scope", scope={"project": bucket})]
+        return refused, None, "out_of_scope"
     org = setting(settings, "INFLUX_ORG")
     root = base_url(setting(settings, "INFLUX_URL")).rstrip("/")
     headers = {
@@ -95,7 +107,7 @@ def _influx(http, credentials, settings, now, state_cursor):
         readings, skipped = _parse_readings(_flux(http, root, headers, params, readings_query))
     except PollError as exc:
         records.append(Record("influx_readings", "window", state="failed", error_class=exc.error_class))
-        return records, None, exc.error_class
+        return _bind(records, bucket), None, exc.error_class
     prune_before = now - timedelta(days=RETENTION_DAYS)
     records.append(Record("influx_readings", "window", {"start": _stamp(start), "count": len(readings), "skipped": skipped}))
     newest_stamp = None
@@ -110,32 +122,44 @@ def _influx(http, credentials, settings, now, state_cursor):
         if newest_stamp is None or observed > newest_stamp:
             newest_stamp = observed
     cursor = {"readings_through": _stamp(newest_stamp)} if newest_stamp else {"readings_through": _stamp(start)}
-    return records, cursor, error
+    return _bind(records, bucket), cursor, error
 
 
-def _grafana(http, credentials, settings, now):
+def _grafana(http, credentials, settings, now, projects):
+    groups = projects or [PRISM_GROUP]
     root = base_url(setting(settings, "GRAFANA_URL")).rstrip("/")
     headers = {
         "Authorization": f"Bearer {credentials['GRAFANA_READ_TOKEN']}",
         "Accept": "application/json",
         "User-Agent": "agora-collector/1",
     }
+    scope = {"project": groups[0]}
     records = []
     error = None
     try:
         rules, source = _rules(http, root, headers)
     except PollError as exc:
-        return [Record("grafana_rules", "poll", state="failed", error_class=exc.error_class)], exc.error_class
-    records.append(Record("grafana_rules", source, rules if isinstance(rules, (dict, list)) else {"empty": True}))
+        return [Record("grafana_rules", "poll", state="failed", error_class=exc.error_class, scope=scope)], exc.error_class
+    projected = _project_rules(rules, source, groups)
+    if projected is None:
+        records.append(Record("grafana_rules", source, state="failed", error_class="out_of_scope", scope=scope))
+        projected = {}
+    else:
+        records.append(Record("grafana_rules", source, projected, scope=scope))
     try:
-        states = _json(http, root, headers, STATES_PATH)
-        records.append(Record("grafana_states", "prometheus", states if isinstance(states, dict) else {"empty": True}))
+        states = _project_states(_json(http, root, headers, STATES_PATH), groups, _prism_uids(projected, source))
     except PollError as exc:
         error = exc.error_class
-        records.append(Record("grafana_states", "prometheus", state="failed", error_class=exc.error_class))
+        records.append(Record("grafana_states", "prometheus", state="failed", error_class=exc.error_class, scope=scope))
+        states = None
+    if states is None and error is None:
+        error = "out_of_scope"
+        records.append(Record("grafana_states", "prometheus", state="failed", error_class="out_of_scope", scope=scope))
+    elif states is not None:
+        records.append(Record("grafana_states", "prometheus", states, scope=scope))
     end = now
     start = now - timedelta(days=7)
-    for uid in _prism_uids(rules, source):
+    for uid in _prism_uids(projected, source):
         window_end = end
         for page in range(PAGE_CAP):
             try:
@@ -144,13 +168,13 @@ def _grafana(http, credentials, settings, now):
                 })
             except PollError as exc:
                 error = exc.error_class
-                records.append(Record("grafana_history", f"{uid}:{page}", state="failed", error_class=exc.error_class))
+                records.append(Record("grafana_history", f"{uid}:{page}", state="failed", error_class=exc.error_class, scope=scope))
                 break
-            records.append(Record("grafana_history", f"{uid}:{page}", body if isinstance(body, dict) else {"empty": True}))
+            records.append(Record("grafana_history", f"{uid}:{page}", body if isinstance(body, dict) else {"empty": True}, scope=scope))
             stamps = _history_stamps(body)
             if stamps is None:
                 error = "TruncatedHistory"
-                records.append(Record("grafana_history", f"{uid}:truncated", state="failed", error_class="TruncatedHistory"))
+                records.append(Record("grafana_history", f"{uid}:truncated", state="failed", error_class="TruncatedHistory", scope=scope))
                 break
             if len(stamps) < HISTORY_LIMIT:
                 break
@@ -158,13 +182,49 @@ def _grafana(http, credentials, settings, now):
             step = datetime.fromtimestamp(oldest / 1000, tz=timezone.utc).replace(microsecond=0) + timedelta(seconds=1)
             if int(step.timestamp()) >= int(window_end.timestamp()):
                 error = "TruncatedHistory"
-                records.append(Record("grafana_history", f"{uid}:truncated", state="failed", error_class="TruncatedHistory"))
+                records.append(Record("grafana_history", f"{uid}:truncated", state="failed", error_class="TruncatedHistory", scope=scope))
                 break
             window_end = step
         else:
             error = "TruncatedHistory"
-            records.append(Record("grafana_history", f"{uid}:truncated", state="failed", error_class="TruncatedHistory"))
+            records.append(Record("grafana_history", f"{uid}:truncated", state="failed", error_class="TruncatedHistory", scope=scope))
     return records, error
+
+
+def _project_rules(body, source, groups):
+    """Keep only the bound rule groups. Anything else in the workspace is not staged."""
+    if source == "ruler" and isinstance(body, dict):
+        projected = {}
+        for folder, items in body.items():
+            if not isinstance(items, list):
+                continue
+            kept = [item for item in items if isinstance(item, dict) and item.get("name") in groups]
+            if kept:
+                projected[folder] = kept
+        return projected
+    if source == "provisioning" and isinstance(body, list):
+        return [item for item in body if isinstance(item, dict) and item.get("ruleGroup") in groups]
+    return None
+
+
+def _project_states(body, groups, uids):
+    if not isinstance(body, dict):
+        return None
+    data = body.get("data")
+    if not isinstance(data, dict) or not isinstance(data.get("groups"), list):
+        return None
+    kept = []
+    for group in data["groups"]:
+        if not isinstance(group, dict):
+            continue
+        rules = group.get("rules") if isinstance(group.get("rules"), list) else []
+        if group.get("name") in groups:
+            kept.append(group)
+            continue
+        matched = [rule for rule in rules if isinstance(rule, dict) and rule.get("uid") in uids]
+        if matched:
+            kept.append({**group, "rules": matched})
+    return {"data": {**{key: value for key, value in data.items() if key != "groups"}, "groups": kept}}
 
 
 def _rules(http, root, headers):

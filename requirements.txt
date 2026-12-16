@@ -27,6 +27,8 @@ django-oauth-toolkit==3.4.2
     # via stemcell-agora (pyproject.toml)
 gunicorn==27.0.1
     # via stemcell-agora (pyproject.toml)
+huey==2.6.0
+    # via stemcell-agora (pyproject.toml)
 idna==3.21
     # via requests
 jwcrypto==1.6.3
@@ -47,6 +49,8 @@ pycparser==3.12 ; implementation_name != 'PyPy' and platform_python_implementati
     # via cffi
 pyjwt==2.15.1
     # via msal
+redis==8.2.0
+    # via stemcell-agora (pyproject.toml)
 requests==2.34.2
     # via
     #   django-oauth-toolkit

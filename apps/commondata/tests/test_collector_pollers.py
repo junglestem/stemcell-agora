@@ -1,4 +1,5 @@
 import json
+import tempfile
 from datetime import datetime, timezone
 from decimal import Decimal
 
@@ -6,6 +7,7 @@ from django.test import SimpleTestCase
 
 from apps.commondata.collector.errors import NotConfigured, PollError
 from apps.commondata.collector.http import Http, Response
+from apps.commondata.collector.project import guard
 from apps.commondata.collector.pollers import (
     github, godaddy, homeassistant, nodered, plaid, porkbun, prism, proxmox, quickbooks, render, square, unifi_home, websites,
 )
@@ -30,12 +32,15 @@ class Transport:
         return Response(status, body, extra.get("headers"), extra.get("cookies"))
 
 
-def run(poll, credentials, settings, handler, cursor=None, prober=None):
+def run(poll, credentials, settings, handler, cursor=None, prober=None, target_scope=None):
     transport = Transport(handler)
-    outcome = poll(
-        credentials, settings, now=NOW, timeout=(5, 30), state_cursor=cursor,
+    kwargs = dict(
+        now=NOW, timeout=(5, 30), state_cursor=cursor,
         http=Http(transport=transport, timeout=(5, 30)), sleep=lambda seconds: None, prober=prober,
     )
+    if target_scope is not None:
+        kwargs["target_scope"] = target_scope
+    outcome = poll(credentials, settings, **kwargs)
     return outcome, transport.calls
 
 
@@ -51,6 +56,46 @@ class RedactTests(SimpleTestCase):
         self.assertEqual(payload["txt"], "token-looking")
         self.assertIsNone(payload["password"])
         self.assertNotIn("sekrit", json.dumps(payload))
+
+
+class TransportSecurityTests(SimpleTestCase):
+    def test_http_and_unverified_tls_never_reach_the_transport(self):
+        def transport(method, url, **kwargs):
+            raise AssertionError("transport was called")
+
+        http = Http(transport=transport)
+        for url, verify in (
+            ("http://pve.example.test/api", True),
+            ("https://pve.example.test/api", False),
+            ("https://pve.example.test/api", "/no/such/ca.pem"),
+        ):
+            with self.assertRaises(PollError) as caught:
+                http.request("GET", url, verify=verify)
+            self.assertEqual(caught.exception.error_class, "insecure_target")
+
+
+class GuardTests(SimpleTestCase):
+    def test_nested_and_non_secret_names_lose_the_credential_value(self):
+        token = "collector-token-value-aaa"
+        password = "collector-password-bbb"
+        payload = guard({
+            "label": password,
+            "nested": {"note": token},
+            "headers": [
+                {"name": "Authorization", "value": token},
+                {"name": "Accept", "value": "application/json"},
+            ],
+            "endpoint": f"https://user:{token}@pve.example.test/api",
+            "keep": "visible",
+        }, [token, password])
+        dumped = json.dumps(payload)
+        self.assertNotIn(token, dumped)
+        self.assertNotIn(password, dumped)
+        self.assertEqual(payload["headers"][0]["value"], {"present": True})
+        self.assertEqual(payload["headers"][1]["value"], "application/json")
+        self.assertEqual(payload["endpoint"], "https://pve.example.test/api")
+        self.assertEqual(payload["keep"], "visible")
+        self.assertEqual(guard({"note": "keyboard"}, ["key"])["note"], "keyboard")
 
 
 class ProxmoxTests(SimpleTestCase):
@@ -75,6 +120,35 @@ class ProxmoxTests(SimpleTestCase):
         self.assertTrue(any(record.dataset == "qemu" and record.payload["template"] == 1 for record in outcome.records))
         self.assertTrue(all(method == "GET" and "/api2/json/" in url for method, url, _ in calls))
         self.assertNotIn("secret", json.dumps([record.payload for record in outcome.records]))
+
+    def test_http_and_disabled_verification_are_refused_before_a_request(self):
+        def handler(method, url, kwargs):
+            raise AssertionError("insecure target was dialed")
+
+        for document in (
+            {"PROXMOX_HOST": "http://pve.example.test:8006"},
+            {"PROXMOX_HOST": "https://pve.example.test:8006", "PROXMOX_VERIFY_TLS": "off"},
+        ):
+            with self.assertRaises(PollError) as caught:
+                run(proxmox.poll, {"PROXMOX_TOKEN_ID": "id", "PROXMOX_TOKEN_SECRET": "secret"}, document, handler)
+            self.assertEqual(caught.exception.error_class, "insecure_target")
+        with self.assertRaises(PollError) as caught:
+            run(proxmox.poll, {"PROXMOX_TOKEN_ID": "id", "PROXMOX_TOKEN_SECRET": "secret"}, {
+                "PROXMOX_HOST": "https://pve.example.test:8006", "PROXMOX_CA_FILE": "/no/such/ca.pem",
+            }, handler)
+        self.assertEqual(caught.exception.error_class, "invalid_settings")
+
+    def test_a_private_ca_file_is_the_verify_path(self):
+        with tempfile.NamedTemporaryFile() as bundle:
+            def handler(method, url, kwargs):
+                self.assertEqual(kwargs["verify"], bundle.name)
+                return 200, {"data": [] if url.endswith(("/status", "/lxc", "/storage", "/qemu", "/tasks")) else {"name": "pve"}}, None
+
+            outcome, calls = run(proxmox.poll, {
+                "PROXMOX_TOKEN_ID": "id", "PROXMOX_TOKEN_SECRET": "secret",
+            }, {"PROXMOX_HOST": "https://pve.example.test:8006", "PROXMOX_CA_FILE": bundle.name}, handler)
+        self.assertTrue(calls)
+        self.assertFalse(outcome.failed)
 
 
 class HomeAssistantTests(SimpleTestCase):
@@ -102,7 +176,11 @@ class NodeRedTests(SimpleTestCase):
                 return 404, {}, None
             if url.endswith("/flows"):
                 self.assertEqual(kwargs["headers"]["Node-RED-API-Version"], "v2")
-                return 200, {"rev": "1", "flows": [{"id": "n1", "type": "mqtt", "credentials": {"password": "hide-me"}}]}, None
+                return 200, {"rev": "1", "flows": [{
+                    "id": "n1", "type": "mqtt", "name": "broker", "credentials": {"password": "hide-me"},
+                    "func": "return msg;", "url": "https://user:hide-me@broker.example.test",
+                    "headers": [{"name": "Authorization", "value": "session-token"}],
+                }]}, None
             return 200, {"version": "4.0.8"}, None
 
         outcome, calls = run(nodered.poll, {"NODERED_USERNAME": "reader", "NODERED_PASSWORD": "pw"}, {"NODERED_URL": "https://nodered.example.test"}, handler)
@@ -110,7 +188,10 @@ class NodeRedTests(SimpleTestCase):
         self.assertNotIn("session-token", dumped)
         self.assertNotIn("hide-me", dumped)
         node = next(record for record in outcome.records if record.source_record == "n1")
-        self.assertEqual(redact(node.payload)["credentials"], {"present": True})
+        self.assertEqual(node.payload["credentials"], {"present": True})
+        self.assertEqual(set(node.payload), {"id", "type", "name", "credentials"})
+        self.assertNotIn("func", node.payload)
+        self.assertNotIn("url", node.payload)
         self.assertEqual(sum(method == "POST" for method, _, _ in calls), 1)
         self.assertTrue(all(record.keep == 12 for record in outcome.records))
         self.assertFalse(any(record.dataset == "flows_state" for record in outcome.records))
@@ -286,7 +367,10 @@ class UniFiTests(SimpleTestCase):
                 return 200, {"uptimeSec": 5}, None
             return 200, {"firmwareVersion": "1.2.3"}, None
 
-        outcome, calls = run(unifi_home.poll, {"UNIFI_HOME_API_KEY": "key"}, {"UNIFI_HOME_URL": "https://unifi.example.test"}, handler)
+        outcome, calls = run(
+            unifi_home.poll, {"UNIFI_HOME_API_KEY": "key"}, {"UNIFI_HOME_URL": "https://unifi.example.test"}, handler,
+            target_scope={"site": SITE},
+        )
         self.assertTrue(any(record.dataset == "client" and record.payload["name"] == "phone" for record in outcome.records))
         self.assertEqual(sum(url.endswith("/statistics/latest") for url in urls(calls)), 1)
         self.assertFalse(any(path.split("{site}")[-1] in url for path in unifi_home.WITHHELD for url in urls(calls)))
@@ -306,7 +390,7 @@ class UniFiTests(SimpleTestCase):
 
         outcome, calls = run(unifi_home.poll, {
             "UNIFI_HOME_USERNAME": "admin", "UNIFI_HOME_PASSWORD": "pw",
-        }, {"UNIFI_HOME_URL": "https://unifi.example.test"}, handler)
+        }, {"UNIFI_HOME_URL": "https://unifi.example.test"}, handler, target_scope={"site": "default"})
         self.assertFalse(outcome.failed)
         self.assertTrue(any(record.dataset == "device" and record.state == "settled" for record in outcome.records))
         self.assertTrue(any(record.dataset == "stat_health" and record.state == "failed" for record in outcome.records))
@@ -318,6 +402,44 @@ class UniFiTests(SimpleTestCase):
                 self.assertFalse(any("/api/s/" in url and url.split("?")[0].endswith(tail) for url in urls(calls)))
             else:
                 self.assertFalse(any(template in url.split("?")[0] for url in urls(calls)))
+
+    def test_a_site_outside_the_binding_is_not_fetched(self):
+        other = "99999999-9999-9999-9999-999999999999"
+
+        def handler(method, url, kwargs):
+            self.assertNotIn(other, url)
+            if url.endswith("/v1/sites"):
+                return 200, {"data": [{"id": SITE, "name": "Home"}, {"id": other, "name": "Guest"}], "totalCount": 2}, None
+            if "/devices" in url or "/clients" in url:
+                return 200, {"data": [], "totalCount": 0}, None
+            return 200, {"firmwareVersion": "1.2.3"}, None
+
+        outcome, calls = run(
+            unifi_home.poll, {"UNIFI_HOME_API_KEY": "key"}, {"UNIFI_HOME_URL": "https://unifi.example.test"}, handler,
+            target_scope={"site": SITE},
+        )
+        self.assertTrue(any(record.scope == {"site": SITE} for record in outcome.records))
+        self.assertFalse(any(other in json.dumps(record.payload) for record in outcome.records if record.payload))
+        self.assertFalse(any(record.scope == {"site": other} for record in outcome.records))
+
+    def test_http_and_disabled_verification_are_refused(self):
+        def handler(method, url, kwargs):
+            raise AssertionError("insecure target was dialed")
+
+        for document in (
+            {"UNIFI_HOME_URL": "http://unifi.example.test"},
+            {"UNIFI_HOME_URL": "https://unifi.example.test", "UNIFI_HOME_VERIFY_TLS": "false"},
+        ):
+            with self.assertRaises(PollError) as caught:
+                run(unifi_home.poll, {"UNIFI_HOME_API_KEY": "key"}, document, handler, target_scope={"site": SITE})
+            self.assertEqual(caught.exception.error_class, "insecure_target")
+
+    def test_an_unbound_controller_is_not_read(self):
+        def handler(method, url, kwargs):
+            raise AssertionError("unbound controller was dialed")
+
+        with self.assertRaises(NotConfigured):
+            run(unifi_home.poll, {"UNIFI_HOME_API_KEY": "key"}, {"UNIFI_HOME_URL": "https://unifi.example.test"}, handler)
 
 
 class WebsitesTests(SimpleTestCase):
@@ -350,9 +472,15 @@ class PrismTests(SimpleTestCase):
                 self.assertIn("LOW_LOC", kwargs["data"])
                 return 500, "nope", None
             if url.endswith("/api/ruler/grafana/api/v1/rules"):
-                return 200, {"Home": [{"name": "PRISM Alerts", "rules": [{"grafana_alert": {"uid": "rule-1"}, "labels": {}}]}]}, None
+                return 200, {"Home": [
+                    {"name": "PRISM Alerts", "rules": [{"grafana_alert": {"uid": "rule-1"}, "labels": {}}]},
+                    {"name": "Other Alerts", "rules": [{"grafana_alert": {"uid": "rule-2"}, "labels": {}}]},
+                ]}, None
             if url.endswith("/api/prometheus/grafana/api/v1/rules"):
-                return 200, {"data": {"groups": []}}, None
+                return 200, {"data": {"groups": [
+                    {"name": "PRISM Alerts", "rules": [{"uid": "rule-1"}]},
+                    {"name": "Other Alerts", "rules": [{"uid": "rule-2"}]},
+                ]}}, None
             if "/rules/history" in url:
                 self.assertEqual(kwargs["params"]["ruleUID"], "rule-1")
                 return 200, {"data": {"values": []}}, None
@@ -366,6 +494,14 @@ class PrismTests(SimpleTestCase):
         }, handler, cursor={"readings_through": "2026-12-16T10:00:00+00:00"})
         self.assertTrue(outcome.failed)
         self.assertIsNone(outcome.cursor)
-        self.assertTrue(any(record.dataset == "grafana_rules" and record.state == "settled" for record in outcome.records))
+        rules = next(record for record in outcome.records if record.dataset == "grafana_rules")
+        self.assertEqual(rules.state, "settled")
+        self.assertIn("PRISM Alerts", json.dumps(rules.payload))
+        self.assertNotIn("Other Alerts", json.dumps(rules.payload))
+        self.assertNotIn("rule-2", json.dumps(rules.payload))
+        states = next(record for record in outcome.records if record.dataset == "grafana_states")
+        self.assertNotIn("Other Alerts", json.dumps(states.payload))
+        self.assertNotIn("rule-2", json.dumps(states.payload))
+        self.assertTrue(all(record.scope == {"project": "PRISM Alerts"} for record in outcome.records if record.dataset.startswith("grafana")))
         self.assertTrue(any(record.dataset == "grafana_history" for record in outcome.records))
         self.assertTrue(any("range(start: 2026-12-16T09:00:00Z)" in kwargs.get("data", "") for _, _, kwargs in calls if "/query" in _))

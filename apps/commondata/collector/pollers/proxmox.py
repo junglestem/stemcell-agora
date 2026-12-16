@@ -6,7 +6,7 @@ are still requested as vzdump tasks from the last seven days, limited to 100 per
 from apps.commondata.collector.errors import PollError
 from apps.commondata.collector.stage import Outcome, Record
 
-from .common import base_url, flag, request_json, require_credentials, require_setting, segment
+from .common import base_url, request_json, require_credentials, require_setting, segment, tls_verify
 
 ENDPOINTS = (
     "/cluster/status",
@@ -24,7 +24,7 @@ _NODE = r"[A-Za-z0-9][A-Za-z0-9_.-]*"
 def poll(credentials, settings, *, now, timeout, state_cursor, http, sleep=None, prober=None):
     require_credentials(credentials, "PROXMOX_TOKEN_ID", "PROXMOX_TOKEN_SECRET")
     host = base_url(require_setting(settings, "PROXMOX_HOST"))
-    verify = flag(settings.get("PROXMOX_VERIFY_TLS"), default=False)
+    verify = tls_verify(settings, "PROXMOX_CA_FILE", "PROXMOX_VERIFY_TLS")
     headers = {
         "Authorization": f"PVEAPIToken={credentials['PROXMOX_TOKEN_ID']}={credentials['PROXMOX_TOKEN_SECRET']}",
         "Accept": "application/json",

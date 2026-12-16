@@ -31,6 +31,10 @@ DEFAULT_SETTINGS = {
     "GRAFANA_URL": "https://junglestem.grafana.net/",
     "QBO_ENVIRONMENT": "sandbox",
 }
+# Upstream identities known at seed time. A site or account that is chosen per deployment stays {}.
+TARGET_SCOPE = {
+    "prism": {"project": ["PRISM Alerts", "stemcell-moab-prism"]},
+}
 
 
 def settings_document(names, values):
@@ -71,9 +75,11 @@ class Command(BaseCommand):
             for key, credentials, names, domain in INTEGRATIONS:
                 cursor.execute("""
                     INSERT INTO public.collector_integration
-                        (integration_key, enabled, cadence_seconds, org_node_id, rbac_domain, credential_env, settings)
-                    VALUES (%s, false, 300, %s, %s, %s, %s)
+                        (integration_key, enabled, cadence_seconds, org_node_id, rbac_domain, credential_env, settings,
+                         target_scope)
+                    VALUES (%s, false, 300, %s, %s, %s, %s, %s)
                     ON CONFLICT (integration_key) DO NOTHING
-                """, (key, org_node_id, domain, list(credentials), Jsonb(settings_document(names, values))))
+                """, (key, org_node_id, domain, list(credentials), Jsonb(settings_document(names, values)),
+                      Jsonb(TARGET_SCOPE.get(key, {}))))
                 created += cursor.rowcount
         self.stdout.write(f"Created {created} disabled collector integrations")

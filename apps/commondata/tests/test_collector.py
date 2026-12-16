@@ -8,12 +8,14 @@ from io import StringIO
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
+import psycopg
 from django.conf import settings
 from django.core.management import call_command
 from django.core.management.base import CommandError
 from django.db import connection
 from django.test import SimpleTestCase, TestCase
 
+from apps.commondata.collector.dispatch import LOCK_KEY, dispatch_due
 from apps.commondata.collector.errors import NotConfigured, PollError
 from apps.commondata.collector.schedule import cycle
 from apps.commondata.collector.stage import Outcome, Record
@@ -53,6 +55,10 @@ class SeedTests(TestCase):
             self.assertTrue(all(row[5] == "operational" for row in first if row[0] not in {"plaid", "quickbooks", "square"}))
             self.assertNotIn("ga4", by_key)
             self.assertNotIn("cpanel", by_key)
+            cursor.execute("SELECT integration_key, target_scope FROM collector_integration")
+            scopes = {key: json.loads(raw) if isinstance(raw, str) else raw for key, raw in cursor.fetchall()}
+            self.assertEqual(scopes["prism"], {"project": ["PRISM Alerts", "stemcell-moab-prism"]})
+            self.assertTrue(all(value == {} for key, value in scopes.items() if key != "prism"))
 
             call_command("seed_collector_config", "--org-node-id", node_id, stdout=output)
             cursor.execute("""
@@ -185,28 +191,200 @@ class SchedulerTests(TestCase):
             cursor.execute("SELECT outcome, error_class FROM collector_run")
             self.assertEqual(cursor.fetchone(), ("failed", "unknown_integration"))
 
+    def test_each_row_keeps_its_own_cadence(self):
+        with connection.cursor() as cursor:
+            cursor.execute("UPDATE collector_integration SET enabled = false")
+            cursor.execute("UPDATE collector_integration SET enabled = true, cadence_seconds = 60 WHERE integration_key = 'github'")
+            cursor.execute("UPDATE collector_integration SET enabled = true, cadence_seconds = 300 WHERE integration_key = 'proxmox'")
+            cursor.execute("DELETE FROM collector_state")
+        seen = []
+
+        def poll(name):
+            def inner(credentials, settings, **kwargs):
+                seen.append(name)
+                return Outcome([Record("row", name, {"ok": True})])
+            return inner
+
+        registry = {"github": SimpleNamespace(poll=poll("github")), "proxmox": SimpleNamespace(poll=poll("proxmox"))}
+        dispatch_due(connection, now=self.now, environ={}, registry=registry)
+        self.assertEqual(seen, ["github", "proxmox"])
+        seen.clear()
+        dispatch_due(connection, now=self.now + timedelta(seconds=60), environ={}, registry=registry)
+        self.assertEqual(seen, ["github"])
+        seen.clear()
+        dispatch_due(connection, now=self.now + timedelta(seconds=119), environ={}, registry=registry)
+        self.assertEqual(seen, [])
+        with connection.cursor() as cursor:
+            cursor.execute("""
+                SELECT integration_key, count(*) FROM collector_run
+                GROUP BY integration_key ORDER BY integration_key
+            """)
+            self.assertEqual(cursor.fetchall(), [("github", 2), ("proxmox", 1)])
+
+    def test_a_held_advisory_lock_skips_the_tick(self):
+        seen = []
+
+        def boom(credentials, settings, **kwargs):
+            seen.append("called")
+            raise AssertionError("overlapped poll")
+
+        other = _session()
+        try:
+            self.assertTrue(other.execute("SELECT pg_try_advisory_lock(%s)", (LOCK_KEY,)).fetchone()[0])
+            self.assertFalse(dispatch_due(connection, now=self.now, environ={}, registry={
+                "proxmox": SimpleNamespace(poll=boom),
+            }))
+            self.assertEqual(seen, [])
+        finally:
+            other.execute("SELECT pg_advisory_unlock(%s)", (LOCK_KEY,))
+            other.close()
+
+    def test_out_of_scope_records_are_dropped_before_a_scoped_reader_can_see_them(self):
+        with connection.cursor() as cursor:
+            cursor.execute("UPDATE collector_integration SET enabled = false")
+            cursor.execute(
+                "UPDATE collector_integration SET enabled = true, target_scope = %s::jsonb WHERE integration_key = 'proxmox'",
+                [json.dumps({"site": "home"})],
+            )
+            cursor.execute("SELECT org_node_id::text, rbac_domain FROM collector_integration WHERE integration_key = 'proxmox'")
+            node_id, domain = cursor.fetchone()
+        given = {}
+
+        def proxmox_poll(credentials, settings, **kwargs):
+            given["scope"] = kwargs.get("target_scope")
+            return Outcome([
+                Record("node_status", "home", {"name": "home"}, scope={"site": "home"}),
+                Record("node_status", "guest", {"name": "guest"}, scope={"site": "guest"}),
+                Record("node_status", "unscoped", {"name": "unscoped"}),
+            ])
+
+        dispatch_due(connection, now=self.now, environ={}, registry={"proxmox": SimpleNamespace(poll=proxmox_poll)})
+        self.assertEqual(given["scope"], {"site": "home"})
+        with connection.cursor() as cursor:
+            cursor.execute("SELECT source_record FROM facts_fact ORDER BY source_record")
+            self.assertEqual([row[0] for row in cursor.fetchall()], ["home"])
+            cursor.execute("SELECT set_config('app.allowed_domains', %s, true)", [domain])
+            cursor.execute("SELECT set_config('app.allowed_nodes', %s, true)", [node_id])
+            cursor.execute("SELECT set_config('app.public_only', 'false', true)")
+            cursor.execute("""
+                SELECT f.source_record FROM facts_fact f
+                JOIN facts_endpoint e ON e.id = f.endpoint_id
+                WHERE facts_scope_allows(e.rbac_domain, e.org_node_id, e.public)
+                ORDER BY f.source_record
+            """)
+            self.assertEqual([row[0] for row in cursor.fetchall()], ["home"])
+            cursor.execute("SELECT set_config('app.allowed_nodes', '00000000-0000-0000-0000-000000000000', true)")
+            cursor.execute("""
+                SELECT f.source_record FROM facts_fact f
+                JOIN facts_endpoint e ON e.id = f.endpoint_id
+                WHERE facts_scope_allows(e.rbac_domain, e.org_node_id, e.public)
+            """)
+            self.assertEqual(cursor.fetchall(), [])
+
+    def test_credential_values_are_not_stored_in_facts_or_the_cursor(self):
+        token = "collector-token-value-aaa"
+        password = "collector-password-bbb"
+        with connection.cursor() as cursor:
+            cursor.execute("UPDATE collector_integration SET enabled = false")
+            cursor.execute("UPDATE collector_integration SET enabled = true WHERE integration_key = 'proxmox'")
+
+        def proxmox_poll(credentials, settings, **kwargs):
+            self.assertEqual(set(credentials.values()), {token, password})
+            return Outcome([Record("node_status", token, {
+                "label": password,
+                "nested": {"note": token},
+                "headers": [{"name": "Authorization", "value": token}, {"name": "Accept", "value": "application/json"}],
+                "endpoint": f"https://user:{token}@pve.example.test/api",
+                "keep": "visible",
+            })], cursor={"next": token})
+
+        dispatch_due(connection, now=self.now, environ={
+            "PROXMOX_TOKEN_ID": token, "PROXMOX_TOKEN_SECRET": password,
+        }, registry={"proxmox": SimpleNamespace(poll=proxmox_poll)})
+        with connection.cursor() as cursor:
+            cursor.execute("""
+                SELECT f.source_record, f.payload::text, s.cursor::text, COALESCE(r.error_class, '')
+                FROM facts_fact f
+                JOIN facts_endpoint e ON e.id = f.endpoint_id
+                JOIN collector_state s ON s.integration_key = e.integration_key
+                JOIN collector_run r ON r.integration_key = e.integration_key
+            """)
+            stored = cursor.fetchall()
+        self.assertTrue(stored)
+        dumped = json.dumps(stored)
+        self.assertNotIn(token, dumped)
+        self.assertNotIn(password, dumped)
+        payload = json.loads(stored[0][1])
+        self.assertEqual(stored[0][0], "redacted")
+        self.assertEqual(payload["headers"][0]["value"], {"present": True})
+        self.assertEqual(payload["headers"][1]["value"], "application/json")
+        self.assertEqual(payload["keep"], "visible")
+        self.assertEqual(payload["endpoint"], "https://pve.example.test/api")
+        self.assertEqual(json.loads(stored[0][2]), {"next": ""})
+
+
+def _session():
+    """A second database session. Advisory locks are reentrant on the Django test connection."""
+    conf = connection.settings_dict
+    kwargs = {"dbname": conf["NAME"], "autocommit": True}
+    if conf.get("USER"):
+        kwargs["user"] = conf["USER"]
+    if conf.get("PASSWORD"):
+        kwargs["password"] = conf["PASSWORD"]
+    if conf.get("HOST"):
+        kwargs["host"] = conf["HOST"]
+    if conf.get("PORT"):
+        kwargs["port"] = conf["PORT"]
+    return psycopg.connect(**kwargs)
+
 
 class CollectorTests(SimpleTestCase):
     command = "apps.commondata.management.commands.run_collector"
 
-    def test_disabled_worker_heartbeats_without_dialing_out_or_polling(self):
+    def test_collector_checks_the_login_then_starts_huey(self):
         runtime = MagicMock()
         cursor = runtime.cursor.return_value.__enter__.return_value
         cursor.fetchone.return_value = ("agora_collector", "agora_collector")
         cursor.fetchall.return_value = [("proxmox", False), ("plaid", False)]
         output = StringIO()
-        with patch.dict(os.environ, clear=True), patch.dict(settings.DATABASES, {"agora_collector": {}}), \
+        with patch.dict(os.environ, {"AGORA_PROCESS_ROLE": "collector"}, clear=True), \
+                patch.dict(settings.DATABASES, {"agora_collector": {}}), \
                 patch(f"{self.command}.connections", {"agora_collector": runtime}), \
-                patch(f"{self.command}.sleep", side_effect=[None, None, KeyboardInterrupt]) as sleep, \
+                patch.object(settings, "HUEY", {"name": "agora-collector"}, create=True), \
+                patch(f"{self.command}.call_command") as run_huey, \
+                patch("apps.commondata.collector.schedule.cycle") as polled, \
                 patch.object(socket.socket, "connect", side_effect=AssertionError("unexpected dial-out")), \
                 patch.object(socket.socket, "connect_ex", side_effect=AssertionError("unexpected dial-out")):
             call_command("run_collector", stdout=output)
-        self.assertEqual(sleep.call_count, 3)
-        self.assertEqual(cursor.execute.call_count, 5)
-        self.assertEqual(runtime.close.call_count, 4)
-        self.assertEqual(output.getvalue().splitlines(), [
-            "collector started with 2 disabled integrations", "collector heartbeat", "collector heartbeat",
-        ])
+        run_huey.assert_called_once_with("run_huey")
+        polled.assert_not_called()
+        self.assertEqual(cursor.execute.call_count, 2)
+        self.assertEqual(runtime.close.call_count, 1)
+        self.assertEqual(output.getvalue().splitlines(), ["collector started with 2 disabled integrations"])
+
+    def test_huey_dispatch_is_collector_only_and_the_lock_skips_overlap(self):
+        env = {
+            "DJANGO_SECRET_KEY": "test-only",
+            "AGORA_ISSUER": "https://agora.example.jstem.io",
+            "DATABASE_URL": "postgresql://localhost/test",
+            "PYTHONPATH": os.getcwd(),
+            "PATH": os.environ.get("PATH", ""),
+        }
+        collector = subprocess.run([sys.executable, "-c", _HUEY_COLLECTOR], env=env | {
+            "AGORA_PROCESS_ROLE": "collector", "REDIS_URL": "redis://127.0.0.1:9/0",
+        }, capture_output=True, text=True)
+        self.assertEqual(collector.returncode, 0, collector.stderr)
+        self.assertIn("huey-ok", collector.stdout)
+        web = subprocess.run([sys.executable, "-c", _HUEY_WEB], env=env | {
+            "REDIS_URL": "redis://127.0.0.1:9/0",
+        }, capture_output=True, text=True)
+        self.assertEqual(web.returncode, 0, web.stderr)
+        self.assertIn("web-ok", web.stdout)
+        missing = subprocess.run([sys.executable, "-c", _HUEY_NEEDS_REDIS], env=env | {
+            "AGORA_PROCESS_ROLE": "collector",
+        }, capture_output=True, text=True)
+        self.assertNotEqual(missing.returncode, 0)
+        self.assertIn("REDIS_URL", missing.stderr + missing.stdout)
 
     def test_worker_rejects_a_wrong_login(self):
         runtime = MagicMock()
@@ -249,3 +427,53 @@ class CollectorTests(SimpleTestCase):
                 self.assertEqual(router.db_for_read(model), "agora_collector")
                 self.assertEqual(router.db_for_write(model), "agora_collector")
                 self.assertFalse(router.allow_migrate("agora_collector", "commondata"))
+
+
+_HUEY_COLLECTOR = """
+import os
+os.environ.setdefault("DJANGO_SETTINGS_MODULE", "config.settings")
+import django
+django.setup()
+from django.conf import settings
+from huey.api import PeriodicTask
+from huey.contrib import djhuey
+from huey import MemoryHuey
+import apps.commondata.tasks as tasks
+assert "huey.contrib.djhuey" in settings.INSTALLED_APPS
+assert type(djhuey.HUEY).__name__ == "RedisHuey"
+assert djhuey.HUEY.immediate is False
+assert isinstance(tasks.dispatch_due_polls.s(), PeriodicTask)
+names = tasks.dispatch_due_polls.func.__code__.co_names
+assert "dispatch_due" in names and "acquire_dispatch_lock" in names
+assert any(type(task).__name__ == "dispatch_due_polls" for task in djhuey.HUEY._registry.periodic_tasks)
+huey = MemoryHuey("agora-collector", immediate=False)
+first = tasks.acquire_dispatch_lock(huey)
+assert first is not None
+assert tasks.acquire_dispatch_lock(huey) is None
+first.release()
+third = tasks.acquire_dispatch_lock(huey)
+assert third is not None
+third.release()
+print("huey-ok")
+"""
+
+_HUEY_WEB = """
+import os, sys
+os.environ.setdefault("DJANGO_SETTINGS_MODULE", "config.settings")
+os.environ.pop("AGORA_PROCESS_ROLE", None)
+import django
+django.setup()
+from django.conf import settings
+assert "huey" not in sys.modules
+assert "huey.contrib.djhuey" not in sys.modules
+assert not hasattr(settings, "HUEY")
+print("web-ok")
+"""
+
+_HUEY_NEEDS_REDIS = """
+import os
+os.environ.setdefault("DJANGO_SETTINGS_MODULE", "config.settings")
+os.environ.pop("REDIS_URL", None)
+import django
+django.setup()
+"""

@@ -92,6 +92,28 @@ INSTALLED_APPS = [
     "apps.workflow",
 ]
 
+# Collector worker only. Canopy puts huey.contrib.djhuey on the shared list and requires REDIS_URL in every
+# process, including the web process, which then enqueues. Agora does not: the web role does not import Huey,
+# does not read REDIS_URL, and cannot enqueue. This is the owner-approved deviation (engines execution spec).
+# The role is which process is running, not a module flag. Mail stays on the outbox cron until E4; this block
+# does not start that worker.
+if os.environ.get("AGORA_PROCESS_ROLE", "web") == "collector":
+    INSTALLED_APPS += ["huey.contrib.djhuey"]
+    _REDIS_URL = os.environ.get("REDIS_URL", "").strip()
+    if not _REDIS_URL:
+        raise RuntimeError("REDIS_URL must be set on the collector worker.")
+    HUEY = {
+        "name": "agora-collector",
+        "huey_class": "huey.RedisHuey",
+        "url": _REDIS_URL,
+        "immediate": False,
+        "consumer": {
+            "workers": 2,
+            "worker_type": "thread",
+            "scheduler_interval": 5,
+        },
+    }
+
 MIDDLEWARE = [
     "config.db_middleware.AgoraDatabaseBoundary",
     "django.middleware.security.SecurityMiddleware",

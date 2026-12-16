@@ -15,11 +15,12 @@ class RenderBlueprintStubTests(SimpleTestCase):
         self.assertIn("*** STUB ***", TEXT)
 
     def test_the_expected_resources_exist(self):
-        self.assertEqual(re.findall(r"^  - type: (\w+)", CODE, re.M), ["web", "worker", "worker", "pserv", "cron", "cron"])
+        self.assertEqual(re.findall(r"^  - type: (\w+)", CODE, re.M), ["web", "worker", "worker", "keyvalue", "pserv", "cron", "cron"])
         self.assertEqual(re.findall(r"^  - name: (agora-\S+)", CODE, re.M), ["agora-shared", "agora-db"])
         self.assertIn('postgresMajorVersion: "16"', CODE)  # the version CI runs against
         self.assertIn("ipAllowList: []", CODE)  # private network only
-        self.assertNotRegex(CODE.lower(), r"type: keyvalue|redis")
+        self.assertRegex(CODE, r"(?m)^  - type: keyvalue\n    name: agora-kv\n")
+        self.assertIn("maxmemoryPolicy: noeviction", CODE)  # a queue must not drop entries when memory is tight
 
     def test_the_breakglass_path_is_dashboard_only(self):
         self.assertRegex(CODE, r"- key: BREAKGLASS_LOGIN_PATH\n\s+sync: false")  # never the public default, never a value in the repo
@@ -41,8 +42,8 @@ class RenderBlueprintStubTests(SimpleTestCase):
         literals = dict(re.findall(r"- key: (\w+)\n\s+value: (.+)", CODE))
         self.assertEqual(
             literals,
-            {"DJANGO_DEBUG": '"false"', "PYTHON_VERSION": '"3.12.12"', "CACHED_LOGIN_MAX_AGE_SECONDS": '"28800"', "EMAIL_USE_TLS": '"0"', "EMAIL_HOST_USER": "agora"},
-        )  # (python version repeats per service; dict keeps one). The two EMAIL_ literals are public facts: the relay identity name and TLS off on the private listener
+            {"DJANGO_DEBUG": '"false"', "PYTHON_VERSION": '"3.12.12"', "CACHED_LOGIN_MAX_AGE_SECONDS": '"28800"', "EMAIL_USE_TLS": '"0"', "EMAIL_HOST_USER": "agora", "AGORA_PROCESS_ROLE": "collector"},
+        )  # (python version repeats per service; dict keeps one). The two EMAIL_ literals are public facts: the relay identity name and TLS off on the private listener. AGORA_PROCESS_ROLE names the collector process; it is not a secret.
         self.assertNotRegex(CODE.lower(), r"admin_password|default_admin|install(ed)?_apps|enable_[a-z_]*module")
 
 
@@ -117,6 +118,14 @@ class KernelDeployContractTests(SimpleTestCase):
         self.assertEqual(re.findall(r"- key: (\w+)\n\s+sync: false", worker), [
             "AGORA_COLLECTOR_DATABASE_URL", "AGORA_ISSUER", "COLLECTOR_VAULT_KEY",
         ])
+        self.assertRegex(worker, r"- key: AGORA_PROCESS_ROLE\n\s+value: collector\n")
+        self.assertRegex(worker, r"- key: REDIS_URL\n\s+fromService:\n\s+type: keyvalue\n\s+name: agora-kv\n\s+property: connectionString")
+
+    def test_collector_redis_is_not_given_to_web_push_outbox_or_relay(self):
+        for name in ("agora-web", "agora-push", "agora-outbox", "agora-relay"):
+            self.assertNotRegex(service_block(name), r"REDIS|AGORA_PROCESS_ROLE", name)
+        group = re.search(r"(?ms)^envVarGroups:\n(.*?)^services:", CODE).group(1)
+        self.assertNotRegex(group, r"REDIS|AGORA_PROCESS_ROLE")
 
     def test_the_cached_login_limit_is_one_value_for_every_service_and_defaults_to_eight_hours(self):
         group = re.search(r"(?ms)^envVarGroups:\n(.*?)^services:", CODE).group(1)

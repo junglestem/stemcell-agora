@@ -1,4 +1,5 @@
 """Shared request checks. A poller reads only the credentials and settings the scheduler hands it."""
+import os
 import re
 from urllib.parse import urlsplit
 
@@ -28,12 +29,28 @@ def require_setting(settings, name):
     return value
 
 
-def base_url(value, *, https_only=False):
+def base_url(value, *, https_only=True):
+    """An https origin with no userinfo. ``https_only`` is retained for callers; http is never accepted."""
+    del https_only
     parts = urlsplit(str(value).strip())
-    schemes = ("https",) if https_only else ("http", "https")
-    if parts.scheme not in schemes or not parts.hostname or parts.username or parts.password or parts.query or parts.fragment:
+    if parts.scheme == "http":
+        raise PollError("insecure_target")
+    if parts.scheme != "https" or not parts.hostname or parts.username or parts.password or parts.query or parts.fragment:
         raise PollError("invalid_target")
     return f"{parts.scheme}://{parts.netloc}"
+
+
+def tls_verify(settings, ca_name, switch_name):
+    """Verified TLS. A CA path is a trusted private bundle. Turning verification off is refused."""
+    switch = (settings or {}).get(switch_name, None)
+    if switch not in (None, "") and not flag(switch, default=True):
+        raise PollError("insecure_target")
+    path = setting(settings, ca_name)
+    if path is None:
+        return True
+    if not isinstance(path, str) or not os.path.isfile(path):
+        raise PollError("invalid_settings")
+    return path
 
 
 def flag(value, default=False):

@@ -5,14 +5,15 @@ row of a record is its latest settled observation. Token-like keys are stored as
 """
 from psycopg.types.json import Jsonb
 
-from apps.commondata.collector.redact import redact
+from apps.commondata.collector.project import guard, guard_text
+from apps.commondata.collector.scope import scope_allows
 
 
 class Record:
     """One staged observation. ``payload`` is required when ``state`` is settled and forbidden when it is failed."""
 
     def __init__(self, dataset, source_record, payload=None, *, state="settled", error_class=None,
-                 source_revision=None, observed_at=None, keep=None, prune_before=None):
+                 source_revision=None, observed_at=None, keep=None, prune_before=None, scope=None):
         self.dataset = dataset
         self.source_record = str(source_record)
         self.payload = payload
@@ -22,6 +23,9 @@ class Record:
         self.observed_at = observed_at
         self.keep = keep
         self.prune_before = prune_before
+        # Upstream account, site, or project this observation belongs to. Staging drops it unless
+        # collector_integration.target_scope names that identity.
+        self.scope = scope
 
 
 class Outcome:
@@ -35,12 +39,20 @@ class Outcome:
 
 
 def stage_records(cursor, integration, records, now):
-    """Insert facts for one integration and point each touched endpoint at its newest settled fact."""
+    """Insert in-scope facts and point each touched endpoint at its newest settled fact.
+
+    Visibility (org node, domain, public) is assigned here and only to records whose upstream
+    identity matches ``target_scope``. Out-of-scope records are not inserted.
+    """
+    secrets = integration.get("secrets") or []
+    target_scope = integration.get("target_scope") or {}
     touched = {}
     for record in records:
+        if not scope_allows(target_scope, record.scope, attempt=record.dataset == "_attempt"):
+            continue
         observed = record.observed_at or now
         endpoint_id = _endpoint(cursor, integration, record)
-        _insert_fact(cursor, endpoint_id, record, observed)
+        _insert_fact(cursor, endpoint_id, record, observed, secrets)
         touched[endpoint_id] = record
     for endpoint_id, record in touched.items():
         cursor.execute("""
@@ -72,12 +84,14 @@ def _endpoint(cursor, integration, record):
     return cursor.fetchone()[0]
 
 
-def _insert_fact(cursor, endpoint_id, record, observed):
+def _insert_fact(cursor, endpoint_id, record, observed, secrets):
+    source_record = guard_text(record.source_record, secrets) or "redacted"
+    source_revision = guard_text(record.source_revision, secrets) if record.source_revision is not None else None
     if record.state == "settled":
-        payload, error_class = Jsonb(redact(record.payload if record.payload is not None else {})), None
+        payload, error_class = Jsonb(guard(record.payload if record.payload is not None else {}, secrets)), None
     else:
-        payload, error_class = None, record.error_class or "failed"
-    columns = (endpoint_id, record.source_record, record.source_revision, observed, record.state, payload, error_class)
+        payload, error_class = None, guard_text(record.error_class, secrets) or "failed"
+    columns = (endpoint_id, source_record, source_revision, observed, record.state, payload, error_class)
     if record.source_revision is None:
         cursor.execute("""
             INSERT INTO public.facts_fact

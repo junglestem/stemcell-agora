@@ -7,7 +7,9 @@ Wi-Fi passphrases and similar keys are redacted when the fact is staged. Session
 from apps.commondata.collector.errors import NotConfigured, PollError
 from apps.commondata.collector.stage import Outcome, Record
 
-from .common import base_url, flag, require_setting, segment, source_id
+from apps.commondata.collector.scope import scope_values
+
+from .common import base_url, require_setting, segment, source_id, tls_verify
 
 API_ROOT = "/proxy/network/integration"
 LOGIN_PATH = "/api/login"
@@ -68,42 +70,54 @@ WITHHELD = {
 CLASSIC_ENDPOINTS = CLASSIC_BASE + CLASSIC_SURFACE + UNSTAGED_READS
 
 
-def poll(credentials, settings, *, now, timeout, state_cursor, http, sleep=None, prober=None):
+def poll(credentials, settings, *, now, timeout, state_cursor, http, sleep=None, prober=None, target_scope=None):
+    sites = scope_values(target_scope, "site")
+    if not sites:
+        raise NotConfigured()
     root = base_url(require_setting(settings, "UNIFI_HOME_URL"))
-    verify = flag((settings or {}).get("UNIFI_HOME_VERIFY_TLS"), default=False)
+    verify = tls_verify(settings, "UNIFI_HOME_CA_FILE", "UNIFI_HOME_VERIFY_TLS")
     api_key = str((credentials or {}).get("UNIFI_HOME_API_KEY") or "").strip()
     username = str((credentials or {}).get("UNIFI_HOME_USERNAME") or "").strip()
     password = str((credentials or {}).get("UNIFI_HOME_PASSWORD") or "")
     if api_key:
-        return _api_key(http, root, api_key, verify)
+        return _api_key(http, root, api_key, verify, sites)
     if not username or not password.strip():
         raise NotConfigured()
-    return _classic(http, root, username, password, verify)
+    return _classic(http, root, username, password, verify, sites)
 
 
-def _api_key(http, root, api_key, verify):
+def _api_key(http, root, api_key, verify, sites):
     headers = {"X-API-Key": api_key, "Accept": "application/json"}
     base = root + API_ROOT
     records = []
     for site in _pages(http, base, headers, verify, "/v1/sites"):
         site_id = segment(site.get("id"), UUID)
-        records.append(Record("site", site_id, site))
+        if site_id not in sites and str(site.get("name") or "") not in sites:
+            continue
+        scope = {"site": site_id}
+        records.append(Record("site", site_id, site, scope=scope))
         for device in _pages(http, base, headers, verify, "/v1/sites/{site}/devices", site=site_id):
             device_id = segment(device.get("id"), UUID)
-            records.append(Record("device", f"{site_id}:{device_id}", device))
+            records.append(Record("device", f"{site_id}:{device_id}", device, scope=scope))
             detail = _api_get(http, base, headers, verify, "/v1/sites/{site}/devices/{device}", site=site_id, device=device_id)
-            records.append(Record("device_detail", f"{site_id}:{device_id}", detail))
+            records.append(Record("device_detail", f"{site_id}:{device_id}", detail, scope=scope))
             if str(device.get("state") or "").lower() == "online":
                 latest = _api_get(
                     http, base, headers, verify, "/v1/sites/{site}/devices/{device}/statistics/latest", site=site_id, device=device_id,
                 )
-                records.append(Record("device_statistics", f"{site_id}:{device_id}", latest))
+                records.append(Record("device_statistics", f"{site_id}:{device_id}", latest, scope=scope))
         for index, client in enumerate(_pages(http, base, headers, verify, "/v1/sites/{site}/clients", site=site_id)):
-            records.append(Record("client", f"{site_id}:{source_id(client, index, 'id', 'mac')}", client))
+            records.append(Record("client", f"{site_id}:{source_id(client, index, 'id', 'mac')}", client, scope=scope))
     return Outcome(records)
 
 
-def _classic(http, root, username, password, verify):
+def _in_scope(item, allowed):
+    if not isinstance(item, dict):
+        return False
+    return any(str(item.get(key) or "") in allowed for key in ("name", "desc", "_id", "id"))
+
+
+def _classic(http, root, username, password, verify, allowed):
     response = http.request(
         "POST", root + LOGIN_PATH, json={"username": username, "password": password},
         headers={"Accept": "application/json"}, verify=verify,
@@ -113,7 +127,7 @@ def _classic(http, root, username, password, verify):
     cookies = response.cookies
     headers = {"Accept": "application/json"}
     try:
-        sites = _classic_data(_classic_get(http, root, headers, cookies, verify, "/api/self/sites"))
+        listed = _classic_data(_classic_get(http, root, headers, cookies, verify, "/api/self/sites"))
         records = []
         for template in UNSTAGED_READS:
             if "{site}" in template:
@@ -122,31 +136,36 @@ def _classic(http, root, username, password, verify):
             try:
                 payload = _classic_get(http, root, headers, cookies, verify, template)
                 for index, item in enumerate(_classic_data(payload)):
-                    records.append(Record(dataset, source_id(item, index, "_id", "id", "name"), item))
+                    if not _in_scope(item, allowed):
+                        continue
+                    ref = str(item.get("name") or item.get("desc") or "")
+                    records.append(Record(
+                        dataset, source_id(item, index, "_id", "id", "name"), item, scope={"site": ref or allowed[0]},
+                    ))
             except PollError as exc:
-                records.append(Record(dataset, "controller", state="failed", error_class=exc.error_class))
-        for site in sites:
+                records.append(Record(dataset, "controller", state="failed", error_class=exc.error_class, scope={"site": allowed[0]}))
+        for site in listed:
             if not isinstance(site, dict):
                 raise PollError("invalid_response")
             ref = segment(site.get("name"), SITE_REF)
-            records.append(Record("site", ref, site))
+            if ref not in allowed and str(site.get("desc") or "") not in allowed:
+                continue
+            scope = {"site": ref}
+            records.append(Record("site", ref, site, scope=scope))
             devices = _classic_data(_classic_get(http, root, headers, cookies, verify, "/api/s/{site}/stat/device", site=ref))
             clients = _classic_data(_classic_get(http, root, headers, cookies, verify, "/api/s/{site}/stat/sta", site=ref))
             for index, item in enumerate(devices):
-                records.append(Record("device", f"{ref}:{source_id(item, index, '_id', 'mac', 'name')}", item))
+                records.append(Record("device", f"{ref}:{source_id(item, index, '_id', 'mac', 'name')}", item, scope=scope))
             for index, item in enumerate(clients):
-                records.append(Record("client", f"{ref}:{source_id(item, index, '_id', 'mac', 'name')}", item))
+                records.append(Record("client", f"{ref}:{source_id(item, index, '_id', 'mac', 'name')}", item, scope=scope))
             for template in CLASSIC_SURFACE + tuple(path for path in UNSTAGED_READS if "{site}" in path):
                 dataset = _dataset(template)
                 try:
-                    if "{site}" in template:
-                        payload = _classic_get(http, root, headers, cookies, verify, template, site=ref)
-                    else:
-                        payload = _classic_get(http, root, headers, cookies, verify, template)
+                    payload = _classic_get(http, root, headers, cookies, verify, template, site=ref)
                     for index, item in enumerate(_classic_data(payload)):
-                        records.append(Record(dataset, f"{ref}:{source_id(item, index, '_id', 'id', 'name')}", item))
+                        records.append(Record(dataset, f"{ref}:{source_id(item, index, '_id', 'id', 'name')}", item, scope=scope))
                 except PollError as exc:
-                    records.append(Record(dataset, ref, state="failed", error_class=exc.error_class))
+                    records.append(Record(dataset, ref, state="failed", error_class=exc.error_class, scope=scope))
         return Outcome(records)
     finally:
         try:

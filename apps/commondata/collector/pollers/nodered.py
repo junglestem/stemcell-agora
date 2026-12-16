@@ -1,9 +1,11 @@
 """Read-only Node-RED poll. One POST exchanges the password for a token; every data request is a GET.
 
-The access token is not staged. A ``credentials`` key on a node is staged as ``{"present": true}``.
-The newest 12 snapshots of each dataset are kept.
+The access token is not staged. A flow node is projected to its structural fields. A ``credentials``
+key is staged as ``{"present": true}`` and the secret itself is dropped, including when it lives in
+a URL, a header pair, or the node's code. The newest 12 snapshots of each dataset are kept.
 """
 from apps.commondata.collector.errors import PollError
+from apps.commondata.collector.project import project_flow_node
 from apps.commondata.collector.stage import Outcome, Record
 
 from .common import base_url, request_json, require_credentials, setting
@@ -33,7 +35,7 @@ def poll(credentials, settings, *, now, timeout, state_cursor, http, sleep=None,
     if isinstance(flows, dict) and flows.get("rev"):
         records.append(Record("flows_revision", "rev", {"rev": flows.get("rev")}, keep=KEEP_FACTS))
     for index, node in enumerate(nodes):
-        records.append(Record("flow_node", str(node.get("id") or index), node, keep=KEEP_FACTS))
+        records.append(Record("flow_node", str(node.get("id") or index), project_flow_node(node), keep=KEEP_FACTS))
     if state is not None:
         records.append(Record("flows_state", "state", state, keep=KEEP_FACTS))
     if diagnostics is not None:

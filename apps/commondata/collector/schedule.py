@@ -1,8 +1,11 @@
-"""Schedule ``collector_integration`` rows from the collector loop.
+"""Schedule ``collector_integration`` rows from one collector dispatch.
 
-There is no second scheduler. A row is due when it is enabled and it has no ``due_at`` yet or that
-time has passed. A disabled row is not an attempt. One integration's failure does not stop the others.
+A row is due when it is enabled and it has no ``due_at`` yet or that time has passed. Cadence is
+``cadence_seconds`` on the row (default 300). A disabled row is not an attempt. One integration's
+failure does not stop the others. ``target_scope`` is the upstream account, site, or project the
+row may publish; staging drops anything else before it assigns visibility.
 """
+import inspect
 import json
 from datetime import timedelta
 
@@ -11,11 +14,13 @@ from psycopg.types.json import Jsonb
 
 from apps.commondata.collector.errors import NotConfigured, PollError
 from apps.commondata.collector.http import Http
+from apps.commondata.collector.project import guard, guard_text, secret_values
 from apps.commondata.collector.stage import Outcome, Record, stage_records
 
 LOAD = """
     SELECT i.integration_key, i.enabled, i.cadence_seconds, i.timeout_seconds, i.credential_env, i.settings,
-           i.org_node_id::text, i.rbac_domain, i.public, s.due_at, s.cursor, s.consecutive_failures
+           i.org_node_id::text, i.rbac_domain, i.public, i.target_scope,
+           s.due_at, s.cursor, s.consecutive_failures
     FROM public.collector_integration i
     LEFT JOIN public.collector_state s ON s.integration_key = i.integration_key
     ORDER BY i.integration_key
@@ -44,25 +49,27 @@ def cycle(connection, *, now, environ, registry, transport=None, sleep=None, pro
     return attempted
 
 
+def _json(value):
+    if isinstance(value, str):
+        return json.loads(value)
+    return value
+
+
 def _integration(raw):
-    settings = raw[5]
-    if isinstance(settings, str):
-        settings = json.loads(settings)
-    cursor = raw[10]
-    if isinstance(cursor, str):
-        cursor = json.loads(cursor)
     return {
         "key": raw[0],
         "cadence": raw[2],
         "timeout": raw[3],
         "credential_env": list(raw[4] or []),
-        "settings": settings or {},
+        "settings": _json(raw[5]) or {},
         "org_node_id": raw[6],
         "rbac_domain": raw[7],
         "public": bool(raw[8]),
-        "due_at": raw[9],
-        "cursor": cursor,
-        "failures": raw[11] or 0,
+        "target_scope": _json(raw[9]) or {},
+        "due_at": raw[10],
+        "cursor": _json(raw[11]),
+        "failures": raw[12] or 0,
+        "secrets": [],
     }
 
 
@@ -87,14 +94,16 @@ def _attempt(connection, row, *, now, environ, registry, transport, sleep, probe
     timeout = (min(5, row["timeout"]), row["timeout"])
     http = Http(transport=transport, timeout=timeout)
     credentials = _credentials(row["credential_env"], environ)
+    row["secrets"] = secret_values(credentials)
     try:
         poller = registry[key]
     except KeyError:
         _fail(connection, row, run_id, now, PollError("unknown_integration"), log)
         return
     try:
-        outcome = poller.poll(
-            credentials, row["settings"], now=now, timeout=timeout, state_cursor=row["cursor"], http=http, sleep=sleep, prober=prober,
+        outcome = _call_poll(
+            poller, credentials, row["settings"], now=now, timeout=timeout, state_cursor=row["cursor"],
+            http=http, sleep=sleep, prober=prober, target_scope=row["target_scope"],
         )
     except NotConfigured:
         _finish(connection, row, run_id, now, outcome="skipped", error_class=None, failures=row["failures"],
@@ -141,6 +150,13 @@ def _attempt(connection, row, *, now, environ, registry, transport, sleep, probe
         log(f"collector {key} {'failed ' + error_class if failed and error_class else 'failed' if failed else 'settled'}")
 
 
+def _call_poll(poller, credentials, settings, **kwargs):
+    accepted = inspect.signature(poller.poll).parameters
+    if not any(item.kind == inspect.Parameter.VAR_KEYWORD for item in accepted.values()):
+        kwargs = {key: value for key, value in kwargs.items() if key in accepted}
+    return poller.poll(credentials, settings, **kwargs)
+
+
 def _fail(connection, row, run_id, now, exc, log):
     record = Record("_attempt", "poll", state="failed", error_class=exc.error_class)
     with transaction.atomic(using=connection.alias):
@@ -162,7 +178,12 @@ def _finish(connection, row, run_id, now, **fields):
 
 
 def _finish_cursor(cursor, row, run_id, now, *, outcome, error_class, failures, success_at, store_success, cursor_value, store_cursor, store_error):
+    secrets = row.get("secrets") or []
     due = now + timedelta(seconds=row["cadence"])
+    if error_class:
+        error_class = guard_text(error_class, secrets) or "redacted"
+    if store_cursor:
+        cursor_value = guard(cursor_value, secrets)
     cursor.execute(
         "UPDATE public.collector_run SET finished_at = %s, outcome = %s, error_class = %s WHERE id = %s",
         (now, outcome, error_class, run_id),

@@ -54,6 +54,10 @@ def main():
     collector = {key: value for key, value in os.environ.items()
                  if key not in {"DATABASE_URL", "COLLECTOR_VAULT_KEY"}}
     collector["AGORA_COLLECTOR_DATABASE_URL"] = urls["agora_collector"]
+    # Huey runs in this process only. The web and migrate environments above stay on the web role,
+    # which does not read REDIS_URL. The sandbox sidecar is redis:6379 and publishes no host port.
+    collector["AGORA_PROCESS_ROLE"] = "collector"
+    collector["REDIS_URL"] = os.environ.get("REDIS_URL", "redis://redis:6379/0")
 
     # Exercise ownership transfer on a populated migration history first.
     manage("migrate", "locations", "--noinput", env=os.environ)

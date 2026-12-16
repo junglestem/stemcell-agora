@@ -25,7 +25,7 @@ def verify_collector_startup(env):
         try:
             if not select([worker.stdout], [], [], 15)[0]:
                 raise AssertionError("Collector did not report startup")
-            assert worker.stdout.readline().strip() == "collector started with 13 disabled integrations"
+            assert worker.stdout.readline().strip() == "collector started with 15 disabled integrations"
             assert worker.poll() is None
         finally:
             worker.terminate()

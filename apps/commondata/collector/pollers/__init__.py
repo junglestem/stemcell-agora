@@ -1,5 +1,7 @@
 """Pollers keyed by ``collector_integration.integration_key``. Missing keys fail that row only."""
 from apps.commondata.collector.pollers import (
+    analytics,
+    cpanel,
     github,
     godaddy,
     homeassistant,
@@ -16,6 +18,8 @@ from apps.commondata.collector.pollers import (
 )
 
 REGISTRY = {
+    "analytics": analytics,
+    "cpanel": cpanel,
     "github": github,
     "godaddy": godaddy,
     "homeassistant": homeassistant,

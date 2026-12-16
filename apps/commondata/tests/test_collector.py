@@ -25,7 +25,7 @@ from config.testkit import World
 
 
 class SeedTests(TestCase):
-    def test_seed_inserts_thirteen_disabled_rows_and_leaves_existing_rows_unchanged(self):
+    def test_seed_inserts_fifteen_disabled_rows_and_leaves_existing_rows_unchanged(self):
         node_id = str(World().north.pk)
         output = StringIO()
         call_command("seed_collector_config", "--org-node-id", node_id, "--integration-settings",
@@ -36,7 +36,7 @@ class SeedTests(TestCase):
                 FROM collector_integration ORDER BY integration_key
             """)
             first = cursor.fetchall()
-            self.assertEqual(len(first), 13)
+            self.assertEqual(len(first), 15)
             self.assertTrue(all(not enabled and cadence == 300 for _, enabled, cadence, *_ in first))
             by_key = {row[0]: row for row in first}
             self.assertEqual((by_key["proxmox"][3], json.loads(by_key["proxmox"][4])), (
@@ -55,7 +55,12 @@ class SeedTests(TestCase):
             )
             self.assertTrue(all(row[5] == "operational" for row in first if row[0] not in {"plaid", "quickbooks", "square"}))
             self.assertNotIn("ga4", by_key)
-            self.assertNotIn("cpanel", by_key)
+            self.assertEqual(by_key["analytics"][3], ["GOOGLE_APPLICATION_CREDENTIALS"])
+            self.assertEqual(json.loads(by_key["analytics"][4]), {"GA_PROPERTY_IDS": None})
+            self.assertEqual(by_key["cpanel"][3], ["CPANEL_TOKEN"])
+            self.assertEqual(json.loads(by_key["cpanel"][4]), {})
+            self.assertFalse(by_key["analytics"][1])
+            self.assertFalse(by_key["cpanel"][1])
             cursor.execute("SELECT integration_key, target_scope FROM collector_integration")
             scopes = {key: json.loads(raw) if isinstance(raw, str) else raw for key, raw in cursor.fetchall()}
             self.assertEqual(scopes["prism"], {"project": ["PRISM Alerts", "stemcell-moab-prism"]})
@@ -68,7 +73,7 @@ class SeedTests(TestCase):
             """)
             self.assertEqual(cursor.fetchall(), first)
         self.assertEqual(output.getvalue().splitlines(), [
-            "Created 13 disabled collector integrations", "Created 0 disabled collector integrations",
+            "Created 15 disabled collector integrations", "Created 0 disabled collector integrations",
         ])
 
 

@@ -25,6 +25,11 @@ INTEGRATIONS = (
      ("INFLUX_URL", "INFLUX_ORG", "INFLUX_PRISM_BUCKET", "GRAFANA_URL"), "operational"),
     ("websites", (), (), "operational"),
     ("quickbooks", ("QBO_ACCESS_TOKEN",), ("QBO_REALM_ID", "QBO_ENVIRONMENT", "QBO_TIME_ZONE"), "financial"),
+    # GA4. The property list and the service-account key are not seeded. The row stays disabled
+    # until an operator sets GA_PROPERTY_IDS and the key path.
+    ("analytics", ("GOOGLE_APPLICATION_CREDENTIALS",), ("GA_PROPERTY_IDS",), "operational"),
+    # cPanel. The token is the credential. The host and the account name are settings.
+    ("cpanel", ("CPANEL_TOKEN",), ("CPANEL_HOST", "CPANEL_USER"), "operational"),
 )
 DEFAULT_SETTINGS = {
     "INFLUX_PRISM_BUCKET": "stemcell-moab-prism",

@@ -10,7 +10,7 @@ from apps.commondata.collector.http import Http, Response
 from apps.commondata.collector.project import guard, guard_text
 from apps.commondata.collector.scope import scope_allows
 from apps.commondata.collector.pollers import (
-    github, godaddy, homeassistant, nodered, plaid, porkbun, prism, proxmox, quickbooks, render, square, unifi_home, websites,
+    analytics, cpanel, github, godaddy, homeassistant, nodered, plaid, porkbun, prism, proxmox, quickbooks, render, square, unifi_home, websites,
 )
 from apps.commondata.collector.redact import redact
 
@@ -570,3 +570,201 @@ class PrismTests(SimpleTestCase):
         self.assertTrue(all(record.scope == {"project": "PRISM Alerts"} for record in outcome.records if record.dataset.startswith("grafana")))
         self.assertTrue(any(record.dataset == "grafana_history" for record in outcome.records))
         self.assertTrue(any("range(start: 2026-12-16T09:00:00Z)" in kwargs.get("data", "") for _, _, kwargs in calls if "/query" in _))
+
+
+def _service_account(directory):
+    from cryptography.hazmat.primitives import serialization
+    from cryptography.hazmat.primitives.asymmetric import rsa
+
+    pem = rsa.generate_private_key(public_exponent=65537, key_size=2048).private_bytes(
+        serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8, serialization.NoEncryption(),
+    ).decode()
+    path = f"{directory}/service-account.json"
+    with open(path, "w", encoding="utf-8") as handle:
+        json.dump({
+            "type": "service_account",
+            "client_email": "collector@example-project.iam.gserviceaccount.test",
+            "private_key": pem,
+        }, handle)
+    return path, pem
+
+
+def _report(*rows):
+    return {"rows": [
+        {
+            "dimensionValues": [{"value": value} for value in dims],
+            "metricValues": [{"value": str(metric)} for metric in metrics],
+        }
+        for dims, metrics in rows
+    ]}
+
+
+class AnalyticsTests(SimpleTestCase):
+    def test_stages_each_report_for_the_bound_property_and_keeps_the_token(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path, private_key = _service_account(directory)
+
+            def handler(method, url, kwargs):
+                self.assertEqual(method, "POST")
+                if url == analytics.TOKEN_URL:
+                    self.assertNotIn(private_key, json.dumps(kwargs.get("data")))
+                    return 200, {"access_token": "issued-token"}, None
+                self.assertEqual(kwargs["headers"]["Authorization"], "Bearer issued-token")
+                self.assertIn("/properties/111:", url)
+                names = [item["name"] for item in kwargs["json"]["dimensions"]]
+                if names == ["hostName"]:
+                    return 200, _report((["www.example.test"], [9])), None
+                if names == ["date"]:
+                    return 200, _report((["20261215"], [4, 3])), None
+                if names == ["pagePath"]:
+                    return 200, _report((["/"], [7, 5])), None
+                return 200, _report((["google", "organic"], [6, 4])), None
+
+            outcome, calls = run(
+                analytics.poll, {"GOOGLE_APPLICATION_CREDENTIALS": path}, {"GA_PROPERTY_IDS": "111"}, handler,
+            )
+        self.assertFalse(outcome.failed)
+        self.assertIn("issued-token", outcome.secrets)
+        self.assertIn(private_key, outcome.secrets)
+        stored = json.dumps([record.payload for record in outcome.records])
+        self.assertNotIn("issued-token", stored)
+        self.assertNotIn(private_key, stored)
+        self.assertEqual(
+            {record.dataset for record in outcome.records},
+            {"host_name", "daily_traffic", "top_page", "traffic_source"},
+        )
+        self.assertTrue(all(record.scope == {"account": "111"} for record in outcome.records))
+        self.assertTrue(all(not scope_allows({}, record.scope, payload=record.payload) for record in outcome.records))
+        self.assertTrue(all(
+            scope_allows({"account": ["111"]}, record.scope, payload=record.payload) for record in outcome.records
+        ))
+        self.assertEqual(len([url for url in urls(calls) if url.endswith(":runReport")]), 4)
+        self.assertTrue(any(
+            record.dataset == "host_name" and record.payload["dimensions"]["hostName"] == "www.example.test"
+            for record in outcome.records
+        ))
+
+    def test_a_property_that_fails_does_not_drop_the_other(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path, _private_key = _service_account(directory)
+
+            def handler(method, url, kwargs):
+                if url == analytics.TOKEN_URL:
+                    return 200, {"access_token": "issued-token"}, None
+                if "/properties/222:" in url:
+                    return 500, {}, None
+                names = [item["name"] for item in kwargs["json"]["dimensions"]]
+                if names == ["hostName"]:
+                    return 200, _report((["www.one.test"], [1])), None
+                if names == ["date"]:
+                    return 200, _report((["20261215"], [1, 1])), None
+                if names == ["pagePath"]:
+                    return 200, _report((["/"], [1, 1])), None
+                return 200, _report((["(direct)", "(none)"], [1, 1])), None
+
+            outcome, _calls = run(
+                analytics.poll, {"GOOGLE_APPLICATION_CREDENTIALS": path}, {"GA_PROPERTY_IDS": "111, 222, 111"}, handler,
+            )
+        self.assertTrue(outcome.failed)
+        staged = [record for record in outcome.records if record.scope == {"account": "111"} and record.state == "settled"]
+        self.assertTrue(staged)
+        failed = [record for record in outcome.records if record.state == "failed"]
+        self.assertEqual([record.source_record for record in failed], ["222"])
+        self.assertNotIn("issued-token", json.dumps([record.payload for record in outcome.records]))
+
+    def test_missing_configuration_makes_no_request(self):
+        def handler(method, url, kwargs):
+            raise AssertionError(url)
+
+        with self.assertRaises(NotConfigured):
+            run(analytics.poll, {}, {}, handler)
+        with self.assertRaises(NotConfigured):
+            run(analytics.poll, {"GOOGLE_APPLICATION_CREDENTIALS": "/missing.json"}, {}, handler)
+        with self.assertRaises(PollError) as raised:
+            run(analytics.poll, {"GOOGLE_APPLICATION_CREDENTIALS": "/missing.json"}, {"GA_PROPERTY_IDS": "UA-1"}, handler)
+        self.assertEqual(raised.exception.error_class, "invalid_settings")
+
+
+class CPanelTests(SimpleTestCase):
+    def test_stages_the_whole_read_and_never_leaves_the_allowlist(self):
+        def handler(method, url, kwargs):
+            self.assertEqual(method, "GET")
+            self.assertTrue(url.startswith("https://cp.example.test:2083/execute/"))
+            function = url.rsplit("/execute/", 1)[1]
+            self.assertEqual(cpanel.READ_FUNCTIONS, (
+                "DomainInfo/list_domains", "DomainInfo/domains_data", "DNS/parse_zone",
+                "SSL/list_certs", "ResourceUsage/get_usages",
+            ))
+            self.assertIn(function, cpanel.READ_FUNCTIONS)
+            self.assertEqual(kwargs["headers"]["Authorization"], "cpanel fixtureuser:fixture-token")
+            if function == "DomainInfo/list_domains":
+                self.assertIsNone((kwargs.get("params") or {}).get("hide_temporary_domains"))
+                return 200, {"status": 1, "data": {
+                    "main_domain": "Example.com", "addon_domains": ["addon.org"],
+                    "sub_domains": ["blog.example.com"], "parked_domains": ["parked.net"],
+                }}, None
+            if function == "DomainInfo/domains_data":
+                self.assertEqual(kwargs["params"]["format"], "list")
+                return 200, {"status": 1, "data": [
+                    {"domain": "example.com", "documentroot": "/home/fixtureuser/public_html", "user": "fixtureuser"},
+                ]}, None
+            if function == "DNS/parse_zone":
+                zone = kwargs["params"]["zone"]
+                self.assertNotEqual(zone, "blog.example.com")
+                if zone == "parked.net":
+                    return 200, {"status": 0, "errors": ["no zone"]}, None
+                return 200, {"status": 1, "data": [
+                    {"type": "record", "record_type": "SOA", "dname_b64": "ZXhhbXBsZS5jb20u"},
+                    {"type": "record", "record_type": "NS", "dname_b64": "ZXhhbXBsZS5jb20u"},
+                    {"type": "record", "record_type": "TXT", "dname_b64": "ZXhhbXBsZS5jb20u", "data_b64": ["dj1zcGYx"]},
+                ]}, None
+            if function == "SSL/list_certs":
+                return 200, {"status": 1, "data": [
+                    {"id": "installed", "domain_is_configured": 1, "domains": ["example.com"]},
+                    {"id": "stored", "domain_is_configured": 0, "domains": ["example.com"]},
+                ]}, None
+            return 200, {"status": 1, "data": [
+                {"id": "disk_usage", "usage": 5, "maximum": 10},
+                {"id": "email_accounts", "usage": 3, "maximum": 10},
+            ]}, None
+
+        outcome, calls = run(
+            cpanel.poll, {"CPANEL_TOKEN": "fixture-token"},
+            {"CPANEL_HOST": "https://cp.example.test:2083/", "CPANEL_USER": "fixtureuser"}, handler,
+        )
+        dumped = json.dumps([record.payload for record in outcome.records])
+        self.assertNotIn("fixture-token", dumped)
+        self.assertIn("/home/fixtureuser/public_html", dumped)
+        self.assertTrue(any(
+            record.dataset == "dns_record" and record.payload["record_type"] == "NS" for record in outcome.records
+        ))
+        self.assertTrue(any(
+            record.dataset == "dns_record" and record.payload["record_type"] == "SOA" for record in outcome.records
+        ))
+        self.assertTrue(any(
+            record.dataset == "ssl_cert" and record.source_record == "stored" for record in outcome.records
+        ))
+        self.assertTrue(any(
+            record.dataset == "account_usage" and record.payload["id"] == "email_accounts" for record in outcome.records
+        ))
+        self.assertTrue(any(
+            record.dataset == "dns_zone" and record.source_record == "parked.net" and record.state == "failed"
+            for record in outcome.records
+        ))
+        self.assertFalse(any("blog.example.com" in url for url in urls(calls)))
+        with self.assertRaises(PollError) as raised:
+            cpanel._call(Http(transport=Transport(handler)), "https://cp.example.test:2083", {}, "SSL/fetch_key")
+        self.assertEqual(raised.exception.error_class, "refused_path")
+
+    def test_missing_token_or_an_http_host_makes_no_request(self):
+        def handler(method, url, kwargs):
+            raise AssertionError(url)
+
+        with self.assertRaises(NotConfigured):
+            run(cpanel.poll, {}, {"CPANEL_HOST": "cp.example.test", "CPANEL_USER": "fixtureuser"}, handler)
+        with self.assertRaises(PollError) as raised:
+            run(
+                cpanel.poll, {"CPANEL_TOKEN": "fixture-token"},
+                {"CPANEL_HOST": "http://cp.example.test", "CPANEL_USER": "fixtureuser"}, handler,
+            )
+        self.assertEqual(raised.exception.error_class, "insecure_target")

@@ -1,10 +1,12 @@
 """Exercise the provisioner and migration job on the disposable CI database."""
+import json
 import os
 import secrets
 from select import select
 import subprocess
 import sys
 from urllib.parse import urlsplit
+from uuid import uuid4
 
 import psycopg
 from psycopg import errors
@@ -88,23 +90,37 @@ def main():
             INSERT INTO collector_integration (integration_key, org_node_id, rbac_domain)
             VALUES ('sandbox', %s, 'operational')
         """, (node,))
+    other_node = uuid4()
+    with psycopg.connect(urls["agora_app"]) as connection:
+        connection.execute("""
+            INSERT INTO tenancy_orgnode (id, kind, name, is_active, created_at, parent_id, tenant_id)
+            SELECT %s, 'site', 'Second site', true, now(), id, tenant_id
+            FROM tenancy_orgnode WHERE id = %s
+        """, (other_node, node))
     with psycopg.connect(urls["agora_collector"]) as connection:
-        for domain, published in (("operational", True), ("operational", False), ("financial", False)):
-            endpoint_id = connection.execute("""
-                INSERT INTO facts_endpoint (integration_key, dataset, org_node_id, rbac_domain, category, public)
-                VALUES ('sandbox', %s, %s, %s, 'sandbox', %s) RETURNING id
-            """, (f"{domain}-{published}", node, domain, published)).fetchone()[0]
-            connection.execute("""
-                INSERT INTO facts_fact (endpoint_id, source_record, observed_at, state, payload)
-                VALUES (%s, 'sample', now(), 'settled', '{}')
-            """, (endpoint_id,))
+        for fact_node in (node, other_node):
+            for domain, published in (("operational", True), ("operational", False), ("financial", False)):
+                endpoint_id = connection.execute("""
+                    INSERT INTO facts_endpoint (integration_key, dataset, org_node_id, rbac_domain, category, public)
+                    VALUES ('sandbox', %s, %s, %s, 'sandbox', %s) RETURNING id
+                """, (f"{domain}-{published}", fact_node, domain, published)).fetchone()[0]
+                connection.execute("""
+                    INSERT INTO facts_fact (endpoint_id, source_record, observed_at, state, payload)
+                    VALUES (%s, 'sample', now(), 'settled', '{}')
+                """, (endpoint_id,))
     with psycopg.connect(urls["moab_ro"]) as connection:
         assert connection.execute("SELECT count(*) FROM v_shared_facts").fetchone() == (0,)
+        grants = {"operational": {"read": [str(node)]},
+                  "financial": {"read": [str(other_node)], "update": [str(node)]}}
         connection.execute("""
-            SELECT set_config('app.allowed_domains', 'operational', true),
-                   set_config('app.allowed_nodes', %s, true),
-                   set_config('app.public_only', 'true', true)
-        """, (str(node),))
+            SELECT set_config('app.fact_grants', %s, true),
+                   set_config('app.public_only', 'false', true)
+        """, (json.dumps(grants),))
+        assert set(connection.execute("SELECT rbac_domain, org_node_id FROM v_shared_facts")) == {
+            ("operational", node), ("financial", other_node),
+        }
+        assert set(connection.execute("SELECT org_node_id FROM v_operational_facts")) == {(node,)}
+        connection.execute("SELECT set_config('app.public_only', 'true', true)")
         assert connection.execute("SELECT count(*) FROM v_shared_facts").fetchone() == (1,)
         connection.commit()
         assert connection.execute("SELECT count(*) FROM v_shared_facts").fetchone() == (0,)
@@ -118,7 +134,7 @@ def main():
             assert_denied(connection, "CREATE TEMP TABLE scratch (id integer)")
             assert_denied(connection, "SELECT * FROM collector_secret.oauth_token")
     with psycopg.connect(urls["canopy_app"], autocommit=True) as connection:
-        assert connection.execute("SELECT count(*) FROM v_operational_facts").fetchone() == (2,)
+        assert connection.execute("SELECT count(*) FROM v_operational_facts").fetchone() == (0,)
         assert_denied(connection, "SELECT * FROM facts_fact")
         assert_denied(connection, "SELECT * FROM registry_device_seen")
         assert_denied(connection, "UPDATE control_command SET parameters = '{}'")

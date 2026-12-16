@@ -174,8 +174,18 @@ class PolicyPathTests(SimpleTestCase):
         The only `.delete()` calls are on credentials and bookkeeping: a revoked grant row (the audit entry keeps the history),
         OAuth tokens and authorization grants on deactivation, login-throttle rows, the admin logs' 12-month retention trim (the
         database refuses to delete a log entry any younger), and a quantity pattern row (apps.units: application configuration, audited;
-        units and containers are retired, never deleted)."""
-        sanctioned = {"apps/core/throttle.py": 2, "apps/access/services.py": 1, "apps/oidc/services.py": 2, "apps/logs/services.py": 1, "apps/units/services.py": 1}
+        units and containers are retired, never deleted). Moab also deletes cleared or expired board state, owner-deleted
+        document uploads and their staged tables, and the previous generated leaderboard standings."""
+        sanctioned = {
+            "apps/core/throttle.py": 2,
+            "apps/access/services.py": 1,
+            "apps/oidc/services.py": 2,
+            "apps/logs/services.py": 1,
+            "apps/units/services.py": 1,
+            "apps/moab/boards/services.py": 2,
+            "apps/moab/documents/services.py": 1,
+            "apps/moab/leaderboard/services.py": 1,
+        }
         seen = {}
         for rel, tree in local_sources():
             for node in ast.walk(tree):

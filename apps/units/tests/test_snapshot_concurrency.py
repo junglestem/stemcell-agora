@@ -7,7 +7,6 @@ import threading
 from unittest import mock
 
 from django.db import connection
-from django.test import TransactionTestCase
 
 from apps.units import services as units
 from apps.units.models import Unit
@@ -18,23 +17,7 @@ GAL = dict(code="gal", name="Gallon", name_plural="Gallons", symbol="gal", int_d
 LB = dict(code="lb", name="Pound", name_plural="Pounds", symbol="lb", int_digits=6, scale=1, step="1", min_value="0")
 
 
-class SnapshotConcurrencyTests(TransactionTestCase):
-    GUARDS = """SELECT c.relname, t.tgname FROM pg_trigger t JOIN pg_class c ON c.oid = t.tgrelid
-                WHERE t.tgfoid = 'agora_forbid_change'::regproc AND (t.tgtype & 32) = 32"""  # tgtype bit 32: fires on TRUNCATE
-
-    def _set_guards(self, action):
-        with connection.cursor() as cur:
-            cur.execute(self.GUARDS)
-            for table, trigger in cur.fetchall():
-                cur.execute(f'ALTER TABLE "{table}" {action} TRIGGER "{trigger}"')
-
-    def _fixture_teardown(self):
-        self._set_guards("DISABLE")
-        try:
-            super()._fixture_teardown()
-        finally:
-            self._set_guards("ENABLE")
-
+class SnapshotConcurrencyTests(testkit.RealCommitTestCase):
     def setUp(self):
         self.w = testkit.World()
         self.owner = self.w.olive

@@ -13,7 +13,7 @@ from django.core.management import call_command
 from django.core.management.base import CommandError
 from django.db import connection
 from django.db.migrations.loader import MigrationLoader
-from django.test import TestCase, TransactionTestCase
+from django.test import TestCase
 
 from apps.access import services as access
 from apps.access.models import AuditEntry, Grant
@@ -412,26 +412,7 @@ class RestoreSoleTenantTests(TestCase):
         self.assertEqual((AuditEntry.objects.count(), Grant.objects.count()), counts)
 
 
-class RestoreSoleTenantConcurrencyTests(TransactionTestCase):
-    """Two overlapping repair runs, each on its own database connection (so each really is a separate transaction). The append-only
-    tables refuse TRUNCATE, which is how a TransactionTestCase resets the database, so those guards are lifted around that reset only."""
-
-    GUARDS = """SELECT c.relname, t.tgname FROM pg_trigger t JOIN pg_class c ON c.oid = t.tgrelid
-                WHERE t.tgfoid = 'agora_forbid_change'::regproc AND (t.tgtype & 32) = 32"""  # tgtype bit 32: fires on TRUNCATE
-
-    def _set_guards(self, action):
-        with connection.cursor() as cur:
-            cur.execute(self.GUARDS)
-            for table, trigger in cur.fetchall():
-                cur.execute(f'ALTER TABLE "{table}" {action} TRIGGER "{trigger}"')
-
-    def _fixture_teardown(self):
-        self._set_guards("DISABLE")
-        try:
-            super()._fixture_teardown()
-        finally:
-            self._set_guards("ENABLE")
-
+class RestoreSoleTenantConcurrencyTests(testkit.RealCommitTestCase):
     def test_overlapping_runs_with_different_slugs_repair_once_and_the_loser_changes_nothing(self):
         tenant, *_ = RestoreSoleTenantTests.retired_sole_tenant(self)
         first_in, second_at_lock, release_first = threading.Event(), threading.Event(), threading.Event()

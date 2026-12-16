@@ -3,12 +3,10 @@ from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
 from unittest import mock
 
-from django.db import connection
-from django.test import TransactionTestCase
-
 from apps.outbox.models import OutboxMessage
 from apps.workflow import handlers
 from apps.workflow.models import ProcessDefinition
+from config.testkit import RealCommitTestCase as RealCommitTestCase
 from config.testkit import World
 
 from . import bpmn
@@ -68,24 +66,3 @@ def clock_ahead(**delta):
 
     with mock.patch("SpiffWorkflow.bpmn.specs.event_definitions.timer.datetime", Shifted):
         yield
-
-
-class RealCommitTestCase(TransactionTestCase):
-    """Real commits and one connection per thread. The append-only tables refuse TRUNCATE, which is how a TransactionTestCase resets
-    the database, so those guards are lifted around that reset only (the same shape as apps/units/tests/test_snapshot_concurrency.py)."""
-
-    GUARDS = """SELECT c.relname, t.tgname FROM pg_trigger t JOIN pg_class c ON c.oid = t.tgrelid
-                WHERE t.tgfoid = 'agora_forbid_change'::regproc AND (t.tgtype & 32) = 32"""  # tgtype bit 32: fires on TRUNCATE
-
-    def _set_guards(self, action):
-        with connection.cursor() as cur:
-            cur.execute(self.GUARDS)
-            for table, trigger in cur.fetchall():
-                cur.execute(f'ALTER TABLE "{table}" {action} TRIGGER "{trigger}"')
-
-    def _fixture_teardown(self):
-        self._set_guards("DISABLE")
-        try:
-            super()._fixture_teardown()
-        finally:
-            self._set_guards("ENABLE")

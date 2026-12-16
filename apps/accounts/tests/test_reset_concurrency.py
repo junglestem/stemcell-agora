@@ -10,12 +10,11 @@ import time
 from unittest import mock
 
 from django.db import connection
-from django.test import TransactionTestCase
 
 from apps.accounts import services as accounts
 from apps.accounts.models import ResetCode
 from apps.outbox.models import OutboxMessage
-from config.testkit import PASSWORD
+from config.testkit import PASSWORD, RealCommitTestCase
 
 CODE = re.compile(r"\b([A-Z2-9]{4}-[A-Z2-9]{4})\b")
 NEW_PASSWORD = "a brand new passphrase 77"
@@ -25,26 +24,7 @@ def _entitled(user):
     return True
 
 
-class ResetConcurrencyTests(TransactionTestCase):
-    """Two overlapping reset operations, each on its own connection. The append-only tables refuse TRUNCATE, which is how a
-    TransactionTestCase resets the database, so those guards are lifted around that reset only."""
-
-    GUARDS = """SELECT c.relname, t.tgname FROM pg_trigger t JOIN pg_class c ON c.oid = t.tgrelid
-                WHERE t.tgfoid = 'agora_forbid_change'::regproc AND (t.tgtype & 32) = 32"""  # tgtype bit 32: fires on TRUNCATE
-
-    def _set_guards(self, action):
-        with connection.cursor() as cur:
-            cur.execute(self.GUARDS)
-            for table, trigger in cur.fetchall():
-                cur.execute(f'ALTER TABLE "{table}" {action} TRIGGER "{trigger}"')
-
-    def _fixture_teardown(self):
-        self._set_guards("DISABLE")
-        try:
-            super()._fixture_teardown()
-        finally:
-            self._set_guards("ENABLE")
-
+class ResetConcurrencyTests(RealCommitTestCase):
     def setUp(self):
         self.user = accounts.create_user("ann@acme.example", "Ann", PASSWORD)
 

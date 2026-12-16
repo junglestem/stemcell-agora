@@ -304,7 +304,7 @@ def verify_view_dependencies(cursor, oid, name):
     """, (oid,))
     allowed = {name}
     if name in {"v_shared_facts", "v_operational_facts"}:
-        allowed.update((*FACTS, "v_shared_facts"))
+        allowed.update((*FACTS, "v_shared_facts", "tenancy_orgnode", "tenancy_tenant"))
     else:
         allowed.add(name.removeprefix("v_"))
     require(all(schema == "public" and table in allowed for schema, table in cursor.fetchall()),

@@ -15,10 +15,14 @@ def is_secret_key(key):
     return bool(_SECRET.search(str(key).replace("-", "_")))
 
 
-def redact(value):
-    """Return a JSON-ready copy. A non-empty secret becomes ``{"present": true}``."""
+def redact(value, *, keep_decimals=False):
+    """Return a JSON-ready copy. A non-empty secret becomes ``{"present": true}``.
+
+    ``keep_decimals`` leaves a Decimal unchanged. The persistence guard compares that number
+    before ``format(value, "f")``. Other callers still receive the fixed-point text.
+    """
     if isinstance(value, Decimal):
-        return format(value, "f")
+        return value if keep_decimals else format(value, "f")
     if isinstance(value, datetime):
         return value.isoformat()
     if isinstance(value, date):
@@ -29,10 +33,10 @@ def redact(value):
             if is_secret_key(key):
                 out[str(key)] = {"present": True} if item not in (None, "", [], {}) else None
             else:
-                out[str(key)] = redact(item)
+                out[str(key)] = redact(item, keep_decimals=keep_decimals)
         return out
     if isinstance(value, (list, tuple)):
-        return [redact(item) for item in value]
+        return [redact(item, keep_decimals=keep_decimals) for item in value]
     if isinstance(value, (str, int, float, bool)) or value is None:
         return value
     return str(value)

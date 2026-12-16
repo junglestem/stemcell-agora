@@ -379,6 +379,52 @@ class SchedulerTests(TestCase):
         self.assertIs(payload["ok"], True)
         self.assertEqual(stored_cursor, {"sample": "", "page": 3})
 
+    def test_a_fractional_json_decimal_matching_a_credential_is_not_stored(self):
+        accounts = (
+            '{"accounts":[{"account_id":"acc-home","name":"Checking","balances":{"current":19.95}}],'
+            '"item":{"item_id":"item-home"}}'
+        )
+        sync = (
+            '{"added":[{"transaction_id":"tx-home","account_id":"acc-home",'
+            '"amount":123456.0,"fee":123456.50,"ordinary":19.95}],'
+            '"modified":[],"removed":[],"next_cursor":"done","has_more":false}'
+        )
+
+        def handler(method, url, kwargs):
+            if url.endswith("/accounts/get"):
+                return 200, accounts, None
+            if url.endswith("/transactions/sync"):
+                return 200, sync, None
+            raise AssertionError(url)
+
+        for secret in ("0123456", "123456"):
+            self._enable("plaid", {"account": "item-home"}, {"PLAID_ENVIRONMENT": "sandbox"})
+            with connection.cursor() as cursor:
+                cursor.execute("UPDATE facts_endpoint SET latest_settled_fact_id = NULL")
+                cursor.execute("DELETE FROM facts_fact")
+                cursor.execute("DELETE FROM facts_endpoint")
+            dispatch_due(connection, now=self.now, environ={
+                "PLAID_CLIENT_ID": "client-id", "PLAID_SECRET": secret, "PLAID_ACCESS_TOKEN": "access-token",
+            }, transport=_Transport(handler))
+            with connection.cursor() as cursor:
+                cursor.execute("""
+                    SELECT f.source_record, f.payload::text
+                    FROM facts_fact f
+                    JOIN facts_endpoint e ON e.id = f.endpoint_id
+                    WHERE e.integration_key = 'plaid'
+                """)
+                stored = {source: json.loads(payload) for source, payload in cursor.fetchall()}
+            self.assertEqual(stored["tx-home"]["amount"], "")
+            self.assertEqual(stored["tx-home"]["fee"], "123456.50")
+            self.assertEqual(stored["tx-home"]["ordinary"], "19.95")
+            self.assertEqual(stored["acc-home"]["balances"]["current"], "19.95")
+            dumped = json.dumps(stored)
+            self.assertNotIn("0123456", dumped)
+            self.assertNotIn("123456.0", dumped)
+            self.assertNotIn('"123456"', dumped)
+            self.assertNotIn("access-token", dumped)
+            self.assertNotIn("client-id", dumped)
+
     def test_a_runtime_bearer_token_is_absent_from_the_staged_read(self):
         secret = "s3cr3t"
         self._enable("nodered", {}, {"NODERED_URL": "https://nodered.example.test"})

@@ -122,6 +122,36 @@ class GuardTests(SimpleTestCase):
         self.assertNotIn(secret, json.dumps(payload))
         self.assertEqual(guard({"n": 1, "ok": True}, ["1"]), {"n": "", "ok": True})
 
+    def test_a_decimal_is_compared_before_it_is_formatted(self):
+        leading = guard({
+            "amount": Decimal("123456.0"),
+            "also": 123456.0,
+            "fee": Decimal("123456.50"),
+            "ordinary": Decimal("19.95"),
+            "nested": {"n": Decimal("123456.0")},
+            "ports": 7,
+            "ok": True,
+        }, ["0123456"])
+        self.assertEqual(leading["amount"], "")
+        self.assertEqual(leading["also"], "")
+        self.assertEqual(leading["fee"], "123456.50")
+        self.assertEqual(leading["ordinary"], "19.95")
+        self.assertEqual(leading["nested"]["n"], "")
+        self.assertEqual(leading["ports"], 7)
+        self.assertIs(leading["ok"], True)
+        self.assertNotIn("0123456", json.dumps(leading))
+        self.assertNotIn("123456.0", json.dumps(leading))
+        plain = guard({
+            "amount": Decimal("123456.0"),
+            "fee": Decimal("123456.50"),
+            "ordinary": Decimal("19.95"),
+            "cursor": {"sample": Decimal("123456.0"), "page": Decimal("3.5")},
+        }, ["123456"])
+        self.assertEqual(plain["amount"], "")
+        self.assertEqual(plain["fee"], "123456.50")
+        self.assertEqual(plain["ordinary"], "19.95")
+        self.assertEqual(plain["cursor"], {"sample": "", "page": "3.5"})
+
 
 class ScopeTests(SimpleTestCase):
     def test_an_untagged_source_identity_is_rejected_when_the_binding_is_empty(self):

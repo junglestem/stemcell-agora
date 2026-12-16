@@ -4,8 +4,10 @@ Field-name redaction is not enough: a Node-RED flow, a header pair, or a URL can
 credential under a name that is not a secret, and the credential can be the key itself.
 Staging runs every payload, identifier, and cursor through this guard. A short credential is
 removed even when it sits inside a longer value. A JSON number is removed when it is the
-numeric value of a credential, and other numbers stay. Flow nodes use a separate allowlist
-because the rest of a node is free-form text. Runtime tokens and session cookies join the same list.
+numeric value of a credential, and other numbers stay. A Decimal is compared before it is
+formatted, so a match is removed whole and any other decimal keeps its fixed-point text.
+Flow nodes use a separate allowlist because the rest of a node is free-form text. Runtime
+tokens and session cookies join the same list.
 """
 import re
 from decimal import Decimal
@@ -44,7 +46,7 @@ def project_flow_node(node):
 
 def guard(value, secrets):
     """A JSON-ready copy with collector credential values removed from keys and values."""
-    return _guard(redact(value), _secrets(secrets))
+    return _guard(redact(value, keep_decimals=True), _secrets(secrets))
 
 
 def guard_text(value, secrets):
@@ -64,6 +66,9 @@ def _secrets(secrets):
 
 
 def _guard(value, secrets):
+    if isinstance(value, Decimal):
+        # Compare before format(). "0123456" equals 123456.0, and "123456" must not turn 123456.50 into ".50".
+        return "" if _number_is_secret(value, secrets) else format(value, "f")
     if isinstance(value, str):
         return _scrub_string(value, secrets)
     # bool is an int. A flag must not be treated as the number 0 or 1.
@@ -102,7 +107,7 @@ def _redact_header(value):
 def _number_is_secret(value, secrets):
     """True when this number is a credential, not merely a number that shares some of its digits."""
     try:
-        numeric = Decimal(str(value))
+        numeric = value if isinstance(value, Decimal) else Decimal(str(value))
     except (ArithmeticError, ValueError):
         return False
     if not numeric.is_finite():

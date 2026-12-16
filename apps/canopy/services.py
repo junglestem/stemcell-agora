@@ -1,0 +1,748 @@
+"""Canopy's seam. Callers pass the authenticated user (and the request when a break-glass
+session may apply). Scope is taken from the access catalog, never from a caller-supplied
+principal. Registry writes hit the Phase A tables. Telemetry is read and never written.
+Publishing a command updates the draft row; it does not open a broker connection.
+"""
+from __future__ import annotations
+
+import json
+import uuid
+from datetime import timedelta
+from decimal import Decimal, InvalidOperation
+
+from django.core.exceptions import ValidationError
+from django.db import IntegrityError, connections, router, transaction
+from django.utils import timezone
+
+from apps.access import services as access
+from apps.breakglass import services as breakglass
+from apps.locations import services as locations
+from apps.tenancy import services as tenancy
+
+from . import credentials, grafana
+from .models import (
+    ControlCommand,
+    ControlCommandAudit,
+    ControlEndpoint,
+    Device,
+    DeviceCredential,
+    DeviceType,
+    Gateway,
+    GeneratedDashboard,
+    Metric,
+    NotificationRoute,
+    NotificationTarget,
+    Sensor,
+    Twin,
+    TwinThreshold,
+    WebhookSource,
+)
+from .validators import validate_identifier, validate_metric_key, validate_slug
+
+CANOPY_TIERS = frozenset({"tenant_owner", "tenant_admin"})
+TIER_RANK = {"tenant_admin": 1, "tenant_owner": 2}
+SECRET_KEYS = frozenset({"password", "secret", "token"})
+TOPIC_TEMPLATE = "canopy/cmd/{identifier}/{endpoint_slug}"
+
+
+class Missing(LookupError):
+    """Absent and not-allowed are the same answer."""
+
+
+class Refused(Exception):
+    def __init__(self, error_class: str):
+        self.error_class = error_class
+        super().__init__(error_class)
+
+
+def _atomic(model):
+    """Canopy writes use the canopy connection. `atomic()` without `using` would open the dummy default."""
+    return transaction.atomic(using=router.db_for_write(model))
+
+
+def _breakglass(request) -> bool:
+    return request is not None and breakglass.active_session(request)
+
+
+def _tier(user) -> str:
+    if not getattr(user, "is_authenticated", False) or not getattr(user, "is_active", False):
+        return ""
+    tier, _rights = access.access_resolver().access_for(user.pk)
+    tier = tier or ""
+    return tier if tier in CANOPY_TIERS else ""
+
+
+def _identity(user, request):
+    if _breakglass(request):
+        marker = request.session.get("breakglass") or {}
+        return f"breakglass:{marker.get('id', '')}", "", "tenant_owner"
+    if not getattr(user, "is_authenticated", False):
+        return "", "", ""
+    return str(user.pk), getattr(user, "email", ""), _tier(user)
+
+
+def _ip(request) -> str:
+    if request is None:
+        return ""
+    return request.META.get("REMOTE_ADDR", "") or ""
+
+
+def _request_id(request) -> str:
+    if request is None:
+        return ""
+    return request.META.get("HTTP_X_REQUEST_ID", "") or ""
+
+
+def _location_ids(user, request) -> set | None:
+    """None means every location (break-glass). An empty set means none."""
+    if _breakglass(request):
+        return None
+    if not _tier(user):
+        return set()
+    found = set()
+    for tenant in access.visible_tenants(user):
+        for loc in locations.list_locations(user, tenant, include_archived=True):
+            found.add(loc.pk)
+    return found
+
+
+def _require_location(user, request, location_id, *, write: bool):
+    if _breakglass(request):
+        loc = locations.location_row(location_id)
+        if loc is None or (write and loc.archived_at is not None):
+            raise Missing
+        return loc
+    if not _tier(user):
+        raise Missing
+    loc = locations.get_location(user, location_id)
+    if loc is None or (write and loc.archived_at is not None):
+        raise Missing
+    if write and not access.can(user, loc.tenant, "data.update", loc.node):
+        raise Missing
+    return loc
+
+
+def _org_node_id(loc) -> str:
+    if loc.node_id:
+        return str(loc.node_id)
+    return str(tenancy.root_of(loc.tenant).pk)
+
+
+def _clean(validator, value):
+    try:
+        validator(value)
+    except ValidationError as exc:
+        raise Refused("invalid") from exc
+
+
+def _gateways(user, request):
+    ids = _location_ids(user, request)
+    qs = Gateway.objects.all()
+    if ids is None:
+        return qs
+    return qs.filter(location_id__in=ids)
+
+
+def _devices(user, request):
+    ids = _location_ids(user, request)
+    qs = Device.objects.select_related("gateway", "device_type")
+    if ids is None:
+        return qs
+    return qs.filter(gateway__location_id__in=ids)
+
+
+def _twins(user, request):
+    ids = _location_ids(user, request)
+    qs = Twin.objects.all()
+    if ids is None:
+        return qs
+    return qs.filter(location_id__in=ids)
+
+
+def _device(user, request, device_id) -> Device:
+    device = _devices(user, request).filter(pk=device_id).first()
+    if device is None:
+        raise Missing
+    return device
+
+
+def _twin(user, request, twin_id) -> Twin:
+    twin = _twins(user, request).filter(pk=twin_id).first()
+    if twin is None:
+        raise Missing
+    return twin
+
+
+def list_gateways(user, request=None):
+    return list(_gateways(user, request))
+
+
+def list_devices(user, request=None):
+    return list(_devices(user, request))
+
+
+def list_twins(user, request=None):
+    return list(_twins(user, request))
+
+
+def list_device_types(user, request=None):
+    if _location_ids(user, request) == set():
+        return []
+    return list(DeviceType.objects.all())
+
+
+def reachable(user, request=None) -> bool:
+    """The Canopy door: a tenant owner, a tenant administrator, or the instance break-glass session."""
+    return _breakglass(request) or bool(_tier(user))
+
+
+def actor_locations(user, request=None):
+    """Locations the actor may bind. Break-glass has already been accepted as the instance owner."""
+    if not reachable(user, request):
+        return []
+    if _breakglass(request):
+        return locations.location_rows()
+    found = []
+    for tenant in access.visible_tenants(user):
+        found.extend(locations.list_locations(user, tenant))
+    return found
+
+
+def list_commands(user, request=None):
+    if not reachable(user, request):
+        return []
+    device_ids = _devices(user, request).values_list("pk", flat=True)
+    return list(ControlCommand.objects.filter(device_id__in=device_ids, status="draft").order_by("-created_at"))
+
+
+def create_device_type(user, *, key, label, request=None):
+    if not (_breakglass(request) or _tier(user)):
+        raise Missing
+    _clean(validate_slug, key)
+    if not str(label).strip():
+        raise Refused("invalid")
+    try:
+        with _atomic(DeviceType):
+            return DeviceType.objects.create(key=key, label=str(label).strip())
+    except IntegrityError as exc:
+        raise Refused("duplicate") from exc
+
+
+def create_gateway(user, *, location_id, identifier, request=None):
+    loc = _require_location(user, request, location_id, write=True)
+    _clean(validate_identifier, identifier)
+    try:
+        with _atomic(Gateway):
+            return Gateway.objects.create(location=loc, identifier=identifier)
+    except IntegrityError as exc:
+        raise Refused("duplicate") from exc
+
+
+def create_device(user, *, device_type_key, gateway_id, identifier, control_enabled=False, request=None):
+    if not (_breakglass(request) or _tier(user)):
+        raise Missing
+    gateway = _gateways(user, request).filter(pk=gateway_id).first()
+    if gateway is None:
+        raise Missing
+    _require_location(user, request, gateway.location_id, write=True)
+    device_type = DeviceType.objects.filter(key=device_type_key).first()
+    if device_type is None:
+        raise Missing
+    _clean(validate_identifier, identifier)
+    try:
+        with _atomic(Device):
+            return Device.objects.create(
+                device_type=device_type, gateway=gateway, identifier=identifier,
+                control_enabled=bool(control_enabled),
+            )
+    except IntegrityError as exc:
+        raise Refused("duplicate") from exc
+
+
+def create_twin(user, *, location_id, label, request=None):
+    loc = _require_location(user, request, location_id, write=True)
+    if not str(label).strip():
+        raise Refused("invalid")
+    return Twin.objects.create(location=loc, label=str(label).strip())
+
+
+def create_sensor(user, *, device_id, key, twin_id=None, request=None):
+    device = _device(user, request, device_id)
+    _require_location(user, request, device.gateway.location_id, write=True)
+    twin = None
+    if twin_id is not None:
+        twin = _twin(user, request, twin_id)
+        if twin.location_id != device.gateway.location_id:
+            raise Refused("location_mismatch")
+    _clean(validate_metric_key, key)
+    try:
+        with _atomic(Sensor):
+            return Sensor.objects.create(device=device, twin=twin, key=key)
+    except IntegrityError as exc:
+        raise Refused("duplicate") from exc
+
+
+def create_metric(user, *, device_type_key, key, unit, request=None):
+    if not (_breakglass(request) or _tier(user)):
+        raise Missing
+    device_type = DeviceType.objects.filter(key=device_type_key).first()
+    if device_type is None:
+        raise Missing
+    _clean(validate_metric_key, key)
+    if not str(unit).strip():
+        raise Refused("invalid")
+    try:
+        with _atomic(Metric):
+            return Metric.objects.create(device_type=device_type, key=key, unit=str(unit).strip())
+    except IntegrityError as exc:
+        raise Refused("duplicate") from exc
+
+
+def set_threshold(user, *, twin_id, metric_key, lower=None, upper=None, request=None):
+    twin = _twin(user, request, twin_id)
+    _require_location(user, request, twin.location_id, write=True)
+    metric = Metric.objects.filter(key=metric_key).first()
+    if metric is None:
+        raise Missing
+    lower_n = _bound(lower)
+    upper_n = _bound(upper)
+    if lower_n is None and upper_n is None:
+        raise Refused("invalid")
+    if lower_n is not None and upper_n is not None and lower_n > upper_n:
+        raise Refused("invalid")
+    row, _created = TwinThreshold.objects.update_or_create(
+        twin=twin, metric=metric, defaults={"lower_bound": lower_n, "upper_bound": upper_n},
+    )
+    return row
+
+
+def _bound(value):
+    if value is None or value == "":
+        return None
+    number = _decimal(value)
+    if number is None:
+        raise Refused("invalid")
+    return number
+
+
+def create_notification_target(user, *, address, request=None):
+    if not (_breakglass(request) or _tier(user)):
+        raise Missing
+    address = str(address).strip()
+    if "@" not in address and not address.startswith("https://"):
+        raise Refused("invalid")
+    return NotificationTarget.objects.create(address=address)
+
+
+def route_threshold(user, *, threshold_id, target_id, request=None):
+    threshold = TwinThreshold.objects.select_related("twin").filter(pk=threshold_id).first()
+    if threshold is None or _twin(user, request, threshold.twin_id) is None:
+        raise Missing
+    _require_location(user, request, threshold.twin.location_id, write=True)
+    target = NotificationTarget.objects.filter(pk=target_id).first()
+    if target is None:
+        raise Missing
+    row, _created = NotificationRoute.objects.get_or_create(threshold=threshold, target=target)
+    return row
+
+
+def issue_device_credential(user, device_id, request=None) -> str:
+    device = _device(user, request, device_id)
+    _require_location(user, request, device.gateway.location_id, write=True)
+    password = credentials.new_mqtt_password()
+    digest = credentials.hash_mqtt_password(password)
+    DeviceCredential.objects.update_or_create(device=device, defaults={"credential_digest": digest})
+    return password
+
+
+def create_webhook_source(user, *, device_id, source_key, request=None) -> str:
+    device = _device(user, request, device_id)
+    _require_location(user, request, device.gateway.location_id, write=True)
+    _clean(validate_slug, source_key)
+    token = credentials.new_webhook_token()
+    try:
+        with _atomic(WebhookSource):
+            WebhookSource.objects.create(
+                device=device, source_key=source_key, verification_digest=credentials.hash_webhook_token(token),
+            )
+    except IntegrityError as exc:
+        raise Refused("duplicate") from exc
+    return token
+
+
+def declare_endpoint(user, *, device_id, endpoint_key, parameter_schema, min_tier, ack_timeout_seconds,
+                     step_up_required=False, active=False, topic_template=TOPIC_TEMPLATE, request=None):
+    device = _device(user, request, device_id)
+    _require_location(user, request, device.gateway.location_id, write=True)
+    _clean(validate_slug, endpoint_key)
+    if min_tier not in TIER_RANK:
+        raise Refused("invalid")
+    try:
+        timeout = int(ack_timeout_seconds)
+    except (TypeError, ValueError) as exc:
+        raise Refused("invalid") from exc
+    if timeout <= 0:
+        raise Refused("invalid")
+    schema = _schema(parameter_schema)
+    if "{identifier}" not in topic_template or "{endpoint_slug}" not in topic_template:
+        raise Refused("topic_template")
+    try:
+        with _atomic(ControlEndpoint):
+            return ControlEndpoint.objects.create(
+                device=device, endpoint_key=endpoint_key, parameter_schema=schema,
+                topic_template=topic_template, active=bool(active), min_tier=min_tier,
+                step_up_required=bool(step_up_required), ack_timeout_seconds=timeout,
+            )
+    except IntegrityError as exc:
+        raise Refused("duplicate") from exc
+
+
+def measurements(user, twin_id, request=None):
+    twin = _twin(user, request, twin_id)
+    alias = router.db_for_read(Twin)
+    with connections[alias].cursor() as cursor:
+        cursor.execute(
+            """
+            SELECT metric, value, ts FROM telemetry_measurement
+            WHERE twin_id = %s ORDER BY ts DESC LIMIT 50
+            """,
+            [twin.pk],
+        )
+        rows = cursor.fetchall()
+    return [{"metric": metric, "value": value, "ts": ts} for metric, value, ts in rows]
+
+
+def draft_command(user, *, device_id, endpoint_key, parameters, reason, request=None) -> ControlCommand:
+    device = _device(user, request, device_id)
+    endpoint = ControlEndpoint.objects.filter(device=device, endpoint_key=endpoint_key).first()
+    if endpoint is None:
+        raise Missing
+    loc = _require_location(user, request, device.gateway.location_id, write=True)
+    if not str(reason).strip():
+        raise Refused("invalid")
+    error, validated = _command_gate(user, request, device, endpoint, loc, parameters, status="draft", expires_at=None)
+    command_id = uuid.uuid4()
+    target = _target_snapshot(device, endpoint, loc)
+    if error:
+        _audit(command_id=command_id, event="denied", user=user, request=request, error_class=error,
+               target_snapshot=target, command_snapshot=_safe_snapshot(error, endpoint_key, validated))
+        raise Refused(error)
+    now = timezone.now()
+    snapshot = _pre_state(device)
+    with _atomic(ControlCommand):
+        command = ControlCommand.objects.create(
+            id=command_id, device_id=device.pk, endpoint_key=endpoint.endpoint_key,
+            actor_sub=_identity(user, request)[0], topic=_topic(device, endpoint),
+            parameters=validated, pre_state_snapshot=snapshot, reason=str(reason).strip(),
+            status="draft", created_at=now, expires_at=now + timedelta(minutes=15),
+            published_at=None, cancelled_at=None, dispatched_at=None, broker_acked_at=None,
+            device_acked_at=None, last_error_class=None, retry_count=0,
+        )
+        _audit(command_id=command.id, event="drafted", user=user, request=request,
+               target_snapshot=target, command_snapshot={"endpoint_key": endpoint.endpoint_key, "parameters": validated})
+    return command
+
+
+def publish_command(user, command_id, request=None) -> ControlCommand:
+    return _transition(user, command_id, request, published=True)
+
+
+def cancel_command(user, command_id, request=None) -> ControlCommand:
+    return _transition(user, command_id, request, published=False)
+
+
+def broker_files(user, request=None) -> dict:
+    """Mosquitto passwd and acl rendered from the registry. Nothing here dials the broker.
+
+    agora-collector is the only writer on canopy/cmd/#. A device reads its own command
+    topics only when control is enabled.
+    """
+    if _location_ids(user, request) == set():
+        return {"passwd": "", "acl": ""}
+    passwd = []
+    acl = ["user agora-collector", "topic write canopy/cmd/#", ""]
+    for device in _devices(user, request).order_by("identifier"):
+        cred = DeviceCredential.objects.filter(device=device).first()
+        if cred is not None:
+            passwd.append(f"{device.identifier}:{cred.credential_digest}")
+        if device.control_enabled:
+            acl.append(f"user {device.identifier}")
+            acl.append(f"topic read canopy/cmd/{device.identifier}/#")
+            acl.append("")
+    return {"passwd": "\n".join(passwd) + ("\n" if passwd else ""), "acl": "\n".join(acl)}
+
+
+def generate_grafana(user, request=None) -> dict:
+    if _location_ids(user, request) == set():
+        raise Missing
+    twins = list(_twins(user, request))
+    thresholds = TwinThreshold.objects.select_related("metric", "twin").filter(twin_id__in=[twin.pk for twin in twins])
+    routes = NotificationRoute.objects.select_related("target").filter(threshold__in=thresholds)
+    scope = _location_ids(user, request)
+    previous_rows = GeneratedDashboard.objects.all() if scope is None else GeneratedDashboard.objects.filter(location_id__in=scope)
+    previous = {row.twin_id: row.uid for row in previous_rows}
+    rendered = grafana.bundle(
+        twins=[{"id": twin.pk, "label": twin.label} for twin in twins],
+        thresholds=[{
+            "id": row.pk, "twin_id": row.twin_id, "twin_label": row.twin.label,
+            "metric": row.metric.key, "lower": row.lower_bound, "upper": row.upper_bound,
+        } for row in thresholds],
+        contacts=[{"threshold_id": route.threshold_id, "address": route.target.address} for route in routes],
+        previous_uids=previous,
+        database=_database_name(),
+    )
+    places = {twin.pk: twin.location_id for twin in twins}
+    with _atomic(GeneratedDashboard):
+        GeneratedDashboard.objects.filter(uid__in=rendered["removed"]).delete()
+        for twin_id, uid in rendered["live"].items():
+            GeneratedDashboard.objects.update_or_create(
+                twin_id=twin_id, defaults={"uid": uid, "location_id": places[twin_id]},
+            )
+    return rendered["files"]
+
+
+def _database_name() -> str:
+    from django.conf import settings
+    for alias in ("agora_app", "default"):
+        name = settings.DATABASES.get(alias, {}).get("NAME")
+        if name:
+            return str(name)
+    return "agora"
+
+
+def _transition(user, command_id, request, *, published: bool) -> ControlCommand:
+    try:
+        command_uuid = uuid.UUID(str(command_id))
+    except (TypeError, ValueError) as exc:
+        raise Missing from exc
+    command = ControlCommand.objects.filter(pk=command_uuid).first()
+    if command is None:
+        raise Missing
+    device = _devices(user, request).filter(pk=command.device_id).first()
+    if device is None:
+        raise Missing
+    endpoint = ControlEndpoint.objects.filter(device=device, endpoint_key=command.endpoint_key).first()
+    if endpoint is None:
+        raise Missing
+    loc = _require_location(user, request, device.gateway.location_id, write=True)
+    if not published:
+        error = None if command.status == "draft" and command.expires_at > timezone.now() else "draft_expired"
+    else:
+        error, _validated = _command_gate(
+            user, request, device, endpoint, loc, command.parameters,
+            status=command.status, expires_at=command.expires_at,
+        )
+    target = _target_snapshot(device, endpoint, loc)
+    if error:
+        _audit(command_id=command.id, event="denied", user=user, request=request, error_class=error,
+               target_snapshot=target, command_snapshot={"endpoint_key": command.endpoint_key})
+        raise Refused(error)
+    now = timezone.now()
+    status = "published" if published else "cancelled"
+    alias = router.db_for_write(ControlCommand)
+    try:
+        with transaction.atomic(using=alias):
+            _audit(
+                command_id=command.id, event=status if published else "cancelled", user=user, request=request,
+                target_snapshot=target, command_snapshot={"endpoint_key": command.endpoint_key, "topic": command.topic},
+            )
+            with connections[alias].cursor() as cursor:
+                cursor.execute("SELECT current_user")
+                switched = cursor.fetchone()[0] != "canopy_app"
+                if switched:
+                    cursor.execute("SET LOCAL ROLE canopy_app")
+                if published:
+                    cursor.execute(
+                        """UPDATE control_command SET status = 'published', published_at = %s
+                           WHERE id = %s AND status = 'draft'""",
+                        [now, command.id],
+                    )
+                else:
+                    cursor.execute(
+                        """UPDATE control_command SET status = 'cancelled', cancelled_at = %s
+                           WHERE id = %s AND status = 'draft'""",
+                        [now, command.id],
+                    )
+                if cursor.rowcount != 1:
+                    raise Refused("draft_expired")
+                if switched:
+                    cursor.execute("RESET ROLE")
+    except Refused as exc:
+        _audit(command_id=command.id, event="denied", user=user, request=request, error_class=exc.error_class,
+               target_snapshot=target, command_snapshot={"endpoint_key": command.endpoint_key})
+        raise
+    except IntegrityError as exc:
+        _audit(command_id=command.id, event="denied", user=user, request=request, error_class="draft_expired",
+               target_snapshot=target, command_snapshot={"endpoint_key": command.endpoint_key})
+        raise Refused("draft_expired") from exc
+    command.refresh_from_db()
+    return command
+
+
+def _command_gate(user, request, device, endpoint, loc, parameters, *, status, expires_at):
+    if _secret_keys(parameters):
+        return "credential_in_body", None
+    try:
+        validated = _parameters(endpoint.parameter_schema, parameters)
+    except Refused as exc:
+        return exc.error_class, None
+    if status not in {"draft", None}:
+        return "draft_expired", validated
+    if expires_at is not None and expires_at <= timezone.now():
+        return "draft_expired", validated
+    if not endpoint.active or not device.control_enabled or not (endpoint.topic_template or "").strip():
+        return "control_disabled", validated
+    tier = _identity(user, request)[2]
+    if TIER_RANK.get(tier, 0) < TIER_RANK[endpoint.min_tier]:
+        return "tier_insufficient", validated
+    node_id = _org_node_id(loc)
+    if not _breakglass(request):
+        _tier_name, rights = access.access_resolver().access_for(user.pk)
+        if node_id not in set(rights.get("update") or []):
+            return "domain_write_denied", validated
+    if endpoint.step_up_required:
+        return "step_up_required", validated
+    try:
+        _topic(device, endpoint)
+    except Refused as exc:
+        return exc.error_class, validated
+    return None, validated
+
+
+def _topic(device, endpoint) -> str:
+    topic = (endpoint.topic_template or "").replace("{identifier}", device.identifier).replace(
+        "{endpoint_slug}", endpoint.endpoint_key)
+    if not topic.startswith("canopy/cmd/") or any(mark in topic for mark in "+# \t"):
+        raise Refused("topic_template")
+    return topic
+
+
+def _schema(schema):
+    if not isinstance(schema, dict) or set(schema) - {"fields"}:
+        raise Refused("parameter_schema")
+    fields = schema.get("fields") or {}
+    if not isinstance(fields, dict):
+        raise Refused("parameter_schema")
+    cleaned = {}
+    for name, spec in fields.items():
+        if _bad_key(name) or not isinstance(spec, dict) or spec.get("type") not in {"decimal", "integer", "enum"}:
+            raise Refused("parameter_schema")
+        if spec["type"] == "enum" and not [value for value in spec.get("values") or [] if isinstance(value, str)]:
+            raise Refused("parameter_schema")
+        cleaned[name] = spec
+    return {"fields": cleaned}
+
+
+def _parameters(schema, parameters):
+    if not isinstance(parameters, dict):
+        raise Refused("parameter_schema")
+    fields = (schema or {}).get("fields") or {}
+    if set(parameters) != set(fields):
+        raise Refused("parameter_schema")
+    validated = {}
+    for name, spec in fields.items():
+        value = parameters[name]
+        kind = spec["type"]
+        if kind == "decimal":
+            number = _decimal(value)
+            if number is None or not _in_range(number, spec):
+                raise Refused("parameter_schema")
+            validated[name] = format(number, "f")
+        elif kind == "integer":
+            if isinstance(value, bool) or not isinstance(value, int) or not _in_range(Decimal(value), spec):
+                raise Refused("parameter_schema")
+            validated[name] = value
+        else:
+            if not isinstance(value, str) or value not in spec.get("values", []):
+                raise Refused("parameter_schema")
+            validated[name] = value
+    return validated
+
+
+def _decimal(value):
+    if isinstance(value, bool) or isinstance(value, float):
+        return None
+    try:
+        number = Decimal(value if isinstance(value, str) else str(value))
+    except (InvalidOperation, ValueError):
+        return None
+    if not number.is_finite():
+        return None
+    return number
+
+
+def _in_range(number: Decimal, spec: dict) -> bool:
+    if "min" in spec and number < Decimal(str(spec["min"])):
+        return False
+    if "max" in spec and number > Decimal(str(spec["max"])):
+        return False
+    return True
+
+
+def _bad_key(name) -> bool:
+    return str(name).lower() in SECRET_KEYS
+
+
+def _secret_keys(value) -> bool:
+    if isinstance(value, dict):
+        return any(_bad_key(key) or _secret_keys(item) for key, item in value.items())
+    if isinstance(value, list):
+        return any(_secret_keys(item) for item in value)
+    return False
+
+
+def _safe_snapshot(error, endpoint_key, validated):
+    if error == "credential_in_body":
+        return {"endpoint_key": endpoint_key}
+    return {"endpoint_key": endpoint_key, "parameters": validated}
+
+
+def _target_snapshot(device, endpoint, loc) -> dict:
+    return {
+        "location_id": str(loc.pk),
+        "org_node_id": _org_node_id(loc),
+        "device_id": device.pk,
+        "identifier": device.identifier,
+        "endpoint_key": endpoint.endpoint_key,
+    }
+
+
+def _pre_state(device) -> dict:
+    sensor_ids = list(device.sensors.values_list("id", flat=True))
+    keys = [device.pk, *sensor_ids]
+    alias = router.db_for_read(Device)
+    with connections[alias].cursor() as cursor:
+        cursor.execute(
+            """
+            SELECT DISTINCT ON (metric) metric, value, ts
+            FROM telemetry_measurement
+            WHERE sensor_id = ANY(%s)
+            ORDER BY metric, ts DESC
+            """,
+            [keys],
+        )
+        rows = cursor.fetchall()
+    return {metric: {"value": value, "ts": ts.isoformat()} for metric, value, ts in rows}
+
+
+def _audit(*, command_id, event, user, request, error_class="", target_snapshot=None, command_snapshot=None, outcome=None):
+    """Insert an audit row without RETURNING. canopy_app may insert the audit and may not read it."""
+    sub, email, tier = _identity(user, request)
+    alias = router.db_for_write(ControlCommandAudit)
+    with connections[alias].cursor() as cursor:
+        cursor.execute(
+            """
+            INSERT INTO control_command_audit (
+                command_id, event, actor_sub, authority_snapshot, target_snapshot,
+                command_snapshot, outcome, error_class
+            ) VALUES (%s, %s, %s, %s::jsonb, %s::jsonb, %s::jsonb, %s::jsonb, %s)
+            """,
+            [
+                command_id, event, sub or None,
+                json.dumps({"email": email, "tier": tier, "source_ip": _ip(request), "request_id": _request_id(request)}),
+                json.dumps(target_snapshot or {}),
+                json.dumps(command_snapshot or {}, default=str),
+                json.dumps(outcome or {}, default=str),
+                error_class or None,
+            ],
+        )

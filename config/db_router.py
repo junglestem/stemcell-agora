@@ -32,6 +32,10 @@ class ModuleRouter:
         if label == "moab" or label.startswith("moab_local_"):
             return "moab_app"
         if label == "canopy" or label.startswith("canopy_"):
+            # Same one-connection fallback Moab uses for moab_app: the test suite has a
+            # single database, so canopy models ride it until CANOPY_APP_DATABASE_URL exists.
+            if settings.AGORA_DB_ALIAS == "default" and "canopy_app" not in settings.DATABASES:
+                return "default"
             return "canopy_app"
         raise ImproperlyConfigured(f"No database route for model {model._meta.label}")
 

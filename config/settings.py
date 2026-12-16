@@ -12,6 +12,8 @@ import warnings
 from pathlib import Path
 from urllib.parse import parse_qs, unquote, urlparse
 
+from config.doors import shared_cookie_domain
+
 BASE_DIR = Path(__file__).resolve().parent.parent
 
 
@@ -65,6 +67,10 @@ ALLOWED_HOSTS = [
     )
     if h
 ]
+# Empty unless this process is the Canopy door. The app stays installed either way (STD-ARCH-12).
+CANOPY_HOST = os.environ.get("CANOPY_HOST", "").strip().lower().split(":")[0]
+if CANOPY_HOST and CANOPY_HOST not in ALLOWED_HOSTS:
+    ALLOWED_HOSTS.append(CANOPY_HOST)
 
 INSTALLED_APPS = [
     "django.contrib.contenttypes",
@@ -90,6 +96,8 @@ INSTALLED_APPS = [
     "apps.console",
     # The engine tier (engines E2, #86): present only when listed. A kernel-only stack omits it and runs unchanged.
     "apps.workflow",
+    # Canopy (Phase C): twin registry, control drafts, Grafana bundle. Its door is CANOPY_HOST.
+    "apps.canopy",
 ]
 
 MIDDLEWARE = [
@@ -101,6 +109,8 @@ MIDDLEWARE = [
     "django.middleware.csrf.CsrfViewMiddleware",
     "django.contrib.auth.middleware.AuthenticationMiddleware",
     "django.middleware.clickjacking.XFrameOptionsMiddleware",
+    # Last, so the session is already loaded. A Canopy host swaps the whole URLconf.
+    "apps.canopy.middleware.CanopyHostMiddleware",
 ]
 
 ROOT_URLCONF = "config.urls"
@@ -231,6 +241,14 @@ AGORA_ISSUER = _issuer(os.environ.get("AGORA_ISSUER", "").strip().rstrip("/"))
 _issuer_host = urlparse(AGORA_ISSUER).hostname
 if _issuer_host and _issuer_host not in ALLOWED_HOSTS:
     ALLOWED_HOSTS.append(_issuer_host)
+
+# One session across agora.<stack>.jstem.io and canopy.<stack>.jstem.io (OQ-G1). Local tests stay host-only.
+_cookie_domain = shared_cookie_domain(CANOPY_HOST, _issuer_host or "")
+if _cookie_domain:
+    SESSION_COOKIE_DOMAIN = _cookie_domain
+    CSRF_COOKIE_DOMAIN = _cookie_domain
+if CANOPY_HOST:
+    CSRF_TRUSTED_ORIGINS = [f"https://{CANOPY_HOST}"]
 
 OIDC_TOKEN_SECONDS = int(os.environ.get("OIDC_TOKEN_SECONDS", "300"))  # access and ID tokens: minutes, so revocation is prompt
 OIDC_RSA_PRIVATE_KEY = _secret("OIDC_RSA_PRIVATE_KEY")  # generated at deploy time (manage.py generate_oidc_key); `check --deploy` demands it

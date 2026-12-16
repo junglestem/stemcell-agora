@@ -79,6 +79,8 @@ def relation_grants(table):
         give("agora_collector", "INSERT")
     if table in REGISTRY + CREDENTIALS + CONTACTS + ["control_endpoint"]:
         give("canopy_app", *DML)
+    if table == "canopy_local.canopy_generated_dashboard":
+        give("canopy_app", *DML)
     if table == "control_command":
         give("canopy_app", "SELECT", "INSERT")
     if table == "control_command_audit":

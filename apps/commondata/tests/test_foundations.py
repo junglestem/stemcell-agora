@@ -4,7 +4,7 @@ from unittest.mock import MagicMock
 from django.contrib.auth import get_user_model
 from django.core.exceptions import ImproperlyConfigured, PermissionDenied
 from django.db import connection
-from django.test import SimpleTestCase, TestCase
+from django.test import SimpleTestCase, TestCase, override_settings
 from django.utils.functional import SimpleLazyObject
 
 from apps.commondata.services import configure_disabled_integration
@@ -61,10 +61,14 @@ class RoutingTests(SimpleTestCase):
     def test_module_aliases_and_unknown_model(self):
         router = ModuleRouter()
         for label, alias in (("accounts", "default"), ("moab_shared", "moab_ro"),
-                             ("moab_local_documents", "moab_app"), ("canopy_registry", "canopy_app")):
+                             ("moab_local_documents", "moab_app"), ("canopy_registry", "default")):
             self.assertEqual(router.db_for_read(self.model(label)), alias)
         for label in ("unrouted", "moab_shared"):
             with self.assertRaises(ImproperlyConfigured):
                 router.db_for_write(self.model(label))
         self.assertTrue(router.allow_migrate("default", "accounts"))
         self.assertFalse(router.allow_migrate("canopy_app", "canopy_registry"))
+
+    @override_settings(AGORA_DB_ALIAS="agora_app")
+    def test_canopy_stays_on_its_role_when_the_web_connection_is_split(self):
+        self.assertEqual(ModuleRouter().db_for_read(self.model("canopy_registry")), "canopy_app")

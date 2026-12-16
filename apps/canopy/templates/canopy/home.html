@@ -1,0 +1,56 @@
+{% extends "canopy/base.html" %}
+{% block title %}Canopy{% endblock %}
+{% block content %}
+<h1>Canopy</h1>
+{% if error %}<p role="alert">{{ error }}</p>{% endif %}
+{% if grafana_files %}<p>Dashboards generated: {{ grafana_files|join:", " }}</p>{% endif %}
+
+<h2>Gateways</h2>
+<ul>{% for row in gateways %}<li>{{ row.identifier }}</li>{% empty %}<li>None yet.</li>{% endfor %}</ul>
+<form method="post" action="{% url 'create_gateway' %}">
+  {% csrf_token %}
+  <label>Location <select name="location_id">{% for loc in locations %}<option value="{{ loc.pk }}">{{ loc.name }}</option>{% endfor %}</select></label>
+  <label>Identifier <input name="identifier" required></label>
+  <button type="submit">Add gateway</button>
+</form>
+
+<h2>Devices</h2>
+<ul>{% for row in devices %}<li>{{ row.identifier }}</li>{% empty %}<li>None yet.</li>{% endfor %}</ul>
+<form method="post" action="{% url 'create_device' %}">
+  {% csrf_token %}
+  <label>Type <select name="device_type">{% for row in device_types %}<option value="{{ row.key }}">{{ row.label }}</option>{% endfor %}</select></label>
+  <label>Gateway <select name="gateway_id">{% for row in gateways %}<option value="{{ row.pk }}">{{ row.identifier }}</option>{% endfor %}</select></label>
+  <label>Identifier <input name="identifier" required></label>
+  <label><input type="checkbox" name="control_enabled"> Control enabled</label>
+  <button type="submit">Add device</button>
+</form>
+
+<h2>Twins</h2>
+<ul>{% for row in twins %}<li>{{ row.label }}</li>{% empty %}<li>None yet.</li>{% endfor %}</ul>
+<form method="post" action="{% url 'create_twin' %}">
+  {% csrf_token %}
+  <label>Location <select name="location_id">{% for loc in locations %}<option value="{{ loc.pk }}">{{ loc.name }}</option>{% endfor %}</select></label>
+  <label>Label <input name="label" required></label>
+  <button type="submit">Add twin</button>
+</form>
+
+<h2>Commands</h2>
+<ul>
+  {% for row in commands %}
+  <li>{{ row.endpoint_key }} {{ row.status }}
+    <form method="post" action="{% url 'publish_command' %}">{% csrf_token %}<input type="hidden" name="command_id" value="{{ row.pk }}"><button type="submit">Publish</button></form>
+    <form method="post" action="{% url 'cancel_command' %}">{% csrf_token %}<input type="hidden" name="command_id" value="{{ row.pk }}"><button type="submit">Cancel</button></form>
+  </li>
+  {% empty %}<li>No drafts.</li>{% endfor %}
+</ul>
+<form method="post" action="{% url 'draft_command' %}">
+  {% csrf_token %}
+  <label>Device <select name="device_id">{% for row in devices %}<option value="{{ row.pk }}">{{ row.identifier }}</option>{% endfor %}</select></label>
+  <label>Endpoint <input name="endpoint_key" required></label>
+  <label>Reason <input name="reason" required></label>
+  <button type="submit">Draft command</button>
+</form>
+
+<form method="post" action="{% url 'grafana' %}">{% csrf_token %}<button type="submit">Generate dashboards</button></form>
+<p><a href="{% url 'broker' %}">Broker files</a></p>
+{% endblock %}

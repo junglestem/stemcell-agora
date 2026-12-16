@@ -70,7 +70,11 @@ docker exec "$pg" psql -v ON_ERROR_STOP=1 -U agora -d template1 \
   -c "CREATE EXTENSION IF NOT EXISTS timescaledb WITH SCHEMA public" >/dev/null
 lap postgres
 # redis:7-alpine is the sidecar image. The Python client pin is redis==8.2.0 (Canopy's pin). No host port.
+# The image entrypoint starts as root and calls setpriv to become redis, which needs CAP_SETUID. This sidecar
+# drops every capability, so that call exits with "setresuid failed" and the server never listens. Start
+# redis-server directly as the image's redis user instead.
 docker run -d --name "$rd" --network "$net" --network-alias redis "${labels[@]}" \
+  --user redis --entrypoint redis-server \
   --cap-drop ALL --security-opt no-new-privileges \
   --memory 256m --pids-limit 256 \
   redis:7-alpine >/dev/null

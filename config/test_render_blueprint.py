@@ -15,11 +15,11 @@ class RenderBlueprintStubTests(SimpleTestCase):
         self.assertIn("*** STUB ***", TEXT)
 
     def test_the_expected_resources_exist(self):
-        self.assertEqual(re.findall(r"^  - type: (\w+)", CODE, re.M), ["web", "worker", "pserv", "cron", "cron"])
+        self.assertEqual(re.findall(r"^  - type: (\w+)", CODE, re.M), ["web", "worker", "worker", "pserv", "cron", "cron"])
         self.assertEqual(re.findall(r"^  - name: (agora-\S+)", CODE, re.M), ["agora-shared", "agora-db"])
         self.assertIn('postgresMajorVersion: "16"', CODE)  # the version CI runs against
         self.assertIn("ipAllowList: []", CODE)  # private network only
-        self.assertNotRegex(CODE.lower(), r"type: keyvalue|redis")  # no queue and no cache service: the only background jobs are the push worker and the outbox cron
+        self.assertNotRegex(CODE.lower(), r"type: keyvalue|redis")
 
     def test_the_breakglass_path_is_dashboard_only(self):
         self.assertRegex(CODE, r"- key: BREAKGLASS_LOGIN_PATH\n\s+sync: false")  # never the public default, never a value in the repo
@@ -108,6 +108,15 @@ class KernelDeployContractTests(SimpleTestCase):
         self.assertNotRegex(worker, r"EMAIL_|GRAPH_|RELAY_|OIDC_CLIENT|OIDC_CLIENTS_FILE|BREAKGLASS|STEMCELL_SUITE")  # nothing it does not need
         self.assertIn("fromGroup: agora-shared", worker)
         self.assertNotIn("push_changes", web)
+
+    def test_collector_checks_its_schema_and_uses_only_its_own_credentials(self):
+        worker = service_block("agora-collector")
+        self.assertIn("startCommand: python manage.py migrate --check --database agora_collector"
+                      " && python manage.py run_collector", worker)
+        self.assertIn("fromGroup: agora-shared", worker)
+        self.assertEqual(re.findall(r"- key: (\w+)\n\s+sync: false", worker), [
+            "AGORA_COLLECTOR_DATABASE_URL", "AGORA_ISSUER", "COLLECTOR_VAULT_KEY",
+        ])
 
     def test_the_cached_login_limit_is_one_value_for_every_service_and_defaults_to_eight_hours(self):
         group = re.search(r"(?ms)^envVarGroups:\n(.*?)^services:", CODE).group(1)

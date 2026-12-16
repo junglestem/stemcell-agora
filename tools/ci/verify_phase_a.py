@@ -1,6 +1,7 @@
 """Exercise the provisioner and migration job on the disposable CI database."""
 import os
 import secrets
+from select import select
 import subprocess
 import sys
 from urllib.parse import urlsplit
@@ -15,6 +16,18 @@ def manage(*args, env, succeeds=True):
     result = subprocess.run([sys.executable, "manage.py", *args], env=env, check=succeeds, capture_output=not succeeds)
     if not succeeds and result.returncode == 0:
         raise AssertionError(f"{args} unexpectedly succeeded")
+
+
+def verify_collector_startup(env):
+    with subprocess.Popen([sys.executable, "manage.py", "run_collector"], env=env,
+                          stdout=subprocess.PIPE, text=True) as worker:
+        try:
+            if not select([worker.stdout], [], [], 15)[0]:
+                raise AssertionError("Collector did not report startup")
+            assert worker.stdout.readline().strip() == "collector started with 7 disabled integrations"
+            assert worker.poll() is None
+        finally:
+            worker.terminate()
 
 
 def assert_denied(connection, statement):
@@ -37,6 +50,10 @@ def main():
     web = dict(os.environ, AGORA_APP_DATABASE_URL=urls["agora_app"], MOAB_RO_DATABASE_URL=urls["moab_ro"],
                MOAB_APP_DATABASE_URL=urls["moab_app"], CANOPY_APP_DATABASE_URL=urls["canopy_app"])
 
+    collector = {key: value for key, value in os.environ.items()
+                 if key not in {"DATABASE_URL", "COLLECTOR_VAULT_KEY"}}
+    collector["AGORA_COLLECTOR_DATABASE_URL"] = urls["agora_collector"]
+
     # Exercise ownership transfer on a populated migration history first.
     manage("migrate", "locations", "--noinput", env=os.environ)
     manage("provision_db_roles", env=provision)
@@ -46,12 +63,16 @@ def main():
     manage("verify_db_roles", "--catalog", env=migrate)
     manage("migrate", "--check", "--database", "agora_app", env=web)
     manage("verify_db_roles", "--aliases", env=web)
+    manage("migrate", "--check", "--database", "agora_collector", env=collector)
     manage("verify_db_roles", "--aliases", env=dict(web, MOAB_RO_DATABASE_URL=urls["grafana_ro"]), succeeds=False)
 
     manage("bootstrap_tenant", "--tenant-name", "Sandbox", "--owner-email", "owner@example.test",
            "--owner-name", "Sandbox Owner", env=dict(web, AGORA_BOOTSTRAP_PASSWORD=secrets.token_hex(24)))
     with psycopg.connect(urls["agora_app"], autocommit=True) as connection:
         node = connection.execute("SELECT id FROM tenancy_orgnode").fetchone()[0]
+    manage("seed_collector_config", "--org-node-id", str(node), env=web)
+    verify_collector_startup(collector)
+    with psycopg.connect(urls["agora_app"], autocommit=True) as connection:
         connection.execute("""
             INSERT INTO collector_integration (integration_key, org_node_id, rbac_domain)
             VALUES ('sandbox', %s, 'operational')

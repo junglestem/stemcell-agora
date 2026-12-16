@@ -130,9 +130,11 @@ if AGORA_DB_ALIAS == "agora_app":
         "default": {"ENGINE": "django.db.backends.dummy"},
         "agora_app": {**_database(os.environ["AGORA_APP_DATABASE_URL"]), "TEST": {"MIRROR": "default"}},
     }
+elif os.environ.get("AGORA_COLLECTOR_DATABASE_URL") and not os.environ.get("DATABASE_URL"):
+    DATABASES = {"default": {"ENGINE": "django.db.backends.dummy"}}
 else:
     DATABASES = {"default": _database(os.environ.get("DATABASE_URL", ""))}
-for _alias in ("moab_ro", "moab_app", "canopy_app"):
+for _alias in ("moab_ro", "moab_app", "canopy_app", "agora_collector"):
     if _url := os.environ.get(f"{_alias.upper()}_DATABASE_URL"):
         DATABASES[_alias] = {**_database(_url), "TEST": {"MIRROR": "default"}}
 DATABASE_ROUTERS = ["config.db_router.ModuleRouter"]

@@ -108,6 +108,25 @@ services:
       - key: OIDC_RSA_PRIVATE_KEY     # signs every push; same PEM as the web service (and the inactive key is not needed: pushes are signed with the current key only)
         sync: false
 
+  - type: worker
+    name: agora-collector
+    runtime: python
+    plan: starter
+    region: ohio
+    buildCommand: pip install -r requirements.txt
+    autoDeployTrigger: "off"
+    startCommand: python manage.py migrate --check --database agora_collector && python manage.py run_collector
+    envVars:
+      - key: PYTHON_VERSION
+        value: "3.12.12"
+      - fromGroup: agora-shared
+      - key: AGORA_COLLECTOR_DATABASE_URL
+        sync: false
+      - key: AGORA_ISSUER
+        sync: false
+      - key: COLLECTOR_VAULT_KEY
+        sync: false
+
   # The suite mail relay (jstem-devops #92, stemcell-agora #62): SMTP submission in, Microsoft Graph out. A PRIVATE service: Render gives it a
   # name on the workspace's private network and no public URL, and a background worker cannot accept inbound connections. It reads nothing
   # from the database and joins no env group: its environment is exactly what is declared here (docs/mail-relay.md lists every variable).

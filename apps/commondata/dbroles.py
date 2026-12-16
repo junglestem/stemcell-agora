@@ -66,6 +66,8 @@ def relation_grants(table):
         give("agora_app", "SELECT", "INSERT")
     if table in ["django_migrations", *FACTS, *REGISTRY, *COLLECTOR_STATE, "telemetry_measurement"]:
         give("agora_app", "SELECT")
+    if table == "django_migrations":
+        give("agora_collector", "SELECT")
     if table == "collector_integration":
         give("agora_app", *DML)
         give("agora_collector", "SELECT")

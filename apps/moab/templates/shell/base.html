@@ -1,0 +1,35 @@
+{% load static %}<!doctype html>
+<html lang="en"{% if display_theme %} data-display-theme="{{ display_theme }}"{% endif %}{% if party is not None %} data-party="{{ party|yesno:'on,off' }}"{% endif %}>
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="color-scheme" content="light dark">
+  <meta name="csrf-token" content="{{ csrf_token }}">
+  <title>{% block title %}Moab{% endblock %}</title>
+  <link rel="icon" href="{% static 'shell/img/favicon.svg' %}" type="image/svg+xml">
+  <link rel="icon" href="{% static 'shell/img/favicon-32.png' %}" type="image/png" sizes="32x32">
+  <link rel="apple-touch-icon" href="{% static 'shell/img/apple-touch-icon.png' %}">
+  {# theme.js runs before first paint: it resolves the stored choice (system, light or dark) to the effective theme, so a remembered theme never flashes the other one #}
+  <script src="{% static 'shell/theme.js' %}"></script>
+  <link rel="stylesheet" href="{% static 'shell/shell.css' %}">
+  {# The display themes (#246): variable sets for how generated answers are drawn. Defines Standard (today's look) on :root; a theme applies only where the page carries data-display-theme, which the board and the guide set and the sign-in page and settings do not. #}
+  <link rel="stylesheet" href="{% static 'shell/display-themes.css' %}">
+</head>
+<body class="{% block bodyclass %}{% endblock %}">
+  {% block header %}
+  <header class="topbar">
+    <a class="brand" href="{% url 'shell:index' %}" aria-label="jungleSTEM Moab">
+      {# the logo's dark-theme original and its light-theme variant; CSS shows the one that matches the effective theme #}
+      <img class="brand-logo logo-dark" src="{% static 'shell/img/junglestem-logo.png' %}" alt="" width="1024" height="333">
+      <img class="brand-logo logo-light" src="{% static 'shell/img/junglestem-logo-light.png' %}" alt="" width="1024" height="333">
+      <span class="brand-name">Moab</span><em class="brand-tagline">clear view - boundless opportunity.</em>
+    </a>
+    <div class="topbar-end">
+      {% block topbar %}{% endblock %}
+    </div>
+    {% block header_extra %}{% endblock %}
+  </header>
+  {% endblock %}
+  {% block content %}{% endblock %}
+</body>
+</html>

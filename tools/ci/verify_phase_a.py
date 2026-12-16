@@ -172,6 +172,30 @@ def main():
             VALUES (1, 'x', timestamp with time zone '2026-01-01 00:00:00+00', 1)
             ON CONFLICT DO NOTHING
         """)
+    with psycopg.connect(urls["agora_app"], autocommit=True) as connection:
+        connection.execute(
+            """INSERT INTO collector_integration (integration_key, org_node_id, rbac_domain)
+               VALUES ('websites', %s, 'operational')""", (node,),
+        )
+    with psycopg.connect(urls["agora_collector"]) as connection:
+        for domain, published, record in (("operational", True, "public"),
+                                          ("financial", False, "private")):
+            endpoint = connection.execute(
+                """INSERT INTO facts_endpoint (integration_key, dataset, org_node_id, rbac_domain, category, public)
+                   VALUES ('websites', 'http', %s, %s, 'sandbox', %s) RETURNING id""",
+                (node, domain, published),
+            ).fetchone()[0]
+            connection.execute(
+                """INSERT INTO facts_fact (endpoint_id, source_record, observed_at, state, payload)
+                   VALUES (%s, %s, now(), 'settled', '{}')""", (endpoint, record),
+            )
+    manage("shell", "-c", (
+        "from datetime import timedelta; from django.utils.timezone import now; "
+        "from apps.commondata.services import published_moab_website_facts; "
+        "rows = published_moab_website_facts(dataset='http', since=now()-timedelta(days=1)); "
+        "assert [row[0] for row in rows] == ['public']"
+    ), env=web)
+
     with psycopg.connect(administrator_url, autocommit=True) as connection:
         # A single test measurement is inside the disposable sandbox only.
         assert connection.execute("""

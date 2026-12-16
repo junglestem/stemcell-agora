@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Sky Hop</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <script src="../../bridge.js"></script>
+  <link rel="stylesheet" href="../../game.css">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <div class="stage">
+    <canvas id="gameCanvas" width="480" height="600"></canvas>
+    <div class="game-ui">
+      <span class="score-label">Score</span>
+      <span id="scoreEl" class="score-value">0</span>
+      <span class="high-score-label">Best</span>
+      <span id="highScoreEl" class="high-score-value">0</span>
+    </div>
+    <div id="startOverlay" class="overlay">
+      <h1>Sky Hop</h1>
+      <p>Use <kbd>&larr;</kbd> <kbd>&rarr;</kbd> or <kbd>A</kbd> <kbd>D</kbd> to move. <kbd>P</kbd> pauses.</p>
+      <p>Land on platforms to jump higher!</p>
+      <button type="button" id="startBtn" class="btn-start">Play (Space)</button>
+    </div>
+    <div id="pauseOverlay" class="overlay hidden">
+      <h2>Paused</h2>
+      <p>Press <kbd>P</kbd> to carry on.</p>
+    </div>
+    <div id="gameOverOverlay" class="overlay hidden">
+      <h2>Game Over</h2>
+      <p>Score: <span id="finalScoreEl">0</span></p>
+      <button type="button" id="restartBtn" class="btn-start">Play Again (Space)</button>
+    </div>
+  </div>
+  <script>
+    // the game announces each score; the monitor keeps the best, in this browser only
+    document.addEventListener("skyhop-score", function (e) { MentalBreak.score(e.detail); });
+  </script>
+  <script src="script.js"></script>
+</body>
+</html>

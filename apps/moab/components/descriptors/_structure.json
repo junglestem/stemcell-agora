@@ -1,0 +1,17 @@
+{
+  "name": "Stack",
+  "version": 1,
+  "kind": "structure",
+  "summary": "The Lang root. Lays out its children top to bottom. Not a domain component: every role may use it and it binds no facts.",
+  "semantics": {
+    "purpose": "Group the components of one view. Every composition is `root = Stack([...])`.",
+    "use_when": ["Always, exactly once, as the root statement."],
+    "avoid_when": ["Never nest a Stack inside another Stack."]
+  },
+  "props": [
+    {"name": "children", "type": "children", "required": true, "description": "Components in display order. Define each on its own line and list the names here."}
+  ],
+  "examples": [
+    "root = Stack([title, note])\ntitle = SectionTitle(\"Overview\")\nnote = NoteCard(\"Nothing is bound to this view yet.\", \"info\")"
+  ]
+}

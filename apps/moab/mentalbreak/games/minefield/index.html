@@ -1,0 +1,29 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Mine Field</title>
+    <script src="../../bridge.js"></script>
+    <link rel="stylesheet" href="../../game.css" />
+    <link rel="stylesheet" href="style.css" />
+    <!-- Mine Field: he-is-talha/html-css-javascript-games, 16-Minesweeper-Game, MIT, Copyright (c) 2024 Talha Bin Yousaf (see LICENSE). Changed for Mental Break (#352): no favicon or promo comments, fitted to the monitor, keyboard play, in-page result, new game without a reload. -->
+  </head>
+  <body>
+    <div class="wrapper">
+      <div class="bar">
+        <h1>Mines: <span id="mines-count">0</span></h1>
+        <button id="flag-button" type="button" tabindex="-1" aria-pressed="false" title="Flag mode: clicks place flags">Flag: off</button>
+      </div>
+      <div class="board-frame">
+        <div id="board" role="grid" aria-label="Mine field"></div>
+        <div class="message" id="message" role="status" aria-live="polite" hidden>
+          <strong id="message-title"></strong>
+          <span>Press Enter for a new field.</span>
+        </div>
+      </div>
+      <p class="keys">Click or Space reveals. Right-click or F flags. Arrows move. N is a new field.</p>
+    </div>
+    <script src="script.js"></script>
+  </body>
+</html>

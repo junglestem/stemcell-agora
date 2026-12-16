@@ -1,0 +1,80 @@
+{
+  "name": "Series",
+  "version": 1,
+  "kind": "component",
+  "layer": "board",
+  "part_of": [
+    "TimeSeries",
+    "Bars"
+  ],
+  "composition": {
+    "tier": "board"
+  },
+  "domains": [
+    "devops",
+    "finance",
+    "prism",
+    "canopy"
+  ],
+  "surfaces": [
+    "integration"
+  ],
+  "summary": "One series of a TimeSeries or Bars: a name and the figure it draws.",
+  "semantics": {
+    "purpose": "Name one measure a chart draws: how many rows, or the sum, largest or smallest of a numeric field, per date (TimeSeries) or per category (Bars).",
+    "use_when": [
+      "Every TimeSeries and Bars."
+    ],
+    "avoid_when": [
+      "A field the chart's query does not select.",
+      "Series of unlike units on one chart."
+    ]
+  },
+  "props": [
+    {
+      "name": "name",
+      "type": "text",
+      "required": true,
+      "description": "What the series is called in the legend, no digits."
+    },
+    {
+      "name": "aggregate",
+      "type": "enum",
+      "values": [
+        "count",
+        "sum",
+        "max",
+        "min"
+      ],
+      "required": true,
+      "description": "count needs no field; sum, max and min need a numeric field."
+    },
+    {
+      "name": "field",
+      "type": "field_ref",
+      "of": "dataset",
+      "required": false,
+      "description": "The numeric field to aggregate; omit for count.",
+      "required_when": {
+        "aggregate": [
+          "sum",
+          "max",
+          "min"
+        ]
+      },
+      "field_types": [
+        "decimal",
+        "integer"
+      ]
+    }
+  ],
+  "fact_rendering": [
+    "age",
+    "mode"
+  ],
+  "empty_behavior": "A series with no values is left out of the chart and says so.",
+  "stale_behavior": "A dataset whose staged facts are older than twice their cadence renders as stale, with its age.",
+  "examples": [
+    "root = Dashboard([section])\nsection = Section(\"Overdue\", [row])\nrow = Row([card])\ncard = Card(\"Invoices by due date\", [chart], \"full\")\nchart = TimeSeries(\"overdue\", \"due_date\", [count])\ncount = Series(\"Invoices\", \"count\")"
+  ]
+}

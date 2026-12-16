@@ -1,0 +1,23 @@
+{
+  "name": "GateStepper",
+  "version": 1,
+  "kind": "component",
+  "composition": {"tier": "detail"},
+  "domains": ["devops"],
+  "summary": "The merge gate as a stepper: one step per required CI check, each showing passing, failing, pending or missing across the repository's open pull requests.",
+  "semantics": {
+    "purpose": "Show where the gate is stuck. Steps are the required checks, in order; the gate passes only when every step does.",
+    "use_when": ["'What is blocking merges', 'is CI green', 'which check is failing'."],
+    "avoid_when": ["Describing one pull request (MergeItem).", "Non-GitHub health (HealthItem)."]
+  },
+  "props": [
+    {"name": "label", "type": "text", "required": true, "description": "Repository or gate name, no digits."},
+    {"name": "steps", "type": "fact_ref_list", "required": true, "accepts": ["gate.check"], "description": "Gate check facts, in the order the steps should appear."}
+  ],
+  "fact_rendering": ["age", "mode"],
+  "empty_behavior": "A step with no fact yet renders as 'unknown'.",
+  "stale_behavior": "A step older than twice its cadence renders as stale, with its last value and age.",
+  "examples": [
+    "root = Stack([g])\ng = GateStepper(\"stemcell-moab gate\", [\"devops.stemcell-moab.gate.contracts\", \"devops.stemcell-moab.gate.tests\", \"devops.stemcell-moab.gate.sec-gitleaks\", \"devops.stemcell-moab.gate.sec-pip-audit\", \"devops.stemcell-moab.gate.sec-semgrep\"])"
+  ]
+}

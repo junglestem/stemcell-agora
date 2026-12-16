@@ -1,0 +1,60 @@
+/* Snake, from he-is-talha/html-css-javascript-games (MIT). Changed for the Mental Break monitor: system font stack (no webfont), the page is the monitor's black screen
+   (../../game.css), the board is sized to fit the screen's height, the on-screen arrow buttons (Font Awesome) are gone, and the game-over message is in the page. */
+* {
+  margin: 0;
+  padding: 0;
+  box-sizing: border-box;
+  font-family: ui-sans-serif, system-ui, "Segoe UI", Helvetica, Arial, sans-serif;
+}
+.wrapper {
+  --board: min(calc(100vh - 78px), 96vw);
+  width: var(--board);
+  display: flex;
+  overflow: hidden;
+  flex-direction: column;
+  justify-content: center;
+  border-radius: 5px;
+  background: #293447;
+}
+.game-details {
+  color: #B8C6DC;
+  font-weight: 500;
+  font-size: 1.2rem;
+  padding: 14px 24px;
+  display: flex;
+  justify-content: space-between;
+}
+.board-frame {
+  position: relative;
+  width: var(--board);
+  height: var(--board);
+}
+.play-board {
+  height: 100%;
+  width: 100%;
+  display: grid;
+  background: #212837;
+  grid-template: repeat(30, 1fr) / repeat(30, 1fr);
+}
+.play-board .food {
+  background: #FF003D;
+}
+.play-board .head {
+  background: #60CBFF;
+}
+.message {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  text-align: center;
+  padding: 24px;
+  color: #E6EEFA;
+  background: rgba(33, 40, 55, .82);
+}
+.message[hidden] { display: none; }
+.message-title { font-size: 2rem; letter-spacing: .06em; text-transform: uppercase; }
+.message-text { font-size: 1.1rem; color: #B8C6DC; }

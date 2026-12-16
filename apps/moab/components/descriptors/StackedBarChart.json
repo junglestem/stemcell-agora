@@ -1,0 +1,101 @@
+{
+  "name": "StackedBarChart",
+  "version": 1,
+  "kind": "component",
+  "composition": {"tier": "evidence"},
+  "domains": [
+    "devops",
+    "finance",
+    "prism",
+    "canopy"
+  ],
+  "surfaces": [
+    "integration"
+  ],
+  "summary": "Bars comparing a query's rows grouped by a category field, each bar split into segments by a second, sub-category field: a count per pair, or the sum of a numeric field per pair. Money is never mixed across currencies.",
+  "semantics": {
+    "purpose": "Compare groups within one dataset and show what each is made of. Grouping and totals are computed in the browser from the staged rows; the generator supplies no value. A field with a currency gets one chart per currency. Segments beyond the eighth are gathered into 'other'; zero and negative values are left out of the stack, said so beneath the chart.",
+    "use_when": [
+      "'Break overdue invoices down by how late they are, split by client', 'open items per month by status'."
+    ],
+    "avoid_when": [
+      "One grouping field only (BarChart; PieChart for shares).",
+      "A single total (StatTile).",
+      "The records themselves (DataTable)."
+    ]
+  },
+  "props": [
+    {
+      "name": "title",
+      "type": "text",
+      "required": true,
+      "description": "What the bars compare, no digits."
+    },
+    {
+      "name": "dataset",
+      "type": "dataset_ref",
+      "required": true,
+      "description": "The id of one of this generation's queries."
+    },
+    {
+      "name": "category",
+      "type": "field_ref",
+      "of": "dataset",
+      "field_types": [
+        "string",
+        "enum",
+        "date",
+        "boolean"
+      ],
+      "required": true,
+      "description": "The field the rows are grouped by, one bar per value."
+    },
+    {
+      "name": "stack",
+      "type": "field_ref",
+      "of": "dataset",
+      "field_types": [
+        "string",
+        "enum",
+        "boolean"
+      ],
+      "required": true,
+      "description": "The sub-category field each bar is split by, one segment per value."
+    },
+    {
+      "name": "aggregate",
+      "type": "enum",
+      "values": [
+        "count",
+        "sum"
+      ],
+      "required": true,
+      "description": "count the rows per pair, or sum a numeric field."
+    },
+    {
+      "name": "value",
+      "type": "field_ref",
+      "of": "dataset",
+      "field_types": [
+        "decimal",
+        "integer"
+      ],
+      "required": false,
+      "required_when": {
+        "aggregate": [
+          "sum"
+        ]
+      },
+      "description": "The numeric field to sum; omit for count."
+    }
+  ],
+  "fact_rendering": [
+    "age",
+    "mode"
+  ],
+  "empty_behavior": "A query that matched nothing renders 'no matching rows'; one with nothing staged yet renders 'no data yet'.",
+  "stale_behavior": "A dataset whose staged facts are older than twice their cadence renders as stale, with its age.",
+  "examples": [
+    "root = Stack([b])\nb = StackedBarChart(\"Outstanding by age and client\", \"overdue\", \"bucket\", \"client_name\", \"sum\", \"balance\")"
+  ]
+}

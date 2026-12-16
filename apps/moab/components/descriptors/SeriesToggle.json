@@ -1,0 +1,31 @@
+{
+  "name": "SeriesToggle",
+  "version": 1,
+  "kind": "component",
+  "composition": {"tier": "free"},
+  "domains": ["devops", "prism", "canopy"],
+  "control": {"param": "hidden", "bind": "fact", "views": ["SeriesChart"], "binding": "saved_view"},
+  "requires_saved_view": true,
+  "summary": "A checkbox per series that shows or hides the SeriesCharts it names: unticking one re-runs the view without that series' query.",
+  "semantics": {
+    "purpose": "Let the viewer show or hide individual series on a view that draws several. It carries no data and holds no query of its own: it names the series endpoints it governs, and each change is sent to the server as the set of hidden series for the saved view's binding, which re-runs the view for the series still shown through the same checks a fresh answer passes. The charts it names must be in the same composition.",
+    "use_when": [
+      "'Compare these sites' response times and let me turn lines off', 'show all the latency series with toggles'.",
+      "Two or more SeriesCharts of one composition that the viewer may want to look at one at a time."
+    ],
+    "avoid_when": [
+      "A single chart (nothing to hide).",
+      "A series the composition does not draw: it must be bound by a SeriesChart here."
+    ]
+  },
+  "props": [
+    {"name": "label", "type": "text", "required": true, "description": "What the checkboxes choose between, no digits (for example 'Series shown')."},
+    {"name": "series", "type": "fact_ref_list", "required": true, "accepts": ["metric.number"], "series": true, "description": "The series endpoint keys of the SeriesCharts in this composition that can be shown or hidden."}
+  ],
+  "fact_rendering": ["age", "mode"],
+  "empty_behavior": "With every series hidden it says so and keeps the checkboxes, so the viewer can bring one back.",
+  "stale_behavior": "Carries no value of its own; staleness is shown by the charts it governs.",
+  "examples": [
+    "root = Stack([t, a, b])\nt = SeriesToggle(\"Series shown\", [\"devops.junglestem-com.http.latency\", \"devops.status-junglestem-com.http.latency\"])\na = SeriesChart(\"Main site response time\", \"devops.junglestem-com.http.latency\", \"hour\")\nb = SeriesChart(\"Status page response time\", \"devops.status-junglestem-com.http.latency\", \"hour\")"
+  ]
+}

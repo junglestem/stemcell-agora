@@ -1,0 +1,117 @@
+{% extends "shell/base.html" %}
+{% load static %}
+{% block topbar %}
+<div id="profile" class="profile">
+  <button type="button" id="profile-button" class="avatar" aria-haspopup="menu" aria-expanded="false" aria-controls="profile-menu" aria-label="Account menu">{{ username|slice:":1"|upper }}</button>
+  <div id="profile-menu" class="profile-pop" role="menu" aria-label="Account" hidden>
+    <div id="menu-main">
+      {% if not party_gated %}<button type="button" id="party-item" role="menuitemcheckbox" class="mi mi-row" aria-checked="false" data-sound-on="{% static 'shell/audio/party-on.mp3' %}" data-sound-off="{% static 'shell/audio/party-off.mp3' %}" data-sound-click="{% static 'shell/audio/rocker-click.wav' %}"><svg class="ico ico-clown" viewBox="0 0 24 24" aria-hidden="true"><circle cx="4" cy="11.4" r="1.8"/><circle cx="3.9" cy="7.2" r="1.8"/><circle cx="6.6" cy="4.2" r="1.8"/><circle cx="20" cy="11.4" r="1.8"/><circle cx="20.1" cy="7.2" r="1.8"/><circle cx="17.4" cy="4.2" r="1.8"/><circle cx="12" cy="14" r="7"/><path d="M9.2 11.2h.01M14.8 11.2h.01"/><circle cx="12" cy="14.4" r="2.1"/><path d="M8.2 17.5c1.9 3 5.7 3 7.6 0"/><path class="slash" d="M3 3l18 18"/></svg>Party Mode</button>{% endif %}
+      {% if is_admin %}<button type="button" id="kiosk-item" role="menuitemcheckbox" class="mi mi-row" aria-checked="{{ kiosk_on|yesno:'true,false' }}" data-url="{% url 'shell:kiosk' %}" data-state-url="{% url 'shell:kiosk_state' %}"><svg class="ico ico-eye" viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/><path class="slash" d="M3 3l18 18"/></svg>Kiosk mode</button>{% endif %}
+      {% if signed_in %}<form method="post" action="{% url 'shell:logout' %}" id="logout-form" role="none" data-sound="{% static 'shell/audio/power-down.mp3' %}">{% csrf_token %}<button type="submit" role="menuitem" class="mi"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4M16 17l5-5-5-5M21 12H9"/></svg>Sign out</button></form>{% else %}<form method="post" action="{% url 'shell:kiosk_exit' %}" id="kiosk-exit-form" role="none" data-state-url="{% url 'shell:kiosk_state' %}" data-login-url="{% url 'shell:login' %}">{% csrf_token %}<button type="submit" id="kiosk-exit" role="menuitem" class="mi"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4M16 17l5-5-5-5M21 12H9"/></svg>Exit kiosk</button></form>{% endif %}
+    </div>
+  </div>
+</div>
+{% endblock %}
+{% block header_extra %}
+{% if selector %}
+{# Data-source selector (#229, owner-approved mockup; replaces the #204 dropdown above the composer): a panel that rolls down from the header's bottom edge over the page (absolute, so it never reflows anything), with a grab-handle tab on its bottom edge. Panel and tab are one rigid assembly in a clipped window under the header; selector.js rolls it open and shut (the tab or Escape only). Two groups, each an ordered row of icons: the suite apps (website icon set; Moab, the host, has none; greyed and not switchable unless installed with a data source) and, after the divider, the external integrations, drawn from the integration registry. An icon is a toggle (aria-pressed); the set that is on goes with a question. The viewer's saved selection and order are drawn here; first use gets the defaults (services.selector_for). Friendly names only. An external integration's tile can be renamed by its viewer (#289): hold it still to edit the label in place (selector.js); the name is a per-user display override kept with the selection and arrangement, and an empty one restores the default. A DEMO integration's tile (#316) carries the word Demo in plain red text over its icon (#337, shell.css `.demo-overlay`) and no `data-default-name`, so it is never renamable. #}
+<div id="selector" class="selector" data-open="false" data-sound-open="{% static 'shell/audio/drawer-open.mp3' %}" data-sound-close="{% static 'shell/audio/drawer-close.mp3' %}"{% if selector.cap %} data-cap="{{ selector.cap }}"{% endif %}>
+  <div class="selector-clip" id="selector-clip">
+    <div class="selector-assembly">
+      <div id="selector-panel" class="selector-panel" role="group" aria-label="Data sources" inert>
+        <div class="drawer-body">
+        {# Trays (#318): each of the three sections is its own recessed tray (no divider lines between them) with a small quiet centered label at its head, which also names the section's group. #}
+        <section class="selector-tray">
+        <p class="selector-label" id="selector-suite-label">Agora Business Suite</p>
+        <div class="selector-grid" id="selector-suite" data-group="suite" role="group" aria-labelledby="selector-suite-label">{% for s in selector.suite %}
+          <button type="button" class="src{% if s.state != 'ready' %} unavail{% endif %}" draggable="true" data-key="{{ s.key }}" data-state="{{ s.state }}" aria-pressed="{{ s.selected|yesno:'true,false' }}" data-hue="{{ s.hue }}"{% if s.state != "ready" %} aria-disabled="true"{% endif %} title="{{ s.title }}"><img src="{% static s.icon %}" alt="" width="40" height="40"{% if s.on_dark %} class="on-dark"{% endif %} draggable="false"><span class="src-label">{{ s.name }}</span></button>{% endfor %}
+        </div>
+        </section>
+        <section class="selector-tray">
+        <p class="selector-label" id="selector-integrations-label">App Integrations</p>
+        <div class="selector-grid" id="selector-integrations" data-group="integrations" role="group" aria-labelledby="selector-integrations-label">{% for i in selector.integrations %}
+          <button type="button" class="src" draggable="true" data-key="{{ i.key }}" data-state="{{ i.state }}" aria-pressed="{{ i.selected|yesno:'true,false' }}" data-hue="{{ i.hue }}"{% if i.demo %} data-demo="true"{% else %} data-default-name="{{ i.default_name }}"{% endif %} title="{{ i.title }}">{% if i.icon %}<img src="{% static i.icon %}" alt="" width="40" height="40"{% if i.on_dark %} class="on-dark"{% endif %} draggable="false">{% else %}<span class="mono" aria-hidden="true">{{ i.monogram }}</span>{% endif %}{% if i.demo %}<span class="demo-overlay" aria-hidden="true">Demo</span>{% endif %}<span class="src-label">{{ i.name }}</span></button>{% endfor %}
+        </div>
+        </section>
+        {% if selector.saved_views %}
+        {# Saved views (#229 amendment; #425: the ONE home of every pinned view, whether it spans documents, integrations or both, and its tray is twice its former height): the viewer's pins as small rectangular cards in their own tray (#292, #318: every source's logo in a row, the title underneath), in their saved order. Click runs the view (live, under your own scope) and rolls the panel up; hold the label without moving to rename it (Enter or blur keeps, Escape cancels); drag one onto another to swap them; the x removes it. A view is a saved QUESTION: it never holds a value. selector.js; the same pins the answer-level pin control makes (pins.js). #}
+        <section class="selector-tray">
+        <p class="selector-label" id="selector-views-label">Pinned Views</p>
+        <div class="selector-views" id="selector-views" data-group="views" aria-labelledby="selector-views-label" role="group">{% for v in selector.views %}
+{% include "shell/_view_card.html" %}{% endfor %}
+          <p class="views-empty" id="views-empty"{% if selector.views %} hidden{% endif %}>No saved views yet. Use Pin beside a response to keep it here.</p>
+        </div>
+        </section>
+        {% endif %}
+        </div>
+      </div>
+      <div class="selector-tabrow">
+        <button type="button" id="selector-tab" class="selector-tab" aria-expanded="false" aria-controls="selector-panel" aria-label="Data sources" title="Data sources"><svg viewBox="0 0 30 10" aria-hidden="true"><path d="M3 3h24"/><path d="M3 7h24"/></svg></button>
+      </div>
+    </div>
+  </div>
+</div>
+{% endif %}
+{% if documents %}{% include "shell/_documents.html" %}{% endif %}
+{% if not party_gated %}{% include "shell/_mentalbreak.html" %}{% endif %}
+{% endblock %}
+{% block content %}
+  {% include "shell/_chalk.html" %}
+  <main id="thread" class="thread" aria-live="polite">
+    <div id="welcome" class="welcome">
+      {% if not composer.configured %}
+      <p>The composer is not configured on this deployment, so questions are answered from saved views.</p>
+      <p>{% for t in composer.templates %}<a href="#" class="chip" data-q="{{ t.name }}">{{ t.name }}</a>{% endfor %}</p>
+      {% else %}
+      <p class="welcome-prompt" data-party-text="Your data, but fun." data-plain-text="What would you like to know?">{% if party %}Your data, but fun.{% else %}What would you like to know?{% endif %}</p>
+      {% endif %}
+    </div>
+  </main>
+
+  <div class="dock" id="dock">
+    {% include "shell/_chalk.html" with part="dock" %}
+    {% if selector or documents %}
+    {# Selected-context tiles (#414): the current selection (the apps and documents picked in the drawers) as a bottom-anchored stack to the LEFT of the question box, one tile per source, coloured by category (suite app / other app / document), each with an x that un-picks it. A second presentation of the one selection selector.js keeps (it fills and empties this list and hides it while nothing is picked); the drawers' selected styling is unchanged. Present wherever a drawer is: signed in or public. #}
+    <ul id="context-tiles" class="ctx-stack" aria-label="Selected context" hidden></ul>
+    {% endif %}
+    <div id="status" class="status" role="status"></div>
+    <form id="ask" class="ask" autocomplete="off" data-chalk="{% static 'shell/audio/chalk-writing.mp3' %}" data-erase="{% static 'shell/audio/chalk-erase.mp3' %}" data-clacks="{% static 'shell/audio/' %}"{% if modem_sound %} data-modem="{% static modem_sound %}"{% if modem_entry %} data-modem-entry="true"{% endif %}{% endif %}>
+      {# The + (#321) replaced the squeegee: it opens the upload interface for documents (signed in, or on the public demo board under the shared Demo identity, #406; the dialog is below). Clearing the conversation moved to the profile menu. #}
+      {% if documents.can_upload %}<button type="button" id="add-document" class="add" aria-haspopup="dialog" aria-label="Add documents" title="Add documents"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button>{% endif %}
+      <input id="question" name="question" maxlength="500" placeholder="Ask about your business data." aria-label="Question" autofocus>
+      <button type="submit" class="send" aria-label="Ask" title="Ask"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19V5M5 12l7-7 7 7"/></svg></button>
+    </form>
+  </div>
+
+  <div id="upload-dialog" class="upload-dialog help-viewer" hidden>
+    <section class="upload-panel help-panel" role="dialog" aria-modal="true" aria-labelledby="upload-title" tabindex="-1" data-url="{% url 'shell:document_upload' %}" data-accept="{{ documents.accept }}" data-refused="{{ documents.refused }}" data-file-limit="{{ documents.limits.file_bytes }}" data-quota-full="{{ documents.quota_full }}">
+      <header class="help-bar">
+        <h2 id="upload-title">Add documents</h2>
+        <button type="button" id="upload-close" class="help-close" aria-label="Close" title="Close (Esc)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg></button>
+      </header>
+      <div class="upload-body">
+        <div id="upload-drop" class="upload-drop" tabindex="0" role="button" aria-label="Drop files here, or press Enter to choose files">
+          <strong>Drop files here</strong><span>or</span><button type="button" id="upload-choose" class="primary">Choose files</button>
+          <input type="file" id="upload-input" multiple accept="{{ documents.accept }}" hidden>
+        </div>
+        <ul id="upload-results" class="upload-results" aria-live="polite"></ul>
+      </div>
+    </section>
+  </div>
+  {% if not party_gated %}
+  {% include "shell/_mentalbreak_crt.html" %}
+  {% endif %}
+  {% if signed_in %}{{ preferences|json_script:"moab-preferences" }}<script src="{% static 'shell/preferences.js' %}"></script>{% endif %}
+  <script src="{% static 'shell/menu.js' %}"></script>
+  <script src="{% static 'shell/kiosk.js' %}"></script>
+  <script src="{% static 'shell/sound.js' %}"></script>
+  <script src="{% static 'shell/drawers.js' %}"></script>
+  <script src="{% static 'shell/selector.js' %}"></script>
+  <script src="{% static 'shell/documents.js' %}"></script>
+  <script src="{% static 'shell/mentalbreak.js' %}"></script>
+  <script src="{% static 'shell/arcade.js' %}"></script>
+  <script src="{% static 'shell/canvas.js' %}"></script>
+  <script src="{% static 'shell/board-view.js' %}"></script>
+  <script src="{% static 'shell/pins.js' %}"></script>
+  <script src="{% static 'shell/shell.js' %}"></script>
+{% endblock %}

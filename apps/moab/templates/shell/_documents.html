@@ -1,0 +1,37 @@
+{% load static %}
+<div id="documents" class="mb mb-left documents" data-open="false" data-side="left" data-rate="1.5" data-sound-open="{% static 'shell/audio/drawer-open.mp3' %}" data-sound-close="{% static 'shell/audio/drawer-close.mp3' %}">
+  <div class="mb-clip" id="documents-clip">
+    <div class="mb-assembly">
+      <div id="documents-panel" class="mb-panel" role="group" aria-label="Documents" inert>
+        <div class="drawer-body">
+        {# One tray (#366, the app drawer's recipe; #425): the documents list in a recessed tray under its "Documents" label, filling the scrolling interior. The storage meter (#513) is the frame's foot, below this interior. Pinned views have one home, the app drawer's Pinned Views tray, whatever sources they span. #}
+        <section class="doc-tray">
+        <p class="selector-label" id="documents-label">Documents</p>
+        <div class="selector-grid doc-grid" id="documents-files" data-group="documents">{% include "shell/_documents_grid.html" with can_upload=documents.can_upload %}</div>
+        </section>
+        </div>
+        {% if documents.can_upload %}
+        {# The storage meter (#384, restyling #342's gauge; #513 moved it here from the upload interface): a horizontal capacity bar pinned at the drawer's foot, a sibling of the scrolling interior so the grid scrolls underneath it and the meter stays put. The card takes no pointer events (it has no controls), so a wheel or a touch over it still scrolls the grid. The fill is the USED share of the person's maximum (documents.usage.limit, the cap the upload enforces); free room is the unfilled rest. The fill is the theme accent, warning red (data-low) when free space is under 10% of the maximum. The readout is "X free of Y". documents.js redraws it from every reply. A signed-in person viewing as the public role has no upload, so no meter. #}
+        <div id="upload-gauge" class="upload-gauge" role="meter" aria-label="Free storage space" aria-valuemin="0" aria-valuemax="{{ documents.usage.limit }}" aria-valuenow="{{ documents.usage.free }}" aria-valuetext="{{ documents.usage.free_text }} free of {{ documents.usage.limit_text }}"{% if documents.usage.low %} data-low{% endif %}>
+          {# the owner's amendments (#384): an old-school floppy disk, flat 2D, in the app's inline-SVG icon idiom: charcoal body, light sliding shutter at the BOTTOM, white label at the top with a header band in the theme accent, ruled lines and the person's handwritten label (#395: two centred lines, their first name possessive over "Docs"; self-hosted face, see shell.css). No 3D bevel, no OS logo or branding. #}
+          <svg class="upload-floppy" viewBox="0 0 64 64" aria-hidden="true" focusable="false">
+            <defs><clipPath id="floppy-label-clip"><rect x="9" y="6" width="46" height="32" rx="1.5"/></clipPath></defs>
+            <path class="floppy-body" d="M6 2h52a2 2 0 0 1 2 2v46L48 62H6a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2z"/>
+            <rect class="floppy-shutter" x="16" y="44" width="28" height="18" rx="1.5"/><rect class="floppy-slot" x="33" y="48" width="7" height="10" rx="1"/>
+            <g clip-path="url(#floppy-label-clip)"><rect class="floppy-label" x="9" y="6" width="46" height="32"/><rect class="floppy-band" x="9" y="6" width="46" height="7"/>
+              <path class="floppy-rule" d="M9 20.5h46M9 28h46M9 35.5h46"/>
+              <text class="floppy-name" text-anchor="middle" font-size="{{ disk_label.size }}" transform="rotate(-1.5 32 24)"><tspan class="floppy-name-first" x="32" y="{{ disk_label.y1 }}">{{ disk_label.first }}</tspan><tspan class="floppy-name-second" x="32" y="{{ disk_label.y2 }}">{{ disk_label.second }}</tspan></text></g>
+          </svg>
+          <div class="upload-stack">
+            <div class="upload-bar" aria-hidden="true"><div id="upload-bar-fill" class="upload-bar-fill" style="width:{{ documents.usage.used_percent|stringformat:'.1f' }}%"></div></div>
+            <span id="upload-free" class="upload-free" aria-live="polite">{{ documents.usage.free_text }} free of {{ documents.usage.limit_text }}</span>
+          </div>
+        </div>
+        {% endif %}
+      </div>
+      <div class="mb-tabcol">
+        <button type="button" id="documents-tab" class="mb-tab" aria-expanded="false" aria-controls="documents-panel" aria-label="Documents" title="Documents"><svg viewBox="0 0 10 30" aria-hidden="true"><path d="M3 3v24"/><path d="M7 3v24"/></svg></button>
+      </div>
+    </div>
+  </div>
+</div>

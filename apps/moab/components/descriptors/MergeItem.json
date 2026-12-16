@@ -1,0 +1,41 @@
+{
+  "name": "MergeItem",
+  "version": 1,
+  "kind": "component",
+  "composition": {"tier": "detail"},
+  "domains": [
+    "devops"
+  ],
+  "summary": "Open pull request(s): title, author, draft state, and what is blocking the merge (failing, pending or missing required checks). Bound to one PR, or to the family key `.pr.*` for every open PR.",
+  "semantics": {
+    "purpose": "Show a single pull request's merge readiness from GitHub facts.",
+    "use_when": [
+      "'What is blocking merges', 'what is open', 'is PR X ready'. One MergeItem per open pull request."
+    ],
+    "avoid_when": [
+      "Summarising the gate across all PRs (GateStepper).",
+      "Counting PRs (MetricTile)."
+    ]
+  },
+  "props": [
+    {
+      "name": "fact",
+      "type": "fact_ref",
+      "required": true,
+      "accepts": [
+        "pr.merge"
+      ],
+      "description": "Endpoint key of one open pull request's merge fact, or the family key ending in `.pr.*` to show every open PR (the set follows the repository).",
+      "allow_family": true
+    }
+  ],
+  "fact_rendering": [
+    "age",
+    "mode"
+  ],
+  "empty_behavior": "If the family has no open pull requests, renders 'no open pull requests'; a single PR that has closed renders 'no longer open'.",
+  "stale_behavior": "A fact older than twice its cadence renders as stale, with its last value and age.",
+  "examples": [
+    "root = Stack([m])\nm = MergeItem(\"devops.stemcell-moab.pr.*\")"
+  ]
+}

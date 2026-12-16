@@ -1,0 +1,20 @@
+{% extends "shell/base.html" %}
+{% comment %}The shared sign-in card: the Balanced Rock backdrop and the centred card, Canopy's box (owner ruling, 2026-12-09: its width, geometry and spacing; only the branding is Moab's).
+The login page and every step of the password-reset flow sit in it, so they read as one place. Pages fill the `card` block.
+The branding (logo, product name, tagline) sits directly on the card: no border, no band of its own (owner ruling, 2026-12-09). The card is light in the
+light theme and dark in the dark theme, so the logo swaps with the effective theme exactly as in the app header.{% endcomment %}
+{% load static %}
+{% block bodyclass %}login-page{% endblock %}
+{% block header %}{% endblock %}{# no header here, and so no sound or theme control: the page renders in the effective theme but offers no switch #}
+{% block content %}
+  <main class="login-wrap">
+    <div class="login-card">
+    <div class="login-branding">
+      <a class="login-home" href="{% url 'shell:index' %}" aria-label="jungleSTEM Moab"><img class="login-logo logo-dark" src="{% static 'shell/img/junglestem-logo.png' %}" alt="" width="1024" height="333"><img class="login-logo logo-light" src="{% static 'shell/img/junglestem-logo-light.png' %}" alt="" width="1024" height="333"><span class="login-brand">Moab</span></a>
+      <span class="login-tagline">clear view - boundless opportunity.</span>
+    </div>
+{% block card %}{% endblock %}
+    </div>
+  </main>
+{% block page_end %}{% endblock %}{# page-level furniture (the kiosk eye, the page scripts), rendered OUTSIDE .login-card: the card's backdrop-filter is a containing block for position:fixed descendants (#254) #}
+{% endblock %}

@@ -1,0 +1,75 @@
+{
+  "name": "Card",
+  "version": 1,
+  "kind": "component",
+  "layer": "board",
+  "composition": {
+    "tier": "board"
+  },
+  "domains": [
+    "devops",
+    "finance",
+    "prism",
+    "canopy"
+  ],
+  "surfaces": [
+    "integration"
+  ],
+  "summary": "One widget's frame: a title, an optional subtitle, and the visual it holds.",
+  "semantics": {
+    "purpose": "Frame one visual (a chart, a ranking, a table) with the title that says what it plots and, in the subtitle, the unit, period or source. A card's visual shows its own data freshness.",
+    "use_when": [
+      "Every chart, ranking, donut and table on a board goes in a card."
+    ],
+    "avoid_when": [
+      "A Kpi: tiles belong in a Kpis strip, not in a card.",
+      "A title that restates the question."
+    ]
+  },
+  "props": [
+    {
+      "name": "title",
+      "type": "text",
+      "required": true,
+      "description": "What is shown, in a few plain words, no digits and never a question."
+    },
+    {
+      "name": "content",
+      "type": "children",
+      "holds": [
+        "TimeSeries",
+        "Bars",
+        "Leaderboard",
+        "Donut",
+        "Table"
+      ],
+      "required": true,
+      "description": "The card's visual: one chart, ranking, donut or table."
+    },
+    {
+      "name": "width",
+      "type": "enum",
+      "values": [
+        "quarter",
+        "third",
+        "half",
+        "two-thirds",
+        "three-quarters",
+        "full"
+      ],
+      "required": false,
+      "description": "How much of the row it takes, on twelve columns: quarter, third, half (default), two-thirds, three-quarters, full."
+    },
+    {
+      "name": "subtitle",
+      "type": "text",
+      "required": false,
+      "description": "Units, period or source, no digits (for example 'Per invoice')."
+    }
+  ],
+  "empty_behavior": "A card whose visual has no data shows the visual's own empty state and keeps its place on the grid.",
+  "stale_behavior": "Carries no data of its own: the widgets it holds show their own freshness.",
+  "examples": [
+    "root = Dashboard([section])\nsection = Section(\"Overdue\", [row])\nrow = Row([card])\ncard = Card(\"Outstanding by age\", [bars], \"full\", \"Sum of balance\")\nbars = Bars(\"overdue\", \"bucket\", [balance])\nbalance = Series(\"Balance\", \"sum\", \"balance\")"
+  ]
+}

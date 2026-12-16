@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Tetrix</title>
+  <script src="storage.js"></script>
+  <script src="../../bridge.js"></script>
+  <link rel="stylesheet" href="../../game.css">
+  <link rel="stylesheet" href="tetrix.css">
+</head>
+<body>
+  <script src="littlejs.min.js"></script>
+  <script>
+    // What the arcade's engine loader set on every game, without that loader's document.write or its build-switch storage key.
+    showEngineVersion = false;
+    canvasMinAspect = .4;
+    canvasMaxAspect = 2.5;
+    canvasMaxSize = vec2(2048);
+    setCanvasPixelRatio();
+  </script>
+  <script src="gameFx.js"></script>
+  <script src="menus.js"></script>
+  <script src="tetrix.js"></script>
+  <script>
+    // The shelf's best, while a single-player game is running. The finished game is reported from tetrix.js.
+    setInterval(function () {
+      if (!window.MentalBreak || gameMode !== "single" || typeof isPlaying !== "function" || !isPlaying()) return;
+      if (!players[0] || players[0].gameOver) return;
+      MentalBreak.score(players[0].score);
+    }, 1000);
+  </script>
+</body>
+</html>

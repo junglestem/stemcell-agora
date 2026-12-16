@@ -1,0 +1,81 @@
+{
+  "name": "MetricTile",
+  "version": 2,
+  "kind": "component",
+  "composition": {"tier": "headline", "hero": true},
+  "domains": [
+    "devops",
+    "prism",
+    "canopy"
+  ],
+  "summary": "A single number from a metric fact (for example a latency in milliseconds or a count), with its unit, age and mode; optionally with a sparkline of the same or another series beside it.",
+  "semantics": {
+    "purpose": "Show one measured quantity. The number is pulled from the fact at render time; the composer never supplies it.",
+    "use_when": [
+      "'How fast is X', 'how many are open'.",
+      "Beside a HealthItem when a figure adds context.",
+      "With a `trend` when the question wants the number and its shape ('how fast is X, and how has it been')."
+    ],
+    "avoid_when": [
+      "Up/down state (HealthItem).",
+      "Anything money-related."
+    ]
+  },
+  "props": [
+    {
+      "name": "label",
+      "type": "text",
+      "required": true,
+      "description": "What is measured, no digits."
+    },
+    {
+      "name": "fact",
+      "type": "fact_ref",
+      "required": true,
+      "accepts": [
+        "metric.number"
+      ],
+      "description": "Metric endpoint key."
+    },
+    {
+      "name": "trend",
+      "type": "fact_ref",
+      "required": false,
+      "accepts": [
+        "metric.number"
+      ],
+      "series": true,
+      "description": "A series endpoint key (the catalog marks these `series`): a sparkline drawn inside the tile. Usually the same endpoint as `fact`. Omitted, the tile is the number alone."
+    },
+    {
+      "name": "window",
+      "type": "enum",
+      "required": false,
+      "default": "day",
+      "description": "The window the trend sparkline draws, named as a SeriesChart's window is. Defaults to day. Only meaningful with a `trend`.",
+      "vocabulary": "window"
+    },
+    {
+      "name": "bucket",
+      "type": "enum",
+      "required": false,
+      "values": [
+        "auto",
+        "five_minutes",
+        "fifteen_minutes",
+        "hour"
+      ],
+      "description": "How to roll the trend's points up. Omitted, the points stay as recorded. Only meaningful with a `trend`."
+    }
+  ],
+  "fact_rendering": [
+    "age",
+    "mode"
+  ],
+  "empty_behavior": "With no fact yet staged, renders a dash and 'no data yet'. A trend with no points in its window is left off the tile, with 'no trend points in this window yet'.",
+  "stale_behavior": "A fact older than twice its cadence renders as stale, with its last value and age; so does the trend's series.",
+  "examples": [
+    "root = Stack([m])\nm = MetricTile(\"Main site latency\", \"devops.junglestem-com.http.latency\")",
+    "root = Stack([m])\nm = MetricTile(\"Main site latency\", \"devops.junglestem-com.http.latency\", \"devops.junglestem-com.http.latency\", \"day\")"
+  ]
+}

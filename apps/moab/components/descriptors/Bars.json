@@ -1,0 +1,90 @@
+{
+  "name": "Bars",
+  "version": 1,
+  "kind": "component",
+  "layer": "board",
+  "composition": {
+    "tier": "board"
+  },
+  "domains": [
+    "devops",
+    "finance",
+    "prism",
+    "canopy"
+  ],
+  "surfaces": [
+    "integration"
+  ],
+  "summary": "Bars comparing a query's rows grouped by a category field: horizontal or vertical, one or several series.",
+  "semantics": {
+    "purpose": "Compare groups within one dataset. Grouping and figures are computed from the staged rows; with several Series each category draws one bar per series. A field with a currency gets one chart per currency.",
+    "use_when": [
+      "'Break overdue invoices down by how late they are', 'which clients owe the most', two measures side by side per category."
+    ],
+    "avoid_when": [
+      "A single total (a Kpi).",
+      "Parts of a whole of a few categories (Donut).",
+      "Movement over time (TimeSeries)."
+    ]
+  },
+  "props": [
+    {
+      "name": "dataset",
+      "type": "dataset_ref",
+      "required": true,
+      "description": "The id of one of this generation's queries."
+    },
+    {
+      "name": "category",
+      "type": "field_ref",
+      "of": "dataset",
+      "required": true,
+      "description": "The field the rows are grouped by, one group per value.",
+      "field_types": [
+        "string",
+        "enum",
+        "date",
+        "boolean"
+      ]
+    },
+    {
+      "name": "series",
+      "type": "children",
+      "holds": [
+        "Series"
+      ],
+      "required": true,
+      "description": "One to three Series."
+    },
+    {
+      "name": "format",
+      "type": "enum",
+      "values": [
+        "number",
+        "compact"
+      ],
+      "required": false,
+      "description": "number (default) writes the figure in full; compact shortens it (1.2K, 3.4M). A figure with a currency keeps its code either way."
+    },
+    {
+      "name": "orientation",
+      "type": "enum",
+      "values": [
+        "horizontal",
+        "vertical"
+      ],
+      "required": false,
+      "description": "horizontal (default) suits long labels; vertical suits a few short ones."
+    }
+  ],
+  "fact_rendering": [
+    "age",
+    "mode"
+  ],
+  "empty_behavior": "A query that matched nothing shows 'no matching rows'; one with nothing staged yet shows 'no data yet'.",
+  "stale_behavior": "A dataset whose staged facts are older than twice their cadence renders as stale, with its age.",
+  "examples": [
+    "root = Dashboard([section])\nsection = Section(\"Overdue\", [row])\nrow = Row([card])\ncard = Card(\"Outstanding by age\", [bars], \"full\")\nbars = Bars(\"overdue\", \"bucket\", [owed], null, \"vertical\")\nowed = Series(\"Balance\", \"sum\", \"balance\")"
+  ],
+  "selects": "category"
+}

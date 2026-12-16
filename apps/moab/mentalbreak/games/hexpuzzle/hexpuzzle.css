@@ -1,0 +1,45 @@
+main {
+  position: relative;
+  width: min(100vw, 133.333vh);
+  aspect-ratio: 4 / 3;
+  container-type: inline-size;
+  background: #101a26;
+  color: #f3efe2;
+}
+
+main > :not(canvas) { font-size: 3.5cqi; }
+
+header {
+  position: absolute;
+  inset: 3% 4% auto;
+  display: flex;
+  justify-content: space-between;
+  pointer-events: none;
+}
+
+canvas {
+  touch-action: none;
+  image-rendering: auto;
+}
+
+#overlay {
+  position: absolute;
+  inset: 13% 0 0;
+  display: grid;
+  place-items: center;
+  background: rgb(9 15 25 / 88%);
+  text-align: center;
+}
+
+#overlay[hidden] { display: none; }
+#overlay > div { width: 80%; }
+h1 { margin: 0; font-size: 6cqi; }
+button {
+  font: inherit;
+  padding: .35em .8em;
+  border: 0;
+  border-radius: .2em;
+  background: #96e4cf;
+  color: #102820;
+  cursor: pointer;
+}

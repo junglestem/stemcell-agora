@@ -1,0 +1,20 @@
+{
+  "name": "moab-canvas",
+  "private": true,
+  "version": "0.1.0",
+  "description": "The OpenUI canvas island for the Moab shell. Built output is committed (apps/moab/static/shell/canvas.js) so the app needs no Node at runtime.",
+  "type": "module",
+  "scripts": {
+    "build": "node build.mjs"
+  },
+  "dependencies": {
+    "@openuidev/react-lang": "1.2.0",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
+    "zod": "4.6.7"
+  },
+  "devDependencies": {
+    "esbuild": "0.28.2",
+    "playwright-core": "1.65.2"
+  }
+}

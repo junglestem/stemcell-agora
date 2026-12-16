@@ -1,5 +1,7 @@
 from dataclasses import dataclass
 
+DOMAINS = ("devops", "finance", "prism", "canopy")
+
 
 @dataclass(frozen=True)
 class Scope:

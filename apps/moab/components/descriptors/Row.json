@@ -1,0 +1,57 @@
+{
+  "name": "Row",
+  "version": 1,
+  "kind": "component",
+  "layer": "board",
+  "composition": {
+    "tier": "board"
+  },
+  "domains": [
+    "devops",
+    "finance",
+    "prism",
+    "canopy"
+  ],
+  "surfaces": [
+    "integration"
+  ],
+  "summary": "Cards side by side on a twelve-column grid; their widths add up to a full row.",
+  "semantics": {
+    "purpose": "Lay cards out across the board. Every card in a row is the same height; the row picks it from its content unless `height` says short, standard or tall. Narrow screens stack the cards.",
+    "use_when": [
+      "Two charts side by side (half and half), a wide chart beside a narrow ranking (two-thirds and third).",
+      "A table on its own (full)."
+    ],
+    "avoid_when": [
+      "More than four cards: they stop being readable.",
+      "Widths that do not add up to a full row (half and third)."
+    ]
+  },
+  "props": [
+    {
+      "name": "items",
+      "type": "children",
+      "holds": [
+        "Card"
+      ],
+      "required": true,
+      "description": "The cards of this row, left to right; at most four, widths adding up to a full row."
+    },
+    {
+      "name": "height",
+      "type": "enum",
+      "values": [
+        "short",
+        "standard",
+        "tall"
+      ],
+      "required": false,
+      "description": "Leave out: the row picks from its content (standard for charts, short for summaries). Never for a row with a table."
+    }
+  ],
+  "empty_behavior": "A row of cards with no data shows each card's own empty state.",
+  "stale_behavior": "Carries no data of its own: the widgets it holds show their own freshness.",
+  "examples": [
+    "root = Dashboard([section])\nsection = Section(\"Overdue\", [row])\nrow = Row([left, right])\nleft = Card(\"By age\", [bars], \"half\")\nright = Card(\"Share\", [donut], \"half\")\nbars = Bars(\"overdue\", \"bucket\", [count])\ncount = Series(\"Invoices\", \"count\")\ndonut = Donut(\"overdue\", \"bucket\", \"count\")"
+  ]
+}

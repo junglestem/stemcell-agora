@@ -1,0 +1,34 @@
+{
+  "name": "TableFilter",
+  "version": 1,
+  "kind": "component",
+  "composition": {"tier": "free"},
+  "domains": ["devops", "finance", "prism", "canopy"],
+  "surfaces": ["integration"],
+  "control": {"param": "filters", "bind": "dataset", "views": ["DataTable"], "binding": "saved_view"},
+  "requires_saved_view": true,
+  "summary": "A filter on one field of a DataTable's query: choosing a value re-runs the bound query with that condition added, so the rows are fetched narrowed, not hidden.",
+  "semantics": {
+    "purpose": "Let the viewer narrow a table's rows by one field's value without asking again. It holds no query of its own: a choice is sent to the server as one more equality condition on the saved view's bound query, which is re-checked against the integration's schema and re-run over the staged rows. The table it filters must be in the same composition and bound to the same query.",
+    "use_when": [
+      "'Show the invoices and let me filter by status', 'a table I can narrow by client'.",
+      "A DataTable over a field with few distinct values (an enum or boolean) or one the viewer can type a value for."
+    ],
+    "avoid_when": [
+      "The question already names the value (put it in the query's where).",
+      "A field the query does not select, or one that is a number or a date: the filter is an equality on a string, enum or boolean field.",
+      "A dataset no DataTable here shows."
+    ]
+  },
+  "props": [
+    {"name": "label", "type": "text", "required": true, "description": "What is filtered, no digits (for example 'Status')."},
+    {"name": "dataset", "type": "dataset_ref", "required": true, "description": "The id of the query the DataTable shows."},
+    {"name": "field", "type": "field_ref", "of": "dataset", "field_types": ["string", "enum", "boolean"], "required": true, "description": "The field the filter compares for equality. Must be one the query selects."}
+  ],
+  "fact_rendering": ["age", "mode"],
+  "empty_behavior": "A filter that matches nothing leaves the table's own 'no matching rows'.",
+  "stale_behavior": "Carries no value of its own; staleness is shown by the table it filters.",
+  "examples": [
+    "root = Stack([f, t])\nf = TableFilter(\"Bucket\", \"overdue\", \"bucket\")\nt = DataTable(\"Overdue invoices\", \"overdue\", [\"number\", \"client_name\", \"balance\", \"bucket\"])"
+  ]
+}

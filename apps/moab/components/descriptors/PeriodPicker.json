@@ -1,0 +1,76 @@
+{
+  "name": "PeriodPicker",
+  "version": 1,
+  "kind": "component",
+  "layer": "board",
+  "composition": {
+    "tier": "board"
+  },
+  "domains": [
+    "devops",
+    "finance",
+    "prism",
+    "canopy"
+  ],
+  "surfaces": [
+    "integration"
+  ],
+  "control": {
+    "param": "period",
+    "bind": "dataset",
+    "views": [
+      "Kpi",
+      "TimeSeries",
+      "Bars",
+      "Leaderboard",
+      "Donut",
+      "Table"
+    ],
+    "binding": "saved_view"
+  },
+  "requires_saved_view": true,
+  "summary": "Buttons for a few trailing periods (week, month, quarter, year, or all) over a date field of a query.",
+  "semantics": {
+    "purpose": "Let the viewer narrow every widget that reads the query to the last week, month, quarter or year. It carries no data and holds no query: a choice is a parameter of the saved view's bound query (a condition on the date field, counted back from today), the server re-runs it through the same checks a fresh answer passes, and every widget redraws from the fresh rows. No model is called.",
+    "use_when": [
+      "A board over dated rows: invoices by due date, payments by day."
+    ],
+    "avoid_when": [
+      "A query with no date field.",
+      "Data that is not dated by the thing the viewer would narrow."
+    ]
+  },
+  "props": [
+    {
+      "name": "dataset",
+      "type": "dataset_ref",
+      "required": true,
+      "description": "The id of the query the board's widgets read; the period narrows it."
+    },
+    {
+      "name": "field",
+      "type": "field_ref",
+      "of": "dataset",
+      "required": true,
+      "description": "The date field of that query the period is counted on.",
+      "field_types": [
+        "date"
+      ]
+    },
+    {
+      "name": "label",
+      "type": "text",
+      "required": false,
+      "description": "What the buttons change, no digits (default 'Period')."
+    }
+  ],
+  "fact_rendering": [
+    "age",
+    "mode"
+  ],
+  "empty_behavior": "Draws its buttons whatever the widgets hold; a period with no rows is the widgets' own 'no matching rows'.",
+  "stale_behavior": "A dataset whose staged facts are older than twice their cadence renders as stale, with its age.",
+  "examples": [
+    "root = Dashboard([bar, section])\nbar = FilterBar([period])\nsection = Section(\"Overdue\", [row])\nrow = Row([card])\ncard = Card(\"Invoices\", [table], \"full\")\ntable = Table(\"overdue\", [number])\nnumber = Column(\"number\")\nperiod = PeriodPicker(\"overdue\", \"due_date\")"
+  ]
+}

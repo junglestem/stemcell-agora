@@ -1,13 +1,13 @@
-"""Shared-session parent for the Agora and Canopy doors (OQ-G1)."""
+"""Shared-session parent for the Agora, Canopy, and Moab doors (OQ-G1)."""
 
 
-def shared_cookie_domain(canopy_host: str, issuer_host: str) -> str:
+def shared_cookie_domain(module_host: str, issuer_host: str) -> str:
     """Return `.<stack>.jstem.io` when both doors sit on that stack, otherwise "".
 
     A parent of only `jstem.io` is refused: that cookie would cross stacks.
     Local hosts never share a parent.
     """
-    left = _labels(canopy_host)
+    left = _labels(module_host)
     right = _labels(issuer_host)
     if not left or not right or left == right:
         return ""

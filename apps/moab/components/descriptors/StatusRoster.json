@@ -1,0 +1,59 @@
+{
+  "name": "StatusRoster",
+  "version": 1,
+  "kind": "component",
+  "composition": {"tier": "detail"},
+  "domains": [
+    "devops",
+    "prism",
+    "canopy"
+  ],
+  "summary": "The current status of every airport on the PRISM roster, one row each: pass, fail or undetermined first, what that means, and the state of each navigation aid and each level of the airport's chain behind it. Every airport on the roster appears, whether or not it has an outage.",
+  "semantics": {
+    "purpose": "Show how the airports are right now. The rows are read from the status endpoint at render time and driven by the roster, not by outages: an airport with nothing wrong has a row, and so does one nobody has heard from. The state words (pass, fail, undetermined; online, offline) and who acts on each are the server's, never the composer's. The composer supplies only the label, the endpoint, and an optional airport name to narrow to, never a state, a time or a count. Missing evidence reads as undetermined, never as fail; pending and the other source detail are the operator's, not shown to the public.",
+    "use_when": [
+      "'Current status of the PRISM airports', 'how are the airports', 'what is the health of the airport systems', 'is <airport> up', 'show the status of <airport>'.",
+      "A named airport, or an aid or scanner at one: set focus to the AIRPORT's whole name (letters only, as the catalog spells it); that airport's row is shown with all of its aids."
+    ],
+    "avoid_when": [
+      "What went down, when, and for how long (OutageHistory).",
+      "A measured quantity over time, such as a sensor level (SeriesChart).",
+      "A website's health (HealthItem).",
+      "Endpoints whose kind is not status.roster.",
+      "More than four StatusRoster or OutageHistory components in one view: the render cap is four."
+    ]
+  },
+  "props": [
+    {
+      "name": "label",
+      "type": "text",
+      "required": true,
+      "description": "What the roster is, no digits."
+    },
+    {
+      "name": "fact",
+      "type": "fact_ref",
+      "required": true,
+      "accepts": [
+        "status.roster"
+      ],
+      "log": true,
+      "description": "A status-roster endpoint key (kind status.roster)."
+    },
+    {
+      "name": "focus",
+      "type": "text",
+      "required": false,
+      "description": "The whole name of one airport (letters, no digits): that airport's row, matched by identity, never by some of its words. Omit only for the whole estate; omitting it lists every airport."
+    }
+  ],
+  "fact_rendering": [
+    "age",
+    "mode"
+  ],
+  "empty_behavior": "With no airports on the roster, renders 'no airports on the roster yet'. With nothing collected yet, renders 'no status collected yet' beside the airports the roster does hold, each undetermined.",
+  "stale_behavior": "When the alert state last settled more than twice its cadence ago the roster renders as stale with that age, and every aid reads undetermined: a state that is not current is not asserted.",
+  "examples": [
+    "root = Stack([c])\nc = StatusRoster(\"PRISM airport status\", \"prism.estate.status.roster\")"
+  ]
+}

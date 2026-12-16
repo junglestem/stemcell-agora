@@ -1,0 +1,73 @@
+{
+  "name": "MultiSeriesChart",
+  "version": 1,
+  "kind": "component",
+  "composition": {"tier": "evidence"},
+  "domains": [
+    "devops",
+    "prism",
+    "canopy"
+  ],
+  "summary": "Several measured quantities on one line chart over one window, with a legend naming each line: the timestamped points of each of several series endpoints, drawn on shared axes, each with its own age and mode.",
+  "semantics": {
+    "purpose": "Compare how several quantities moved over the same window: one line per series endpoint, one legend, one set of axes. The points of every line are read from its series endpoint at render time; the composer supplies only the label, the endpoints, the window name and, when the points are rolled up, the bucket. Never a number. The lines share one window and one scale; when their units differ the chart says so. Every line counts toward the render cap of eight series in a view.",
+    "use_when": [
+      "'Compare X and Y over the past day', 'graph the latency of all three sites together', 'X vs Y over time'.",
+      "Two to eight series of the same kind of quantity (several sites' latency, several sensors' readings) over one window, when the catalog marks each endpoint as a series."
+    ],
+    "avoid_when": [
+      "One series only (SeriesChart, or AreaChart).",
+      "Quantities with different units that must be read against their own scales (one SeriesChart each).",
+      "The current values only (MetricTile).",
+      "Endpoints the catalog does not mark as series.",
+      "More than eight series in one view: the render cap counts every series-bound component."
+    ]
+  },
+  "props": [
+    {
+      "name": "label",
+      "type": "text",
+      "required": true,
+      "description": "What is compared, no digits."
+    },
+    {
+      "name": "facts",
+      "type": "fact_ref_list",
+      "required": true,
+      "accepts": [
+        "metric.number"
+      ],
+      "series": true,
+      "description": "Series endpoint keys (the catalog marks these `series`), one line each, at most eight."
+    },
+    {
+      "name": "window",
+      "type": "enum",
+      "required": false,
+      "default": "hour",
+      "description": "The window drawn, named in the question's own words and resolved in the asking user's local time, read in UTC: a lookback of ANY length (last_<count>_<unit>, the count and unit spelled in words, e.g. last_six_hours, last_ninety_minutes, last_three_days; an exact hour, day or week is hour, day or week), or a named window (today, yesterday, since_morning, since_noon, since_noon_today, last_week), or a since_<clock> token for an arbitrary time. Never substitute a different window for the one asked. Defaults to hour.",
+      "vocabulary": "window"
+    },
+    {
+      "name": "bucket",
+      "type": "enum",
+      "required": false,
+      "values": [
+        "auto",
+        "five_minutes",
+        "fifteen_minutes",
+        "hour"
+      ],
+      "description": "How to roll the points up from the window start. Omitted, the points stay as recorded. auto follows the window length: five minutes through two hours, fifteen minutes through twelve hours, an hour after that."
+    }
+  ],
+  "fact_rendering": [
+    "age",
+    "mode"
+  ],
+  "empty_behavior": "A line with no points in the window is listed in the legend as 'no points in this window yet'; with no points in any line, renders 'no points in this window yet'.",
+  "stale_behavior": "A line whose series' newest point is older than twice its cadence is marked stale in the legend, with its newest point's age.",
+  "examples": [
+    "root = Stack([c])\nc = MultiSeriesChart(\"Site response times\", [\"devops.junglestem-com.http.latency\", \"devops.vault.http.latency\"], \"day\")"
+  ]
+}

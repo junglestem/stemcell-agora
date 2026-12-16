@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Hex Puzzle</title>
+  <link rel="stylesheet" href="../../game.css">
+  <link rel="stylesheet" href="hexpuzzle.css">
+  <script src="../../bridge.js"></script>
+  <script type="module" src="hexpuzzle.js"></script>
+</head>
+<body>
+  <main aria-label="Hex Puzzle">
+    <header>
+      <span>Score <output id="score">0</output></span>
+      <span>Time <output id="time"></output>s</span>
+      <span>Target <output id="target"></output></span>
+    </header>
+    <canvas id="game" width="640" height="480" aria-label="Hex grid and shape tray"></canvas>
+    <section id="overlay">
+      <div>
+        <h1 id="title">Hex Puzzle</h1>
+        <p id="message" role="status">Drag shapes from the tray. Fill lines in any direction to clear them and earn points.</p>
+        <button id="play" type="button" disabled>Start game</button>
+      </div>
+    </section>
+  </main>
+</body>
+</html>

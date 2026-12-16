@@ -1,0 +1,19 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Asteroids</title>
+  <script src="../../bridge.js"></script>
+  <link rel="stylesheet" href="../../game.css">
+  <style>
+    /* the game draws black vectors on white (its author's choice); on the monitor they are white on black */
+    #canvas { filter:invert(1); image-rendering:auto; }
+  </style>
+  <script src="jquery-1.4.1.min.js"></script>
+  <script src="game.js"></script>
+</head>
+<body>
+  <canvas id="canvas" width="780" height="540"></canvas>
+  <script>setInterval(function () { if (window.Game) MentalBreak.score(Game.score); }, 1000);</script>
+</body>
+</html>

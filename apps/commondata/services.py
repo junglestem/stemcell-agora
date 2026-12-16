@@ -97,3 +97,45 @@ def bind_fact_grants(cursor, claims, *, public_only=False):
         "SELECT set_config('app.fact_grants', %s, true), set_config('app.public_only', %s, true)",
         (json.dumps(bound), "true" if public_only else "false"),
     )
+
+
+def published_moab_website_facts(*, dataset, since):
+    """Published Operations facts for the deployment's Moab door, through moab_ro.
+
+    The caller may narrow the Website dataset and time range. Tenant, role and
+    public scope are fixed here, independently of caller-provided filters.
+    """
+    import json
+
+    from django.db import transaction
+
+    from apps.tenancy import services as tenancy
+
+    if dataset not in {"http", "verdict"} or "moab_ro" not in connections:
+        return []
+    tenant = tenancy.deployment_tenant()
+    if tenant is None or not tenant.is_active:
+        return []
+    root = tenancy.root_of(tenant)
+    nodes = [str(node) for node, _, owner in tenancy.active_graph() if owner == tenant.pk]
+    if str(root.pk) not in nodes:
+        return []
+    with transaction.atomic(using="moab_ro"), connections["moab_ro"].cursor() as cursor:
+        cursor.execute(
+            """SELECT set_config('app.allowed_domains', 'operational', true),
+                      set_config('app.allowed_nodes', %s, true),
+                      set_config('app.fact_grants', %s, true),
+                      set_config('app.public_only', 'true', true)""",
+            (",".join(nodes), json.dumps({"operations": {"read": [str(root.pk)]}})),
+        )
+        cursor.execute(
+            """SELECT source_record, observed_at, staged_at, payload
+               FROM public.v_shared_facts
+               WHERE integration_key = 'websites' AND dataset = %s
+                 AND public AND rbac_domain IN ('operational', 'operations')
+                 AND org_node_id = ANY(%s::uuid[]) AND observed_at >= %s
+               ORDER BY observed_at, id""",
+            (dataset, nodes, since),
+        )
+        return [(record, observed, staged, json.loads(payload) if isinstance(payload, str) else payload)
+                for record, observed, staged, payload in cursor.fetchall()]

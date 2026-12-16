@@ -1,0 +1,102 @@
+{
+  "name": "PieChart",
+  "version": 1,
+  "kind": "component",
+  "composition": {"tier": "evidence"},
+  "domains": [
+    "devops",
+    "finance",
+    "prism",
+    "canopy"
+  ],
+  "surfaces": [
+    "integration"
+  ],
+  "summary": "Slices showing each category's share of a whole, over a query's rows grouped by a category field: a count per category, or the sum of a numeric field per category. Optionally drawn as a donut. Money is never mixed across currencies.",
+  "semantics": {
+    "purpose": "Show part-to-whole within one dataset: what share each category is of the total. Grouping and totals are computed in the browser from the staged rows; the generator supplies no value. Same data binding as BarChart. A field with a currency gets one chart per currency. Slices beyond the eighth are gathered into 'other'; values that are zero or negative are not part of a whole and are left out, said so beneath the chart. `style` donut draws a ring instead of a full disc: the same data, not a different component.",
+    "use_when": [
+      "'What share of the outstanding is each client', 'break the open items down by status as parts of a whole'.",
+      "Few categories (about eight or fewer) whose shares of one total are the point."
+    ],
+    "avoid_when": [
+      "Comparing sizes across many categories, or values that may be negative (BarChart).",
+      "Categories split by a second field (StackedBarChart).",
+      "A single total (StatTile).",
+      "The records themselves (DataTable)."
+    ]
+  },
+  "props": [
+    {
+      "name": "title",
+      "type": "text",
+      "required": true,
+      "description": "What the slices divide, no digits."
+    },
+    {
+      "name": "dataset",
+      "type": "dataset_ref",
+      "required": true,
+      "description": "The id of one of this generation's queries."
+    },
+    {
+      "name": "category",
+      "type": "field_ref",
+      "of": "dataset",
+      "field_types": [
+        "string",
+        "enum",
+        "date",
+        "boolean"
+      ],
+      "required": true,
+      "description": "The field the rows are grouped by, one slice per value."
+    },
+    {
+      "name": "aggregate",
+      "type": "enum",
+      "values": [
+        "count",
+        "sum"
+      ],
+      "required": true,
+      "description": "count the rows per category, or sum a numeric field."
+    },
+    {
+      "name": "value",
+      "type": "field_ref",
+      "of": "dataset",
+      "field_types": [
+        "decimal",
+        "integer"
+      ],
+      "required": false,
+      "required_when": {
+        "aggregate": [
+          "sum"
+        ]
+      },
+      "description": "The numeric field to sum; omit for count."
+    },
+    {
+      "name": "style",
+      "type": "enum",
+      "values": [
+        "pie",
+        "donut"
+      ],
+      "default": "pie",
+      "required": false,
+      "description": "pie (the default) or donut: a ring instead of a full disc."
+    }
+  ],
+  "fact_rendering": [
+    "age",
+    "mode"
+  ],
+  "empty_behavior": "A query that matched nothing renders 'no matching rows'; one with nothing staged yet renders 'no data yet'.",
+  "stale_behavior": "A dataset whose staged facts are older than twice their cadence renders as stale, with its age.",
+  "examples": [
+    "root = Stack([p])\np = PieChart(\"Outstanding by age\", \"overdue\", \"bucket\", \"sum\", \"balance\", \"donut\")"
+  ]
+}

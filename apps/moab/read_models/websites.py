@@ -1,0 +1,144 @@
+"""Published Website facts projected into the frozen query schema."""
+from datetime import timedelta
+from django.db import connections
+
+from apps.commondata import services as shared
+from apps.core.services import utcnow
+
+from .. import integrations
+from . import sites as site_table
+from .sites import CADENCE_SECONDS, LEVELS
+from .website_sample import SAMPLE
+
+KEY = "websites"
+STATES = ("up", "responding", "down")
+LEVEL_STATES = (*STATES, "unknown")
+HISTORY_DAYS = 3
+
+SCHEMA = integrations.Schema(
+    entities=(
+        integrations.Entity(
+            "http_status", "One row per watched website: the HTTP level of its health, from the most recent probe: does the site answer, with what status and how fast.",
+            (
+                integrations.Field("site", "string", "The website's public name (its hostname), for example junglestem.com."),
+                integrations.Field("state", "enum", "The HTTP level's health: up (answered fast with a status below 400), responding (answered, but with an error status of 400 or more, or slowly), down (no answer), or unknown (not reached).", values=LEVEL_STATES),
+                integrations.Field("up", "boolean", "True when state is up."),
+                integrations.Field("responding", "boolean", "True when the site answered at all, that is state is up or responding."),
+                integrations.Field("latency_ms", "integer", "How long the HTTP probe took, in milliseconds: the answer time, or for a site that did not answer the time the probe waited before it failed (a timeout shows as a long wait); empty only when the HTTP probe was not reached (for example DNS is down)."),
+                integrations.Field("detail", "string", "The probe's one-line account of the answer, for example the status it returned."),
+                integrations.Field("status_code", "integer", "The HTTP status code the site answered with; empty when it did not answer."),
+            ),
+        ),
+        integrations.Entity(
+            "verdict", "One row per watched website: the overall health of its whole stack (DNS, TLS, HTTP, application) as the adapter judges it from the most recent probe.",
+            (
+                integrations.Field("site", "string", "The website's public name (its hostname), for example junglestem.com."),
+                integrations.Field("state", "enum", "Overall health: up, responding (degraded: answering, but a level is below par) or down.", values=STATES),
+                integrations.Field("failing_level", "enum", "The lowest level in the stack (dns, tls, http, app) that is down, else the first that is only responding; empty when every level is up.", values=LEVELS),
+                integrations.Field("latency_ms", "integer", "How long the HTTP probe took, in milliseconds: the answer time, or for a site that did not answer the time the probe waited before it failed; empty only when the HTTP probe was not reached (for example DNS is down)."),
+                integrations.Field("disagreement", "boolean", "True when a higher level reports healthy while a lower one it depends on reports down: contradictory evidence."),
+                integrations.Field("dns_state", "enum", "Health of the DNS level: does the hostname resolve.", values=LEVEL_STATES),
+                integrations.Field("tls_state", "enum", "Health of the TLS level: does the handshake complete with a valid, unexpired certificate (responding when the certificate is close to expiring).", values=LEVEL_STATES),
+                integrations.Field("http_state", "enum", "Health of the HTTP level: does the site answer, with what status and latency.", values=LEVEL_STATES),
+                integrations.Field("app_state", "enum", "Health of the application level: does the response body look like a real web page.", values=LEVEL_STATES),
+            ),
+        ),
+        integrations.Entity(
+            "http_latency", "One row per watched website: how long the most recent HTTP probe took: the answer time, or for a site that did not answer the time the probe waited before it failed. A website with no settled measurement yet has no row. When a later probe does not reach HTTP (for example DNS is down), the row keeps the last measured value from the earlier probe, and the latest attempt shows as failed.",
+            (
+                integrations.Field("site", "string", "The website's public name (its hostname), for example junglestem.com."),
+                integrations.Field("latency_ms", "integer", "Response time of the site in milliseconds."),
+            ),
+        ),
+        integrations.Entity(
+            "http_latency_history", f"One row per HTTP probe of a watched website over the last {HISTORY_DAYS} days: when it ran, how long it took and the HTTP level's health at that moment. This is the timestamped history of the HTTP level, for questions over time (ping time over the past hours, slow or failing stretches, how often the site was up). A website has many rows here, one per probe, about one every five minutes; the other entities have one row per website.",
+            (
+                integrations.Field("site", "string", "The website's public name (its hostname), for example junglestem.com."),
+                integrations.Field("observed_at", "string", "When the probe ran, an ISO 8601 UTC timestamp such as 2026-12-10T14:05:00+00:00. Order by it for oldest or newest first; it cannot be filtered by hour, so to take the past few hours order newest first and set the limit (about twelve probes an hour)."),
+                integrations.Field("latency_ms", "integer", "How long the HTTP probe took, in milliseconds: the answer time, or for a site that did not answer the time the probe waited before it failed; empty when the probe did not reach HTTP (a gap, not zero)."),
+                integrations.Field("state", "enum", "The HTTP level's health at that probe: up, responding (answered with an error status, or slowly), down (no answer) or unknown. The share of a site's rows that are up is its HTTP uptime over the period.", values=LEVEL_STATES),
+            ),
+        ),
+    ),
+    relationships=(
+        integrations.Relationship("http_status.site", "verdict.site", "The same website: rows of http_status, verdict, http_latency and http_latency_history with an equal site describe one website."),
+        integrations.Relationship("http_status.site", "http_latency.site", "The same website, as above."),
+        integrations.Relationship("http_latency.site", "http_latency_history.site", "The same website: http_latency is the latest probe, http_latency_history every probe."),
+    ),
+    notes=(
+        "Staged for each website: a snapshot of its latest probe (http_status, verdict, http_latency) and a timestamped history of the HTTP level's probes (http_latency_history: latency and state, one row per probe). The snapshot is not a live check, and each answer shows how old the data is. Sites are probed every five minutes.",
+        f"This history read covers the last {HISTORY_DAYS} days: a question reaching back further is answered only from those {HISTORY_DAYS} days, so say so.",
+        "Trends, ping time over time and HTTP uptime over a period are answerable from http_latency_history; for a long stretch use the limit and order rather than expecting a row per minute. Only the HTTP level has a history: DNS, TLS and application are answerable only as their latest states on the verdict entity.",
+        "Not staged, so not answerable: certificate expiry dates, page content, a history of the DNS, TLS or application level or of the overall verdict, past incident write-ups, and any website that is not on the watched list.",
+    ),
+)
+
+STAGED_KEYS = {
+    "http_status": {"state": "state", "up": "up", "responding": "responding", "latency_ms": "latency_ms", "detail": "detail", "status_code": "status_code"},
+    "verdict": {"state": "state", "failing_level": "failing_level", "latency_ms": "latency_ms", "disagreement": "disagreement", "levels": None},
+    "http_latency": {"number": "latency_ms", "unit": None},
+}
+
+
+def _row(entity: str, site: site_table.Site, value: dict) -> dict:
+    name = site.name
+    if entity == "http_status":
+        return {"site": name, **{field: value.get(key) for key, field in STAGED_KEYS[entity].items() if field}}
+    if entity == "verdict":
+        levels = value.get("levels") or {}
+        return {
+            "site": name, "state": value.get("state"), "failing_level": value.get("failing_level"), "latency_ms": value.get("latency_ms"),
+            "disagreement": bool(value.get("disagreement")), **{f"{level}_state": levels.get(level) for level in LEVELS},
+        }
+    return {"site": name, "latency_ms": value.get("number")}
+
+
+
+def readable(scope):
+    return scope.public_only and "devops" in scope.read_domains and "moab_ro" in connections
+
+
+def read(entity, scope):
+    if not readable(scope):
+        return integrations.EntityRead(rows=[], source=None)
+    now = utcnow()
+    dataset = "verdict" if entity == "verdict" else "http"
+    records = shared.published_moab_website_facts(dataset=dataset, since=now - timedelta(days=HISTORY_DAYS))
+    by_slug = {site.slug: site for site in site_table.SITES}
+    rows = []
+    latest = {}
+    for slug, observed, staged, payload in records:
+        if slug not in by_slug:
+            continue
+        site = by_slug[slug]
+        if entity == "http_latency_history":
+            rows.append({"site": site.name, "observed_at": observed.isoformat(),
+                         "latency_ms": payload.get("latency_ms"), "state": payload.get("state")})
+        if entity != "http_latency" or payload.get("latency_ms") is not None:
+            latest[slug] = observed, staged, payload
+    if not latest:
+        return integrations.EntityRead(rows=[], source=None)
+    if entity != "http_latency_history":
+        for site in site_table.SITES:
+            if site.slug in latest:
+                data = dict(latest[site.slug][2])
+                if entity == "http_status":
+                    data.update(up=data.get("state") == "up", responding=data.get("state") in ("up", "responding"))
+                if entity == "http_latency":
+                    data["number"] = data.get("latency_ms")
+                rows.append(_row(entity, site, data))
+    oldest, staged, _ = min(latest.values(), key=lambda record: record[0])
+    age = max(0, int((now - oldest).total_seconds()))
+    return integrations.EntityRead(rows=rows, source={
+        "ref": f"devops.websites.{entity}", "system": "websites", "mode": "polled", "state": "settled",
+        "observed_at": oldest.isoformat(), "staged_at": staged.isoformat(), "age_seconds": age,
+        "cadence_seconds": CADENCE_SECONDS, "stale": age > 2 * CADENCE_SECONDS,
+    })
+
+
+def register():
+    integrations.register(integrations.Integration(
+        key=KEY, display_name="Websites", domain="devops", schema=SCHEMA, read=read,
+        sample=SAMPLE, public=True, can_read=readable,
+        description="Whether each watched website is up, how fast it answers, and where in its stack a problem is.",
+    ))

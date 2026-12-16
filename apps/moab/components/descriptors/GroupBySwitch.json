@@ -1,0 +1,33 @@
+{
+  "name": "GroupBySwitch",
+  "version": 1,
+  "kind": "component",
+  "composition": {"tier": "free"},
+  "domains": ["devops", "finance", "prism", "canopy"],
+  "surfaces": ["integration"],
+  "control": {"param": "group_by", "bind": "dataset", "views": ["BarChart"], "binding": "saved_view"},
+  "requires_saved_view": true,
+  "summary": "Buttons that switch which field a BarChart groups by: choosing one re-runs the view grouped by that field.",
+  "semantics": {
+    "purpose": "Let the viewer regroup a bar chart by another field without asking again. It holds no query of its own: it names the candidate fields, and a choice is sent to the server as the grouping of the saved view's binding, which re-checks the dashboard against the query's selected fields and re-runs it. The chart it regroups must be in the same composition and bound to the same query.",
+    "use_when": [
+      "'Break this down by status, and let me switch to client', 'a chart I can regroup'.",
+      "A BarChart over a query that selects several categorical fields."
+    ],
+    "avoid_when": [
+      "Only one sensible grouping (BarChart alone).",
+      "A field the query does not select: every candidate must be selected by the query."
+    ]
+  },
+  "props": [
+    {"name": "label", "type": "text", "required": true, "description": "What the buttons change, no digits (for example 'Group by')."},
+    {"name": "dataset", "type": "dataset_ref", "required": true, "description": "The id of the query the BarChart reads."},
+    {"name": "fields", "type": "field_ref_list", "of": "dataset", "field_types": ["string", "enum", "date", "boolean"], "required": true, "description": "The candidate grouping fields, in button order. Each must be one the query selects."}
+  ],
+  "fact_rendering": ["age", "mode"],
+  "empty_behavior": "Draws the buttons whatever the chart holds; a query that matched nothing is the chart's own 'no matching rows'.",
+  "stale_behavior": "Carries no value of its own; staleness is shown by the chart it regroups.",
+  "examples": [
+    "root = Stack([g, b])\ng = GroupBySwitch(\"Group by\", \"overdue\", [\"bucket\", \"client_name\"])\nb = BarChart(\"Outstanding\", \"overdue\", \"bucket\", \"sum\", \"balance\")"
+  ]
+}

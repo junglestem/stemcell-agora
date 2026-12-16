@@ -1,0 +1,79 @@
+{
+  "name": "SelectFilter",
+  "version": 1,
+  "kind": "component",
+  "layer": "board",
+  "composition": {
+    "tier": "board"
+  },
+  "domains": [
+    "devops",
+    "finance",
+    "prism",
+    "canopy"
+  ],
+  "surfaces": [
+    "integration"
+  ],
+  "control": {
+    "param": "filters",
+    "bind": "dataset",
+    "views": [
+      "Kpi",
+      "TimeSeries",
+      "Bars",
+      "Leaderboard",
+      "Donut",
+      "Table"
+    ],
+    "binding": "saved_view"
+  },
+  "requires_saved_view": true,
+  "summary": "A picker over the values of one string or enum field of a query (a client, a status): every widget that reads the query narrows to the chosen value.",
+  "semantics": {
+    "purpose": "Let the viewer walk the board by one dimension (one client, one region, one status) without asking again. It holds no query: a choice is one more equality condition on the saved view's bound query, applied to the staged snapshot on the server (the same rows every widget reads), and every widget redraws. The choices are the field's values in that snapshot. No model is called and no live source is queried.",
+    "use_when": [
+      "A board over rows with a dimension the viewer will slice by: 'let me look at one client at a time', 'just one status'."
+    ],
+    "avoid_when": [
+      "A field with hundreds of distinct values (a name or an id): the picker lists the first fifty.",
+      "A field that is a number, a date (use PeriodPicker or DateRangeFilter) or a boolean.",
+      "The question already names the value (put it in the query's where)."
+    ]
+  },
+  "props": [
+    {
+      "name": "dataset",
+      "type": "dataset_ref",
+      "required": true,
+      "description": "The id of the query the board's widgets read; the choice narrows it."
+    },
+    {
+      "name": "field",
+      "type": "field_ref",
+      "of": "dataset",
+      "required": true,
+      "description": "The string or enum field of that query whose values are offered.",
+      "field_types": [
+        "string",
+        "enum"
+      ]
+    },
+    {
+      "name": "label",
+      "type": "text",
+      "required": false,
+      "description": "What the picker chooses, no digits (default: the field's name)."
+    }
+  ],
+  "fact_rendering": [
+    "age",
+    "mode"
+  ],
+  "empty_behavior": "Draws its choices whatever the widgets hold; a value with no rows is the widgets' own 'no matching rows'.",
+  "stale_behavior": "A dataset whose staged facts are older than twice their cadence renders as stale, with its age.",
+  "examples": [
+    "root = Dashboard([bar, section])\nbar = FilterBar([who])\nwho = SelectFilter(\"overdue\", \"client_name\", \"Client\")\nsection = Section(\"Overdue\", [row])\nrow = Row([card])\ncard = Card(\"Invoices\", [table], \"full\")\ntable = Table(\"overdue\", [number])\nnumber = Column(\"number\")"
+  ],
+  "lists_choices": true
+}

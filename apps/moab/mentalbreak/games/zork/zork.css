@@ -1,0 +1,15 @@
+/* Zork on the Mental Break monitor (#333): Parchment's text window drawn as green phosphor on black glass, in a readable column. Parchment reads these CSS variables for its colours and fonts. */
+:root {
+  --glkote-buffer-bg: #04100a; --glkote-buffer-fg: #8dffa8; --glkote-buffer-reverse-bg: #8dffa8; --glkote-buffer-reverse-fg: #04100a;
+  --glkote-grid-bg: #04100a; --glkote-grid-fg: #8dffa8; --glkote-grid-reverse-bg: #8dffa8; --glkote-grid-reverse-fg: #04100a;
+  --glkote-input-fg: #d6ffe0; --glkote-buffer-size: clamp(16px, 2.1vmin, 22px); --glkote-grid-size: clamp(14px, 1.9vmin, 20px); --glkote-buffer-line-height: 1.45;
+  --glkote-prop-family: "Courier New", "DejaVu Sans Mono", ui-monospace, monospace;
+  --glkote-mono-family: "Courier New", "DejaVu Sans Mono", ui-monospace, monospace;
+  --glkote-error-border: #ff8d8d; --glkote-warning-border: #8dd0ff;
+  --asyncglk-ui-bg: #04100a; --asyncglk-ui-fg: #8dffa8; --asyncglk-ui-border: #3c8a52; --asyncglk-ui-selected: #0c3a1a; --asyncglk-ui-textbox: #04100a;
+}
+html, body { margin:0; width:100%; height:100%; overflow:hidden; background:#04100a; color:#8dffa8; }
+#gameport { position:absolute; top:0; bottom:0; left:50%; width:min(100%, 76em); transform:translateX(-50%); }  /* a readable column, centred in the wide glass */
+#windowport { position:absolute; inset:0; }
+#loadingpane, #errorpane { color:#8dffa8; }
+#errorpane { position:absolute; inset:auto 0 0 0; padding:.6em 1em; background:#04100a; border-top:1px solid #ff8d8d; }

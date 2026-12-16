@@ -72,6 +72,10 @@ CANOPY_HOST = os.environ.get("CANOPY_HOST", "").strip().lower().split(":")[0]
 if CANOPY_HOST and CANOPY_HOST not in ALLOWED_HOSTS:
     ALLOWED_HOSTS.append(CANOPY_HOST)
 
+MOAB_HOST = os.environ.get("MOAB_HOST", "").strip().lower().rstrip(".")
+if MOAB_HOST and MOAB_HOST not in ALLOWED_HOSTS:
+    ALLOWED_HOSTS.append(MOAB_HOST)
+
 INSTALLED_APPS = [
     "django.contrib.contenttypes",
     "django.contrib.auth",
@@ -102,6 +106,7 @@ INSTALLED_APPS = [
 ]
 
 MIDDLEWARE = [
+    "apps.moab.middleware.MoabHostMiddleware",
     "config.db_middleware.AgoraDatabaseBoundary",
     "django.middleware.security.SecurityMiddleware",
     "whitenoise.middleware.WhiteNoiseMiddleware",  # serves collectstatic output (CSS, JS, logos) from gunicorn
@@ -243,11 +248,18 @@ _issuer_host = urlparse(AGORA_ISSUER).hostname
 if _issuer_host and _issuer_host not in ALLOWED_HOSTS:
     ALLOWED_HOSTS.append(_issuer_host)
 
-# One session across agora.<stack>.jstem.io and canopy.<stack>.jstem.io (OQ-G1). Local tests stay host-only.
-_cookie_domain = shared_cookie_domain(CANOPY_HOST, _issuer_host or "")
-if _cookie_domain:
-    SESSION_COOKIE_DOMAIN = _cookie_domain
-    CSRF_COOKIE_DOMAIN = _cookie_domain
+# One session across agora.<stack>.jstem.io and a module door on that stack (OQ-G1). Local tests stay host-only.
+if MOAB_HOST and MOAB_HOST == _issuer_host:
+    raise RuntimeError("MOAB_HOST must differ from the Agora issuer host.")
+_canopy_cookie_domain = shared_cookie_domain(CANOPY_HOST, _issuer_host or "")
+_moab_cookie_domain = shared_cookie_domain(MOAB_HOST, _issuer_host or "")
+if _canopy_cookie_domain and _moab_cookie_domain and _canopy_cookie_domain != _moab_cookie_domain:
+    raise RuntimeError("CANOPY_HOST and MOAB_HOST must share one session parent with the Agora issuer.")
+if _canopy_cookie_domain:
+    SESSION_COOKIE_DOMAIN = _canopy_cookie_domain
+    CSRF_COOKIE_DOMAIN = _canopy_cookie_domain
+elif _moab_cookie_domain:
+    SESSION_COOKIE_DOMAIN = _moab_cookie_domain
 if CANOPY_HOST:
     CSRF_TRUSTED_ORIGINS = [f"https://{CANOPY_HOST}"]
 
@@ -354,3 +366,9 @@ DEFAULT_FROM_EMAIL = os.environ.get("EMAIL_FROM", "agora@localhost")  # the depl
 # --- Suite chrome: the registry behind the icon bar and /.well-known/stemcell-suite.json (same env names as Moab) --------
 SUITE_DEPLOYMENT = os.environ.get("STEMCELL_SUITE_DEPLOYMENT", "").strip()
 SUITE_APPS = os.environ.get("STEMCELL_SUITE_APPS", "").strip()
+
+# Frozen Moab composer connection. Adapter credentials belong to the collector.
+COMPOSER_BASE_URL = os.environ.get("COMPOSER_BASE_URL", "https://openrouter.ai/api/v1").rstrip("/")
+COMPOSER_API_KEY = os.environ.get("COMPOSER_API_KEY") or os.environ.get("OPENROUTER_API_KEY", "")
+COMPOSER_MODEL = os.environ.get("COMPOSER_MODEL", "")
+COMPOSER_PROMPT_CACHE = _bool("COMPOSER_PROMPT_CACHE", True)

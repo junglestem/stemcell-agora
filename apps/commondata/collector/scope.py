@@ -18,6 +18,8 @@ _PAYLOAD_FIELDS = (
     ("ownerId", "account"),
     ("RealmId", "account"),
     ("realmId", "account"),
+    # Plaid's verified item. account_id is membership inside that item, not a second account.
+    ("item_id", "account"),
 )
 
 

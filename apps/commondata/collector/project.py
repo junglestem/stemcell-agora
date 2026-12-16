@@ -3,9 +3,12 @@
 Field-name redaction is not enough: a Node-RED flow, a header pair, or a URL can carry a
 credential under a name that is not a secret, and the credential can be the key itself.
 Staging runs every payload, identifier, and cursor through this guard. A short credential is
-removed even when it sits inside a longer value. Flow nodes use a separate allowlist because
-the rest of a node is free-form text. Runtime tokens and session cookies join the same list.
+removed even when it sits inside a longer value. A JSON number is removed when it is the
+numeric value of a credential, and other numbers stay. Flow nodes use a separate allowlist
+because the rest of a node is free-form text. Runtime tokens and session cookies join the same list.
 """
+import re
+from decimal import Decimal
 from urllib.parse import urlsplit, urlunsplit
 
 from apps.commondata.collector.redact import is_secret_key, redact
@@ -13,6 +16,8 @@ from apps.commondata.collector.redact import is_secret_key, redact
 # Header names that carry a credential even when the pair's key is not a secret word.
 _HEADER_NAMES = {"authorization", "proxy-authorization", "cookie", "set-cookie", "x-api-key"}
 _FLOW_FIELDS = ("id", "type", "z", "name", "x", "y", "wires", "disabled")
+# A digit string, optional sign, optional fraction. Exponents are not a numeric form: "1e2" is text.
+_NUMBER_TEXT = re.compile(r"[+-]?\d+(?:\.\d+)?\Z")
 
 
 def secret_values(credentials):
@@ -61,6 +66,11 @@ def _secrets(secrets):
 def _guard(value, secrets):
     if isinstance(value, str):
         return _scrub_string(value, secrets)
+    # bool is an int. A flag must not be treated as the number 0 or 1.
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, (int, float)):
+        return "" if _number_is_secret(value, secrets) else value
     if isinstance(value, dict):
         if _header_pair(value):
             value = _redact_header(value)
@@ -87,6 +97,25 @@ def _redact_header(value):
         redacted["value"] = {"present": True} if value.get("value") not in (None, "", [], {}) else None
         return redacted
     return value
+
+
+def _number_is_secret(value, secrets):
+    """True when this number is a credential, not merely a number that shares some of its digits."""
+    try:
+        numeric = Decimal(str(value))
+    except (ArithmeticError, ValueError):
+        return False
+    if not numeric.is_finite():
+        return False
+    for secret in secrets:
+        if _NUMBER_TEXT.fullmatch(secret) is None:
+            continue
+        try:
+            if Decimal(secret) == numeric:
+                return True
+        except (ArithmeticError, ValueError):
+            continue
+    return False
 
 
 def _scrub_string(text, secrets):

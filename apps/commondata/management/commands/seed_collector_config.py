@@ -36,9 +36,12 @@ DEFAULT_SETTINGS = {
     "GRAFANA_URL": "https://junglestem.grafana.net/",
     "QBO_ENVIRONMENT": "sandbox",
 }
-# Upstream identities known at seed time. A site or account that is chosen per deployment stays {}.
+# Upstream identities known at seed time. A site, account, or Grafana folder chosen per deployment
+# stays {}. The Influx bucket is the one PRISM project known here. A Grafana binding is
+# "<folder>/PRISM Alerts" or a rule uid. The group name alone matches every airport folder, so it
+# is not seeded. An existing row is not rewritten.
 TARGET_SCOPE = {
-    "prism": {"project": ["PRISM Alerts", "stemcell-moab-prism"]},
+    "prism": {"project": ["stemcell-moab-prism"]},
 }
 
 

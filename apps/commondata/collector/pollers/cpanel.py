@@ -12,6 +12,11 @@ record and the rest of the account is still staged. Temporary domains are not hi
 
 ``CPANEL_TOKEN`` is the credential. ``CPANEL_HOST`` and ``CPANEL_USER`` are settings: the account
 name appears in document roots, so it is not treated as a secret value.
+
+Every record declares ``CPANEL_USER@<host>`` as its account. The host is the normalized hostname
+this poll called, without a scheme or port. ``target_scope.account`` is that same identity.
+Changing the user or the host declares a different account, so the previous binding does not
+publish the new one. A payload ``user`` that names a different account is rejected.
 """
 import re
 
@@ -44,18 +49,30 @@ def poll(credentials, settings, *, now, timeout, state_cursor, http, sleep=None,
     user = require_setting(settings, "CPANEL_USER")
     if not isinstance(user, str) or not user.strip() or any(char.isspace() for char in user):
         raise PollError("invalid_settings")
-    headers = {"Authorization": f"cpanel {user.strip()}:{credentials['CPANEL_TOKEN'].strip()}", "Accept": "application/json"}
+    user = user.strip()
+    identity = f"{user}@{host}"
+    scope = {"account": identity}
+    headers = {"Authorization": f"cpanel {user}:{credentials['CPANEL_TOKEN'].strip()}", "Accept": "application/json"}
     base = f"https://{host}:{PORT}"
     domains = _domains(_required(http, base, headers, "DomainInfo/list_domains"))
-    records = [Record("domain", row["name"].lower(), row) for row in domains]
-    records.extend(_details(http, base, headers))
+    records = [_scoped("domain", row["name"].lower(), row, scope, user) for row in domains]
+    records.extend(_details(http, base, headers, scope, user))
     for row in domains:
         if row["kind"] == "subdomain":
             continue
-        records.extend(_zone(http, base, headers, row["name"].lower()))
-    records.extend(_objects(http, base, headers, "SSL/list_certs", "ssl_cert", "id"))
-    records.extend(_objects(http, base, headers, "ResourceUsage/get_usages", "account_usage", "id"))
+        records.extend(_zone(http, base, headers, row["name"].lower(), scope, user))
+    records.extend(_objects(http, base, headers, "SSL/list_certs", "ssl_cert", "id", scope, user))
+    records.extend(_objects(http, base, headers, "ResourceUsage/get_usages", "account_usage", "id", scope, user))
     return Outcome(records)
+
+
+def _scoped(dataset, source, payload, scope, user, *, state="settled", error_class=None):
+    """Bind one observation to the account this poll authenticated as."""
+    if state == "settled" and isinstance(payload, dict):
+        found = payload.get("user")
+        if found not in (None, "") and str(found) != user:
+            raise PollError("conflicting_scope")
+    return Record(dataset, source, payload, state=state, error_class=error_class, scope=scope)
 
 
 def _host(value):
@@ -126,26 +143,26 @@ def _domains(data):
     return rows
 
 
-def _details(http, base, headers):
+def _details(http, base, headers, scope, user):
     try:
         data = _call(http, base, headers, "DomainInfo/domains_data", {"format": "list"})
     except PollError as exc:
         if exc.error_class in ("HTTP_401", "HTTP_403"):
             raise
-        return [Record("domain_detail", "domains_data", state="failed", error_class=exc.error_class)]
+        return [_scoped("domain_detail", "domains_data", None, scope, user, state="failed", error_class=exc.error_class)]
     if data is None:
-        return [Record("domain_detail", "domains_data", state="failed", error_class="invalid_response")]
+        return [_scoped("domain_detail", "domains_data", None, scope, user, state="failed", error_class="invalid_response")]
     entries = _entries(data)
     if entries is None:
-        return [Record("domain_detail", "domains_data", state="failed", error_class="invalid_response")]
+        return [_scoped("domain_detail", "domains_data", None, scope, user, state="failed", error_class="invalid_response")]
     records = []
     for index, item in enumerate(entries):
         if not isinstance(item, dict):
-            records.append(Record("domain_detail", str(index), state="failed", error_class="invalid_response"))
+            records.append(_scoped("domain_detail", str(index), None, scope, user, state="failed", error_class="invalid_response"))
             continue
         name = item.get("domain")
         source = f"{name.lower()}:{index}" if isinstance(name, str) and name.strip() else str(index)
-        records.append(Record("domain_detail", source, item))
+        records.append(_scoped("domain_detail", source, item, scope, user))
     return records
 
 
@@ -163,32 +180,32 @@ def _entries(data):
     return found
 
 
-def _zone(http, base, headers, zone):
+def _zone(http, base, headers, zone, scope, user):
     try:
         data = _call(http, base, headers, "DNS/parse_zone", {"zone": zone})
     except PollError as exc:
         if exc.error_class in ("HTTP_401", "HTTP_403"):
             raise
-        return [Record("dns_zone", zone, state="failed", error_class=exc.error_class)]
+        return [_scoped("dns_zone", zone, None, scope, user, state="failed", error_class=exc.error_class)]
     if not isinstance(data, list):
-        return [Record("dns_zone", zone, state="failed", error_class="invalid_response")]
+        return [_scoped("dns_zone", zone, None, scope, user, state="failed", error_class="invalid_response")]
     records = []
     for index, item in enumerate(data):
         if not isinstance(item, dict):
-            return [Record("dns_zone", zone, state="failed", error_class="invalid_response")]
-        records.append(Record("dns_record", f"{zone}:{index}", item))
+            return [_scoped("dns_zone", zone, None, scope, user, state="failed", error_class="invalid_response")]
+        records.append(_scoped("dns_record", f"{zone}:{index}", item, scope, user))
     return records
 
 
-def _objects(http, base, headers, function, dataset, identity):
+def _objects(http, base, headers, function, dataset, identity, scope, user):
     data = _required(http, base, headers, function)
     if not isinstance(data, list):
         raise PollError("invalid_response")
     records = []
     for index, item in enumerate(data):
         if not isinstance(item, dict):
-            records.append(Record(dataset, str(index), state="failed", error_class="invalid_response"))
+            records.append(_scoped(dataset, str(index), None, scope, user, state="failed", error_class="invalid_response"))
             continue
         source = item.get(identity)
-        records.append(Record(dataset, source if source not in (None, "") else index, item))
+        records.append(_scoped(dataset, source if source not in (None, "") else index, item, scope, user))
     return records

@@ -107,6 +107,21 @@ class GuardTests(SimpleTestCase):
         self.assertIsNone(guard_text(secret, [secret]))
         self.assertEqual(guard_text(f"id-{secret}", [secret]), "id-")
 
+    def test_a_numeric_form_of_a_secret_is_removed_and_other_numbers_stay(self):
+        secret = "123456"
+        payload = guard({
+            "sample": 123456, "label": secret, "ports": 7, "ratio": 1.5,
+            "ok": True, "nested": {"n": 123456.0},
+        }, [secret])
+        self.assertEqual(payload["sample"], "")
+        self.assertEqual(payload["label"], "")
+        self.assertEqual(payload["ports"], 7)
+        self.assertEqual(payload["ratio"], 1.5)
+        self.assertIs(payload["ok"], True)
+        self.assertEqual(payload["nested"]["n"], "")
+        self.assertNotIn(secret, json.dumps(payload))
+        self.assertEqual(guard({"n": 1, "ok": True}, ["1"]), {"n": "", "ok": True})
+
 
 class ScopeTests(SimpleTestCase):
     def test_an_untagged_source_identity_is_rejected_when_the_binding_is_empty(self):
@@ -301,7 +316,10 @@ class PlaidTests(SimpleTestCase):
             if url.endswith("/accounts/get"):
                 return 200, {"accounts": [{"account_id": "acc-1", "name": "Checking"}], "item": {"item_id": "item-1", "access_token": "echoed"}}, None
             self.assertNotIn("cursor", kwargs["json"])
-            return 200, {"added": [{"transaction_id": "tx-1", "amount": 1.5}], "modified": [], "removed": [], "next_cursor": "done", "has_more": False}, None
+            return 200, {"added": [
+                {"transaction_id": "tx-1", "account_id": "acc-1", "amount": 1.5},
+                {"transaction_id": "tx-foreign", "account_id": "acc-foreign", "amount": 2},
+            ], "modified": [], "removed": [], "next_cursor": "done", "has_more": False}, None
 
         outcome, calls = run(plaid.poll, {
             "PLAID_CLIENT_ID": "id", "PLAID_SECRET": "secret", "PLAID_ACCESS_TOKEN": "access",
@@ -309,8 +327,10 @@ class PlaidTests(SimpleTestCase):
         self.assertEqual([url.rsplit("/", 1)[-1] for url in urls(calls)], ["get", "sync"])
         item = next(record for record in outcome.records if record.dataset == "item")
         self.assertEqual(redact(item.payload)["access_token"], {"present": True})
-        transaction = next(record for record in outcome.records if record.dataset == "transaction")
-        self.assertIsInstance(transaction.payload["amount"], Decimal)
+        transactions = [record for record in outcome.records if record.dataset == "transaction"]
+        self.assertEqual([record.source_record for record in transactions], ["tx-1"])
+        self.assertIsInstance(transactions[0].payload["amount"], Decimal)
+        self.assertTrue(all(record.scope == {"account": "item-1"} for record in outcome.records))
         with self.assertRaises(PollError):
             run(plaid.poll, {
                 "PLAID_CLIENT_ID": "id", "PLAID_SECRET": "secret", "PLAID_ACCESS_TOKEN": "access",
@@ -537,14 +557,20 @@ class PrismTests(SimpleTestCase):
                 self.assertIn("LOW_LOC", kwargs["data"])
                 return 500, "nope", None
             if url.endswith("/api/ruler/grafana/api/v1/rules"):
-                return 200, {"Home": [
-                    {"name": "PRISM Alerts", "rules": [{"grafana_alert": {"uid": "rule-1"}, "labels": {}}]},
-                    {"name": "Other Alerts", "rules": [{"grafana_alert": {"uid": "rule-2"}, "labels": {}}]},
-                ]}, None
+                return 200, {
+                    "Home": [
+                        {"name": "PRISM Alerts", "rules": [{"grafana_alert": {"uid": "rule-1"}, "labels": {}}]},
+                        {"name": "Other Alerts", "rules": [{"grafana_alert": {"uid": "rule-2"}, "labels": {}}]},
+                    ],
+                    "Away": [
+                        {"name": "PRISM Alerts", "rules": [{"grafana_alert": {"uid": "rule-away"}, "labels": {}}]},
+                    ],
+                }, None
             if url.endswith("/api/prometheus/grafana/api/v1/rules"):
                 return 200, {"data": {"groups": [
-                    {"name": "PRISM Alerts", "rules": [{"uid": "rule-1"}]},
-                    {"name": "Other Alerts", "rules": [{"uid": "rule-2"}]},
+                    {"name": "PRISM Alerts", "file": "Home", "rules": [{"uid": "rule-1"}]},
+                    {"name": "PRISM Alerts", "file": "Away", "rules": [{"uid": "rule-away"}]},
+                    {"name": "Other Alerts", "file": "Home", "rules": [{"uid": "rule-2"}]},
                 ]}}, None
             if "/rules/history" in url:
                 self.assertEqual(kwargs["params"]["ruleUID"], "rule-1")
@@ -556,7 +582,9 @@ class PrismTests(SimpleTestCase):
         }, {
             "INFLUX_URL": "https://influx.example.test", "INFLUX_ORG": "c1f12acc67e302ea",
             "INFLUX_PRISM_BUCKET": "stemcell-moab-prism", "GRAFANA_URL": "https://junglestem.grafana.net",
-        }, handler, cursor={"readings_through": "2026-12-16T10:00:00+00:00"})
+        }, handler, cursor={"readings_through": "2026-12-16T10:00:00+00:00"}, target_scope={
+            "project": ["Home/PRISM Alerts", "stemcell-moab-prism"],
+        })
         self.assertTrue(outcome.failed)
         self.assertIsNone(outcome.cursor)
         rules = next(record for record in outcome.records if record.dataset == "grafana_rules")
@@ -564,10 +592,19 @@ class PrismTests(SimpleTestCase):
         self.assertIn("PRISM Alerts", json.dumps(rules.payload))
         self.assertNotIn("Other Alerts", json.dumps(rules.payload))
         self.assertNotIn("rule-2", json.dumps(rules.payload))
+        self.assertNotIn("rule-away", json.dumps(rules.payload))
+        self.assertNotIn("Away", json.dumps(rules.payload))
         states = next(record for record in outcome.records if record.dataset == "grafana_states")
         self.assertNotIn("Other Alerts", json.dumps(states.payload))
         self.assertNotIn("rule-2", json.dumps(states.payload))
-        self.assertTrue(all(record.scope == {"project": "PRISM Alerts"} for record in outcome.records if record.dataset.startswith("grafana")))
+        self.assertNotIn("rule-away", json.dumps(states.payload))
+        self.assertNotIn("Away", json.dumps(states.payload))
+        self.assertTrue(all(
+            record.scope == {"project": "Home/PRISM Alerts"}
+            for record in outcome.records if record.dataset.startswith("grafana")
+        ))
+        history = [kwargs["params"]["ruleUID"] for _, url, kwargs in calls if "/rules/history" in url]
+        self.assertEqual(history, ["rule-1"])
         self.assertTrue(any(record.dataset == "grafana_history" for record in outcome.records))
         self.assertTrue(any("range(start: 2026-12-16T09:00:00Z)" in kwargs.get("data", "") for _, _, kwargs in calls if "/query" in _))
 
@@ -752,6 +789,7 @@ class CPanelTests(SimpleTestCase):
             for record in outcome.records
         ))
         self.assertFalse(any("blog.example.com" in url for url in urls(calls)))
+        self.assertTrue(all(record.scope == {"account": "fixtureuser@cp.example.test"} for record in outcome.records))
         with self.assertRaises(PollError) as raised:
             cpanel._call(Http(transport=Transport(handler)), "https://cp.example.test:2083", {}, "SSL/fetch_key")
         self.assertEqual(raised.exception.error_class, "refused_path")
@@ -768,3 +806,20 @@ class CPanelTests(SimpleTestCase):
                 {"CPANEL_HOST": "http://cp.example.test", "CPANEL_USER": "fixtureuser"}, handler,
             )
         self.assertEqual(raised.exception.error_class, "insecure_target")
+
+    def test_a_payload_user_from_another_account_is_rejected(self):
+        def handler(method, url, kwargs):
+            function = url.rsplit("/execute/", 1)[-1]
+            if function == "DomainInfo/list_domains":
+                return 200, {"status": 1, "data": {
+                    "main_domain": "example.com", "addon_domains": [], "sub_domains": [], "parked_domains": [],
+                }}, None
+            if function == "DomainInfo/domains_data":
+                return 200, {"status": 1, "data": [{"domain": "example.com", "user": "otheruser"}]}, None
+            raise AssertionError(function)
+
+        with self.assertRaises(PollError) as raised:
+            run(cpanel.poll, {"CPANEL_TOKEN": "fixture-token"}, {
+                "CPANEL_HOST": "cp.example.test", "CPANEL_USER": "fixtureuser",
+            }, handler)
+        self.assertEqual(raised.exception.error_class, "conflicting_scope")

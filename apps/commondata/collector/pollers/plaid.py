@@ -2,6 +2,11 @@
 
 ``/accounts/balance/get`` is never called. Each poll syncs from an empty cursor, so a stored cursor
 is not used and not written. Only the sandbox host is called.
+
+Every record declares the ``item_id`` verified by ``/accounts/get`` as its account. A transaction
+is staged only when its ``account_id`` is one of that item's accounts. ``target_scope.account``
+is that item id. An empty binding therefore keeps none of these rows, and a different item's
+token cannot publish onto a row bound to this item.
 """
 from decimal import Decimal
 
@@ -41,13 +46,27 @@ def poll(credentials, settings, *, now, timeout, state_cursor, http, sleep=None,
     rows, item = accounts.get("accounts"), accounts.get("item") or {}
     if not isinstance(rows, list) or not isinstance(item, dict):
         raise PollError("invalid_response")
-    records = [Record("item", source_id(item, "item", "item_id"), item)]
+    item_id = item.get("item_id")
+    if not isinstance(item_id, str) or not item_id:
+        raise PollError("missing_scope")
+    scope = {"account": item_id}
+    account_ids = set()
+    records = [Record("item", source_id(item, "item", "item_id"), item, scope=scope)]
     for index, row in enumerate(rows):
         if not isinstance(row, dict):
             raise PollError("invalid_response")
-        records.append(Record("account", source_id(row, index, "account_id"), row))
+        account_id = row.get("account_id")
+        if not isinstance(account_id, str) or not account_id:
+            raise PollError("missing_scope")
+        account_ids.add(account_id)
+        records.append(Record("account", source_id(row, index, "account_id"), row, scope=scope))
     for index, row in enumerate(_sync(http, host, headers, token)):
-        records.append(Record("transaction", source_id(row, index, "transaction_id"), row))
+        account_id = row.get("account_id")
+        if not isinstance(account_id, str) or not account_id:
+            raise PollError("missing_scope")
+        if account_id not in account_ids:
+            continue
+        records.append(Record("transaction", source_id(row, index, "transaction_id"), row, scope=scope))
     return Outcome(records)
 
 

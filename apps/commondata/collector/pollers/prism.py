@@ -4,6 +4,12 @@ Raw ruler or provisioning JSON, Prometheus rule states, and history pages are st
 open/close derivation is not ported. Influx annotated CSV is staged as one point per device, field,
 and five-minute bucket. A failure on one side does not drop rows the other side already read.
 The sensor cursor advances only when the whole poll settles.
+
+Grafana is bound by a folder-qualified group (``<folder>/PRISM Alerts``) or by stable rule ids
+on ``target_scope.project``. The folder is the ruler key and the states ``file``, or the
+provisioning ``folderUID``. The group name alone is not a binding: every airport folder reuses
+``PRISM Alerts``. The same binding selects rules, states, and history. The Influx bucket is the
+other project value and is not a Grafana selector. With no folder or rule id, Grafana is not read.
 """
 import csv
 import re
@@ -16,7 +22,6 @@ from apps.commondata.collector.scope import scope_values
 
 from .common import base_url, setting
 
-PRISM_GROUP = "PRISM Alerts"
 RULER_PATH = "/api/ruler/grafana/api/v1/rules"
 PROVISIONING_PATH = "/api/v1/provisioning/alert-rules"
 STATES_PATH = "/api/prometheus/grafana/api/v1/rules"
@@ -126,28 +131,33 @@ def _influx(http, credentials, settings, now, state_cursor, projects):
 
 
 def _grafana(http, credentials, settings, now, projects):
-    groups = projects or [PRISM_GROUP]
+    bucket = setting(settings, "INFLUX_PRISM_BUCKET") or ""
+    folders, rule_ids = _grafana_selectors(projects, bucket)
+    if not folders and not rule_ids:
+        return [], None
     root = base_url(setting(settings, "GRAFANA_URL")).rstrip("/")
     headers = {
         "Authorization": f"Bearer {credentials['GRAFANA_READ_TOKEN']}",
         "Accept": "application/json",
         "User-Agent": "agora-collector/1",
     }
-    scope = {"project": groups[0]}
+    scope = {"project": _bound_project(folders, rule_ids)}
     records = []
     error = None
     try:
         rules, source = _rules(http, root, headers)
     except PollError as exc:
         return [Record("grafana_rules", "poll", state="failed", error_class=exc.error_class, scope=scope)], exc.error_class
-    projected = _project_rules(rules, source, groups)
+    projected = _project_rules(rules, source, folders, rule_ids)
     if projected is None:
         records.append(Record("grafana_rules", source, state="failed", error_class="out_of_scope", scope=scope))
         projected = {}
     else:
         records.append(Record("grafana_rules", source, projected, scope=scope))
     try:
-        states = _project_states(_json(http, root, headers, STATES_PATH), groups, _prism_uids(projected, source))
+        states = _project_states(
+            _json(http, root, headers, STATES_PATH), folders, set(rule_ids) | set(_prism_uids(projected, source)),
+        )
     except PollError as exc:
         error = exc.error_class
         records.append(Record("grafana_states", "prometheus", state="failed", error_class=exc.error_class, scope=scope))
@@ -191,34 +201,81 @@ def _grafana(http, credentials, settings, now, projects):
     return records, error
 
 
-def _project_rules(body, source, groups):
-    """Keep only the bound rule groups. Anything else in the workspace is not staged."""
+def _grafana_selectors(projects, bucket):
+    """(folder, group) pairs and rule ids. The bucket is not a selector. A bare group name is not either."""
+    folders, rule_ids = [], []
+    for value in projects:
+        if not value or value == bucket:
+            continue
+        if "/" in value:
+            folder, group = value.split("/", 1)
+            if folder and group:
+                folders.append((folder, group))
+            continue
+        rule_ids.append(value)
+    return folders, rule_ids
+
+
+def _bound_project(folders, rule_ids):
+    if folders:
+        folder, group = folders[0]
+        return f"{folder}/{group}"
+    return rule_ids[0]
+
+
+def _project_rules(body, source, folders, rule_ids):
+    """Keep the bound folder's group, or the bound rule ids. A shared group name in another folder is not staged."""
+    folder_set, uid_set = set(folders), set(rule_ids)
     if source == "ruler" and isinstance(body, dict):
         projected = {}
         for folder, items in body.items():
             if not isinstance(items, list):
                 continue
-            kept = [item for item in items if isinstance(item, dict) and item.get("name") in groups]
+            kept = []
+            for item in items:
+                if not isinstance(item, dict):
+                    continue
+                if (folder, item.get("name")) in folder_set:
+                    kept.append(item)
+                    continue
+                rules = [rule for rule in (item.get("rules") or []) if _ruler_uid(rule) in uid_set]
+                if rules:
+                    kept.append({**item, "rules": rules})
             if kept:
                 projected[folder] = kept
         return projected
     if source == "provisioning" and isinstance(body, list):
-        return [item for item in body if isinstance(item, dict) and item.get("ruleGroup") in groups]
+        kept = []
+        for item in body:
+            if not isinstance(item, dict):
+                continue
+            uid = item.get("uid")
+            if (item.get("folderUID"), item.get("ruleGroup")) in folder_set or (isinstance(uid, str) and uid in uid_set):
+                kept.append(item)
+        return kept
     return None
 
 
-def _project_states(body, groups, uids):
+def _ruler_uid(rule):
+    alert = rule.get("grafana_alert") if isinstance(rule, dict) else None
+    uid = alert.get("uid") if isinstance(alert, dict) else None
+    return uid if isinstance(uid, str) and uid else None
+
+
+def _project_states(body, folders, uids):
     if not isinstance(body, dict):
         return None
     data = body.get("data")
     if not isinstance(data, dict) or not isinstance(data.get("groups"), list):
         return None
+    folder_set = set(folders)
     kept = []
     for group in data["groups"]:
         if not isinstance(group, dict):
             continue
         rules = group.get("rules") if isinstance(group.get("rules"), list) else []
-        if group.get("name") in groups:
+        folder = group.get("file") if isinstance(group.get("file"), str) else ""
+        if (folder, group.get("name")) in folder_set:
             kept.append(group)
             continue
         matched = [rule for rule in rules if isinstance(rule, dict) and rule.get("uid") in uids]
@@ -250,16 +307,15 @@ def _prism_uids(body, source):
             if not isinstance(groups, list):
                 continue
             for group in groups:
-                if not isinstance(group, dict) or group.get("name") != PRISM_GROUP:
+                if not isinstance(group, dict):
                     continue
                 for rule in group.get("rules") or []:
-                    alert = rule.get("grafana_alert") if isinstance(rule, dict) else None
-                    uid = alert.get("uid") if isinstance(alert, dict) else None
-                    if isinstance(uid, str) and uid:
+                    uid = _ruler_uid(rule)
+                    if uid:
                         uids.append(uid)
     if source == "provisioning" and isinstance(body, list):
         for rule in body:
-            if isinstance(rule, dict) and rule.get("ruleGroup") == PRISM_GROUP and isinstance(rule.get("uid"), str):
+            if isinstance(rule, dict) and isinstance(rule.get("uid"), str) and rule["uid"]:
                 uids.append(rule["uid"])
     return uids
 

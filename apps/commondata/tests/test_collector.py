@@ -63,7 +63,7 @@ class SeedTests(TestCase):
             self.assertFalse(by_key["cpanel"][1])
             cursor.execute("SELECT integration_key, target_scope FROM collector_integration")
             scopes = {key: json.loads(raw) if isinstance(raw, str) else raw for key, raw in cursor.fetchall()}
-            self.assertEqual(scopes["prism"], {"project": ["PRISM Alerts", "stemcell-moab-prism"]})
+            self.assertEqual(scopes["prism"], {"project": ["stemcell-moab-prism"]})
             self.assertTrue(all(value == {} for key, value in scopes.items() if key != "prism"))
 
             call_command("seed_collector_config", "--org-node-id", node_id, stdout=output)
@@ -278,6 +278,107 @@ class SchedulerTests(TestCase):
         stored = self._source_records()
         self.assertEqual(sorted(stored), ["ba-1", "cust-1"])
 
+    def test_plaid_stages_only_the_bound_item(self):
+        node_id, domain = self._enable("plaid", {"account": "item-home"}, {"PLAID_ENVIRONMENT": "sandbox"})
+        dispatch_due(connection, now=self.now, environ={
+            "PLAID_CLIENT_ID": "id", "PLAID_SECRET": "secret", "PLAID_ACCESS_TOKEN": "access-token",
+        }, transport=_Transport(_plaid_handler))
+        stored = self._source_records()
+        self.assertIn("item-home", stored)
+        self.assertIn("acc-home", stored)
+        self.assertIn("tx-home", stored)
+        self.assertNotIn("tx-guest", stored)
+        self.assertEqual(self._visible(domain, node_id), ["acc-home", "acc-other", "item-home", "tx-home"])
+        self.assertEqual(self._visible(domain, "00000000-0000-0000-0000-000000000000"), [])
+
+    def test_plaid_records_are_not_staged_for_an_empty_or_different_item(self):
+        self._enable("plaid", {}, {"PLAID_ENVIRONMENT": "sandbox"})
+        dispatch_due(connection, now=self.now, environ={
+            "PLAID_CLIENT_ID": "id", "PLAID_SECRET": "secret", "PLAID_ACCESS_TOKEN": "access-token",
+        }, transport=_Transport(_plaid_handler))
+        self.assertEqual(self._source_records(), [])
+        self._retarget("plaid", {"account": "item-other"})
+        dispatch_due(connection, now=self.now, environ={
+            "PLAID_CLIENT_ID": "id", "PLAID_SECRET": "secret", "PLAID_ACCESS_TOKEN": "access-token",
+        }, transport=_Transport(_plaid_handler))
+        self.assertEqual(self._source_records(), [])
+
+    def test_cpanel_stages_only_the_bound_account(self):
+        node_id, domain = self._enable("cpanel", {"account": "fixtureuser@cp.example.test"}, {
+            "CPANEL_HOST": "cp.example.test", "CPANEL_USER": "fixtureuser",
+        })
+        dispatch_due(connection, now=self.now, environ={"CPANEL_TOKEN": "fixture-token"}, transport=_Transport(_cpanel_handler))
+        stored = self._source_records()
+        self.assertIn("example.com", stored)
+        self.assertNotIn("fixture-token", self._stored_text())
+        self.assertIn("/home/fixtureuser/public_html", self._stored_text())
+        self.assertEqual(sorted(self._visible(domain, node_id)), sorted(stored))
+        self.assertEqual(self._visible(domain, "00000000-0000-0000-0000-000000000000"), [])
+
+    def test_cpanel_records_are_not_staged_for_an_empty_or_different_account(self):
+        settings_document = {"CPANEL_HOST": "cp.example.test", "CPANEL_USER": "fixtureuser"}
+        self._enable("cpanel", {}, settings_document)
+        dispatch_due(connection, now=self.now, environ={"CPANEL_TOKEN": "fixture-token"}, transport=_Transport(_cpanel_handler))
+        self.assertEqual(self._source_records(), [])
+        self._retarget("cpanel", {"account": "otheruser@cp.example.test"})
+        dispatch_due(connection, now=self.now, environ={"CPANEL_TOKEN": "fixture-token"}, transport=_Transport(_cpanel_handler))
+        self.assertEqual(self._source_records(), [])
+
+    def test_prism_stages_only_the_bound_folder(self):
+        node_id, domain = self._enable("prism", {"project": ["Home/PRISM Alerts", "stemcell-moab-prism"]}, {
+            "GRAFANA_URL": "https://grafana.example.test", "INFLUX_PRISM_BUCKET": "stemcell-moab-prism",
+        })
+        dispatch_due(connection, now=self.now, environ={"GRAFANA_READ_TOKEN": "grafana-token"}, transport=_Transport(_prism_handler))
+        stored = self._source_records()
+        self.assertIn("rule-1:0", stored)
+        self.assertNotIn("rule-away:0", stored)
+        self.assertNotIn("rule-away", self._stored_text())
+        self.assertNotIn("Away", self._stored_text())
+        self.assertEqual(self._visible(domain, node_id), sorted(stored))
+        self.assertEqual(self._visible(domain, "00000000-0000-0000-0000-000000000000"), [])
+
+    def test_prism_grafana_is_not_staged_for_an_empty_binding_or_a_bare_group_name(self):
+        settings_document = {"GRAFANA_URL": "https://grafana.example.test", "INFLUX_PRISM_BUCKET": "stemcell-moab-prism"}
+        self._enable("prism", {}, settings_document)
+        dispatch_due(connection, now=self.now, environ={"GRAFANA_READ_TOKEN": "grafana-token"}, transport=_Transport(_prism_handler))
+        self.assertEqual(self._source_records(), [])
+        self._retarget("prism", {"project": ["PRISM Alerts", "stemcell-moab-prism"]})
+        dispatch_due(connection, now=self.now, environ={"GRAFANA_READ_TOKEN": "grafana-token"}, transport=_Transport(_prism_handler))
+        self.assertNotIn("rule-1", self._stored_text())
+        self.assertNotIn("rule-away", self._stored_text())
+        self.assertNotIn("rule-1:0", self._source_records())
+        self.assertNotIn("rule-away:0", self._source_records())
+
+    def test_a_numeric_credential_is_not_stored(self):
+        secret = "123456"
+        self._enable("proxmox", {}, {"PROXMOX_HOST": "https://pve.example.test"})
+
+        def proxmox_poll(credentials, settings, **kwargs):
+            self.assertIn(secret, credentials.values())
+            return Outcome([Record("node_status", "pve", {
+                "sample": 123456, "label": secret, "ports": 7, "ok": True,
+            })], cursor={"sample": 123456, "page": 3})
+
+        dispatch_due(connection, now=self.now, environ={
+            "PROXMOX_TOKEN_ID": "token-id", "PROXMOX_TOKEN_SECRET": secret,
+        }, registry={"proxmox": SimpleNamespace(poll=proxmox_poll)})
+        with connection.cursor() as cursor:
+            cursor.execute("""
+                SELECT f.payload::text, s.cursor::text
+                FROM facts_fact f
+                JOIN facts_endpoint e ON e.id = f.endpoint_id
+                JOIN collector_state s ON s.integration_key = e.integration_key
+            """)
+            payload_text, cursor_text = cursor.fetchone()
+        self.assertNotIn(secret, payload_text)
+        self.assertNotIn(secret, cursor_text)
+        payload, stored_cursor = json.loads(payload_text), json.loads(cursor_text)
+        self.assertEqual(payload["sample"], "")
+        self.assertEqual(payload["label"], "")
+        self.assertEqual(payload["ports"], 7)
+        self.assertIs(payload["ok"], True)
+        self.assertEqual(stored_cursor, {"sample": "", "page": 3})
+
     def test_a_runtime_bearer_token_is_absent_from_the_staged_read(self):
         secret = "s3cr3t"
         self._enable("nodered", {}, {"NODERED_URL": "https://nodered.example.test"})
@@ -338,10 +439,27 @@ class SchedulerTests(TestCase):
             )
             return cursor.fetchone()
 
+    def _retarget(self, key, target_scope):
+        """Point the same row at another binding and let the next dispatch run again."""
+        with connection.cursor() as cursor:
+            cursor.execute("UPDATE facts_endpoint SET latest_settled_fact_id = NULL")
+            cursor.execute("DELETE FROM facts_fact")
+            cursor.execute("DELETE FROM facts_endpoint")
+            cursor.execute(
+                "UPDATE collector_integration SET target_scope = %s::jsonb WHERE integration_key = %s",
+                [json.dumps(target_scope), key],
+            )
+            cursor.execute("DELETE FROM collector_state WHERE integration_key = %s", [key])
+
     def _source_records(self):
         with connection.cursor() as cursor:
             cursor.execute("SELECT source_record FROM facts_fact ORDER BY source_record")
             return [row[0] for row in cursor.fetchall()]
+
+    def _stored_text(self):
+        with connection.cursor() as cursor:
+            cursor.execute("SELECT COALESCE(json_agg(payload), '[]'::json)::text FROM facts_fact")
+            return cursor.fetchone()[0]
 
     def _visible(self, domain, node_id):
         """Source records a scoped reader of this domain and node can see.
@@ -453,6 +571,61 @@ class _Transport:
         if not isinstance(body, (bytes, str)):
             body = json.dumps(body)
         return Response(status, body, extra.get("headers"), extra.get("cookies"))
+
+
+def _plaid_handler(method, url, kwargs):
+    if url.endswith("/accounts/get"):
+        return 200, {
+            "accounts": [
+                {"account_id": "acc-home", "name": "Checking"},
+                {"account_id": "acc-other", "name": "Savings"},
+            ],
+            "item": {"item_id": "item-home"},
+        }, None
+    if url.endswith("/transactions/sync"):
+        return 200, {
+            "added": [
+                {"transaction_id": "tx-home", "account_id": "acc-home", "amount": 1},
+                {"transaction_id": "tx-guest", "account_id": "acc-guest", "amount": 2},
+            ],
+            "modified": [], "removed": [], "next_cursor": "done", "has_more": False,
+        }, None
+    raise AssertionError(url)
+
+
+def _cpanel_handler(method, url, kwargs):
+    function = url.rsplit("/execute/", 1)[-1]
+    if function == "DomainInfo/list_domains":
+        return 200, {"status": 1, "data": {
+            "main_domain": "example.com", "addon_domains": [], "sub_domains": [], "parked_domains": [],
+        }}, None
+    if function == "DomainInfo/domains_data":
+        return 200, {"status": 1, "data": [{
+            "domain": "example.com", "documentroot": "/home/fixtureuser/public_html", "user": "fixtureuser",
+        }]}, None
+    if function == "DNS/parse_zone":
+        return 200, {"status": 1, "data": [{"type": "record", "record_type": "A"}]}, None
+    if function == "SSL/list_certs":
+        return 200, {"status": 1, "data": [{"id": "cert-1"}]}, None
+    if function == "ResourceUsage/get_usages":
+        return 200, {"status": 1, "data": [{"id": "disk_usage", "usage": 5}]}, None
+    raise AssertionError(function)
+
+
+def _prism_handler(method, url, kwargs):
+    if url.endswith("/api/ruler/grafana/api/v1/rules"):
+        return 200, {
+            "Home": [{"name": "PRISM Alerts", "rules": [{"grafana_alert": {"uid": "rule-1"}, "labels": {}}]}],
+            "Away": [{"name": "PRISM Alerts", "rules": [{"grafana_alert": {"uid": "rule-away"}, "labels": {}}]}],
+        }, None
+    if url.endswith("/api/prometheus/grafana/api/v1/rules"):
+        return 200, {"data": {"groups": [
+            {"name": "PRISM Alerts", "file": "Home", "rules": [{"uid": "rule-1"}]},
+            {"name": "PRISM Alerts", "file": "Away", "rules": [{"uid": "rule-away"}]},
+        ]}}, None
+    if "/rules/history" in url:
+        return 200, {"data": {"values": []}}, None
+    raise AssertionError(url)
 
 
 def _square_handler(method, url, kwargs):

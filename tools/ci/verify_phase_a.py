@@ -90,15 +90,20 @@ def main():
             INSERT INTO collector_integration (integration_key, org_node_id, rbac_domain)
             VALUES ('sandbox', %s, 'operational')
         """, (node,))
-    other_node = uuid4()
+    company, first_site, other_node = uuid4(), uuid4(), uuid4()
     with psycopg.connect(urls["agora_app"]) as connection:
-        connection.execute("""
-            INSERT INTO tenancy_orgnode (id, kind, name, is_active, created_at, parent_id, tenant_id)
-            SELECT %s, 'site', 'Second site', true, now(), id, tenant_id
-            FROM tenancy_orgnode WHERE id = %s
-        """, (other_node, node))
+        for child, parent, kind, name in (
+            (company, node, "company", "Client company"),
+            (first_site, company, "site", "First site"),
+            (other_node, company, "site", "Second site"),
+        ):
+            connection.execute("""
+                INSERT INTO tenancy_orgnode (id, kind, name, is_active, created_at, parent_id, tenant_id)
+                SELECT %s, %s, %s, true, now(), id, tenant_id
+                FROM tenancy_orgnode WHERE id = %s
+            """, (child, kind, name, parent))
     with psycopg.connect(urls["agora_collector"]) as connection:
-        for fact_node in (node, other_node):
+        for fact_node in (first_site, other_node):
             for domain, published in (
                 ("operational", True), ("operational", False), ("financial", False),
                 ("people", False), ("customer_service", False), ("sales_marketing", False),
@@ -113,18 +118,18 @@ def main():
                 """, (endpoint_id,))
     with psycopg.connect(urls["moab_ro"]) as connection:
         assert connection.execute("SELECT count(*) FROM v_shared_facts").fetchone() == (0,)
-        grants = {"operations": {"read": [str(node)]},
-                  "finance": {"read": [str(other_node)], "update": [str(node)]},
-                  "human_resources": {"read": [str(node)]},
-                  "customer_service": {"read": [str(node)]},
+        grants = {"operations": {"read": [str(first_site)]},
+                  "finance": {"read": [str(other_node)], "update": [str(first_site)]},
+                  "human_resources": {"read": [str(first_site)]},
+                  "customer_service": {"read": [str(first_site)]},
                   "sales_marketing": {"read": [str(other_node)]}}
         connection.execute("""
             SELECT set_config('app.fact_grants', %s, true),
                    set_config('app.public_only', 'false', true)
         """, (json.dumps(grants),))
         assert set(connection.execute("SELECT rbac_domain, org_node_id FROM v_shared_facts")) == {
-            ("operations", node), ("finance", other_node), ("human_resources", node),
-            ("customer_service", node), ("sales_marketing", other_node),
+            ("operations", first_site), ("finance", other_node), ("human_resources", first_site),
+            ("customer_service", first_site), ("sales_marketing", other_node),
         }
         connection.execute("SELECT set_config('app.public_only', 'true', true)")
         assert connection.execute("SELECT count(*) FROM v_shared_facts").fetchone() == (1,)
@@ -146,7 +151,12 @@ def main():
             SELECT set_config('app.fact_grants', %s, true),
                    set_config('app.public_only', 'false', true)
         """, (json.dumps(grants),))
-        assert set(connection.execute("SELECT org_node_id FROM v_operational_facts")) == {(node,)}
+        assert set(connection.execute("SELECT org_node_id FROM v_operational_facts")) == {(first_site,)}
+        connection.execute("SELECT set_config('app.fact_grants', %s, true)",
+                           (json.dumps({"operations": {"read": [str(company)]}}),))
+        assert set(connection.execute("SELECT org_node_id FROM v_operational_facts")) == {
+            (first_site,), (other_node,),
+        }
         connection.commit()
         connection.autocommit = True
         assert_denied(connection, "SELECT * FROM facts_fact")

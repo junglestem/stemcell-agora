@@ -1,4 +1,5 @@
 """Tenant-owner configuration for integrations staged during Phase A."""
+from collections import defaultdict
 from collections.abc import Mapping
 import json
 from uuid import UUID
@@ -9,6 +10,7 @@ from django.db import connections
 from psycopg.types.json import Jsonb
 
 from apps.access import services as access
+from apps.tenancy import services as tenancy
 
 
 def configure_disabled_integration(*, actor, node, integration_key, rbac_domain, target_scope, credential_env,
@@ -44,8 +46,7 @@ LEGACY_DOMAIN_KEYS = {
 }
 
 
-def resolve_grants(claims):
-    """Resolve verified D6 claims to immutable (domain, verb, UUID) tuples."""
+def _grant_anchors(claims):
     units = set()
     for domain, verbs in claims.items():
         if not isinstance(domain, str) or not domain or not isinstance(verbs, Mapping):
@@ -60,15 +61,39 @@ def resolve_grants(claims):
                 except ValueError:
                     continue
                 units.add((domain, verb, node_id))
-    return frozenset(units)
+    return units
 
 
-def bind_fact_grants(cursor, grants, *, public_only=False):
-    """Bind resolved grants on the shared-view connection inside its request transaction."""
-    claims = {}
-    for domain, verb, node_id in sorted(grants):
-        claims.setdefault(domain, {}).setdefault(verb, []).append(str(node_id))
+def resolve_grants(claims):
+    """Expand verified D6 anchors to immutable (domain, verb, node UUID) tuples."""
+    anchors = _grant_anchors(claims)
+    if not anchors:
+        return frozenset()
+
+    graph = {node: (parent, tenant) for node, parent, tenant in tenancy.active_graph()}
+    children = defaultdict(list)
+    for node, (parent, tenant) in graph.items():
+        if parent in graph and graph[parent][1] == tenant:
+            children[parent].append(node)
+
+    grants = set()
+    for domain, verb, anchor in anchors:
+        pending = [anchor] if anchor in graph else []
+        while pending:
+            node = pending.pop()
+            unit = (domain, verb, node)
+            if unit not in grants:
+                grants.add(unit)
+                pending.extend(children[node])
+    return frozenset(grants)
+
+
+def bind_fact_grants(cursor, claims, *, public_only=False):
+    """Bind verified D6 anchors inside the shared-view connection's request transaction."""
+    bound = {}
+    for domain, verb, node_id in sorted(_grant_anchors(claims)):
+        bound.setdefault(domain, {}).setdefault(verb, []).append(str(node_id))
     cursor.execute(
         "SELECT set_config('app.fact_grants', %s, true), set_config('app.public_only', %s, true)",
-        (json.dumps(claims), "true" if public_only else "false"),
+        (json.dumps(bound), "true" if public_only else "false"),
     )

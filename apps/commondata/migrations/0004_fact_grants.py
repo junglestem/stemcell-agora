@@ -23,13 +23,27 @@ class Migration(migrations.Migration):
             $$;
 
             CREATE OR REPLACE FUNCTION facts_scope_allows(domain text, node_id uuid, published boolean)
-            RETURNS boolean LANGUAGE sql STABLE SET search_path = pg_catalog AS $$
-                SELECT COALESCE(
-                    (NULLIF(current_setting('app.fact_grants', true), '')::jsonb -> public.fact_domain_key(domain) -> 'read')
-                        @> jsonb_build_array(node_id::text)
-                    AND (current_setting('app.public_only', true) = 'false'
-                         OR (current_setting('app.public_only', true) = 'true'
-                             AND published AND domain = 'operational')),
+            RETURNS boolean LANGUAGE sql STABLE SECURITY DEFINER SET search_path = pg_catalog AS $$
+                WITH RECURSIVE ancestors AS (
+                    SELECT n.id, n.parent_id, n.tenant_id
+                    FROM public.tenancy_orgnode n
+                    JOIN public.tenancy_tenant t ON t.id = n.tenant_id
+                    WHERE n.id = node_id AND n.is_active AND t.is_active
+                    UNION
+                    SELECT p.id, p.parent_id, p.tenant_id
+                    FROM public.tenancy_orgnode p
+                    JOIN ancestors a ON p.id = a.parent_id AND p.tenant_id = a.tenant_id
+                    WHERE p.is_active
+                )
+                SELECT EXISTS (
+                    SELECT FROM ancestors a
+                    WHERE (NULLIF(current_setting('app.fact_grants', true), '')::jsonb
+                           -> public.fact_domain_key(domain) -> 'read') @> jsonb_build_array(a.id::text)
+                )
+                AND COALESCE(
+                    current_setting('app.public_only', true) = 'false'
+                    OR (current_setting('app.public_only', true) = 'true'
+                        AND published AND domain = 'operational'),
                     false
                 )
             $$;

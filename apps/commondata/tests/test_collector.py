@@ -1,3 +1,4 @@
+import json
 import os
 import socket
 import subprocess
@@ -31,7 +32,7 @@ class SeedTests(TestCase):
             self.assertEqual(len(first), 7)
             self.assertTrue(all(not enabled and cadence == 300 for _, enabled, cadence, *_ in first))
             proxmox = next(row for row in first if row[0] == "proxmox")
-            self.assertEqual(proxmox[3:5], (
+            self.assertEqual((proxmox[3], json.loads(proxmox[4])), (
                 ["PROXMOX_TOKEN_ID", "PROXMOX_TOKEN_SECRET"], {"PROXMOX_HOST": "proxmox.example.test"},
             ))
 
@@ -55,7 +56,7 @@ class CollectorTests(SimpleTestCase):
         cursor.fetchone.return_value = ("agora_collector", "agora_collector")
         cursor.fetchall.return_value = [("proxmox", False), ("plaid", False)]
         output = StringIO()
-        with patch.dict(os.environ, clear=True), self.settings(DATABASES={"agora_collector": {}}), \
+        with patch.dict(os.environ, clear=True), patch.dict(settings.DATABASES, {"agora_collector": {}}), \
                 patch(f"{self.command}.connections", {"agora_collector": runtime}), \
                 patch(f"{self.command}.sleep", side_effect=[None, None, KeyboardInterrupt]) as sleep, \
                 patch.object(socket.socket, "connect", side_effect=AssertionError("unexpected dial-out")), \
@@ -72,7 +73,7 @@ class CollectorTests(SimpleTestCase):
         runtime = MagicMock()
         cursor = runtime.cursor.return_value.__enter__.return_value
         cursor.fetchall.return_value = [("proxmox", True)]
-        with self.settings(DATABASES={"agora_collector": {}}), \
+        with patch.dict(settings.DATABASES, {"agora_collector": {}}), \
                 patch(f"{self.command}.connections", {"agora_collector": runtime}):
             cursor.fetchone.return_value = ("agora_collector", "agora_collector")
             with self.assertRaisesMessage(CommandError, "every integration to be disabled"):
@@ -109,7 +110,7 @@ class CollectorTests(SimpleTestCase):
                       "facts_fact", "telemetry_measurement", '"collector_secret"."oauth_token"', "registry_device_seen"):
             model = SimpleNamespace(_meta=SimpleNamespace(app_label="commondata", db_table=table))
             self.assertEqual(router.db_for_read(model), settings.AGORA_DB_ALIAS)
-            with self.settings(DATABASES=settings.DATABASES | {"agora_collector": {}}):
+            with patch.dict(settings.DATABASES, {"agora_collector": {}}):
                 self.assertEqual(router.db_for_read(model), "agora_collector")
                 self.assertEqual(router.db_for_write(model), "agora_collector")
                 self.assertFalse(router.allow_migrate("agora_collector", "commondata"))

@@ -14,10 +14,10 @@ class ResolveGrantsTests(SimpleTestCase):
                 "financial": {verb: [str(y)] for verb in ("create", "read", "update")},
             }),
             {
-                ("operational", "read", x),
-                ("financial", "create", y),
-                ("financial", "read", y),
-                ("financial", "update", y),
+                ("operations", "read", x),
+                ("finance", "create", y),
+                ("finance", "read", y),
+                ("finance", "update", y),
             },
         )
 
@@ -28,3 +28,13 @@ class ResolveGrantsTests(SimpleTestCase):
             {("future", "read", node)},
         )
         self.assertEqual(resolve_grants({}), frozenset())
+
+    def test_current_domain_keys_and_legacy_people(self):
+        node = uuid4()
+        domains = ("operations", "finance", "human_resources", "customer_service", "sales_marketing")
+        claims = {domain: {"read": [str(node)]} for domain in domains}
+        claims["people"] = {"update": [str(node)]}
+        self.assertEqual(
+            resolve_grants(claims),
+            {(domain, "read", node) for domain in domains} | {("human_resources", "update", node)},
+        )

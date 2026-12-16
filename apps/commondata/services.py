@@ -37,12 +37,20 @@ def configure_disabled_integration(*, actor, node, integration_key, rbac_domain,
             raise PermissionDenied
 
 
+LEGACY_DOMAIN_KEYS = {
+    "operational": "operations",
+    "financial": "finance",
+    "people": "human_resources",
+}
+
+
 def resolve_grants(claims):
     """Resolve verified D6 claims to immutable (domain, verb, UUID) tuples."""
     units = set()
     for domain, verbs in claims.items():
         if not isinstance(domain, str) or not domain or not isinstance(verbs, Mapping):
             continue
+        domain = LEGACY_DOMAIN_KEYS.get(domain, domain)
         for verb, nodes in verbs.items():
             if verb not in ("create", "read", "update", "delete") or not isinstance(nodes, list):
                 continue

@@ -99,7 +99,10 @@ def main():
         """, (other_node, node))
     with psycopg.connect(urls["agora_collector"]) as connection:
         for fact_node in (node, other_node):
-            for domain, published in (("operational", True), ("operational", False), ("financial", False)):
+            for domain, published in (
+                ("operational", True), ("operational", False), ("financial", False),
+                ("people", False), ("customer_service", False), ("sales_marketing", False),
+            ):
                 endpoint_id = connection.execute("""
                     INSERT INTO facts_endpoint (integration_key, dataset, org_node_id, rbac_domain, category, public)
                     VALUES ('sandbox', %s, %s, %s, 'sandbox', %s) RETURNING id
@@ -110,14 +113,18 @@ def main():
                 """, (endpoint_id,))
     with psycopg.connect(urls["moab_ro"]) as connection:
         assert connection.execute("SELECT count(*) FROM v_shared_facts").fetchone() == (0,)
-        grants = {"operational": {"read": [str(node)]},
-                  "financial": {"read": [str(other_node)], "update": [str(node)]}}
+        grants = {"operations": {"read": [str(node)]},
+                  "finance": {"read": [str(other_node)], "update": [str(node)]},
+                  "human_resources": {"read": [str(node)]},
+                  "customer_service": {"read": [str(node)]},
+                  "sales_marketing": {"read": [str(other_node)]}}
         connection.execute("""
             SELECT set_config('app.fact_grants', %s, true),
                    set_config('app.public_only', 'false', true)
         """, (json.dumps(grants),))
         assert set(connection.execute("SELECT rbac_domain, org_node_id FROM v_shared_facts")) == {
-            ("operational", node), ("financial", other_node),
+            ("operations", node), ("finance", other_node), ("human_resources", node),
+            ("customer_service", node), ("sales_marketing", other_node),
         }
         connection.execute("SELECT set_config('app.public_only', 'true', true)")
         assert connection.execute("SELECT count(*) FROM v_shared_facts").fetchone() == (1,)

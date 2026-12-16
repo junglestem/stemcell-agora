@@ -1,0 +1,7 @@
+"""Pull collector for the common data layer.
+
+``run_collector`` schedules each ``collector_integration`` row by ``enabled`` and ``cadence_seconds``.
+Credentials are the environment variables named by ``credential_env``. Non-secret hosts and
+environments come from ``settings``. Observations land in ``facts_endpoint`` / ``facts_fact``.
+A token-like JSON value is stored as ``{"present": true}``. This package never sets ``enabled``.
+"""

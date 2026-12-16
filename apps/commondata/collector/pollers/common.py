@@ -1,0 +1,67 @@
+"""Shared request checks. A poller reads only the credentials and settings the scheduler hands it."""
+import re
+from urllib.parse import urlsplit
+
+from apps.commondata.collector.errors import NotConfigured, PollError
+from apps.commondata.collector.http import read_json
+
+TRUE_WORDS = ("1", "true", "yes", "on")
+FALSE_WORDS = ("0", "false", "no", "off")
+
+
+def require_credentials(credentials, *names):
+    if any(not str((credentials or {}).get(name) or "").strip() for name in names):
+        raise NotConfigured()
+
+
+def setting(settings, name, default=None):
+    value = (settings or {}).get(name, default)
+    if isinstance(value, str):
+        value = value.strip()
+    return default if value in (None, "") else value
+
+
+def require_setting(settings, name):
+    value = setting(settings, name)
+    if not value:
+        raise NotConfigured()
+    return value
+
+
+def base_url(value, *, https_only=False):
+    parts = urlsplit(str(value).strip())
+    schemes = ("https",) if https_only else ("http", "https")
+    if parts.scheme not in schemes or not parts.hostname or parts.username or parts.password or parts.query or parts.fragment:
+        raise PollError("invalid_target")
+    return f"{parts.scheme}://{parts.netloc}"
+
+
+def flag(value, default=False):
+    if value is None or value == "":
+        return default
+    text = str(value).strip().lower()
+    if text in TRUE_WORDS:
+        return True
+    if text in FALSE_WORDS:
+        return False
+    raise PollError("invalid_settings")
+
+
+def segment(value, pattern):
+    text = str(value)
+    if not re.fullmatch(pattern, text):
+        raise PollError("invalid_response")
+    return text
+
+
+def request_json(http, method, url, *, ok=(200,), **kwargs):
+    return read_json(http, method, url, ok=ok, **kwargs)
+
+
+def source_id(item, index, *keys):
+    if isinstance(item, dict):
+        for key in keys:
+            value = item.get(key)
+            if value not in (None, ""):
+                return str(value)
+    return str(index)

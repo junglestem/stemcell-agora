@@ -1,0 +1,207 @@
+"""Read-only GitHub poll for the six factory repositories.
+
+Check state comes from the Actions jobs API. ``/check-runs`` is never called. A repository that
+fails is recorded on its own; the others are still staged. Open pulls are one page. Closed pulls
+are walked until the ten newest merges are proven or ten pages are read.
+"""
+from apps.commondata.collector.errors import PollError
+from apps.commondata.collector.stage import Outcome, Record
+
+from .common import require_credentials
+
+API = "https://api.github.com"
+MERGE_PAGES = 10
+RECENT_MERGES = 10
+FACTORY_FIVE = ("contracts", "tests", "sec-gitleaks", "sec-pip-audit", "sec-semgrep")
+REPO_CHECKS = {
+    "junglestem/jstem-devops": (),
+    "junglestem/stemcell-canopy": FACTORY_FIVE,
+    "junglestem/stemcell-moab": FACTORY_FIVE,
+    "junglestem/jstem-busops": (),
+    "junglestem/canopy": (),
+    "junglestem/prism": (),
+}
+
+
+def poll(credentials, settings, *, now, timeout, state_cursor, http, sleep=None, prober=None):
+    require_credentials(credentials, "GITHUB_TOKEN")
+    headers = {
+        "Authorization": f"Bearer {credentials['GITHUB_TOKEN']}",
+        "Accept": "application/vnd.github+json",
+        "X-GitHub-Api-Version": "2022-11-28",
+        "User-Agent": "agora-collector/1",
+    }
+    records = []
+    failed = False
+    error_class = None
+    for repo, checks in REPO_CHECKS.items():
+        try:
+            repo_records, repo_failed, repo_error = _repo(http, headers, repo, checks)
+        except PollError as exc:
+            slug = repo.split("/", 1)[1]
+            records.append(Record("repository", slug, state="failed", error_class=exc.error_class))
+            failed, error_class = True, exc.error_class
+            continue
+        records.extend(repo_records)
+        if repo_failed:
+            failed, error_class = True, repo_error or error_class
+    return Outcome(records, failed=failed, error_class=error_class)
+
+
+def _repo(http, headers, repo, checks):
+    slug = repo.split("/", 1)[1]
+    repository = _get(http, headers, f"/repos/{repo}")
+    if not isinstance(repository, dict) or not repository.get("default_branch"):
+        raise PollError("invalid_response")
+    branch = repository["default_branch"]
+    records = [Record("repository", slug, repository)]
+    pulls = _get(http, headers, f"/repos/{repo}/pulls", state="open", per_page=50)
+    if not isinstance(pulls, list):
+        raise PollError("invalid_response")
+    for pull in pulls:
+        if isinstance(pull, dict) and pull.get("number") is not None:
+            records.append(Record("pull", f"{slug}#{pull['number']}", pull))
+    records.append(Record("open_count", slug, {"number": len(pulls)}))
+    failed = False
+    error_class = None
+    try:
+        jobs_by_sha = {}
+        for pull in pulls:
+            if checks and isinstance(pull, dict):
+                sha = (pull.get("head") or {}).get("sha")
+                if sha:
+                    jobs_by_sha[sha] = _jobs(http, headers, repo, sha)
+        head = _branch_head(http, headers, repo, branch)
+        main_jobs = _jobs(http, headers, repo, head) if head else []
+        for sha, jobs in jobs_by_sha.items():
+            for index, job in enumerate(jobs):
+                records.append(Record("workflow_job", f"{slug}:{sha}:{(job or {}).get('id', index)}", job))
+        for index, job in enumerate(main_jobs):
+            records.append(Record("workflow_job", f"{slug}:{head}:{(job or {}).get('id', index)}", job))
+        if checks:
+            for check, state in _required(jobs_by_sha, pulls, checks).items():
+                records.append(Record("gate", f"{slug}:{check}", {"check": check, "pulls": state}))
+            records.append(Record("main_ci", slug, _main_ci(main_jobs)))
+    except PollError as exc:
+        failed, error_class = True, exc.error_class
+        for check in checks:
+            records.append(Record("gate", f"{slug}:{check}", state="failed", error_class=exc.error_class))
+        records.append(Record("main_ci", slug, state="failed", error_class=exc.error_class))
+    try:
+        merged = _merged(http, headers, repo, branch)
+        for pull in merged:
+            records.append(Record("pull", f"{slug}#{pull['number']}", pull))
+        records.append(Record("merges", slug, {"count": len(merged)}))
+    except PollError as exc:
+        if exc.error_class != "MergeSearchExhausted":
+            raise
+        records.append(Record("merges", slug, state="failed", error_class="MergeSearchExhausted"))
+        failed, error_class = True, "MergeSearchExhausted"
+    return records, failed, error_class
+
+
+def _get(http, headers, path, **params):
+    if "check-runs" in path:
+        raise PollError("refused_path")
+    response = http.request("GET", API + path, headers=headers, params=params or None)
+    if response.status_code != 200:
+        raise PollError(f"HTTP_{response.status_code}")
+    return response.json()
+
+
+def _branch_head(http, headers, repo, branch):
+    response = http.request("GET", f"{API}/repos/{repo}/branches/{branch}", headers=headers)
+    if response.status_code in (404, 409) and _empty(http, headers, repo):
+        return None
+    if response.status_code != 200:
+        raise PollError(f"HTTP_{response.status_code}")
+    body = response.json()
+    sha = ((body or {}).get("commit") or {}).get("sha") if isinstance(body, dict) else None
+    if not sha:
+        raise PollError("invalid_response")
+    return sha
+
+
+def _empty(http, headers, repo):
+    response = http.request("GET", f"{API}/repos/{repo}/commits", headers=headers, params={"per_page": 1})
+    return response.status_code == 409
+
+
+def _jobs(http, headers, repo, sha):
+    listed = _get(http, headers, f"/repos/{repo}/actions/runs", head_sha=sha, per_page=100)
+    if not isinstance(listed, dict):
+        raise PollError("invalid_response")
+    runs = listed.get("workflow_runs") or []
+    if listed.get("total_count", len(runs)) > len(runs):
+        raise PollError("ChecksTruncated")
+    jobs = []
+    for run in runs:
+        if not isinstance(run, dict) or run.get("id") is None:
+            raise PollError("invalid_response")
+        page = _get(http, headers, f"/repos/{repo}/actions/runs/{run['id']}/jobs", filter="latest", per_page=100)
+        batch = page.get("jobs") if isinstance(page, dict) else None
+        if not isinstance(batch, list) or page.get("total_count", len(batch)) > len(batch):
+            raise PollError("ChecksTruncated")
+        jobs.extend(batch)
+    return jobs
+
+
+def _merged(http, headers, repo, branch):
+    found = {}
+    for page in range(1, MERGE_PAGES + 1):
+        batch = _get(
+            http, headers, f"/repos/{repo}/pulls", state="closed", base=branch, sort="updated", direction="desc", per_page=100, page=page,
+        )
+        if not isinstance(batch, list):
+            raise PollError("invalid_response")
+        for pull in batch:
+            if isinstance(pull, dict) and pull.get("merged_at") and pull.get("number") is not None:
+                found.setdefault(pull["number"], pull)
+        if len(batch) < 100:
+            return _newest(found)
+        newest = sorted((pull["merged_at"] for pull in found.values()), reverse=True)[:RECENT_MERGES]
+        if len(newest) == RECENT_MERGES and newest[-1] >= (batch[-1].get("updated_at") or ""):
+            return _newest(found)
+    raise PollError("MergeSearchExhausted")
+
+
+def _newest(found):
+    return sorted(found.values(), key=lambda pull: pull["merged_at"], reverse=True)[:RECENT_MERGES]
+
+
+def _state(job):
+    if not isinstance(job, dict) or job.get("status") != "completed":
+        return "pending"
+    return "success" if job.get("conclusion") in ("success", "neutral", "skipped") else "failure"
+
+
+def _required(jobs_by_sha, pulls, checks):
+    out = {}
+    for check in checks:
+        states = []
+        for pull in pulls:
+            sha = ((pull or {}).get("head") or {}).get("sha") if isinstance(pull, dict) else None
+            jobs = jobs_by_sha.get(sha) or []
+            match = [job for job in jobs if isinstance(job, dict) and job.get("name") == check]
+            states.append(_state(match[-1]) if match else "missing")
+        out[check] = states
+    return out
+
+
+def _main_ci(jobs):
+    latest = {}
+    for job in jobs:
+        if isinstance(job, dict) and job.get("name"):
+            latest[job["name"]] = job
+    states = {name: _state(job) for name, job in latest.items()}
+    failing = sorted(name for name, state in states.items() if state == "failure")
+    pending = sorted(name for name, state in states.items() if state == "pending")
+    if failing:
+        conclusion = "failure"
+    elif pending:
+        conclusion = "pending"
+    elif states:
+        conclusion = "success"
+    else:
+        conclusion = "none"
+    return {"conclusion": conclusion, "total": len(states), "failing_names": failing, "pending_names": pending}

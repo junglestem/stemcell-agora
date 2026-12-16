@@ -3,7 +3,16 @@
 {% block content %}
 <h1>Canopy</h1>
 {% if error %}<p role="alert">{{ error }}</p>{% endif %}
-{% if grafana_files %}<p>Dashboards generated: {{ grafana_files|join:", " }}</p>{% endif %}
+{% if issued_secret %}<p>Issued once. It is not stored. <code id="issued-secret">{{ issued_secret }}</code></p>{% endif %}
+
+<h2>Device types</h2>
+<ul>{% for row in device_types %}<li>{{ row.key }} — {{ row.label }}</li>{% empty %}<li>None yet.</li>{% endfor %}</ul>
+<form method="post" action="{% url 'create_device_type' %}">
+  {% csrf_token %}
+  <label>Key <input name="key" required></label>
+  <label>Label <input name="label" required></label>
+  <button type="submit">Add device type</button>
+</form>
 
 <h2>Gateways</h2>
 <ul>{% for row in gateways %}<li>{{ row.identifier }}</li>{% empty %}<li>None yet.</li>{% endfor %}</ul>
@@ -34,6 +43,77 @@
   <button type="submit">Add twin</button>
 </form>
 
+<h2>Sensors</h2>
+<ul>{% for row in sensors %}<li>{{ row.device.identifier }} {{ row.key }}</li>{% empty %}<li>None yet.</li>{% endfor %}</ul>
+<form method="post" action="{% url 'create_sensor' %}">
+  {% csrf_token %}
+  <label>Device <select name="device_id">{% for row in devices %}<option value="{{ row.pk }}">{{ row.identifier }}</option>{% endfor %}</select></label>
+  <label>Twin <select name="twin_id"><option value="">None</option>{% for row in twins %}<option value="{{ row.pk }}">{{ row.label }}</option>{% endfor %}</select></label>
+  <label>Key <input name="key" required></label>
+  <button type="submit">Add sensor</button>
+</form>
+
+<h2>Metrics</h2>
+<ul>{% for row in metrics %}<li>{{ row.device_type.key }} {{ row.key }} {{ row.unit }}</li>{% empty %}<li>None yet.</li>{% endfor %}</ul>
+<form method="post" action="{% url 'create_metric' %}">
+  {% csrf_token %}
+  <label>Type <select name="device_type">{% for row in device_types %}<option value="{{ row.key }}">{{ row.label }}</option>{% endfor %}</select></label>
+  <label>Key <input name="key" required></label>
+  <label>Unit <input name="unit" required></label>
+  <button type="submit">Add metric</button>
+</form>
+
+<h2>Thresholds</h2>
+<ul>{% for row in thresholds %}<li>{{ row.twin.label }} {{ row.metric.key }} {{ row.lower_bound }}–{{ row.upper_bound }}</li>{% empty %}<li>None yet.</li>{% endfor %}</ul>
+<form method="post" action="{% url 'set_threshold' %}">
+  {% csrf_token %}
+  <label>Twin <select name="twin_id">{% for row in twins %}<option value="{{ row.pk }}">{{ row.label }}</option>{% endfor %}</select></label>
+  <label>Metric key <input name="metric_key" required></label>
+  <label>Lower <input name="lower"></label>
+  <label>Upper <input name="upper"></label>
+  <button type="submit">Set threshold</button>
+</form>
+
+<h2>Notification targets</h2>
+<ul>{% for row in targets %}<li>{{ row.address }}</li>{% empty %}<li>None yet.</li>{% endfor %}</ul>
+<form method="post" action="{% url 'create_notification_target' %}">
+  {% csrf_token %}
+  <label>Tenant <select name="tenant_id">{% for row in tenants %}<option value="{{ row.pk }}">{{ row.name }}</option>{% endfor %}</select></label>
+  <label>Address <input name="address" required></label>
+  <button type="submit">Add target</button>
+</form>
+<form method="post" action="{% url 'route_threshold' %}">
+  {% csrf_token %}
+  <label>Threshold <select name="threshold_id">{% for row in thresholds %}<option value="{{ row.pk }}">{{ row.twin.label }} {{ row.metric.key }}</option>{% endfor %}</select></label>
+  <label>Target <select name="target_id">{% for row in targets %}<option value="{{ row.pk }}">{{ row.address }}</option>{% endfor %}</select></label>
+  <button type="submit">Route threshold</button>
+</form>
+
+<h2>Credentials</h2>
+<form method="post" action="{% url 'issue_credential' %}">
+  {% csrf_token %}
+  <label>Device <select name="device_id">{% for row in devices %}<option value="{{ row.pk }}">{{ row.identifier }}</option>{% endfor %}</select></label>
+  <button type="submit">Issue credential</button>
+</form>
+<form method="post" action="{% url 'create_webhook' %}">
+  {% csrf_token %}
+  <label>Device <select name="device_id">{% for row in devices %}<option value="{{ row.pk }}">{{ row.identifier }}</option>{% endfor %}</select></label>
+  <label>Source key <input name="source_key" required></label>
+  <button type="submit">Add webhook source</button>
+</form>
+
+<h2>Endpoints</h2>
+<form method="post" action="{% url 'declare_endpoint' %}">
+  {% csrf_token %}
+  <label>Device <select name="device_id">{% for row in devices %}<option value="{{ row.pk }}">{{ row.identifier }}</option>{% endfor %}</select></label>
+  <label>Endpoint <input name="endpoint_key" required></label>
+  <label>Parameter schema <textarea name="parameter_schema" required></textarea></label>
+  <label>Minimum tier <select name="min_tier"><option value="tenant_admin">Tenant administrator</option><option value="tenant_owner">Tenant owner</option></select></label>
+  <label>Ack timeout <input name="ack_timeout_seconds" value="30" required></label>
+  <label><input type="checkbox" name="active"> Active</label>
+  <button type="submit">Declare endpoint</button>
+</form>
+
 <h2>Commands</h2>
 <ul>
   {% for row in commands %}
@@ -47,10 +127,11 @@
   {% csrf_token %}
   <label>Device <select name="device_id">{% for row in devices %}<option value="{{ row.pk }}">{{ row.identifier }}</option>{% endfor %}</select></label>
   <label>Endpoint <input name="endpoint_key" required></label>
+  <label>Parameters <textarea name="parameters"></textarea></label>
   <label>Reason <input name="reason" required></label>
   <button type="submit">Draft command</button>
 </form>
 
-<form method="post" action="{% url 'grafana' %}">{% csrf_token %}<button type="submit">Generate dashboards</button></form>
+<form method="post" action="{% url 'grafana' %}">{% csrf_token %}<button type="submit">Download dashboards</button></form>
 <p><a href="{% url 'broker' %}">Broker files</a></p>
 {% endblock %}

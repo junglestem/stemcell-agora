@@ -128,6 +128,22 @@ def _org_node_id(loc) -> str:
     return str(tenancy.root_of(loc.tenant).pk)
 
 
+def _require_tenant(user, request, tenant_id):
+    """The tenant the actor may attach a notification target to."""
+    try:
+        tenant_uuid = uuid.UUID(str(tenant_id))
+    except (TypeError, ValueError) as exc:
+        raise Missing from exc
+    tenant = tenancy.get_tenant(id=tenant_uuid)
+    if tenant is None or not tenant.is_active:
+        raise Missing
+    if _breakglass(request):
+        return tenant
+    if not _tier(user) or not access.can(user, tenant, "data.update"):
+        raise Missing
+    return tenant
+
+
 def _clean(validator, value):
     try:
         validator(value)
@@ -208,11 +224,47 @@ def actor_locations(user, request=None):
     return found
 
 
+def actor_tenants(user, request=None):
+    """Tenants the actor may own a notification target for."""
+    if not reachable(user, request):
+        return []
+    if _breakglass(request):
+        return [row for row in tenancy.list_tenants() if row.is_active]
+    return [tenant for tenant in access.visible_tenants(user) if access.can(user, tenant, "data.update")]
+
+
 def list_commands(user, request=None):
     if not reachable(user, request):
         return []
     device_ids = _devices(user, request).values_list("pk", flat=True)
     return list(ControlCommand.objects.filter(device_id__in=device_ids, status="draft").order_by("-created_at"))
+
+
+def list_sensors(user, request=None):
+    device_ids = _devices(user, request).values_list("pk", flat=True)
+    return list(Sensor.objects.select_related("device").filter(device_id__in=device_ids).order_by("key"))
+
+
+def list_metrics(user, request=None):
+    if _location_ids(user, request) == set():
+        return []
+    return list(Metric.objects.select_related("device_type").order_by("key"))
+
+
+def list_thresholds(user, request=None):
+    twin_ids = _twins(user, request).values_list("pk", flat=True)
+    return list(
+        TwinThreshold.objects.select_related("twin", "metric").filter(twin_id__in=twin_ids).order_by("id")
+    )
+
+
+def list_notification_targets(user, request=None):
+    if not reachable(user, request):
+        return []
+    if _breakglass(request):
+        return list(NotificationTarget.objects.order_by("address"))
+    tenant_ids = [tenant.pk for tenant in actor_tenants(user, request)]
+    return list(NotificationTarget.objects.filter(tenant_id__in=tenant_ids).order_by("address"))
 
 
 def create_device_type(user, *, key, label, request=None):
@@ -325,21 +377,26 @@ def _bound(value):
     return number
 
 
-def create_notification_target(user, *, address, request=None):
-    if not (_breakglass(request) or _tier(user)):
-        raise Missing
+def create_notification_target(user, *, tenant_id, address, request=None):
+    tenant = _require_tenant(user, request, tenant_id)
     address = str(address).strip()
     if "@" not in address and not address.startswith("https://"):
         raise Refused("invalid")
-    return NotificationTarget.objects.create(address=address)
+    return NotificationTarget.objects.create(address=address, tenant_id=tenant.pk)
 
 
 def route_threshold(user, *, threshold_id, target_id, request=None):
-    threshold = TwinThreshold.objects.select_related("twin").filter(pk=threshold_id).first()
+    threshold = (
+        TwinThreshold.objects.select_related("twin__location").filter(pk=threshold_id).first()
+    )
     if threshold is None or _twin(user, request, threshold.twin_id) is None:
         raise Missing
     _require_location(user, request, threshold.twin.location_id, write=True)
-    target = NotificationTarget.objects.filter(pk=target_id).first()
+    # The target is resolved only inside the threshold's tenant. A foreign address
+    # is the same answer as a missing one, and it is not bound.
+    target = NotificationTarget.objects.filter(
+        pk=target_id, tenant_id=threshold.twin.location.tenant_id,
+    ).first()
     if target is None:
         raise Missing
     row, _created = NotificationRoute.objects.get_or_create(threshold=threshold, target=target)
@@ -476,8 +533,12 @@ def generate_grafana(user, request=None) -> dict:
     if _location_ids(user, request) == set():
         raise Missing
     twins = list(_twins(user, request))
-    thresholds = TwinThreshold.objects.select_related("metric", "twin").filter(twin_id__in=[twin.pk for twin in twins])
-    routes = NotificationRoute.objects.select_related("target").filter(threshold__in=thresholds)
+    thresholds = TwinThreshold.objects.select_related("metric", "twin__location").filter(
+        twin_id__in=[twin.pk for twin in twins]
+    )
+    routes = NotificationRoute.objects.select_related("target", "threshold__twin__location").filter(
+        threshold__in=thresholds
+    )
     scope = _location_ids(user, request)
     previous_rows = GeneratedDashboard.objects.all() if scope is None else GeneratedDashboard.objects.filter(location_id__in=scope)
     previous = {row.twin_id: row.uid for row in previous_rows}
@@ -487,7 +548,11 @@ def generate_grafana(user, request=None) -> dict:
             "id": row.pk, "twin_id": row.twin_id, "twin_label": row.twin.label,
             "metric": row.metric.key, "lower": row.lower_bound, "upper": row.upper_bound,
         } for row in thresholds],
-        contacts=[{"threshold_id": route.threshold_id, "address": route.target.address} for route in routes],
+        contacts=[
+            {"threshold_id": route.threshold_id, "address": route.target.address}
+            for route in routes
+            if route.target.tenant_id == route.threshold.twin.location.tenant_id
+        ],
         previous_uids=previous,
         database=_database_name(),
     )
@@ -708,8 +773,15 @@ def _target_snapshot(device, endpoint, loc) -> dict:
 
 
 def _pre_state(device) -> dict:
+    """Latest reading of each metric on this device's sensors.
+
+    ``telemetry_measurement.sensor_id`` is the registry sensor's own id. Device
+    and sensor identities are separate sequences, so a device primary key is
+    not a sensor id and is not queried.
+    """
     sensor_ids = list(device.sensors.values_list("id", flat=True))
-    keys = [device.pk, *sensor_ids]
+    if not sensor_ids:
+        return {}
     alias = router.db_for_read(Device)
     with connections[alias].cursor() as cursor:
         cursor.execute(
@@ -719,7 +791,7 @@ def _pre_state(device) -> dict:
             WHERE sensor_id = ANY(%s)
             ORDER BY metric, ts DESC
             """,
-            [keys],
+            [sensor_ids],
         )
         rows = cursor.fetchall()
     return {metric: {"value": value, "ts": ts.isoformat()} for metric, value, ts in rows}

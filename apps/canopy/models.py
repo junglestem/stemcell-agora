@@ -120,7 +120,10 @@ class WebhookSource(models.Model):
 
 
 class NotificationTarget(models.Model):
+    """An alert address owned by one tenant. The column is the tenant boundary for binding and for the Grafana bundle."""
+
     address = models.CharField(max_length=200)
+    tenant_id = models.UUIDField()
 
     class Meta:
         managed = False

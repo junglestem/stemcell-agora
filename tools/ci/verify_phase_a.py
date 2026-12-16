@@ -119,7 +119,6 @@ def main():
         assert set(connection.execute("SELECT rbac_domain, org_node_id FROM v_shared_facts")) == {
             ("operational", node), ("financial", other_node),
         }
-        assert set(connection.execute("SELECT org_node_id FROM v_operational_facts")) == {(node,)}
         connection.execute("SELECT set_config('app.public_only', 'true', true)")
         assert connection.execute("SELECT count(*) FROM v_shared_facts").fetchone() == (1,)
         connection.commit()
@@ -135,6 +134,14 @@ def main():
             assert_denied(connection, "SELECT * FROM collector_secret.oauth_token")
     with psycopg.connect(urls["canopy_app"], autocommit=True) as connection:
         assert connection.execute("SELECT count(*) FROM v_operational_facts").fetchone() == (0,)
+        connection.autocommit = False
+        connection.execute("""
+            SELECT set_config('app.fact_grants', %s, true),
+                   set_config('app.public_only', 'false', true)
+        """, (json.dumps(grants),))
+        assert set(connection.execute("SELECT org_node_id FROM v_operational_facts")) == {(node,)}
+        connection.commit()
+        connection.autocommit = True
         assert_denied(connection, "SELECT * FROM facts_fact")
         assert_denied(connection, "SELECT * FROM registry_device_seen")
         assert_denied(connection, "UPDATE control_command SET parameters = '{}'")

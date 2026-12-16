@@ -81,25 +81,40 @@ def _identity(user, request):
     return str(user.pk), getattr(user, "email", ""), _tier(user)
 
 
-def _tier_at(user, request, loc) -> str:
-    """The Canopy tier of the grants that reach this location.
-
-    The highest role the actor holds anywhere is the wrong measure. An owner of
-    tenant A who is only an administrator of tenant B must not clear an
-    owner-only endpoint in B. Break-glass is the instance session and stays the
-    owner tier at every location.
-    """
-    if _breakglass(request):
-        return "tenant_owner"
-    if not getattr(user, "is_authenticated", False) or not getattr(user, "is_active", False):
-        return ""
-    node = loc.node if loc.node_id else tenancy.root_of(loc.tenant)
-    held = {role.key for role in access.Authority(user).roles_at(node)}
+def _canopy_tier(held) -> str:
     if "agora.tenant_owner" in held:
         return "tenant_owner"
     if "agora.tenant_admin" in held:
         return "tenant_admin"
     return ""
+
+
+def _tier_at_node(user, request, node) -> str:
+    """The Canopy tier of the grants that reach this node.
+
+    The highest role the actor holds anywhere is the wrong measure. An owner of
+    tenant A who is only an administrator of tenant B must not clear an
+    owner-only endpoint in B, and an owner of tenant A who is only a site
+    manager of tenant B holds no Canopy role at B. Break-glass is the instance
+    session and stays the owner tier at every node.
+    """
+    if _breakglass(request):
+        return "tenant_owner"
+    if not getattr(user, "is_authenticated", False) or not getattr(user, "is_active", False):
+        return ""
+    held = {role.key for role in access.Authority(user).roles_at(node)}
+    return _canopy_tier(held)
+
+
+def _tier_at(user, request, loc) -> str:
+    """The Canopy tier effective at this location. A site grant is not a tenant grant."""
+    node = loc.node if loc.node_id else tenancy.root_of(loc.tenant)
+    return _tier_at_node(user, request, node)
+
+
+def _tier_at_tenant(user, request, tenant) -> str:
+    """The Canopy tier effective at the tenant root. Notification targets hang here."""
+    return _tier_at_node(user, request, tenancy.root_of(tenant))
 
 
 def _ip(request) -> str:
@@ -115,15 +130,21 @@ def _request_id(request) -> str:
 
 
 def _location_ids(user, request) -> set | None:
-    """None means every location (break-glass). An empty set means none."""
+    """None means every location (break-glass). An empty set means none.
+
+    A location is in scope only when a Canopy role is effective there. The
+    actor's highest role in some other tenant does not open this one, and a
+    site-manager grant does not either.
+    """
     if _breakglass(request):
         return None
-    if not _tier(user):
+    if not getattr(user, "is_authenticated", False) or not getattr(user, "is_active", False):
         return set()
     found = set()
     for tenant in access.visible_tenants(user):
         for loc in locations.list_locations(user, tenant, include_archived=True):
-            found.add(loc.pk)
+            if _tier_at(user, request, loc):
+                found.add(loc.pk)
     return found
 
 
@@ -133,10 +154,10 @@ def _require_location(user, request, location_id, *, write: bool):
         if loc is None or (write and loc.archived_at is not None):
             raise Missing
         return loc
-    if not _tier(user):
-        raise Missing
     loc = locations.get_location(user, location_id)
-    if loc is None or (write and loc.archived_at is not None):
+    if loc is None or not _tier_at(user, request, loc):
+        raise Missing
+    if write and loc.archived_at is not None:
         raise Missing
     if write and not access.can(user, loc.tenant, "data.update", loc.node):
         raise Missing
@@ -150,7 +171,12 @@ def _org_node_id(loc) -> str:
 
 
 def _require_tenant(user, request, tenant_id):
-    """The tenant the actor may attach a notification target to."""
+    """The tenant the actor may attach a notification target to.
+
+    Ownership is a Canopy role at that tenant's root, plus the ordinary update
+    right there. A site-manager grant in the tenant does not qualify, even
+    when the actor is an owner of a different tenant.
+    """
     try:
         tenant_uuid = uuid.UUID(str(tenant_id))
     except (TypeError, ValueError) as exc:
@@ -160,7 +186,7 @@ def _require_tenant(user, request, tenant_id):
         raise Missing
     if _breakglass(request):
         return tenant
-    if not _tier(user) or not access.can(user, tenant, "data.update"):
+    if not _tier_at_tenant(user, request, tenant) or not access.can(user, tenant, "data.update"):
         raise Missing
     return tenant
 
@@ -234,24 +260,29 @@ def reachable(user, request=None) -> bool:
 
 
 def actor_locations(user, request=None):
-    """Locations the actor may bind. Break-glass has already been accepted as the instance owner."""
+    """Locations the actor may bind. The Canopy role has to be effective at the location."""
     if not reachable(user, request):
         return []
     if _breakglass(request):
         return locations.location_rows()
     found = []
     for tenant in access.visible_tenants(user):
-        found.extend(locations.list_locations(user, tenant))
+        for loc in locations.list_locations(user, tenant):
+            if _tier_at(user, request, loc):
+                found.append(loc)
     return found
 
 
 def actor_tenants(user, request=None):
-    """Tenants the actor may own a notification target for."""
+    """Tenants whose root carries a Canopy role the actor may own a notification target for."""
     if not reachable(user, request):
         return []
     if _breakglass(request):
         return [row for row in tenancy.list_tenants() if row.is_active]
-    return [tenant for tenant in access.visible_tenants(user) if access.can(user, tenant, "data.update")]
+    return [
+        tenant for tenant in access.visible_tenants(user)
+        if _tier_at_tenant(user, request, tenant) and access.can(user, tenant, "data.update")
+    ]
 
 
 def list_commands(user, request=None):

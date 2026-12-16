@@ -584,6 +584,116 @@ class NotificationScopeTests(TestCase):
         self.assertNotIn("pager@globex.example", rendered)
 
 
+class CanopyRoleScopeTests(TestCase):
+    def test_an_owner_who_is_a_site_manager_elsewhere_stays_in_the_owner_scope(self):
+        world = World()
+        _gateway, acme_device, acme_twin = _plant(world.olive, world.loc_north)
+        services.issue_device_credential(world.olive, acme_device.pk)
+        services.create_metric(world.olive, device_type_key="meter", key="temp", unit="C")
+        acme_threshold = services.set_threshold(
+            world.olive, twin_id=acme_twin.pk, metric_key="temp", lower=1, upper=9,
+        )
+        acme_target = services.create_notification_target(
+            world.olive, tenant_id=world.acme.pk, address="ops@acme.example",
+        )
+        services.route_threshold(
+            world.olive, threshold_id=acme_threshold.pk, target_id=acme_target.pk,
+        )
+        services.declare_endpoint(
+            world.olive, device_id=acme_device.pk, endpoint_key="set-point",
+            parameter_schema={"fields": {}}, min_tier="tenant_admin",
+            ack_timeout_seconds=30, active=True,
+        )
+        acme_draft = services.draft_command(
+            world.olive, device_id=acme_device.pk, endpoint_key="set-point",
+            parameters={}, reason="acme draft",
+        )
+
+        globex, gina, _root = world.second_tenant()
+        from apps.access import services as access
+        from apps.access.resolver import AccessResolver
+        from apps.locations import services as locations
+        access.invite_member(gina, globex, world.olive.email, world.olive.name)
+        site = locations.create_site(gina, globex, "production_site", name="Globex North", **ADDRESS)
+        access.grant_role(gina, world.olive, site.node, "agora.site_manager")
+        # The highest role anywhere is still tenant owner, and the site-manager
+        # grant still carries update at that site. Neither one opens Canopy there.
+        self.assertEqual(AccessResolver().access_for(world.olive.pk)[0], "tenant_owner")
+        self.assertTrue(access.can(world.olive, globex, "data.update", site.node))
+
+        gateway = services.create_gateway(gina, location_id=site.pk, identifier="gw-g")
+        device = services.create_device(
+            gina, device_type_key="meter", gateway_id=gateway.pk, identifier="dev-g", control_enabled=True,
+        )
+        twin = services.create_twin(gina, location_id=site.pk, label="Globex twin")
+        services.create_sensor(gina, device_id=device.pk, key="temp", twin_id=twin.pk)
+        services.issue_device_credential(gina, device.pk)
+        before = DeviceCredential.objects.get(device=device).credential_digest
+        globex_threshold = services.set_threshold(
+            gina, twin_id=twin.pk, metric_key="temp", lower=1, upper=9,
+        )
+        foreign = services.create_notification_target(
+            gina, tenant_id=globex.pk, address="pager@globex.example",
+        )
+        services.route_threshold(gina, threshold_id=globex_threshold.pk, target_id=foreign.pk)
+        services.declare_endpoint(
+            gina, device_id=device.pk, endpoint_key="set-point",
+            parameter_schema={"fields": {}}, min_tier="tenant_admin",
+            ack_timeout_seconds=30, active=True,
+        )
+        draft = services.draft_command(
+            gina, device_id=device.pk, endpoint_key="set-point", parameters={}, reason="globex draft",
+        )
+
+        self.assertEqual({row.identifier for row in services.list_devices(world.olive)}, {"dev-1"})
+        self.assertEqual({row.identifier for row in services.list_gateways(world.olive)}, {"gw-1"})
+        self.assertNotIn(twin.pk, {row.pk for row in services.list_twins(world.olive)})
+        self.assertEqual(services.measurements(world.olive, acme_twin.pk), [])
+        with self.assertRaises(services.Missing):
+            services.measurements(world.olive, twin.pk)
+        bound = {loc.pk for loc in services.actor_locations(world.olive)}
+        self.assertIn(world.loc_north.pk, bound)
+        self.assertNotIn(site.pk, bound)
+        self.assertEqual({row.pk for row in services.list_commands(world.olive)}, {acme_draft.pk})
+
+        files = services.broker_files(world.olive)
+        self.assertIn("dev-1~1", files["passwd"])
+        self.assertNotIn("dev-g~1", files["passwd"])
+        self.assertNotIn("dev-g", files["acl"])
+        bundle = "\n".join(services.generate_grafana(world.olive).values())
+        self.assertIn("North twin", bundle)
+        self.assertIn("ops@acme.example", bundle)
+        self.assertNotIn("Globex twin", bundle)
+        self.assertNotIn("pager@globex.example", bundle)
+
+        with self.assertRaises(services.Missing):
+            services.create_gateway(world.olive, location_id=site.pk, identifier="gw-olive")
+        with self.assertRaises(services.Missing):
+            services.issue_device_credential(world.olive, device.pk)
+        self.assertEqual(DeviceCredential.objects.get(device=device).credential_digest, before)
+        with self.assertRaises(services.Missing):
+            services.cancel_command(world.olive, draft.pk)
+        self.assertEqual(ControlCommand.objects.get(pk=draft.pk).status, "draft")
+        with self.assertRaises(services.Missing):
+            services.create_notification_target(
+                world.olive, tenant_id=globex.pk, address="olive@acme.example",
+            )
+        listed = {row.address for row in services.list_notification_targets(world.olive)}
+        self.assertIn("ops@acme.example", listed)
+        self.assertNotIn("pager@globex.example", listed)
+        self.assertEqual({tenant.pk for tenant in services.actor_tenants(world.olive)}, {world.acme.pk})
+
+        south = services.create_gateway(world.olive, location_id=world.loc_south.pk, identifier="gw-south")
+        self.assertEqual(south.location_id, world.loc_south.pk)
+        cancelled = services.cancel_command(world.olive, acme_draft.pk)
+        self.assertEqual(cancelled.status, "cancelled")
+        admin = member(world.olive, world.acme, "ada@acme.example", (world.acme_root, "agora.tenant_admin"))
+        self.assertIn("dev-1", {row.identifier for row in services.list_devices(admin)})
+        self.assertNotIn("dev-g", {row.identifier for row in services.list_devices(admin)})
+        self.assertIn(world.acme.pk, {tenant.pk for tenant in services.actor_tenants(admin)})
+        self.assertNotIn(globex.pk, {tenant.pk for tenant in services.actor_tenants(admin)})
+
+
 _CSRF = re.compile(r'name="csrfmiddlewaretoken" value="([^"]+)"')
 STACK_CANOPY = "canopy.acme.jstem.io"
 STACK_AGORA = "agora.acme.jstem.io"

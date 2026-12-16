@@ -61,6 +61,13 @@ def relation_grants(table):
     def give(role, *privileges):
         grants.setdefault(role, set()).update(privileges)
 
+    if table in {
+        "moab_local.documents_document", "moab_local.documents_documenttable",
+        "moab_local.leaderboard_boardstate", "moab_local.leaderboard_player",
+        "moab_local.leaderboard_scoreevent", "moab_local.leaderboard_standing",
+        "moab_local.shell_pin", "moab_local.shell_boardstate", "moab_local.shell_userpreference",
+    }:
+        give("moab_app", *DML)
     if table in KERNEL:
         give("agora_app", *DML)
     if table in AUDIT:

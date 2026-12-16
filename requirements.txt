@@ -25,6 +25,8 @@ django==5.2.20
     #   django-oauth-toolkit
 django-oauth-toolkit==3.4.2
     # via stemcell-agora (pyproject.toml)
+et-xmlfile==2.0.0
+    # via openpyxl
 gunicorn==27.0.1
     # via stemcell-agora (pyproject.toml)
 idna==3.21
@@ -39,6 +41,10 @@ msal==1.40.0
     # via stemcell-agora (pyproject.toml)
 oauthlib==4.0.1
     # via django-oauth-toolkit
+olefile==0.47
+    # via stemcell-agora (pyproject.toml)
+openpyxl==3.1.5
+    # via stemcell-agora (pyproject.toml)
 psycopg==3.3.9
     # via stemcell-agora (pyproject.toml)
 psycopg-binary==3.3.9 ; implementation_name != 'pypy'
@@ -47,6 +53,8 @@ pycparser==3.12 ; implementation_name != 'PyPy' and platform_python_implementati
     # via cffi
 pyjwt==2.15.1
     # via msal
+pypdf==7.3.1
+    # via stemcell-agora (pyproject.toml)
 requests==2.34.2
     # via
     #   django-oauth-toolkit
@@ -55,6 +63,8 @@ spiffworkflow==3.2.0
     # via stemcell-agora (pyproject.toml)
 sqlparse==0.6.1
     # via django
+striprtf==0.0.35
+    # via stemcell-agora (pyproject.toml)
 typing-extensions==4.16.0
     # via
     #   jwcrypto
@@ -68,6 +78,8 @@ urllib3==2.8.0
     #   django-oauth-toolkit
     #   requests
 whitenoise==6.12.0
+    # via stemcell-agora (pyproject.toml)
+xlrd==2.0.2
     # via stemcell-agora (pyproject.toml)
 zen-engine==2.1.8
     # via stemcell-agora (pyproject.toml)

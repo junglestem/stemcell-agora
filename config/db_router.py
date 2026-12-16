@@ -30,6 +30,8 @@ class ModuleRouter:
         if label == "moab_shared":
             return "moab_ro"
         if label == "moab" or label.startswith("moab_local_"):
+            if settings.AGORA_DB_ALIAS == "default" and "moab_app" not in settings.DATABASES:
+                return "default"
             return "moab_app"
         if label == "canopy" or label.startswith("canopy_"):
             # Same one-connection fallback Moab uses for moab_app: the test suite has a

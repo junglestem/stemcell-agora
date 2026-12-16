@@ -6,7 +6,7 @@ from uuid import UUID
 
 from django.conf import settings
 from django.core.exceptions import PermissionDenied
-from django.db import connections
+from django.db import connections, transaction
 from psycopg.types.json import Jsonb
 
 from apps.access import services as access
@@ -99,43 +99,47 @@ def bind_fact_grants(cursor, claims, *, public_only=False):
     )
 
 
-def published_moab_website_facts(*, dataset, since):
-    """Published Operations facts for the deployment's Moab door, through moab_ro.
+def moab_operations_read_nodes(actor):
+    """Resolve the actor's Moab D6 claims within the deployment tenant."""
+    grants = resolve_grants(access.moab_domain_claims(actor))
+    if not grants:
+        return frozenset()
+    tenant = tenancy.deployment_tenant()
+    if tenant is None or not tenant.is_active:
+        return frozenset()
+    nodes = {node for node, _, owner in tenancy.active_graph() if owner == tenant.pk}
+    return frozenset(node for domain, verb, node in grants
+                     if domain == "operations" and verb == "read" and node in nodes)
 
-    The caller may narrow the Website dataset and time range. Tenant, role and
-    public scope are fixed here, independently of caller-provided filters.
-    """
-    import json
 
-    from django.db import transaction
-
-    from apps.tenancy import services as tenancy
-
+def moab_website_facts(*, dataset, since, read_nodes, public_only):
+    """Read the deployment's Website facts through the dedicated shared role."""
     if dataset not in {"http", "verdict"} or "moab_ro" not in connections:
         return []
     tenant = tenancy.deployment_tenant()
     if tenant is None or not tenant.is_active:
         return []
-    root = tenancy.root_of(tenant)
-    nodes = [str(node) for node, _, owner in tenancy.active_graph() if owner == tenant.pk]
-    if str(root.pk) not in nodes:
+    nodes = {node for node, _, owner in tenancy.active_graph() if owner == tenant.pk}
+    if public_only:
+        root = tenancy.root_of(tenant).pk
+        if root not in nodes:
+            return []
+        anchors = [root]
+    else:
+        nodes.intersection_update(read_nodes)
+        anchors = sorted(nodes)
+    if not nodes:
         return []
     with transaction.atomic(using="moab_ro"), connections["moab_ro"].cursor() as cursor:
-        cursor.execute(
-            """SELECT set_config('app.allowed_domains', 'operational', true),
-                      set_config('app.allowed_nodes', %s, true),
-                      set_config('app.fact_grants', %s, true),
-                      set_config('app.public_only', 'true', true)""",
-            (",".join(nodes), json.dumps({"operations": {"read": [str(root.pk)]}})),
-        )
+        bind_fact_grants(cursor, {"operations": {"read": anchors}}, public_only=public_only)
         cursor.execute(
             """SELECT source_record, observed_at, staged_at, payload
                FROM public.v_shared_facts
                WHERE integration_key = 'websites' AND dataset = %s
-                 AND public AND rbac_domain IN ('operational', 'operations')
+                 AND rbac_domain = 'operations'
                  AND org_node_id = ANY(%s::uuid[]) AND observed_at >= %s
                ORDER BY observed_at, id""",
-            (dataset, nodes, since),
+            (dataset, sorted(nodes), since),
         )
         return [(record, observed, staged, json.loads(payload) if isinstance(payload, str) else payload)
                 for record, observed, staged, payload in cursor.fetchall()]

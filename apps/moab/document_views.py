@@ -6,16 +6,20 @@ from django.http import Http404, JsonResponse
 from django.template.loader import render_to_string
 from django.views.decorators.http import require_POST
 
+from apps.commondata import services as shared
+
 from .boards.models import Pin
 from .documents import services as documents
 from .scope import Scope
 
 
 def scope_for(user):
+    nodes = shared.moab_operations_read_nodes(user)
     return Scope(
         "owner" if user.is_authenticated else "anonymous",
-        frozenset({"devops"}),
+        frozenset({"devops"}) if nodes or not user.is_authenticated else frozenset(),
         public_only=not user.is_authenticated,
+        operations_read_nodes=nodes,
         owner_sub=str(user.pk) if user.is_authenticated else "",
     )
 

@@ -112,3 +112,68 @@ class DoorTests(TestCase):
             self.assertEqual(self.get(f"/pins/{pin_id}").json()["datasets"]["sales"]["rows"],
                              [{"region": "North", "total": 10}])
             model.assert_called_once()
+
+    @override_settings(COMPOSER_API_KEY="test-key", COMPOSER_MODEL="test/model")
+    def test_websites_answer_binds_the_signed_in_viewers_operations_grant(self):
+        import json
+        from unittest.mock import MagicMock, patch
+
+        from django.utils import timezone
+
+        from apps.moab.composer_client import Completion
+        from config.testkit import member
+
+        w = self.world
+        viewer = member(w.olive, w.acme, "operations@example.test",
+                        (w.north, "agora.site_user"), (w.north, "agora.right_operations_read"))
+        self.client.force_login(viewer)
+        reply = {
+            "interpretation": "Website status.",
+            "queries": [{"id": "status", "entity": "http_status", "select": ["site", "state"]}],
+            "lang": 'root = Stack([t, d])\nt = SectionTitle("Website status")\nd = DataTable("Status", "status", ["site", "state"])',
+        }
+        connection = MagicMock()
+        cursor = connection.cursor.return_value.__enter__.return_value
+        now = timezone.now()
+        cursor.fetchall.return_value = [("junglestem-com", now, now, {"state": "up"})]
+        with (
+            patch("apps.moab.read_models.websites.connections", {"moab_ro": connection}),
+            patch("apps.commondata.services.connections", {"moab_ro": connection}),
+            patch("apps.commondata.services.transaction") as transaction,
+            patch("apps.moab.composer_client.complete", return_value=Completion(
+                json.dumps(reply), "test/model", 0, 0, 0, None)),
+        ):
+            response = self.post("/ask", {"question": "Which websites are up?", "integration": "websites"},
+                                 content_type="application/json")
+        payload = response.json()
+        self.assertEqual(payload["datasets"]["status"]["rows"], [{"site": "junglestem.com", "state": "up"}])
+        transaction.atomic.assert_called_once_with(using="moab_ro")
+        binding, query = cursor.execute.call_args_list
+        self.assertIn("app.fact_grants", binding.args[0])
+        bound, public_only = binding.args[1]
+        self.assertEqual(json.loads(bound), {"operations": {"read": [str(w.north.pk)]}})
+        self.assertEqual(public_only, "false")
+        self.assertIn("public.v_shared_facts", query.args[0])
+        self.assertEqual(query.args[1][1], [w.north.pk])
+
+    def test_websites_denies_signed_in_viewer_without_operations_read(self):
+        from unittest.mock import MagicMock, patch
+
+        from config.testkit import member
+
+        w = self.world
+        viewer = member(w.olive, w.acme, "ordinary@example.test", (w.north, "agora.site_user"))
+        self.client.force_login(viewer)
+        self.assertEqual(self.get("/").status_code, 200)
+        connection = MagicMock()
+        with (
+            patch("apps.moab.read_models.websites.connections", {"moab_ro": connection}),
+            patch("apps.commondata.services.connections", {"moab_ro": connection}),
+            patch("apps.moab.composer_client.complete") as complete,
+        ):
+            response = self.post("/ask", {"question": "Which websites are up?", "integration": "websites"},
+                                 content_type="application/json")
+        self.assertEqual(response.json()["datasets"], {})
+        self.assertTrue(response.json()["refusal_text"])
+        complete.assert_not_called()
+        connection.cursor.assert_not_called()

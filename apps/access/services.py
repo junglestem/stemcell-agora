@@ -529,6 +529,16 @@ def effective_grants(user, module: str) -> dict:
     return Resolver(cat.load().roles_of_module(module)).grants_for(user.pk)
 
 
+def moab_domain_claims(actor) -> dict:
+    """Build the local Moab D6 read claim from active Operations grants."""
+    if not actor.is_authenticated or not actor.is_active:
+        return {}
+    roles = [key for key, role in cat.load().roles.items() if "operations.read" in role.permissions]
+    grants = Resolver(roles).grants_for(actor.pk)
+    nodes = sorted({node for granted_nodes in grants.values() for node in granted_nodes})
+    return {"operations": {"read": nodes}} if nodes else {}
+
+
 def grant_resolver(module: str) -> Resolver:
     """A resolver for an audience module's roles: the claims builder and the sync feed share it, so token claims and the cache cannot disagree."""
     return Resolver(cat.load().roles_of_module(module))

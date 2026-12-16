@@ -81,6 +81,27 @@ def _identity(user, request):
     return str(user.pk), getattr(user, "email", ""), _tier(user)
 
 
+def _tier_at(user, request, loc) -> str:
+    """The Canopy tier of the grants that reach this location.
+
+    The highest role the actor holds anywhere is the wrong measure. An owner of
+    tenant A who is only an administrator of tenant B must not clear an
+    owner-only endpoint in B. Break-glass is the instance session and stays the
+    owner tier at every location.
+    """
+    if _breakglass(request):
+        return "tenant_owner"
+    if not getattr(user, "is_authenticated", False) or not getattr(user, "is_active", False):
+        return ""
+    node = loc.node if loc.node_id else tenancy.root_of(loc.tenant)
+    held = {role.key for role in access.Authority(user).roles_at(node)}
+    if "agora.tenant_owner" in held:
+        return "tenant_owner"
+    if "agora.tenant_admin" in held:
+        return "tenant_admin"
+    return ""
+
+
 def _ip(request) -> str:
     if request is None:
         return ""
@@ -512,7 +533,9 @@ def broker_files(user, request=None) -> dict:
     """Mosquitto passwd and acl rendered from the registry. Nothing here dials the broker.
 
     agora-collector is the only writer on canopy/cmd/#. A device reads its own command
-    topics only when control is enabled.
+    topics only when control is enabled. Phase A stores one digest per device, which is
+    generation 1, so the username is the one frozen Canopy issued first:
+    ``<identifier>~<generation>``. The ACL user is that same username.
     """
     if _location_ids(user, request) == set():
         return {"passwd": "", "acl": ""}
@@ -520,10 +543,11 @@ def broker_files(user, request=None) -> dict:
     acl = ["user agora-collector", "topic write canopy/cmd/#", ""]
     for device in _devices(user, request).order_by("identifier"):
         cred = DeviceCredential.objects.filter(device=device).first()
+        username = credentials.mqtt_username(device.identifier, 1)
         if cred is not None:
-            passwd.append(f"{device.identifier}:{cred.credential_digest}")
+            passwd.append(f"{username}:{cred.credential_digest}")
         if device.control_enabled:
-            acl.append(f"user {device.identifier}")
+            acl.append(f"user {username}")
             acl.append(f"topic read canopy/cmd/{device.identifier}/#")
             acl.append("")
     return {"passwd": "\n".join(passwd) + ("\n" if passwd else ""), "acl": "\n".join(acl)}
@@ -657,7 +681,7 @@ def _command_gate(user, request, device, endpoint, loc, parameters, *, status, e
         return "draft_expired", validated
     if not endpoint.active or not device.control_enabled or not (endpoint.topic_template or "").strip():
         return "control_disabled", validated
-    tier = _identity(user, request)[2]
+    tier = _tier_at(user, request, loc)
     if TIER_RANK.get(tier, 0) < TIER_RANK[endpoint.min_tier]:
         return "tier_insufficient", validated
     node_id = _org_node_id(loc)

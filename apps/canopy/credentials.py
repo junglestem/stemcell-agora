@@ -52,6 +52,11 @@ def verify_mqtt_password(password: str, stored: str | None) -> bool:
     return hmac.compare_digest(actual, expected) and known
 
 
+def mqtt_username(identifier: str, generation: int) -> str:
+    """The broker username frozen Canopy issues: ``<identifier>~<generation>``."""
+    return f"{identifier}~{generation}"
+
+
 def new_webhook_token() -> str:
     return secrets.token_urlsafe(WEBHOOK_TOKEN_BYTES)
 

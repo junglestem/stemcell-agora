@@ -11,7 +11,7 @@ from django.test import Client, TestCase, SimpleTestCase, override_settings
 
 from apps.canopy import credentials, services
 from config.doors import shared_cookie_domain
-from apps.canopy.models import ControlCommand, GeneratedDashboard, NotificationRoute, Twin
+from apps.canopy.models import ControlCommand, DeviceCredential, GeneratedDashboard, NotificationRoute, Twin
 from config.testkit import ADDRESS, PASSWORD, World, member
 
 HOST = "canopy.test"
@@ -86,6 +86,9 @@ class CredentialTests(SimpleTestCase):
         self.assertNotIn(password, digest)
         self.assertTrue(credentials.verify_mqtt_password(password, digest))
         self.assertFalse(credentials.verify_mqtt_password("nope", digest))
+
+    def test_the_username_carries_the_generation(self):
+        self.assertEqual(credentials.mqtt_username("gw-01", 3), "gw-01~3")
 
 
 @override_settings(CANOPY_HOST=HOST, ALLOWED_HOSTS=[HOST, "localhost", "127.0.0.1"])
@@ -294,6 +297,19 @@ class RegistryTests(TestCase):
         self.assertIn("topic read canopy/cmd/dev-1/#", files["acl"])
         self.assertNotIn(password, files["passwd"])
 
+    def test_broker_files_use_an_existing_username(self):
+        world = World()
+        _gateway, device, _twin = _plant(world.olive, world.loc_north)
+        digest = credentials.hash_mqtt_password("device-secret")
+        DeviceCredential.objects.create(device=device, credential_digest=digest)
+        files = services.broker_files(world.olive)
+        username = "dev-1~1"
+        self.assertIn(f"{username}:{digest}", files["passwd"].splitlines())
+        self.assertNotIn(f"{device.identifier}:{digest}", files["passwd"].splitlines())
+        self.assertIn(f"user {username}", files["acl"].splitlines())
+        self.assertNotIn(f"user {device.identifier}", files["acl"].splitlines())
+        self.assertIn("topic read canopy/cmd/dev-1/#", files["acl"].splitlines())
+
 
 class ControlTests(TestCase):
     def _endpoint(self, owner, device, **extra):
@@ -371,6 +387,54 @@ class ControlTests(TestCase):
                 admin, device_id=device.pk, endpoint_key="owner-only", parameters={}, reason="admin try",
             )
         self.assertEqual(low.exception.error_class, "tier_insufficient")
+
+    def test_an_owner_elsewhere_cannot_clear_an_owner_only_endpoint_here(self):
+        world = World()
+        _gateway, home, _twin = _plant(world.olive, world.loc_north)
+        globex, gina, groot = world.second_tenant()
+        from apps.access import services as access
+        from apps.access.resolver import AccessResolver
+        from apps.locations import services as locations
+        access.invite_member(gina, globex, world.olive.email, world.olive.name)
+        access.grant_role(gina, world.olive, groot, "agora.tenant_admin")
+        self.assertEqual(AccessResolver().access_for(world.olive.pk)[0], "tenant_owner")
+        site = locations.create_site(gina, globex, "production_site", name="Globex North", **ADDRESS)
+        gateway = services.create_gateway(gina, location_id=site.pk, identifier="gw-g")
+        device = services.create_device(
+            gina, device_type_key="meter", gateway_id=gateway.pk, identifier="dev-g", control_enabled=True,
+        )
+        services.declare_endpoint(
+            gina, device_id=device.pk, endpoint_key="owner-only", parameter_schema={"fields": {}},
+            min_tier="tenant_owner", ack_timeout_seconds=30, active=True,
+        )
+        services.declare_endpoint(
+            gina, device_id=device.pk, endpoint_key="admin-ok", parameter_schema={"fields": {}},
+            min_tier="tenant_admin", ack_timeout_seconds=30, active=True,
+        )
+        with self.assertRaises(services.Refused) as drafted:
+            services.draft_command(
+                world.olive, device_id=device.pk, endpoint_key="owner-only", parameters={}, reason="from home",
+            )
+        self.assertEqual(drafted.exception.error_class, "tier_insufficient")
+        command = services.draft_command(
+            gina, device_id=device.pk, endpoint_key="owner-only", parameters={}, reason="local owner",
+        )
+        with self.assertRaises(services.Refused) as published:
+            services.publish_command(world.olive, command.pk)
+        self.assertEqual(published.exception.error_class, "tier_insufficient")
+        self.assertEqual(ControlCommand.objects.get(pk=command.pk).status, "draft")
+        admin_command = services.draft_command(
+            world.olive, device_id=device.pk, endpoint_key="admin-ok", parameters={}, reason="admin here",
+        )
+        self.assertEqual(services.publish_command(world.olive, admin_command.pk).status, "published")
+        services.declare_endpoint(
+            world.olive, device_id=home.pk, endpoint_key="owner-only", parameter_schema={"fields": {}},
+            min_tier="tenant_owner", ack_timeout_seconds=30, active=True,
+        )
+        home_command = services.draft_command(
+            world.olive, device_id=home.pk, endpoint_key="owner-only", parameters={}, reason="owns this tenant",
+        )
+        self.assertEqual(services.publish_command(world.olive, home_command.pk).status, "published")
 
     def test_a_secret_parameter_and_a_step_up_endpoint_are_refused(self):
         world = World()

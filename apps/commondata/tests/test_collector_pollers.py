@@ -556,14 +556,19 @@ class PrismTests(SimpleTestCase):
                 self.assertTrue(kwargs["headers"]["Authorization"].startswith("Token "))
                 self.assertIn("LOW_LOC", kwargs["data"])
                 return 500, "nope", None
+            if url.endswith("/api/folders"):
+                return 200, [
+                    {"uid": "folder-home", "title": "Home"},
+                    {"uid": "folder-away", "title": "Away"},
+                ], None
             if url.endswith("/api/ruler/grafana/api/v1/rules"):
                 return 200, {
                     "Home": [
-                        {"name": "PRISM Alerts", "rules": [{"grafana_alert": {"uid": "rule-1"}, "labels": {}}]},
-                        {"name": "Other Alerts", "rules": [{"grafana_alert": {"uid": "rule-2"}, "labels": {}}]},
+                        {"name": "PRISM Alerts", "rules": [{"grafana_alert": {"uid": "rule-1", "namespace_uid": "folder-home"}, "labels": {}}]},
+                        {"name": "Other Alerts", "rules": [{"grafana_alert": {"uid": "rule-2", "namespace_uid": "folder-home"}, "labels": {}}]},
                     ],
                     "Away": [
-                        {"name": "PRISM Alerts", "rules": [{"grafana_alert": {"uid": "rule-away"}, "labels": {}}]},
+                        {"name": "PRISM Alerts", "rules": [{"grafana_alert": {"uid": "rule-away", "namespace_uid": "folder-away"}, "labels": {}}]},
                     ],
                 }, None
             if url.endswith("/api/prometheus/grafana/api/v1/rules"):
@@ -607,6 +612,140 @@ class PrismTests(SimpleTestCase):
         self.assertEqual(history, ["rule-1"])
         self.assertTrue(any(record.dataset == "grafana_history" for record in outcome.records))
         self.assertTrue(any("range(start: 2026-12-16T09:00:00Z)" in kwargs.get("data", "") for _, _, kwargs in calls if "/query" in _))
+
+    def test_ruler_and_provisioning_bind_the_same_folder_uid(self):
+        """A path-like folder is one UID. Ruler 403/404 must not compare that path to folderUID."""
+        folders = [
+            {"uid": "folder-ops", "title": "Ops"},
+            {"uid": "folder-home", "title": "Home", "parentUid": "folder-ops"},
+            {"uid": "Home", "title": "Decoy"},
+            {"uid": "folder-away", "title": "Home", "parentUid": "folder-other"},
+            {"uid": "folder-other", "title": "Other"},
+        ]
+        ruler = {
+            "Ops/Home": [{"name": "PRISM Alerts", "rules": [
+                {"grafana_alert": {"uid": "rule-home", "namespace_uid": "folder-home"}},
+            ]}],
+            "Home": [{"name": "PRISM Alerts", "rules": [
+                {"grafana_alert": {"uid": "rule-decoy", "namespace_uid": "Home"}},
+            ]}],
+            "Other/Home": [{"name": "PRISM Alerts", "rules": [
+                {"grafana_alert": {"uid": "rule-away", "namespace_uid": "folder-away"}},
+            ]}],
+            "Ops": [{"name": "Home/PRISM Alerts", "rules": [
+                {"grafana_alert": {"uid": "rule-split", "namespace_uid": "folder-ops"}},
+            ]}],
+        }
+        provisioning = [
+            {"uid": "rule-home", "folderUID": "folder-home", "ruleGroup": "PRISM Alerts"},
+            {"uid": "rule-decoy", "folderUID": "Home", "ruleGroup": "PRISM Alerts"},
+            {"uid": "rule-away", "folderUID": "folder-away", "ruleGroup": "PRISM Alerts"},
+            {"uid": "rule-split", "folderUID": "folder-ops", "ruleGroup": "Home/PRISM Alerts"},
+        ]
+        states = {"data": {"groups": [
+            {"name": "PRISM Alerts", "file": "Ops/Home", "folderUid": "folder-home", "rules": [{"uid": "rule-home"}]},
+            {"name": "PRISM Alerts", "file": "Decoy", "folderUid": "Home", "rules": [{"uid": "rule-decoy"}]},
+            {"name": "PRISM Alerts", "file": "Other/Home", "folderUid": "folder-away", "rules": [{"uid": "rule-away"}]},
+            {"name": "Home/PRISM Alerts", "file": "Ops", "folderUid": "folder-ops", "rules": [{"uid": "rule-split"}]},
+        ]}}
+        configured = "Ops/Home/PRISM Alerts"
+
+        def poll_at(status):
+            def handler(method, url, kwargs):
+                if url.endswith("/api/folders"):
+                    return 200, folders, None
+                if url.endswith(prism.RULER_PATH):
+                    return (200, ruler, None) if status == 200 else (status, {}, None)
+                if url.endswith(prism.PROVISIONING_PATH):
+                    return 200, provisioning, None
+                if url.endswith(prism.STATES_PATH):
+                    return 200, states, None
+                if "/rules/history" in url:
+                    self.assertEqual(kwargs["params"]["ruleUID"], "rule-home")
+                    return 200, {"data": {"values": []}}, None
+                return 500, {}, None
+
+            outcome, calls = run(prism.poll, {"GRAFANA_READ_TOKEN": "grafana"}, {
+                "GRAFANA_URL": "https://junglestem.grafana.net", "INFLUX_PRISM_BUCKET": "stemcell-moab-prism",
+            }, handler, target_scope={"project": [configured, "stemcell-moab-prism"]})
+            return outcome, calls
+
+        for status in (200, 403, 404):
+            outcome, calls = poll_at(status)
+            self.assertFalse(outcome.failed, status)
+            staged = json.dumps([
+                record.payload for record in outcome.records if record.dataset.startswith("grafana") and record.state == "settled"
+            ])
+            self.assertIn("rule-home", staged)
+            self.assertNotIn("rule-decoy", staged)
+            self.assertNotIn("rule-away", staged)
+            self.assertNotIn("rule-split", staged)
+            self.assertTrue(all(
+                record.scope == {"project": configured}
+                for record in outcome.records if record.dataset.startswith("grafana")
+            ))
+            paths = [url[url.index("/api/"):] for _, url, _ in calls]
+            self.assertTrue(paths[0].endswith("/api/folders"), status)
+            self.assertEqual(any(path == prism.PROVISIONING_PATH for path in paths), status != 200)
+            history = [kwargs["params"]["ruleUID"] for _, url, kwargs in calls if "/rules/history" in url]
+            self.assertEqual(history, ["rule-home"], status)
+
+    def test_an_unresolved_folder_is_not_compared_to_folder_uid(self):
+        def handler(method, url, kwargs):
+            if url.endswith("/api/folders"):
+                return 200, [{"uid": "Home/PRISM Alerts", "title": "Elsewhere"}], None
+            raise AssertionError(url)
+
+        outcome, calls = run(prism.poll, {"GRAFANA_READ_TOKEN": "grafana"}, {
+            "GRAFANA_URL": "https://junglestem.grafana.net", "INFLUX_PRISM_BUCKET": "stemcell-moab-prism",
+        }, handler, target_scope={"project": ["Home/PRISM Alerts", "stemcell-moab-prism"]})
+        self.assertTrue(outcome.failed)
+        self.assertEqual(outcome.records[0].error_class, "out_of_scope")
+        self.assertEqual([url[url.index("/api/"):] for _, url, _ in calls], ["/api/folders"])
+
+    def test_a_single_segment_path_binds_the_title_not_a_colliding_uid(self):
+        def handler(status):
+            def respond(method, url, kwargs):
+                if url.endswith("/api/folders"):
+                    return 200, [
+                        {"uid": "folder-home", "title": "Home"},
+                        {"uid": "Home", "title": "Decoy"},
+                        {"uid": "folder-away", "title": "Away"},
+                    ], None
+                if url.endswith(prism.RULER_PATH):
+                    return status, {}, None
+                if url.endswith(prism.PROVISIONING_PATH):
+                    return 200, [
+                        {"uid": "rule-home", "folderUID": "folder-home", "ruleGroup": "PRISM Alerts"},
+                        {"uid": "rule-decoy", "folderUID": "Home", "ruleGroup": "PRISM Alerts"},
+                        {"uid": "rule-away", "folderUID": "folder-away", "ruleGroup": "PRISM Alerts"},
+                    ], None
+                if url.endswith(prism.STATES_PATH):
+                    return 200, {"data": {"groups": [
+                        {"name": "PRISM Alerts", "file": "Home", "rules": [{"uid": "rule-home", "folderUid": "folder-home"}]},
+                        {"name": "PRISM Alerts", "file": "Decoy", "rules": [{"uid": "rule-decoy", "folderUid": "Home"}]},
+                        {"name": "PRISM Alerts", "file": "Away", "rules": [{"uid": "rule-away", "folderUid": "folder-away"}]},
+                    ]}}, None
+                if "/rules/history" in url:
+                    self.assertEqual(kwargs["params"]["ruleUID"], "rule-home")
+                    return 200, {"data": {"values": []}}, None
+                return 500, {}, None
+            return respond
+
+        for status in (403, 404):
+            outcome, calls = run(prism.poll, {"GRAFANA_READ_TOKEN": "grafana"}, {
+                "GRAFANA_URL": "https://junglestem.grafana.net", "INFLUX_PRISM_BUCKET": "stemcell-moab-prism",
+            }, handler(status), target_scope={"project": ["Home/PRISM Alerts", "stemcell-moab-prism"]})
+            self.assertFalse(outcome.failed, status)
+            staged = json.dumps([record.payload for record in outcome.records if record.state == "settled"])
+            self.assertIn("rule-home", staged)
+            self.assertNotIn("rule-decoy", staged)
+            self.assertNotIn("rule-away", staged)
+            self.assertTrue(any(url.endswith(prism.PROVISIONING_PATH) for _, url, _ in calls))
+            self.assertTrue(all(
+                record.scope == {"project": "Home/PRISM Alerts"}
+                for record in outcome.records if record.dataset.startswith("grafana")
+            ))
 
 
 def _service_account(directory):

@@ -6,10 +6,13 @@ and five-minute bucket. A failure on one side does not drop rows the other side 
 The sensor cursor advances only when the whole poll settles.
 
 Grafana is bound by a folder-qualified group (``<folder>/PRISM Alerts``) or by stable rule ids
-on ``target_scope.project``. The folder is the ruler key and the states ``file``, or the
-provisioning ``folderUID``. The group name alone is not a binding: every airport folder reuses
-``PRISM Alerts``. The same binding selects rules, states, and history. The Influx bucket is the
-other project value and is not a Grafana selector. With no folder or rule id, Grafana is not read.
+on ``target_scope.project``. ``<folder>`` is a title, a nested full path, or a folder UID. It is
+resolved once, from the folder list, to one folder UID. The ruler (``namespace_uid``, or the
+namespace key translated through that same list), the provisioning fallback (``folderUID``), and
+Prometheus states all match that UID plus the group. The configured path is never compared to
+``folderUID``. The group name alone is not a binding: every airport folder reuses ``PRISM Alerts``.
+The same binding selects rules, states, and history. The Influx bucket is the other project value
+and is not a Grafana selector. With no folder or rule id, Grafana is not read.
 """
 import csv
 import re
@@ -26,6 +29,8 @@ RULER_PATH = "/api/ruler/grafana/api/v1/rules"
 PROVISIONING_PATH = "/api/v1/provisioning/alert-rules"
 STATES_PATH = "/api/prometheus/grafana/api/v1/rules"
 HISTORY_PATH = "/api/v1/rules/history"
+FOLDERS_PATH = "/api/folders"
+FOLDER_PAGE = 1000
 FIELDS = ("LOW_LOC", "LOC_POWER", "LOW_GLS", "GLS_POWER", "LOW_DME", "DME_POWER")
 MEASUREMENT = "prism_sensor"
 MAX_ROWS = 100_000
@@ -142,13 +147,22 @@ def _grafana(http, credentials, settings, now, projects):
         "User-Agent": "agora-collector/1",
     }
     scope = {"project": _bound_project(folders, rule_ids)}
+    index, bindings = {"path": {}, "title": {}, "uid": set()}, []
+    if folders:
+        try:
+            index = _folder_index(_folders(http, root, headers))
+        except PollError as exc:
+            return [Record("grafana_rules", "folders", state="failed", error_class=exc.error_class, scope=scope)], exc.error_class
+        bindings = _folder_bindings(folders, index)
+        if not bindings and not rule_ids:
+            return [Record("grafana_rules", "folders", state="failed", error_class="out_of_scope", scope=scope)], "out_of_scope"
     records = []
     error = None
     try:
         rules, source = _rules(http, root, headers)
     except PollError as exc:
         return [Record("grafana_rules", "poll", state="failed", error_class=exc.error_class, scope=scope)], exc.error_class
-    projected = _project_rules(rules, source, folders, rule_ids)
+    projected = _project_rules(rules, source, set(bindings), rule_ids, index)
     if projected is None:
         records.append(Record("grafana_rules", source, state="failed", error_class="out_of_scope", scope=scope))
         projected = {}
@@ -156,7 +170,7 @@ def _grafana(http, credentials, settings, now, projects):
         records.append(Record("grafana_rules", source, projected, scope=scope))
     try:
         states = _project_states(
-            _json(http, root, headers, STATES_PATH), folders, set(rule_ids) | set(_prism_uids(projected, source)),
+            _json(http, root, headers, STATES_PATH), set(bindings), set(rule_ids) | set(_prism_uids(projected, source)), index,
         )
     except PollError as exc:
         error = exc.error_class
@@ -202,15 +216,13 @@ def _grafana(http, credentials, settings, now, projects):
 
 
 def _grafana_selectors(projects, bucket):
-    """(folder, group) pairs and rule ids. The bucket is not a selector. A bare group name is not either."""
+    """Configured ``<folder>/<group>`` strings and rule ids. The bucket is not a selector, and neither is a bare group name."""
     folders, rule_ids = [], []
     for value in projects:
         if not value or value == bucket:
             continue
         if "/" in value:
-            folder, group = value.split("/", 1)
-            if folder and group:
-                folders.append((folder, group))
+            folders.append(value)
             continue
         rule_ids.append(value)
     return folders, rule_ids
@@ -218,31 +230,157 @@ def _grafana_selectors(projects, bucket):
 
 def _bound_project(folders, rule_ids):
     if folders:
-        folder, group = folders[0]
-        return f"{folder}/{group}"
+        return folders[0]
     return rule_ids[0]
 
 
-def _project_rules(body, source, folders, rule_ids):
-    """Keep the bound folder's group, or the bound rule ids. A shared group name in another folder is not staged."""
-    folder_set, uid_set = set(folders), set(rule_ids)
+def _folders(http, root, headers):
+    rows = []
+    for page in range(1, PAGE_CAP + 1):
+        body = _json(http, root, headers, FOLDERS_PATH, params={"limit": FOLDER_PAGE, "page": page})
+        if not isinstance(body, list):
+            raise PollError("invalid_response")
+        rows.extend(item for item in body if isinstance(item, dict))
+        if len(body) < FOLDER_PAGE:
+            return rows
+    raise PollError("invalid_response")
+
+
+def _folder_index(rows):
+    """Path, title, and UID maps. A repeated path or title is ambiguous and matches nothing."""
+    nodes = {}
+    for item in rows:
+        uid, title = item.get("uid"), item.get("title")
+        if not isinstance(uid, str) or not uid or not isinstance(title, str) or not title:
+            continue
+        parent = item.get("parentUid") if isinstance(item.get("parentUid"), str) else ""
+        nodes[uid] = (title, parent)
+    paths = {}
+
+    def full_path(uid, seen):
+        if uid in paths:
+            return paths[uid]
+        if uid in seen or uid not in nodes:
+            return None
+        title, parent = nodes[uid]
+        if parent:
+            prefix = full_path(parent, seen | {uid}) if parent in nodes else None
+            built = None if prefix is None else f"{prefix}/{_escape_title(title)}"
+        else:
+            built = _escape_title(title)
+        paths[uid] = built
+        return built
+
+    path_index, title_index = {}, {}
+
+    def put(table, key, uid):
+        if not key:
+            return
+        if key not in table:
+            table[key] = uid
+        elif table[key] != uid:
+            table[key] = None
+
+    for uid, (title, _parent) in nodes.items():
+        put(path_index, full_path(uid, set()), uid)
+        put(title_index, title, uid)
+    return {"path": path_index, "title": title_index, "uid": set(nodes)}
+
+
+def _escape_title(title):
+    return title.replace("\\", "\\\\").replace("/", "\\/")
+
+
+def _folder_parts(value):
+    """Split on unescaped slashes. A title's ``\\/`` stays inside one segment."""
+    parts, current, escaped = [], [], False
+    for char in value:
+        if escaped:
+            current.append("\\" + char)
+            escaped = False
+            continue
+        if char == "\\":
+            escaped = True
+            continue
+        if char == "/":
+            parts.append("".join(current))
+            current = []
+            continue
+        current.append(char)
+    if escaped:
+        current.append("\\")
+    parts.append("".join(current))
+    return parts
+
+
+def _resolve_folder(ref, index):
+    """One folder UID. A full path or unique title wins over another folder's UID spelled the same."""
+    if not ref:
+        return None
+    if index["path"].get(ref):
+        return index["path"][ref]
+    if ref in index["title"]:
+        return index["title"][ref] or None
+    if ref in index["uid"]:
+        return ref
+    return None
+
+
+def _folder_bindings(values, index):
+    """``(folder UID, group)``. The folder is the longest prefix that resolves."""
+    bound = []
+    for value in values:
+        parts = _folder_parts(value)
+        for size in range(len(parts) - 1, 0, -1):
+            uid = _resolve_folder("/".join(parts[:size]), index)
+            group = "/".join(parts[size:])
+            if uid and group:
+                bound.append((uid, group))
+                break
+    return bound
+
+
+def _project_rules(body, source, bindings, rule_ids, index):
+    """Keep the bound folder UID's group, or the bound rule ids. A shared group name in another folder is not staged."""
+    uid_set = set(rule_ids)
     if source == "ruler" and isinstance(body, dict):
         projected = {}
-        for folder, items in body.items():
+        for folder_key, items in body.items():
             if not isinstance(items, list):
                 continue
+            key_uid = _resolve_folder(folder_key, index) if isinstance(folder_key, str) else None
             kept = []
             for item in items:
                 if not isinstance(item, dict):
                     continue
-                if (folder, item.get("name")) in folder_set:
+                rules = item.get("rules") if isinstance(item.get("rules"), list) else []
+                namespaces = []
+                for rule in rules:
+                    if not isinstance(rule, dict):
+                        continue
+                    namespace = _namespace_uid(rule)
+                    if namespace:
+                        namespaces.append(namespace)
+                if namespaces and all(ns == namespaces[0] for ns in namespaces):
+                    namespace = namespaces[0]
+                elif namespaces:
+                    namespace = None
+                else:
+                    namespace = key_uid
+                if namespace and (namespace, item.get("name")) in bindings:
                     kept.append(item)
                     continue
-                rules = [rule for rule in (item.get("rules") or []) if _ruler_uid(rule) in uid_set]
-                if rules:
-                    kept.append({**item, "rules": rules})
+                matched = []
+                for rule in rules:
+                    if not isinstance(rule, dict):
+                        continue
+                    ns = _namespace_uid(rule) or key_uid
+                    if (ns, item.get("name")) in bindings or _ruler_uid(rule) in uid_set:
+                        matched.append(rule)
+                if matched:
+                    kept.append({**item, "rules": matched})
             if kept:
-                projected[folder] = kept
+                projected[folder_key] = kept
         return projected
     if source == "provisioning" and isinstance(body, list):
         kept = []
@@ -250,7 +388,8 @@ def _project_rules(body, source, folders, rule_ids):
             if not isinstance(item, dict):
                 continue
             uid = item.get("uid")
-            if (item.get("folderUID"), item.get("ruleGroup")) in folder_set or (isinstance(uid, str) and uid in uid_set):
+            folder_uid = item.get("folderUID") if isinstance(item.get("folderUID"), str) else None
+            if (folder_uid, item.get("ruleGroup")) in bindings or (isinstance(uid, str) and uid in uid_set):
                 kept.append(item)
         return kept
     return None
@@ -262,26 +401,45 @@ def _ruler_uid(rule):
     return uid if isinstance(uid, str) and uid else None
 
 
-def _project_states(body, folders, uids):
+def _namespace_uid(rule):
+    alert = rule.get("grafana_alert") if isinstance(rule, dict) else None
+    uid = alert.get("namespace_uid") if isinstance(alert, dict) else None
+    return uid if isinstance(uid, str) and uid else None
+
+
+def _project_states(body, bindings, uids, index):
     if not isinstance(body, dict):
         return None
     data = body.get("data")
     if not isinstance(data, dict) or not isinstance(data.get("groups"), list):
         return None
-    folder_set = set(folders)
     kept = []
     for group in data["groups"]:
         if not isinstance(group, dict):
             continue
         rules = group.get("rules") if isinstance(group.get("rules"), list) else []
-        folder = group.get("file") if isinstance(group.get("file"), str) else ""
-        if (folder, group.get("name")) in folder_set:
+        if (_state_folder_uid(group, index), group.get("name")) in bindings:
             kept.append(group)
             continue
         matched = [rule for rule in rules if isinstance(rule, dict) and rule.get("uid") in uids]
         if matched:
             kept.append({**group, "rules": matched})
     return {"data": {**{key: value for key, value in data.items() if key != "groups"}, "groups": kept}}
+
+
+def _state_folder_uid(group, index):
+    explicit = group.get("folderUid")
+    if isinstance(explicit, str) and explicit:
+        return explicit
+    found = []
+    for rule in group.get("rules") or []:
+        folder_uid = rule.get("folderUid") if isinstance(rule, dict) else None
+        if isinstance(folder_uid, str) and folder_uid:
+            found.append(folder_uid)
+    if found and all(uid == found[0] for uid in found):
+        return found[0]
+    file = group.get("file") if isinstance(group.get("file"), str) else ""
+    return _resolve_folder(file, index) if file else None
 
 
 def _rules(http, root, headers):

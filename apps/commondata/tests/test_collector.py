@@ -613,10 +613,15 @@ def _cpanel_handler(method, url, kwargs):
 
 
 def _prism_handler(method, url, kwargs):
+    if url.endswith("/api/folders"):
+        return 200, [
+            {"uid": "folder-home", "title": "Home"},
+            {"uid": "folder-away", "title": "Away"},
+        ], None
     if url.endswith("/api/ruler/grafana/api/v1/rules"):
         return 200, {
-            "Home": [{"name": "PRISM Alerts", "rules": [{"grafana_alert": {"uid": "rule-1"}, "labels": {}}]}],
-            "Away": [{"name": "PRISM Alerts", "rules": [{"grafana_alert": {"uid": "rule-away"}, "labels": {}}]}],
+            "Home": [{"name": "PRISM Alerts", "rules": [{"grafana_alert": {"uid": "rule-1", "namespace_uid": "folder-home"}, "labels": {}}]}],
+            "Away": [{"name": "PRISM Alerts", "rules": [{"grafana_alert": {"uid": "rule-away", "namespace_uid": "folder-away"}, "labels": {}}]}],
         }, None
     if url.endswith("/api/prometheus/grafana/api/v1/rules"):
         return 200, {"data": {"groups": [

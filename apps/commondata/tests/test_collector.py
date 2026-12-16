@@ -344,16 +344,34 @@ class SchedulerTests(TestCase):
             return [row[0] for row in cursor.fetchall()]
 
     def _visible(self, domain, node_id):
+        """Source records a scoped reader of this domain and node can see.
+
+        This branch still has ``facts_scope_allows(text, uuid, boolean)``. Main's D6
+        migration drops that function and enforces the same read through ``v_shared_facts``
+        and ``app.fact_grants``. CI tests the merge, so the reader follows whichever one
+        the database has.
+        """
         with connection.cursor() as cursor:
-            cursor.execute("SELECT set_config('app.allowed_domains', %s, true)", [domain])
-            cursor.execute("SELECT set_config('app.allowed_nodes', %s, true)", [node_id])
-            cursor.execute("SELECT set_config('app.public_only', 'false', true)")
-            cursor.execute("""
-                SELECT f.source_record FROM facts_fact f
-                JOIN facts_endpoint e ON e.id = f.endpoint_id
-                WHERE facts_scope_allows(e.rbac_domain, e.org_node_id, e.public)
-                ORDER BY f.source_record
-            """)
+            cursor.execute("SELECT to_regprocedure('facts_scope_allows(text, uuid, boolean)')")
+            if cursor.fetchone()[0] is not None:
+                cursor.execute("SELECT set_config('app.allowed_domains', %s, true)", [domain])
+                cursor.execute("SELECT set_config('app.allowed_nodes', %s, true)", [node_id])
+                cursor.execute("SELECT set_config('app.public_only', 'false', true)")
+                cursor.execute("""
+                    SELECT f.source_record FROM facts_fact f
+                    JOIN facts_endpoint e ON e.id = f.endpoint_id
+                    WHERE facts_scope_allows(e.rbac_domain, e.org_node_id, e.public)
+                    ORDER BY f.source_record
+                """)
+            else:
+                key = {
+                    "operational": "operations", "financial": "finance", "people": "human_resources",
+                }.get(domain, domain)
+                cursor.execute(
+                    "SELECT set_config('app.fact_grants', %s, true), set_config('app.public_only', 'false', true)",
+                    [json.dumps({key: {"read": [str(node_id)]}})],
+                )
+                cursor.execute("SELECT source_record FROM v_shared_facts ORDER BY source_record")
             return [row[0] for row in cursor.fetchall()]
 
     def test_out_of_scope_records_are_dropped_before_a_scoped_reader_can_see_them(self):
@@ -377,26 +395,9 @@ class SchedulerTests(TestCase):
 
         dispatch_due(connection, now=self.now, environ={}, registry={"proxmox": SimpleNamespace(poll=proxmox_poll)})
         self.assertEqual(given["scope"], {"site": "home"})
-        with connection.cursor() as cursor:
-            cursor.execute("SELECT source_record FROM facts_fact ORDER BY source_record")
-            self.assertEqual([row[0] for row in cursor.fetchall()], ["home"])
-            cursor.execute("SELECT set_config('app.allowed_domains', %s, true)", [domain])
-            cursor.execute("SELECT set_config('app.allowed_nodes', %s, true)", [node_id])
-            cursor.execute("SELECT set_config('app.public_only', 'false', true)")
-            cursor.execute("""
-                SELECT f.source_record FROM facts_fact f
-                JOIN facts_endpoint e ON e.id = f.endpoint_id
-                WHERE facts_scope_allows(e.rbac_domain, e.org_node_id, e.public)
-                ORDER BY f.source_record
-            """)
-            self.assertEqual([row[0] for row in cursor.fetchall()], ["home"])
-            cursor.execute("SELECT set_config('app.allowed_nodes', '00000000-0000-0000-0000-000000000000', true)")
-            cursor.execute("""
-                SELECT f.source_record FROM facts_fact f
-                JOIN facts_endpoint e ON e.id = f.endpoint_id
-                WHERE facts_scope_allows(e.rbac_domain, e.org_node_id, e.public)
-            """)
-            self.assertEqual(cursor.fetchall(), [])
+        self.assertEqual(self._source_records(), ["home"])
+        self.assertEqual(self._visible(domain, node_id), ["home"])
+        self.assertEqual(self._visible(domain, "00000000-0000-0000-0000-000000000000"), [])
 
     def test_credential_values_are_not_stored_in_facts_or_the_cursor(self):
         token = "collector-token-value-aaa"

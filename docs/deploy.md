@@ -8,7 +8,10 @@ Names only; see `.env.example` for the full list and `docs/oidc-clients.md`, `do
 
 | Name | Where | |
 | --- | --- | --- |
-| `DJANGO_SECRET_KEY`, `DATABASE_URL` | web, push worker, cron | Render generates and wires them |
+| `DJANGO_SECRET_KEY` | shared runtime group and separately on the migration base | Render generates it |
+| `AGORA_APP_DATABASE_URL` | web, push worker, outbox cron | Private DSN authenticated as `agora_app` |
+| `DATABASE_URL` | migration base only | Private DSN authenticated as `agora_migrate` |
+| `MOAB_RO_DATABASE_URL`, `MOAB_APP_DATABASE_URL`, `CANOPY_APP_DATABASE_URL` | web only | Private DSNs authenticated as the corresponding module roles |
 | `AGORA_ISSUER` | web, push worker, cron | `https://agora.<client>.jstem.io`. **Permanent** once clients bind to it. Settings refuse to start without it (an https URL on a `.jstem.io` host, a bare origin). |
 | `OIDC_RSA_PRIVATE_KEY` | web, push worker | PEM from `generate_oidc_key`, typed into the dashboard. `check --deploy` refuses to deploy without it. The push worker signs every push with it, so it is typed on both services (the same PEM). |
 | `CACHED_LOGIN_MAX_AGE_SECONDS` | shared env group | the cached-login freshness limit, default `28800` (eight hours of reachable-but-unsynced time; the clock is suspended while Agora is unreachable). One value in the Blueprint's `agora-shared` group so the feed (web) and the pushes (worker) announce the same limit; edit it there to override it for this deployment ([sync-push.md](sync-push.md) section 8). |
@@ -25,7 +28,31 @@ Names only; see `.env.example` for the full list and `docs/oidc-clients.md`, `do
 
 ## Deploy sequence
 
-Pre-deploy: `migrate` → `sync_oidc_clients --vault-only` → `check --deploy --fail-level ERROR`. A failed step stops the deploy and the previous version keeps serving.
+The Release Agora workflow deploys the migration base build, checks its commit, then runs a Render one-off job that
+applies migrations and checks effective privileges. The web deploy starts only after the job succeeds. Web pre-deploy
+runs `migrate --check --database agora_app`, checks each runtime alias with `verify_db_roles --aliases`, applies the OIDC declarations with
+`sync_oidc_clients --vault-only`, and runs `check --deploy --fail-level ERROR`. A failure keeps the previous web version serving.
+
+Configure the GitHub environment `agora-render` with `RENDER_API_KEY` and the variables
+`RENDER_MIGRATION_BASE_ID`, `RENDER_WEB_ID`, `RENDER_PUSH_ID`, and `RENDER_OUTBOX_ID`.
+Set the repository variable `RENDER_AUTO_RELEASE=true` to run releases after successful main CI.
+Use the workflow dispatch on main for the initial release and to retry a release.
+
+For first provisioning, supply `AGORA_PROVISION_DATABASE_URL` (Render database-owner DSN) and the seven
+`<ROLE>_PASSWORD` variables on the migration base alone, using vaulted values. Set the runtime and migration
+DSNs from the same vault. Dispatch Release Agora with **Provision database roles and TimescaleDB** selected.
+The one-off job enables the extension, prints its version and license, and transfers existing Agora kernel objects
+before connecting as `agora_migrate`. After success, remove the provisioning DSN and passwords from the base and
+redeploy it so subsequent jobs inherit only the migration DSN. The runtime services never receive these values.
+On a staging instance, capture the deployed edition and verify compression availability in the release record before
+the ports. Keep telemetry uncompressed. The full-scale budget is about 1.6–1.7 TB per year including the two
+indexes, plus headroom. Measure heap and index bytes per row on a representative staging fixture before
+choosing the production disk tier. Plan fact history and document blobs separately.
+
+Use expand/contract releases. Apply additive migrations before the code starts using the additions. Remove old
+structures in a later release after the previous code and workers have stopped using them. Keep a transaction on
+one database alias. Agora uses `agora_app` at runtime for its ORM, raw SQL, sessions and atomic blocks. Django's runtime fallback connection is inert. Future Moab
+shared models route to `moab_ro`, local models to `moab_app`, and Canopy models to `canopy_app`. The kernel session tables stay on `agora_app`.
 
 ## First deploy (once)
 

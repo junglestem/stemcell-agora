@@ -140,7 +140,7 @@ def deliver_due(now=None) -> list[dict]:
     reports = []
     head = services.feed_head()
     for pk in PushEndpoint.objects.filter(enabled=True).order_by("id").values_list("pk", flat=True):
-        with transaction.atomic():
+        with transaction.atomic(using=settings.AGORA_DB_ALIAS):
             sub = PushEndpoint.objects.select_for_update(skip_locked=True).select_related("profile__application").filter(pk=pk).first()
             if sub is None or not is_due(sub, head, now):
                 continue

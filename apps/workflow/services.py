@@ -27,6 +27,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any
 
+from django.conf import settings
 from django.db import IntegrityError, transaction
 from lxml import etree
 from SpiffWorkflow.exceptions import SpiffWorkflowException, WorkflowException
@@ -82,7 +83,7 @@ def start(
     pins = _validated_pins(pins)
     formulation_pin = _validated_formulation_pin(formulation_pin)
     definition = _published_definition(definition_key, version)
-    with transaction.atomic():
+    with transaction.atomic(using=settings.AGORA_DB_ALIAS):
         instance = ProcessInstance(
             definition=definition, business_key=business_key, org_node_id=org_node_id, state="", pins=pins, formulation_pin=formulation_pin,
         )
@@ -107,7 +108,7 @@ def complete(
     request_hash = _fingerprint(COMPLETE, str(instance_id), task_id, data)
     if (replay := _replay(COMPLETE, idempotency_key, request_hash)) is not None:
         return replay
-    with transaction.atomic():
+    with transaction.atomic(using=settings.AGORA_DB_ALIAS):
         instance = runner.lock(instance_id)
         if (replay := _replay(COMPLETE, idempotency_key, request_hash)) is not None:  # a concurrent duplicate won the lock first
             return replay
@@ -136,7 +137,7 @@ def deliver_message(correlation_key: str, name: str, payload: dict | None, event
     request_hash = _fingerprint(MESSAGE, correlation_key, name, payload)
     if (replay := _replay(MESSAGE, event_id, request_hash)) is not None:
         return replay
-    with transaction.atomic():
+    with transaction.atomic(using=settings.AGORA_DB_ALIAS):
         instance = runner.lock_by_business_key(correlation_key)
         if instance is None:
             # The first delivery may have finished the process between the replay check above and this lookup: the receipt answers.
@@ -160,7 +161,7 @@ def deliver_message(correlation_key: str, name: str, payload: dict | None, event
 def tick(instance_id, *, step_budget: int | None = None) -> AdvanceResult:
     """Advance with no input: fire timers that are due and run budgeted continuations. The driver's entry point (find due work with
     `next_wake_at <= now`, then call this per instance). A finished or cancelled instance is returned unchanged."""
-    with transaction.atomic():
+    with transaction.atomic(using=settings.AGORA_DB_ALIAS):
         instance = runner.lock(instance_id)
         if instance.status not in ProcessInstance.ACTIVE:
             return AdvanceResult(str(instance.id), instance.status, instance.version, instance.next_wake_at, 0, False)
@@ -194,7 +195,7 @@ def _published_definition(key: str, version: int | None) -> ProcessDefinition:
 
 def _insert(instance: ProcessInstance) -> None:
     try:
-        with transaction.atomic():  # a savepoint, so a unique violation does not poison the caller's transaction
+        with transaction.atomic(using=settings.AGORA_DB_ALIAS):  # a savepoint, so a unique violation does not poison the caller's transaction
             instance.save(force_insert=True)
     except IntegrityError:
         if ProcessInstance.objects.filter(business_key=instance.business_key, status__in=ProcessInstance.ACTIVE).exists():
@@ -259,7 +260,7 @@ def _replay(scope: str, key: str, request_hash: str) -> AdvanceResult | None:
 
 def _record(scope: str, key: str, instance: ProcessInstance, request_hash: str, result: AdvanceResult) -> None:
     try:
-        with transaction.atomic():
+        with transaction.atomic(using=settings.AGORA_DB_ALIAS):
             AdvanceReceipt.objects.create(scope=scope, key=key, instance=instance, request_hash=request_hash, outcome=result.to_json())
     except IntegrityError:  # the same key committed first through another instance's lock
         raise IdempotencyConflict(f"{scope} key {key!r} was already used for a different request") from None

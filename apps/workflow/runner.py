@@ -23,8 +23,9 @@ original exception.
 from dataclasses import asdict, dataclass
 from datetime import datetime
 
+from django.conf import settings
 from django.core.exceptions import ValidationError
-from django.db import connection
+from django.db import connections
 from django.utils import timezone
 
 from . import engine
@@ -105,5 +106,5 @@ def advance(instance: ProcessInstance, wf, *, step_budget: int | None = None) ->
 
 
 def _require_transaction() -> None:
-    if not connection.in_atomic_block:
+    if not connections[settings.AGORA_DB_ALIAS].in_atomic_block:
         raise RuntimeError("the runner must be called inside transaction.atomic(): the advance is one transaction")

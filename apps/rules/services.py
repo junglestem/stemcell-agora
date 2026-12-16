@@ -23,6 +23,7 @@ import json
 from dataclasses import dataclass
 from importlib import metadata
 
+from django.conf import settings
 from django.db import transaction
 from django.utils import timezone
 
@@ -158,7 +159,7 @@ def import_definition(key: str, text: str | bytes) -> DecisionDefinition:
             raise LintFailed([f"the document is not UTF-8 text: {exc}"]) from exc
     if problems := jdm.lint(text):
         raise LintFailed(problems)
-    with transaction.atomic():
+    with transaction.atomic(using=settings.AGORA_DB_ALIAS):
         latest = DecisionDefinition.objects.filter(key=key).order_by("-version").values_list("version", flat=True).first()
         return DecisionDefinition.objects.create(key=key, version=(latest or 0) + 1, jdm=text, content_hash=sha256_hex(text))
 
@@ -166,7 +167,7 @@ def import_definition(key: str, text: str | bytes) -> DecisionDefinition:
 def publish(key: str, version: int, publisher) -> DecisionDefinition:
     """Freeze a draft as published, attributed to `publisher`, and mark the previously published version of `key` superseded.
     Who may publish (and the two-person rule for QC-bearing definitions) is the caller's check: this is the state change."""
-    with transaction.atomic():
+    with transaction.atomic(using=settings.AGORA_DB_ALIAS):
         try:
             row = DecisionDefinition.objects.select_for_update().get(key=key, version=version)
         except DecisionDefinition.DoesNotExist:

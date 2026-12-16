@@ -11,10 +11,14 @@ The tenant owner is global full CRUD and single (stemcell-agora#48); there is no
 exercise the hard tenant boundary.
 """
 from functools import lru_cache
+from unittest.mock import patch
 
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import rsa
 from django.conf import settings
+from django.db import connection
+from django.test import TransactionTestCase
+from psycopg import sql
 
 from apps.access import services as access
 from apps.access.models import Grant
@@ -80,3 +84,37 @@ class World:
     def second_tenant(self, slug="globex", owner="gina@globex.example"):
         tenant, gina = access.provision_tenant(slug.title(), slug, owner, "Gina Owner", PASSWORD)
         return tenant, gina, tenancy.root_of(tenant)
+
+
+class RealCommitTestCase(TransactionTestCase):
+    """Flush FK-dependent tables and suspend truncation guards only during test teardown."""
+
+    def _fixture_teardown(self):
+        with connection.cursor() as cursor:
+            cursor.execute("""
+                SELECT n.nspname, c.relname, t.tgname
+                FROM pg_trigger t JOIN pg_class c ON c.oid = t.tgrelid
+                JOIN pg_namespace n ON n.oid = c.relnamespace
+                WHERE (t.tgtype & 32) = 32 AND t.tgenabled = 'O'
+                  AND t.tgfoid IN ('agora_forbid_change'::regproc, 'agora_forbid_delete'::regproc)
+            """)
+            guards = cursor.fetchall()
+            for schema, table, trigger in guards:
+                cursor.execute(sql.SQL("ALTER TABLE {} DISABLE TRIGGER {}").format(
+                    sql.Identifier(schema, table), sql.Identifier(trigger),
+                ))
+
+        flush = connection.ops.sql_flush
+
+        def cascade_flush(style, tables, *, reset_sequences=False, allow_cascade=False):
+            return flush(style, tables, reset_sequences=reset_sequences, allow_cascade=True)
+
+        try:
+            with patch.object(connection.ops, "sql_flush", cascade_flush):
+                super()._fixture_teardown()
+        finally:
+            with connection.cursor() as cursor:
+                for schema, table, trigger in guards:
+                    cursor.execute(sql.SQL("ALTER TABLE {} ENABLE TRIGGER {}").format(
+                        sql.Identifier(schema, table), sql.Identifier(trigger),
+                    ))

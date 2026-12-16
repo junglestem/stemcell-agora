@@ -2,6 +2,7 @@
 imports django.core.mail (a test enforces it)."""
 from datetime import timedelta
 
+from django.conf import settings
 from django.core.mail import EmailMessage
 from django.db import transaction
 from django.utils import timezone
@@ -22,7 +23,7 @@ def drain(limit: int = 50) -> dict:
     evidence). Safe to run concurrently: rows are locked with SKIP LOCKED."""
     sent = failed = 0
     now = timezone.now()
-    with transaction.atomic():
+    with transaction.atomic(using=settings.AGORA_DB_ALIAS):
         due = (
             OutboxMessage.objects.select_for_update(skip_locked=True)
             .filter(sent_at__isnull=True, failed_at__isnull=True, next_attempt_at__lte=now)

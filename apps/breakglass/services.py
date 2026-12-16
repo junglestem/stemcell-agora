@@ -43,7 +43,7 @@ def generate_password() -> str:
 
 
 # --- provisioning: command line only ---------------------------------------------------------------------------------------------
-@transaction.atomic
+@transaction.atomic(using=settings.AGORA_DB_ALIAS)
 def provision(password: str) -> BreakGlassAccount:
     if BreakGlassAccount.objects.exists():
         raise BreakGlassError("The break-glass account already exists. Use rotate_breakglass to change its password.")
@@ -54,7 +54,7 @@ def provision(password: str) -> BreakGlassAccount:
     return account
 
 
-@transaction.atomic
+@transaction.atomic(using=settings.AGORA_DB_ALIAS)
 def rotate(password: str) -> BreakGlassAccount:
     account = BreakGlassAccount.objects.select_for_update().first()
     if account is None:
@@ -99,7 +99,7 @@ def authenticate(request, username: str, password: str):
         record("login.refused_rotation_pending", request)
         alert("correct password refused", f"The break-glass password was used correctly from {ip} but it is awaiting rotation, so the sign-in was refused.")
         return None
-    with transaction.atomic():
+    with transaction.atomic(using=settings.AGORA_DB_ALIAS):
         account.rotation_required = True
         account.last_used_at = timezone.now()
         account.save(update_fields=["rotation_required", "last_used_at"])

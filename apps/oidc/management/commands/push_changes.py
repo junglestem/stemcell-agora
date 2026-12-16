@@ -3,8 +3,9 @@ import signal
 import time
 
 import psycopg
+from django.conf import settings
 from django.core.management.base import BaseCommand
-from django.db import OperationalError, connection
+from django.db import OperationalError, connections
 
 from apps.oidc import push
 
@@ -40,7 +41,7 @@ class Command(BaseCommand):
                     self._sleep(push.next_wake())
             except (OperationalError, psycopg.OperationalError) as exc:  # the database went away: reconnect and carry on (Render restarts a crashed worker anyway)
                 log.warning("database connection lost (%s); reconnecting", exc)
-                connection.close()
+                connections[settings.AGORA_DB_ALIAS].close()
                 self._close_listener()
                 time.sleep(2)
         self.stdout.write("push worker stopped")
@@ -53,7 +54,7 @@ class Command(BaseCommand):
     def _listen(self):
         """A connection of its own, in autocommit, for LISTEN: delivery transactions on Django's connection never touch it."""
         self._close_listener()
-        params = {k: v for k, v in connection.get_connection_params().items() if k not in ("cursor_factory", "context", "prepare_threshold")}
+        params = {k: v for k, v in connections[settings.AGORA_DB_ALIAS].get_connection_params().items() if k not in ("cursor_factory", "context", "prepare_threshold")}
         self.listener = psycopg.connect(**params, autocommit=True)
         self.listener.execute(f"LISTEN {CHANNEL}")
 

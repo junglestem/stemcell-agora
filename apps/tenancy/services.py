@@ -1,5 +1,6 @@
 """Tenancy's seam. Writes here are policy-free primitives: only `apps.access.services` (the single policy path, which
 also writes the audit row) and the bootstrap command may call them; a test enforces that. Reads are open to every app."""
+from django.conf import settings
 from django.db import IntegrityError, transaction
 from django.db.models import F
 from django.utils.text import slugify
@@ -105,7 +106,7 @@ def _clean_name(name: str) -> str:
     return name
 
 
-@transaction.atomic
+@transaction.atomic(using=settings.AGORA_DB_ALIAS)
 def create_tenant(name: str, slug: str = "") -> tuple[Tenant, OrgNode]:
     """A tenant and its corporate root node, together."""
     name = _clean_name(name)
@@ -113,7 +114,7 @@ def create_tenant(name: str, slug: str = "") -> tuple[Tenant, OrgNode]:
     if not slug:
         raise TenancyError("The tenant needs a slug.")
     try:
-        with transaction.atomic():
+        with transaction.atomic(using=settings.AGORA_DB_ALIAS):
             tenant = Tenant.objects.create(name=name, slug=slug)
     except IntegrityError as exc:
         raise TenancyError("A tenant with that slug exists.") from exc
@@ -121,7 +122,7 @@ def create_tenant(name: str, slug: str = "") -> tuple[Tenant, OrgNode]:
     return tenant, root
 
 
-@transaction.atomic
+@transaction.atomic(using=settings.AGORA_DB_ALIAS)
 def create_site_node(tenant: Tenant, name: str, company: OrgNode | None = None) -> OrgNode:
     """A site: under the tenant's corporate root (a tenant site) or, when `company` is given, under that client company (a client site)."""
     if not tenant.is_active:
@@ -130,37 +131,37 @@ def create_site_node(tenant: Tenant, name: str, company: OrgNode | None = None) 
     if company is not None and (company.tenant_id != tenant.pk or company.kind != OrgNode.COMPANY or not company.is_active):
         raise TenancyError("A client site goes under an active client company of this tenant.")
     try:
-        with transaction.atomic():
+        with transaction.atomic(using=settings.AGORA_DB_ALIAS):
             return OrgNode.objects.create(tenant=tenant, parent=company or root_of(tenant), kind=OrgNode.SITE, name=name)
     except IntegrityError as exc:
         raise TenancyError("A site with that name already exists in this tenant.") from exc
 
 
-@transaction.atomic
+@transaction.atomic(using=settings.AGORA_DB_ALIAS)
 def create_company_node(tenant: Tenant, name: str) -> OrgNode:
     """A client company, directly under the tenant company (the corporate root)."""
     if not tenant.is_active:
         raise TenancyError("The tenant is retired.")
     name = _clean_name(name)
     try:
-        with transaction.atomic():
+        with transaction.atomic(using=settings.AGORA_DB_ALIAS):
             return OrgNode.objects.create(tenant=tenant, parent=root_of(tenant), kind=OrgNode.COMPANY, name=name)
     except IntegrityError as exc:
         raise TenancyError("A node with that name already exists in this tenant.") from exc
 
 
-@transaction.atomic
+@transaction.atomic(using=settings.AGORA_DB_ALIAS)
 def rename_node(node: OrgNode, name: str) -> OrgNode:
     node.name = _clean_name(name)
     try:
-        with transaction.atomic():
+        with transaction.atomic(using=settings.AGORA_DB_ALIAS):
             node.save(update_fields=["name"])
     except IntegrityError as exc:
         raise TenancyError("A node with that name already exists in this tenant.") from exc
     return node
 
 
-@transaction.atomic
+@transaction.atomic(using=settings.AGORA_DB_ALIAS)
 def set_node_active(node: OrgNode, active: bool) -> OrgNode:
     if node.parent_id is None:
         raise TenancyError("The corporate root follows its tenant; retire the tenant instead.")
@@ -169,7 +170,7 @@ def set_node_active(node: OrgNode, active: bool) -> OrgNode:
     return node
 
 
-@transaction.atomic
+@transaction.atomic(using=settings.AGORA_DB_ALIAS)
 def retire_company_node(company: OrgNode) -> OrgNode:
     """Retire a client company with every site under it (a site under a retired company must not stay reachable)."""
     OrgNode.objects.filter(parent=company).update(is_active=False)
@@ -178,7 +179,7 @@ def retire_company_node(company: OrgNode) -> OrgNode:
     return company
 
 
-@transaction.atomic
+@transaction.atomic(using=settings.AGORA_DB_ALIAS)
 def set_tenant_active(tenant: Tenant, active: bool) -> Tenant:
     tenant.is_active = active
     tenant.save(update_fields=["is_active"])
@@ -186,13 +187,13 @@ def set_tenant_active(tenant: Tenant, active: bool) -> Tenant:
     return tenant
 
 
-@transaction.atomic
+@transaction.atomic(using=settings.AGORA_DB_ALIAS)
 def set_tenant_slug(tenant: Tenant, slug: str) -> Tenant:
     slug = slugify(slug)[:40]
     if not slug:
         raise TenancyError("The tenant needs a slug.")
     try:
-        with transaction.atomic():
+        with transaction.atomic(using=settings.AGORA_DB_ALIAS):
             tenant.slug = slug
             tenant.save(update_fields=["slug"])
     except IntegrityError as exc:

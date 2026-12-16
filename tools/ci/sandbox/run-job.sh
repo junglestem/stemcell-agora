@@ -58,12 +58,14 @@ docker run -d --name "$pg" --network "$net" --network-alias postgres "${labels[@
   --security-opt no-new-privileges --memory 1g --pids-limit 512 \
   --tmpfs /var/lib/postgresql/data:rw,mode=1777,size=1g \
   -e POSTGRES_USER=agora -e POSTGRES_PASSWORD=agora -e POSTGRES_DB=agora \
-  postgres:16 >/dev/null
+  timescale/timescaledb:2.32.2-pg16 -c timescaledb.license=apache >/dev/null
 for i in $(seq 1 60); do
-  docker exec "$pg" pg_isready -U agora -d agora >/dev/null 2>&1 && break
+  docker exec "$pg" pg_isready -h 127.0.0.1 -U agora -d agora >/dev/null 2>&1 && break
   [ "$i" = 60 ] && { echo "postgres did not become ready" >&2; docker logs "$pg" >&2; exit 1; }
   sleep 1
 done
+docker exec "$pg" psql -v ON_ERROR_STOP=1 -U agora -d template1 \
+  -c "CREATE EXTENSION IF NOT EXISTS timescaledb WITH SCHEMA public" >/dev/null
 lap postgres
 echo "network=$net postgres=$pg (no host ports published)"
 echo "published-ports=[$(docker port "$pg" | tr '\n' ' ')]"
@@ -86,7 +88,7 @@ docker create --name "$ctr" --network "$net" "${labels[@]}" \
   --memory "$MEM_LIMIT" --memory-swap "$MEM_LIMIT" --cpus "$CPU_LIMIT" --pids-limit 2048 \
   --tmpfs /tmp:rw,exec,mode=1777,size=2g \
   -e HOME=/tmp/home -e CI=true -e GITHUB_ACTIONS=true -e PYTHONUNBUFFERED=1 \
-  -e DJANGO_SECRET_KEY -e AGORA_ISSUER \
+  -e DJANGO_SECRET_KEY="$DJANGO_SECRET_KEY" -e AGORA_ISSUER="$AGORA_ISSUER" \
   -e DATABASE_URL=postgres://agora:agora@postgres:5432/agora \
   "$img" bash tools/ci/sandbox/inner-tests.sh >/dev/null
 docker cp "$workspace/." "$ctr:/work"

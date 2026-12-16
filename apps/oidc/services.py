@@ -4,7 +4,7 @@ import uuid
 
 from django.conf import settings
 from django.core.exceptions import ValidationError
-from django.db import connection, transaction
+from django.db import connections, transaction
 from django.db.models import Max
 from django.utils import timezone
 from oauth2_provider.models import AccessToken, Grant, RefreshToken, get_application_model
@@ -43,7 +43,7 @@ def new_feed_epoch():
 def resync_feed() -> int:
     """Re-announce every user, tenant and node (a new position each). Safe any time; use after a bulk repair. After a RESTORE from
     backup, also start a new epoch (`resync_feed --new-epoch`): a cache can hold rows the restored database never had."""
-    with connection.cursor() as cur:
+    with connections[settings.AGORA_DB_ALIAS].cursor() as cur:
         cur.execute(
             "SELECT count(*) FROM (SELECT agora_feed_touch('tenant', id) FROM tenancy_tenant "
             "UNION ALL SELECT agora_feed_touch('node', id) FROM tenancy_orgnode "
@@ -76,7 +76,7 @@ def _app(client_id):
     return app
 
 
-@transaction.atomic
+@transaction.atomic(using=settings.AGORA_DB_ALIAS)
 def rotate_client_secret(client_id: str) -> str:
     """New secret, returned once as plaintext; the stored value is a hash. Existing access tokens keep working until they expire."""
     app = _app(client_id)
@@ -86,7 +86,7 @@ def rotate_client_secret(client_id: str) -> str:
     return secret
 
 
-@transaction.atomic
+@transaction.atomic(using=settings.AGORA_DB_ALIAS)
 def set_redirect_uris(client_id: str, uris: list[str]) -> list[str]:
     """Repair a web client's redirect URIs. DOT validates scheme and shape (https only outside DEBUG)."""
     app = _app(client_id)
@@ -121,7 +121,7 @@ def triage() -> dict:
     except (ClientConfigError, OSError, ValueError) as exc:
         declared_ids, declaration_error = set(), str(exc)
     registered = {c["client_id"] for c in list_clients()}
-    with connection.cursor() as cur:
+    with connections[settings.AGORA_DB_ALIAS].cursor() as cur:
         cur.execute("SELECT 1")
     return {
         "now": timezone.now(), "issuer": settings.AGORA_ISSUER, "database": "reachable",

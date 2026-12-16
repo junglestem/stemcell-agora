@@ -11,6 +11,7 @@ sources and every product, order and shipment association are tenant sites only)
 anything that associates a site goes through them, so the rule is held in one place."""
 from zoneinfo import ZoneInfo
 
+from django.conf import settings
 from django.db import IntegrityError, transaction
 from django.utils import timezone
 
@@ -167,7 +168,7 @@ def location_of_node(node_id):
 
 
 # --- writes ---------------------------------------------------------------------------------------------------------------
-@transaction.atomic
+@transaction.atomic(using=settings.AGORA_DB_ALIAS)
 def create_site(actor, tenant: Tenant, kind: str, **fields) -> Location:
     """A new operating site, its org node and its location, in one transaction. Authority: identity.sites.manage at the tenant's corporate node."""
     if kind not in Location.OPERATING_KINDS:
@@ -184,7 +185,7 @@ def create_site(actor, tenant: Tenant, kind: str, **fields) -> Location:
     return loc
 
 
-@transaction.atomic
+@transaction.atomic(using=settings.AGORA_DB_ALIAS)
 def create_customer_location(actor, tenant: Tenant, **fields) -> Location:
     """A customer ship-to location: no org node, managed at the tenant level."""
     root = tenancy.root_of(tenant)
@@ -197,7 +198,7 @@ def create_customer_location(actor, tenant: Tenant, **fields) -> Location:
     return loc
 
 
-@transaction.atomic
+@transaction.atomic(using=settings.AGORA_DB_ALIAS)
 def update_location(actor, location: Location, **fields) -> Location:
     """Change location facts (never the kind). Authority: data.update at the site's node (or the tenant root for a customer site)."""
     loc = Location.objects.select_related("tenant", "node__parent").select_for_update(of=("self",)).get(pk=location.pk)
@@ -209,7 +210,7 @@ def update_location(actor, location: Location, **fields) -> Location:
     for k, v in facts.items():
         setattr(loc, k, v)
     try:
-        with transaction.atomic():
+        with transaction.atomic(using=settings.AGORA_DB_ALIAS):
             loc.save()
             if loc.node_id and "name" in facts and loc.node.name != facts["name"]:
                 tenancy.rename_node(loc.node, facts["name"])
@@ -222,7 +223,7 @@ def update_location(actor, location: Location, **fields) -> Location:
     return loc
 
 
-@transaction.atomic
+@transaction.atomic(using=settings.AGORA_DB_ALIAS)
 def archive_location(actor, location: Location) -> Location:
     """Archive a location. A tenant site is retired with its node (identity.sites.manage at the root); a client site or customer
     location needs data.delete (at the site's node, or the root for a customer location)."""
@@ -240,7 +241,7 @@ def archive_location(actor, location: Location) -> Location:
 
 
 # --- client companies and their sites (the administrators' business data) -----------------------------------------------------------
-@transaction.atomic
+@transaction.atomic(using=settings.AGORA_DB_ALIAS)
 def create_company(actor, tenant: Tenant, name: str) -> OrgNode:
     """A client company, directly under the tenant company. Authority: data.create at the tenant root (resource-less)."""
     access.require_permission(actor, "data.create", tenancy.root_of(tenant))
@@ -252,7 +253,7 @@ def create_company(actor, tenant: Tenant, name: str) -> OrgNode:
     return company
 
 
-@transaction.atomic
+@transaction.atomic(using=settings.AGORA_DB_ALIAS)
 def create_client_site(actor, company: OrgNode, **fields) -> Location:
     """A client site: its org node under the client company and its location, in one transaction. Authority: data.create at the company."""
     company = tenancy.get_node(company.pk)
@@ -269,7 +270,7 @@ def create_client_site(actor, company: OrgNode, **fields) -> Location:
     return loc
 
 
-@transaction.atomic
+@transaction.atomic(using=settings.AGORA_DB_ALIAS)
 def archive_company(actor, company: OrgNode) -> OrgNode:
     """Retire a client company and every client site under it (grants stay stored but no longer reach them). Authority: data.delete at the company."""
     company = tenancy.get_node(company.pk)
@@ -285,7 +286,7 @@ def archive_company(actor, company: OrgNode) -> OrgNode:
     return company
 
 
-@transaction.atomic
+@transaction.atomic(using=settings.AGORA_DB_ALIAS)
 def add_site(actor, company: OrgNode, kind: str = "", **fields) -> Location:
     """A new site under the chosen company (the link chain is user -> site -> company). Chosen the tenant company (the root), it is a TENANT
     site of `kind` production_site or facility (the owner's `identity.sites.manage`); chosen a client company, it is a CLIENT site (the

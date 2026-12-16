@@ -3,7 +3,8 @@
 A row is due when it is enabled and it has no ``due_at`` yet or that time has passed. Cadence is
 ``cadence_seconds`` on the row (default 300). A disabled row is not an attempt. One integration's
 failure does not stop the others. ``target_scope`` is the upstream account, site, or project the
-row may publish; staging drops anything else before it assigns visibility.
+row may publish; staging drops anything else before it assigns visibility. Tokens and session
+cookies issued during the poll join the environment credentials in the persistence guard.
 """
 import inspect
 import json
@@ -73,6 +74,15 @@ def _integration(raw):
     }
 
 
+def _secrets(credentials, runtime):
+    """Environment values plus credentials issued inside the poll. Order does not matter; blanks are dropped."""
+    values = secret_values(credentials)
+    for value in runtime or []:
+        if isinstance(value, str) and value.strip():
+            values.append(value.strip())
+    return list(dict.fromkeys(values))
+
+
 def _credentials(names, environ):
     """Values for the names on the row only. Passwords keep interior spaces; other values are stripped."""
     found = {}
@@ -119,6 +129,8 @@ def _attempt(connection, row, *, now, environ, registry, transport, sleep, probe
         return
     if not isinstance(outcome, Outcome):
         outcome = Outcome(outcome)
+    # Environment credentials and tokens issued during the poll share one guard.
+    row["secrets"] = _secrets(credentials, outcome.secrets)
     failed = bool(outcome.failed)
     error_class = outcome.error_class if failed else None
     try:

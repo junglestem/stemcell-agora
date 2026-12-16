@@ -1,9 +1,10 @@
 """Persistence guard for collector credentials.
 
 Field-name redaction is not enough: a Node-RED flow, a header pair, or a URL can carry a
-credential under a name that is not a secret. Staging runs every payload, identifier, and
-cursor through this guard. Flow nodes use a separate allowlist because the rest of a node is
-free-form text.
+credential under a name that is not a secret, and the credential can be the key itself.
+Staging runs every payload, identifier, and cursor through this guard. A short credential is
+removed even when it sits inside a longer value. Flow nodes use a separate allowlist because
+the rest of a node is free-form text. Runtime tokens and session cookies join the same list.
 """
 from urllib.parse import urlsplit, urlunsplit
 
@@ -37,15 +38,24 @@ def project_flow_node(node):
 
 
 def guard(value, secrets):
-    """A JSON-ready copy with collector credential values removed."""
-    return _guard(redact(value), [secret for secret in secrets or [] if secret])
+    """A JSON-ready copy with collector credential values removed from keys and values."""
+    return _guard(redact(value), _secrets(secrets))
 
 
 def guard_text(value, secrets):
     if value is None:
         return None
-    cleaned = _scrub_string(str(value), [secret for secret in secrets or [] if secret])
+    cleaned = _scrub_string(str(value), _secrets(secrets))
     return cleaned or None
+
+
+def _secrets(secrets):
+    """Non-empty secrets, longest first, so a shorter one cannot split a longer one apart."""
+    found = []
+    for secret in secrets or []:
+        if isinstance(secret, str) and secret.strip():
+            found.append(secret.strip())
+    return sorted(set(found), key=len, reverse=True)
 
 
 def _guard(value, secrets):
@@ -54,7 +64,11 @@ def _guard(value, secrets):
     if isinstance(value, dict):
         if _header_pair(value):
             value = _redact_header(value)
-        return {str(key): _guard(item, secrets) for key, item in value.items()}
+        cleaned = {}
+        for key, item in value.items():
+            name = _scrub_string(str(key), secrets) or "redacted"
+            cleaned[name] = _guard(item, secrets)
+        return cleaned
     if isinstance(value, list):
         return [_guard(item, secrets) for item in value]
     return value
@@ -76,10 +90,10 @@ def _redact_header(value):
 
 
 def _scrub_string(text, secrets):
+    """Remove every credential, including one shorter than eight characters embedded in other text."""
     cleaned = _strip_userinfo(text)
     for secret in secrets:
-        if len(secret) >= 8 or cleaned == secret:
-            cleaned = cleaned.replace(secret, "")
+        cleaned = cleaned.replace(secret, "")
     return cleaned
 
 

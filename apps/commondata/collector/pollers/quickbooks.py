@@ -1,7 +1,8 @@
 """Read-only QuickBooks Online poll for the sandbox company, using a static access token.
 
 Queries are ``SELECT *`` for Invoice, Payment (last 30 calendar days), and Account. Refresh-token
-rotation is not performed. A production host is refused before any request.
+rotation is not performed. A production host is refused before any request. Every row is bound to
+the realm in the request URL. A row whose ``RealmId`` names a different company is rejected.
 """
 import re
 from datetime import timedelta
@@ -41,13 +42,13 @@ def poll(credentials, settings, *, now, timeout, state_cursor, http, sleep=None,
     headers = {"Authorization": f"Bearer {credentials['QBO_ACCESS_TOKEN']}", "Accept": "application/json"}
     url = f"https://{host}/v3/company/{realm}/query"
     records = []
-    records += _query(http, url, headers, "Invoice", "Id")
-    records += _query(http, url, headers, "Payment", "Id", window)
-    records += _query(http, url, headers, "Account", "Name")
+    records += _query(http, url, headers, "Invoice", "Id", realm=realm)
+    records += _query(http, url, headers, "Payment", "Id", window, realm=realm)
+    records += _query(http, url, headers, "Account", "Name", realm=realm)
     return Outcome(records)
 
 
-def _query(http, url, headers, entity, order, where=""):
+def _query(http, url, headers, entity, order, where="", *, realm):
     seen = set()
     start = 1
     records = []
@@ -71,7 +72,16 @@ def _query(http, url, headers, entity, order, where=""):
             if not isinstance(row, dict) or not row.get("Id") or row["Id"] in seen:
                 raise PollError("invalid_response")
             seen.add(row["Id"])
-            records.append(Record(entity.lower(), str(row["Id"]), row))
+            records.append(Record(entity.lower(), str(row["Id"]), row, scope=_realm_scope(row, realm)))
         if len(rows) < PAGE_SIZE:
             return records
         start += len(rows)
+
+
+def _realm_scope(row, realm):
+    """The company this query addressed. A different realm on the row is a conflict."""
+    for field in ("RealmId", "realmId"):
+        found = row.get(field)
+        if found not in (None, "") and str(found) != str(realm):
+            raise PollError("conflicting_scope")
+    return {"account": str(realm)}

@@ -2,7 +2,8 @@
 
 The classic surface includes the reads Moab allowed but did not stage. Account and secret paths in
 ``WITHHELD`` are never requested. A failure of one extra classic dataset does not drop the base reads.
-Wi-Fi passphrases and similar keys are redacted when the fact is staged. Session cookies are not staged.
+Wi-Fi passphrases and similar keys are redacted when the fact is staged. Session cookies are kept
+for the persistence guard and are not staged.
 """
 from apps.commondata.collector.errors import NotConfigured, PollError
 from apps.commondata.collector.stage import Outcome, Record
@@ -111,6 +112,18 @@ def _api_key(http, root, api_key, verify, sites):
     return Outcome(records)
 
 
+def _cookie_secrets(cookies):
+    """Cookie values issued by the login. The names are not secrets."""
+    if not hasattr(cookies, "items"):
+        return []
+    secrets = []
+    for value in dict(cookies.items()).values():
+        text = str(value or "").strip()
+        if text:
+            secrets.append(text)
+    return secrets
+
+
 def _in_scope(item, allowed):
     if not isinstance(item, dict):
         return False
@@ -166,7 +179,7 @@ def _classic(http, root, username, password, verify, allowed):
                         records.append(Record(dataset, f"{ref}:{source_id(item, index, '_id', 'id', 'name')}", item, scope=scope))
                 except PollError as exc:
                     records.append(Record(dataset, ref, state="failed", error_class=exc.error_class, scope=scope))
-        return Outcome(records)
+        return Outcome(records, secrets=_cookie_secrets(cookies))
     finally:
         try:
             http.request("POST", root + LOGOUT_PATH, cookies=cookies, verify=verify, timeout=(5, 10))

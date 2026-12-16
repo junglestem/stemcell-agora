@@ -1,6 +1,8 @@
 """Read-only Square poll. GET lists and two POST searches. The demo twin is not polled.
 
 Payments, orders, and payouts keep the adapter's 30-day request window. Each returned object is staged whole.
+A payment, order, subscription, or payout declares its ``location_id`` as the site. An object that
+names no location stays untagged. A location-scoped object with no location is rejected.
 """
 from datetime import timedelta
 
@@ -16,6 +18,8 @@ SEARCH_PAGE_SIZE = 500
 LOCATIONS_PER_SEARCH = 10
 MAX_PAGES = 500
 WINDOW_DAYS = 30
+# These datasets are one location's rows. Customers and bank accounts are the merchant's.
+LOCATION_DATASETS = {"payments", "orders", "subscriptions", "payouts"}
 
 
 def poll(credentials, settings, *, now, timeout, state_cursor, http, sleep=None, prober=None):
@@ -78,7 +82,7 @@ def _pages(http, host, headers, method, path, key, *, params=None, body=None):
             if not isinstance(row, dict) or not row.get("id") or row["id"] in seen:
                 raise PollError("invalid_response")
             seen.add(row["id"])
-            records.append(Record(key, source_id(row, index, "id"), row))
+            records.append(Record(key, source_id(row, index, "id"), row, scope=_location_scope(key, row)))
         following = page.get("cursor")
         if not following:
             return records
@@ -86,6 +90,16 @@ def _pages(http, host, headers, method, path, key, *, params=None, body=None):
             raise PollError("invalid_response")
         cursor = following
     raise PollError("too_many")
+
+
+def _location_scope(key, row):
+    """The location this object belongs to. Location-scoped datasets must name one."""
+    location = row.get("location_id") if isinstance(row, dict) else None
+    if key in LOCATION_DATASETS or location not in (None, ""):
+        if not isinstance(location, str) or not location:
+            raise PollError("missing_scope")
+        return {"site": location}
+    return None
 
 
 def _read(http, method, url, headers, **kwargs):

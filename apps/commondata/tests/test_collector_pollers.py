@@ -7,7 +7,8 @@ from django.test import SimpleTestCase
 
 from apps.commondata.collector.errors import NotConfigured, PollError
 from apps.commondata.collector.http import Http, Response
-from apps.commondata.collector.project import guard
+from apps.commondata.collector.project import guard, guard_text
+from apps.commondata.collector.scope import scope_allows
 from apps.commondata.collector.pollers import (
     github, godaddy, homeassistant, nodered, plaid, porkbun, prism, proxmox, quickbooks, render, square, unifi_home, websites,
 )
@@ -95,7 +96,37 @@ class GuardTests(SimpleTestCase):
         self.assertEqual(payload["headers"][1]["value"], "application/json")
         self.assertEqual(payload["endpoint"], "https://pve.example.test/api")
         self.assertEqual(payload["keep"], "visible")
-        self.assertEqual(guard({"note": "keyboard"}, ["key"])["note"], "keyboard")
+
+    def test_a_short_secret_is_removed_from_a_key_a_value_and_an_identifier(self):
+        secret = "s3cr3t"
+        payload = guard({secret: "marker", "note": f"prefix-{secret}-suffix", "word": "keyboard"}, [secret, "key"])
+        self.assertEqual(payload["redacted"], "marker")
+        self.assertEqual(payload["note"], "prefix--suffix")
+        self.assertEqual(payload["word"], "board")
+        self.assertNotIn(secret, json.dumps(payload))
+        self.assertIsNone(guard_text(secret, [secret]))
+        self.assertEqual(guard_text(f"id-{secret}", [secret]), "id-")
+
+
+class ScopeTests(SimpleTestCase):
+    def test_an_untagged_source_identity_is_rejected_when_the_binding_is_empty(self):
+        self.assertFalse(scope_allows({}, None, payload={"location_id": "LOC1"}))
+        self.assertFalse(scope_allows({}, None, payload={"ownerId": "tea-owner"}))
+
+    def test_a_declaration_that_disagrees_with_the_source_is_rejected(self):
+        self.assertFalse(scope_allows(
+            {"site": "LOC1"}, {"site": "LOC1"}, payload={"id": "pay-1", "location_id": "LOC2"},
+        ))
+        self.assertFalse(scope_allows({}, {"account": "tea-a"}, payload={"ownerId": "tea-b"}))
+
+    def test_a_matching_declaration_inside_the_binding_is_kept(self):
+        self.assertTrue(scope_allows(
+            {"site": ["LOC1"]}, {"site": "LOC1"}, payload={"location_id": "LOC1"},
+        ))
+
+    def test_a_record_with_no_identity_is_kept_only_while_the_binding_is_empty(self):
+        self.assertTrue(scope_allows({}, None, payload={"name": "pve"}))
+        self.assertFalse(scope_allows({"site": "home"}, None, payload={"name": "pve"}))
 
 
 class ProxmoxTests(SimpleTestCase):
@@ -195,6 +226,7 @@ class NodeRedTests(SimpleTestCase):
         self.assertEqual(sum(method == "POST" for method, _, _ in calls), 1)
         self.assertTrue(all(record.keep == 12 for record in outcome.records))
         self.assertFalse(any(record.dataset == "flows_state" for record in outcome.records))
+        self.assertEqual(outcome.secrets, ["session-token"])
 
 
 class RenderTests(SimpleTestCase):
@@ -203,12 +235,26 @@ class RenderTests(SimpleTestCase):
             self.assertEqual(method, "GET")
             if url.endswith("/services"):
                 self.assertEqual(kwargs["params"]["includePreviews"], "false")
-                return 200, [{"cursor": "c1", "service": {"id": "srv-1", "name": "web", "type": "web_service"}}], None
+                self.assertEqual(kwargs["params"]["ownerId"], "tea-fixture0001")
+                return 200, [{"cursor": "c1", "service": {
+                    "id": "srv-1", "name": "web", "type": "web_service", "ownerId": "tea-fixture0001",
+                }}], None
             return 200, [{"deploy": {"id": "dep-1", "status": "live"}}], None
 
         outcome, _calls = run(render.poll, {"RENDER_API_KEY": "key"}, {"RENDER_OWNER_ID": "tea-fixture0001"}, handler)
         self.assertEqual({record.dataset for record in outcome.records}, {"service", "deploy"})
         self.assertEqual(outcome.records[0].payload["name"], "web")
+        self.assertTrue(all(record.scope == {"account": "tea-fixture0001"} for record in outcome.records))
+
+    def test_a_service_from_another_owner_is_rejected(self):
+        def handler(method, url, kwargs):
+            if url.endswith("/services"):
+                return 200, [{"cursor": "c1", "service": {"id": "srv-1", "ownerId": "tea-otherowner", "name": "web"}}], None
+            raise AssertionError(url)
+
+        with self.assertRaises(PollError) as caught:
+            run(render.poll, {"RENDER_API_KEY": "key"}, {"RENDER_OWNER_ID": "tea-fixture0001"}, handler)
+        self.assertEqual(caught.exception.error_class, "conflicting_scope")
 
 
 class SquareTests(SimpleTestCase):
@@ -219,16 +265,32 @@ class SquareTests(SimpleTestCase):
                 return 200, {"payments": [{"id": "pay-1", "location_id": "LOC1"}]}, None
             if url.endswith("/v2/orders/search"):
                 self.assertEqual(kwargs["json"]["location_ids"], ["LOC1"])
-                return 200, {"orders": [{"id": "ord-1"}]}, None
+                return 200, {"orders": [{"id": "ord-1", "location_id": "LOC1"}]}, None
             key = url.rsplit("/", 1)[-1].replace("search", "subscriptions")
             if "bank-accounts" in url:
                 key = "bank_accounts"
             return 200, {key: []}, None
 
         outcome, calls = run(square.poll, {"SQUARE_ACCESS_TOKEN": "token"}, {"SQUARE_ENVIRONMENT": "sandbox"}, handler)
-        self.assertTrue(any(record.source_record == "pay-1" for record in outcome.records))
+        payment = next(record for record in outcome.records if record.source_record == "pay-1")
+        order = next(record for record in outcome.records if record.source_record == "ord-1")
+        self.assertEqual(payment.scope, {"site": "LOC1"})
+        self.assertEqual(order.scope, {"site": "LOC1"})
         self.assertFalse(any("/v2/locations" in url for url in urls(calls)))
         self.assertFalse(any("balance" in url for url in urls(calls)))
+
+    def test_a_payment_without_a_location_is_rejected(self):
+        def handler(method, url, kwargs):
+            if url.endswith("/v2/payments"):
+                return 200, {"payments": [{"id": "pay-1"}]}, None
+            if url.endswith("/v2/orders/search"):
+                return 200, {"orders": []}, None
+            key = "bank_accounts" if "bank-accounts" in url else url.rsplit("/", 1)[-1].replace("search", "subscriptions")
+            return 200, {key: []}, None
+
+        with self.assertRaises(PollError) as caught:
+            run(square.poll, {"SQUARE_ACCESS_TOKEN": "token"}, {"SQUARE_ENVIRONMENT": "sandbox"}, handler)
+        self.assertEqual(caught.exception.error_class, "missing_scope")
 
 
 class PlaidTests(SimpleTestCase):
@@ -269,6 +331,7 @@ class QuickBooksTests(SimpleTestCase):
             "QBO_REALM_ID": "1234", "QBO_ENVIRONMENT": "sandbox",
         }, handler)
         self.assertEqual({record.dataset for record in outcome.records}, {"invoice", "payment", "account"})
+        self.assertTrue(all(record.scope == {"account": "1234"} for record in outcome.records))
         self.assertFalse(any(method != "GET" for method, _, _ in calls))
         with self.assertRaises(NotConfigured):
             run(quickbooks.poll, {"QBO_ACCESS_TOKEN": ""}, {"QBO_REALM_ID": "1234"}, handler)
@@ -301,6 +364,7 @@ class GitHubTests(SimpleTestCase):
         self.assertTrue(outcome.failed)
         self.assertTrue(any(record.state == "failed" and record.source_record == "stemcell-moab" for record in outcome.records))
         self.assertTrue(any(record.dataset == "repository" and record.state == "settled" for record in outcome.records))
+        self.assertTrue(all(record.scope == {"account": "junglestem"} for record in outcome.records))
         self.assertFalse(any("check-runs" in url for url in urls(calls)))
         with self.assertRaises(NotConfigured):
             run(github.poll, {"GITHUB_TOKEN": ""}, {}, handler)
@@ -396,6 +460,7 @@ class UniFiTests(SimpleTestCase):
         self.assertTrue(any(record.dataset == "stat_health" and record.state == "failed" for record in outcome.records))
         self.assertTrue(any(url.endswith("/logout") for url in urls(calls)))
         self.assertNotIn("session-secret", json.dumps([record.payload for record in outcome.records if record.payload]))
+        self.assertIn("session-secret", outcome.secrets)
         for template in unifi_home.WITHHELD:
             tail = template.split("{site}")[-1]
             if "{site}" in template:

@@ -2,7 +2,8 @@
 
 Check state comes from the Actions jobs API. ``/check-runs`` is never called. A repository that
 fails is recorded on its own; the others are still staged. Open pulls are one page. Closed pulls
-are walked until the ten newest merges are proven or ten pages are read.
+are walked until the ten newest merges are proven or ten pages are read. Every row is bound to
+the owner in the repository path. A payload ``owner.login`` that names someone else is rejected.
 """
 from apps.commondata.collector.errors import PollError
 from apps.commondata.collector.stage import Outcome, Record
@@ -39,7 +40,9 @@ def poll(credentials, settings, *, now, timeout, state_cursor, http, sleep=None,
             repo_records, repo_failed, repo_error = _repo(http, headers, repo, checks)
         except PollError as exc:
             slug = repo.split("/", 1)[1]
-            records.append(Record("repository", slug, state="failed", error_class=exc.error_class))
+            records.append(Record(
+                "repository", slug, state="failed", error_class=exc.error_class, scope={"account": repo.split("/", 1)[0]},
+            ))
             failed, error_class = True, exc.error_class
             continue
         records.extend(repo_records)
@@ -97,7 +100,21 @@ def _repo(http, headers, repo, checks):
             raise
         records.append(Record("merges", slug, state="failed", error_class="MergeSearchExhausted"))
         failed, error_class = True, "MergeSearchExhausted"
+    _assign_scope(records, repo, repository)
     return records, failed, error_class
+
+
+def _assign_scope(records, repo, repository):
+    """Bind every row from this repository to its owner. A transferred repo is a conflict."""
+    owner = repo.split("/", 1)[0]
+    if isinstance(repository, dict):
+        named = repository.get("owner")
+        login = named.get("login") if isinstance(named, dict) else None
+        if login not in (None, "") and str(login) != owner:
+            raise PollError("conflicting_scope")
+    scope = {"account": owner}
+    for record in records:
+        record.scope = scope
 
 
 def _get(http, headers, path, **params):

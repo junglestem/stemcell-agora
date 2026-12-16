@@ -29,13 +29,18 @@ class Record:
 
 
 class Outcome:
-    """What one poll read. ``cursor`` is non-secret bookkeeping and is stored only after a settled run."""
+    """What one poll read. ``cursor`` is non-secret bookkeeping and is stored only after a settled run.
 
-    def __init__(self, records=None, cursor=None, failed=False, error_class=None):
+    ``secrets`` are credentials the poller obtained while it ran (a bearer token, a session cookie).
+    They stay in memory and join the persistence guard. They are not stored.
+    """
+
+    def __init__(self, records=None, cursor=None, failed=False, error_class=None, secrets=None):
         self.records = list(records or [])
         self.cursor = cursor
         self.failed = failed
         self.error_class = error_class
+        self.secrets = [secret for secret in (secrets or []) if isinstance(secret, str) and secret.strip()]
 
 
 def stage_records(cursor, integration, records, now):
@@ -48,7 +53,9 @@ def stage_records(cursor, integration, records, now):
     target_scope = integration.get("target_scope") or {}
     touched = {}
     for record in records:
-        if not scope_allows(target_scope, record.scope, attempt=record.dataset == "_attempt"):
+        if not scope_allows(
+            target_scope, record.scope, attempt=record.dataset == "_attempt", payload=record.payload,
+        ):
             continue
         observed = record.observed_at or now
         endpoint_id = _endpoint(cursor, integration, record)

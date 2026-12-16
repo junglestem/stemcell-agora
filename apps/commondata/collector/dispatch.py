@@ -1,8 +1,9 @@
 """One Huey tick asks the database which integrations are due.
 
 The tick is once a minute. Each row's own ``cadence_seconds`` (default 300) decides whether that
-tick polls it. Overlap is a session advisory lock held for the whole tick, including the network
-read: a second tick that arrives while this one is still running does not start another poll.
+tick polls it. Overlap is only a session advisory lock held for the whole tick, including the
+network read. A second tick that arrives while this one is still running does not start another
+poll. The lock ends when the database session ends, so a killed worker does not leave it held.
 """
 import os
 from datetime import datetime, timezone
@@ -12,7 +13,6 @@ from apps.commondata.collector.schedule import cycle
 
 # Stable key for pg_try_advisory_lock. One collector dispatch at a time.
 LOCK_KEY = 118102
-LOCK_NAME = "collector-dispatch"
 
 
 def dispatch_due(connection, *, now=None, environ=None, registry=None, log=None, transport=None, sleep=None, prober=None):

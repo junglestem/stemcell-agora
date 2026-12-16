@@ -1,6 +1,8 @@
 """Read-only Render poll: paginated services, then each service's latest deploy.
 
 The API key is a bearer token and is not staged. A workspace that exceeds 20 pages fails the poll.
+Every service and deploy is bound to the owner the request asked for. A payload ``ownerId`` that
+names a different owner is rejected.
 """
 import re
 
@@ -41,7 +43,7 @@ def poll(credentials, settings, *, now, timeout, state_cursor, http, sleep=None,
             service_id = service.get("id")
             if not isinstance(service_id, str) or not service_id:
                 raise PollError("invalid_response")
-            records.append(Record("service", service_id, service))
+            records.append(_owned("service", service_id, service, owner))
         if len(page) < PAGE_SIZE:
             break
         cursor = page[-1]["cursor"]
@@ -57,5 +59,14 @@ def poll(credentials, settings, *, now, timeout, state_cursor, http, sleep=None,
         if not isinstance(deploy, dict):
             raise PollError("invalid_response")
         deploy_id = deploy.get("id") or record.source_record
-        records.append(Record("deploy", f"{record.source_record}:{deploy_id}", deploy))
+        records.append(_owned("deploy", f"{record.source_record}:{deploy_id}", deploy, owner))
     return Outcome(records)
+
+
+def _owned(dataset, source, payload, owner):
+    """Bind the record to the queried owner. A different ``ownerId`` on the object is a conflict."""
+    if isinstance(payload, dict):
+        found = payload.get("ownerId")
+        if found not in (None, "") and str(found) != owner:
+            raise PollError("conflicting_scope")
+    return Record(dataset, source, payload, scope={"account": owner})

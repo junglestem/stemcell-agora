@@ -17,6 +17,7 @@ from django.test import SimpleTestCase, TestCase
 
 from apps.commondata.collector.dispatch import LOCK_KEY, dispatch_due
 from apps.commondata.collector.errors import NotConfigured, PollError
+from apps.commondata.collector.http import Response
 from apps.commondata.collector.schedule import cycle
 from apps.commondata.collector.stage import Outcome, Record
 from config.db_router import ModuleRouter
@@ -239,6 +240,117 @@ class SchedulerTests(TestCase):
             other.execute("SELECT pg_advisory_unlock(%s)", (LOCK_KEY,))
             other.close()
 
+    def test_a_closed_session_does_not_keep_the_next_tick_skipped(self):
+        seen = []
+
+        def proxmox_poll(credentials, settings, **kwargs):
+            seen.append("proxmox")
+            return Outcome([Record("node_status", "pve", {"name": "pve"})])
+
+        other = _session()
+        self.assertTrue(other.execute("SELECT pg_try_advisory_lock(%s)", (LOCK_KEY,)).fetchone()[0])
+        other.close()
+        self.assertTrue(dispatch_due(connection, now=self.now, environ={}, registry={
+            "proxmox": SimpleNamespace(poll=proxmox_poll),
+        }))
+        self.assertEqual(seen, ["proxmox"])
+
+    def test_square_stages_only_the_bound_location(self):
+        node_id, domain = self._enable("square", {"site": "LOC1"}, {"SQUARE_ENVIRONMENT": "sandbox"})
+        transport = _Transport(_square_handler)
+        dispatch_due(connection, now=self.now, environ={"SQUARE_ACCESS_TOKEN": "square-token-value"}, transport=transport)
+        stored = self._source_records()
+        self.assertIn("pay-home", stored)
+        self.assertIn("ord-home", stored)
+        for foreign in ("pay-guest", "ord-guest", "sub-guest", "po-guest", "cust-1", "ba-1"):
+            self.assertNotIn(foreign, stored)
+        self.assertEqual(self._visible(domain, node_id), ["ord-home", "pay-home", "po-home", "sub-home"])
+        self.assertEqual(self._visible(domain, "00000000-0000-0000-0000-000000000000"), [])
+
+    def test_square_locations_are_not_staged_when_the_binding_is_empty(self):
+        self._enable("square", {}, {"SQUARE_ENVIRONMENT": "sandbox"})
+        dispatch_due(connection, now=self.now, environ={"SQUARE_ACCESS_TOKEN": "square-token-value"}, transport=_Transport(_square_handler))
+        stored = self._source_records()
+        self.assertEqual(sorted(stored), ["ba-1", "cust-1"])
+
+    def test_a_runtime_bearer_token_is_absent_from_the_staged_read(self):
+        secret = "s3cr3t"
+        self._enable("nodered", {}, {"NODERED_URL": "https://nodered.example.test"})
+
+        def handler(method, url, kwargs):
+            if url.endswith("/auth/token"):
+                self.assertEqual(method, "POST")
+                return 200, {"access_token": secret}, None
+            if url.endswith("/settings"):
+                return 200, {secret: "marker", "note": f"prefix-{secret}-suffix", "version": "4"}, None
+            if url.endswith("/flows"):
+                return 200, {"rev": "9", "flows": [{"id": secret, "type": "debug", "name": f"label-{secret}"}]}, None
+            if url.endswith("/flows/state"):
+                return 404, {}, None
+            if url.endswith("/diagnostics"):
+                return 200, {"ok": True}, None
+            raise AssertionError(url)
+
+        transport = _Transport(handler)
+        dispatch_due(connection, now=self.now, environ={
+            "NODERED_USERNAME": "reader", "NODERED_PASSWORD": "password-value",
+        }, transport=transport)
+        self.assertEqual(transport.calls[0][0], "POST")
+        self.assertTrue(transport.calls[0][1].endswith("/auth/token"))
+        self.assertEqual(transport.calls[1][2]["headers"]["Authorization"], f"Bearer {secret}")
+        with connection.cursor() as cursor:
+            cursor.execute("""
+                SELECT f.source_record, f.payload::text
+                FROM facts_fact f
+                JOIN facts_endpoint e ON e.id = f.endpoint_id
+                WHERE e.integration_key = 'nodered'
+                ORDER BY e.dataset, f.source_record
+            """)
+            rows = cursor.fetchall()
+        self.assertNotIn(secret, json.dumps(rows))
+        settings_row = next(row for row in rows if row[0] == "settings")
+        payload = json.loads(settings_row[1])
+        self.assertEqual(payload["redacted"], "marker")
+        self.assertEqual(payload["note"], "prefix--suffix")
+        self.assertIn(("redacted",), [(row[0],) for row in rows])
+        node = next(row for row in rows if row[0] == "redacted")
+        self.assertEqual(json.loads(node[1])["name"], "label-")
+
+    def _enable(self, key, target_scope, settings_document):
+        with connection.cursor() as cursor:
+            cursor.execute("UPDATE collector_integration SET enabled = false")
+            cursor.execute(
+                """
+                UPDATE collector_integration
+                SET enabled = true, target_scope = %s::jsonb, settings = %s::jsonb
+                WHERE integration_key = %s
+                """,
+                [json.dumps(target_scope), json.dumps(settings_document), key],
+            )
+            cursor.execute("DELETE FROM collector_state WHERE integration_key = %s", [key])
+            cursor.execute(
+                "SELECT org_node_id::text, rbac_domain FROM collector_integration WHERE integration_key = %s", [key],
+            )
+            return cursor.fetchone()
+
+    def _source_records(self):
+        with connection.cursor() as cursor:
+            cursor.execute("SELECT source_record FROM facts_fact ORDER BY source_record")
+            return [row[0] for row in cursor.fetchall()]
+
+    def _visible(self, domain, node_id):
+        with connection.cursor() as cursor:
+            cursor.execute("SELECT set_config('app.allowed_domains', %s, true)", [domain])
+            cursor.execute("SELECT set_config('app.allowed_nodes', %s, true)", [node_id])
+            cursor.execute("SELECT set_config('app.public_only', 'false', true)")
+            cursor.execute("""
+                SELECT f.source_record FROM facts_fact f
+                JOIN facts_endpoint e ON e.id = f.endpoint_id
+                WHERE facts_scope_allows(e.rbac_domain, e.org_node_id, e.public)
+                ORDER BY f.source_record
+            """)
+            return [row[0] for row in cursor.fetchall()]
+
     def test_out_of_scope_records_are_dropped_before_a_scoped_reader_can_see_them(self):
         with connection.cursor() as cursor:
             cursor.execute("UPDATE collector_integration SET enabled = false")
@@ -323,6 +435,51 @@ class SchedulerTests(TestCase):
         self.assertEqual(json.loads(stored[0][2]), {"next": ""})
 
 
+class _Transport:
+    def __init__(self, handler):
+        self.handler = handler
+        self.calls = []
+
+    def __call__(self, method, url, **kwargs):
+        self.calls.append((method, url, kwargs))
+        status, body, extra = self.handler(method, url, kwargs)
+        extra = extra or {}
+        if not isinstance(body, (bytes, str)):
+            body = json.dumps(body)
+        return Response(status, body, extra.get("headers"), extra.get("cookies"))
+
+
+def _square_handler(method, url, kwargs):
+    if url.endswith("/v2/customers"):
+        return 200, {"customers": [{"id": "cust-1", "email_address": "a@example.test"}]}, None
+    if url.endswith("/v2/payments"):
+        return 200, {"payments": [
+            {"id": "pay-home", "location_id": "LOC1", "amount_money": {"amount": 100, "currency": "USD"}},
+            {"id": "pay-guest", "location_id": "LOC2", "amount_money": {"amount": 200, "currency": "USD"}},
+        ]}, None
+    if url.endswith("/v2/orders/search"):
+        wanted = set(kwargs["json"]["location_ids"])
+        orders = []
+        if "LOC1" in wanted:
+            orders.append({"id": "ord-home", "location_id": "LOC1"})
+        if "LOC2" in wanted:
+            orders.append({"id": "ord-guest", "location_id": "LOC2"})
+        return 200, {"orders": orders}, None
+    if url.endswith("/v2/subscriptions/search"):
+        return 200, {"subscriptions": [
+            {"id": "sub-home", "location_id": "LOC1"},
+            {"id": "sub-guest", "location_id": "LOC2"},
+        ]}, None
+    if url.endswith("/v2/bank-accounts"):
+        return 200, {"bank_accounts": [{"id": "ba-1", "account_number_suffix": "12"}]}, None
+    if url.endswith("/v2/payouts"):
+        return 200, {"payouts": [
+            {"id": "po-home", "location_id": "LOC1"},
+            {"id": "po-guest", "location_id": "LOC2"},
+        ]}, None
+    raise AssertionError(url)
+
+
 def _session():
     """A second database session. Advisory locks are reentrant on the Django test connection."""
     conf = connection.settings_dict
@@ -362,7 +519,7 @@ class CollectorTests(SimpleTestCase):
         self.assertEqual(runtime.close.call_count, 1)
         self.assertEqual(output.getvalue().splitlines(), ["collector started with 2 disabled integrations"])
 
-    def test_huey_dispatch_is_collector_only_and_the_lock_skips_overlap(self):
+    def test_huey_dispatch_is_collector_only_and_does_not_take_a_redis_lock(self):
         env = {
             "DJANGO_SECRET_KEY": "test-only",
             "AGORA_ISSUER": "https://agora.example.jstem.io",
@@ -437,23 +594,15 @@ django.setup()
 from django.conf import settings
 from huey.api import PeriodicTask
 from huey.contrib import djhuey
-from huey import MemoryHuey
 import apps.commondata.tasks as tasks
 assert "huey.contrib.djhuey" in settings.INSTALLED_APPS
 assert type(djhuey.HUEY).__name__ == "RedisHuey"
 assert djhuey.HUEY.immediate is False
 assert isinstance(tasks.dispatch_due_polls.s(), PeriodicTask)
 names = tasks.dispatch_due_polls.func.__code__.co_names
-assert "dispatch_due" in names and "acquire_dispatch_lock" in names
+assert "dispatch_due" in names
+assert "acquire_dispatch_lock" not in names and "lock_task" not in names
 assert any(type(task).__name__ == "dispatch_due_polls" for task in djhuey.HUEY._registry.periodic_tasks)
-huey = MemoryHuey("agora-collector", immediate=False)
-first = tasks.acquire_dispatch_lock(huey)
-assert first is not None
-assert tasks.acquire_dispatch_lock(huey) is None
-first.release()
-third = tasks.acquire_dispatch_lock(huey)
-assert third is not None
-third.release()
 print("huey-ok")
 """
 

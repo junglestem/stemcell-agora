@@ -178,12 +178,15 @@ def main():
                VALUES ('websites', %s, 'operational')""", (node,),
         )
     with psycopg.connect(urls["agora_collector"]) as connection:
-        for domain, published, record in (("operational", True, "public"),
-                                          ("financial", False, "private")):
+        for dataset, domain, published, record in (
+            ("http", "operational", True, "public"),
+            ("http", "financial", False, "private finance"),
+            ("verdict", "operational", False, "private operations"),
+        ):
             endpoint = connection.execute(
                 """INSERT INTO facts_endpoint (integration_key, dataset, org_node_id, rbac_domain, category, public)
-                   VALUES ('websites', 'http', %s, %s, 'sandbox', %s) RETURNING id""",
-                (node, domain, published),
+                   VALUES ('websites', %s, %s, %s, 'sandbox', %s) RETURNING id""",
+                (dataset, node, domain, published),
             ).fetchone()[0]
             connection.execute(
                 """INSERT INTO facts_fact (endpoint_id, source_record, observed_at, state, payload)
@@ -191,9 +194,16 @@ def main():
             )
     manage("shell", "-c", (
         "from datetime import timedelta; from django.utils.timezone import now; "
-        "from apps.commondata.services import published_moab_website_facts; "
-        "rows = published_moab_website_facts(dataset='http', since=now()-timedelta(days=1)); "
-        "assert [row[0] for row in rows] == ['public']"
+        "from apps.accounts.services import get_by_email; "
+        "from apps.commondata.services import moab_operations_read_nodes, moab_website_facts; "
+        "since = now()-timedelta(days=1); "
+        "nodes = moab_operations_read_nodes(get_by_email('owner@example.test')); "
+        "assert [row[0] for row in moab_website_facts(dataset='http', since=since, "
+        "read_nodes=nodes, public_only=True)] == ['public']; "
+        "assert moab_website_facts(dataset='verdict', since=since, read_nodes=nodes, public_only=True) == []; "
+        "assert [row[0] for row in moab_website_facts(dataset='verdict', since=since, "
+        "read_nodes=nodes, public_only=False)] == ['private operations']; "
+        "assert moab_website_facts(dataset='verdict', since=since, read_nodes=(), public_only=False) == []"
     ), env=web)
 
     with psycopg.connect(administrator_url, autocommit=True) as connection:

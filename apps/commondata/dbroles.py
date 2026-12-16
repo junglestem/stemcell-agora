@@ -3,6 +3,7 @@ from django.core.management.base import CommandError
 
 MIGRATE = "agora_migrate"
 RUNTIME = ("agora_app", "agora_collector", "moab_ro", "moab_app", "canopy_app", "grafana_ro")
+MIGRATION_CHECK_ROLES = ("agora_app", "agora_collector")
 READ_ONLY = {"moab_ro", "grafana_ro"}
 SCHEMA_ROLES = {
     "public": {"agora_app", "agora_collector", "moab_ro", "canopy_app", "grafana_ro"},
@@ -64,10 +65,11 @@ def relation_grants(table):
         give("agora_app", *DML)
     if table in AUDIT:
         give("agora_app", "SELECT", "INSERT")
-    if table in ["django_migrations", *FACTS, *REGISTRY, *COLLECTOR_STATE, "telemetry_measurement"]:
+    if table in [*FACTS, *REGISTRY, *COLLECTOR_STATE, "telemetry_measurement"]:
         give("agora_app", "SELECT")
     if table == "django_migrations":
-        give("agora_collector", "SELECT")
+        for role in MIGRATION_CHECK_ROLES:
+            give(role, "SELECT")
     if table == "collector_integration":
         give("agora_app", *DML)
         give("agora_collector", "SELECT")
@@ -155,8 +157,12 @@ def apply_grants(connection):
             name = f"{quote(schema)}.{quote(table)}"
             object_type = "SEQUENCE" if kind == "S" else "TABLE"
             cursor.execute(f"REVOKE ALL ON {object_type} {name} FROM PUBLIC")
+            if (schema, table) == ("public", "django_migrations"):
+                continue
             for role, privileges in expected_grants(schema, table, kind, parent_schema, parent).items():
                 cursor.execute(f"GRANT {', '.join(sorted(privileges))} ON {object_type} {name} TO {role}")
+        # Apply the startup grant even if the managed-relation scan omits the table.
+        cursor.execute("GRANT SELECT ON TABLE public.django_migrations TO " + ", ".join(MIGRATION_CHECK_ROLES))
         for role, columns in COMMAND_UPDATES.items():
             cursor.execute(f"GRANT UPDATE ({', '.join(sorted(columns))}) ON public.control_command TO {role}")
         # Keep ownership for DDL while stripping the owner's ordinary secret-read privileges.
@@ -169,6 +175,11 @@ def apply_grants(connection):
 def require(condition, message):
     if not condition:
         raise CommandError(message)
+
+
+def verify_migration_history_access(cursor, role):
+    cursor.execute("SELECT has_table_privilege(%s, 'public.django_migrations', 'SELECT')", (role,))
+    require(cursor.fetchone() == (True,), f"{role} lacks SELECT on public.django_migrations")
 
 
 def verify_catalog(connection):
@@ -216,6 +227,9 @@ def verify_catalog(connection):
                 cursor.execute("SELECT has_schema_privilege(%s, %s, 'USAGE'), has_schema_privilege(%s, %s, 'CREATE')",
                                (role, schema, role, schema))
                 require(cursor.fetchone() == (role in roles, False), f"Unexpected schema ACL: {role} on {schema}")
+
+        for role in MIGRATION_CHECK_ROLES:
+            verify_migration_history_access(cursor, role)
 
         relations = managed_relations(cursor)
         names = {table_key(schema, table) for _, schema, table, _, _, _, _, _ in relations}

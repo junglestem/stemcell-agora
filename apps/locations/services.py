@@ -104,6 +104,16 @@ def _node_for(loc: Location) -> OrgNode:
 
 
 # --- reads ----------------------------------------------------------------------------------------------------------------
+def location_row(location_id) -> Location | None:
+    """The location row with no permission check. The caller authorizes before using it."""
+    return Location.objects.select_related("tenant", "node").filter(pk=location_id).first()
+
+
+def location_rows() -> list[Location]:
+    """Every location, with no permission check. The caller authorizes before using the rows."""
+    return list(Location.objects.select_related("tenant", "node").order_by("name"))
+
+
 def get_location(actor, location_id) -> Location | None:
     loc = Location.objects.select_related("tenant", "node__parent").filter(pk=location_id).first()
     if loc is None:

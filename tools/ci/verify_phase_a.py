@@ -16,6 +16,7 @@ def manage(*args, env, succeeds=True):
     result = subprocess.run([sys.executable, "manage.py", *args], env=env, check=succeeds, capture_output=not succeeds)
     if not succeeds and result.returncode == 0:
         raise AssertionError(f"{args} unexpectedly succeeded")
+    return result
 
 
 def verify_collector_startup(env):
@@ -65,6 +66,16 @@ def main():
     manage("verify_db_roles", "--aliases", env=web)
     manage("migrate", "--check", "--database", "agora_collector", env=collector)
     manage("verify_db_roles", "--aliases", env=dict(web, MOAB_RO_DATABASE_URL=urls["grafana_ro"]), succeeds=False)
+
+    for role, runtime_env in (("agora_app", web), ("agora_collector", collector)):
+        with psycopg.connect(urls["agora_migrate"], autocommit=True) as connection:
+            connection.execute(f"REVOKE SELECT ON public.django_migrations FROM {role}")
+        message = f"{role} lacks SELECT on public.django_migrations".encode()
+        assert message in manage("verify_db_roles", "--catalog", env=migrate, succeeds=False).stderr
+        if role == "agora_app":
+            assert message in manage("verify_db_roles", "--aliases", env=web, succeeds=False).stderr
+        manage("migrate_agora", env=migrate)
+        manage("migrate", "--check", "--database", role, env=runtime_env)
 
     manage("bootstrap_tenant", "--tenant-name", "Sandbox", "--owner-email", "owner@example.test",
            "--owner-name", "Sandbox Owner", env=dict(web, AGORA_BOOTSTRAP_PASSWORD=secrets.token_hex(24)))

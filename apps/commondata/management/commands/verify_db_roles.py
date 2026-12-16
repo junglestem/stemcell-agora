@@ -3,7 +3,9 @@ from django.conf import settings
 from django.core.management.base import BaseCommand
 from django.db import connections
 
-from apps.commondata.dbroles import PATHS, READ_ONLY, require, verify_catalog
+from apps.commondata.dbroles import (
+    MIGRATION_CHECK_ROLES, PATHS, READ_ONLY, require, verify_catalog, verify_migration_history_access,
+)
 from config.db_router import WEB_ROLES, ModuleRouter
 
 
@@ -30,7 +32,9 @@ class Command(BaseCommand):
                                current_database(), inet_server_addr(), inet_server_port(), current_setting('search_path')
                     """)
                     current, session, read_only, db, host, port, search_path = cursor.fetchone()
-                require(current == session == role, f"{alias} must authenticate as {role}")
+                    require(current == session == role, f"{alias} must authenticate as {role}")
+                    if role in MIGRATION_CHECK_ROLES:
+                        verify_migration_history_access(cursor, role)
                 require(search_path == PATHS[role], f"Unexpected search_path on {alias}")
                 require(read_only == ("on" if role in READ_ONLY else "off"), f"Unexpected read-only default on {alias}")
                 endpoints.add((db, host, port))

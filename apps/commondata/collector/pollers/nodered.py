@@ -7,8 +7,8 @@ from apps.commondata.collector.errors import PollError
 from apps.commondata.collector.stage import Outcome, Record
 
 from .common import base_url, request_json, require_credentials, setting
+from .hosts import NODERED_URL as DEFAULT_URL
 
-DEFAULT_URL = "https://nodered.jstem.io"
 TOKEN_PATH = "/auth/token"
 FLOWS_PATH, SETTINGS_PATH, FLOWS_STATE_PATH, DIAGNOSTICS_PATH = "/flows", "/settings", "/flows/state", "/diagnostics"
 OPTIONAL_PATHS = (FLOWS_STATE_PATH, DIAGNOSTICS_PATH)

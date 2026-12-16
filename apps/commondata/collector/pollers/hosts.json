@@ -1,0 +1,11 @@
+{
+  "nodered_url": "https://nodered.jstem.io",
+  "websites": [
+    ["junglestem-com", "junglestem.com", "https://junglestem.com"],
+    ["peachcounty-gov", "peachcounty.gov", "https://peachcounty.gov"],
+    ["fvmethodist-org", "fvmethodist.org", "https://fvmethodist.org"],
+    ["prism-jstem-io", "prism.jstem.io", "https://prism.jstem.io"],
+    ["gacooling-com", "www.gacooling.com", "https://www.gacooling.com/"],
+    ["appalachian-ministry-com", "www.appalachian-ministry.com", "https://www.appalachian-ministry.com/"]
+  ]
+}

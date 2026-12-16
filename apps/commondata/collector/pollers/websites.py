@@ -10,14 +10,8 @@ from datetime import timedelta
 
 from apps.commondata.collector.stage import Outcome, Record
 
-SITES = (
-    ("junglestem-com", "junglestem.com", "https://junglestem.com"),
-    ("peachcounty-gov", "peachcounty.gov", "https://peachcounty.gov"),
-    ("fvmethodist-org", "fvmethodist.org", "https://fvmethodist.org"),
-    ("prism-jstem-io", "prism.jstem.io", "https://prism.jstem.io"),
-    ("gacooling-com", "www.gacooling.com", "https://www.gacooling.com/"),
-    ("appalachian-ministry-com", "www.appalachian-ministry.com", "https://www.appalachian-ministry.com/"),
-)
+from .hosts import WEBSITE_SITES as SITES
+
 LEVELS = ("dns", "tls", "http", "app")
 RETRY_DELAY_SECONDS = 2
 RETENTION_DAYS = 30

@@ -76,6 +76,7 @@ INSTALLED_APPS = [
     # lint-imports): console > breakglass/oidc > units > locations > access > accounts > tenancy; outbox and core are leaves.
     "apps.core",
     "apps.commondata",
+    "apps.moab",
     "apps.outbox",
     "apps.tenancy",
     "apps.accounts",

@@ -66,7 +66,7 @@ class Migration(migrations.Migration):
     routes so the address is not exposed. The column is then required.
     """
 
-    dependencies = [("commondata", "0003_collector_config")]
+    dependencies = [("commondata", "0004_fact_grants")]
 
     operations = [
         migrations.RunPython(_forwards, _backwards),

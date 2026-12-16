@@ -70,7 +70,7 @@ class NotificationOwnerMigrationTests(TestCase):
         site = locations.create_site(gina, globex, "production_site", name="Globex North", **ADDRESS)
         leaves = MigrationExecutor(connection).loader.graph.leaf_nodes()
         try:
-            _migrate([("commondata", "0003_collector_config")])
+            _migrate([("commondata", "0004_fact_grants")])
             with connection.cursor() as cursor:
                 north = _phase_a_threshold(cursor, world.loc_north.pk, "north", "North")
                 south = _phase_a_threshold(cursor, world.loc_south.pk, "south", "South")

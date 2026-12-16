@@ -1,0 +1,70 @@
+{
+  "name": "DataTable",
+  "version": 2,
+  "kind": "component",
+  "composition": {"tier": "detail", "caps": {"columns": 8, "rows": 100}},
+  "domains": [
+    "devops",
+    "finance",
+    "prism",
+    "canopy"
+  ],
+  "surfaces": [
+    "integration"
+  ],
+  "summary": "The rows a query returned, as a table with the chosen fields as its columns. Optionally with a sparkline column drawn across several numeric fields of each row.",
+  "semantics": {
+    "purpose": "List records from one integration's entity. Rows come from the dataset at render time and only the named fields are shown; the generator supplies no value.",
+    "use_when": [
+      "'Show me the overdue invoices', 'list the payments': the records themselves.",
+      "Beside a StatTile that totals the same dataset.",
+      "With a `trend` of numeric fields when each row carries a short run of figures in order (per-period amounts) and the shape of each row's run matters."
+    ],
+    "avoid_when": [
+      "A single total or count (StatTile).",
+      "A comparison across categories (BarChart)."
+    ]
+  },
+  "props": [
+    {
+      "name": "title",
+      "type": "text",
+      "required": true,
+      "description": "What the table lists, no digits."
+    },
+    {
+      "name": "dataset",
+      "type": "dataset_ref",
+      "required": true,
+      "description": "The id of one of this generation's queries."
+    },
+    {
+      "name": "columns",
+      "type": "field_ref_list",
+      "of": "dataset",
+      "required": true,
+      "description": "Fields of that query's entity, in column order. Each must be one the query selects."
+    },
+    {
+      "name": "trend",
+      "type": "field_ref_list",
+      "of": "dataset",
+      "field_types": [
+        "decimal",
+        "integer"
+      ],
+      "required": false,
+      "description": "Numeric fields of that query's entity, in the order they read left to right: each row gets a sparkline column across its own values of them. Each must be one the query selects. Omitted, no sparkline column."
+    }
+  ],
+  "fact_rendering": [
+    "age",
+    "mode"
+  ],
+  "empty_behavior": "A query that matched nothing renders 'no matching rows'; one with nothing staged yet renders 'no data yet'.",
+  "stale_behavior": "A dataset whose staged facts are older than twice their cadence renders as stale, with its age.",
+  "examples": [
+    "root = Stack([t])\nt = DataTable(\"Overdue invoices\", \"overdue\", [\"number\", \"client_name\", \"balance\", \"due_date\"])",
+    "root = Stack([t])\nt = DataTable(\"Overdue invoices\", \"overdue\", [\"number\", \"client_name\"], [\"balance\", \"days_past_due\"])"
+  ]
+}

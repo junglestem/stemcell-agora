@@ -1,0 +1,45 @@
+{
+  "name": "Kpis",
+  "version": 1,
+  "kind": "component",
+  "layer": "board",
+  "composition": {
+    "tier": "board"
+  },
+  "domains": [
+    "devops",
+    "finance",
+    "prism",
+    "canopy"
+  ],
+  "surfaces": [
+    "integration"
+  ],
+  "summary": "A strip of Kpi tiles that lays itself out: up to six, equal width, wrapping into balanced rows when narrow.",
+  "semantics": {
+    "purpose": "The headline of a section: the few numbers the section turns on, side by side. Tiles are equal width; just list them.",
+    "use_when": [
+      "The first thing in a section: totals, counts, the largest or smallest."
+    ],
+    "avoid_when": [
+      "More than six tiles.",
+      "A tile that is only a chart: use a Card."
+    ]
+  },
+  "props": [
+    {
+      "name": "items",
+      "type": "children",
+      "holds": [
+        "Kpi"
+      ],
+      "required": true,
+      "description": "One to six Kpi tiles, in reading order."
+    }
+  ],
+  "empty_behavior": "A strip draws each tile's own state; one empty tile does not sink the strip.",
+  "stale_behavior": "Carries no data of its own: the widgets it holds show their own freshness.",
+  "examples": [
+    "root = Dashboard([section])\nsection = Section(\"Overdue\", [strip, row])\nrow = Row([card])\ncard = Card(\"Invoices\", [table], \"full\")\ntable = Table(\"overdue\", [number])\nnumber = Column(\"number\")\nstrip = Kpis([total, late])\ntotal = Kpi(\"Total outstanding\", \"overdue\", \"sum\", \"balance\")\nlate = Kpi(\"Invoices overdue\", \"overdue\", \"count\")"
+  ]
+}

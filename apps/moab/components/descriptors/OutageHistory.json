@@ -1,0 +1,78 @@
+{
+  "name": "OutageHistory",
+  "version": 2,
+  "kind": "component",
+  "composition": {"tier": "detail"},
+  "domains": [
+    "devops",
+    "prism",
+    "canopy"
+  ],
+  "summary": "The outage history of the watched aids over a recent window: which aid at which airport was out, when, and for how long, newest first. An outage with no end yet is shown as ongoing, with the time it has been running, only while a current alert read still shows its rule firing; otherwise it is shown as open in the record, not confirmed now.",
+  "semantics": {
+    "purpose": "Show what went offline and for how long. The episodes are read from the log endpoint at render time; the composer supplies only the label, the endpoint, the window name, whether to keep only the ongoing ones, and an optional aid or airport name to narrow to, never a time or a count. Each episode leads with the aid and airport; the technical identifiers (rule, device) are supporting detail. A window with no episodes is shown as such, together with where the record begins.",
+    "use_when": [
+      "'What was down this week', 'which scanners went offline', 'outage history', 'how long was the localizer down at <airport>'.",
+      "'What is still down / still open / offline right now': set show to ongoing.",
+      "A named aid or airport: set focus to its whole inventory name (an airport's folder title, or an aid as '<Aid> at <Airport>'), matched by identity, never by some of its words."
+    ],
+    "avoid_when": [
+      "A current up/down state alone (HealthItem).",
+      "A measured quantity over time, such as a sensor level or a response time (SeriesChart).",
+      "Endpoints whose kind is not episode.list.",
+      "More than four OutageHistory components in one view: the render cap is four."
+    ]
+  },
+  "props": [
+    {
+      "name": "label",
+      "type": "text",
+      "required": true,
+      "description": "What the list is, no digits."
+    },
+    {
+      "name": "fact",
+      "type": "fact_ref",
+      "required": true,
+      "accepts": [
+        "episode.list"
+      ],
+      "log": true,
+      "description": "An outage-history endpoint key (kind episode.list)."
+    },
+    {
+      "name": "window",
+      "type": "enum",
+      "required": false,
+      "default": "week",
+      "description": "The window drawn, named in the question's own words and resolved in the asking user's local time, read in UTC: a lookback of ANY length (last_<count>_<unit>, the count and unit spelled in words, e.g. last_six_hours, last_ninety_minutes, last_three_days; an exact hour, day or week is hour, day or week), or a named window (today, yesterday, since_morning, since_noon, since_noon_today, last_week), or a since_<clock> token for an arbitrary time. Never substitute a different window for the one asked. Defaults to week.",
+      "vocabulary": "window"
+    },
+    {
+      "name": "show",
+      "type": "enum",
+      "required": false,
+      "default": "recorded",
+      "values": [
+        "recorded",
+        "ongoing"
+      ],
+      "description": "recorded lists every outage in the window; ongoing lists only those with no end yet. Defaults to recorded."
+    },
+    {
+      "name": "focus",
+      "type": "text",
+      "required": false,
+      "description": "The whole inventory name of one airport, or of one aid as the inventory writes it ('<Aid> at <Airport>'). Matched by identity, never by some of its words. Omit only for the whole estate; omitting it lists every aid."
+    }
+  ],
+  "fact_rendering": [
+    "age",
+    "mode"
+  ],
+  "empty_behavior": "With no outages in the window, renders 'no outages recorded in this window' with how many aids are watched and, when the record begins later than the window, when it begins. With nothing collected yet, renders 'no outage history collected yet'.",
+  "stale_behavior": "A log whose collector last settled more than twice its cadence ago renders as stale, with that age, and ongoing outages are marked as not recently confirmed. An open episode without a current alert read behind it is never ongoing and never runs a clock to now, and a card left open withdraws its ongoing claims itself once the alert read it was served with has aged past its limit.",
+  "examples": [
+    "root = Stack([c])\nc = OutageHistory(\"Outages this week\", \"prism.estate.outages.history\", \"week\")"
+  ]
+}

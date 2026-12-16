@@ -1,0 +1,460 @@
+version = 1
+pack = "prism-aviation"
+domain = "PRISM airport navigation-aid monitoring"
+description = "What the PRISM integrations store (Grafana alert rules, rule states and history, the scanners' sensor telemetry) and the airport language ratified onto it. Owner ruling 2026-12-04: the airport-facing language is online / offline; Grafana's alert vocabulary is the SOURCE language the facts arrive in, and this pack maps it. Grafana no-data means the stack is not forwarding data, not that the airport is impacted; jungleSTEM configures it to resolve to normal, and the response owed is jungleSTEM's."
+status = "authored"
+
+[entity_types.estate]
+meaning = "All of PRISM taken together: every airport, aid and scanner the Grafana alert rules and sensor telemetry know."
+
+[entity_types.airport]
+meaning = "An airport PRISM watches. Its identity is the Grafana folder its alert rules live in (owner ruling 2026-12-04: the Grafana structure is the identity basis). An airport passes only when every aid it runs is online."
+
+[entity_types.aid]
+meaning = "One navigation aid at an airport (localizer, glide slope, DME), watched by one Grafana alert rule titled '<Aid> Offline'. An airport runs only the aids it has."
+
+[entity_types.device]
+meaning = "A PRISM scanner (a Raspberry Pi named like kopn01rpi4) that reads an airport's equipment and writes sensor telemetry; the alert rules name it in their `device` label."
+
+[vocabularies.airport]
+meaning = "The airport-facing language for one navigation aid: online or offline, matching the pass/fail roll-up. undetermined is Moab's 'cannot tell': missing evidence is never offline."
+
+[vocabularies.airport.values]
+online = "The aid is working, on current evidence."
+offline = "The aid is down: its alert rule is firing."
+undetermined = "Moab cannot tell the aid's state from current evidence. That is a gap in jungleSTEM's monitoring, not an outage at the airport."
+
+[vocabularies.airport_rollup]
+meaning = "The airport's roll-up over the aids it actually runs (owner rulings 2026-12-04): pass only when every aid in use is online; fail when any aid is offline; undetermined when evidence is missing and nothing is known to be offline. Missing evidence is never fail."
+
+[vocabularies.airport_rollup.values]
+pass = "Every navigation aid the airport runs is online, on current evidence."
+fail = "At least one navigation aid the airport runs is offline."
+undetermined = "Moab cannot tell. Evidence about at least one aid is missing or not current, and no aid is known to be offline. That is a jungleSTEM monitoring problem to localize, not an outage at the airport."
+
+[vocabularies.edge_level]
+meaning = "How one level of the airport's chain (site connection, scanner, ingestion, alert evaluation) is evidenced. The levels exist so that an undetermined airport can be localized: each level carries its own state and they corroborate one another (the watcher not current is not the watched being down)."
+
+[vocabularies.edge_level.values]
+reporting = "Evidence for this level is current and shows it working."
+silent = "Evidence was expected from this level and is absent or has stopped."
+unknown = "The collector that would show this level is not current, so Moab cannot tell whether the level is working."
+not_observed = "No source tells Moab about this level yet."
+
+[vocabularies.edge_chain]
+meaning = "The names of the levels of an airport's chain, which a status view labels each level with: the chain runs from the site's connection to the alert evaluation."
+
+[vocabularies.edge_chain.values]
+site = "Site connection and switches"
+device = "Scanner"
+ingest = "Telemetry ingestion"
+alerting = "Alert evaluation"
+
+[[dictionary]]
+id = "prism.rule.state"
+entity_type = "aid"
+source = "adapter_prism"
+fact_kind = "episodes.state"
+field = "rules[].state"
+type = "state"
+meaning = "An aid's alert rule state as the collector classifies it (the stored vocabulary every PRISM fact uses): the `state` of each entry of `value.rules` in the current-state fact."
+
+[[dictionary.values]]
+value = "normal"
+meaning = "The rule's condition is clear. Whether that is a measurement (current telemetry behind it) or a forced Normal is told by the status basis, not by this value."
+maps = { airport = "online" }
+responder = "none"
+
+[[dictionary.values]]
+value = "alerting"
+meaning = "The rule is firing: the aid is down."
+maps = { airport = "offline" }
+responder = "repair technicians"
+
+[[dictionary.values]]
+value = "pending"
+meaning = "A positive measurement that will fire if it holds for enough cycles; it can fall back to normal. Operator detail only (owner ruling 2026-12-04): airport-facing it stays online, the airport's roll-up does not change, nobody is notified and nobody acts."
+maps = { airport = "online" }
+responder = "none"
+
+[[dictionary.values]]
+value = "no_data"
+meaning = "The rule received no data: the stack is not forwarding, which says nothing about the airport and is not an airport state. jungleSTEM's pipeline to repair, not the airport's or the technicians'. The airport's own state is undetermined until current evidence says otherwise."
+maps = { airport = "undetermined", infrastructure = "offline" }
+responder = "jungleSTEM"
+
+[[dictionary.values]]
+value = "error"
+meaning = "Grafana could not evaluate the rule; again the monitoring stack's problem, not the airport's. The airport's own state is undetermined."
+maps = { airport = "undetermined", infrastructure = "degraded" }
+responder = "jungleSTEM"
+
+[[dictionary.values]]
+value = "unknown"
+meaning = "A Grafana state Moab does not recognise; kept as unknown, never guessed into another."
+maps = { airport = "undetermined", infrastructure = "unknown" }
+responder = "jungleSTEM"
+
+[[dictionary]]
+id = "prism.episode.kind"
+entity_type = "aid"
+source = "adapter_prism"
+fact_kind = "episode.log"
+field = "kind"
+type = "state"
+meaning = "What kind of outage episode a stretch away from normal was (`value.kind` of an episode fact; the outage history serves it as each entry's `kind`). The kinds are kept apart and never merged into offline."
+
+[[dictionary.values]]
+value = "fired"
+meaning = "The rule entered alerting: the aid was down for the episode."
+maps = { airport = "offline" }
+responder = "repair technicians"
+
+[[dictionary.values]]
+value = "pending"
+meaning = "The rule went pending and recovered before it alerted; never an outage."
+maps = { airport = "online" }
+responder = "none"
+
+[[dictionary.values]]
+value = "no_data"
+meaning = "The rule's data went silent outside an alert: the stack was not forwarding. Not an airport state."
+maps = { airport = "undetermined", infrastructure = "offline" }
+responder = "jungleSTEM"
+
+[[dictionary.values]]
+value = "error"
+meaning = "The rule could not be evaluated."
+maps = { airport = "undetermined", infrastructure = "degraded" }
+responder = "jungleSTEM"
+
+[[dictionary]]
+id = "prism.grafana.rule_state"
+entity_type = "aid"
+source = "adapter_prism"
+fact_kind = "episodes.state"
+field = "rules[].grafana_state"
+type = "state"
+meaning = "A rule's live state as Grafana's rules API reports it, kept beside the classified state (`grafana_state` of each entry of `value.rules`)."
+
+[[dictionary.values]]
+value = "inactive"
+meaning = "Grafana's word for a rule whose condition is clear (normal), or whose data is silent (see health); `health` tells which."
+maps = { airport = "online" }
+responder = "none"
+
+[[dictionary.values]]
+value = "pending"
+meaning = "The condition is met but the waiting period has not elapsed (operator detail only)."
+maps = { airport = "online" }
+responder = "none"
+
+[[dictionary.values]]
+value = "firing"
+meaning = "The rule is alerting."
+maps = { airport = "offline" }
+responder = "repair technicians"
+
+[[dictionary]]
+id = "prism.grafana.rule_health"
+entity_type = "aid"
+source = "adapter_prism"
+fact_kind = "episodes.state"
+field = "rules[].health"
+type = "state"
+meaning = "Whether Grafana could evaluate the rule and get data (`health` of each entry of `value.rules`)."
+
+[[dictionary.values]]
+value = "ok"
+meaning = "The rule evaluated normally."
+maps = { airport = "online" }
+responder = "none"
+
+[[dictionary.values]]
+value = "nodata"
+meaning = "The rule got no data: the stack is not forwarding."
+maps = { airport = "undetermined", infrastructure = "offline" }
+responder = "jungleSTEM"
+
+[[dictionary.values]]
+value = "error"
+meaning = "The rule failed to evaluate."
+maps = { airport = "undetermined", infrastructure = "degraded" }
+responder = "jungleSTEM"
+
+[[dictionary]]
+id = "prism.grafana.history_state"
+entity_type = "aid"
+source = "adapter_prism"
+fact_kind = "episodes.history"
+field = "checkpoint.journal[][][2]"
+type = "state"
+meaning = "A state in Grafana's alert state history, the transitions the episodes are derived from: each journal row of the history fact's checkpoint is `[time in ms, previous, current]`, and this is `current` (`previous` takes the same values). 'Normal (NoData)' is a rule reporting silence, not a recovery."
+
+[[dictionary.values]]
+value = "Normal"
+meaning = "The condition cleared."
+maps = { airport = "online" }
+responder = "none"
+
+[[dictionary.values]]
+value = "Alerting"
+meaning = "The rule fired."
+maps = { airport = "offline" }
+responder = "repair technicians"
+
+[[dictionary.values]]
+value = "Pending"
+meaning = "The condition is met, not yet for the waiting period (operator detail only)."
+maps = { airport = "online" }
+responder = "none"
+
+[[dictionary.values]]
+value = "NoData"
+meaning = "No data arrived for the rule."
+maps = { airport = "undetermined", infrastructure = "offline" }
+responder = "jungleSTEM"
+
+[[dictionary.values]]
+value = "Error"
+meaning = "The rule could not be evaluated."
+maps = { airport = "undetermined", infrastructure = "degraded" }
+responder = "jungleSTEM"
+
+[[dictionary.values]]
+value = "Normal (NoData)"
+meaning = "Grafana resolved a silent rule to normal (jungleSTEM's configuration); a forced Normal is not a measured Normal, and the silence is the stack's, not the airport's."
+maps = { airport = "undetermined", infrastructure = "offline" }
+responder = "jungleSTEM"
+
+[[dictionary.values]]
+value = "Normal (Error)"
+meaning = "Grafana resolved an evaluation error to normal."
+maps = { airport = "undetermined", infrastructure = "degraded" }
+responder = "jungleSTEM"
+
+[[dictionary]]
+id = "prism.status.basis"
+entity_type = "aid"
+source = "adapter_prism"
+fact_kind = "status.roster"
+field = "aids[].basis"
+type = "state"
+meaning = "Why an aid stands in the state the status roster gives it: the status read joins the rule's current state to the scanner's telemetry freshness and names the case here. Every basis maps into the airport-facing language and says who acts. Missing evidence is undetermined, never offline; no-data is not an airport state; a forced Normal is not a measured Normal. Each evidence channel is judged on its own currency: a health claim (online, pass) needs fresh scanner telemetry; an alarm claim (offline, fail) needs a CURRENT alerting state, so a firing rule from a current state is offline even when telemetry is stale, while a stale, failed or missing state read can never produce offline and the aid is undetermined. Stale telemetry always surfaces as its own level (the scanner, responder jungleSTEM) whatever the roll-up."
+
+[[dictionary.values]]
+value = "rule_firing"
+meaning = "The aid's alert rule is firing, read from a current alerting state: a positive measurement that it is down. It does not depend on the scanner's telemetry being fresh; the alarm is judged on the currency of the alerting state alone."
+maps = { airport = "offline" }
+responder = "repair technicians"
+
+[[dictionary.values]]
+value = "rule_normal_telemetry_current"
+meaning = "The rule's state is current and clear, and the scanner's telemetry is arriving on time: a measured normal."
+maps = { airport = "online" }
+responder = "none"
+
+[[dictionary.values]]
+value = "rule_pending"
+meaning = "A positive measurement that will fire after enough cycles and may fall back to normal. Operator detail only: the airport stays online, the roll-up does not change, nobody is notified."
+maps = { airport = "online" }
+responder = "none"
+badge = "pending, operator detail"
+
+[[dictionary.values]]
+value = "rule_normal_telemetry_not_current"
+meaning = "The rule says normal but the scanner has no current telemetry behind it (the scanner is silent, or the collector that reads it is not current). A forced Normal is not a measured Normal, so the aid is not known to be online."
+maps = { airport = "undetermined" }
+responder = "jungleSTEM"
+
+[[dictionary.values]]
+value = "rule_pending_telemetry_not_current"
+meaning = "The rule is pending (a positive measurement), but the scanner has no current telemetry behind it, so the reading cannot be relied on. The airport-facing state is undetermined, never online: a pending is not a pass."
+maps = { airport = "undetermined" }
+responder = "jungleSTEM"
+
+[[dictionary.values]]
+value = "rule_no_data"
+meaning = "Grafana got no data for the rule and resolved it to normal by jungleSTEM's configuration: the stack is not forwarding, which says nothing about the airport."
+maps = { airport = "undetermined" }
+responder = "jungleSTEM"
+
+[[dictionary.values]]
+value = "rule_error"
+meaning = "Grafana could not evaluate the rule: the monitoring stack's problem, not the airport's."
+maps = { airport = "undetermined" }
+responder = "jungleSTEM"
+
+[[dictionary.values]]
+value = "rule_state_unrecognised"
+meaning = "The rule is in a Grafana state Moab does not recognise; it is not guessed into another."
+maps = { airport = "undetermined" }
+responder = "jungleSTEM"
+
+[[dictionary.values]]
+value = "rule_evidence_missing"
+meaning = "There is no current state for this aid's rule: the state read has not run, has failed, is older than twice its cadence, or does not list the rule."
+maps = { airport = "undetermined" }
+responder = "jungleSTEM"
+
+[[dictionary]]
+id = "prism.edge.level"
+entity_type = "airport"
+source = "adapter_prism"
+fact_kind = "status.roster"
+field = "levels[].state"
+type = "state"
+meaning = "The state of one level of an airport's edge chain in the status roster (site connection and switches, the scanner, telemetry ingestion, Grafana's alert evaluation). Owner note 2026-12-04: the headline is the composite, and the levels exist so a NO localizes."
+
+[[dictionary.values]]
+value = "reporting"
+meaning = "Current evidence shows this level working."
+maps = { edge_level = "reporting" }
+responder = "none"
+
+[[dictionary.values]]
+value = "silent"
+meaning = "Evidence was expected from this level and is absent or has stopped."
+maps = { edge_level = "silent" }
+responder = "jungleSTEM"
+
+[[dictionary.values]]
+value = "unknown"
+meaning = "The collector that would show this level is not current."
+maps = { edge_level = "unknown" }
+responder = "jungleSTEM"
+
+[[dictionary.values]]
+value = "not_observed"
+meaning = "No source tells Moab about this level yet."
+maps = { edge_level = "not_observed" }
+responder = "jungleSTEM"
+
+[[dictionary]]
+id = "prism.sensor.field"
+entity_type = "device"
+source = "adapter_prism"
+fact_kind = "metric.number"
+field = "SensorReading.field"
+type = "enum"
+series = true
+meaning = "The six readings a scanner writes to the telemetry bucket (the `prism_sensor` fields; staged as `SensorReading.field`, and the series endpoint key `prism.<device>.sensor.<field>` ends in its lowercase). Each aid has a LOW_ level and a _POWER reading; no unit is established for any of them, so none is shown. A scanner for an airport without DME writes no DME fields."
+
+[[dictionary.values]]
+value = "LOW_LOC"
+meaning = "The localizer's LOW_ level reading."
+
+[[dictionary.values]]
+value = "LOC_POWER"
+meaning = "The localizer's power reading."
+
+[[dictionary.values]]
+value = "LOW_GLS"
+meaning = "The glide slope's LOW_ level reading."
+
+[[dictionary.values]]
+value = "GLS_POWER"
+meaning = "The glide slope's power reading."
+
+[[dictionary.values]]
+value = "LOW_DME"
+meaning = "The DME's LOW_ level reading."
+
+[[dictionary.values]]
+value = "DME_POWER"
+meaning = "The DME's power reading."
+
+[thesaurus.kind_words]
+estate = ["estate", "estates"]
+airport = ["airport", "airports", "airfield", "airfields"]
+device = ["scanner", "scanners", "sensor", "sensors", "device", "devices"]
+aid = ["aid", "aids", "localizer", "localizers", "glide slope", "glideslope", "dme"]
+
+# A localizer is one kind of aid, not every aid: these words never bind the whole kind as a status target ("how are the localizers doing" is not "how are the aids doing").
+[thesaurus.narrowing_words]
+aid = ["localizer", "localizers", "glide slope", "glideslope", "dme"]
+
+[thesaurus.name_trim]
+airport = ["airport", "airfield", "regional", "municipal", "international", "county", "executive"]
+
+# An airport has one scanner, and its status row carries that level of its chain: "the Thomaston airport scanner" is the airport.
+[thesaurus.companions]
+airport = ["device"]
+
+[[thesaurus.concepts]]
+term = "outage"
+aliases = ["outages", "downtime", "went down", "was down", "were down", "is down", "are down", "still down", "down", "offline", "went offline", "episodes", "outage history"]
+dictionary = "prism.episode.kind"
+binds = ["estate", "airport", "aid", "device"]
+meaning = "A stretch when a PRISM aid's alert rule left normal; asked of PRISM as a whole, or of one airport, aid or scanner."
+
+[[thesaurus.concepts]]
+term = "sensor readings"
+aliases = ["sensor reading", "scanner readings", "scanner reading", "sensor data"]
+dictionary = "prism.sensor.field"
+meaning = "The telemetry a scanner writes."
+
+[[thesaurus.roster_shapes]]
+question = "What went down this week?"
+entities = ["estate:prism"]
+
+[[annotations]]
+entity = "estate:prism"
+meaning = "PRISM taken as a whole: the airports, aids and scanners jungleSTEM monitors through Grafana and the telemetry bucket."
+synonyms = ["prism", "prism airport systems", "prism airports", "prism airport", "prism systems", "airport systems"]
+responder = "jungleSTEM"
+
+# A bare "PRISM" is the monitoring system (#123): "What is PRISM?" asks about the estate. The code repository is the GitHub integration's and is named as one
+# ("the prism repo", "prism repository": a kind word beside the name picks it). The ask stays for any path that reaches the shared name with no default.
+[[ambiguities]]
+term = "prism"
+entities = ["estate:prism", "repo:prism"]
+default = "estate:prism"
+# Words that say the question is about the repository, whatever else it says: the name asks rather than answering about the system (#123: a repository or CI
+# question clarifies honestly until the GitHub integration holds its answer).
+unless = ["ci", "build", "builds", "gate", "gates", "checks", "merge", "merges", "merged", "pr", "prs", "pull", "branch", "branches", "commit", "commits", "codebase", "github", "git", "repo", "repos", "repository", "repositories"]
+ask = "PRISM names both the monitoring system and the code repository."
+
+# Places. A PRISM airport's id is the slug of its Grafana folder title, which is not known here, so an airport is annotated by the identifier its own
+# scanners give it: the ICAO code in their devicenames (kpxe01rpi4 -> KPXE). City and state are DECLARED synonyms, so a place name binds the airport
+# deterministically and never reaches the model's atlas.
+# Issue #111: these tables are the speech already in force. They are not a harvest from the provisioned roster, and they are not promoted as one.
+# Athens, Carrollton and Americus were inferred; Perry and Thomaston are unverified. Do not add a city from an ICAO code or from public knowledge.
+# A spoken name enters only as a claim whose quote is in the provisioned document (`python manage.py harvest_roster --source <file>`), ratified by merging
+# that claim. The command drafts claims and does not edit this file. Until that harvest is ratified, alias behavior is these tables and nothing more.
+# `python manage.py publish_semantics_coverage` lists the airports on the roster that no table below describes.
+
+[[annotations]]
+identifier = "KPXE"
+entity_type = "airport"
+meaning = "Perry-Houston County Airport (KPXE) in Perry, Georgia, on the PRISM roster."
+synonyms = ["perry", "perry ga", "perry georgia", "perry houston county", "houston county"]
+responder = "repair technicians"
+
+[[annotations]]
+identifier = "KOPN"
+entity_type = "airport"
+meaning = "Thomaston-Upson County Airport (KOPN) in Thomaston, Georgia, on the PRISM roster."
+synonyms = ["thomaston", "thomaston ga", "thomaston georgia", "thomaston upson county", "upson county"]
+responder = "repair technicians"
+
+[[annotations]]
+identifier = "KAHN"
+entity_type = "airport"
+meaning = "Athens/Ben Epps Airport (KAHN) in Athens, Georgia, on the PRISM roster."
+synonyms = ["athens", "athens ga", "athens georgia", "athens ben epps", "ben epps"]
+responder = "repair technicians"
+
+[[annotations]]
+identifier = "KCTJ"
+entity_type = "airport"
+meaning = "West Georgia Regional Airport (KCTJ) in Carrollton, Georgia, on the PRISM roster."
+synonyms = ["carrollton", "carrollton ga", "carrollton georgia", "west georgia regional"]
+responder = "repair technicians"
+
+[[annotations]]
+identifier = "KACJ"
+entity_type = "airport"
+meaning = "Jimmy Carter Regional Airport (KACJ) in Americus, Georgia, on the PRISM roster."
+synonyms = ["americus", "americus ga", "americus georgia", "jimmy carter regional", "souther field"]
+responder = "repair technicians"

@@ -1,0 +1,13 @@
+/* Road Hopper's page (the stylesheet upstream imported a Google font and styled four on-screen arrow buttons; neither is shipped). The 3D canvas fills the monitor's screen. */
+html, body { background: #dff0e0; }
+body { display: block; position: relative; color: #fff; font: 700 1.5rem/1.2 "Courier New", ui-monospace, monospace; }
+canvas { position: absolute; inset: 0; image-rendering: auto; } /* game.css sets pixelated on every canvas; a WebGL view scaled that way is nearest-neighbour */
+button { cursor: pointer; border: none; box-shadow: 3px 5px 0 0 rgba(0, 0, 0, .75); font: inherit; }
+#counter { position: absolute; top: 14px; right: 18px; z-index: 2; text-shadow: 2px 2px 0 rgba(0, 0, 0, .7); font-size: 2rem; }
+#end, #nowebgl { position: absolute; inset: 0; z-index: 3; display: flex; align-items: center; justify-content: center; }
+#end { visibility: hidden; align-items: flex-end; padding-bottom: 6%; box-sizing: border-box; } /* low on the screen, so the chicken that was hit stays in view */
+[hidden] { display: none !important; }
+.panel { display: flex; flex-direction: column; align-items: center; gap: 12px; padding: 18px 28px; max-width: 80%; text-align: center; background: rgba(16, 20, 28, .82); border: 2px solid #fdf3d6; }
+.panel span { font-size: .8rem; font-weight: 400; }
+#retry { background: #d9403a; color: #fff; padding: 12px 40px; }
+#retry:focus-visible { outline: 3px solid #fdf3d6; }

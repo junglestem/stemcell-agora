@@ -9,7 +9,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Callable, Mapping, Protocol
 
-from .scope import Scope
+from ..scope import Scope
 
 from .contract import ShapeDrift, sample_problems, staged_problems
 from .schema import Entity, Field, Relationship, Schema
@@ -133,3 +133,61 @@ def keys_of(spec) -> str | list[str] | None:
         return None
     many = spec.get("integrations")
     return list(many) if isinstance(many, list) and len(many) > 1 else spec.get("integration")
+
+
+def generate(question: str, key, scope: Scope, **kwargs):
+    from . import generation
+
+    return generation.generate(question, key, scope, **kwargs)
+
+
+def payload(generation, scope: Scope) -> dict:
+    from . import generation as generation_module
+
+    return generation_module.payload(generation, scope)
+
+
+def reopen(key: str, raw_queries, lang: str, summary: str, scope: Scope, *, execute: bool = True, board: bool = False):
+    """A saved view opened again (#229): its stored queries and dashboard re-checked against the schema for this viewer and, with `execute`, read from the current staged rows. No model call, no write.
+    With `board` a Stack the board library can draw is drawn as a board (#362, WS11: pinned views become boards)."""
+    from . import generation as generation_module
+
+    return generation_module.reopen(key, raw_queries, lang, summary, scope, execute=execute, board=board)
+
+
+def rerun(key: str, raw_queries, lang: str, summary: str, params, scope: Scope, *, layout=None, board: bool = False):
+    """A saved view re-run with the viewer's control choices applied as parameters of its bound query (#238): `(generation, accepted parameters)`. No model call, no write. `layout` (#362,
+    WS10) is the viewer's own layout edits to a board, ops over the saved Lang, applied before the choices. `board` draws a Stack in its board form (#362, WS11)."""
+    from . import generation as generation_module
+
+    return generation_module.rerun(key, raw_queries, lang, summary, params, scope, layout=layout, board=board)
+
+
+def steer(utterance: str, key: str, raw_queries, lang: str, summary: str, params: dict, layout: list, scope: Scope):
+    """What a person said in the conversation, read as an edit to the board in front of them (#362, WS10): the board's state (choices, picks, layout) changes and the board is drawn again in place.
+    One model call turns the words into edits the board's own description bounds; everything else is the re-run path (no query, no rebuild). Returns a `Steered`: `not_for_board` when the message
+    is a question (nothing changed), `read` for "what is filtered?", `steered` with the generation to draw and the state to keep, or `refused` with the reason. Nothing is written."""
+    from . import steering as steer_module
+
+    return steer_module.steer(utterance, key, raw_queries, lang, summary, params, layout, scope)
+
+
+def max_queries(sources: int = 1) -> int:
+    """How many queries one generation may hold: up to `query.MAX_QUERIES` over the one integration the person picked, and `query.MULTI_MAX_QUERIES` when it is answered across several (#285)."""
+    from . import query
+
+    return query.MULTI_MAX_QUERIES if sources > 1 else query.MAX_QUERIES
+
+
+def check_example(key, queries: list[dict], lang: str) -> tuple[list[dict], list[str]]:
+    """An authored worked example held to the live declarations (the help guide, #239): (the queries as the person reads them, problems). The queries and the dashboard go through
+    exactly the checks a model's reply does, against the integration's registered schema, so an example the schema has since outgrown is a problem here, never silently shown."""
+    from . import generation
+
+    keys = [key] if isinstance(key, str) else list(key)  # one integration's key, or the keys of a cross-integration example (#285)
+    found = [get(k) for k in keys]
+    for k, one in zip(keys, found):
+        if one is None:
+            return [], [f"integration {k!r} is not registered"]
+    parsed, _, problems = generation._check({"queries": queries, "lang": lang}, found if len(found) > 1 else found[0], None)
+    return [q.describe() for q in parsed], problems

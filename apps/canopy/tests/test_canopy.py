@@ -1,0 +1,843 @@
+"""Canopy door, registry, and control. The collector is not asked to publish."""
+import io
+import json
+import re
+import sys
+import uuid
+import zipfile
+
+from django.db import connection
+from django.test import Client, TestCase, SimpleTestCase, override_settings
+
+from apps.canopy import credentials, services
+from config.doors import shared_cookie_domain
+from apps.canopy.models import ControlCommand, DeviceCredential, GeneratedDashboard, NotificationRoute, Twin
+from config.testkit import ADDRESS, PASSWORD, World, member
+
+HOST = "canopy.test"
+
+
+def setUpModule():
+    """The publish trigger accepts canopy_app only. Create that role outside the test transaction."""
+    with connection.cursor() as cursor:
+        cursor.execute("SELECT rolsuper FROM pg_roles WHERE rolname = current_user")
+        row = cursor.fetchone()
+        if row is None or not row[0]:
+            return
+        cursor.execute("SELECT 1 FROM pg_roles WHERE rolname = 'canopy_app'")
+        if cursor.fetchone() is None:
+            cursor.execute("CREATE ROLE canopy_app NOLOGIN")
+        cursor.execute("GRANT canopy_app TO CURRENT_USER")
+        cursor.execute("GRANT SELECT, INSERT ON public.control_command TO canopy_app")
+        cursor.execute(
+            "GRANT UPDATE (status, published_at, cancelled_at) ON public.control_command TO canopy_app"
+        )
+        cursor.execute("GRANT SELECT ON public.control_endpoint, public.registry_device TO canopy_app")
+        cursor.execute("GRANT INSERT ON public.control_command_audit TO canopy_app")
+
+
+def _count(sql):
+    with connection.cursor() as cursor:
+        cursor.execute(sql)
+        return cursor.fetchone()[0]
+
+
+def _audits(command_id=None):
+    with connection.cursor() as cursor:
+        if command_id is None:
+            cursor.execute(
+                "SELECT event, error_class, command_snapshot::text FROM control_command_audit ORDER BY id"
+            )
+        else:
+            cursor.execute(
+                """SELECT event, error_class, command_snapshot::text FROM control_command_audit
+                   WHERE command_id = %s ORDER BY id""",
+                [command_id],
+            )
+        return cursor.fetchall()
+
+
+def _plant(owner, location):
+    services.create_device_type(owner, key="meter", label="Meter")
+    gateway = services.create_gateway(owner, location_id=location.pk, identifier="gw-1")
+    device = services.create_device(
+        owner, device_type_key="meter", gateway_id=gateway.pk, identifier="dev-1", control_enabled=True,
+    )
+    twin = services.create_twin(owner, location_id=location.pk, label="North twin")
+    return gateway, device, twin
+
+
+class CookieDomainTests(SimpleTestCase):
+    def test_stack_parent_is_shared_and_the_bare_zone_is_not(self):
+        self.assertEqual(
+            shared_cookie_domain("canopy.client.jstem.io", "agora.client.jstem.io"),
+            ".client.jstem.io",
+        )
+        self.assertEqual(shared_cookie_domain("canopy.jstem.io", "agora.jstem.io"), "")
+        self.assertEqual(shared_cookie_domain("localhost", "localhost"), "")
+        self.assertEqual(shared_cookie_domain("", "agora.client.jstem.io"), "")
+
+
+class CredentialTests(SimpleTestCase):
+    def test_mqtt_hash_verifies_and_does_not_keep_the_password(self):
+        password = credentials.new_mqtt_password()
+        digest = credentials.hash_mqtt_password(password)
+        self.assertTrue(digest.startswith("$7$"))
+        self.assertNotIn(password, digest)
+        self.assertTrue(credentials.verify_mqtt_password(password, digest))
+        self.assertFalse(credentials.verify_mqtt_password("nope", digest))
+
+    def test_the_username_carries_the_generation(self):
+        self.assertEqual(credentials.mqtt_username("gw-01", 3), "gw-01~3")
+
+
+@override_settings(CANOPY_HOST=HOST, ALLOWED_HOSTS=[HOST, "localhost", "127.0.0.1"])
+class DoorTests(TestCase):
+    def test_each_host_serves_only_its_own_door(self):
+        self.assertEqual(self.client.get("/healthz", HTTP_HOST=HOST).status_code, 200)
+        self.assertEqual(self.client.get("/sites/", HTTP_HOST=HOST).status_code, 404)
+        self.assertEqual(self.client.get("/people/", HTTP_HOST=HOST).status_code, 404)
+        self.assertEqual(self.client.get("/.well-known/openid-configuration", HTTP_HOST=HOST).status_code, 404)
+        self.assertEqual(self.client.get("/local-access/", HTTP_HOST=HOST).status_code, 404)
+        self.assertEqual(self.client.get("/registry/gateways/", HTTP_HOST="localhost").status_code, 404)
+        self.assertEqual(self.client.get("/", HTTP_HOST="localhost").status_code, 302)
+
+    def test_sign_on_at_the_canopy_door_is_the_accounts_login(self):
+        world = World()
+        anonymous = self.client.get("/", HTTP_HOST=HOST)
+        self.assertEqual(anonymous.status_code, 302)
+        self.assertIn("/login/", anonymous["Location"])
+        signed = self.client.post(
+            "/login/", {"email": world.olive.email, "password": PASSWORD}, HTTP_HOST=HOST,
+        )
+        self.assertEqual(signed.status_code, 302)
+        home = self.client.get("/", HTTP_HOST=HOST)
+        self.assertContains(home, "Canopy")
+        agora = self.client.get("/", HTTP_HOST="localhost")
+        self.assertContains(agora, "People")
+        self.assertNotContains(agora, "Add gateway")
+
+    def test_a_site_manager_is_turned_away(self):
+        world = World()
+        manager = member(world.olive, world.acme, "sam@acme.example", (world.north, "agora.site_manager"))
+        self.client.force_login(manager)
+        self.assertEqual(self.client.get("/", HTTP_HOST=HOST).status_code, 403)
+        self.assertEqual(services.list_gateways(manager), [])
+
+    def test_the_owner_can_add_a_gateway_from_the_door(self):
+        world = World()
+        self.client.force_login(world.olive)
+        response = self.client.post(
+            "/registry/gateways/",
+            {"location_id": str(world.loc_north.pk), "identifier": "door-gw"},
+            HTTP_HOST=HOST,
+        )
+        self.assertEqual(response.status_code, 302)
+        self.assertEqual([row.identifier for row in services.list_gateways(world.olive)], ["door-gw"])
+
+    def test_a_stored_canopy_role_does_not_admit_anyone(self):
+        world = World()
+        legacy = member(world.olive, world.acme, "legacy@acme.example", (world.acme_root, "canopy.admin"))
+        self.client.force_login(legacy)
+        self.assertEqual(self.client.get("/", HTTP_HOST=HOST).status_code, 403)
+        self.assertFalse(services.reachable(legacy))
+
+    def test_the_door_registers_the_in_scope_records_and_delivers_the_bundle(self):
+        world = World()
+        self.client.force_login(world.olive)
+        self.assertEqual(self.client.post(
+            "/registry/device-types/", {"key": "meter", "label": "Meter"}, HTTP_HOST=HOST,
+        ).status_code, 302)
+        self.assertEqual(self.client.post(
+            "/registry/gateways/",
+            {"location_id": str(world.loc_north.pk), "identifier": "door-gw"},
+            HTTP_HOST=HOST,
+        ).status_code, 302)
+        gateway = services.list_gateways(world.olive)[0]
+        self.assertEqual(self.client.post(
+            "/registry/devices/",
+            {"device_type": "meter", "gateway_id": gateway.pk, "identifier": "door-dev", "control_enabled": "on"},
+            HTTP_HOST=HOST,
+        ).status_code, 302)
+        device = services.list_devices(world.olive)[0]
+        self.assertEqual(self.client.post(
+            "/registry/twins/",
+            {"location_id": str(world.loc_north.pk), "label": "Door twin"},
+            HTTP_HOST=HOST,
+        ).status_code, 302)
+        twin = services.list_twins(world.olive)[0]
+        self.assertEqual(self.client.post(
+            "/registry/sensors/",
+            {"device_id": device.pk, "twin_id": twin.pk, "key": "temp"},
+            HTTP_HOST=HOST,
+        ).status_code, 302)
+        self.assertEqual(self.client.post(
+            "/registry/metrics/",
+            {"device_type": "meter", "key": "temp", "unit": "C"},
+            HTTP_HOST=HOST,
+        ).status_code, 302)
+        self.assertEqual(self.client.post(
+            "/registry/thresholds/",
+            {"twin_id": twin.pk, "metric_key": "temp", "lower": "1", "upper": "9"},
+            HTTP_HOST=HOST,
+        ).status_code, 302)
+        self.assertEqual(self.client.post(
+            "/registry/targets/",
+            {"tenant_id": str(world.acme.pk), "address": "ops@acme.example"},
+            HTTP_HOST=HOST,
+        ).status_code, 302)
+        threshold = services.list_thresholds(world.olive)[0]
+        target = services.list_notification_targets(world.olive)[0]
+        self.assertEqual(self.client.post(
+            "/registry/routes/",
+            {"threshold_id": threshold.pk, "target_id": target.pk},
+            HTTP_HOST=HOST,
+        ).status_code, 302)
+        home = self.client.get("/", HTTP_HOST=HOST)
+        self.assertContains(home, "door-dev temp")
+        self.assertContains(home, "ops@acme.example")
+        bundle = self.client.post("/grafana/", HTTP_HOST=HOST)
+        self.assertEqual(bundle["Content-Type"], "application/zip")
+        archive = zipfile.ZipFile(io.BytesIO(bundle.content))
+        self.assertIn("ops@acme.example", archive.read("provisioning/alerting/canopy.yaml").decode())
+        self.assertIn("grafana_ro", archive.read("provisioning/datasources/canopy.yaml").decode())
+        issued = self.client.post("/registry/credentials/", {"device_id": device.pk}, HTTP_HOST=HOST)
+        self.assertIn("no-store", issued["Cache-Control"])
+        secret = re.search(r'id="issued-secret">([^<]+)', issued.content.decode()).group(1)
+        self.assertNotContains(self.client.get("/", HTTP_HOST=HOST), secret)
+        hooked = self.client.post(
+            "/registry/webhooks/", {"device_id": device.pk, "source_key": "plant"}, HTTP_HOST=HOST,
+        )
+        token = re.search(r'id="issued-secret">([^<]+)', hooked.content.decode()).group(1)
+        self.assertNotContains(self.client.get("/", HTTP_HOST=HOST), token)
+
+    def test_the_door_submits_the_control_schema_and_parameters(self):
+        world = World()
+        self.client.force_login(world.olive)
+        _gateway, device, _twin = _plant(world.olive, world.loc_north)
+        blank = self.client.post(
+            "/control/endpoints/",
+            {
+                "device_id": device.pk, "endpoint_key": "set-point", "parameter_schema": "",
+                "min_tier": "tenant_admin", "ack_timeout_seconds": "30", "active": "on",
+            },
+            HTTP_HOST=HOST,
+        )
+        self.assertContains(blank, "parameter_schema")
+        schema = {"fields": {"setpoint": {"type": "integer", "min": 0, "max": 10}}}
+        declared = self.client.post(
+            "/control/endpoints/",
+            {
+                "device_id": device.pk, "endpoint_key": "set-point",
+                "parameter_schema": json.dumps(schema), "min_tier": "tenant_admin",
+                "ack_timeout_seconds": "30", "active": "on",
+            },
+            HTTP_HOST=HOST,
+        )
+        self.assertEqual(declared.status_code, 302)
+        drafted = self.client.post(
+            "/control/drafts/",
+            {
+                "device_id": device.pk, "endpoint_key": "set-point",
+                "parameters": json.dumps({"setpoint": 4}), "reason": "evening",
+            },
+            HTTP_HOST=HOST,
+        )
+        self.assertEqual(drafted.status_code, 302)
+        self.assertEqual(ControlCommand.objects.get().parameters, {"setpoint": 4})
+
+
+class RegistryTests(TestCase):
+    def test_a_registry_write_does_not_insert_telemetry(self):
+        world = World()
+        before = _count("SELECT count(*) FROM telemetry_measurement")
+        _gateway, device, twin = _plant(world.olive, world.loc_north)
+        sensor = services.create_sensor(world.olive, device_id=device.pk, key="temp", twin_id=twin.pk)
+        self.assertEqual(_count("SELECT count(*) FROM telemetry_measurement"), before)
+        with connection.cursor() as cursor:
+            cursor.execute(
+                """INSERT INTO telemetry_measurement (sensor_id, metric, ts, twin_id, value)
+                   VALUES (%s, 'temp', now(), %s, 21.5)""",
+                [sensor.pk, twin.pk],
+            )
+            cursor.execute("SELECT sensor_id FROM telemetry_measurement")
+            self.assertEqual(cursor.fetchone()[0], sensor.pk)
+        self.assertEqual(services.measurements(world.olive, twin.pk)[0]["value"], 21.5)
+
+    def test_another_tenant_and_an_anonymous_caller_see_nothing(self):
+        world = World()
+        _plant(world.olive, world.loc_north)
+        _tenant, gina, _root = world.second_tenant()
+        self.assertEqual(services.list_gateways(gina), [])
+        self.assertEqual(services.list_devices(None), [])
+        with self.assertRaises(services.Missing):
+            services.create_gateway(gina, location_id=world.loc_north.pk, identifier="other")
+
+    def test_a_new_bind_on_an_archived_site_is_refused_and_the_old_one_still_lists(self):
+        world = World()
+        gateway, _device, _twin = _plant(world.olive, world.loc_north)
+        from apps.locations import services as locations
+        locations.archive_location(world.olive, world.loc_north)
+        self.assertEqual(services.list_gateways(world.olive), [gateway])
+        with self.assertRaises(services.Missing):
+            services.create_gateway(world.olive, location_id=world.loc_north.pk, identifier="gw-2")
+
+    def test_a_credential_is_stored_as_a_digest(self):
+        world = World()
+        _gateway, device, _twin = _plant(world.olive, world.loc_north)
+        password = services.issue_device_credential(world.olive, device.pk)
+        with connection.cursor() as cursor:
+            cursor.execute("SELECT credential_digest FROM registry_device_credential WHERE device_id = %s", [device.pk])
+            digest = cursor.fetchone()[0]
+        self.assertTrue(digest.startswith("$7$"))
+        self.assertNotIn(password, digest)
+        files = services.broker_files(world.olive)
+        self.assertIn("user agora-collector", files["acl"])
+        self.assertIn("topic write canopy/cmd/#", files["acl"])
+        self.assertIn("topic read canopy/cmd/dev-1/#", files["acl"])
+        self.assertNotIn(password, files["passwd"])
+
+    def test_broker_files_use_an_existing_username(self):
+        world = World()
+        _gateway, device, _twin = _plant(world.olive, world.loc_north)
+        digest = credentials.hash_mqtt_password("device-secret")
+        DeviceCredential.objects.create(device=device, credential_digest=digest)
+        files = services.broker_files(world.olive)
+        username = "dev-1~1"
+        self.assertIn(f"{username}:{digest}", files["passwd"].splitlines())
+        self.assertNotIn(f"{device.identifier}:{digest}", files["passwd"].splitlines())
+        self.assertIn(f"user {username}", files["acl"].splitlines())
+        self.assertNotIn(f"user {device.identifier}", files["acl"].splitlines())
+        self.assertIn("topic read canopy/cmd/dev-1/#", files["acl"].splitlines())
+
+
+class ControlTests(TestCase):
+    def _endpoint(self, owner, device, **extra):
+        return services.declare_endpoint(
+            owner, device_id=device.pk, endpoint_key="set-point", parameter_schema={"fields": {}},
+            min_tier="tenant_admin", ack_timeout_seconds=30, active=True, **extra,
+        )
+
+    def test_publish_marks_one_row_and_does_not_dial_mqtt(self):
+        world = World()
+        _gateway, device, twin = _plant(world.olive, world.loc_north)
+        sensor = services.create_sensor(world.olive, device_id=device.pk, key="temp", twin_id=twin.pk)
+        with connection.cursor() as cursor:
+            cursor.execute(
+                """INSERT INTO telemetry_measurement (sensor_id, metric, ts, twin_id, value)
+                   VALUES (%s, 'temp', now(), %s, 21.5)""",
+                [sensor.pk, twin.pk],
+            )
+        self._endpoint(world.olive, device)
+        command = services.draft_command(
+            world.olive, device_id=device.pk, endpoint_key="set-point", parameters={}, reason="evening setback",
+        )
+        self.assertEqual(float(command.pre_state_snapshot["temp"]["value"]), 21.5)
+        published = services.publish_command(world.olive, command.pk)
+        self.assertEqual(published.status, "published")
+        self.assertEqual(float(published.pre_state_snapshot["temp"]["value"]), 21.5)
+        self.assertIsNotNone(published.published_at)
+        self.assertEqual(_count("SELECT count(*) FROM control_command WHERE status = 'published'"), 1)
+        rows = _audits(command.pk)
+        self.assertEqual([(event, error) for event, error, _snapshot in rows], [("drafted", None), ("published", None)])
+        self.assertEqual(json.loads(rows[0][2]), {"endpoint_key": "set-point", "parameters": {}})
+        self.assertEqual(json.loads(rows[1][2]), {"endpoint_key": "set-point", "topic": "canopy/cmd/dev-1/set-point"})
+        self.assertFalse(any(name.startswith("paho") for name in sys.modules))
+
+    def test_disabled_control_expired_draft_and_a_low_tier_are_denied(self):
+        world = World()
+        _gateway, device, _twin = _plant(world.olive, world.loc_north)
+        device.control_enabled = False
+        device.save(update_fields=["control_enabled"])
+        self._endpoint(world.olive, device)
+        with self.assertRaises(services.Refused) as caught:
+            services.draft_command(
+                world.olive, device_id=device.pk, endpoint_key="set-point", parameters={}, reason="no",
+            )
+        self.assertEqual(caught.exception.error_class, "control_disabled")
+        self.assertEqual(_count("SELECT count(*) FROM control_command"), 0)
+        self.assertEqual(_audits()[0][0], "denied")
+
+        device.control_enabled = True
+        device.save(update_fields=["control_enabled"])
+        expired_id = uuid.uuid4()
+        with connection.cursor() as cursor:
+            cursor.execute(
+                """INSERT INTO control_command (
+                       id, device_id, endpoint_key, actor_sub, topic, parameters, pre_state_snapshot,
+                       reason, status, created_at, expires_at
+                   ) VALUES (
+                       %s, %s, 'set-point', %s, 'canopy/cmd/dev-1/set-point', '{}'::jsonb, '{}'::jsonb,
+                       'stale', 'draft', now() - interval '10 minutes', now() - interval '1 minute'
+                   )""",
+                [expired_id, device.pk, str(world.olive.pk)],
+            )
+        with self.assertRaises(services.Refused) as expired:
+            services.publish_command(world.olive, expired_id)
+        self.assertEqual(expired.exception.error_class, "draft_expired")
+        self.assertEqual(ControlCommand.objects.get(pk=expired_id).status, "draft")
+
+        admin = member(world.olive, world.acme, "ada@acme.example", (world.acme_root, "agora.tenant_admin"))
+        services.declare_endpoint(
+            world.olive, device_id=device.pk, endpoint_key="owner-only", parameter_schema={"fields": {}},
+            min_tier="tenant_owner", ack_timeout_seconds=30, active=True,
+        )
+        with self.assertRaises(services.Refused) as low:
+            services.draft_command(
+                admin, device_id=device.pk, endpoint_key="owner-only", parameters={}, reason="admin try",
+            )
+        self.assertEqual(low.exception.error_class, "tier_insufficient")
+
+    def test_an_owner_elsewhere_cannot_clear_an_owner_only_endpoint_here(self):
+        world = World()
+        _gateway, home, _twin = _plant(world.olive, world.loc_north)
+        globex, gina, groot = world.second_tenant()
+        from apps.access import services as access
+        from apps.access.resolver import AccessResolver
+        from apps.locations import services as locations
+        access.invite_member(gina, globex, world.olive.email, world.olive.name)
+        access.grant_role(gina, world.olive, groot, "agora.tenant_admin")
+        self.assertEqual(AccessResolver().access_for(world.olive.pk)[0], "tenant_owner")
+        site = locations.create_site(gina, globex, "production_site", name="Globex North", **ADDRESS)
+        gateway = services.create_gateway(gina, location_id=site.pk, identifier="gw-g")
+        device = services.create_device(
+            gina, device_type_key="meter", gateway_id=gateway.pk, identifier="dev-g", control_enabled=True,
+        )
+        services.declare_endpoint(
+            gina, device_id=device.pk, endpoint_key="owner-only", parameter_schema={"fields": {}},
+            min_tier="tenant_owner", ack_timeout_seconds=30, active=True,
+        )
+        services.declare_endpoint(
+            gina, device_id=device.pk, endpoint_key="admin-ok", parameter_schema={"fields": {}},
+            min_tier="tenant_admin", ack_timeout_seconds=30, active=True,
+        )
+        with self.assertRaises(services.Refused) as drafted:
+            services.draft_command(
+                world.olive, device_id=device.pk, endpoint_key="owner-only", parameters={}, reason="from home",
+            )
+        self.assertEqual(drafted.exception.error_class, "tier_insufficient")
+        command = services.draft_command(
+            gina, device_id=device.pk, endpoint_key="owner-only", parameters={}, reason="local owner",
+        )
+        with self.assertRaises(services.Refused) as published:
+            services.publish_command(world.olive, command.pk)
+        self.assertEqual(published.exception.error_class, "tier_insufficient")
+        self.assertEqual(ControlCommand.objects.get(pk=command.pk).status, "draft")
+        admin_command = services.draft_command(
+            world.olive, device_id=device.pk, endpoint_key="admin-ok", parameters={}, reason="admin here",
+        )
+        self.assertEqual(services.publish_command(world.olive, admin_command.pk).status, "published")
+        services.declare_endpoint(
+            world.olive, device_id=home.pk, endpoint_key="owner-only", parameter_schema={"fields": {}},
+            min_tier="tenant_owner", ack_timeout_seconds=30, active=True,
+        )
+        home_command = services.draft_command(
+            world.olive, device_id=home.pk, endpoint_key="owner-only", parameters={}, reason="owns this tenant",
+        )
+        self.assertEqual(services.publish_command(world.olive, home_command.pk).status, "published")
+
+    def test_a_secret_parameter_and_a_step_up_endpoint_are_refused(self):
+        world = World()
+        _gateway, device, _twin = _plant(world.olive, world.loc_north)
+        self._endpoint(world.olive, device)
+        with self.assertRaises(services.Refused) as secret:
+            services.draft_command(
+                world.olive, device_id=device.pk, endpoint_key="set-point",
+                parameters={"password": "hunter2"}, reason="leak",
+            )
+        self.assertEqual(secret.exception.error_class, "credential_in_body")
+        snapshots = " ".join(row[2] or "" for row in _audits())
+        self.assertNotIn("hunter2", snapshots)
+
+        services.declare_endpoint(
+            world.olive, device_id=device.pk, endpoint_key="step", parameter_schema={"fields": {}},
+            min_tier="tenant_admin", ack_timeout_seconds=30, active=True, step_up_required=True,
+        )
+        with self.assertRaises(services.Refused) as stepped:
+            services.draft_command(
+                world.olive, device_id=device.pk, endpoint_key="step", parameters={}, reason="now",
+            )
+        self.assertEqual(stepped.exception.error_class, "step_up_required")
+
+
+class GrafanaTests(TestCase):
+    def test_the_bundle_uses_grafana_ro_and_tombstones_a_removed_twin(self):
+        world = World()
+        _gateway, _device, twin = _plant(world.olive, world.loc_north)
+        files = services.generate_grafana(world.olive)
+        rendered = "\n".join(files.values())
+        self.assertIn("grafana_ro", rendered)
+        self.assertNotIn("financial", rendered)
+        self.assertNotIn("people", rendered)
+        self.assertEqual(GeneratedDashboard.objects.count(), 1)
+        Twin.objects.filter(pk=twin.pk).delete()
+        again = services.generate_grafana(world.olive)
+        self.assertIn('"delete": true', again["dashboards/tombstones.json"])
+        self.assertEqual(GeneratedDashboard.objects.count(), 0)
+
+
+def _measure(sensor_id, twin_id, metric, value, *, age="0 seconds"):
+    with connection.cursor() as cursor:
+        cursor.execute(
+            """INSERT INTO telemetry_measurement (sensor_id, metric, ts, twin_id, value)
+               VALUES (%s, %s, now() - %s::interval, %s, %s)""",
+            [sensor_id, metric, age, twin_id, value],
+        )
+
+
+def _force_sensor(device, twin, key, sensor_id):
+    """Insert a sensor at an id from the device sequence, then keep the sensor sequence ahead of it."""
+    with connection.cursor() as cursor:
+        cursor.execute(
+            """
+            INSERT INTO registry_sensor (id, device_id, twin_id, key)
+            OVERRIDING SYSTEM VALUE
+            VALUES (%s, %s, %s, %s)
+            """,
+            [sensor_id, device.pk, twin.pk, key],
+        )
+        cursor.execute(
+            "SELECT setval(pg_get_serial_sequence('registry_sensor', 'id'), (SELECT MAX(id) FROM registry_sensor))"
+        )
+
+
+def _draft_snapshot(owner, device):
+    services.declare_endpoint(
+        owner, device_id=device.pk, endpoint_key="set-point", parameter_schema={"fields": {}},
+        min_tier="tenant_admin", ack_timeout_seconds=30, active=True,
+    )
+    return services.draft_command(
+        owner, device_id=device.pk, endpoint_key="set-point", parameters={}, reason="compare readings",
+    ).pre_state_snapshot
+
+
+class TelemetryScopeTests(TestCase):
+    def test_pre_state_uses_this_devices_sensors_when_ids_overlap_across_sites(self):
+        world = World()
+        _gateway, north, north_twin = _plant(world.olive, world.loc_north)
+        south_gateway = services.create_gateway(world.olive, location_id=world.loc_south.pk, identifier="gw-south")
+        south = services.create_device(
+            world.olive, device_type_key="meter", gateway_id=south_gateway.pk,
+            identifier="dev-south", control_enabled=True,
+        )
+        south_twin = services.create_twin(world.olive, location_id=world.loc_south.pk, label="South twin")
+        _force_sensor(south, south_twin, "temp", north.pk)
+        _measure(north.pk, south_twin.pk, "temp", 999)
+        _measure(north.pk, south_twin.pk, "leak", 7)
+        north_sensor = services.create_sensor(world.olive, device_id=north.pk, key="temp", twin_id=north_twin.pk)
+        self.assertNotEqual(north_sensor.pk, north.pk)
+        _measure(north_sensor.pk, north_twin.pk, "temp", 21.5, age="5 minutes")
+        snapshot = _draft_snapshot(world.olive, north)
+        self.assertEqual(set(snapshot), {"temp"})
+        self.assertEqual(float(snapshot["temp"]["value"]), 21.5)
+
+    def test_pre_state_uses_this_devices_sensors_when_ids_overlap_across_tenants(self):
+        world = World()
+        _gateway, device, twin = _plant(world.olive, world.loc_north)
+        globex, gina, _root = world.second_tenant()
+        from apps.locations import services as locations
+        site = locations.create_site(gina, globex, "production_site", name="Globex North", **ADDRESS)
+        gateway = services.create_gateway(gina, location_id=site.pk, identifier="gw-g")
+        other = services.create_device(
+            gina, device_type_key="meter", gateway_id=gateway.pk, identifier="dev-g", control_enabled=True,
+        )
+        other_twin = services.create_twin(gina, location_id=site.pk, label="Globex twin")
+        _force_sensor(other, other_twin, "temp", device.pk)
+        _measure(device.pk, other_twin.pk, "temp", 999)
+        _measure(device.pk, other_twin.pk, "leak", 7)
+        sensor = services.create_sensor(world.olive, device_id=device.pk, key="temp", twin_id=twin.pk)
+        self.assertNotEqual(sensor.pk, device.pk)
+        _measure(sensor.pk, twin.pk, "temp", 18.25, age="5 minutes")
+        snapshot = _draft_snapshot(world.olive, device)
+        self.assertEqual(set(snapshot), {"temp"})
+        self.assertEqual(float(snapshot["temp"]["value"]), 18.25)
+
+
+class NotificationScopeTests(TestCase):
+    def test_a_foreign_target_is_rejected_and_stays_out_of_the_bundle(self):
+        world = World()
+        _gateway, _device, twin = _plant(world.olive, world.loc_north)
+        services.create_metric(world.olive, device_type_key="meter", key="temp", unit="C")
+        threshold = services.set_threshold(
+            world.olive, twin_id=twin.pk, metric_key="temp", lower=1, upper=9,
+        )
+        globex, gina, _root = world.second_tenant()
+        foreign = services.create_notification_target(
+            gina, tenant_id=globex.pk, address="pager@globex.example",
+        )
+        with self.assertRaises(services.Missing):
+            services.route_threshold(world.olive, threshold_id=threshold.pk, target_id=foreign.pk)
+        with self.assertRaises(services.Missing):
+            services.create_notification_target(
+                world.olive, tenant_id=globex.pk, address="olive@acme.example",
+            )
+        self.assertEqual(NotificationRoute.objects.count(), 0)
+        NotificationRoute.objects.create(threshold=threshold, target=foreign)
+        leaked = "\n".join(services.generate_grafana(world.olive).values())
+        self.assertNotIn("pager@globex.example", leaked)
+        own = services.create_notification_target(
+            world.olive, tenant_id=world.acme.pk, address="ops@acme.example",
+        )
+        services.route_threshold(world.olive, threshold_id=threshold.pk, target_id=own.pk)
+        rendered = "\n".join(services.generate_grafana(world.olive).values())
+        self.assertIn("ops@acme.example", rendered)
+        self.assertNotIn("pager@globex.example", rendered)
+
+
+class CanopyRoleScopeTests(TestCase):
+    def test_an_owner_who_is_a_site_manager_elsewhere_stays_in_the_owner_scope(self):
+        world = World()
+        _gateway, acme_device, acme_twin = _plant(world.olive, world.loc_north)
+        services.issue_device_credential(world.olive, acme_device.pk)
+        services.create_metric(world.olive, device_type_key="meter", key="temp", unit="C")
+        acme_threshold = services.set_threshold(
+            world.olive, twin_id=acme_twin.pk, metric_key="temp", lower=1, upper=9,
+        )
+        acme_target = services.create_notification_target(
+            world.olive, tenant_id=world.acme.pk, address="ops@acme.example",
+        )
+        services.route_threshold(
+            world.olive, threshold_id=acme_threshold.pk, target_id=acme_target.pk,
+        )
+        services.declare_endpoint(
+            world.olive, device_id=acme_device.pk, endpoint_key="set-point",
+            parameter_schema={"fields": {}}, min_tier="tenant_admin",
+            ack_timeout_seconds=30, active=True,
+        )
+        acme_draft = services.draft_command(
+            world.olive, device_id=acme_device.pk, endpoint_key="set-point",
+            parameters={}, reason="acme draft",
+        )
+
+        globex, gina, _root = world.second_tenant()
+        from apps.access import services as access
+        from apps.access.resolver import AccessResolver
+        from apps.locations import services as locations
+        access.invite_member(gina, globex, world.olive.email, world.olive.name)
+        site = locations.create_site(gina, globex, "production_site", name="Globex North", **ADDRESS)
+        access.grant_role(gina, world.olive, site.node, "agora.site_manager")
+        # The highest role anywhere is still tenant owner, and the site-manager
+        # grant still carries update at that site. Neither one opens Canopy there.
+        self.assertEqual(AccessResolver().access_for(world.olive.pk)[0], "tenant_owner")
+        self.assertTrue(access.can(world.olive, globex, "data.update", site.node))
+
+        gateway = services.create_gateway(gina, location_id=site.pk, identifier="gw-g")
+        device = services.create_device(
+            gina, device_type_key="meter", gateway_id=gateway.pk, identifier="dev-g", control_enabled=True,
+        )
+        twin = services.create_twin(gina, location_id=site.pk, label="Globex twin")
+        services.create_sensor(gina, device_id=device.pk, key="temp", twin_id=twin.pk)
+        services.issue_device_credential(gina, device.pk)
+        before = DeviceCredential.objects.get(device=device).credential_digest
+        globex_threshold = services.set_threshold(
+            gina, twin_id=twin.pk, metric_key="temp", lower=1, upper=9,
+        )
+        foreign = services.create_notification_target(
+            gina, tenant_id=globex.pk, address="pager@globex.example",
+        )
+        services.route_threshold(gina, threshold_id=globex_threshold.pk, target_id=foreign.pk)
+        services.declare_endpoint(
+            gina, device_id=device.pk, endpoint_key="set-point",
+            parameter_schema={"fields": {}}, min_tier="tenant_admin",
+            ack_timeout_seconds=30, active=True,
+        )
+        draft = services.draft_command(
+            gina, device_id=device.pk, endpoint_key="set-point", parameters={}, reason="globex draft",
+        )
+
+        self.assertEqual({row.identifier for row in services.list_devices(world.olive)}, {"dev-1"})
+        self.assertEqual({row.identifier for row in services.list_gateways(world.olive)}, {"gw-1"})
+        self.assertNotIn(twin.pk, {row.pk for row in services.list_twins(world.olive)})
+        self.assertEqual(services.measurements(world.olive, acme_twin.pk), [])
+        with self.assertRaises(services.Missing):
+            services.measurements(world.olive, twin.pk)
+        bound = {loc.pk for loc in services.actor_locations(world.olive)}
+        self.assertIn(world.loc_north.pk, bound)
+        self.assertNotIn(site.pk, bound)
+        self.assertEqual({row.pk for row in services.list_commands(world.olive)}, {acme_draft.pk})
+
+        files = services.broker_files(world.olive)
+        self.assertIn("dev-1~1", files["passwd"])
+        self.assertNotIn("dev-g~1", files["passwd"])
+        self.assertNotIn("dev-g", files["acl"])
+        bundle = "\n".join(services.generate_grafana(world.olive).values())
+        self.assertIn("North twin", bundle)
+        self.assertIn("ops@acme.example", bundle)
+        self.assertNotIn("Globex twin", bundle)
+        self.assertNotIn("pager@globex.example", bundle)
+
+        with self.assertRaises(services.Missing):
+            services.create_gateway(world.olive, location_id=site.pk, identifier="gw-olive")
+        with self.assertRaises(services.Missing):
+            services.issue_device_credential(world.olive, device.pk)
+        self.assertEqual(DeviceCredential.objects.get(device=device).credential_digest, before)
+        with self.assertRaises(services.Missing):
+            services.cancel_command(world.olive, draft.pk)
+        self.assertEqual(ControlCommand.objects.get(pk=draft.pk).status, "draft")
+        with self.assertRaises(services.Missing):
+            services.create_notification_target(
+                world.olive, tenant_id=globex.pk, address="olive@acme.example",
+            )
+        listed = {row.address for row in services.list_notification_targets(world.olive)}
+        self.assertIn("ops@acme.example", listed)
+        self.assertNotIn("pager@globex.example", listed)
+        self.assertEqual({tenant.pk for tenant in services.actor_tenants(world.olive)}, {world.acme.pk})
+
+        south = services.create_gateway(world.olive, location_id=world.loc_south.pk, identifier="gw-south")
+        self.assertEqual(south.location_id, world.loc_south.pk)
+        cancelled = services.cancel_command(world.olive, acme_draft.pk)
+        self.assertEqual(cancelled.status, "cancelled")
+        admin = member(world.olive, world.acme, "ada@acme.example", (world.acme_root, "agora.tenant_admin"))
+        self.assertIn("dev-1", {row.identifier for row in services.list_devices(admin)})
+        self.assertNotIn("dev-g", {row.identifier for row in services.list_devices(admin)})
+        self.assertIn(world.acme.pk, {tenant.pk for tenant in services.actor_tenants(admin)})
+        self.assertNotIn(globex.pk, {tenant.pk for tenant in services.actor_tenants(admin)})
+
+
+_CSRF = re.compile(r'name="csrfmiddlewaretoken" value="([^"]+)"')
+STACK_CANOPY = "canopy.acme.jstem.io"
+STACK_AGORA = "agora.acme.jstem.io"
+BARE_CANOPY = "canopy.jstem.io"
+BARE_AGORA = "agora.jstem.io"
+
+
+def _csrf(response):
+    match = _CSRF.search(response.content.decode())
+    if match is None:
+        raise AssertionError(response.status_code)
+    return match.group(1)
+
+
+def _browser_sends(cookie, host):
+    domain = cookie["domain"].lstrip(".")
+    if not domain:
+        return cookie["origin"] == host
+    return host == domain or host.endswith("." + domain)
+
+
+class Browser:
+    """A client that sends a cookie only when a browser would send it to that host."""
+
+    def __init__(self):
+        self.client = Client(enforce_csrf_checks=True)
+        self._jar = []
+
+    def _send(self, host):
+        self.client.cookies.clear()
+        for cookie in self._jar:
+            if _browser_sends(cookie, host.lower()):
+                self.client.cookies[cookie["key"]] = cookie["value"]
+
+    def _keep(self, response, host):
+        for morsel in response.cookies.values():
+            domain = (morsel["domain"] or "").lower()
+            self._jar = [
+                cookie for cookie in self._jar
+                if not (cookie["key"] == morsel.key and cookie["domain"] == domain)
+            ]
+            self._jar.append({
+                "key": morsel.key, "value": morsel.value, "domain": domain, "origin": host.lower(),
+            })
+
+    def get(self, path, host):
+        self._send(host)
+        response = self.client.get(path, HTTP_HOST=host)
+        self._keep(response, host)
+        return response
+
+    def post(self, path, data, host):
+        self._send(host)
+        response = self.client.post(path, data, HTTP_HOST=host)
+        self._keep(response, host)
+        return response
+
+    def sign_in(self, email, host):
+        page = self.get("/login/", host)
+        return self.post(
+            "/login/",
+            {"email": email, "password": PASSWORD, "csrfmiddlewaretoken": _csrf(page)},
+            host,
+        )
+
+
+@override_settings(
+    CANOPY_HOST=STACK_CANOPY,
+    ALLOWED_HOSTS=[STACK_CANOPY, STACK_AGORA, "localhost", "testserver"],
+    SESSION_COOKIE_DOMAIN=".acme.jstem.io",
+    CSRF_COOKIE_DOMAIN=".acme.jstem.io",
+)
+class SharedSessionTests(TestCase):
+    def test_owner_and_admin_cross_both_doors_and_a_site_manager_does_not(self):
+        world = World()
+        admin = member(world.olive, world.acme, "ada@acme.example", (world.acme_root, "agora.tenant_admin"))
+        manager = member(world.olive, world.acme, "sam@acme.example", (world.north, "agora.site_manager"))
+
+        from_agora = Browser()
+        self.assertEqual(from_agora.sign_in(world.olive.email, STACK_AGORA).status_code, 302)
+        session = next(cookie for cookie in from_agora._jar if cookie["key"] == "sessionid")
+        csrf_cookie = next(cookie for cookie in from_agora._jar if cookie["key"] == "csrftoken")
+        self.assertIn("acme.jstem.io", session["domain"])
+        self.assertIn("acme.jstem.io", csrf_cookie["domain"])
+        canopy = from_agora.get("/", STACK_CANOPY)
+        self.assertContains(canopy, "Add gateway")
+        created = from_agora.post(
+            "/registry/gateways/",
+            {
+                "location_id": str(world.loc_north.pk), "identifier": "from-agora",
+                "csrfmiddlewaretoken": _csrf(canopy),
+            },
+            STACK_CANOPY,
+        )
+        self.assertEqual(created.status_code, 302)
+        self.assertEqual([row.identifier for row in services.list_gateways(world.olive)], ["from-agora"])
+
+        from_canopy = Browser()
+        self.assertEqual(from_canopy.sign_in(world.olive.email, STACK_CANOPY).status_code, 302)
+        agora = from_canopy.get("/", STACK_AGORA)
+        self.assertContains(agora, "People")
+        self.assertNotContains(agora, "Add gateway")
+        self.assertEqual(from_canopy.post(
+            "/logout/", {"csrfmiddlewaretoken": _csrf(agora)}, STACK_AGORA,
+        ).status_code, 302)
+
+        admin_canopy = Browser()
+        self.assertEqual(admin_canopy.sign_in(admin.email, STACK_CANOPY).status_code, 302)
+        self.assertContains(admin_canopy.get("/", STACK_CANOPY), "Canopy")
+        self.assertEqual(admin_canopy.get("/", STACK_AGORA).status_code, 200)
+        admin_agora = Browser()
+        self.assertEqual(admin_agora.sign_in(admin.email, STACK_AGORA).status_code, 302)
+        self.assertEqual(admin_agora.get("/", STACK_CANOPY).status_code, 200)
+
+        turned_away = Browser()
+        self.assertEqual(turned_away.sign_in(manager.email, STACK_AGORA).status_code, 302)
+        self.assertEqual(turned_away.get("/", STACK_CANOPY).status_code, 403)
+        self.assertEqual(turned_away.get("/", STACK_AGORA).status_code, 200)
+        other_way = Browser()
+        self.assertEqual(other_way.sign_in(manager.email, STACK_CANOPY).status_code, 302)
+        self.assertEqual(other_way.get("/", STACK_CANOPY).status_code, 403)
+        self.assertEqual(other_way.get("/", STACK_AGORA).status_code, 200)
+
+
+@override_settings(
+    CANOPY_HOST=BARE_CANOPY,
+    ALLOWED_HOSTS=[BARE_CANOPY, BARE_AGORA, "localhost", "testserver"],
+    SESSION_COOKIE_DOMAIN=None,
+    CSRF_COOKIE_DOMAIN=None,
+)
+class HostOnlySessionTests(TestCase):
+    def test_a_host_only_cookie_does_not_open_the_other_door(self):
+        world = World()
+        from_canopy = Browser()
+        signed = from_canopy.sign_in(world.olive.email, BARE_CANOPY)
+        self.assertEqual(signed.status_code, 302)
+        session = next(cookie for cookie in from_canopy._jar if cookie["key"] == "sessionid")
+        self.assertEqual(session["domain"], "")
+        agora = from_canopy.get("/", BARE_AGORA)
+        self.assertEqual(agora.status_code, 302)
+        self.assertIn("/login/", agora["Location"])
+
+        from_agora = Browser()
+        self.assertEqual(from_agora.sign_in(world.olive.email, BARE_AGORA).status_code, 302)
+        canopy = from_agora.get("/", BARE_CANOPY)
+        self.assertEqual(canopy.status_code, 302)
+        self.assertIn("/login/", canopy["Location"])

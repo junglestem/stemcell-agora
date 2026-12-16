@@ -1,0 +1,108 @@
+{
+  "name": "Kpi",
+  "version": 1,
+  "kind": "component",
+  "layer": "board",
+  "composition": {
+    "tier": "board"
+  },
+  "domains": [
+    "devops",
+    "finance",
+    "prism",
+    "canopy"
+  ],
+  "surfaces": [
+    "integration"
+  ],
+  "summary": "A stat tile, only inside Kpis: one figure computed from a query's rows, optionally with a trend.",
+  "semantics": {
+    "purpose": "Show one total or count for a dataset as a headline tile. The figure is computed in the browser from the staged rows at render time; the generator never supplies it. A field with a currency is shown once per currency, never added across currencies.",
+    "use_when": [
+      "'How much is outstanding', 'how many are overdue', 'the largest invoice'.",
+      "With a Trend when the question asks how the figure moves."
+    ],
+    "avoid_when": [
+      "A figure the board shows twice: each headline tells the reader something the others do not.",
+      "The records themselves (Table)."
+    ]
+  },
+  "props": [
+    {
+      "name": "label",
+      "type": "text",
+      "required": true,
+      "description": "What is measured, no digits."
+    },
+    {
+      "name": "dataset",
+      "type": "dataset_ref",
+      "required": true,
+      "description": "The id of one of this generation's queries."
+    },
+    {
+      "name": "aggregate",
+      "type": "enum",
+      "values": [
+        "count",
+        "sum",
+        "max",
+        "min"
+      ],
+      "required": true,
+      "description": "count needs no field; sum, max and min need a numeric field."
+    },
+    {
+      "name": "field",
+      "type": "field_ref",
+      "of": "dataset",
+      "required": false,
+      "description": "The numeric field to aggregate; omit for count.",
+      "required_when": {
+        "aggregate": [
+          "sum",
+          "max",
+          "min"
+        ]
+      },
+      "field_types": [
+        "decimal",
+        "integer"
+      ]
+    },
+    {
+      "name": "format",
+      "type": "enum",
+      "values": [
+        "number",
+        "compact"
+      ],
+      "required": false,
+      "description": "number (default) writes the figure in full; compact shortens it (1.2K, 3.4M). A figure with a currency keeps its code either way."
+    },
+    {
+      "name": "hint",
+      "type": "text",
+      "required": false,
+      "description": "A short subtitle, no digits (for example 'Past due only')."
+    },
+    {
+      "name": "chart",
+      "type": "part",
+      "holds": [
+        "Trend"
+      ],
+      "required": false,
+      "description": "At most one Trend: the figure per date, drawn as a sparkline in the tile."
+    }
+  ],
+  "fact_rendering": [
+    "age",
+    "mode"
+  ],
+  "empty_behavior": "A query that matched nothing shows a count of zero and no amounts; one with nothing staged yet shows 'no data yet'. A trend needs at least two dates; with fewer it is left off.",
+  "stale_behavior": "A dataset whose staged facts are older than twice their cadence renders as stale, with its age.",
+  "examples": [
+    "root = Dashboard([section])\nsection = Section(\"Overdue\", [strip, row])\nrow = Row([card])\ncard = Card(\"Invoices\", [table], \"full\")\ntable = Table(\"overdue\", [number])\nnumber = Column(\"number\")\nstrip = Kpis([total, trendy])\ntrendy = Kpi(\"Invoices overdue\", \"overdue\", \"count\", null, null, \"Counted per due date\", spark)\nspark = Trend(\"due_date\")\ntotal = Kpi(\"Total outstanding\", \"overdue\", \"sum\", \"balance\", \"compact\")"
+  ]
+}

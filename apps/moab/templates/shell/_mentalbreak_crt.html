@@ -1,0 +1,42 @@
+{% load static %}
+{# The Mental Break monitor (#333): a flat, straight-on chalk drawing of an old tube monitor's FRONT (no perspective, no top or sides), drawn on the board and as large as the board area allows, so the live game screen is as big as it can be. Only a thin chalk bezel and a narrow control strip frame the screen: three chalk speaker buttons at the left (mute, volume down, volume up: the game's volume only, #365), the jungleSTEM mark (the app's own logo asset, in chalk) at the centre, the chalk power symbol at the right. There is NO text on the monitor (the buttons are named by aria-label, never drawn). The strokes are CSS-bordered boxes put through the shared chalk filter (_mentalbreak.html: a slow wobble and a fine grain), so the frame stretches to any viewport and keeps a hand-drawn line; the buttons, the mark and the power symbol are small fixed drawings in the strip. The screen is a LIVE rectangle hosting the game in an iframe. The chalk power button, with its lit LED, closes the game, as does Escape (mentalbreak.js); the board behind does NOT close it on a click. Chalk tone follows the theme (shell.css, --mb-chalk): beige on a dark board, a deeper sepia-tan on a light one. The caption under the drawing is outside the monitor. #}
+<div id="mb-crt" class="mb-crt" hidden data-sound-on="{% static 'shell/audio/tv-on.mp3' %}" data-sound-off="{% static 'shell/audio/tv-off.mp3' %}">
+  <div class="mb-board"></div>
+  <section class="mb-tv" role="dialog" aria-modal="true" aria-label="Mental Break monitor" tabindex="-1" data-power="off">
+    <div class="mb-chalklayer" aria-hidden="true"><i class="mb-edge mb-edge-a"></i><i class="mb-edge mb-edge-b"></i><i class="mb-rim"></i><i class="mb-rule"></i></div>
+    <div class="mb-screen" id="mb-screen">
+      <iframe id="mb-frame" class="mb-frame" title="Game" src="about:blank" allow="autoplay"></iframe>
+      <div class="mb-glass" aria-hidden="true"></div>
+      {# the on-screen display (#365): a TV-style volume bar over the picture for a moment after a volume button; chalk blocks and a speaker icon, no text. mentalbreak.js fills it in and fades it; it is a live region so the level is also spoken. #}
+      <div class="mb-osd" id="mb-osd" data-show="false" data-icon="high" role="status" aria-live="polite">
+        <svg class="mb-osd-icon" viewBox="0 0 48 48" width="40" height="40" aria-hidden="true" focusable="false"><g filter="url(#mb-chalk-fine)" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M8 19 H14 L22 12 V36 L14 29 H8 Z"/><path class="osd-x" d="M28 19 L38 29 M38 19 L28 29"/><path class="osd-w1" d="M28 18 A9 9 0 0 1 28 30"/><path class="osd-w2" d="M33 12 A17 17 0 0 1 33 36"/></g></svg>
+        <span class="mb-osd-bar" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></span>
+      </div>
+    </div>
+    <div class="mb-strip">
+      <div class="mb-vol" role="group" aria-label="Game volume">
+        <button type="button" id="mb-vol-mute" class="mb-volbtn" data-vol="mute" aria-label="Mute the game" title="Mute the game" aria-pressed="false"><svg viewBox="0 0 48 48" width="44" height="44" aria-hidden="true" focusable="false"><g filter="url(#mb-chalk-fine)" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M8 19 H14 L22 12 V36 L14 29 H8 Z"/><path d="M28 19 L38 29 M38 19 L28 29"/></g></svg></button>
+        <button type="button" id="mb-vol-down" class="mb-volbtn" data-vol="down" aria-label="Game volume down" title="Game volume down"><svg viewBox="0 0 48 48" width="44" height="44" aria-hidden="true" focusable="false"><g filter="url(#mb-chalk-fine)" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M8 19 H14 L22 12 V36 L14 29 H8 Z"/><path d="M28 18 A9 9 0 0 1 28 30"/></g></svg></button>
+        <button type="button" id="mb-vol-up" class="mb-volbtn" data-vol="up" aria-label="Game volume up" title="Game volume up"><svg viewBox="0 0 48 48" width="44" height="44" aria-hidden="true" focusable="false"><g filter="url(#mb-chalk-fine)" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M8 19 H14 L22 12 V36 L14 29 H8 Z"/><path d="M28 18 A9 9 0 0 1 28 30"/><path d="M33 12 A17 17 0 0 1 33 36"/></g></svg></button>
+      </div>
+      {# the jungleSTEM mark: the logo asset's alpha is a mask, the chalk rect is drawn through it, so the mark takes the chalk's tone in both themes #}
+      <svg class="mb-mark" viewBox="0 0 180 58" width="180" height="58" aria-hidden="true" focusable="false">
+        <defs><mask id="mb-logo-mask" maskUnits="userSpaceOnUse" x="0" y="0" width="180" height="58" style="mask-type:alpha"><image href="{% static 'shell/img/junglestem-logo.png' %}" x="0" y="0" width="180" height="58" preserveAspectRatio="xMidYMid meet"/></mask></defs>
+        <rect x="0" y="0" width="180" height="58" fill="currentColor" mask="url(#mb-logo-mask)" filter="url(#mb-chalk-fine)" opacity=".92"/>
+      </svg>
+      <button type="button" id="mb-power" class="mb-power" aria-label="Power off: close the game" title="Power off (Esc)">
+        <svg viewBox="0 0 48 48" width="48" height="48" aria-hidden="true" focusable="false"><g filter="url(#mb-chalk-fine)" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M15.5 12.5 A15 15 0 1 0 32.5 12.5"/><path d="M24 5 V25"/></g></svg>
+      </button>
+      <span class="mb-led" aria-hidden="true"></span>
+    </div>
+    <p class="mb-caption" id="mb-caption"><strong id="mb-caption-title"></strong> <span id="mb-caption-controls"></span> <em>Esc or the power button turns it off.</em></p>
+  </section>
+  {# The arcade initials prompt (#363): shown over the monitor only on the public board, after a game ends with a score, and only then. It is a sibling of the monitor, not part of it: the monitor itself carries no text. #}
+  <form id="mb-initials" class="mb-initials" role="dialog" aria-modal="true" aria-labelledby="mb-in-title" autocomplete="off" novalidate hidden>
+    <p class="mb-in-title" id="mb-in-title">Score <strong id="mb-in-score"></strong></p>
+    <label class="mb-in-label" for="mb-in-input">Enter your initials</label>
+    <input type="text" id="mb-in-input" class="mb-in-input" maxlength="3" minlength="3" pattern="[A-Za-z]{3}" inputmode="text" autocapitalize="characters" spellcheck="false" aria-describedby="mb-in-error">
+    <p class="mb-in-error" id="mb-in-error" role="alert"></p>
+    <div class="mb-in-actions"><button type="submit" class="mb-in-post">Post</button><button type="button" class="mb-in-skip" id="mb-in-skip">Skip</button></div>
+  </form>
+</div>

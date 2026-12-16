@@ -1,0 +1,47 @@
+{
+  "name": "Dashboard",
+  "version": 1,
+  "kind": "component",
+  "layer": "board",
+  "composition": {
+    "tier": "board"
+  },
+  "domains": [
+    "devops",
+    "finance",
+    "prism",
+    "canopy"
+  ],
+  "surfaces": [
+    "integration"
+  ],
+  "summary": "The root of a board: an optional FilterBar first, then Sections, laid out as one full-screen grid.",
+  "semantics": {
+    "purpose": "Hold one board. A board is the answer to a data question with several parts (headline numbers, a chart, a table): it is composed as one grid whose widgets all read the queries of the same answer, so the figures agree across widgets.",
+    "use_when": [
+      "A data question with several parts: 'how are we doing on overdue invoices', 'give me the picture of spend this quarter'.",
+      "The viewer wants to walk the data, not read a sentence about it."
+    ],
+    "avoid_when": [
+      "One number, one chart or one table answers the question (a Stack).",
+      "A question about the current state of a system, not rows of data."
+    ]
+  },
+  "props": [
+    {
+      "name": "children",
+      "type": "children",
+      "holds": [
+        "FilterBar",
+        "Section"
+      ],
+      "required": true,
+      "description": "An optional FilterBar first, then one to four Sections, listed in reading order."
+    }
+  ],
+  "empty_behavior": "A board whose sections hold nothing draws an empty-board note.",
+  "stale_behavior": "Carries no data of its own: the widgets it holds show their own freshness.",
+  "examples": [
+    "root = Dashboard([section])\nsection = Section(\"Overdue\", [row])\nrow = Row([card])\ncard = Card(\"Overdue invoices\", [table], \"full\")\ntable = Table(\"overdue\", [number, client])\nnumber = Column(\"number\")\nclient = Column(\"client_name\")"
+  ]
+}

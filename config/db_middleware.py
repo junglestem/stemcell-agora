@@ -1,4 +1,4 @@
-"""Only Agora serves requests until the module ports add their own doors."""
+"""Keep module connections confined to their host door."""
 from contextlib import ExitStack
 
 from django.core.exceptions import ImproperlyConfigured
@@ -9,7 +9,7 @@ from config.db_router import WEB_ROLES
 
 def refuse_module_query(execute, sql, params, many, context):
     alias = context["connection"].alias
-    raise ImproperlyConfigured(f"An Agora request attempted SQL on {alias}")
+    raise ImproperlyConfigured(f"This door attempted SQL on {alias}")
 
 
 class AgoraDatabaseBoundary:
@@ -18,7 +18,10 @@ class AgoraDatabaseBoundary:
 
     def __call__(self, request):
         with ExitStack() as stack:
-            for alias in WEB_ROLES.keys() - {"agora_app"}:
+            allowed = {"agora_app"}
+            if getattr(request, "urlconf", None) == "apps.moab.door":
+                allowed.update({"moab_app", "moab_ro"})
+            for alias in WEB_ROLES.keys() - allowed:
                 if alias in connections:
                     stack.enter_context(connections[alias].execute_wrapper(refuse_module_query))
             return self.get_response(request)

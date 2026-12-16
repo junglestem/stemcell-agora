@@ -1,0 +1,24 @@
+{
+  "name": "SectionTitle",
+  "version": 1,
+  "kind": "component",
+  "composition": {"tier": "free"},
+  "domains": ["devops", "finance", "prism", "canopy"],
+  "surfaces": ["composer", "integration"],
+  "summary": "A heading that introduces a group of components, with an optional one-line subtitle.",
+  "semantics": {
+    "purpose": "Name the question a view answers and orient the reader. Carries only literal text, never a fact.",
+    "use_when": ["First component of nearly every view.", "Separating two groups of related items."],
+    "avoid_when": ["To state a measured value (use MetricTile or a fact-bound item).", "Text containing digits or measurements: the validator rejects them."]
+  },
+  "props": [
+    {"name": "text", "type": "text", "required": true, "description": "The heading. Short, no digits."},
+    {"name": "subtitle", "type": "text", "required": false, "description": "One line of context, no digits."}
+  ],
+  "fact_rendering": [],
+  "empty_behavior": "Renders the heading alone when the subtitle is omitted.",
+  "stale_behavior": "Not fact-bound; never stale.",
+  "examples": [
+    "root = Stack([title])\ntitle = SectionTitle(\"Is everything up?\", \"Health of the monitored sites\")"
+  ]
+}

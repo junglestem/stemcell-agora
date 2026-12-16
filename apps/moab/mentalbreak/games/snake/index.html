@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Snake</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <script src="../../bridge.js"></script>
+  <link rel="stylesheet" href="../../game.css">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <div class="wrapper">
+    <div class="game-details">
+      <span class="score">Score: 0</span>
+      <span class="high-score">High Score: 0</span>
+    </div>
+    <div class="board-frame">
+      <div class="play-board"></div>
+      <div class="message" role="status" aria-live="polite">
+        <strong class="message-title">Snake</strong>
+        <span class="message-text">Press an arrow key to start. P pauses.</span>
+      </div>
+    </div>
+  </div>
+  <script>
+    // the game reports each score through a page event; the bridge hands it to the monitor, which keeps the best (in this browser only)
+    document.addEventListener("snake-score", function (e) { MentalBreak.score(e.detail); });
+  </script>
+  <script src="script.js"></script>
+</body>
+</html>

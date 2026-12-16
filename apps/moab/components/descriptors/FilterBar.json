@@ -1,0 +1,48 @@
+{
+  "name": "FilterBar",
+  "version": 1,
+  "kind": "component",
+  "layer": "board",
+  "composition": {
+    "tier": "board"
+  },
+  "domains": [
+    "devops",
+    "finance",
+    "prism",
+    "canopy"
+  ],
+  "surfaces": [
+    "integration"
+  ],
+  "requires_saved_view": true,
+  "summary": "A bar of the board's filters (period, date range, dimension pickers), right after the header.",
+  "semantics": {
+    "purpose": "Hold the board's filter controls in one place, above the sections: a period, a date range, dimension pickers. Only a signed-in viewer is offered it: a filter re-runs the saved view over the staged snapshot, and a view that is not saved has nothing to re-run.",
+    "use_when": [
+      "A board over rows with a date field the viewer will want to narrow (a period or a range) or a dimension to slice by (a client, a status)."
+    ],
+    "avoid_when": [
+      "A board with nothing to filter by.",
+      "An anonymous viewer's board."
+    ]
+  },
+  "props": [
+    {
+      "name": "filters",
+      "type": "children",
+      "holds": [
+        "PeriodPicker",
+        "DateRangeFilter",
+        "SelectFilter"
+      ],
+      "required": true,
+      "description": "The filters, in the order they are drawn."
+    }
+  ],
+  "empty_behavior": "A bar whose controls cannot re-run shows them disabled and says why.",
+  "stale_behavior": "Carries no data of its own: the widgets it holds show their own freshness.",
+  "examples": [
+    "root = Dashboard([bar, section])\nbar = FilterBar([period])\nperiod = PeriodPicker(\"overdue\", \"due_date\")\nsection = Section(\"Overdue\", [row])\nrow = Row([card])\ncard = Card(\"Invoices\", [table], \"full\")\ntable = Table(\"overdue\", [number])\nnumber = Column(\"number\")"
+  ]
+}

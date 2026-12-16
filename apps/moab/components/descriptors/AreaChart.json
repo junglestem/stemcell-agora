@@ -1,0 +1,73 @@
+{
+  "name": "AreaChart",
+  "version": 1,
+  "kind": "component",
+  "composition": {"tier": "evidence"},
+  "domains": [
+    "devops",
+    "prism",
+    "canopy"
+  ],
+  "summary": "A line chart of one measured quantity over a window with the area beneath the line filled: the timestamped points of one series endpoint, with the series' age and mode. Same data binding and window vocabulary as SeriesChart; the fill makes volume or magnitude over time the thing the eye reads.",
+  "semantics": {
+    "purpose": "Show how one quantity moved over the window the question named, drawn as a filled area (a magnitude or volume over time: traffic, queue depth, usage). The points are read from the series endpoint at render time; the composer supplies only the label, the endpoint, the window name and, when the points are rolled up, the bucket. Never a number. One AreaChart is one series. A short record is drawn as it is, with no interpolation; a missing reading breaks the area.",
+    "use_when": [
+      "'Area chart of X', 'filled chart of X', 'show X as an area'.",
+      "A magnitude or volume over a window where the filled shape helps (traffic, usage, backlog), when the catalog marks the endpoint as a series."
+    ],
+    "avoid_when": [
+      "The question just asks to graph, chart or plot X, or for a trend (SeriesChart: the default form).",
+      "Several series to compare (MultiSeriesChart: filled areas of overlapping series hide each other).",
+      "The current value only (MetricTile).",
+      "Endpoints the catalog does not mark as series.",
+      "More than eight series in one view: the render cap counts every series-bound component."
+    ]
+  },
+  "props": [
+    {
+      "name": "label",
+      "type": "text",
+      "required": true,
+      "description": "What is plotted, no digits."
+    },
+    {
+      "name": "fact",
+      "type": "fact_ref",
+      "required": true,
+      "accepts": [
+        "metric.number"
+      ],
+      "series": true,
+      "description": "A series endpoint key (the catalog marks these `series`)."
+    },
+    {
+      "name": "window",
+      "type": "enum",
+      "required": false,
+      "default": "hour",
+      "description": "The window drawn, named in the question's own words and resolved in the asking user's local time, read in UTC: a lookback of ANY length (last_<count>_<unit>, the count and unit spelled in words, e.g. last_six_hours, last_ninety_minutes, last_three_days; an exact hour, day or week is hour, day or week), or a named window (today, yesterday, since_morning, since_noon, since_noon_today, last_week), or a since_<clock> token for an arbitrary time. Never substitute a different window for the one asked. Defaults to hour.",
+      "vocabulary": "window"
+    },
+    {
+      "name": "bucket",
+      "type": "enum",
+      "required": false,
+      "values": [
+        "auto",
+        "five_minutes",
+        "fifteen_minutes",
+        "hour"
+      ],
+      "description": "How to roll the points up from the window start. Omitted, the points stay as recorded. auto follows the window length: five minutes through two hours, fifteen minutes through twelve hours, an hour after that."
+    }
+  ],
+  "fact_rendering": [
+    "age",
+    "mode"
+  ],
+  "empty_behavior": "With no points in the window, renders 'no points in this window yet' and, when history exists but starts later than the window, when it begins.",
+  "stale_behavior": "A series whose newest point is older than twice its cadence renders as stale, with its newest point's age.",
+  "examples": [
+    "root = Stack([c])\nc = AreaChart(\"Main site response time\", \"devops.junglestem-com.http.latency\", \"day\")"
+  ]
+}

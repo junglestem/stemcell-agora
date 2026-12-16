@@ -1,0 +1,102 @@
+{
+  "name": "Donut",
+  "version": 1,
+  "kind": "component",
+  "layer": "board",
+  "composition": {
+    "tier": "board"
+  },
+  "domains": [
+    "devops",
+    "finance",
+    "prism",
+    "canopy"
+  ],
+  "surfaces": [
+    "integration"
+  ],
+  "summary": "Parts of a whole as a ring, with a legend and each part's share; the total in the middle.",
+  "semantics": {
+    "purpose": "Show how a whole divides, only while the parts are few (five or fewer): by status, by kind. Zero and negative parts are left out and said so; past eight parts the smallest are gathered into 'other'.",
+    "use_when": [
+      "'What share is in each state', 'split of spend by category'."
+    ],
+    "avoid_when": [
+      "More than five parts (Bars).",
+      "Parts that are not a whole (averages, largest values)."
+    ]
+  },
+  "props": [
+    {
+      "name": "dataset",
+      "type": "dataset_ref",
+      "required": true,
+      "description": "The id of one of this generation's queries."
+    },
+    {
+      "name": "category",
+      "type": "field_ref",
+      "of": "dataset",
+      "required": true,
+      "description": "The field the rows are grouped by, one part per value.",
+      "field_types": [
+        "string",
+        "enum",
+        "date",
+        "boolean"
+      ]
+    },
+    {
+      "name": "aggregate",
+      "type": "enum",
+      "values": [
+        "count",
+        "sum"
+      ],
+      "required": true,
+      "description": "count the rows per part, or sum a numeric field."
+    },
+    {
+      "name": "field",
+      "type": "field_ref",
+      "of": "dataset",
+      "required": false,
+      "description": "The numeric field to aggregate; omit for count.",
+      "required_when": {
+        "aggregate": [
+          "sum"
+        ]
+      },
+      "field_types": [
+        "decimal",
+        "integer"
+      ]
+    },
+    {
+      "name": "format",
+      "type": "enum",
+      "values": [
+        "number",
+        "compact"
+      ],
+      "required": false,
+      "description": "number (default) writes the figure in full; compact shortens it (1.2K, 3.4M). A figure with a currency keeps its code either way."
+    },
+    {
+      "name": "centerLabel",
+      "type": "text",
+      "required": false,
+      "description": "What the total in the middle is of, no digits (for example 'Invoices')."
+    }
+  ],
+  "fact_rendering": [
+    "age",
+    "mode"
+  ],
+  "empty_behavior": "A query that matched nothing shows 'no matching rows'; one with nothing staged yet shows 'no data yet'.",
+  "stale_behavior": "A dataset whose staged facts are older than twice their cadence renders as stale, with its age.",
+  "examples": [
+    "root = Dashboard([section])\nsection = Section(\"Overdue\", [row])\nrow = Row([card])\ncard = Card(\"Overdue by age\", [ring], \"full\")\nring = Donut(\"overdue\", \"bucket\", \"count\", null, null, \"Invoices\")"
+  ],
+  "selects": "category"
+}

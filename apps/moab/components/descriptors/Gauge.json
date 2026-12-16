@@ -1,0 +1,90 @@
+{
+  "name": "Gauge",
+  "version": 1,
+  "kind": "component",
+  "composition": {"tier": "evidence"},
+  "domains": [
+    "devops",
+    "prism",
+    "canopy"
+  ],
+  "summary": "One measured number drawn as a dial against its range: the current value of a metric fact, with an optional lower bound, upper bound and target, each itself a fact, and the value's age and mode. A value within its target reads as ok, beyond it as over.",
+  "semantics": {
+    "purpose": "Show where one quantity stands against its limits: a disk or queue against its capacity, a latency against its threshold. The value, and each bound and target, is pulled from a metric fact at render time; the composer supplies endpoints only, never a number. With no `min` the scale starts at zero; with no `max` it runs to a round figure just above the value and the target (a metric in percent runs to one hundred) and the gauge says the scale was set from the reading. `direction` says which side of the target is good.",
+    "use_when": [
+      "'How full is X', 'how close is X to its limit', 'is X within its threshold', 'X against its target'.",
+      "A monitoring threshold: the value, and the threshold or capacity as its own metric endpoint."
+    ],
+    "avoid_when": [
+      "The value alone with no range or target (MetricTile).",
+      "How the value moved over time (SeriesChart).",
+      "Up/down state (HealthItem).",
+      "Anything money-related.",
+      "A bound or target the catalog has no metric endpoint for: never invent one."
+    ]
+  },
+  "props": [
+    {
+      "name": "label",
+      "type": "text",
+      "required": true,
+      "description": "What is measured, no digits."
+    },
+    {
+      "name": "fact",
+      "type": "fact_ref",
+      "required": true,
+      "accepts": [
+        "metric.number"
+      ],
+      "description": "The metric endpoint whose current value is drawn."
+    },
+    {
+      "name": "target",
+      "type": "fact_ref",
+      "required": false,
+      "accepts": [
+        "metric.number"
+      ],
+      "description": "A metric endpoint holding the target or threshold the value is judged against. Omitted, the gauge draws the value and judges nothing."
+    },
+    {
+      "name": "direction",
+      "type": "enum",
+      "required": false,
+      "default": "lower_is_better",
+      "values": [
+        "lower_is_better",
+        "higher_is_better"
+      ],
+      "description": "Which side of the target is good: lower_is_better for latency, errors, usage; higher_is_better for headroom, uptime. Only meaningful with a target."
+    },
+    {
+      "name": "max",
+      "type": "fact_ref",
+      "required": false,
+      "accepts": [
+        "metric.number"
+      ],
+      "description": "A metric endpoint holding the scale's upper bound (a capacity or limit). Omitted, the scale is set from the reading."
+    },
+    {
+      "name": "min",
+      "type": "fact_ref",
+      "required": false,
+      "accepts": [
+        "metric.number"
+      ],
+      "description": "A metric endpoint holding the scale's lower bound. Omitted, the scale starts at zero."
+    }
+  ],
+  "fact_rendering": [
+    "age",
+    "mode"
+  ],
+  "empty_behavior": "With no value fact yet staged, renders a dash and 'no data yet'. A bound that has no fact yet is left off the dial and said to be missing.",
+  "stale_behavior": "A value or bound older than twice its cadence renders as stale, with its last value and age.",
+  "examples": [
+    "root = Stack([g])\ng = Gauge(\"Main site latency\", \"devops.junglestem-com.http.latency\", \"devops.vault.http.latency\", \"lower_is_better\")"
+  ]
+}

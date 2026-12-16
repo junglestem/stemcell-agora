@@ -1,0 +1,24 @@
+{
+  "name": "NoteCard",
+  "version": 1,
+  "kind": "component",
+  "composition": {"tier": "notes"},
+  "domains": ["devops", "finance", "prism", "canopy"],
+  "surfaces": ["composer", "integration"],
+  "summary": "A short literal note: context, a caveat, or an explanation that something is unavailable.",
+  "semantics": {
+    "purpose": "Say something in words when no fact fits, including why a question cannot be answered for this viewer.",
+    "use_when": ["Explaining a limit (for example: that data is not available to this role).", "A caveat beside other components."],
+    "avoid_when": ["Stating any measured value, count or date: those must come from bound facts, and digits are rejected."]
+  },
+  "props": [
+    {"name": "text", "type": "text", "required": true, "description": "The note, no digits."},
+    {"name": "tone", "type": "enum", "required": false, "values": ["info", "warning", "refusal"], "description": "Visual tone; default info."}
+  ],
+  "fact_rendering": [],
+  "empty_behavior": "Always renders its text.",
+  "stale_behavior": "Not fact-bound; never stale.",
+  "examples": [
+    "root = Stack([n])\nn = NoteCard(\"That view is not available to your role.\", \"refusal\")"
+  ]
+}

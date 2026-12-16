@@ -1,0 +1,91 @@
+{
+  "name": "StatTile",
+  "version": 2,
+  "kind": "component",
+  "composition": {"tier": "headline", "hero": true},
+  "domains": [
+    "devops",
+    "finance",
+    "prism",
+    "canopy"
+  ],
+  "surfaces": [
+    "integration"
+  ],
+  "summary": "One figure computed from a query's rows: how many there are, or the sum, largest or smallest of a numeric field. Money is never mixed across currencies. Optionally with a sparkline of the same figure per date.",
+  "semantics": {
+    "purpose": "Show one total or count for a dataset. The figure is computed in the browser from the staged rows at render time; the generator never supplies it. A field with a currency is shown once per currency.",
+    "use_when": [
+      "'How many are overdue', 'what is the total outstanding'.",
+      "With a `trend` date field when the question asks how the figure moves ('invoices per day, and how many overall')."
+    ],
+    "avoid_when": [
+      "The records themselves (DataTable).",
+      "Breaking a total down by a category (BarChart)."
+    ]
+  },
+  "props": [
+    {
+      "name": "label",
+      "type": "text",
+      "required": true,
+      "description": "What is measured, no digits."
+    },
+    {
+      "name": "dataset",
+      "type": "dataset_ref",
+      "required": true,
+      "description": "The id of one of this generation's queries."
+    },
+    {
+      "name": "aggregate",
+      "type": "enum",
+      "values": [
+        "count",
+        "sum",
+        "max",
+        "min"
+      ],
+      "required": true,
+      "description": "count needs no field; sum, max and min need a numeric field."
+    },
+    {
+      "name": "field",
+      "type": "field_ref",
+      "of": "dataset",
+      "field_types": [
+        "decimal",
+        "integer"
+      ],
+      "required": false,
+      "required_when": {
+        "aggregate": [
+          "sum",
+          "max",
+          "min"
+        ]
+      },
+      "description": "The numeric field to aggregate; omit for count."
+    },
+    {
+      "name": "trend",
+      "type": "field_ref",
+      "of": "dataset",
+      "field_types": [
+        "date"
+      ],
+      "required": false,
+      "description": "A date field of the query: a sparkline of the same figure (count, or the sum, largest or smallest of the field) per date, drawn inside the tile. Omitted, the tile is the figure alone."
+    }
+  ],
+  "fact_rendering": [
+    "age",
+    "mode"
+  ],
+  "empty_behavior": "A query that matched nothing renders a count of zero and no amounts; one with nothing staged yet renders 'no data yet'. A trend needs at least two dates; with fewer it is left off.",
+  "stale_behavior": "A dataset whose staged facts are older than twice their cadence renders as stale, with its age.",
+  "examples": [
+    "root = Stack([s])\ns = StatTile(\"Total outstanding\", \"overdue\", \"sum\", \"balance\")",
+    "root = Stack([s])\ns = StatTile(\"Invoices overdue\", \"overdue\", \"count\", null, \"due_date\")"
+  ]
+}

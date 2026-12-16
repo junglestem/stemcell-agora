@@ -1,0 +1,76 @@
+{
+  "name": "DateRangeFilter",
+  "version": 1,
+  "kind": "component",
+  "layer": "board",
+  "composition": {
+    "tier": "board"
+  },
+  "domains": [
+    "devops",
+    "finance",
+    "prism",
+    "canopy"
+  ],
+  "surfaces": [
+    "integration"
+  ],
+  "control": {
+    "param": "range",
+    "bind": "dataset",
+    "views": [
+      "Kpi",
+      "TimeSeries",
+      "Bars",
+      "Leaderboard",
+      "Donut",
+      "Table"
+    ],
+    "binding": "saved_view"
+  },
+  "requires_saved_view": true,
+  "summary": "Two date inputs (from, to) over a date field of a query: every widget that reads the query narrows to those days.",
+  "semantics": {
+    "purpose": "Let the viewer pick any stretch of days, where the PeriodPicker offers only the trailing week, month, quarter or year. It carries no data and holds no query: a choice is a parameter of the saved view's bound query (a `gte` and/or `lte` condition on the date field), applied to the staged snapshot on the server, and every widget redraws from it. No model is called and no live source is queried.",
+    "use_when": [
+      "A board over dated rows where the viewer will want a specific span: 'show me March', 'between the two audits'."
+    ],
+    "avoid_when": [
+      "A query with no date field.",
+      "A board that already has a PeriodPicker over the same field: one date control per query."
+    ]
+  },
+  "props": [
+    {
+      "name": "dataset",
+      "type": "dataset_ref",
+      "required": true,
+      "description": "The id of the query the board's widgets read; the range narrows it."
+    },
+    {
+      "name": "field",
+      "type": "field_ref",
+      "of": "dataset",
+      "required": true,
+      "description": "The date field of that query the range is counted on.",
+      "field_types": [
+        "date"
+      ]
+    },
+    {
+      "name": "label",
+      "type": "text",
+      "required": false,
+      "description": "What the inputs change, no digits (default 'Dates')."
+    }
+  ],
+  "fact_rendering": [
+    "age",
+    "mode"
+  ],
+  "empty_behavior": "Draws its inputs whatever the widgets hold; a range with no rows is the widgets' own 'no matching rows'.",
+  "stale_behavior": "A dataset whose staged facts are older than twice their cadence renders as stale, with its age.",
+  "examples": [
+    "root = Dashboard([bar, section])\nbar = FilterBar([range])\nrange = DateRangeFilter(\"overdue\", \"due_date\")\nsection = Section(\"Overdue\", [row])\nrow = Row([card])\ncard = Card(\"Invoices\", [table], \"full\")\ntable = Table(\"overdue\", [number])\nnumber = Column(\"number\")"
+  ]
+}

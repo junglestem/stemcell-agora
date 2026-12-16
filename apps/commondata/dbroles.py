@@ -66,6 +66,7 @@ def relation_grants(table):
         "moab_local.leaderboard_boardstate", "moab_local.leaderboard_player",
         "moab_local.leaderboard_scoreevent", "moab_local.leaderboard_standing",
         "moab_local.shell_pin", "moab_local.shell_boardstate", "moab_local.shell_userpreference",
+        "moab_local.access_kiosksetting", "moab_local.shell_chessgame",
     }:
         give("moab_app", *DML)
     if table in KERNEL:
@@ -87,6 +88,8 @@ def relation_grants(table):
     if table == "telemetry_measurement":
         give("agora_collector", "INSERT")
     if table in REGISTRY + CREDENTIALS + CONTACTS + ["control_endpoint"]:
+        give("canopy_app", *DML)
+    if table == "canopy_local.canopy_generated_dashboard":
         give("canopy_app", *DML)
     if table == "control_command":
         give("canopy_app", "SELECT", "INSERT")
@@ -311,7 +314,7 @@ def verify_view_dependencies(cursor, oid, name):
     """, (oid,))
     allowed = {name}
     if name in {"v_shared_facts", "v_operational_facts"}:
-        allowed.update((*FACTS, "v_shared_facts"))
+        allowed.update((*FACTS, "v_shared_facts", "tenancy_orgnode", "tenancy_tenant"))
     else:
         allowed.add(name.removeprefix("v_"))
     require(all(schema == "public" and table in allowed for schema, table in cursor.fetchall()),

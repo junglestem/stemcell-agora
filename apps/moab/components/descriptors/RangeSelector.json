@@ -1,0 +1,32 @@
+{
+  "name": "RangeSelector",
+  "version": 1,
+  "kind": "component",
+  "composition": {"tier": "free"},
+  "domains": ["devops", "prism", "canopy"],
+  "control": {"param": "window", "bind": "fact", "views": ["SeriesChart"], "binding": "saved_view"},
+  "requires_saved_view": true,
+  "summary": "A row of window buttons (hour, day, week and so on) that re-windows the SeriesCharts it names: choosing one re-runs their bound series query over that window.",
+  "semantics": {
+    "purpose": "Let the viewer change the time range of the series views in this answer without asking again. It carries no data and holds no query of its own: it names the series endpoints it governs, and a choice is sent to the server as a new window for the saved view's bound series query, which re-runs it through the same checks a fresh answer passes and draws the result. The charts it names must be in the same composition.",
+    "use_when": [
+      "'Show the latency and let me change the time range', 'an interactive history of X', 'chart X with a range picker'.",
+      "A telemetry question where the right window is not obvious and the viewer will want to move it."
+    ],
+    "avoid_when": [
+      "The question names the window and wants no controls (SeriesChart alone).",
+      "A series the composition does not draw: it must be bound by a SeriesChart here.",
+      "Anything but SeriesChart views: a range selector re-windows series only."
+    ]
+  },
+  "props": [
+    {"name": "label", "type": "text", "required": true, "description": "What the buttons change, no digits (for example 'Time range')."},
+    {"name": "series", "type": "fact_ref_list", "required": true, "accepts": ["metric.number"], "series": true, "description": "The series endpoint keys of the SeriesCharts in this composition whose window the buttons change."}
+  ],
+  "fact_rendering": ["age", "mode"],
+  "empty_behavior": "Draws the buttons whatever the charts hold; a window with no points is the chart's own 'no points in this window yet'.",
+  "stale_behavior": "Carries no value of its own; staleness is shown by the charts it governs.",
+  "examples": [
+    "root = Stack([r, c])\nr = RangeSelector(\"Time range\", [\"devops.junglestem-com.http.latency\"])\nc = SeriesChart(\"Main site response time\", \"devops.junglestem-com.http.latency\", \"hour\")"
+  ]
+}

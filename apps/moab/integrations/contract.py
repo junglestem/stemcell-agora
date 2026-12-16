@@ -21,7 +21,7 @@ from datetime import date
 from decimal import Decimal, InvalidOperation
 from typing import Mapping
 
-from .scope import Scope
+from ..scope import Scope
 
 from .schema import Entity, Field
 

@@ -1,0 +1,60 @@
+{
+  "name": "Table",
+  "version": 1,
+  "kind": "component",
+  "layer": "board",
+  "composition": {
+    "tier": "board",
+    "caps": {
+      "columns": 8,
+      "rows": 100
+    }
+  },
+  "domains": [
+    "devops",
+    "finance",
+    "prism",
+    "canopy"
+  ],
+  "surfaces": [
+    "integration"
+  ],
+  "summary": "The rows a query returned, as a sortable table with the chosen columns, a page at a time.",
+  "semantics": {
+    "purpose": "List records. Each Column names a field of the table's query; the viewer can sort by a column and page through the rows. A column may total itself (the totals row never adds across currencies).",
+    "use_when": [
+      "'Show me the overdue invoices': the records themselves.",
+      "Beside a Kpi or chart that summarises the same query."
+    ],
+    "avoid_when": [
+      "A single total or count (a Kpi).",
+      "A comparison across categories (Bars)."
+    ]
+  },
+  "props": [
+    {
+      "name": "dataset",
+      "type": "dataset_ref",
+      "required": true,
+      "description": "The id of one of this generation's queries."
+    },
+    {
+      "name": "columns",
+      "type": "children",
+      "holds": [
+        "Column"
+      ],
+      "required": true,
+      "description": "Columns in order; the decision column first, at most eight."
+    }
+  ],
+  "fact_rendering": [
+    "age",
+    "mode"
+  ],
+  "empty_behavior": "A query that matched nothing shows 'no matching rows'; one with nothing staged yet shows 'no data yet'.",
+  "stale_behavior": "A dataset whose staged facts are older than twice their cadence renders as stale, with its age.",
+  "examples": [
+    "root = Dashboard([section])\nsection = Section(\"Overdue\", [row])\nrow = Row([card])\ncard = Card(\"Overdue invoices\", [table], \"full\")\ntable = Table(\"overdue\", [number, client, balance])\nnumber = Column(\"number\", null, \"primary\")\nclient = Column(\"client_name\")\nbalance = Column(\"balance\", \"Owed\", \"number\", null, \"sum\")"
+  ]
+}

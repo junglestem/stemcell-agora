@@ -12,6 +12,8 @@ import warnings
 from pathlib import Path
 from urllib.parse import parse_qs, unquote, urlparse
 
+from config.doors import shared_cookie_domain
+
 BASE_DIR = Path(__file__).resolve().parent.parent
 
 
@@ -65,6 +67,14 @@ ALLOWED_HOSTS = [
     )
     if h
 ]
+# Empty unless this process is the Canopy door. The app stays installed either way (STD-ARCH-12).
+CANOPY_HOST = os.environ.get("CANOPY_HOST", "").strip().lower().split(":")[0]
+if CANOPY_HOST and CANOPY_HOST not in ALLOWED_HOSTS:
+    ALLOWED_HOSTS.append(CANOPY_HOST)
+
+MOAB_HOST = os.environ.get("MOAB_HOST", "").strip().lower().rstrip(".")
+if MOAB_HOST and MOAB_HOST not in ALLOWED_HOSTS:
+    ALLOWED_HOSTS.append(MOAB_HOST)
 
 INSTALLED_APPS = [
     "django.contrib.contenttypes",
@@ -91,6 +101,8 @@ INSTALLED_APPS = [
     "apps.console",
     # The engine tier (engines E2, #86): present only when listed. A kernel-only stack omits it and runs unchanged.
     "apps.workflow",
+    # Canopy (Phase C): twin registry, control drafts, Grafana bundle. Its door is CANOPY_HOST.
+    "apps.canopy",
 ]
 
 # Collector worker only. Canopy puts huey.contrib.djhuey on the shared list and requires REDIS_URL in every
@@ -116,6 +128,7 @@ if os.environ.get("AGORA_PROCESS_ROLE", "web") == "collector":
     }
 
 MIDDLEWARE = [
+    "apps.moab.middleware.MoabHostMiddleware",
     "config.db_middleware.AgoraDatabaseBoundary",
     "django.middleware.security.SecurityMiddleware",
     "whitenoise.middleware.WhiteNoiseMiddleware",  # serves collectstatic output (CSS, JS, logos) from gunicorn
@@ -124,6 +137,8 @@ MIDDLEWARE = [
     "django.middleware.csrf.CsrfViewMiddleware",
     "django.contrib.auth.middleware.AuthenticationMiddleware",
     "django.middleware.clickjacking.XFrameOptionsMiddleware",
+    # Last, so the session is already loaded. A Canopy host swaps the whole URLconf.
+    "apps.canopy.middleware.CanopyHostMiddleware",
 ]
 
 ROOT_URLCONF = "config.urls"
@@ -255,6 +270,21 @@ _issuer_host = urlparse(AGORA_ISSUER).hostname
 if _issuer_host and _issuer_host not in ALLOWED_HOSTS:
     ALLOWED_HOSTS.append(_issuer_host)
 
+# One session across agora.<stack>.jstem.io and a module door on that stack (OQ-G1). Local tests stay host-only.
+if MOAB_HOST and MOAB_HOST == _issuer_host:
+    raise RuntimeError("MOAB_HOST must differ from the Agora issuer host.")
+_canopy_cookie_domain = shared_cookie_domain(CANOPY_HOST, _issuer_host or "")
+_moab_cookie_domain = shared_cookie_domain(MOAB_HOST, _issuer_host or "")
+if _canopy_cookie_domain and _moab_cookie_domain and _canopy_cookie_domain != _moab_cookie_domain:
+    raise RuntimeError("CANOPY_HOST and MOAB_HOST must share one session parent with the Agora issuer.")
+if _canopy_cookie_domain:
+    SESSION_COOKIE_DOMAIN = _canopy_cookie_domain
+    CSRF_COOKIE_DOMAIN = _canopy_cookie_domain
+elif _moab_cookie_domain:
+    SESSION_COOKIE_DOMAIN = _moab_cookie_domain
+if CANOPY_HOST:
+    CSRF_TRUSTED_ORIGINS = [f"https://{CANOPY_HOST}"]
+
 OIDC_TOKEN_SECONDS = int(os.environ.get("OIDC_TOKEN_SECONDS", "300"))  # access and ID tokens: minutes, so revocation is prompt
 OIDC_RSA_PRIVATE_KEY = _secret("OIDC_RSA_PRIVATE_KEY")  # generated at deploy time (manage.py generate_oidc_key); `check --deploy` demands it
 OIDC_RSA_PRIVATE_KEY_INACTIVE = _secret("OIDC_RSA_PRIVATE_KEY_INACTIVE")  # the retiring key during an overlap rotation
@@ -358,3 +388,9 @@ DEFAULT_FROM_EMAIL = os.environ.get("EMAIL_FROM", "agora@localhost")  # the depl
 # --- Suite chrome: the registry behind the icon bar and /.well-known/stemcell-suite.json (same env names as Moab) --------
 SUITE_DEPLOYMENT = os.environ.get("STEMCELL_SUITE_DEPLOYMENT", "").strip()
 SUITE_APPS = os.environ.get("STEMCELL_SUITE_APPS", "").strip()
+
+# Frozen Moab composer connection. Adapter credentials belong to the collector.
+COMPOSER_BASE_URL = os.environ.get("COMPOSER_BASE_URL", "https://openrouter.ai/api/v1").rstrip("/")
+COMPOSER_API_KEY = os.environ.get("COMPOSER_API_KEY") or os.environ.get("OPENROUTER_API_KEY", "")
+COMPOSER_MODEL = os.environ.get("COMPOSER_MODEL", "")
+COMPOSER_PROMPT_CACHE = _bool("COMPOSER_PROMPT_CACHE", True)

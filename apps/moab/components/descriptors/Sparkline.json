@@ -1,0 +1,73 @@
+{
+  "name": "Sparkline",
+  "version": 1,
+  "kind": "component",
+  "composition": {"tier": "evidence"},
+  "domains": [
+    "devops",
+    "prism",
+    "canopy"
+  ],
+  "summary": "A miniature, axis-free line of one series over a window: the shape of a trend in a few lines of height, with the latest reading beside it, its age and mode. The same mini-chart is what a MetricTile's `trend`, a StatTile's `trend` and a DataTable's `trend` draw inside themselves.",
+  "semantics": {
+    "purpose": "Show the shape of how one quantity moved, compactly, where a full chart would be too much: a row of small trends beside each other. The points are read from the series endpoint at render time; the composer supplies only the label, the endpoint, the window name and, when the points are rolled up, the bucket. Never a number. It draws no axes: the latest reading is printed beside it. To put a trend inside a single metric's tile, give the MetricTile a `trend` instead.",
+    "use_when": [
+      "'A quick trend of X', 'sparkline of X', 'X at a glance, with its trend'.",
+      "Several small trends listed together in one view, when the catalog marks each endpoint as a series."
+    ],
+    "avoid_when": [
+      "The reader needs axes, times or exact points (SeriesChart).",
+      "Comparing series on one scale (MultiSeriesChart).",
+      "A single metric's current value with its trend (MetricTile with a `trend`).",
+      "Endpoints the catalog does not mark as series.",
+      "More than eight series in one view: the render cap counts every series-bound component."
+    ]
+  },
+  "props": [
+    {
+      "name": "label",
+      "type": "text",
+      "required": true,
+      "description": "What is plotted, no digits."
+    },
+    {
+      "name": "fact",
+      "type": "fact_ref",
+      "required": true,
+      "accepts": [
+        "metric.number"
+      ],
+      "series": true,
+      "description": "A series endpoint key (the catalog marks these `series`)."
+    },
+    {
+      "name": "window",
+      "type": "enum",
+      "required": false,
+      "default": "hour",
+      "description": "The window drawn, named in the question's own words and resolved in the asking user's local time, read in UTC: a lookback of ANY length (last_<count>_<unit>, the count and unit spelled in words, e.g. last_six_hours, last_ninety_minutes, last_three_days; an exact hour, day or week is hour, day or week), or a named window (today, yesterday, since_morning, since_noon, since_noon_today, last_week), or a since_<clock> token for an arbitrary time. Never substitute a different window for the one asked. Defaults to hour.",
+      "vocabulary": "window"
+    },
+    {
+      "name": "bucket",
+      "type": "enum",
+      "required": false,
+      "values": [
+        "auto",
+        "five_minutes",
+        "fifteen_minutes",
+        "hour"
+      ],
+      "description": "How to roll the points up from the window start. Omitted, the points stay as recorded. auto follows the window length: five minutes through two hours, fifteen minutes through twelve hours, an hour after that."
+    }
+  ],
+  "fact_rendering": [
+    "age",
+    "mode"
+  ],
+  "empty_behavior": "With no points in the window, renders 'no points in this window yet'.",
+  "stale_behavior": "A series whose newest point is older than twice its cadence renders as stale, with its newest point's age.",
+  "examples": [
+    "root = Stack([s])\ns = Sparkline(\"Main site response time\", \"devops.junglestem-com.http.latency\", \"day\")"
+  ]
+}

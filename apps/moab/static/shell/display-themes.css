@@ -1,0 +1,152 @@
+/* Display themes (#246): how Moab draws a generated answer (the component catalog's surfaces: cards, stat tiles, tables, bars, charts, badges). Render time only. A theme is a
+   set of --dt-* variables on the page root, chosen by <html data-display-theme="...">, each in a light and a dark variant (the variant follows data-theme, theme.js). shell.css's
+   .moab-* rules read the variables and nothing else knows which theme is on, so the composer, descriptors, validators and the query path never see it, and changing the theme
+   restyles the answers already on the page with no new question.
+   The cut sheet of record (the owner's review, 2026-12-10) names the four: A Standard, B Showcase, C Editorial, D Compact (Dense Pro). Showcase is the default (services.DEFAULT_DISPLAY_THEME).
+   Scope: answers and the Q&A chat around them (#258: question pill, explainer card, correction row, composer and send button, colours only, the --dt-q-/chip/ask/send tokens; #279: the feedback family's accents, the --dt-fill tokens; #323: the main area's chalkboard wallpaper, the --dt-chalk and --dt-chalk-a stroke tokens). App chrome (header, menus) keeps the suite standard, and the sign-in page and settings carry no data-display-theme, so they get Standard, which is
+   today's look: the variables below on :root are the values the .moab-* rules held before the themes existed.
+
+   Layout of this file, which apps/shell/test_display_themes.py reads: for every theme, base blocks (its structure and its light colours: what applies when the page is light) and then one
+   dark block (`[data-theme="dark"]`) that restates every colour. Every theme resolves every --dt-* token the .moab-* rules read, in both variants. */
+
+/* ---------- Standard (A): the suite look, today's. The ink and edges ARE the suite tokens, so light and dark come from shell.css ---------- */
+:root, :root[data-display-theme="standard"] {
+  --dt-surface:var(--panel); --dt-ink:var(--text); --dt-mut:var(--muted); --dt-edge:var(--line);
+  --dt-tile:var(--panel); --dt-tile-bd:var(--line); --dt-track:var(--bubble); --dt-rail:var(--line);
+  --dt-grid:var(--line); --dt-row:var(--line);
+  --dt-accent:var(--accent); --dt-accent-2:var(--accent); --dt-series:var(--accent); --dt-warn:var(--warn); --dt-bad:var(--bad); --dt-ok:var(--ok);
+  --dt-bar-fill:var(--accent); --dt-num-fill:none; --dt-num-ink:currentColor;
+  --dt-rad:12px; --dt-pad:.75rem 1rem; --dt-tile-pad:.75rem 1rem; --dt-gap:.6rem; --dt-card-font:1em; --dt-shadow:none;
+  --dt-title-size:1.2rem; --dt-title-weight:600; --dt-title-track:normal; --dt-sub-style:normal; --dt-display:system-ui, sans-serif;
+  --dt-num-size:1.8rem; --dt-num-weight:600;
+  --dt-bar-h:.9rem; --dt-bar-gap:.3rem; --dt-tbl-size:.85rem; --dt-cell-pad:.3rem .5rem;
+  --dt-th-case:capitalize; --dt-th-track:normal; --dt-th-size:1em;
+  --dt-prov-size:.78rem; --dt-line-w:2; --dt-area:0; --dt-chip-mix:0%; --dt-chip-rad:999px;
+  /* the Q&A chat chrome (#258) */ --dt-q-bg:var(--bubble); --dt-chip-bg:var(--bubble); --dt-ask-bg:var(--ask-bg); --dt-ask-edge:var(--ask-edge); --dt-ask-edge-focus:var(--ask-edge-focus); --dt-ask-ink:var(--ask-text); --dt-ask-hint:var(--ask-placeholder); --dt-send-bg:var(--send-bg); --dt-send-fg:var(--send-fg); 
+  /* the feedback family (#279): a solid accent surface for the vote form's Send, its text and its hover; the accent itself is --dt-accent */ --dt-fill:var(--accent-fill); --dt-on-fill:var(--on-accent); --dt-fill-hover:var(--accent-fill-hover);
+  /* the chalkboard wallpaper (#323): the suite ink at low strength, chalk white on the dark board and a soft grey-green on the light one */ --dt-chalk:var(--text); --dt-chalk-a:.22;
+}
+
+/* ---------- Showcase (B): the demo-day look. Deeper elevation, gradient accents and fills, hero numerals ---------- */
+:root[data-display-theme="showcase"] {
+  --dt-rad:18px; --dt-pad:1.15rem 1.3rem; --dt-tile-pad:1.25rem 1.3rem 1.1rem; --dt-gap:1rem; --dt-card-font:1em;
+  --dt-title-size:1.55rem; --dt-title-weight:650; --dt-title-track:-.015em; --dt-sub-style:normal; --dt-display:system-ui, sans-serif;
+  --dt-num-size:2.7rem; --dt-num-weight:650;
+  --dt-bar-h:1.15rem; --dt-bar-gap:.5rem; --dt-tbl-size:.9rem; --dt-cell-pad:.6rem .75rem;
+  --dt-th-case:capitalize; --dt-th-track:normal; --dt-th-size:1em;
+  --dt-prov-size:.78rem; --dt-line-w:2.6; --dt-area:1; --dt-chip-mix:15%; --dt-chip-rad:999px;
+  --dt-bar-fill:linear-gradient(90deg, var(--dt-accent), var(--dt-accent-2));
+  --dt-num-fill:linear-gradient(92deg, var(--dt-accent), var(--dt-accent-2)); --dt-num-ink:transparent;
+}
+:root[data-display-theme="showcase"] {  /* light */
+  --dt-surface:#fbfaff; --dt-ink:#221d33; --dt-mut:rgba(34,29,51,.68); --dt-edge:#ddd6f5;
+  --dt-tile:linear-gradient(160deg, rgba(124,92,246,.13), rgba(232,163,61,.10)); --dt-tile-bd:rgba(124,92,246,.25); --dt-track:rgba(34,29,51,.09); --dt-rail:rgba(34,29,51,.09);
+  --dt-grid:rgba(34,29,51,.09); --dt-row:rgba(34,29,51,.09);
+  --dt-accent:#6d4bd8; --dt-accent-2:#b97a1e; --dt-series:#6d4bd8; --dt-warn:#9a6210; --dt-bad:#c42f4a; --dt-ok:#177245;
+  --dt-shadow:0 18px 40px rgba(80,60,160,.14);
+  /* the Q&A chat chrome (#258) */ --dt-q-bg:#ece6fd; --dt-chip-bg:#e9e2fc; --dt-ask-bg:#fbfaff; --dt-ask-edge:#cfc4f3; --dt-ask-edge-focus:#6d4bd8; --dt-ask-ink:#221d33; --dt-ask-hint:rgba(34,29,51,.68); --dt-send-bg:#6d4bd8; --dt-send-fg:#ffffff; --dt-fill:#6d4bd8; --dt-on-fill:#ffffff; --dt-fill-hover:#5a3bbb;
+  /* the chalkboard wallpaper (#323): a soft chalk tone at low strength */ --dt-chalk:#8274b0; --dt-chalk-a:.52;
+}
+:root[data-display-theme="showcase"][data-theme="dark"] {
+  --dt-surface:#15151c; --dt-ink:#f2f0fa; --dt-mut:rgba(242,240,250,.66); --dt-edge:#2c2c3a;
+  --dt-tile:linear-gradient(160deg, rgba(124,92,246,.20), rgba(232,163,61,.10)); --dt-tile-bd:rgba(160,140,255,.28); --dt-track:rgba(255,255,255,.09); --dt-rail:rgba(255,255,255,.09);
+  --dt-grid:rgba(255,255,255,.08); --dt-row:rgba(255,255,255,.08);
+  --dt-accent:#a78bfa; --dt-accent-2:#f5b74d; --dt-series:#a78bfa; --dt-warn:#f5b74d; --dt-bad:#fb7185; --dt-ok:#6ee7a0;
+  --dt-shadow:0 18px 44px rgba(0,0,0,.34);
+  /* the Q&A chat chrome (#258) */ --dt-q-bg:#2c2547; --dt-chip-bg:#322a55; --dt-ask-bg:#201d2e; --dt-ask-edge:rgba(167,139,250,.32); --dt-ask-edge-focus:#a78bfa; --dt-ask-ink:#f2f0fa; --dt-ask-hint:rgba(242,240,250,.66); --dt-send-bg:#a78bfa; --dt-send-fg:#15151c; --dt-fill:#a78bfa; --dt-on-fill:#15151c; --dt-fill-hover:#bba3fc;
+  /* the chalkboard wallpaper (#323): chalk white at low strength */ --dt-chalk:#f2f0fa; --dt-chalk-a:.27;
+}
+
+/* ---------- Editorial (C): print-like. Whitespace and hairline rules instead of boxes, serif numerals, one quiet accent ---------- */
+:root[data-display-theme="editorial"] {
+  --dt-rad:0px; --dt-pad:1.5rem 0 .6rem; --dt-tile-pad:1.5rem 0 .6rem; --dt-gap:.4rem; --dt-card-font:1em; --dt-shadow:none;
+  --dt-title-size:1.7rem; --dt-title-weight:500; --dt-title-track:-.01em; --dt-sub-style:italic; --dt-display:Georgia, "Times New Roman", serif;
+  --dt-num-size:2.1rem; --dt-num-weight:500; --dt-num-fill:none; --dt-num-ink:currentColor;
+  --dt-bar-h:.75rem; --dt-bar-gap:.45rem; --dt-tbl-size:.875rem; --dt-cell-pad:.55rem .6rem;
+  --dt-th-case:uppercase; --dt-th-track:.1em; --dt-th-size:.69rem;
+  --dt-prov-size:.78rem; --dt-line-w:1.6; --dt-area:0; --dt-chip-mix:0%; --dt-chip-rad:3px;
+  --dt-surface:transparent; --dt-tile:transparent; --dt-tile-bd:transparent;
+}
+:root[data-display-theme="editorial"] {  /* light */
+  --dt-ink:#23201a; --dt-mut:rgba(35,32,26,.64); --dt-edge:#ddd5c3; --dt-track:rgba(35,32,26,.10); --dt-rail:rgba(35,32,26,.10);
+  --dt-grid:rgba(35,32,26,.09); --dt-row:rgba(35,32,26,.16);
+  --dt-accent:#8a6d2f; --dt-accent-2:#8a6d2f; --dt-series:#23201a; --dt-warn:#8a6d2f; --dt-bad:#a03a30; --dt-ok:#445c2e;
+  --dt-bar-fill:rgba(35,32,26,.78);
+  /* the Q&A chat chrome (#258) */ --dt-q-bg:#efe9da; --dt-chip-bg:#ebe4d2; --dt-ask-bg:#f4efe3; --dt-ask-edge:#ddd5c3; --dt-ask-edge-focus:#8a6d2f; --dt-ask-ink:#23201a; --dt-ask-hint:rgba(35,32,26,.64); --dt-send-bg:#8a6d2f; --dt-send-fg:#fffdf6; --dt-fill:#8a6d2f; --dt-on-fill:#fffdf6; --dt-fill-hover:#725a25;
+  /* the chalkboard wallpaper (#323): a soft chalk tone at low strength */ --dt-chalk:#8f8468; --dt-chalk-a:.52;
+}
+:root[data-display-theme="editorial"][data-theme="dark"] {
+  --dt-ink:#efe9db; --dt-mut:rgba(239,233,219,.64); --dt-edge:#33302a; --dt-track:rgba(239,233,219,.10); --dt-rail:rgba(239,233,219,.10);
+  --dt-grid:rgba(239,233,219,.08); --dt-row:rgba(239,233,219,.14);
+  --dt-accent:#c9a86a; --dt-accent-2:#c9a86a; --dt-series:#efe9db; --dt-warn:#c9a86a; --dt-bad:#d98a80; --dt-ok:#b7c9a3;
+  --dt-bar-fill:rgba(239,233,219,.78);
+  /* the Q&A chat chrome (#258) */ --dt-q-bg:#2c2922; --dt-chip-bg:#322e25; --dt-ask-bg:#22201b; --dt-ask-edge:#3d392f; --dt-ask-edge-focus:#c9a86a; --dt-ask-ink:#efe9db; --dt-ask-hint:rgba(239,233,219,.64); --dt-send-bg:#c9a86a; --dt-send-fg:#1a1812; --dt-fill:#c9a86a; --dt-on-fill:#1a1812; --dt-fill-hover:#d8bb82;
+  /* the chalkboard wallpaper (#323): chalk white at low strength */ --dt-chalk:#efe9db; --dt-chalk-a:.27;
+}
+
+/* ---------- Compact (D, Dense Pro): tighter spacing, smaller type, a muted palette and thin strokes, more per view ---------- */
+:root[data-display-theme="compact"] {
+  --dt-rad:6px; --dt-pad:.5rem .7rem; --dt-tile-pad:.5rem .7rem; --dt-gap:.35rem; --dt-card-font:.92em; --dt-shadow:none;
+  --dt-title-size:1.03rem; --dt-title-weight:600; --dt-title-track:normal; --dt-sub-style:normal; --dt-display:system-ui, sans-serif;
+  --dt-num-size:1.3rem; --dt-num-weight:600; --dt-num-fill:none; --dt-num-ink:currentColor;
+  --dt-bar-h:.6rem; --dt-bar-gap:.2rem; --dt-tbl-size:.78rem; --dt-cell-pad:.2rem .45rem;
+  --dt-th-case:uppercase; --dt-th-track:.06em; --dt-th-size:.7rem;
+  --dt-prov-size:.7rem; --dt-line-w:1.3; --dt-area:0; --dt-chip-mix:14%; --dt-chip-rad:999px;
+  --dt-bar-fill:var(--dt-accent);
+}
+:root[data-display-theme="compact"] {  /* light */
+  --dt-surface:#f4f5f6; --dt-ink:#232629; --dt-mut:rgba(35,38,41,.66); --dt-edge:#d8dbde;
+  --dt-tile:rgba(35,38,41,.03); --dt-tile-bd:rgba(35,38,41,.09); --dt-track:rgba(35,38,41,.08); --dt-rail:rgba(35,38,41,.08);
+  --dt-grid:rgba(35,38,41,.08); --dt-row:rgba(35,38,41,.08);
+  --dt-accent:#33608f; --dt-accent-2:#33608f; --dt-series:#33608f; --dt-warn:#85631a; --dt-bad:#a03a30; --dt-ok:#33691e;
+  /* the Q&A chat chrome (#258) */ --dt-q-bg:#e3e9ef; --dt-chip-bg:#dee5ec; --dt-ask-bg:#f4f5f6; --dt-ask-edge:#cdd2d7; --dt-ask-edge-focus:#33608f; --dt-ask-ink:#232629; --dt-ask-hint:rgba(35,38,41,.66); --dt-send-bg:#33608f; --dt-send-fg:#ffffff; --dt-fill:#33608f; --dt-on-fill:#ffffff; --dt-fill-hover:#284d73;
+  /* the chalkboard wallpaper (#323): a soft chalk tone at low strength */ --dt-chalk:#7a8490; --dt-chalk-a:.52;
+}
+:root[data-display-theme="compact"][data-theme="dark"] {
+  --dt-surface:#17181a; --dt-ink:#d7dade; --dt-mut:rgba(215,218,222,.66); --dt-edge:#26282c;
+  --dt-tile:rgba(255,255,255,.03); --dt-tile-bd:rgba(255,255,255,.07); --dt-track:rgba(255,255,255,.07); --dt-rail:rgba(255,255,255,.07);
+  --dt-grid:rgba(255,255,255,.06); --dt-row:rgba(255,255,255,.06);
+  --dt-accent:#7aa2c9; --dt-accent-2:#7aa2c9; --dt-series:#7aa2c9; --dt-warn:#c9a44e; --dt-bad:#c96a5e; --dt-ok:#8fb996;
+  /* the Q&A chat chrome (#258) */ --dt-q-bg:#232930; --dt-chip-bg:#2a313a; --dt-ask-bg:#1f2123; --dt-ask-edge:#33373c; --dt-ask-edge-focus:#7aa2c9; --dt-ask-ink:#d7dade; --dt-ask-hint:rgba(215,218,222,.66); --dt-send-bg:#7aa2c9; --dt-send-fg:#101214; --dt-fill:#7aa2c9; --dt-on-fill:#101214; --dt-fill-hover:#92b4d5;
+  /* the chalkboard wallpaper (#323): chalk white at low strength */ --dt-chalk:#d7dade; --dt-chalk-a:.27;
+}
+
+/* ---------- per-theme treatments the variables alone cannot say ---------- */
+/* Showcase: the whole answer lifts off the page. The elevation is the cards' own (--dt-shadow); titles and hero numerals take the gradient. */
+:root[data-display-theme="showcase"] .moab-stat .moab-big, :root[data-display-theme="showcase"] .moab-tile .moab-big { display:inline-block; }  /* background-clip:text needs the box to wrap the glyphs */
+:root[data-display-theme="showcase"] .moab-stat > .moab-row > strong, :root[data-display-theme="showcase"] .moab-tile > .moab-muted { text-transform:uppercase; letter-spacing:.09em; font-size:.72rem; }
+
+/* Editorial: no boxes. A card is a section under a hairline rule, the answer's title carries the heavy rule, stat figures stand side by side with a hairline between. */
+:root[data-display-theme="editorial"] .moab-card { border-width:0; border-top:1px solid var(--dt-row); border-radius:0; background:transparent; }
+:root[data-display-theme="editorial"] .moab-title { border-top:2px solid var(--dt-ink); padding-top:1.4rem; margin-bottom:.4rem; }
+:root[data-display-theme="editorial"] .moab-note { border-radius:0; border-left-color:var(--dt-accent); }
+:root[data-display-theme="editorial"] .moab-row > strong, :root[data-display-theme="editorial"] .moab-card > strong { text-transform:uppercase; letter-spacing:.13em; font-size:.72rem; color:var(--dt-mut); font-weight:600; }
+:root[data-display-theme="editorial"] .moab-stat .moab-big, :root[data-display-theme="editorial"] .moab-tile .moab-big { display:block; }
+:root[data-display-theme="editorial"] .moab-badge { background:transparent; }
+:root[data-display-theme="editorial"] .moab-table th:first-child, :root[data-display-theme="editorial"] .moab-table td:first-child { padding-left:0; }  /* the table's text lines up with the rest of the column; there is no box to inset it from */
+:root[data-display-theme="editorial"] .moab-table th:last-child, :root[data-display-theme="editorial"] .moab-table td:last-child { padding-right:0; }
+:root[data-display-theme="editorial"] .moab-dbar-fill { opacity:.78; }
+
+/* Compact: the same rows, packed. */
+:root[data-display-theme="compact"] .moab-big { line-height:1.1; }
+:root[data-display-theme="compact"] .moab-title p { font-size:.78rem; }
+:root[data-display-theme="compact"] .moab-chart-dot { r:2.6px; }
+:root[data-display-theme="compact"] .moab-badge { font-size:.68rem; padding:0 .4rem; }
+
+/* The composer and its send button (#258). shell.css draws them from the suite's --ask-* and --send-* tokens (#143), which stay the source for Standard; the other three themes
+   point those tokens at their own chat tokens, so the same rules are recoloured and nothing else about the composer is touched. */
+:root[data-display-theme="showcase"], :root[data-display-theme="editorial"], :root[data-display-theme="compact"] {
+  --ask-bg:var(--dt-ask-bg); --ask-edge:var(--dt-ask-edge); --ask-edge-focus:var(--dt-ask-edge-focus); --ask-text:var(--dt-ask-ink); --ask-placeholder:var(--dt-ask-hint);
+  --send-bg:var(--dt-send-bg); --send-fg:var(--dt-send-fg);
+}
+
+/* Narrow screens (390px is the check): the roomy themes give back their padding and the hero numeral its size, so nothing overflows. */
+@media (max-width:600px) {
+  :root[data-display-theme="showcase"] { --dt-pad:.9rem 1rem; --dt-tile-pad:1rem 1rem .9rem; --dt-gap:.75rem; --dt-num-size:2.2rem; --dt-title-size:1.35rem; --dt-cell-pad:.5rem .5rem; --dt-rad:16px; }
+  :root[data-display-theme="editorial"] { --dt-num-size:1.8rem; --dt-title-size:1.45rem; }
+}
+
+/* The user guide (/guide): generated text, not a composed answer, so the choice does not reach it: it always reads in the default theme (Showcase), whatever the viewer picked for answers. */
+:root[data-display-theme] .guide-system { background:var(--dt-surface); border:1px solid var(--dt-edge); border-radius:var(--dt-rad); box-shadow:var(--dt-shadow); padding:1.1rem 1.3rem; }
+:root[data-display-theme] .guide h1 { font-size:1.9rem; font-weight:var(--dt-title-weight); letter-spacing:var(--dt-title-track); }
+:root[data-display-theme] .guide h2 { font-size:1.3rem; border-bottom-color:var(--dt-row); }

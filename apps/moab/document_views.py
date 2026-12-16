@@ -1,0 +1,81 @@
+"""The frozen Documents drawer's HTTP boundary."""
+import json
+
+from django.db import router, transaction
+from django.http import Http404, JsonResponse
+from django.template.loader import render_to_string
+from django.views.decorators.http import require_POST
+
+from apps.commondata import services as shared
+
+from .boards.models import Pin
+from .documents import services as documents
+from .scope import Scope
+
+
+def scope_for(user):
+    nodes = shared.moab_operations_read_nodes(user)
+    return Scope(
+        "owner" if user.is_authenticated else "anonymous",
+        frozenset({"devops"}) if nodes or not user.is_authenticated else frozenset(),
+        public_only=not user.is_authenticated,
+        operations_read_nodes=nodes,
+        owner_sub=str(user.pk) if user.is_authenticated else "",
+    )
+
+
+def _owner(scope):
+    # These views run behind the Moab entry gate. Anonymous here means an active kiosk.
+    return documents.DEMO_OWNER if scope.public_only else scope.owner_sub
+
+
+def drawer_for(user):
+    scope = scope_for(user)
+    return {
+        "documents": documents.listing(scope, kiosk=scope.public_only),
+        "can_upload": True,
+        "usage": documents.usage(_owner(scope)),
+        "types": documents.accepted_types(),
+        "accept": documents.accept_attribute(),
+        "refused": json.dumps(documents.refusals()),
+        "limits": documents.limits(),
+        "quota_full": documents.QUOTA_FULL,
+    }
+
+
+def _reply(request, extra, status=200):
+    drawer = drawer_for(request.user)
+    html = render_to_string("shell/_documents_grid.html", {"documents": drawer, "can_upload": True}, request=request)
+    return JsonResponse({
+        **extra, "grid_html": html, "usage": drawer["usage"],
+        "documents": [{"key": row["key"], "name": row["name"]} for row in drawer["documents"]],
+    }, status=status)
+
+
+@require_POST
+def upload(request):
+    incoming = request.FILES.get("file")
+    if incoming is None:
+        return JsonResponse({"error": "Choose a file to upload."}, status=400)
+    if incoming.size > documents.MAX_FILE_BYTES:
+        return JsonResponse({
+            "error": f"That file is {documents.megabytes(incoming.size)}; the limit is {documents.limits()['file_text']} a file.",
+        }, status=413)
+    try:
+        stored = documents.upload(_owner(scope_for(request.user)), incoming.name, incoming.read())
+    except documents.UploadError as exc:
+        return JsonResponse({"error": exc.message}, status=exc.status)
+    return _reply(request, {"uploaded": {
+        "key": documents.key_of(stored.pk), "name": stored.name, "notes": list(stored.notes),
+    }}, status=201)
+
+
+@require_POST
+def remove(request, pk):
+    owner = _owner(scope_for(request.user))
+    with transaction.atomic(using=router.db_for_write(Pin)):
+        key = documents.remove(owner, pk)
+        if key is None:
+            raise Http404
+        removed, _ = Pin.objects.filter(owner_sub=owner, kind=Pin.INTEGRATION, sources__contains=[key]).delete()
+    return _reply(request, {"removed": key, "views_removed": removed})

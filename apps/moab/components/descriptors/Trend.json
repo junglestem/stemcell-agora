@@ -1,0 +1,53 @@
+{
+  "name": "Trend",
+  "version": 1,
+  "kind": "component",
+  "layer": "board",
+  "part_of": [
+    "Kpi"
+  ],
+  "composition": {
+    "tier": "board"
+  },
+  "domains": [
+    "devops",
+    "finance",
+    "prism",
+    "canopy"
+  ],
+  "surfaces": [
+    "integration"
+  ],
+  "summary": "A Kpi's sparkline: the tile's own figure per value of a date field, oldest to newest.",
+  "semantics": {
+    "purpose": "Show how a Kpi's figure moves without leaving the tile. It aggregates the tile's field the way the tile does, once per date of the field it names.",
+    "use_when": [
+      "A tile whose question is about movement: 'invoices per day, and how many overall'."
+    ],
+    "avoid_when": [
+      "A tile whose query has no date field.",
+      "A trend of one date."
+    ]
+  },
+  "props": [
+    {
+      "name": "by",
+      "type": "field_ref",
+      "of": "dataset",
+      "required": true,
+      "description": "The date field of the tile's query the figure is drawn per.",
+      "field_types": [
+        "date"
+      ]
+    }
+  ],
+  "fact_rendering": [
+    "age",
+    "mode"
+  ],
+  "empty_behavior": "With fewer than two dates the sparkline is left off and the tile is its figure alone.",
+  "stale_behavior": "A dataset whose staged facts are older than twice their cadence renders as stale, with its age.",
+  "examples": [
+    "root = Dashboard([section])\nsection = Section(\"Overdue\", [strip, row])\nrow = Row([card])\ncard = Card(\"Invoices\", [table], \"full\")\ntable = Table(\"overdue\", [number])\nnumber = Column(\"number\")\nstrip = Kpis([late])\nlate = Kpi(\"Invoices overdue\", \"overdue\", \"count\", null, null, null, spark)\nspark = Trend(\"due_date\")"
+  ]
+}

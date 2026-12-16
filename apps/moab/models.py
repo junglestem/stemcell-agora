@@ -1,3 +1,6 @@
+from django.db import models
+from django.utils import timezone
+
 from .boards.models import SavedBoardState
 from .boards.models import Pin, UserPreference
 from .documents.models import Document, DocumentTable
@@ -7,3 +10,46 @@ __all__ = [
     "BoardState", "Document", "DocumentTable", "Pin", "Player",
     "SavedBoardState", "ScoreEvent", "Standing", "UserPreference",
 ]
+
+
+class KioskSetting(models.Model):
+    enabled = models.BooleanField(default=False)
+    changed_by_sub = models.CharField(max_length=64, blank=True, default="")
+    changed_at = models.DateTimeField(default=timezone.now)
+
+    class Meta:
+        db_table = '"moab_local"."access_kiosksetting"'
+
+
+class ChessGame(models.Model):
+    """A networked chess game between two users of this deployment (#370; the Chess cartridge's "Vs Player"). The server is the source of truth: a row is the challenge, the game and its
+    result, and `moves` is the whole position (the cartridge's own text moves, "e2e4", "e7e8q"; see `chessrules`). Players are Agora `sub`s, never foreign keys (like `Pin.owner_sub`).
+
+      state      pending (a challenge the opponent has not answered), active, finished (`result` and `reason` say how), declined (the opponent said no, or the challenger took it back)
+                 or abandoned (nobody moved for ABANDON_AFTER: no result, it counts for nobody)
+      result     white, black or draw, once finished; empty otherwise
+      reason     checkmate, stalemate, resignation or agreement
+      draw_offer the `sub` who has offered a draw and is waiting for an answer, or empty
+      active_at  the last time anything moved the game on (the challenge, the accept, a move): the abandonment clock
+    """
+
+    PENDING, ACTIVE, FINISHED, DECLINED, ABANDONED = "pending", "active", "finished", "declined", "abandoned"
+
+    challenger_sub = models.CharField(max_length=64, db_index=True)
+    opponent_sub = models.CharField(max_length=64, db_index=True)
+    challenger_color = models.CharField(max_length=1, choices=[("w", "white"), ("b", "black")])
+    state = models.CharField(max_length=10, default=PENDING, db_index=True)
+    result = models.CharField(max_length=5, blank=True, default="")
+    reason = models.CharField(max_length=12, blank=True, default="")
+    moves = models.JSONField(default=list)
+    draw_offer = models.CharField(max_length=64, blank=True, default="")
+    created_at = models.DateTimeField(auto_now_add=True)
+    active_at = models.DateTimeField()
+    finished_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        db_table = '"moab_local"."shell_chessgame"'
+        ordering = ["id"]
+
+    def __str__(self):
+        return f"chess #{self.pk} ({self.state})"

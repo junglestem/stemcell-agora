@@ -1,0 +1,98 @@
+{
+  "name": "TimeSeries",
+  "version": 1,
+  "kind": "component",
+  "layer": "board",
+  "composition": {
+    "tier": "board"
+  },
+  "domains": [
+    "devops",
+    "finance",
+    "prism",
+    "canopy"
+  ],
+  "surfaces": [
+    "integration"
+  ],
+  "summary": "One or more series over time: a query's rows grouped by a date field, one line, area or bar chart.",
+  "semantics": {
+    "purpose": "Show how a measure moves over a date field. Each Series is a count, or the sum, largest or smallest of a numeric field, per date. Figures are computed from the staged rows; a field with a currency gets one chart per currency.",
+    "use_when": [
+      "'Invoices over time', 'payments per day', 'how has spend moved'."
+    ],
+    "avoid_when": [
+      "A single date (a Kpi).",
+      "Comparing categories (Bars).",
+      "A date field with one value."
+    ]
+  },
+  "props": [
+    {
+      "name": "dataset",
+      "type": "dataset_ref",
+      "required": true,
+      "description": "The id of one of this generation's queries."
+    },
+    {
+      "name": "by",
+      "type": "field_ref",
+      "of": "dataset",
+      "required": true,
+      "description": "The date field the rows are grouped by, one point per date.",
+      "field_types": [
+        "date"
+      ]
+    },
+    {
+      "name": "series",
+      "type": "children",
+      "holds": [
+        "Series"
+      ],
+      "required": true,
+      "description": "One to four Series."
+    },
+    {
+      "name": "type",
+      "type": "enum",
+      "values": [
+        "line",
+        "area",
+        "bar"
+      ],
+      "required": false,
+      "description": "line (default), area (filled: a volume) or bar."
+    },
+    {
+      "name": "format",
+      "type": "enum",
+      "values": [
+        "number",
+        "compact"
+      ],
+      "required": false,
+      "description": "number (default) writes the figure in full; compact shortens it (1.2K, 3.4M). A figure with a currency keeps its code either way."
+    },
+    {
+      "name": "curve",
+      "type": "enum",
+      "values": [
+        "smooth",
+        "linear",
+        "step"
+      ],
+      "required": false,
+      "description": "How points are joined; linear by default."
+    }
+  ],
+  "fact_rendering": [
+    "age",
+    "mode"
+  ],
+  "empty_behavior": "A query that matched nothing shows 'no matching rows'; fewer than two dates shows the figures as a list.",
+  "stale_behavior": "A dataset whose staged facts are older than twice their cadence renders as stale, with its age.",
+  "examples": [
+    "root = Dashboard([section])\nsection = Section(\"Overdue\", [row])\nrow = Row([card])\ncard = Card(\"Balance by due date\", [chart], \"full\")\nchart = TimeSeries(\"overdue\", \"due_date\", [owed], \"area\")\nowed = Series(\"Balance\", \"sum\", \"balance\")"
+  ]
+}

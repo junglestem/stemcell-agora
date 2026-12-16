@@ -1,0 +1,552 @@
+version = 1
+pack = "operations"
+domain = "operations and websites"
+description = "What the devops integrations store about jungleSTEM's monitored websites and GitHub repositories, and the business language ratified onto it. Dictionary first: every term below maps to a field a source stores."
+status = "authored"
+ambiguities = []
+
+[entity_types.website]
+meaning = "A public website jungleSTEM monitors from outside: it is resolved, connected to, fetched and checked for a real page every five minutes."
+
+[entity_types.repo]
+meaning = "A GitHub repository whose open pull requests, required checks and default-branch CI the board reads."
+
+[vocabularies.infrastructure]
+meaning = "The infrastructure language of websites, SaaS apps and the monitoring stack's own systems: online, offline, degraded. Held as the industry says it; there is no universal state language."
+
+[vocabularies.infrastructure.values]
+online = "Reachable and answering as expected."
+degraded = "Reachable but not healthy: slow, or one level of its stack is failing."
+offline = "Not reachable: its name does not resolve, its secure connection fails, or it does not answer."
+unknown = "Moab could not determine the state (the probe could not run); this is not the same as offline."
+
+[vocabularies.ci]
+meaning = "The continuous-integration language of a repository's checks."
+
+[vocabularies.ci.values]
+passing = "The check ran and succeeded."
+failing = "The check ran and failed."
+pending = "The check has started or is queued and has not finished."
+not_run = "No run of the check exists."
+
+[[dictionary]]
+id = "health.verdict.state"
+entity_type = "website"
+source = "adapter_health"
+fact_kind = "health.verdict"
+field = "state"
+type = "state"
+meaning = "The overall health of a website, the verdict over its four levels (DNS, TLS, HTTP, application)."
+
+[[dictionary.values]]
+value = "up"
+meaning = "Every level answered as expected."
+maps = { infrastructure = "online" }
+
+[[dictionary.values]]
+value = "responding"
+meaning = "The site answers, but a level is slow or failing; degraded, not down."
+maps = { infrastructure = "degraded" }
+responder = "jungleSTEM devops"
+
+[[dictionary.values]]
+value = "down"
+meaning = "DNS, TLS or HTTP failed: the site is not reachable."
+maps = { infrastructure = "offline" }
+responder = "jungleSTEM devops"
+
+[[dictionary]]
+id = "health.level.state"
+entity_type = "website"
+source = "adapter_health"
+fact_kind = "health.level"
+field = "state"
+type = "state"
+meaning = "The state of one level of a website's stack (DNS resolves, TLS handshake, HTTP status, application body)."
+
+[[dictionary.values]]
+value = "up"
+meaning = "The level is healthy."
+maps = { infrastructure = "online" }
+
+[[dictionary.values]]
+value = "responding"
+meaning = "The level works but is slow or near a limit (for example a certificate close to expiry)."
+maps = { infrastructure = "degraded" }
+responder = "jungleSTEM devops"
+
+[[dictionary.values]]
+value = "down"
+meaning = "The level failed."
+maps = { infrastructure = "offline" }
+responder = "jungleSTEM devops"
+
+[[dictionary.values]]
+value = "unknown"
+meaning = "The probe could not establish the level's state."
+maps = { infrastructure = "unknown" }
+responder = "jungleSTEM devops"
+
+[[dictionary]]
+id = "health.http.latency"
+entity_type = "website"
+source = "adapter_health"
+fact_kind = "metric.number"
+field = "number"
+type = "number"
+series = true
+unit = "ms"
+meaning = "How long a website took to answer the HTTP check, in milliseconds, one reading per five-minute cycle. Stored as `value.number` of the `http.latency` fact (`value.unit` is `ms`). This is HTTP response time, not an ICMP ping."
+
+[[dictionary]]
+id = "github.gate.main"
+entity_type = "repo"
+source = "adapter_github"
+fact_kind = "gate.check"
+field = "main"
+type = "state"
+meaning = "A required merge-gate check's state on the repository's default branch head (the latest run of that check), stored as `value.main` of the gate fact."
+
+[[dictionary.values]]
+value = "success"
+meaning = "The latest run succeeded (neutral and skipped count as success)."
+maps = { ci = "passing" }
+
+[[dictionary.values]]
+value = "failure"
+meaning = "The latest run failed."
+maps = { ci = "failing" }
+responder = "the pull request's author"
+
+[[dictionary.values]]
+value = "pending"
+meaning = "The latest run has not completed."
+maps = { ci = "pending" }
+
+[[dictionary.values]]
+value = "missing"
+meaning = "No run of the required check exists on the pull request."
+maps = { ci = "not_run" }
+responder = "the pull request's author"
+
+[[dictionary]]
+id = "github.main_ci.conclusion"
+entity_type = "repo"
+source = "adapter_github"
+fact_kind = "ci.result"
+field = "conclusion"
+type = "state"
+meaning = "The result of the check runs on a repository's default branch head."
+
+[[dictionary.values]]
+value = "success"
+meaning = "Every check on the default branch head succeeded."
+maps = { ci = "passing" }
+
+[[dictionary.values]]
+value = "failure"
+meaning = "At least one check on the default branch head failed."
+maps = { ci = "failing" }
+responder = "repository maintainers"
+
+[[dictionary.values]]
+value = "pending"
+meaning = "A check on the default branch head has not finished."
+maps = { ci = "pending" }
+
+[[dictionary.values]]
+value = "none"
+meaning = "No checks ran on the default branch head (a repository with no CI)."
+maps = { ci = "not_run" }
+
+[[dictionary]]
+id = "github.prs.open_count"
+entity_type = "repo"
+source = "adapter_github"
+fact_kind = "metric.number"
+field = "number"
+type = "number"
+unit = "PRs"
+meaning = "How many pull requests are open on a repository right now, stored as `value.number` of the `prs.open_count` fact (`value.unit` is `PRs`). Zero is a real answer."
+
+[[dictionary]]
+id = "github.pr.checks"
+entity_type = "repo"
+source = "adapter_github"
+fact_kind = "pr.merge"
+field = "checks[]"
+type = "state"
+meaning = "The state of each required check on one open pull request: `value.checks` maps a check's name to its state (empty for a repository with no required checks)."
+
+[[dictionary.values]]
+value = "success"
+meaning = "The latest run succeeded (neutral and skipped count as success)."
+maps = { ci = "passing" }
+
+[[dictionary.values]]
+value = "failure"
+meaning = "The latest run failed."
+maps = { ci = "failing" }
+responder = "the pull request's author"
+
+[[dictionary.values]]
+value = "pending"
+meaning = "The latest run has not completed."
+maps = { ci = "pending" }
+
+[[dictionary.values]]
+value = "missing"
+meaning = "No run of the required check exists on the pull request."
+maps = { ci = "not_run" }
+responder = "the pull request's author"
+
+[[dictionary]]
+id = "github.pr.blocking"
+entity_type = "repo"
+source = "adapter_github"
+fact_kind = "pr.merge"
+field = "blocking[]"
+type = "text"
+meaning = "What keeps one open pull request from merging: `value.blocking` lists `draft pull request` and each required check that is not a success as `<check>: <state>`. With `value.gated` false the repository has no required checks, so an empty list means no gate, not passed."
+
+[[dictionary]]
+id = "github.gate.open_prs"
+entity_type = "repo"
+source = "adapter_github"
+fact_kind = "gate.check"
+field = "open_prs"
+type = "number"
+meaning = "How many open pull requests a required check was evaluated across, stored as `value.open_prs` of the gate fact."
+
+[[dictionary]]
+id = "github.gate.passing"
+entity_type = "repo"
+source = "adapter_github"
+fact_kind = "gate.check"
+field = "passing"
+type = "number"
+meaning = "How many open pull requests pass a required check (`value.passing`; the others are `failing`, `pending` and `missing`, which sum with it to `open_prs`)."
+
+[[dictionary]]
+id = "github.gate.failing"
+entity_type = "repo"
+source = "adapter_github"
+fact_kind = "gate.check"
+field = "failing"
+type = "number"
+meaning = "How many open pull requests fail a required check (`value.failing`)."
+
+[[dictionary]]
+id = "github.gate.pending"
+entity_type = "repo"
+source = "adapter_github"
+fact_kind = "gate.check"
+field = "pending"
+type = "number"
+meaning = "How many open pull requests have a required check that has not finished (`value.pending`)."
+
+[[dictionary]]
+id = "github.gate.missing"
+entity_type = "repo"
+source = "adapter_github"
+fact_kind = "gate.check"
+field = "missing"
+type = "number"
+meaning = "How many open pull requests lack any run of a required check (`value.missing`)."
+
+[thesaurus]
+chart_words = ["graph", "chart", "plot", "trend", "history", "historical", "timeline"]
+
+# Time: how a question names a stretch of the record (#167). ONE declaration of the time vocabulary; `semantics/windows.py` is the one parser and resolver that reads it, and
+# nothing else keeps a window list. Two kinds of window:
+#   * named windows below: an id, the phrases that say it, and the resolution the clock arithmetic implements for that id (`today`, `yesterday`, `since this morning`,
+#     `since <time>`, `last week`);
+#   * lookbacks, parsed GENERALLY, never listed: any `<count> <unit>` the question says (digits or words, "last six hours", "past 90 minutes", "an hour and a half",
+#     "two weeks", "one hour and thirty minutes", "one hour thirty minutes", "1 hour 30 minutes"), resolved to that span ending now. Adjacent terms are one span,
+#     joined by "and" or written next to each other when the next term begins with its own amount. A lead without "and" stays its own window ("6 hours last week").
+#     The units are declared once below; the count is a grammar (parsed, not enumerated).
+# The ids are the query contract (digit-free, so Lang can carry them). M2 registers the phrases and the lookback grammar on M1's grammar (`windows.register`).
+[[thesaurus.windows]]
+id = "today"
+phrases = ["today"]
+
+[[thesaurus.windows]]
+id = "since_morning"
+phrases = ["since this morning", "since morning"]
+
+[[thesaurus.windows]]
+id = "since_noon"
+phrases = ["since noon"]
+
+[[thesaurus.windows]]
+id = "since_noon_today"
+phrases = ["since noon today"]
+
+[[thesaurus.windows]]
+id = "since_time"
+pattern = "since <time>"
+
+[[thesaurus.windows]]
+id = "last_week"
+phrases = ["last week"]
+
+[[thesaurus.windows]]
+id = "yesterday"
+phrases = ["yesterday"]
+
+[[thesaurus.windows]]
+id = "lookback"
+pattern = "last <count> <unit>"
+
+# The lookback grammar's vocabulary. `leads` make a bare unit a count of one ("the past hour"). `units` are the spans a count may be of; a month is thirty days, a
+# convention the labels do not hide. `named` are the ids a lookback of exactly that span carries in a stored view (a question that says "60 minutes" and one that says
+# "the past hour" are the same window, and have the same id); every other span is spelled `last_<count>_<unit>`. `default_series` and `default_log` are the windows a
+# component draws when the question names none.
+[thesaurus.lookback]
+leads = ["last", "past", "previous", "this"]
+default_series = "hour"
+default_log = "week"
+
+[[thesaurus.lookback.units]]
+id = "second"
+seconds = 1
+words = ["second", "seconds", "sec", "secs"]
+
+[[thesaurus.lookback.units]]
+id = "minute"
+seconds = 60
+words = ["minute", "minutes", "min", "mins"]
+
+[[thesaurus.lookback.units]]
+id = "hour"
+seconds = 3600
+words = ["hour", "hours", "hr", "hrs"]
+
+[[thesaurus.lookback.units]]
+id = "day"
+seconds = 86400
+words = ["day", "days"]
+
+[[thesaurus.lookback.units]]
+id = "week"
+seconds = 604800
+words = ["week", "weeks"]
+
+[[thesaurus.lookback.units]]
+id = "month"
+seconds = 2592000
+words = ["month", "months"]
+
+[[thesaurus.lookback.named]]
+id = "quarter_hour"
+seconds = 900
+
+[[thesaurus.lookback.named]]
+id = "hour"
+seconds = 3600
+
+[[thesaurus.lookback.named]]
+id = "day"
+seconds = 86400
+
+[[thesaurus.lookback.named]]
+id = "week"
+seconds = 604800
+
+[[thesaurus.lookback.named]]
+id = "month"
+seconds = 2592000
+
+[[thesaurus.buckets]]
+id = "auto"
+phrases = []
+
+[[thesaurus.buckets]]
+id = "five_minutes"
+phrases = ["every five minutes", "every 5 minutes"]
+
+[[thesaurus.buckets]]
+id = "fifteen_minutes"
+phrases = ["every fifteen minutes", "every 15 minutes", "every quarter hour"]
+
+[[thesaurus.buckets]]
+id = "hour"
+phrases = ["every hour", "hourly"]
+
+[thesaurus.kind_words]
+website = ["website", "websites", "site", "sites", "web site", "web sites"]
+repo = ["repo", "repos", "repository", "repositories", "github"]
+
+# The closed grammar's vocabulary (Composer v2, M3; committee report ruling 3.3 and decision 1). A question is a status, problems or hotspots question by the words
+# below, has an aspect (perfect: what happened over a window; present: the latest state) and may name the whole deployment. These are pack data, not Python lists,
+# so a phrasing is added by ratifying a word here (Teach mode's path), never by a code change. They live in this pack until the vocabulary registry (M1) has a common core to hold them.
+[[thesaurus.intents]]
+intent = "status"
+words = ["status", "state", "health", "healthy", "unhealthy", "ok", "okay", "up", "down", "working", "running", "doing", "online", "offline", "overview", "summary", "degraded", "alive", "reachable"]
+meaning = "A question about how a thing is: its current state, answered from the latest facts."
+
+[[thesaurus.intents]]
+intent = "problems"
+words = ["problem", "problems", "trouble", "troubles", "issue", "issues", "wrong"]
+meaning = "A question about what has gone wrong over a window: ongoing and recovered episodes alike, framed by recency (the newest first)."
+
+[[thesaurus.intents]]
+intent = "hotspots"
+words = ["hotspot", "hotspots", "flap", "flaps", "flapped", "flapping", "flaky", "unstable", "unreliable", "recurring", "keeps going down", "keep going down", "most often"]
+meaning = "A question about what keeps going wrong: the same problems, ranked by how often they recur (frequency, flapping), never by recency."
+
+[[thesaurus.aspects]]
+aspect = "perfect"
+words = ["been", "had", "ever", "went", "was", "were", "gone", "happened", "earlier", "recovered"]
+meaning = "The question is about the past over a window (`has anything been down at all today`): an episode that has since recovered still answers it."
+
+[[thesaurus.aspects]]
+aspect = "present"
+words = ["is", "are", "now", "currently", "right now", "at the moment"]
+meaning = "The question is about the present (`is anything down today`): the latest state answers it, and an episode that has recovered does not."
+
+[[thesaurus.scopes]]
+scope = "deployment"
+words = ["anything", "everything", "anywhere", "anybody", "deployment", "whole deployment", "entire deployment", "system", "systems", "all systems"]
+meaning = "The whole deployment: every domain the viewer can read, not one kind of thing."
+
+[[thesaurus.concepts]]
+term = "latency"
+aliases = ["ping", "ping times", "response time", "response times", "load time", "load times"]
+dictionary = "health.http.latency"
+meaning = "How fast a monitored website answers, as HTTP response time."
+
+[[thesaurus.concepts]]
+term = "open pull requests"
+aliases = ["open prs", "open pr", "pull requests", "pull request", "prs"]
+dictionary = "github.prs.open_count"
+meaning = "Pull requests currently open on a repository."
+
+[[thesaurus.unstored]]
+terms = ["icmp"]
+reason = "Moab stores each website's HTTP response time; it does not store ICMP ping."
+
+[[thesaurus.roster_shapes]]
+question = "What's the status of active repos?"
+kind = "repo"
+
+[[thesaurus.roster_shapes]]
+question = "How many open PRs are there?"
+kind = "repo"
+
+[[thesaurus.roster_shapes]]
+question = "What's the latest on GitHub?"
+kind = "repo"
+
+[[thesaurus.roster_shapes]]
+question = "What's the current latency?"
+kind = "website"
+
+# The saved merge-gate views. "What is blocking merges?" is the saved view of the factory's own repository, so the shape names that entity: the binding is authored, not guessed.
+[[thesaurus.roster_shapes]]
+question = "Is CI green?"
+kind = "repo"
+
+[[thesaurus.roster_shapes]]
+question = "Which checks are failing?"
+kind = "repo"
+
+[[thesaurus.roster_shapes]]
+question = "What is the CI status?"
+kind = "repo"
+
+[[thesaurus.roster_shapes]]
+question = "CI status"
+kind = "repo"
+
+[[thesaurus.roster_shapes]]
+question = "How many open PRs?"
+kind = "repo"
+
+[[thesaurus.roster_shapes]]
+question = "How many pull requests are open?"
+kind = "repo"
+
+[[thesaurus.roster_shapes]]
+question = "What is blocking merges?"
+entities = ["repo:stemcell-moab"]
+
+# The saved "Is everything up?" family: how the monitored sites are, asked of the sites as a whole (the status of PRISM's airports is a different question).
+[[thesaurus.roster_shapes]]
+question = "Is everything up?"
+kind = "website"
+
+[[thesaurus.roster_shapes]]
+question = "Is anything down?"
+kind = "website"
+
+[[thesaurus.roster_shapes]]
+question = "What is the health of the websites?"
+kind = "website"
+
+[[thesaurus.roster_shapes]]
+question = "What is the status of the sites?"
+kind = "website"
+
+# "What's up?" asked with no subject is the sites' health (websites only: PRISM's airports are a different question, and widening it is the owner's ruling).
+[[thesaurus.roster_shapes]]
+question = "What's up?"
+kind = "website"
+
+[[annotations]]
+entity = "website:junglestem-com"
+meaning = "jungleSTEM's own website, hosted at Nixihost."
+responder = "jungleSTEM devops"
+
+[[annotations]]
+entity = "website:peachcounty-gov"
+meaning = "The peachcounty.gov website (hosted at Nixihost), monitored from outside."
+responder = "jungleSTEM devops"
+
+[[annotations]]
+entity = "website:fvmethodist-org"
+meaning = "The Fort Valley Methodist website (hosted at Nixihost), monitored from outside."
+synonyms = ["fort valley methodist", "fv methodist"]
+responder = "jungleSTEM devops"
+
+[[annotations]]
+entity = "website:prism-jstem-io"
+meaning = "The public address of the PRISM service, monitored from outside like the other sites."
+responder = "jungleSTEM devops"
+
+[[annotations]]
+entity = "website:gacooling-com"
+meaning = "The Georgia Cooling website, a legacy client site hosted on Wix."
+synonyms = ["georgia cooling"]
+responder = "jungleSTEM devops"
+
+[[annotations]]
+entity = "website:appalachian-ministry-com"
+meaning = "The Appalachian Mountain Ministry website, a legacy client site hosted on Wix."
+synonyms = ["appalachian mountain ministry"]
+responder = "jungleSTEM devops"
+
+[[annotations]]
+entity = "repo:stemcell-moab"
+meaning = "The factory's own repository for Moab, this dashboard: hooks in, tiered fact store, analytics in human language. It runs the five required checks."
+responder = "repository maintainers"
+
+[[annotations]]
+entity = "repo:stemcell-canopy"
+meaning = "The factory's own repository for the Canopy pattern. It runs the five required checks."
+responder = "repository maintainers"
+
+[[annotations]]
+entity = "repo:canopy"
+meaning = "A client product's repository, with no declared required checks."
+responder = "repository maintainers"
+
+[[annotations]]
+entity = "repo:prism"
+meaning = "The PRISM client product's repository, with no declared required checks."
+responder = "repository maintainers"
+
+[[annotations]]
+entity = "repo:jstem-devops"
+meaning = "jungleSTEM's devops repository: committee studies, standards and the work that governs the factory."
+responder = "repository maintainers"

@@ -1,0 +1,24 @@
+{
+  "name": "AttentionItem",
+  "version": 1,
+  "kind": "component",
+  "composition": {"tier": "detail"},
+  "domains": ["devops", "prism", "canopy"],
+  "summary": "One thing that may need a human, bound to the fact that says so: it is highlighted only when the fact is not healthy.",
+  "semantics": {
+    "purpose": "Surface a single health verdict or pull request as 'needs attention' (or 'all clear') with the reason and the fact's age and mode.",
+    "use_when": ["Questions like 'what needs my attention' or 'is anything wrong'.", "Calling out one failing system or one blocked pull request inside a longer view."],
+    "avoid_when": ["Showing every system's status (use HealthItem).", "Explaining the merge gate (use GateStepper and MergeItem)."]
+  },
+  "props": [
+    {"name": "label", "type": "text", "required": true, "description": "What the item is about, no digits."},
+    {"name": "fact", "type": "fact_ref", "required": true, "accepts": ["health.verdict", "pr.merge"], "description": "Endpoint key of the fact that decides whether this needs attention."},
+    {"name": "note", "type": "text", "required": false, "description": "Optional literal explanation, no digits."}
+  ],
+  "fact_rendering": ["age", "mode"],
+  "empty_behavior": "With no fact yet staged, renders 'no data yet' and is not flagged.",
+  "stale_behavior": "A fact older than twice its cadence renders as stale, with its last value and age.",
+  "examples": [
+    "root = Stack([a])\na = AttentionItem(\"Main site\", \"devops.junglestem-com.stack.verdict\", \"Shown when the site is not fully up\")"
+  ]
+}

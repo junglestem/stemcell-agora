@@ -1,0 +1,5 @@
+version = 1
+pack = "finance"
+domain = "finance"
+description = "Declared and deliberately empty: no finance integration stores data the board can resolve yet, and no business language is ratified for it. Coverage reports this pack as declared-empty so its absence is a stated fact, not a silent gap."
+status = "declared_empty"

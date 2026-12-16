@@ -1,0 +1,59 @@
+{
+  "name": "Section",
+  "version": 1,
+  "kind": "component",
+  "layer": "board",
+  "composition": {
+    "tier": "board"
+  },
+  "domains": [
+    "devops",
+    "finance",
+    "prism",
+    "canopy"
+  ],
+  "surfaces": [
+    "integration"
+  ],
+  "summary": "A titled group of Kpis strips and Rows of Cards. Pass \"\" as the title for the lead section.",
+  "semantics": {
+    "purpose": "Group what belongs together on the board: a headline strip, then the rows of cards that show it. The title says what the section is about; the description says how to read it.",
+    "use_when": [
+      "Every board: at least one, the lead section first.",
+      "A second section for a different subject (spend, then payments)."
+    ],
+    "avoid_when": [
+      "A section of one lonely card: put it in a Row of the section before.",
+      "A heading with nothing under it."
+    ]
+  },
+  "props": [
+    {
+      "name": "title",
+      "type": "text",
+      "required": true,
+      "description": "What the section covers, no digits; \"\" for the lead section."
+    },
+    {
+      "name": "rows",
+      "type": "children",
+      "holds": [
+        "Kpis",
+        "Row"
+      ],
+      "required": true,
+      "description": "A Kpis strip first (at most one), then Rows of Cards: charts before tables."
+    },
+    {
+      "name": "description",
+      "type": "text",
+      "required": false,
+      "description": "One short line on how to read the section, no digits."
+    }
+  ],
+  "empty_behavior": "A section with no rows draws its heading alone.",
+  "stale_behavior": "Carries no data of its own: the widgets it holds show their own freshness.",
+  "examples": [
+    "root = Dashboard([section])\nsection = Section(\"Overdue\", [row], \"Invoices past their due date\")\nrow = Row([card])\ncard = Card(\"Invoices\", [table], \"full\")\ntable = Table(\"overdue\", [number])\nnumber = Column(\"number\")"
+  ]
+}

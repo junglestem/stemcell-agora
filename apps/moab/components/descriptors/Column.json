@@ -1,0 +1,89 @@
+{
+  "name": "Column",
+  "version": 1,
+  "kind": "component",
+  "layer": "board",
+  "part_of": [
+    "Table"
+  ],
+  "composition": {
+    "tier": "board"
+  },
+  "domains": [
+    "devops",
+    "finance",
+    "prism",
+    "canopy"
+  ],
+  "surfaces": [
+    "integration"
+  ],
+  "summary": "One column of a Table: a field of the table's query and how it is drawn.",
+  "semantics": {
+    "purpose": "Say which field a table column shows, what it is called, how it is drawn (text, primary, number, bar, badge or date) and whether it totals.",
+    "use_when": [
+      "Every column of a table."
+    ],
+    "avoid_when": [
+      "A field the table's query does not select."
+    ]
+  },
+  "props": [
+    {
+      "name": "field",
+      "type": "field_ref",
+      "of": "dataset",
+      "required": true,
+      "description": "A field of the table's query, in the schema's own name."
+    },
+    {
+      "name": "label",
+      "type": "text",
+      "required": false,
+      "description": "The header, no digits; default is the field's name."
+    },
+    {
+      "name": "kind",
+      "type": "enum",
+      "values": [
+        "text",
+        "primary",
+        "number",
+        "bar",
+        "badge",
+        "date"
+      ],
+      "required": false,
+      "description": "How the cell is drawn: text; primary (the row's name, emphasised); number (right-aligned); bar (a number with an inline bar scaled to the column); badge (a short status label); date. Default by the field's type."
+    },
+    {
+      "name": "format",
+      "type": "enum",
+      "values": [
+        "number",
+        "compact"
+      ],
+      "required": false,
+      "description": "number (default) writes the figure in full; compact shortens it (1.2K, 3.4M). A figure with a currency keeps its code either way."
+    },
+    {
+      "name": "total",
+      "type": "enum",
+      "values": [
+        "sum",
+        "average"
+      ],
+      "required": false,
+      "description": "A totals row under the table for a numeric column. Never across currencies: a column with a currency totals once per currency."
+    }
+  ],
+  "fact_rendering": [
+    "age",
+    "mode"
+  ],
+  "empty_behavior": "A column whose values are all missing draws dashes, never zeros.",
+  "stale_behavior": "A dataset whose staged facts are older than twice their cadence renders as stale, with its age.",
+  "examples": [
+    "root = Dashboard([section])\nsection = Section(\"Overdue\", [row])\nrow = Row([card])\ncard = Card(\"Overdue invoices\", [table], \"full\")\ntable = Table(\"overdue\", [balance])\nbalance = Column(\"balance\", \"Owed\", \"bar\", \"compact\", \"sum\")"
+  ]
+}

@@ -1,0 +1,23 @@
+{
+  "name": "CostBars",
+  "version": 1,
+  "kind": "component",
+  "composition": {"tier": "evidence"},
+  "domains": ["finance"],
+  "summary": "Bars comparing spend across a set of cost series (for example model usage cost per project).",
+  "semantics": {
+    "purpose": "Compare money spent across categories or periods. Finance-domain only.",
+    "use_when": ["'Show me costs', 'what are we spending on X'."],
+    "avoid_when": ["Any viewer whose role has no finance read grant: this component does not exist for them.", "Non-money metrics (MetricTile)."]
+  },
+  "props": [
+    {"name": "label", "type": "text", "required": true, "description": "What the bars compare, no digits."},
+    {"name": "series", "type": "fact_ref_list", "required": true, "accepts": ["cost.series"], "description": "Cost series endpoint keys, one bar each."}
+  ],
+  "fact_rendering": ["age", "mode"],
+  "empty_behavior": "A series with no fact yet renders an empty bar labelled 'no data yet'.",
+  "stale_behavior": "A series older than twice its cadence renders as stale, with its last value and age.",
+  "examples": [
+    "root = Stack([c])\nc = CostBars(\"Model usage cost\", [\"finance.composer.usage.cost\"])"
+  ]
+}

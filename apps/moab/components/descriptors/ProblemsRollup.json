@@ -1,0 +1,91 @@
+{
+  "name": "ProblemsRollup",
+  "version": 1,
+  "kind": "component",
+  "composition": {"tier": "detail"},
+  "domains": [
+    "devops",
+    "prism",
+    "canopy"
+  ],
+  "summary": "What has gone wrong at the PRISM navigation aids over a window. It leads with a headline, how everything in scope is right now (pass, fail or undetermined, in the owner's words), then one row per aid: its state now first, then how many episodes it had in the window and for how long it was down, then the levels of the airport's chain beneath it. An aid that flapped is one row, not one per episode. An aid whose state cannot be told is listed in its own section, apart from the problems.",
+  "semantics": {
+    "purpose": "Show how things are NOW as a headline (the roll-up over every aid in scope, computed from the current status and not from the rows, so a day that flapped and recovered reads pass), then, once per aid, how it is now and what happened to it in a window, with the levels of the airport's chain collapsed beneath each row. An open episode is shown as ongoing only while the aid reads offline on current evidence; an aid that cannot be told is shown as last recorded down, not confirmed now. The rows are read from the problems endpoint at render time; the composer supplies only the label, the endpoint, the window name, whether to keep only what is not online now, how to rank, and an optional airport name to narrow to, never a state, a time or a count. A window with nothing recorded is shown as quiet only when the record covers it; a record that begins later, a collector that has gone stale and one that has never run are each said as what they are. `rank` recent frames by recency (what is wrong now first, then the newest); `frequent` ranks by how often an aid keeps going wrong (hotspots), and the two are never the same list; a frequency view has no state headline.",
+    "use_when": [
+      "'Has anything been down today', 'what's down today', 'are there any problems today', 'what went down this week': rank recent.",
+      "'Any hotspots', 'what keeps going down', 'what is flapping': rank frequent.",
+      "'What is down right now': show current.",
+      "A named airport: set focus to the AIRPORT's whole name (letters only, as the catalog spells it)."
+    ],
+    "avoid_when": [
+      "How the airports are right now, every one of them, whether or not anything is wrong (StatusRoster).",
+      "The raw list of episodes with their times (OutageHistory); a problems answer leads and the episode list stays behind it.",
+      "A measured quantity over time (SeriesChart).",
+      "Endpoints whose kind is not problem.list.",
+      "More than four log components (ProblemsRollup, OutageHistory, StatusRoster) in one view: the render cap is four."
+    ]
+  },
+  "props": [
+    {
+      "name": "label",
+      "type": "text",
+      "required": true,
+      "description": "What the list is, no digits."
+    },
+    {
+      "name": "fact",
+      "type": "fact_ref",
+      "required": true,
+      "accepts": [
+        "problem.list"
+      ],
+      "log": true,
+      "description": "A problems endpoint key (kind problem.list)."
+    },
+    {
+      "name": "window",
+      "type": "enum",
+      "required": false,
+      "default": "today",
+      "description": "The window drawn, named in the question's own words and resolved in the asking user's local time, read in UTC: a lookback of ANY length (last_<count>_<unit>, the count and unit spelled in words, e.g. last_six_hours, last_ninety_minutes, last_three_days; an exact hour, day or week is hour, day or week), or a named window (today, yesterday, since_morning, since_noon, since_noon_today, last_week), or a since_<clock> token for an arbitrary time. Never substitute a different window for the one asked. Defaults to today.",
+      "vocabulary": "window"
+    },
+    {
+      "name": "show",
+      "type": "enum",
+      "required": false,
+      "default": "recorded",
+      "values": [
+        "recorded",
+        "current"
+      ],
+      "description": "recorded lists every aid with a problem in the window, recovered ones included; current lists only an aid that is not online now. Defaults to recorded."
+    },
+    {
+      "name": "rank",
+      "type": "enum",
+      "required": false,
+      "default": "recent",
+      "values": [
+        "recent",
+        "frequent"
+      ],
+      "description": "recent puts what is wrong now first, then the newest; frequent ranks by how often an aid keeps going wrong. Defaults to recent."
+    },
+    {
+      "name": "focus",
+      "type": "text",
+      "required": false,
+      "description": "The whole name of one airport (letters, no digits): only its aids, matched by identity, never by some of its words. Omit only for the whole estate; omitting it lists every airport."
+    }
+  ],
+  "fact_rendering": [
+    "age",
+    "mode"
+  ],
+  "empty_behavior": "With no problems in the window and a record that covers it, renders 'no problems recorded in this window'. With a record that begins later, a stale collector or none collected, says that instead and never reads as quiet.",
+  "stale_behavior": "A log whose collector last settled more than twice its cadence ago renders as stale, with that age, and an ongoing problem is marked as not recently confirmed. A card left open past the limit of the alert read it was served with downgrades the headline and every row to undetermined (the pack's words) and says why.",
+  "examples": [
+    "root = Stack([c])\nc = ProblemsRollup(\"Problems today\", \"prism.estate.problems.rollup\", \"today\", \"recorded\", \"recent\")"
+  ]
+}

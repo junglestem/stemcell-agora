@@ -1,0 +1,73 @@
+{
+  "name": "ScatterPlot",
+  "version": 1,
+  "kind": "component",
+  "composition": {"tier": "evidence"},
+  "domains": [
+    "devops",
+    "finance",
+    "prism",
+    "canopy"
+  ],
+  "surfaces": [
+    "integration"
+  ],
+  "summary": "One dot per row of a query, placed by two numeric fields: how one measure relates to another across the rows. Money is never mixed across currencies.",
+  "semantics": {
+    "purpose": "Show the relationship between two numeric fields across a dataset's rows (does a larger balance go with later payment?). Each row is a dot; the axes are computed in the browser from the staged rows and the generator supplies no value. A field with a currency gets one plot per currency. A row missing either value is left out, said so beneath the plot.",
+    "use_when": [
+      "'Is the amount related to how late it is', 'plot balance against days past due'."
+    ],
+    "avoid_when": [
+      "A comparison across categories (BarChart).",
+      "Shares of a whole (PieChart).",
+      "The records themselves (DataTable).",
+      "Fewer than two numeric fields in the query."
+    ]
+  },
+  "props": [
+    {
+      "name": "title",
+      "type": "text",
+      "required": true,
+      "description": "What is plotted, no digits."
+    },
+    {
+      "name": "dataset",
+      "type": "dataset_ref",
+      "required": true,
+      "description": "The id of one of this generation's queries."
+    },
+    {
+      "name": "x",
+      "type": "field_ref",
+      "of": "dataset",
+      "field_types": [
+        "decimal",
+        "integer"
+      ],
+      "required": true,
+      "description": "The numeric field on the horizontal axis."
+    },
+    {
+      "name": "y",
+      "type": "field_ref",
+      "of": "dataset",
+      "field_types": [
+        "decimal",
+        "integer"
+      ],
+      "required": true,
+      "description": "The numeric field on the vertical axis."
+    }
+  ],
+  "fact_rendering": [
+    "age",
+    "mode"
+  ],
+  "empty_behavior": "A query that matched nothing renders 'no matching rows'; one with nothing staged yet renders 'no data yet'.",
+  "stale_behavior": "A dataset whose staged facts are older than twice their cadence renders as stale, with its age.",
+  "examples": [
+    "root = Stack([p])\np = ScatterPlot(\"Balance against lateness\", \"overdue\", \"days_past_due\", \"balance\")"
+  ]
+}

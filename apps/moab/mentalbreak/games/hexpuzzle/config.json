@@ -1,0 +1,9 @@
+{
+  "entry": "index.html",
+  "mechanics": {
+    "target": 300,
+    "timeLimit": 60,
+    "scorePerBlock": 1,
+    "scorePerLine": 10
+  }
+}

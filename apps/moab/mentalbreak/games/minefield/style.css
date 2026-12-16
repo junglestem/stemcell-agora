@@ -1,0 +1,111 @@
+/* Mine Field (he-is-talha, MIT): the grid, the number colours and the grey tiles are the original's. Changed for the Mental Break monitor: system font stack, the page is the monitor's
+   black screen (../../game.css), the board is sized to fit the screen's height, the flag and the mine are drawn shapes (no emoji font needed), and the result is shown in the page. */
+* {
+  margin: 0;
+  padding: 0;
+  box-sizing: border-box;
+  font-family: ui-sans-serif, system-ui, "Segoe UI", Helvetica, Arial, sans-serif;
+}
+.wrapper {
+  --board: min(calc(100vh - 122px), 96vw);
+  width: var(--board);
+  display: flex;
+  flex-direction: column;
+  font-weight: bold;
+  text-align: center;
+  color: #e6e6e6;
+}
+.bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  height: 54px;
+  padding: 0 4px;
+}
+h1 {
+  font-size: 1.5rem;
+}
+#flag-button {
+  height: 38px;
+  padding: 0 16px;
+  font-size: 1.05rem;
+  font-weight: bold;
+  color: #101010;
+  background: lightgray;
+  border: none;
+  border-radius: 3px;
+  cursor: pointer;
+}
+#flag-button[aria-pressed="true"] {
+  background: #e9b72f;
+}
+.board-frame {
+  position: relative;
+  width: var(--board);
+  height: var(--board);
+}
+#board {
+  width: 100%;
+  height: 100%;
+  display: grid;
+  grid-template: repeat(8, 1fr) / repeat(8, 1fr);
+  border: 8px solid darkgray;
+  background: lightgray;
+  user-select: none;
+}
+#board div {
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  border: 1px solid whitesmoke;
+  font-size: calc(var(--board) / 16);
+  cursor: pointer;
+}
+#board .tile-clicked {
+  background: darkgrey;
+  cursor: default;
+}
+#board .boom {
+  background: red;
+}
+#board.kbd .cursor {
+  outline: 4px solid #2d6cdf;
+  outline-offset: -4px;
+}
+#board svg {
+  width: 62%;
+  height: 62%;
+}
+.x1 { color: blue; }
+.x2 { color: green; }
+.x3 { color: red; }
+.x4 { color: navy; }
+.x5 { color: brown; }
+.x6 { color: teal; }
+.x7 { color: black; }
+.x8 { color: gray; }
+.message {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  background: rgba(0, 0, 0, 0.55);
+  color: #fff;
+  pointer-events: none;
+}
+.message[hidden] {
+  display: none;
+}
+.message strong {
+  font-size: 2rem;
+}
+.keys {
+  height: 30px;
+  padding-top: 8px;
+  font-size: 0.8rem;
+  font-weight: normal;
+  color: #9aa3b2;
+}

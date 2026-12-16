@@ -1,0 +1,82 @@
+/* Mental Break (#352): he-is-talha/html-css-javascript-games, 06-Sudoku-Game (MIT, Copyright (c) 2024 Talha Bin Yousaf), restyled to sit on the CRT monitor: the stage is a fixed
+   design (a board beside its controls) that script.js scales to fit the screen, and the web font is dropped for the system sans. */
+*, *::before, *::after { box-sizing: border-box; }
+
+html, body { margin: 0; width: 100%; height: 100%; overflow: hidden; }
+body {
+  font-family: system-ui, "Helvetica Neue", Arial, sans-serif;
+  background: linear-gradient(145deg, #1a1a2e 0%, #16213e 50%, #0f3460 100%);
+  color: #e8e8e8;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.stage { position: relative; width: 640px; height: 440px; flex: none; transform-origin: center center; }
+.hidden { display: none !important; }
+
+/* ---------- Level selection ---------- */
+.level-screen { height: 100%; display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; }
+.level-screen h1 { font-size: 2.8rem; font-weight: 700; margin: 0 0 0.25rem; letter-spacing: 0.02em; color: #ff6b81; }
+.level-screen p { margin: 0 0 1.4rem; color: #a0a0b0; font-size: 1rem; }
+.level-screen .hint { margin: 1.2rem 0 0; font-size: 0.85rem; }
+.level-buttons { display: flex; flex-direction: column; gap: 0.7rem; width: 260px; }
+.level-btn {
+  font: inherit; font-size: 1.1rem; font-weight: 600; padding: 0.85rem 1.5rem; border: none; border-radius: 12px; cursor: pointer; color: #1a1a2e;
+}
+.level-btn:hover, .level-btn:focus-visible { transform: translateY(-2px); box-shadow: 0 8px 20px rgba(0, 0, 0, 0.25); outline: none; }
+.level-btn[data-level="easy"] { background: linear-gradient(135deg, #6bcb77, #4ade80); }
+.level-btn[data-level="medium"] { background: linear-gradient(135deg, #ffd93d, #fbbf24); }
+.level-btn[data-level="hard"] { background: linear-gradient(135deg, #e94560, #ef4444); color: #fff; }
+
+/* ---------- Game screen ---------- */
+.game-screen { height: 100%; display: flex; align-items: center; gap: 22px; padding: 0 12px; }
+.board-wrapper { flex: none; background: rgba(255, 255, 255, 0.04); border-radius: 14px; padding: 10px; border: 1px solid rgba(255, 255, 255, 0.08); }
+.side { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 14px; }
+.side h1 { font-size: 1.9rem; font-weight: 700; margin: 0; color: #ff6b81; }
+.toolbar { display: flex; align-items: center; gap: 0.75rem; }
+.timer { font-variant-numeric: tabular-nums; font-weight: 600; color: #a0a0b0; min-width: 3.2rem; font-size: 1.2rem; }
+.level-badge { font-size: 0.8rem; font-weight: 600; padding: 0.25rem 0.6rem; border-radius: 8px; background: rgba(255, 255, 255, 0.1); color: #c0c0d0; }
+.actions { display: flex; flex-direction: column; gap: 8px; }
+.hint { margin: 0; font-size: 0.78rem; line-height: 1.35; color: #8a8aa0; }
+
+.btn {
+  font: inherit; font-size: 0.9rem; font-weight: 600; padding: 0.5rem 1rem; border: none; border-radius: 10px; cursor: pointer; background: #e94560; color: #fff;
+}
+.btn:hover, .btn:focus-visible { background: #ff6b6b; outline: none; }
+.btn-ghost { background: transparent; color: #a0a0b0; border: 1px solid rgba(255, 255, 255, 0.15); }
+.btn-ghost:hover, .btn-ghost:focus-visible { background: rgba(255, 255, 255, 0.08); color: #e8e8e8; }
+.btn-large { padding: 0.75rem 1.5rem; font-size: 1rem; }
+
+/* ---------- Board ---------- */
+.board { display: grid; width: 396px; height: 396px; border: 2px solid #e94560; border-radius: 8px; overflow: hidden; background: #0d0d1a; }
+.board-4 { grid-template-columns: repeat(4, 1fr); grid-template-rows: repeat(4, 1fr); font-size: 2.4rem; }
+.board-6 { grid-template-columns: repeat(6, 1fr); grid-template-rows: repeat(6, 1fr); font-size: 1.9rem; }
+.board-9 { grid-template-columns: repeat(9, 1fr); grid-template-rows: repeat(9, 1fr); font-size: 1.4rem; }
+
+.cell { display: flex; align-items: center; justify-content: center; font-weight: 600; border: 1px solid rgba(255, 255, 255, 0.08); cursor: pointer; min-height: 0; user-select: none; }
+.cell.given { background: rgba(233, 69, 96, 0.12); color: #ff8a9e; cursor: default; }
+.cell.user { color: #e8e8e8; }
+.cell.selected { background: rgba(233, 69, 96, 0.35); outline: 2px solid #e94560; outline-offset: -2px; z-index: 1; }
+.cell.same-number { background: rgba(233, 69, 96, 0.2); }
+.cell.error { color: #ef4444; background: rgba(239, 68, 68, 0.15); }
+/* Box borders, drawn only where boxes are checked (set by script.js: .cell-edge-r, .cell-edge-b) */
+.cell.cell-edge-r { border-right-width: 2px; border-right-color: rgba(255, 255, 255, 0.25); }
+.cell.cell-edge-b { border-bottom-width: 2px; border-bottom-color: rgba(255, 255, 255, 0.25); }
+
+/* ---------- Number pad ---------- */
+.number-pad { display: grid; grid-template-columns: repeat(5, 1fr); gap: 6px; }
+.num-btn {
+  font: inherit; font-size: 1.05rem; font-weight: 600; padding: 0.5rem 0; border-radius: 10px; cursor: pointer;
+  background: rgba(255, 255, 255, 0.08); color: #e8e8e8; border: 1px solid rgba(255, 255, 255, 0.1);
+}
+.num-btn:hover { background: rgba(255, 255, 255, 0.15); }
+.num-btn:active { transform: scale(0.96); }
+.num-btn-clear { grid-column: span 2; background: rgba(239, 68, 68, 0.2); color: #f87171; border-color: rgba(239, 68, 68, 0.3); }
+.num-btn-clear:hover { background: rgba(239, 68, 68, 0.35); }
+
+/* ---------- Win overlay ---------- */
+.win-overlay { position: absolute; inset: 0; background: rgba(0, 0, 0, 0.75); display: flex; align-items: center; justify-content: center; z-index: 100; border-radius: 14px; }
+.win-box { background: linear-gradient(145deg, #1a1a2e, #16213e); border: 1px solid rgba(255, 255, 255, 0.1); border-radius: 20px; padding: 1.6rem 2rem; text-align: center; box-shadow: 0 25px 50px rgba(0, 0, 0, 0.4); }
+.win-box h2 { margin: 0 0 0.5rem; font-size: 1.75rem; color: #e8e8e8; }
+.win-time { margin: 0 0 1.2rem; color: #a0a0b0; font-size: 1rem; }

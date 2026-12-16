@@ -1,0 +1,60 @@
+{
+  "name": "HealthItem",
+  "version": 1,
+  "kind": "component",
+  "composition": {"tier": "detail"},
+  "domains": [
+    "devops",
+    "prism",
+    "canopy"
+  ],
+  "summary": "One monitored system's health: overall verdict plus, optionally, each level of its stack (dns, tls, http, app) with latency, age and mode.",
+  "semantics": {
+    "purpose": "Answer 'is X up / responding / down', and which level is hurting. Offers a check-now re-probe when the system allows it and the viewer's role does.",
+    "use_when": [
+      "Up/down/degraded questions about a named system.",
+      "URL, hostname, FQDN or address questions about a monitored website with a configured identity.",
+      "'Is everything up?' (one HealthItem per system)."
+    ],
+    "avoid_when": [
+      "Trends or counts (use MetricTile).",
+      "Money or spend (finance data is never shown here).",
+      "Pull requests or CI (MergeItem, GateStepper)."
+    ]
+  },
+  "props": [
+    {
+      "name": "label",
+      "type": "text",
+      "required": true,
+      "description": "System name, no digits."
+    },
+    {
+      "name": "fact",
+      "type": "fact_ref",
+      "required": true,
+      "accepts": [
+        "health.verdict"
+      ],
+      "description": "The system's overall verdict fact."
+    },
+    {
+      "name": "levels",
+      "type": "fact_ref_list",
+      "required": false,
+      "accepts": [
+        "health.level"
+      ],
+      "description": "Level facts in stack order (dns, tls, http, app) to show beneath the verdict."
+    }
+  ],
+  "fact_rendering": [
+    "age",
+    "mode"
+  ],
+  "empty_behavior": "With no fact yet staged, renders 'no data yet'.",
+  "stale_behavior": "A fact older than twice its cadence renders as stale, with its last value and age.",
+  "examples": [
+    "root = Stack([h])\nh = HealthItem(\"Main site\", \"devops.junglestem-com.stack.verdict\", [\"devops.junglestem-com.dns.resolve\", \"devops.junglestem-com.tls.handshake\", \"devops.junglestem-com.http.status\", \"devops.junglestem-com.app.body\"])"
+  ]
+}

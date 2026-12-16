@@ -186,6 +186,8 @@ class PolicyPathTests(SimpleTestCase):
             "apps/canopy/services.py": 1,
             "apps/moab/boards/services.py": 2,
             "apps/moab/documents/services.py": 1,
+            "apps/moab/document_views.py": 1,
+            "apps/moab/query_views.py": 1,
             "apps/moab/leaderboard/services.py": 1,
         }
         seen = {}

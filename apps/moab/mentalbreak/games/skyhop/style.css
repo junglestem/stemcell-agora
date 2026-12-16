@@ -1,0 +1,42 @@
+/* Sky Hop, from he-is-talha/html-css-javascript-games (04-Doodle-Jump-Game, MIT). Changed for the Mental Break monitor: system font stack (no webfont), the page is the monitor's
+   black screen (../../game.css) and the portrait playfield is fitted to its height, centred; the on-screen arrow buttons are gone (keyboard only). */
+*, *::before, *::after { box-sizing: border-box; font-family: ui-sans-serif, system-ui, "Segoe UI", Helvetica, Arial, sans-serif; }
+.stage {
+  --h: min(100vh, 125vw);          /* the playfield is 480 x 600: as tall as the screen, or as wide as it can be */
+  --u: calc(var(--h) / 600);       /* one design pixel */
+  position: relative;
+  height: var(--h);
+  aspect-ratio: 480 / 600;
+  overflow: hidden;
+  background: linear-gradient(180deg, #87ceeb 0%, #e0f6ff 40%, #98d8aa 70%, #7bc67e 100%);
+}
+#gameCanvas { position: absolute; inset: 0; width: 100%; height: 100%; image-rendering: auto; }
+.game-ui {
+  position: absolute; top: 0; left: 0; right: 0;
+  padding: calc(12 * var(--u)) calc(16 * var(--u));
+  display: flex; align-items: baseline; justify-content: space-between;
+  pointer-events: none;
+  background: linear-gradient(to bottom, rgba(0, 0, 0, .35), transparent);
+}
+.score-label, .high-score-label { font-size: calc(12 * var(--u)); text-transform: uppercase; letter-spacing: .05em; color: rgba(255, 255, 255, .85); margin-right: calc(4 * var(--u)); }
+.score-value, .high-score-value { font-weight: 800; font-size: calc(22 * var(--u)); color: #fff; text-shadow: 0 2px 4px rgba(0, 0, 0, .4); }
+.high-score-value { color: #ffd93d; }
+.overlay {
+  position: absolute; inset: 0;
+  display: flex; flex-direction: column; align-items: center; justify-content: center;
+  background: rgba(0, 0, 0, .75); padding: calc(24 * var(--u)); text-align: center;
+}
+.overlay.hidden { display: none; }
+.overlay h1 { font-size: calc(40 * var(--u)); color: #fff; margin: 0 0 calc(16 * var(--u)); text-shadow: 0 4px 0 #6bcb77, 0 6px 12px rgba(0, 0, 0, .4); }
+.overlay h2 { font-size: calc(32 * var(--u)); color: #ff6b6b; margin: 0 0 calc(8 * var(--u)); }
+.overlay p { color: rgba(255, 255, 255, .92); margin: calc(8 * var(--u)) 0; font-size: calc(16 * var(--u)); }
+.overlay kbd { display: inline-block; padding: calc(3 * var(--u)) calc(8 * var(--u)); background: rgba(255, 255, 255, .2); border-radius: calc(6 * var(--u)); font-size: .9em; }
+#finalScoreEl { font-weight: 800; color: #ffd93d; }
+.btn-start {
+  margin-top: calc(24 * var(--u)); padding: calc(12 * var(--u)) calc(36 * var(--u));
+  font-weight: 800; font-size: calc(20 * var(--u)); color: #1a1a2e;
+  background: linear-gradient(180deg, #6bcb77 0%, #4ade80 100%);
+  border: none; border-radius: 999px; cursor: pointer;
+  box-shadow: 0 calc(6 * var(--u)) 0 #2d8a3e, 0 calc(8 * var(--u)) calc(20 * var(--u)) rgba(0, 0, 0, .3);
+}
+.btn-start:active { transform: translateY(calc(2 * var(--u))); }

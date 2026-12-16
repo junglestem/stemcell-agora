@@ -1,9 +1,11 @@
 from importlib import import_module
 from unittest.mock import MagicMock
 
+from django.contrib.auth import get_user_model
 from django.core.exceptions import ImproperlyConfigured, PermissionDenied
 from django.db import connection
 from django.test import SimpleTestCase, TestCase
+from django.utils.functional import SimpleLazyObject
 
 from apps.commondata.services import configure_disabled_integration
 from config.db_router import ModuleRouter
@@ -51,6 +53,10 @@ class RoutingTests(SimpleTestCase):
         editor.connection.cursor.return_value.__enter__.return_value.fetchone.return_value = None
         with self.assertRaisesMessage(RuntimeError, "Telemetry requires TimescaleDB in agora-db"):
             guard(None, editor)
+
+    def test_lazy_authenticated_user_can_be_related_to_an_agora_model(self):
+        user_model = get_user_model()
+        self.assertTrue(ModuleRouter().allow_relation(SimpleLazyObject(user_model), user_model()))
 
     def test_module_aliases_and_unknown_model(self):
         router = ModuleRouter()

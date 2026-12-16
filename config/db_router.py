@@ -39,7 +39,7 @@ class ModuleRouter:
         return alias
 
     def allow_relation(self, obj1, obj2, **hints):
-        if self.alias(type(obj1)) == self.alias(type(obj2)):
+        if self.alias(obj1._meta.model) == self.alias(obj2._meta.model):
             return True
         labels = frozenset((obj1._meta.label_lower, obj2._meta.label_lower))
         return labels in (

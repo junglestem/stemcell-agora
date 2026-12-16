@@ -20,7 +20,7 @@ class SeedTests(TestCase):
     def test_seed_inserts_seven_disabled_rows_and_leaves_existing_rows_unchanged(self):
         node_id = str(World().north.pk)
         output = StringIO()
-        call_command("seed_collector_config", "--org-node-id", node_id, "--settings",
+        call_command("seed_collector_config", "--org-node-id", node_id, "--integration-settings",
                      '{"PROXMOX_HOST":"proxmox.example.test"}', stdout=output)
         with connection.cursor() as cursor:
             cursor.execute("""

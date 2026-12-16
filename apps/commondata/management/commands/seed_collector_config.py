@@ -25,17 +25,17 @@ class Command(BaseCommand):
 
     def add_arguments(self, parser):
         parser.add_argument("--org-node-id", required=True, type=UUID)
-        parser.add_argument("--settings", default="{}", help="JSON object of non-secret setting values by setting name")
+        parser.add_argument("--integration-settings", default="{}", help="JSON object of non-secret setting values by setting name")
 
     def handle(self, *, org_node_id, **options):
         try:
-            values = json.loads(options["settings"])
+            values = json.loads(options["integration_settings"])
         except ValueError as exc:
-            raise CommandError("--settings must be valid JSON") from exc
+            raise CommandError("--integration-settings must be valid JSON") from exc
         setting_names = {name for _, _, name, _ in INTEGRATIONS}
         require(isinstance(values, dict) and values.keys() <= setting_names
                 and all(isinstance(value, str) for value in values.values()),
-                "--settings must map recognized non-secret setting names to strings")
+                "--integration-settings must map recognized non-secret setting names to strings")
 
         alias = settings.AGORA_DB_ALIAS
         created = 0

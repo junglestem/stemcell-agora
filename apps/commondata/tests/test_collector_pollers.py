@@ -649,7 +649,7 @@ class PrismTests(SimpleTestCase):
             {"uid": "folder-ops", "title": "Ops"},
             {"uid": "folder-home", "title": "Home", "parentUid": "folder-ops"},
             {"uid": "Home", "title": "Decoy"},
-            {"uid": "folder-away", "title": "Home", "parentUid": "folder-other"},
+            {"uid": "folder-away", "title": "Away", "parentUid": "folder-other"},
             {"uid": "folder-other", "title": "Other"},
         ]
         ruler = {
@@ -658,8 +658,10 @@ class PrismTests(SimpleTestCase):
             ]}],
             "Home": [{"name": "PRISM Alerts", "rules": [
                 {"grafana_alert": {"uid": "rule-decoy", "namespace_uid": "Home"}},
+            ]}, {"name": "PRISM Alerts", "rules": [
+                {"grafana_alert": {"uid": "rule-namespace-collision"}},
             ]}],
-            "Other/Home": [{"name": "PRISM Alerts", "rules": [
+            "Other/Away": [{"name": "PRISM Alerts", "rules": [
                 {"grafana_alert": {"uid": "rule-away", "namespace_uid": "folder-away"}},
             ]}],
             "Ops": [{"name": "Home/PRISM Alerts", "rules": [
@@ -673,13 +675,14 @@ class PrismTests(SimpleTestCase):
             {"uid": "rule-split", "folderUID": "folder-ops", "ruleGroup": "Home/PRISM Alerts"},
         ]
         states = {"data": {"groups": [
-            {"name": "PRISM Alerts", "file": "Ops/Home", "folderUid": "folder-home", "rules": [{"uid": "rule-home"}]},
+            {"name": "PRISM Alerts", "file": "Ops/Home", "folderUid": "folder-home", "rules": [
+                {"uid": "rule-home"}, {"uid": "rule-folder-conflict", "folderUid": "Home"},
+            ]},
+            {"name": "PRISM Alerts", "file": "Home", "rules": [{"uid": "rule-file-collision"}]},
             {"name": "PRISM Alerts", "file": "Decoy", "folderUid": "Home", "rules": [{"uid": "rule-decoy"}]},
-            {"name": "PRISM Alerts", "file": "Other/Home", "folderUid": "folder-away", "rules": [{"uid": "rule-away"}]},
+            {"name": "PRISM Alerts", "file": "Other/Away", "folderUid": "folder-away", "rules": [{"uid": "rule-away"}]},
             {"name": "Home/PRISM Alerts", "file": "Ops", "folderUid": "folder-ops", "rules": [{"uid": "rule-split"}]},
         ]}}
-        configured = "Ops/Home/PRISM Alerts"
-
         def poll_at(status):
             def handler(method, url, kwargs):
                 if url.endswith("/api/folders"):
@@ -700,7 +703,10 @@ class PrismTests(SimpleTestCase):
             }, handler, target_scope={"project": [configured, "stemcell-moab-prism"]})
             return outcome, calls
 
-        for status in (200, 403, 404):
+        for status, configured in (
+            (200, "Home/PRISM Alerts"), (200, "Ops/Home/PRISM Alerts"),
+            (403, "Ops/Home/PRISM Alerts"), (404, "Ops/Home/PRISM Alerts"),
+        ):
             outcome, calls = poll_at(status)
             self.assertFalse(outcome.failed, status)
             staged = json.dumps([
@@ -708,6 +714,9 @@ class PrismTests(SimpleTestCase):
             ])
             self.assertIn("rule-home", staged)
             self.assertNotIn("rule-decoy", staged)
+            self.assertNotIn("rule-namespace-collision", staged)
+            self.assertNotIn("rule-folder-conflict", staged)
+            self.assertNotIn("rule-file-collision", staged)
             self.assertNotIn("rule-away", staged)
             self.assertNotIn("rule-split", staged)
             self.assertTrue(all(

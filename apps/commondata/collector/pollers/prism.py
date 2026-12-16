@@ -326,6 +326,14 @@ def _resolve_folder(ref, index):
     return None
 
 
+def _response_folder_uid(ref, index):
+    """Resolve an untyped response key only when every interpretation agrees."""
+    candidates = {index[kind][ref] for kind in ("path", "title") if ref in index[kind]}
+    if ref in index["uid"]:
+        candidates.add(ref)
+    return candidates.pop() if len(candidates) == 1 else None
+
+
 def _folder_bindings(values, index):
     """``(folder UID, group)``. The folder is the longest prefix that resolves."""
     bound = []
@@ -348,28 +356,12 @@ def _project_rules(body, source, bindings, rule_ids, index):
         for folder_key, items in body.items():
             if not isinstance(items, list):
                 continue
-            key_uid = _resolve_folder(folder_key, index) if isinstance(folder_key, str) else None
+            key_uid = _response_folder_uid(folder_key, index) if isinstance(folder_key, str) else None
             kept = []
             for item in items:
                 if not isinstance(item, dict):
                     continue
                 rules = item.get("rules") if isinstance(item.get("rules"), list) else []
-                namespaces = []
-                for rule in rules:
-                    if not isinstance(rule, dict):
-                        continue
-                    namespace = _namespace_uid(rule)
-                    if namespace:
-                        namespaces.append(namespace)
-                if namespaces and all(ns == namespaces[0] for ns in namespaces):
-                    namespace = namespaces[0]
-                elif namespaces:
-                    namespace = None
-                else:
-                    namespace = key_uid
-                if namespace and (namespace, item.get("name")) in bindings:
-                    kept.append(item)
-                    continue
                 matched = []
                 for rule in rules:
                     if not isinstance(rule, dict):
@@ -418,28 +410,36 @@ def _project_states(body, bindings, uids, index):
         if not isinstance(group, dict):
             continue
         rules = group.get("rules") if isinstance(group.get("rules"), list) else []
-        if (_state_folder_uid(group, index), group.get("name")) in bindings:
-            kept.append(group)
-            continue
-        matched = [rule for rule in rules if isinstance(rule, dict) and rule.get("uid") in uids]
-        if matched:
+        folder_uid = _state_folder_uid(group, rules, index)
+        group_bound = (folder_uid, group.get("name")) in bindings
+        matched = []
+        for rule in rules:
+            if not isinstance(rule, dict):
+                continue
+            explicit = rule.get("folderUid")
+            if folder_uid and isinstance(explicit, str) and explicit and explicit != folder_uid:
+                continue
+            uid = rule.get("uid")
+            if group_bound or (isinstance(uid, str) and uid in uids):
+                matched.append(rule)
+        if matched or (group_bound and not rules):
             kept.append({**group, "rules": matched})
     return {"data": {**{key: value for key, value in data.items() if key != "groups"}, "groups": kept}}
 
 
-def _state_folder_uid(group, index):
+def _state_folder_uid(group, rules, index):
     explicit = group.get("folderUid")
     if isinstance(explicit, str) and explicit:
         return explicit
     found = []
-    for rule in group.get("rules") or []:
+    for rule in rules:
         folder_uid = rule.get("folderUid") if isinstance(rule, dict) else None
         if isinstance(folder_uid, str) and folder_uid:
             found.append(folder_uid)
-    if found and all(uid == found[0] for uid in found):
-        return found[0]
+    if found:
+        return found[0] if all(uid == found[0] for uid in found) else None
     file = group.get("file") if isinstance(group.get("file"), str) else ""
-    return _resolve_folder(file, index) if file else None
+    return _response_folder_uid(file, index) if file else None
 
 
 def _rules(http, root, headers):

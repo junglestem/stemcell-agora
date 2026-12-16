@@ -27,7 +27,7 @@ def verify_collector_startup(env):
         try:
             if not select([worker.stdout], [], [], 15)[0]:
                 raise AssertionError("Collector did not report startup")
-            assert worker.stdout.readline().strip() == "collector started with 7 disabled integrations"
+            assert worker.stdout.readline().strip() == "collector started with 15 disabled integrations"
             assert worker.poll() is None
         finally:
             worker.terminate()
@@ -56,6 +56,10 @@ def main():
     collector = {key: value for key, value in os.environ.items()
                  if key not in {"DATABASE_URL", "COLLECTOR_VAULT_KEY"}}
     collector["AGORA_COLLECTOR_DATABASE_URL"] = urls["agora_collector"]
+    # Huey runs in this process only. The web and migrate environments above stay on the web role,
+    # which does not read REDIS_URL. The sandbox sidecar is redis:6379 and publishes no host port.
+    collector["AGORA_PROCESS_ROLE"] = "collector"
+    collector["REDIS_URL"] = os.environ.get("REDIS_URL", "redis://redis:6379/0")
 
     # Exercise ownership transfer on a populated migration history first.
     manage("migrate", "locations", "--noinput", env=os.environ)
@@ -173,10 +177,10 @@ def main():
             ON CONFLICT DO NOTHING
         """)
     with psycopg.connect(urls["agora_app"], autocommit=True) as connection:
-        connection.execute(
-            """INSERT INTO collector_integration (integration_key, org_node_id, rbac_domain)
-               VALUES ('websites', %s, 'operational')""", (node,),
-        )
+        assert connection.execute("""
+            SELECT org_node_id, rbac_domain, enabled
+            FROM collector_integration WHERE integration_key = 'websites'
+        """).fetchone() == (node, "operational", False)
     with psycopg.connect(urls["agora_collector"]) as connection:
         for dataset, domain, published, record in (
             ("http", "operational", True, "public"),

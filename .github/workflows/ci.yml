@@ -31,7 +31,9 @@ env:
 jobs:
   tests:
     runs-on: [self-hosted, herd, ubuntu]
-    timeout-minutes: 20
+    # herd-box1-agora-a takes this job and is still running when a 20 minute cap cancels it.
+    # The other herd runners finish the same suite in about 10 minutes.
+    timeout-minutes: 40
     # Container tier (jstem-devops #54): the job runs inside its own job container on a per-job private Docker network,
     # with its own Postgres reachable only as postgres:5432. No port is published on the host, so concurrent tests jobs
     # on one box (any repo) share nothing: no port collisions, no cross-job data. Everything is torn down at job end.

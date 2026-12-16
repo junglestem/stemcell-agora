@@ -18,6 +18,8 @@ dependencies = [
     "zen-engine==2.1.8",       # the rules engine (GoRules ZEN, apps.rules): in-process decision evaluation, abi3 manylinux wheel, no new service (E0 spike, #15)
     "SpiffWorkflow==3.2.0",    # the BPMN engine, embedded in apps.workflow (engines E2, #86; E0 spike pin, #15); pure Python, one new transitive: lxml
     "lxml==6.2.1",             # SpiffWorkflow 3.2.0's XML parser (a binary wheel; pinned so the lock names every runtime package)
+    "huey==2.6.0",             # collector periodic dispatch (Canopy's pin). The web role does not import it.
+    "redis==8.2.0",            # Huey's Redis client (Canopy's pin). REDIS_URL is read only by the collector worker.
     "pypdf==7.3.1",  # reads uploaded PDFs into text passages (documents drawer, #321); pure Python, no system library
     "openpyxl==3.1.5",  # reads uploaded .xlsx workbooks sheet by sheet, read-only (#321)
     "xlrd==2.0.2",  # reads uploaded legacy .xls workbooks (#321); 2.x reads .xls only, which is all we ask of it

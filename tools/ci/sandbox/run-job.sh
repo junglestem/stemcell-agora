@@ -4,6 +4,7 @@
 # One invocation = one disposable sandbox:
 #   - a private Docker network, named for this job, with nothing published to the host (no host ports);
 #   - a Postgres 16 sidecar on that network, reachable only as `postgres:5432`, data on tmpfs;
+#   - a Redis sidecar on that network, reachable only as `redis:6379`, for the collector Huey worker;
 #   - a job container on the same network: non-root, all capabilities dropped, no docker socket, no host mounts,
 #     no runner environment or token; the checkout is copied in (docker cp), never bind-mounted, so nothing the
 #     job writes lands in the runner's persistent workspace;
@@ -16,6 +17,7 @@ workspace=${GITHUB_WORKSPACE:-$(git -C "$here" rev-parse --show-toplevel)}
 job="${GITHUB_RUN_ID:-local}-${GITHUB_RUN_ATTEMPT:-1}-$(date +%s)-$$"
 net="ci-net-$job"
 pg="ci-pg-$job"
+rd="ci-redis-$job"
 ctr="ci-job-$job"
 img="agora-ci:$(sha256sum "$here/Dockerfile" | cut -c1-12)"
 labels=(--label "ci.sandbox=1" --label "ci.job=$job")
@@ -37,10 +39,10 @@ teardown() {
   trap - EXIT INT TERM
   [ "$started" = 1 ] && [ -z "${secs[run]:-}" ] && lap run   # a failed or cancelled run still reports how long it ran
   mark=$(date +%s.%N)
-  docker rm -f -v "$ctr" "$pg" >/dev/null 2>&1 || true
+  docker rm -f -v "$ctr" "$pg" "$rd" >/dev/null 2>&1 || true
   docker network rm "$net" >/dev/null 2>&1 || true
   lap teardown
-  echo "sandbox-timing job=$job network=${secs[network]:-0} postgres=${secs[postgres]:-0} image=${secs[image]:-0} copy_in=${secs[copy_in]:-0} run=${secs[run]:-0} teardown=${secs[teardown]:-0} (seconds)"
+  echo "sandbox-timing job=$job network=${secs[network]:-0} postgres=${secs[postgres]:-0} redis=${secs[redis]:-0} image=${secs[image]:-0} copy_in=${secs[copy_in]:-0} run=${secs[run]:-0} teardown=${secs[teardown]:-0} (seconds)"
   exit "$rc"
 }
 trap teardown EXIT
@@ -67,8 +69,23 @@ done
 docker exec "$pg" psql -v ON_ERROR_STOP=1 -U agora -d template1 \
   -c "CREATE EXTENSION IF NOT EXISTS timescaledb WITH SCHEMA public" >/dev/null
 lap postgres
-echo "network=$net postgres=$pg (no host ports published)"
-echo "published-ports=[$(docker port "$pg" | tr '\n' ' ')]"
+# redis:7-alpine is the sidecar image. The Python client pin is redis==8.2.0 (Canopy's pin). No host port.
+# The image entrypoint starts as root and calls setpriv to become redis, which needs CAP_SETUID. This sidecar
+# drops every capability, so that call exits with "setresuid failed" and the server never listens. Start
+# redis-server directly as the image's redis user instead.
+docker run -d --name "$rd" --network "$net" --network-alias redis "${labels[@]}" \
+  --user redis --entrypoint redis-server \
+  --cap-drop ALL --security-opt no-new-privileges \
+  --memory 256m --pids-limit 256 \
+  redis:7-alpine >/dev/null
+for i in $(seq 1 30); do
+  docker exec "$rd" redis-cli ping 2>/dev/null | grep -q PONG && break
+  [ "$i" = 30 ] && { echo "redis did not become ready" >&2; docker logs "$rd" >&2; exit 1; }
+  sleep 1
+done
+lap redis
+echo "network=$net postgres=$pg redis=$rd (no host ports published)"
+echo "published-ports=[$(docker port "$pg" | tr '\n' ' ')] redis=[$(docker port "$rd" | tr '\n' ' ')]"
 echo "port-bindings=$(docker inspect -f '{{json .HostConfig.PortBindings}}' "$pg")"
 echo "networks=$(docker inspect -f '{{range $k, $v := .NetworkSettings.Networks}}{{$k}} {{end}}' "$pg")"
 echo "::endgroup::"
@@ -90,6 +107,7 @@ docker create --name "$ctr" --network "$net" "${labels[@]}" \
   -e HOME=/tmp/home -e CI=true -e GITHUB_ACTIONS=true -e PYTHONUNBUFFERED=1 \
   -e DJANGO_SECRET_KEY="$DJANGO_SECRET_KEY" -e AGORA_ISSUER="$AGORA_ISSUER" \
   -e DATABASE_URL=postgres://agora:agora@postgres:5432/agora \
+  -e REDIS_URL=redis://redis:6379/0 \
   "$img" bash tools/ci/sandbox/inner-tests.sh >/dev/null
 docker cp "$workspace/." "$ctr:/work"
 lap copy_in

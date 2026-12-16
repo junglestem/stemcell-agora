@@ -7,7 +7,8 @@
 # Not decided here (left for the deploy work, do not infer them from this stub):
 # - plan sizes and region (placeholders below match Moab's; revisit with the owner),
 # - the Eagle Bridges instance topology (one deployment per client instance is the working assumption; one Agora per stack),
-# - the workflow engines (#52 is not integrated): the only background worker is the identity push worker below (issue #8), plus the outbox cron and the mail relay,
+# - the workflow engines (#52 is not integrated): background work is the identity push worker (issue #8), the collector Huey worker, the outbox cron, and the mail relay.
+#   Collector Redis is private and is wired only to agora-collector. The web service does not get REDIS_URL. Mail stays on the cron until engines E4.
 # - how the per-stack OIDC clients file and its OIDC_CLIENT_SECRET_<ID> values are provisioned (docs/oidc-clients.md).
 #
 # What the kernel adds to the deploy (docs/deploy.md has the runbook):
@@ -115,17 +116,34 @@ services:
     region: ohio
     buildCommand: pip install -r requirements.txt
     autoDeployTrigger: "off"
+    # run_collector checks the collector login, then runs the Huey consumer. Canopy's worker command is run_huey
+    # directly; the login check is why this process keeps its own command. REDIS_URL is declared here and on no other service.
     startCommand: python manage.py migrate --check --database agora_collector && python manage.py run_collector
     envVars:
       - key: PYTHON_VERSION
         value: "3.12.12"
       - fromGroup: agora-shared
+      - key: AGORA_PROCESS_ROLE
+        value: collector
       - key: AGORA_COLLECTOR_DATABASE_URL
         sync: false
+      - key: REDIS_URL
+        fromService:
+          type: keyvalue
+          name: agora-kv
+          property: connectionString
       - key: AGORA_ISSUER
         sync: false
       - key: COLLECTOR_VAULT_KEY
         sync: false
+
+  # Huey for the collector only. Canopy gives this Key Value to the web service as well. Agora does not.
+  - type: keyvalue
+    name: agora-kv
+    plan: starter
+    region: ohio
+    ipAllowList: []                 # private network only
+    maxmemoryPolicy: noeviction     # a queue must never silently drop entries under memory pressure
 
   # The suite mail relay (jstem-devops #92, stemcell-agora #62): SMTP submission in, Microsoft Graph out. A PRIVATE service: Render gives it a
   # name on the workspace's private network and no public URL, and a background worker cannot accept inbound connections. It reads nothing

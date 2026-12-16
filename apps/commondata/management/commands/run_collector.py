@@ -1,17 +1,17 @@
-from time import sleep
+import os
 
 from django.conf import settings
+from django.core.management import call_command
 from django.core.management.base import BaseCommand
 from django.db import connections
 
 from apps.commondata.dbroles import require
 
 ALIAS = "agora_collector"
-HEARTBEAT_SECONDS = 60
 
 
 class Command(BaseCommand):
-    help = "Verify the collector login and stay idle with disabled integrations."
+    help = "Run the collector Huey worker. Due polls follow each integration's cadence_seconds."
 
     def handle(self, **options):
         require(ALIAS in settings.DATABASES, "Set AGORA_COLLECTOR_DATABASE_URL to start the collector")
@@ -24,15 +24,14 @@ class Command(BaseCommand):
                 integrations = cursor.fetchall()
         finally:
             connection.close()
-        require(not any(enabled for _, enabled in integrations), "Phase A requires every integration to be disabled")
-
-        self.log(f"collector started with {len(integrations)} disabled integrations")
-        try:
-            while True:
-                sleep(HEARTBEAT_SECONDS)
-                self.log("collector heartbeat")
-        except KeyboardInterrupt:
-            pass
+        require(os.environ.get("AGORA_PROCESS_ROLE") == "collector", "Set AGORA_PROCESS_ROLE=collector to start the collector")
+        require(getattr(settings, "HUEY", None), "The collector worker requires REDIS_URL")
+        enabled = sum(1 for _, on in integrations if on)
+        if enabled:
+            self.log(f"collector started with {enabled} enabled integrations")
+        else:
+            self.log(f"collector started with {len(integrations)} disabled integrations")
+        call_command("run_huey")
 
     def log(self, message):
         self.stdout.write(message)

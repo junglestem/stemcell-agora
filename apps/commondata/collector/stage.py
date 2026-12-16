@@ -1,0 +1,138 @@
+"""Stage one source record per fact. The newest settled fact of a dataset is the endpoint pointer.
+
+``v_shared_facts.is_current`` is that one pointer. A dataset can hold many source records; the current
+row of a record is its latest settled observation. Token-like keys are stored as ``{"present": true}``.
+"""
+from psycopg.types.json import Jsonb
+
+from apps.commondata.collector.project import guard, guard_text
+from apps.commondata.collector.scope import scope_allows
+
+
+class Record:
+    """One staged observation. ``payload`` is required when ``state`` is settled and forbidden when it is failed."""
+
+    def __init__(self, dataset, source_record, payload=None, *, state="settled", error_class=None,
+                 source_revision=None, observed_at=None, keep=None, prune_before=None, scope=None):
+        self.dataset = dataset
+        self.source_record = str(source_record)
+        self.payload = payload
+        self.state = state
+        self.error_class = error_class
+        self.source_revision = source_revision
+        self.observed_at = observed_at
+        self.keep = keep
+        self.prune_before = prune_before
+        # Upstream account, site, or project this observation belongs to. Staging drops it unless
+        # collector_integration.target_scope names that identity.
+        self.scope = scope
+
+
+class Outcome:
+    """What one poll read. ``cursor`` is non-secret bookkeeping and is stored only after a settled run.
+
+    ``secrets`` are credentials the poller obtained while it ran (a bearer token, a session cookie).
+    They stay in memory and join the persistence guard. They are not stored.
+    """
+
+    def __init__(self, records=None, cursor=None, failed=False, error_class=None, secrets=None):
+        self.records = list(records or [])
+        self.cursor = cursor
+        self.failed = failed
+        self.error_class = error_class
+        self.secrets = [secret for secret in (secrets or []) if isinstance(secret, str) and secret.strip()]
+
+
+def stage_records(cursor, integration, records, now):
+    """Insert in-scope facts and point each touched endpoint at its newest settled fact.
+
+    Visibility (org node, domain, public) is assigned here and only to records whose upstream
+    identity matches ``target_scope``. Out-of-scope records are not inserted.
+    """
+    secrets = integration.get("secrets") or []
+    target_scope = integration.get("target_scope") or {}
+    touched = {}
+    for record in records:
+        if not scope_allows(
+            target_scope, record.scope, attempt=record.dataset == "_attempt", payload=record.payload,
+        ):
+            continue
+        observed = record.observed_at or now
+        endpoint_id = _endpoint(cursor, integration, record)
+        _insert_fact(cursor, endpoint_id, record, observed, secrets)
+        touched[endpoint_id] = record
+    for endpoint_id, record in touched.items():
+        cursor.execute("""
+            UPDATE public.facts_endpoint AS endpoint
+            SET latest_settled_fact_id = (
+                SELECT id FROM public.facts_fact
+                WHERE endpoint_id = endpoint.id AND state = 'settled'
+                ORDER BY observed_at DESC, id DESC
+                LIMIT 1
+            )
+            WHERE endpoint.id = %s
+        """, (endpoint_id,))
+        _prune(cursor, endpoint_id, record)
+
+
+def _endpoint(cursor, integration, record):
+    cursor.execute("""
+        INSERT INTO public.facts_endpoint
+            (integration_key, dataset, org_node_id, rbac_domain, public, category, keep_snapshots)
+        VALUES (%s, %s, %s, %s, %s, 'source', %s)
+        ON CONFLICT (integration_key, dataset, org_node_id, rbac_domain)
+        DO UPDATE SET public = EXCLUDED.public,
+                      keep_snapshots = COALESCE(EXCLUDED.keep_snapshots, facts_endpoint.keep_snapshots)
+        RETURNING id
+    """, (
+        integration["key"], record.dataset, integration["org_node_id"], integration["rbac_domain"],
+        integration["public"], record.keep,
+    ))
+    return cursor.fetchone()[0]
+
+
+def _insert_fact(cursor, endpoint_id, record, observed, secrets):
+    source_record = guard_text(record.source_record, secrets) or "redacted"
+    source_revision = guard_text(record.source_revision, secrets) if record.source_revision is not None else None
+    if record.state == "settled":
+        payload, error_class = Jsonb(guard(record.payload if record.payload is not None else {}, secrets)), None
+    else:
+        payload, error_class = None, guard_text(record.error_class, secrets) or "failed"
+    columns = (endpoint_id, source_record, source_revision, observed, record.state, payload, error_class)
+    if record.source_revision is None:
+        cursor.execute("""
+            INSERT INTO public.facts_fact
+                (endpoint_id, source_record, source_revision, observed_at, state, payload, error_class)
+            VALUES (%s, %s, %s, %s, %s, %s, %s)
+            ON CONFLICT (endpoint_id, source_record, observed_at) WHERE source_revision IS NULL DO NOTHING
+        """, columns)
+    else:
+        cursor.execute("""
+            INSERT INTO public.facts_fact
+                (endpoint_id, source_record, source_revision, observed_at, state, payload, error_class)
+            VALUES (%s, %s, %s, %s, %s, %s, %s)
+            ON CONFLICT (endpoint_id, source_record, source_revision) WHERE source_revision IS NOT NULL DO NOTHING
+        """, columns)
+
+
+def _prune(cursor, endpoint_id, record):
+    pointer = "(SELECT latest_settled_fact_id FROM public.facts_endpoint WHERE id = %s)"
+    if record.keep:
+        cursor.execute(f"""
+            DELETE FROM public.facts_fact
+            WHERE endpoint_id = %s
+              AND id IS DISTINCT FROM {pointer}
+              AND id NOT IN (
+                  SELECT id FROM public.facts_fact
+                  WHERE endpoint_id = %s AND state = 'settled'
+                  ORDER BY observed_at DESC, id DESC
+                  LIMIT %s
+              )
+        """, (endpoint_id, endpoint_id, endpoint_id, record.keep))
+    if record.prune_before is not None:
+        cursor.execute(f"""
+            DELETE FROM public.facts_fact
+            WHERE endpoint_id = %s
+              AND observed_at < %s
+              AND id IS DISTINCT FROM {pointer}
+        """, (endpoint_id, record.prune_before, endpoint_id))

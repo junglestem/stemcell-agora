@@ -1,0 +1,1003 @@
+import json
+import tempfile
+from datetime import datetime, timezone
+from decimal import Decimal
+
+from django.test import SimpleTestCase
+
+from apps.commondata.collector.errors import NotConfigured, PollError
+from apps.commondata.collector.http import Http, Response
+from apps.commondata.collector.project import guard, guard_text
+from apps.commondata.collector.scope import scope_allows
+from apps.commondata.collector.pollers import (
+    analytics, cpanel, github, godaddy, homeassistant, nodered, plaid, porkbun, prism, proxmox, quickbooks, render, square, unifi_home, websites,
+)
+from apps.commondata.collector.redact import redact
+
+NOW = datetime(2026, 12, 16, 12, 0, tzinfo=timezone.utc)
+SITE = "11111111-1111-1111-1111-111111111111"
+DEVICE = "22222222-2222-2222-2222-222222222222"
+
+
+class Transport:
+    def __init__(self, handler):
+        self.handler = handler
+        self.calls = []
+
+    def __call__(self, method, url, **kwargs):
+        self.calls.append((method, url, kwargs))
+        status, body, extra = self.handler(method, url, kwargs)
+        extra = extra or {}
+        if not isinstance(body, (bytes, str)):
+            body = json.dumps(body)
+        return Response(status, body, extra.get("headers"), extra.get("cookies"))
+
+
+def run(poll, credentials, settings, handler, cursor=None, prober=None, target_scope=None):
+    transport = Transport(handler)
+    kwargs = dict(
+        now=NOW, timeout=(5, 30), state_cursor=cursor,
+        http=Http(transport=transport, timeout=(5, 30)), sleep=lambda seconds: None, prober=prober,
+    )
+    if target_scope is not None:
+        kwargs["target_scope"] = target_scope
+    outcome = poll(credentials, settings, **kwargs)
+    return outcome, transport.calls
+
+
+def urls(calls):
+    return [url for _, url, _ in calls]
+
+
+class RedactTests(SimpleTestCase):
+    def test_secret_keys_keep_presence_and_other_fields_stay(self):
+        payload = redact({"token": "sekrit", "account_number": "1234", "txt": "token-looking", "password": ""})
+        self.assertEqual(payload["token"], {"present": True})
+        self.assertEqual(payload["account_number"], "1234")
+        self.assertEqual(payload["txt"], "token-looking")
+        self.assertIsNone(payload["password"])
+        self.assertNotIn("sekrit", json.dumps(payload))
+
+
+class TransportSecurityTests(SimpleTestCase):
+    def test_http_and_unverified_tls_never_reach_the_transport(self):
+        def transport(method, url, **kwargs):
+            raise AssertionError("transport was called")
+
+        http = Http(transport=transport)
+        for url, verify in (
+            ("http://pve.example.test/api", True),
+            ("https://pve.example.test/api", False),
+            ("https://pve.example.test/api", "/no/such/ca.pem"),
+        ):
+            with self.assertRaises(PollError) as caught:
+                http.request("GET", url, verify=verify)
+            self.assertEqual(caught.exception.error_class, "insecure_target")
+
+
+class GuardTests(SimpleTestCase):
+    def test_nested_and_non_secret_names_lose_the_credential_value(self):
+        token = "collector-token-value-aaa"
+        password = "collector-password-bbb"
+        payload = guard({
+            "label": password,
+            "nested": {"note": token},
+            "headers": [
+                {"name": "Authorization", "value": token},
+                {"name": "Accept", "value": "application/json"},
+            ],
+            "endpoint": f"https://user:{token}@pve.example.test/api",
+            "keep": "visible",
+        }, [token, password])
+        dumped = json.dumps(payload)
+        self.assertNotIn(token, dumped)
+        self.assertNotIn(password, dumped)
+        self.assertEqual(payload["headers"][0]["value"], {"present": True})
+        self.assertEqual(payload["headers"][1]["value"], "application/json")
+        self.assertEqual(payload["endpoint"], "https://pve.example.test/api")
+        self.assertEqual(payload["keep"], "visible")
+
+    def test_a_short_secret_is_removed_from_a_key_a_value_and_an_identifier(self):
+        secret = "s3cr3t"
+        payload = guard({secret: "marker", "note": f"prefix-{secret}-suffix", "word": "keyboard"}, [secret, "key"])
+        self.assertEqual(payload["redacted"], "marker")
+        self.assertEqual(payload["note"], "prefix--suffix")
+        self.assertEqual(payload["word"], "board")
+        self.assertNotIn(secret, json.dumps(payload))
+        self.assertIsNone(guard_text(secret, [secret]))
+        self.assertEqual(guard_text(f"id-{secret}", [secret]), "id-")
+
+    def test_a_numeric_form_of_a_secret_is_removed_and_other_numbers_stay(self):
+        secret = "123456"
+        payload = guard({
+            "sample": 123456, "label": secret, "ports": 7, "ratio": 1.5,
+            "ok": True, "nested": {"n": 123456.0},
+        }, [secret])
+        self.assertEqual(payload["sample"], "")
+        self.assertEqual(payload["label"], "")
+        self.assertEqual(payload["ports"], 7)
+        self.assertEqual(payload["ratio"], 1.5)
+        self.assertIs(payload["ok"], True)
+        self.assertEqual(payload["nested"]["n"], "")
+        self.assertNotIn(secret, json.dumps(payload))
+        self.assertEqual(guard({"n": 1, "ok": True}, ["1"]), {"n": "", "ok": True})
+
+    def test_a_decimal_is_compared_before_it_is_formatted(self):
+        leading = guard({
+            "amount": Decimal("123456.0"),
+            "also": 123456.0,
+            "fee": Decimal("123456.50"),
+            "ordinary": Decimal("19.95"),
+            "nested": {"n": Decimal("123456.0")},
+            "ports": 7,
+            "ok": True,
+        }, ["0123456"])
+        self.assertEqual(leading["amount"], "")
+        self.assertEqual(leading["also"], "")
+        self.assertEqual(leading["fee"], "123456.50")
+        self.assertEqual(leading["ordinary"], "19.95")
+        self.assertEqual(leading["nested"]["n"], "")
+        self.assertEqual(leading["ports"], 7)
+        self.assertIs(leading["ok"], True)
+        self.assertNotIn("0123456", json.dumps(leading))
+        self.assertNotIn("123456.0", json.dumps(leading))
+        plain = guard({
+            "amount": Decimal("123456.0"),
+            "fee": Decimal("123456.50"),
+            "ordinary": Decimal("19.95"),
+            "cursor": {"sample": Decimal("123456.0"), "page": Decimal("3.5")},
+        }, ["123456"])
+        self.assertEqual(plain["amount"], "")
+        self.assertEqual(plain["fee"], "123456.50")
+        self.assertEqual(plain["ordinary"], "19.95")
+        self.assertEqual(plain["cursor"], {"sample": "", "page": "3.5"})
+
+
+class ScopeTests(SimpleTestCase):
+    def test_an_untagged_source_identity_is_rejected_when_the_binding_is_empty(self):
+        self.assertFalse(scope_allows({}, None, payload={"location_id": "LOC1"}))
+        self.assertFalse(scope_allows({}, None, payload={"ownerId": "tea-owner"}))
+
+    def test_a_declaration_that_disagrees_with_the_source_is_rejected(self):
+        self.assertFalse(scope_allows(
+            {"site": "LOC1"}, {"site": "LOC1"}, payload={"id": "pay-1", "location_id": "LOC2"},
+        ))
+        self.assertFalse(scope_allows({}, {"account": "tea-a"}, payload={"ownerId": "tea-b"}))
+
+    def test_a_matching_declaration_inside_the_binding_is_kept(self):
+        self.assertTrue(scope_allows(
+            {"site": ["LOC1"]}, {"site": "LOC1"}, payload={"location_id": "LOC1"},
+        ))
+
+    def test_a_record_with_no_identity_is_kept_only_while_the_binding_is_empty(self):
+        self.assertTrue(scope_allows({}, None, payload={"name": "pve"}))
+        self.assertFalse(scope_allows({"site": "home"}, None, payload={"name": "pve"}))
+
+
+class ProxmoxTests(SimpleTestCase):
+    def test_stages_cluster_entries_and_templates_and_only_gets_allowlisted_paths(self):
+        def handler(method, url, kwargs):
+            self.assertEqual(method, "GET")
+            if url.endswith("/cluster/status"):
+                return 200, {"data": [{"type": "cluster", "name": "home"}, {"type": "node", "name": "pve", "online": 1}]}, None
+            if url.endswith("/qemu"):
+                return 200, {"data": [{"vmid": 100, "name": "template", "template": 1}]}, None
+            if url.endswith("/tasks"):
+                self.assertEqual(kwargs["params"]["typefilter"], "vzdump")
+                self.assertEqual(kwargs["params"]["limit"], 100)
+                return 200, {"data": [{"upid": "task-1", "type": "vzdump"}]}, None
+            return 200, {"data": [] if url.endswith(("/lxc", "/storage")) else {"name": "pve"}}, None
+
+        outcome, calls = run(proxmox.poll, {
+            "PROXMOX_TOKEN_ID": "id", "PROXMOX_TOKEN_SECRET": "secret",
+        }, {"PROXMOX_HOST": "https://pve.example.test:8006"}, handler)
+        self.assertFalse(outcome.failed)
+        self.assertTrue(any(record.dataset == "cluster_status" and record.payload["type"] == "cluster" for record in outcome.records))
+        self.assertTrue(any(record.dataset == "qemu" and record.payload["template"] == 1 for record in outcome.records))
+        self.assertTrue(all(method == "GET" and "/api2/json/" in url for method, url, _ in calls))
+        self.assertNotIn("secret", json.dumps([record.payload for record in outcome.records]))
+
+    def test_http_and_disabled_verification_are_refused_before_a_request(self):
+        def handler(method, url, kwargs):
+            raise AssertionError("insecure target was dialed")
+
+        for document in (
+            {"PROXMOX_HOST": "http://pve.example.test:8006"},
+            {"PROXMOX_HOST": "https://pve.example.test:8006", "PROXMOX_VERIFY_TLS": "off"},
+        ):
+            with self.assertRaises(PollError) as caught:
+                run(proxmox.poll, {"PROXMOX_TOKEN_ID": "id", "PROXMOX_TOKEN_SECRET": "secret"}, document, handler)
+            self.assertEqual(caught.exception.error_class, "insecure_target")
+        with self.assertRaises(PollError) as caught:
+            run(proxmox.poll, {"PROXMOX_TOKEN_ID": "id", "PROXMOX_TOKEN_SECRET": "secret"}, {
+                "PROXMOX_HOST": "https://pve.example.test:8006", "PROXMOX_CA_FILE": "/no/such/ca.pem",
+            }, handler)
+        self.assertEqual(caught.exception.error_class, "invalid_settings")
+
+    def test_a_private_ca_file_is_the_verify_path(self):
+        with tempfile.NamedTemporaryFile() as bundle:
+            def handler(method, url, kwargs):
+                self.assertEqual(kwargs["verify"], bundle.name)
+                return 200, {"data": [] if url.endswith(("/status", "/lxc", "/storage", "/qemu", "/tasks")) else {"name": "pve"}}, None
+
+            outcome, calls = run(proxmox.poll, {
+                "PROXMOX_TOKEN_ID": "id", "PROXMOX_TOKEN_SECRET": "secret",
+            }, {"PROXMOX_HOST": "https://pve.example.test:8006", "PROXMOX_CA_FILE": bundle.name}, handler)
+        self.assertTrue(calls)
+        self.assertFalse(outcome.failed)
+
+
+class HomeAssistantTests(SimpleTestCase):
+    def test_stages_every_entity_the_states_list_returns(self):
+        def handler(method, url, kwargs):
+            self.assertEqual(method, "GET")
+            if url.endswith("/api/config"):
+                return 200, {"version": "2026.10.0"}, None
+            return 200, [{"entity_id": "weather.home", "state": "sunny", "attributes": {"password": "hide-me"}}], None
+
+        outcome, calls = run(homeassistant.poll, {"HOMEASSISTANT_TOKEN": "token"}, {"HOMEASSISTANT_URL": "https://ha.example.test"}, handler)
+        weather = next(record for record in outcome.records if record.source_record == "weather.home")
+        self.assertEqual(redact(weather.payload)["attributes"]["password"], {"present": True})
+        self.assertEqual({url.rsplit("/", 1)[-1] for _, url, _ in calls}, {"config", "states"})
+
+
+class NodeRedTests(SimpleTestCase):
+    def test_token_is_not_staged_and_credentials_keep_presence(self):
+        def handler(method, url, kwargs):
+            if url.endswith("/auth/token"):
+                self.assertEqual(method, "POST")
+                self.assertEqual(kwargs["json"]["scope"], "read")
+                return 200, {"access_token": "session-token"}, None
+            if url.endswith("/flows/state"):
+                return 404, {}, None
+            if url.endswith("/flows"):
+                self.assertEqual(kwargs["headers"]["Node-RED-API-Version"], "v2")
+                return 200, {"rev": "1", "flows": [{
+                    "id": "n1", "type": "mqtt", "name": "broker", "credentials": {"password": "hide-me"},
+                    "func": "return msg;", "url": "https://user:hide-me@broker.example.test",
+                    "headers": [{"name": "Authorization", "value": "session-token"}],
+                }]}, None
+            return 200, {"version": "4.0.8"}, None
+
+        outcome, calls = run(nodered.poll, {"NODERED_USERNAME": "reader", "NODERED_PASSWORD": "pw"}, {"NODERED_URL": "https://nodered.example.test"}, handler)
+        dumped = json.dumps([redact(record.payload) for record in outcome.records if record.payload is not None])
+        self.assertNotIn("session-token", dumped)
+        self.assertNotIn("hide-me", dumped)
+        node = next(record for record in outcome.records if record.source_record == "n1")
+        self.assertEqual(node.payload["credentials"], {"present": True})
+        self.assertEqual(set(node.payload), {"id", "type", "name", "credentials"})
+        self.assertNotIn("func", node.payload)
+        self.assertNotIn("url", node.payload)
+        self.assertEqual(sum(method == "POST" for method, _, _ in calls), 1)
+        self.assertTrue(all(record.keep == 12 for record in outcome.records))
+        self.assertFalse(any(record.dataset == "flows_state" for record in outcome.records))
+        self.assertEqual(outcome.secrets, ["session-token"])
+
+
+class RenderTests(SimpleTestCase):
+    def test_stages_the_service_and_its_latest_deploy(self):
+        def handler(method, url, kwargs):
+            self.assertEqual(method, "GET")
+            if url.endswith("/services"):
+                self.assertEqual(kwargs["params"]["includePreviews"], "false")
+                self.assertEqual(kwargs["params"]["ownerId"], "tea-fixture0001")
+                return 200, [{"cursor": "c1", "service": {
+                    "id": "srv-1", "name": "web", "type": "web_service", "ownerId": "tea-fixture0001",
+                }}], None
+            return 200, [{"deploy": {"id": "dep-1", "status": "live"}}], None
+
+        outcome, _calls = run(render.poll, {"RENDER_API_KEY": "key"}, {"RENDER_OWNER_ID": "tea-fixture0001"}, handler)
+        self.assertEqual({record.dataset for record in outcome.records}, {"service", "deploy"})
+        self.assertEqual(outcome.records[0].payload["name"], "web")
+        self.assertTrue(all(record.scope == {"account": "tea-fixture0001"} for record in outcome.records))
+
+    def test_a_service_from_another_owner_is_rejected(self):
+        def handler(method, url, kwargs):
+            if url.endswith("/services"):
+                return 200, [{"cursor": "c1", "service": {"id": "srv-1", "ownerId": "tea-otherowner", "name": "web"}}], None
+            raise AssertionError(url)
+
+        with self.assertRaises(PollError) as caught:
+            run(render.poll, {"RENDER_API_KEY": "key"}, {"RENDER_OWNER_ID": "tea-fixture0001"}, handler)
+        self.assertEqual(caught.exception.error_class, "conflicting_scope")
+
+
+class SquareTests(SimpleTestCase):
+    def test_uses_the_read_window_and_does_not_list_locations(self):
+        def handler(method, url, kwargs):
+            if url.endswith("/v2/payments"):
+                self.assertIn("begin_time", kwargs["params"])
+                return 200, {"payments": [{"id": "pay-1", "location_id": "LOC1"}]}, None
+            if url.endswith("/v2/orders/search"):
+                self.assertEqual(kwargs["json"]["location_ids"], ["LOC1"])
+                return 200, {"orders": [{"id": "ord-1", "location_id": "LOC1"}]}, None
+            key = url.rsplit("/", 1)[-1].replace("search", "subscriptions")
+            if "bank-accounts" in url:
+                key = "bank_accounts"
+            return 200, {key: []}, None
+
+        outcome, calls = run(square.poll, {"SQUARE_ACCESS_TOKEN": "token"}, {"SQUARE_ENVIRONMENT": "sandbox"}, handler)
+        payment = next(record for record in outcome.records if record.source_record == "pay-1")
+        order = next(record for record in outcome.records if record.source_record == "ord-1")
+        self.assertEqual(payment.scope, {"site": "LOC1"})
+        self.assertEqual(order.scope, {"site": "LOC1"})
+        self.assertFalse(any("/v2/locations" in url for url in urls(calls)))
+        self.assertFalse(any("balance" in url for url in urls(calls)))
+
+    def test_a_payment_without_a_location_is_rejected(self):
+        def handler(method, url, kwargs):
+            if url.endswith("/v2/payments"):
+                return 200, {"payments": [{"id": "pay-1"}]}, None
+            if url.endswith("/v2/orders/search"):
+                return 200, {"orders": []}, None
+            key = "bank_accounts" if "bank-accounts" in url else url.rsplit("/", 1)[-1].replace("search", "subscriptions")
+            return 200, {key: []}, None
+
+        with self.assertRaises(PollError) as caught:
+            run(square.poll, {"SQUARE_ACCESS_TOKEN": "token"}, {"SQUARE_ENVIRONMENT": "sandbox"}, handler)
+        self.assertEqual(caught.exception.error_class, "missing_scope")
+
+
+class PlaidTests(SimpleTestCase):
+    def test_syncs_from_an_empty_cursor_and_never_asks_for_balances(self):
+        def handler(method, url, kwargs):
+            self.assertEqual(method, "POST")
+            self.assertNotIn("balance", url)
+            if url.endswith("/accounts/get"):
+                return 200, {"accounts": [{"account_id": "acc-1", "name": "Checking"}], "item": {"item_id": "item-1", "access_token": "echoed"}}, None
+            self.assertNotIn("cursor", kwargs["json"])
+            return 200, {"added": [
+                {"transaction_id": "tx-1", "account_id": "acc-1", "amount": 1.5},
+                {"transaction_id": "tx-foreign", "account_id": "acc-foreign", "amount": 2},
+            ], "modified": [], "removed": [], "next_cursor": "done", "has_more": False}, None
+
+        outcome, calls = run(plaid.poll, {
+            "PLAID_CLIENT_ID": "id", "PLAID_SECRET": "secret", "PLAID_ACCESS_TOKEN": "access",
+        }, {"PLAID_ENVIRONMENT": "sandbox"}, handler)
+        self.assertEqual([url.rsplit("/", 1)[-1] for url in urls(calls)], ["get", "sync"])
+        item = next(record for record in outcome.records if record.dataset == "item")
+        self.assertEqual(redact(item.payload)["access_token"], {"present": True})
+        transactions = [record for record in outcome.records if record.dataset == "transaction"]
+        self.assertEqual([record.source_record for record in transactions], ["tx-1"])
+        self.assertIsInstance(transactions[0].payload["amount"], Decimal)
+        self.assertTrue(all(record.scope == {"account": "item-1"} for record in outcome.records))
+        with self.assertRaises(PollError):
+            run(plaid.poll, {
+                "PLAID_CLIENT_ID": "id", "PLAID_SECRET": "secret", "PLAID_ACCESS_TOKEN": "access",
+            }, {"PLAID_ENVIRONMENT": "production"}, handler)
+
+
+class QuickBooksTests(SimpleTestCase):
+    def test_queries_the_sandbox_and_does_not_refresh(self):
+        def handler(method, url, kwargs):
+            self.assertEqual(method, "GET")
+            self.assertTrue(url.startswith("https://sandbox-quickbooks.api.intuit.com/"))
+            self.assertEqual(kwargs["params"]["minorversion"], 75)
+            self.assertIn("SELECT * FROM", kwargs["params"]["query"])
+            entity = "Invoice" if "Invoice" in kwargs["params"]["query"] else "Payment" if "Payment" in kwargs["params"]["query"] else "Account"
+            return 200, {"QueryResponse": {entity: [{"Id": entity[:1], "Name": entity}]}}, None
+
+        outcome, calls = run(quickbooks.poll, {"QBO_ACCESS_TOKEN": "static"}, {
+            "QBO_REALM_ID": "1234", "QBO_ENVIRONMENT": "sandbox",
+        }, handler)
+        self.assertEqual({record.dataset for record in outcome.records}, {"invoice", "payment", "account"})
+        self.assertTrue(all(record.scope == {"account": "1234"} for record in outcome.records))
+        self.assertFalse(any(method != "GET" for method, _, _ in calls))
+        with self.assertRaises(NotConfigured):
+            run(quickbooks.poll, {"QBO_ACCESS_TOKEN": ""}, {"QBO_REALM_ID": "1234"}, handler)
+        with self.assertRaises(PollError):
+            run(quickbooks.poll, {"QBO_ACCESS_TOKEN": "static"}, {"QBO_REALM_ID": "1234", "QBO_ENVIRONMENT": "production"}, handler)
+
+
+class GitHubTests(SimpleTestCase):
+    def test_one_repository_fails_alone_and_check_runs_are_never_called(self):
+        def handler(method, url, kwargs):
+            self.assertNotIn("check-runs", url)
+            self.assertEqual(kwargs["headers"]["User-Agent"], "agora-collector/1")
+            repo = url.split("/repos/")[1].split("/", 1)[0] if "/repos/" in url else ""
+            if "stemcell-moab" in url and url.rstrip("/").endswith("stemcell-moab"):
+                return 500, {}, None
+            if url.rstrip("/").endswith("/repos/" + url.split("/repos/")[-1].split("/pulls")[0].split("/actions")[0].strip("/")) and "/pulls" not in url and "/actions" not in url and "/branches/" not in url:
+                name = url.split("/repos/", 1)[1]
+                return 200, {"default_branch": "main", "full_name": name}, None
+            if "/pulls" in url and kwargs.get("params", {}).get("state") == "open":
+                return 200, [], None
+            if "/pulls" in url:
+                return 200, [], None
+            if "/branches/" in url:
+                return 200, {"commit": {"sha": "abc"}}, None
+            if url.endswith("/actions/runs"):
+                return 200, {"total_count": 0, "workflow_runs": []}, None
+            return 200, {"jobs": [], "total_count": 0}, None
+
+        outcome, calls = run(github.poll, {"GITHUB_TOKEN": "token"}, {}, handler)
+        self.assertTrue(outcome.failed)
+        self.assertTrue(any(record.state == "failed" and record.source_record == "stemcell-moab" for record in outcome.records))
+        self.assertTrue(any(record.dataset == "repository" and record.state == "settled" for record in outcome.records))
+        self.assertTrue(all(record.scope == {"account": "junglestem"} for record in outcome.records))
+        self.assertFalse(any("check-runs" in url for url in urls(calls)))
+        with self.assertRaises(NotConfigured):
+            run(github.poll, {"GITHUB_TOKEN": ""}, {}, handler)
+
+
+class GoDaddyTests(SimpleTestCase):
+    def test_reads_the_whole_zone(self):
+        paused = []
+
+        def handler(method, url, kwargs):
+            self.assertEqual(method, "GET")
+            self.assertTrue(kwargs["headers"]["Authorization"].startswith("sso-key "))
+            if url.endswith("/v1/domains"):
+                return 200, [{"domain": "Example.com", "status": "ACTIVE"}], None
+            self.assertTrue(url.endswith("/records"))
+            self.assertNotIn("/records/A", url)
+            return 200, [{"type": "TXT", "name": "@", "data": "hello"}], None
+
+        outcome = godaddy.poll(
+            {"GODADDY_API_KEY": "key", "GODADDY_API_SECRET": "secret"}, {}, now=NOW, timeout=(5, 30), state_cursor=None,
+            http=Http(transport=Transport(handler), timeout=(5, 30)), sleep=lambda seconds: paused.append(seconds), prober=None,
+        )
+        self.assertEqual(paused, [godaddy.PACE_SECONDS])
+        self.assertTrue(any(record.dataset == "dns_record" and record.payload["type"] == "TXT" for record in outcome.records))
+        self.assertTrue(any(record.source_record == "example.com" for record in outcome.records))
+
+
+class PorkbunTests(SimpleTestCase):
+    def test_skips_external_zones_and_stages_every_record_type(self):
+        def handler(method, url, kwargs):
+            self.assertEqual(method, "POST")
+            if url.endswith("/domain/listAll"):
+                return 200, {"status": "SUCCESS", "domains": [
+                    {"domain": "local.test", "status": "ACTIVE", "notLocal": 0},
+                    {"domain": "external.test", "status": "ACTIVE", "notLocal": 1},
+                ]}, None
+            self.assertIn("/dns/retrieve/local.test", url)
+            self.assertNotIn("external.test", url)
+            return 200, {"status": "SUCCESS", "records": [{"type": "NS", "name": "local.test", "content": "ns1"}]}, None
+
+        outcome, calls = run(porkbun.poll, {"PORKBUN_API_KEY": "key", "PORKBUN_SECRET_API_KEY": "secret"}, {}, handler)
+        dumped = json.dumps([record.payload for record in outcome.records])
+        self.assertNotIn("secret", dumped)
+        self.assertTrue(any(record.payload.get("type") == "NS" for record in outcome.records))
+        self.assertFalse(any("external.test" in url for url in urls(calls) if "/dns/" in url))
+
+
+class UniFiTests(SimpleTestCase):
+    def test_api_key_mode_stages_clients_and_skips_offline_statistics(self):
+        def handler(method, url, kwargs):
+            self.assertNotIn("X-API-Key", json.dumps({key: value for key, value in kwargs.items() if key != "headers"}))
+            if url.endswith("/v1/sites"):
+                return 200, {"data": [{"id": SITE, "name": "Home"}], "totalCount": 1}, None
+            if url.endswith("/devices"):
+                return 200, {"data": [
+                    {"id": DEVICE, "name": "switch", "state": "online"},
+                    {"id": "33333333-3333-3333-3333-333333333333", "name": "ap", "state": "offline"},
+                ], "totalCount": 2}, None
+            if url.endswith("/clients"):
+                return 200, {"data": [{"id": "44444444-4444-4444-4444-444444444444", "name": "phone"}], "totalCount": 1}, None
+            if url.endswith("/statistics/latest"):
+                self.assertIn(DEVICE, url)
+                self.assertNotIn("33333333", url)
+                return 200, {"uptimeSec": 5}, None
+            return 200, {"firmwareVersion": "1.2.3"}, None
+
+        outcome, calls = run(
+            unifi_home.poll, {"UNIFI_HOME_API_KEY": "key"}, {"UNIFI_HOME_URL": "https://unifi.example.test"}, handler,
+            target_scope={"site": SITE},
+        )
+        self.assertTrue(any(record.dataset == "client" and record.payload["name"] == "phone" for record in outcome.records))
+        self.assertEqual(sum(url.endswith("/statistics/latest") for url in urls(calls)), 1)
+        self.assertFalse(any(path.split("{site}")[-1] in url for path in unifi_home.WITHHELD for url in urls(calls)))
+
+    def test_classic_mode_isolates_a_dataset_failure_and_drops_the_session(self):
+        def handler(method, url, kwargs):
+            if url.endswith("/api/login"):
+                self.assertEqual(method, "POST")
+                return 200, {"meta": {"rc": "ok"}}, {"cookies": {"unifises": "session-secret"}}
+            if url.endswith("/logout"):
+                return 200, {}, None
+            if url.endswith("/stat/health"):
+                return 500, {}, None
+            if url.endswith("/api/self/sites"):
+                return 200, {"meta": {"rc": "ok"}, "data": [{"name": "default", "desc": "Home"}]}, None
+            return 200, {"meta": {"rc": "ok"}, "data": [{"_id": "1", "name": "row"}]}, None
+
+        outcome, calls = run(unifi_home.poll, {
+            "UNIFI_HOME_USERNAME": "admin", "UNIFI_HOME_PASSWORD": "pw",
+        }, {"UNIFI_HOME_URL": "https://unifi.example.test"}, handler, target_scope={"site": "default"})
+        self.assertFalse(outcome.failed)
+        self.assertTrue(any(record.dataset == "device" and record.state == "settled" for record in outcome.records))
+        self.assertTrue(any(record.dataset == "stat_health" and record.state == "failed" for record in outcome.records))
+        self.assertTrue(any(url.endswith("/logout") for url in urls(calls)))
+        self.assertNotIn("session-secret", json.dumps([record.payload for record in outcome.records if record.payload]))
+        self.assertIn("session-secret", outcome.secrets)
+        for template in unifi_home.WITHHELD:
+            tail = template.split("{site}")[-1]
+            if "{site}" in template:
+                self.assertFalse(any("/api/s/" in url and url.split("?")[0].endswith(tail) for url in urls(calls)))
+            else:
+                self.assertFalse(any(template in url.split("?")[0] for url in urls(calls)))
+
+    def test_a_site_outside_the_binding_is_not_fetched(self):
+        other = "99999999-9999-9999-9999-999999999999"
+
+        def handler(method, url, kwargs):
+            self.assertNotIn(other, url)
+            if url.endswith("/v1/sites"):
+                return 200, {"data": [{"id": SITE, "name": "Home"}, {"id": other, "name": "Guest"}], "totalCount": 2}, None
+            if "/devices" in url or "/clients" in url:
+                return 200, {"data": [], "totalCount": 0}, None
+            return 200, {"firmwareVersion": "1.2.3"}, None
+
+        outcome, calls = run(
+            unifi_home.poll, {"UNIFI_HOME_API_KEY": "key"}, {"UNIFI_HOME_URL": "https://unifi.example.test"}, handler,
+            target_scope={"site": SITE},
+        )
+        self.assertTrue(any(record.scope == {"site": SITE} for record in outcome.records))
+        self.assertFalse(any(other in json.dumps(record.payload) for record in outcome.records if record.payload))
+        self.assertFalse(any(record.scope == {"site": other} for record in outcome.records))
+
+    def test_http_and_disabled_verification_are_refused(self):
+        def handler(method, url, kwargs):
+            raise AssertionError("insecure target was dialed")
+
+        for document in (
+            {"UNIFI_HOME_URL": "http://unifi.example.test"},
+            {"UNIFI_HOME_URL": "https://unifi.example.test", "UNIFI_HOME_VERIFY_TLS": "false"},
+        ):
+            with self.assertRaises(PollError) as caught:
+                run(unifi_home.poll, {"UNIFI_HOME_API_KEY": "key"}, document, handler, target_scope={"site": SITE})
+            self.assertEqual(caught.exception.error_class, "insecure_target")
+
+    def test_an_unbound_controller_is_not_read(self):
+        def handler(method, url, kwargs):
+            raise AssertionError("unbound controller was dialed")
+
+        with self.assertRaises(NotConfigured):
+            run(unifi_home.poll, {"UNIFI_HOME_API_KEY": "key"}, {"UNIFI_HOME_URL": "https://unifi.example.test"}, handler)
+
+
+class WebsitesTests(SimpleTestCase):
+    def test_retries_a_down_level_once_and_stages_the_final_observation(self):
+        calls = []
+
+        class Prober:
+            def dns(self, host):
+                calls.append(("dns", host))
+                return {"state": "down", "latency_ms": 3, "detail": "does not resolve"}
+
+            def tls(self, host):
+                raise AssertionError("dns down does not continue")
+
+            def http(self, url):
+                raise AssertionError("dns down does not continue")
+
+        outcome, _calls = run(websites.poll, {}, {}, lambda *args: None, prober=Prober())
+        self.assertEqual(calls.count(("dns", "junglestem.com")), 2)
+        verdict = next(record for record in outcome.records if record.dataset == "verdict" and record.source_record == "junglestem-com")
+        self.assertEqual(verdict.payload["state"], "down")
+        self.assertTrue(all(record.state == "settled" for record in outcome.records))
+
+
+class PrismTests(SimpleTestCase):
+    def test_stages_grafana_when_influx_fails_and_keeps_the_sensor_window(self):
+        def handler(method, url, kwargs):
+            if "/api/v2/query" in url:
+                self.assertTrue(kwargs["headers"]["Authorization"].startswith("Token "))
+                self.assertIn("LOW_LOC", kwargs["data"])
+                return 500, "nope", None
+            if url.endswith("/api/folders"):
+                return 200, [
+                    {"uid": "folder-home", "title": "Home"},
+                    {"uid": "folder-away", "title": "Away"},
+                ], None
+            if url.endswith("/api/ruler/grafana/api/v1/rules"):
+                return 200, {
+                    "Home": [
+                        {"name": "PRISM Alerts", "rules": [{"grafana_alert": {"uid": "rule-1", "namespace_uid": "folder-home"}, "labels": {}}]},
+                        {"name": "Other Alerts", "rules": [{"grafana_alert": {"uid": "rule-2", "namespace_uid": "folder-home"}, "labels": {}}]},
+                    ],
+                    "Away": [
+                        {"name": "PRISM Alerts", "rules": [{"grafana_alert": {"uid": "rule-away", "namespace_uid": "folder-away"}, "labels": {}}]},
+                    ],
+                }, None
+            if url.endswith("/api/prometheus/grafana/api/v1/rules"):
+                return 200, {"data": {"groups": [
+                    {"name": "PRISM Alerts", "file": "Home", "rules": [{"uid": "rule-1"}]},
+                    {"name": "PRISM Alerts", "file": "Away", "rules": [{"uid": "rule-away"}]},
+                    {"name": "Other Alerts", "file": "Home", "rules": [{"uid": "rule-2"}]},
+                ]}}, None
+            if "/rules/history" in url:
+                self.assertEqual(kwargs["params"]["ruleUID"], "rule-1")
+                return 200, {"data": {"values": []}}, None
+            return 500, {}, None
+
+        outcome, calls = run(prism.poll, {
+            "INFLUX_PRISM_READ_TOKEN": "influx", "GRAFANA_READ_TOKEN": "grafana",
+        }, {
+            "INFLUX_URL": "https://influx.example.test", "INFLUX_ORG": "c1f12acc67e302ea",
+            "INFLUX_PRISM_BUCKET": "stemcell-moab-prism", "GRAFANA_URL": "https://junglestem.grafana.net",
+        }, handler, cursor={"readings_through": "2026-12-16T10:00:00+00:00"}, target_scope={
+            "project": ["Home/PRISM Alerts", "stemcell-moab-prism"],
+        })
+        self.assertTrue(outcome.failed)
+        self.assertIsNone(outcome.cursor)
+        rules = next(record for record in outcome.records if record.dataset == "grafana_rules")
+        self.assertEqual(rules.state, "settled")
+        self.assertIn("PRISM Alerts", json.dumps(rules.payload))
+        self.assertNotIn("Other Alerts", json.dumps(rules.payload))
+        self.assertNotIn("rule-2", json.dumps(rules.payload))
+        self.assertNotIn("rule-away", json.dumps(rules.payload))
+        self.assertNotIn("Away", json.dumps(rules.payload))
+        states = next(record for record in outcome.records if record.dataset == "grafana_states")
+        self.assertNotIn("Other Alerts", json.dumps(states.payload))
+        self.assertNotIn("rule-2", json.dumps(states.payload))
+        self.assertNotIn("rule-away", json.dumps(states.payload))
+        self.assertNotIn("Away", json.dumps(states.payload))
+        self.assertTrue(all(
+            record.scope == {"project": "Home/PRISM Alerts"}
+            for record in outcome.records if record.dataset.startswith("grafana")
+        ))
+        history = [kwargs["params"]["ruleUID"] for _, url, kwargs in calls if "/rules/history" in url]
+        self.assertEqual(history, ["rule-1"])
+        self.assertTrue(any(record.dataset == "grafana_history" for record in outcome.records))
+        self.assertTrue(any("range(start: 2026-12-16T09:00:00Z)" in kwargs.get("data", "") for _, _, kwargs in calls if "/query" in _))
+
+    def test_ruler_and_provisioning_bind_the_same_folder_uid(self):
+        """A path-like folder is one UID. Ruler 403/404 must not compare that path to folderUID."""
+        folders = [
+            {"uid": "folder-ops", "title": "Ops"},
+            {"uid": "folder-home", "title": "Home", "parentUid": "folder-ops"},
+            {"uid": "Home", "title": "Decoy"},
+            {"uid": "folder-away", "title": "Away", "parentUid": "folder-other"},
+            {"uid": "folder-other", "title": "Other"},
+        ]
+        ruler = {
+            "Ops/Home": [{"name": "PRISM Alerts", "rules": [
+                {"grafana_alert": {"uid": "rule-home", "namespace_uid": "folder-home"}},
+            ]}],
+            "Home": [{"name": "PRISM Alerts", "rules": [
+                {"grafana_alert": {"uid": "rule-decoy", "namespace_uid": "Home"}},
+            ]}, {"name": "PRISM Alerts", "rules": [
+                {"grafana_alert": {"uid": "rule-namespace-collision"}},
+            ]}],
+            "Other/Away": [{"name": "PRISM Alerts", "rules": [
+                {"grafana_alert": {"uid": "rule-away", "namespace_uid": "folder-away"}},
+            ]}],
+            "Ops": [{"name": "Home/PRISM Alerts", "rules": [
+                {"grafana_alert": {"uid": "rule-split", "namespace_uid": "folder-ops"}},
+            ]}],
+        }
+        provisioning = [
+            {"uid": "rule-home", "folderUID": "folder-home", "ruleGroup": "PRISM Alerts"},
+            {"uid": "rule-decoy", "folderUID": "Home", "ruleGroup": "PRISM Alerts"},
+            {"uid": "rule-away", "folderUID": "folder-away", "ruleGroup": "PRISM Alerts"},
+            {"uid": "rule-split", "folderUID": "folder-ops", "ruleGroup": "Home/PRISM Alerts"},
+        ]
+        states = {"data": {"groups": [
+            {"name": "PRISM Alerts", "file": "Ops/Home", "folderUid": "folder-home", "rules": [
+                {"uid": "rule-home"}, {"uid": "rule-folder-conflict", "folderUid": "Home"},
+            ]},
+            {"name": "PRISM Alerts", "file": "Home", "rules": [{"uid": "rule-file-collision"}]},
+            {"name": "PRISM Alerts", "file": "Decoy", "folderUid": "Home", "rules": [{"uid": "rule-decoy"}]},
+            {"name": "PRISM Alerts", "file": "Other/Away", "folderUid": "folder-away", "rules": [{"uid": "rule-away"}]},
+            {"name": "Home/PRISM Alerts", "file": "Ops", "folderUid": "folder-ops", "rules": [{"uid": "rule-split"}]},
+        ]}}
+        def poll_at(status):
+            def handler(method, url, kwargs):
+                if url.endswith("/api/folders"):
+                    return 200, folders, None
+                if url.endswith(prism.RULER_PATH):
+                    return (200, ruler, None) if status == 200 else (status, {}, None)
+                if url.endswith(prism.PROVISIONING_PATH):
+                    return 200, provisioning, None
+                if url.endswith(prism.STATES_PATH):
+                    return 200, states, None
+                if "/rules/history" in url:
+                    self.assertEqual(kwargs["params"]["ruleUID"], "rule-home")
+                    return 200, {"data": {"values": []}}, None
+                return 500, {}, None
+
+            outcome, calls = run(prism.poll, {"GRAFANA_READ_TOKEN": "grafana"}, {
+                "GRAFANA_URL": "https://junglestem.grafana.net", "INFLUX_PRISM_BUCKET": "stemcell-moab-prism",
+            }, handler, target_scope={"project": [configured, "stemcell-moab-prism"]})
+            return outcome, calls
+
+        for status, configured in (
+            (200, "Home/PRISM Alerts"), (200, "Ops/Home/PRISM Alerts"),
+            (403, "Ops/Home/PRISM Alerts"), (404, "Ops/Home/PRISM Alerts"),
+        ):
+            outcome, calls = poll_at(status)
+            self.assertFalse(outcome.failed, status)
+            staged = json.dumps([
+                record.payload for record in outcome.records if record.dataset.startswith("grafana") and record.state == "settled"
+            ])
+            self.assertIn("rule-home", staged)
+            self.assertNotIn("rule-decoy", staged)
+            self.assertNotIn("rule-namespace-collision", staged)
+            self.assertNotIn("rule-folder-conflict", staged)
+            self.assertNotIn("rule-file-collision", staged)
+            self.assertNotIn("rule-away", staged)
+            self.assertNotIn("rule-split", staged)
+            self.assertTrue(all(
+                record.scope == {"project": configured}
+                for record in outcome.records if record.dataset.startswith("grafana")
+            ))
+            paths = [url[url.index("/api/"):] for _, url, _ in calls]
+            self.assertTrue(paths[0].endswith("/api/folders"), status)
+            self.assertEqual(any(path == prism.PROVISIONING_PATH for path in paths), status != 200)
+            history = [kwargs["params"]["ruleUID"] for _, url, kwargs in calls if "/rules/history" in url]
+            self.assertEqual(history, ["rule-home"], status)
+
+    def test_an_unresolved_folder_is_not_compared_to_folder_uid(self):
+        def handler(method, url, kwargs):
+            if url.endswith("/api/folders"):
+                return 200, [{"uid": "Home/PRISM Alerts", "title": "Elsewhere"}], None
+            raise AssertionError(url)
+
+        outcome, calls = run(prism.poll, {"GRAFANA_READ_TOKEN": "grafana"}, {
+            "GRAFANA_URL": "https://junglestem.grafana.net", "INFLUX_PRISM_BUCKET": "stemcell-moab-prism",
+        }, handler, target_scope={"project": ["Home/PRISM Alerts", "stemcell-moab-prism"]})
+        self.assertTrue(outcome.failed)
+        self.assertEqual(outcome.records[0].error_class, "out_of_scope")
+        self.assertEqual([url[url.index("/api/"):] for _, url, _ in calls], ["/api/folders"])
+
+    def test_a_single_segment_path_binds_the_title_not_a_colliding_uid(self):
+        def handler(status):
+            def respond(method, url, kwargs):
+                if url.endswith("/api/folders"):
+                    return 200, [
+                        {"uid": "folder-home", "title": "Home"},
+                        {"uid": "Home", "title": "Decoy"},
+                        {"uid": "folder-away", "title": "Away"},
+                    ], None
+                if url.endswith(prism.RULER_PATH):
+                    return status, {}, None
+                if url.endswith(prism.PROVISIONING_PATH):
+                    return 200, [
+                        {"uid": "rule-home", "folderUID": "folder-home", "ruleGroup": "PRISM Alerts"},
+                        {"uid": "rule-decoy", "folderUID": "Home", "ruleGroup": "PRISM Alerts"},
+                        {"uid": "rule-away", "folderUID": "folder-away", "ruleGroup": "PRISM Alerts"},
+                    ], None
+                if url.endswith(prism.STATES_PATH):
+                    return 200, {"data": {"groups": [
+                        {"name": "PRISM Alerts", "file": "Home", "rules": [{"uid": "rule-home", "folderUid": "folder-home"}]},
+                        {"name": "PRISM Alerts", "file": "Decoy", "rules": [{"uid": "rule-decoy", "folderUid": "Home"}]},
+                        {"name": "PRISM Alerts", "file": "Away", "rules": [{"uid": "rule-away", "folderUid": "folder-away"}]},
+                    ]}}, None
+                if "/rules/history" in url:
+                    self.assertEqual(kwargs["params"]["ruleUID"], "rule-home")
+                    return 200, {"data": {"values": []}}, None
+                return 500, {}, None
+            return respond
+
+        for status in (403, 404):
+            outcome, calls = run(prism.poll, {"GRAFANA_READ_TOKEN": "grafana"}, {
+                "GRAFANA_URL": "https://junglestem.grafana.net", "INFLUX_PRISM_BUCKET": "stemcell-moab-prism",
+            }, handler(status), target_scope={"project": ["Home/PRISM Alerts", "stemcell-moab-prism"]})
+            self.assertFalse(outcome.failed, status)
+            staged = json.dumps([record.payload for record in outcome.records if record.state == "settled"])
+            self.assertIn("rule-home", staged)
+            self.assertNotIn("rule-decoy", staged)
+            self.assertNotIn("rule-away", staged)
+            self.assertTrue(any(url.endswith(prism.PROVISIONING_PATH) for _, url, _ in calls))
+            self.assertTrue(all(
+                record.scope == {"project": "Home/PRISM Alerts"}
+                for record in outcome.records if record.dataset.startswith("grafana")
+            ))
+
+
+def _service_account(directory):
+    from cryptography.hazmat.primitives import serialization
+    from cryptography.hazmat.primitives.asymmetric import rsa
+
+    pem = rsa.generate_private_key(public_exponent=65537, key_size=2048).private_bytes(
+        serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8, serialization.NoEncryption(),
+    ).decode()
+    path = f"{directory}/service-account.json"
+    with open(path, "w", encoding="utf-8") as handle:
+        json.dump({
+            "type": "service_account",
+            "client_email": "collector@example-project.iam.gserviceaccount.test",
+            "private_key": pem,
+        }, handle)
+    return path, pem
+
+
+def _report(*rows):
+    return {"rows": [
+        {
+            "dimensionValues": [{"value": value} for value in dims],
+            "metricValues": [{"value": str(metric)} for metric in metrics],
+        }
+        for dims, metrics in rows
+    ]}
+
+
+class AnalyticsTests(SimpleTestCase):
+    def test_stages_each_report_for_the_bound_property_and_keeps_the_token(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path, private_key = _service_account(directory)
+
+            def handler(method, url, kwargs):
+                self.assertEqual(method, "POST")
+                if url == analytics.TOKEN_URL:
+                    self.assertNotIn(private_key, json.dumps(kwargs.get("data")))
+                    return 200, {"access_token": "issued-token"}, None
+                self.assertEqual(kwargs["headers"]["Authorization"], "Bearer issued-token")
+                self.assertIn("/properties/111:", url)
+                names = [item["name"] for item in kwargs["json"]["dimensions"]]
+                if names == ["hostName"]:
+                    return 200, _report((["www.example.test"], [9])), None
+                if names == ["date"]:
+                    return 200, _report((["20261215"], [4, 3])), None
+                if names == ["pagePath"]:
+                    return 200, _report((["/"], [7, 5])), None
+                return 200, _report((["google", "organic"], [6, 4])), None
+
+            outcome, calls = run(
+                analytics.poll, {"GOOGLE_APPLICATION_CREDENTIALS": path}, {"GA_PROPERTY_IDS": "111"}, handler,
+            )
+        self.assertFalse(outcome.failed)
+        self.assertIn("issued-token", outcome.secrets)
+        self.assertIn(private_key, outcome.secrets)
+        stored = json.dumps([record.payload for record in outcome.records])
+        self.assertNotIn("issued-token", stored)
+        self.assertNotIn(private_key, stored)
+        self.assertEqual(
+            {record.dataset for record in outcome.records},
+            {"host_name", "daily_traffic", "top_page", "traffic_source"},
+        )
+        self.assertTrue(all(record.scope == {"account": "111"} for record in outcome.records))
+        self.assertTrue(all(not scope_allows({}, record.scope, payload=record.payload) for record in outcome.records))
+        self.assertTrue(all(
+            scope_allows({"account": ["111"]}, record.scope, payload=record.payload) for record in outcome.records
+        ))
+        self.assertEqual(len([url for url in urls(calls) if url.endswith(":runReport")]), 4)
+        self.assertTrue(any(
+            record.dataset == "host_name" and record.payload["dimensions"]["hostName"] == "www.example.test"
+            for record in outcome.records
+        ))
+
+    def test_a_property_that_fails_does_not_drop_the_other(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path, _private_key = _service_account(directory)
+
+            def handler(method, url, kwargs):
+                if url == analytics.TOKEN_URL:
+                    return 200, {"access_token": "issued-token"}, None
+                if "/properties/222:" in url:
+                    return 500, {}, None
+                names = [item["name"] for item in kwargs["json"]["dimensions"]]
+                if names == ["hostName"]:
+                    return 200, _report((["www.one.test"], [1])), None
+                if names == ["date"]:
+                    return 200, _report((["20261215"], [1, 1])), None
+                if names == ["pagePath"]:
+                    return 200, _report((["/"], [1, 1])), None
+                return 200, _report((["(direct)", "(none)"], [1, 1])), None
+
+            outcome, _calls = run(
+                analytics.poll, {"GOOGLE_APPLICATION_CREDENTIALS": path}, {"GA_PROPERTY_IDS": "111, 222, 111"}, handler,
+            )
+        self.assertTrue(outcome.failed)
+        staged = [record for record in outcome.records if record.scope == {"account": "111"} and record.state == "settled"]
+        self.assertTrue(staged)
+        failed = [record for record in outcome.records if record.state == "failed"]
+        self.assertEqual([record.source_record for record in failed], ["222"])
+        self.assertNotIn("issued-token", json.dumps([record.payload for record in outcome.records]))
+
+    def test_missing_configuration_makes_no_request(self):
+        def handler(method, url, kwargs):
+            raise AssertionError(url)
+
+        with self.assertRaises(NotConfigured):
+            run(analytics.poll, {}, {}, handler)
+        with self.assertRaises(NotConfigured):
+            run(analytics.poll, {"GOOGLE_APPLICATION_CREDENTIALS": "/missing.json"}, {}, handler)
+        with self.assertRaises(PollError) as raised:
+            run(analytics.poll, {"GOOGLE_APPLICATION_CREDENTIALS": "/missing.json"}, {"GA_PROPERTY_IDS": "UA-1"}, handler)
+        self.assertEqual(raised.exception.error_class, "invalid_settings")
+
+
+class CPanelTests(SimpleTestCase):
+    def test_stages_the_whole_read_and_never_leaves_the_allowlist(self):
+        def handler(method, url, kwargs):
+            self.assertEqual(method, "GET")
+            self.assertTrue(url.startswith("https://cp.example.test:2083/execute/"))
+            function = url.rsplit("/execute/", 1)[1]
+            self.assertEqual(cpanel.READ_FUNCTIONS, (
+                "DomainInfo/list_domains", "DomainInfo/domains_data", "DNS/parse_zone",
+                "SSL/list_certs", "ResourceUsage/get_usages",
+            ))
+            self.assertIn(function, cpanel.READ_FUNCTIONS)
+            self.assertEqual(kwargs["headers"]["Authorization"], "cpanel fixtureuser:fixture-token")
+            if function == "DomainInfo/list_domains":
+                self.assertIsNone((kwargs.get("params") or {}).get("hide_temporary_domains"))
+                return 200, {"status": 1, "data": {
+                    "main_domain": "Example.com", "addon_domains": ["addon.org"],
+                    "sub_domains": ["blog.example.com"], "parked_domains": ["parked.net"],
+                }}, None
+            if function == "DomainInfo/domains_data":
+                self.assertEqual(kwargs["params"]["format"], "list")
+                return 200, {"status": 1, "data": [
+                    {"domain": "example.com", "documentroot": "/home/fixtureuser/public_html", "user": "fixtureuser"},
+                ]}, None
+            if function == "DNS/parse_zone":
+                zone = kwargs["params"]["zone"]
+                self.assertNotEqual(zone, "blog.example.com")
+                if zone == "parked.net":
+                    return 200, {"status": 0, "errors": ["no zone"]}, None
+                return 200, {"status": 1, "data": [
+                    {"type": "record", "record_type": "SOA", "dname_b64": "ZXhhbXBsZS5jb20u"},
+                    {"type": "record", "record_type": "NS", "dname_b64": "ZXhhbXBsZS5jb20u"},
+                    {"type": "record", "record_type": "TXT", "dname_b64": "ZXhhbXBsZS5jb20u", "data_b64": ["dj1zcGYx"]},
+                ]}, None
+            if function == "SSL/list_certs":
+                return 200, {"status": 1, "data": [
+                    {"id": "installed", "domain_is_configured": 1, "domains": ["example.com"]},
+                    {"id": "stored", "domain_is_configured": 0, "domains": ["example.com"]},
+                ]}, None
+            return 200, {"status": 1, "data": [
+                {"id": "disk_usage", "usage": 5, "maximum": 10},
+                {"id": "email_accounts", "usage": 3, "maximum": 10},
+            ]}, None
+
+        outcome, calls = run(
+            cpanel.poll, {"CPANEL_TOKEN": "fixture-token"},
+            {"CPANEL_HOST": "https://cp.example.test:2083/", "CPANEL_USER": "fixtureuser"}, handler,
+        )
+        dumped = json.dumps([record.payload for record in outcome.records])
+        self.assertNotIn("fixture-token", dumped)
+        self.assertIn("/home/fixtureuser/public_html", dumped)
+        self.assertTrue(any(
+            record.dataset == "dns_record" and record.payload["record_type"] == "NS" for record in outcome.records
+        ))
+        self.assertTrue(any(
+            record.dataset == "dns_record" and record.payload["record_type"] == "SOA" for record in outcome.records
+        ))
+        self.assertTrue(any(
+            record.dataset == "ssl_cert" and record.source_record == "stored" for record in outcome.records
+        ))
+        self.assertTrue(any(
+            record.dataset == "account_usage" and record.payload["id"] == "email_accounts" for record in outcome.records
+        ))
+        self.assertTrue(any(
+            record.dataset == "dns_zone" and record.source_record == "parked.net" and record.state == "failed"
+            for record in outcome.records
+        ))
+        self.assertFalse(any("blog.example.com" in url for url in urls(calls)))
+        self.assertTrue(all(record.scope == {"account": "fixtureuser@cp.example.test"} for record in outcome.records))
+        with self.assertRaises(PollError) as raised:
+            cpanel._call(Http(transport=Transport(handler)), "https://cp.example.test:2083", {}, "SSL/fetch_key")
+        self.assertEqual(raised.exception.error_class, "refused_path")
+
+    def test_missing_token_or_an_http_host_makes_no_request(self):
+        def handler(method, url, kwargs):
+            raise AssertionError(url)
+
+        with self.assertRaises(NotConfigured):
+            run(cpanel.poll, {}, {"CPANEL_HOST": "cp.example.test", "CPANEL_USER": "fixtureuser"}, handler)
+        with self.assertRaises(PollError) as raised:
+            run(
+                cpanel.poll, {"CPANEL_TOKEN": "fixture-token"},
+                {"CPANEL_HOST": "http://cp.example.test", "CPANEL_USER": "fixtureuser"}, handler,
+            )
+        self.assertEqual(raised.exception.error_class, "insecure_target")
+
+    def test_a_payload_user_from_another_account_is_rejected(self):
+        def handler(method, url, kwargs):
+            function = url.rsplit("/execute/", 1)[-1]
+            if function == "DomainInfo/list_domains":
+                return 200, {"status": 1, "data": {
+                    "main_domain": "example.com", "addon_domains": [], "sub_domains": [], "parked_domains": [],
+                }}, None
+            if function == "DomainInfo/domains_data":
+                return 200, {"status": 1, "data": [{"domain": "example.com", "user": "otheruser"}]}, None
+            raise AssertionError(function)
+
+        with self.assertRaises(PollError) as raised:
+            run(cpanel.poll, {"CPANEL_TOKEN": "fixture-token"}, {
+                "CPANEL_HOST": "cp.example.test", "CPANEL_USER": "fixtureuser",
+            }, handler)
+        self.assertEqual(raised.exception.error_class, "conflicting_scope")

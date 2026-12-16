@@ -3,82 +3,782 @@ import os
 import socket
 import subprocess
 import sys
+from datetime import datetime, timedelta, timezone
 from io import StringIO
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
+import psycopg
 from django.conf import settings
 from django.core.management import call_command
 from django.core.management.base import CommandError
 from django.db import connection
 from django.test import SimpleTestCase, TestCase
 
+from apps.commondata.collector.dispatch import LOCK_KEY, dispatch_due
+from apps.commondata.collector.errors import NotConfigured, PollError
+from apps.commondata.collector.http import Response
+from apps.commondata.collector.schedule import cycle
+from apps.commondata.collector.stage import Outcome, Record
 from config.db_router import ModuleRouter
 from config.testkit import World
 
 
 class SeedTests(TestCase):
-    def test_seed_inserts_seven_disabled_rows_and_leaves_existing_rows_unchanged(self):
+    def test_seed_inserts_fifteen_disabled_rows_and_leaves_existing_rows_unchanged(self):
         node_id = str(World().north.pk)
         output = StringIO()
         call_command("seed_collector_config", "--org-node-id", node_id, "--integration-settings",
                      '{"PROXMOX_HOST":"proxmox.example.test"}', stdout=output)
         with connection.cursor() as cursor:
             cursor.execute("""
-                SELECT integration_key, enabled, cadence_seconds, credential_env, settings, ctid
+                SELECT integration_key, enabled, cadence_seconds, credential_env, settings, rbac_domain, ctid
                 FROM collector_integration ORDER BY integration_key
             """)
             first = cursor.fetchall()
-            self.assertEqual(len(first), 7)
+            self.assertEqual(len(first), 15)
             self.assertTrue(all(not enabled and cadence == 300 for _, enabled, cadence, *_ in first))
-            proxmox = next(row for row in first if row[0] == "proxmox")
-            self.assertEqual((proxmox[3], json.loads(proxmox[4])), (
+            by_key = {row[0]: row for row in first}
+            self.assertEqual((by_key["proxmox"][3], json.loads(by_key["proxmox"][4])), (
                 ["PROXMOX_TOKEN_ID", "PROXMOX_TOKEN_SECRET"], {"PROXMOX_HOST": "proxmox.example.test"},
             ))
+            self.assertEqual(json.loads(by_key["homeassistant"][4]), {"HOMEASSISTANT_URL": None})
+            self.assertEqual(json.loads(by_key["websites"][4]), {})
+            self.assertEqual(by_key["websites"][3], [])
+            self.assertEqual(by_key["github"][3], ["GITHUB_TOKEN"])
+            self.assertEqual(json.loads(by_key["prism"][4]), {
+                "INFLUX_PRISM_BUCKET": "stemcell-moab-prism", "GRAFANA_URL": "https://junglestem.grafana.net/",
+            })
+            self.assertEqual(json.loads(by_key["quickbooks"][4])["QBO_ENVIRONMENT"], "sandbox")
+            self.assertEqual(
+                {row[0] for row in first if row[5] == "financial"}, {"plaid", "quickbooks", "square"},
+            )
+            self.assertTrue(all(row[5] == "operational" for row in first if row[0] not in {"plaid", "quickbooks", "square"}))
+            self.assertNotIn("ga4", by_key)
+            self.assertEqual(by_key["analytics"][3], ["GOOGLE_APPLICATION_CREDENTIALS"])
+            self.assertEqual(json.loads(by_key["analytics"][4]), {"GA_PROPERTY_IDS": None})
+            self.assertEqual(by_key["cpanel"][3], ["CPANEL_TOKEN"])
+            self.assertEqual(json.loads(by_key["cpanel"][4]), {})
+            self.assertFalse(by_key["analytics"][1])
+            self.assertFalse(by_key["cpanel"][1])
+            cursor.execute("SELECT integration_key, target_scope FROM collector_integration")
+            scopes = {key: json.loads(raw) if isinstance(raw, str) else raw for key, raw in cursor.fetchall()}
+            self.assertEqual(scopes["prism"], {"project": ["stemcell-moab-prism"]})
+            self.assertTrue(all(value == {} for key, value in scopes.items() if key != "prism"))
 
             call_command("seed_collector_config", "--org-node-id", node_id, stdout=output)
             cursor.execute("""
-                SELECT integration_key, enabled, cadence_seconds, credential_env, settings, ctid
+                SELECT integration_key, enabled, cadence_seconds, credential_env, settings, rbac_domain, ctid
                 FROM collector_integration ORDER BY integration_key
             """)
             self.assertEqual(cursor.fetchall(), first)
         self.assertEqual(output.getvalue().splitlines(), [
-            "Created 7 disabled collector integrations", "Created 0 disabled collector integrations",
+            "Created 15 disabled collector integrations", "Created 0 disabled collector integrations",
         ])
+
+
+class SchedulerTests(TestCase):
+    def setUp(self):
+        call_command("seed_collector_config", "--org-node-id", str(World().north.pk))
+        self.now = datetime(2026, 12, 16, 12, 0, tzinfo=timezone.utc)
+        with connection.cursor() as cursor:
+            cursor.execute("""
+                UPDATE collector_integration SET enabled = true
+                WHERE integration_key IN ('proxmox', 'plaid', 'square', 'github')
+            """)
+            cursor.execute(
+                "INSERT INTO collector_state (integration_key, due_at) VALUES ('square', %s)",
+                (self.now + timedelta(hours=1),),
+            )
+
+    def test_due_disabled_not_due_failure_and_skipped_configuration(self):
+        seen = []
+
+        def proxmox_poll(credentials, settings, **kwargs):
+            seen.append(("proxmox", tuple(credentials)))
+            return Outcome([Record("node_status", "pve", {"name": "pve", "token": "sekrit", "account_number": "1234"})])
+
+        def plaid_poll(credentials, settings, **kwargs):
+            seen.append(("plaid",))
+            raise PollError("HTTP_401")
+
+        def github_poll(credentials, settings, **kwargs):
+            seen.append(("github",))
+            raise NotConfigured()
+
+        def boom(credentials, settings, **kwargs):
+            raise AssertionError("not due or disabled")
+
+        registry = {
+            "proxmox": SimpleNamespace(poll=proxmox_poll),
+            "plaid": SimpleNamespace(poll=plaid_poll),
+            "github": SimpleNamespace(poll=github_poll),
+            "square": SimpleNamespace(poll=boom),
+            "homeassistant": SimpleNamespace(poll=boom),
+        }
+        with patch.object(socket.socket, "connect", side_effect=AssertionError("unexpected dial-out")):
+            cycle(connection, now=self.now, environ={}, registry=registry)
+        self.assertEqual([item[0] for item in seen], ["github", "plaid", "proxmox"])
+        self.assertEqual(set(seen[2][1]), {"PROXMOX_TOKEN_ID", "PROXMOX_TOKEN_SECRET"})
+
+        with connection.cursor() as cursor:
+            cursor.execute("""
+                SELECT integration_key, outcome, error_class FROM collector_run ORDER BY integration_key
+            """)
+            self.assertEqual(cursor.fetchall(), [
+                ("github", "skipped", None), ("plaid", "failed", "HTTP_401"), ("proxmox", "settled", None),
+            ])
+            cursor.execute("""
+                SELECT integration_key, consecutive_failures, last_error_class, last_success_at IS NOT NULL
+                FROM collector_state ORDER BY integration_key
+            """)
+            self.assertEqual(cursor.fetchall(), [
+                ("github", 0, None, False), ("plaid", 1, "HTTP_401", False),
+                ("proxmox", 0, None, True), ("square", 0, None, False),
+            ])
+            cursor.execute("""
+                SELECT e.dataset, f.source_record, f.state, f.payload::text, f.error_class, e.latest_settled_fact_id IS NOT NULL
+                FROM facts_fact f JOIN facts_endpoint e ON e.id = f.endpoint_id
+                ORDER BY e.integration_key, e.dataset
+            """)
+            rows = cursor.fetchall()
+        self.assertIn(("node_status", "pve", "settled", True), [
+            (dataset, source, state, current) for dataset, source, state, payload, error, current in rows
+        ])
+        proxmox = next(row for row in rows if row[0] == "node_status")
+        payload = json.loads(proxmox[3])
+        self.assertEqual(payload["token"], {"present": True})
+        self.assertEqual(payload["account_number"], "1234")
+        self.assertEqual(payload["name"], "pve")
+        self.assertIn(("_attempt", "poll", "failed", "HTTP_401", False), [
+            (dataset, source, state, error, current) for dataset, source, state, payload, error, current in rows
+        ])
+        with patch.object(socket.socket, "connect", side_effect=AssertionError("unexpected dial-out")):
+            self.assertFalse(cycle(connection, now=self.now, environ={}, registry=registry))
+
+    def test_a_staging_error_does_not_stop_the_next_integration(self):
+        with connection.cursor() as cursor:
+            cursor.execute("UPDATE collector_integration SET enabled = false")
+            cursor.execute("""
+                UPDATE collector_integration SET enabled = true
+                WHERE integration_key IN ('github', 'proxmox')
+            """)
+
+        def github_poll(credentials, settings, **kwargs):
+            return Outcome([Record("repository", "junglestem/example", {"name": "example"})])
+
+        def proxmox_poll(credentials, settings, **kwargs):
+            return Outcome([Record("node_status", "pve", {"name": "pve"})])
+
+        def explode(cursor, integration, records, now):
+            if integration["key"] == "github":
+                raise RuntimeError("stage blew up")
+            from apps.commondata.collector.stage import stage_records
+            stage_records(cursor, integration, records, now)
+
+        with patch("apps.commondata.collector.schedule.stage_records", side_effect=explode), \
+                patch.object(socket.socket, "connect", side_effect=AssertionError("unexpected dial-out")):
+            cycle(connection, now=self.now, environ={}, registry={
+                "github": SimpleNamespace(poll=github_poll),
+                "proxmox": SimpleNamespace(poll=proxmox_poll),
+            })
+        with connection.cursor() as cursor:
+            cursor.execute("SELECT integration_key, outcome, error_class FROM collector_run ORDER BY integration_key")
+            self.assertEqual(cursor.fetchall(), [
+                ("github", "failed", "RuntimeError"), ("proxmox", "settled", None),
+            ])
+
+    def test_unknown_integration_is_isolated(self):
+        with connection.cursor() as cursor:
+            cursor.execute("UPDATE collector_integration SET enabled = false")
+            cursor.execute("UPDATE collector_integration SET enabled = true WHERE integration_key = 'render'")
+        cycle(connection, now=self.now, environ={}, registry={})
+        with connection.cursor() as cursor:
+            cursor.execute("SELECT outcome, error_class FROM collector_run")
+            self.assertEqual(cursor.fetchone(), ("failed", "unknown_integration"))
+
+    def test_each_row_keeps_its_own_cadence(self):
+        with connection.cursor() as cursor:
+            cursor.execute("UPDATE collector_integration SET enabled = false")
+            cursor.execute("UPDATE collector_integration SET enabled = true, cadence_seconds = 60 WHERE integration_key = 'github'")
+            cursor.execute("UPDATE collector_integration SET enabled = true, cadence_seconds = 300 WHERE integration_key = 'proxmox'")
+            cursor.execute("DELETE FROM collector_state")
+        seen = []
+
+        def poll(name):
+            def inner(credentials, settings, **kwargs):
+                seen.append(name)
+                return Outcome([Record("row", name, {"ok": True})])
+            return inner
+
+        registry = {"github": SimpleNamespace(poll=poll("github")), "proxmox": SimpleNamespace(poll=poll("proxmox"))}
+        dispatch_due(connection, now=self.now, environ={}, registry=registry)
+        self.assertEqual(seen, ["github", "proxmox"])
+        seen.clear()
+        dispatch_due(connection, now=self.now + timedelta(seconds=60), environ={}, registry=registry)
+        self.assertEqual(seen, ["github"])
+        seen.clear()
+        dispatch_due(connection, now=self.now + timedelta(seconds=119), environ={}, registry=registry)
+        self.assertEqual(seen, [])
+        with connection.cursor() as cursor:
+            cursor.execute("""
+                SELECT integration_key, count(*) FROM collector_run
+                GROUP BY integration_key ORDER BY integration_key
+            """)
+            self.assertEqual(cursor.fetchall(), [("github", 2), ("proxmox", 1)])
+
+    def test_a_held_advisory_lock_skips_the_tick(self):
+        seen = []
+
+        def boom(credentials, settings, **kwargs):
+            seen.append("called")
+            raise AssertionError("overlapped poll")
+
+        other = _session()
+        try:
+            self.assertTrue(other.execute("SELECT pg_try_advisory_lock(%s)", (LOCK_KEY,)).fetchone()[0])
+            self.assertFalse(dispatch_due(connection, now=self.now, environ={}, registry={
+                "proxmox": SimpleNamespace(poll=boom),
+            }))
+            self.assertEqual(seen, [])
+        finally:
+            other.execute("SELECT pg_advisory_unlock(%s)", (LOCK_KEY,))
+            other.close()
+
+    def test_a_closed_session_does_not_keep_the_next_tick_skipped(self):
+        seen = []
+
+        def proxmox_poll(credentials, settings, **kwargs):
+            seen.append("proxmox")
+            return Outcome([Record("node_status", "pve", {"name": "pve"})])
+
+        other = _session()
+        self.assertTrue(other.execute("SELECT pg_try_advisory_lock(%s)", (LOCK_KEY,)).fetchone()[0])
+        other.close()
+        self.assertTrue(dispatch_due(connection, now=self.now, environ={}, registry={
+            "proxmox": SimpleNamespace(poll=proxmox_poll),
+        }))
+        self.assertEqual(seen, ["proxmox"])
+
+    def test_square_stages_only_the_bound_location(self):
+        node_id, domain = self._enable("square", {"site": "LOC1"}, {"SQUARE_ENVIRONMENT": "sandbox"})
+        transport = _Transport(_square_handler)
+        dispatch_due(connection, now=self.now, environ={"SQUARE_ACCESS_TOKEN": "square-token-value"}, transport=transport)
+        stored = self._source_records()
+        self.assertIn("pay-home", stored)
+        self.assertIn("ord-home", stored)
+        for foreign in ("pay-guest", "ord-guest", "sub-guest", "po-guest", "cust-1", "ba-1"):
+            self.assertNotIn(foreign, stored)
+        self.assertEqual(self._visible(domain, node_id), ["ord-home", "pay-home", "po-home", "sub-home"])
+        self.assertEqual(self._visible(domain, "00000000-0000-0000-0000-000000000000"), [])
+
+    def test_square_locations_are_not_staged_when_the_binding_is_empty(self):
+        self._enable("square", {}, {"SQUARE_ENVIRONMENT": "sandbox"})
+        dispatch_due(connection, now=self.now, environ={"SQUARE_ACCESS_TOKEN": "square-token-value"}, transport=_Transport(_square_handler))
+        stored = self._source_records()
+        self.assertEqual(sorted(stored), ["ba-1", "cust-1"])
+
+    def test_plaid_stages_only_the_bound_item(self):
+        node_id, domain = self._enable("plaid", {"account": "item-home"}, {"PLAID_ENVIRONMENT": "sandbox"})
+        dispatch_due(connection, now=self.now, environ={
+            "PLAID_CLIENT_ID": "id", "PLAID_SECRET": "secret", "PLAID_ACCESS_TOKEN": "access-token",
+        }, transport=_Transport(_plaid_handler))
+        stored = self._source_records()
+        self.assertIn("item-home", stored)
+        self.assertIn("acc-home", stored)
+        self.assertIn("tx-home", stored)
+        self.assertNotIn("tx-guest", stored)
+        self.assertEqual(self._visible(domain, node_id), ["acc-home", "acc-other", "item-home", "tx-home"])
+        self.assertEqual(self._visible(domain, "00000000-0000-0000-0000-000000000000"), [])
+
+    def test_plaid_records_are_not_staged_for_an_empty_or_different_item(self):
+        self._enable("plaid", {}, {"PLAID_ENVIRONMENT": "sandbox"})
+        dispatch_due(connection, now=self.now, environ={
+            "PLAID_CLIENT_ID": "id", "PLAID_SECRET": "secret", "PLAID_ACCESS_TOKEN": "access-token",
+        }, transport=_Transport(_plaid_handler))
+        self.assertEqual(self._source_records(), [])
+        self._retarget("plaid", {"account": "item-other"})
+        dispatch_due(connection, now=self.now, environ={
+            "PLAID_CLIENT_ID": "id", "PLAID_SECRET": "secret", "PLAID_ACCESS_TOKEN": "access-token",
+        }, transport=_Transport(_plaid_handler))
+        self.assertEqual(self._source_records(), [])
+
+    def test_cpanel_stages_only_the_bound_account(self):
+        node_id, domain = self._enable("cpanel", {"account": "fixtureuser@cp.example.test"}, {
+            "CPANEL_HOST": "cp.example.test", "CPANEL_USER": "fixtureuser",
+        })
+        dispatch_due(connection, now=self.now, environ={"CPANEL_TOKEN": "fixture-token"}, transport=_Transport(_cpanel_handler))
+        stored = self._source_records()
+        self.assertIn("example.com", stored)
+        self.assertNotIn("fixture-token", self._stored_text())
+        self.assertIn("/home/fixtureuser/public_html", self._stored_text())
+        self.assertEqual(sorted(self._visible(domain, node_id)), sorted(stored))
+        self.assertEqual(self._visible(domain, "00000000-0000-0000-0000-000000000000"), [])
+
+    def test_cpanel_records_are_not_staged_for_an_empty_or_different_account(self):
+        settings_document = {"CPANEL_HOST": "cp.example.test", "CPANEL_USER": "fixtureuser"}
+        self._enable("cpanel", {}, settings_document)
+        dispatch_due(connection, now=self.now, environ={"CPANEL_TOKEN": "fixture-token"}, transport=_Transport(_cpanel_handler))
+        self.assertEqual(self._source_records(), [])
+        self._retarget("cpanel", {"account": "otheruser@cp.example.test"})
+        dispatch_due(connection, now=self.now, environ={"CPANEL_TOKEN": "fixture-token"}, transport=_Transport(_cpanel_handler))
+        self.assertEqual(self._source_records(), [])
+
+    def test_prism_stages_only_the_bound_folder(self):
+        node_id, domain = self._enable("prism", {"project": ["Home/PRISM Alerts", "stemcell-moab-prism"]}, {
+            "GRAFANA_URL": "https://grafana.example.test", "INFLUX_PRISM_BUCKET": "stemcell-moab-prism",
+        })
+        dispatch_due(connection, now=self.now, environ={"GRAFANA_READ_TOKEN": "grafana-token"}, transport=_Transport(_prism_handler))
+        stored = self._source_records()
+        self.assertIn("rule-1:0", stored)
+        self.assertNotIn("rule-away:0", stored)
+        self.assertNotIn("rule-away", self._stored_text())
+        self.assertNotIn("Away", self._stored_text())
+        self.assertEqual(self._visible(domain, node_id), sorted(stored))
+        self.assertEqual(self._visible(domain, "00000000-0000-0000-0000-000000000000"), [])
+
+    def test_prism_grafana_is_not_staged_for_an_empty_binding_or_a_bare_group_name(self):
+        settings_document = {"GRAFANA_URL": "https://grafana.example.test", "INFLUX_PRISM_BUCKET": "stemcell-moab-prism"}
+        self._enable("prism", {}, settings_document)
+        dispatch_due(connection, now=self.now, environ={"GRAFANA_READ_TOKEN": "grafana-token"}, transport=_Transport(_prism_handler))
+        self.assertEqual(self._source_records(), [])
+        self._retarget("prism", {"project": ["PRISM Alerts", "stemcell-moab-prism"]})
+        dispatch_due(connection, now=self.now, environ={"GRAFANA_READ_TOKEN": "grafana-token"}, transport=_Transport(_prism_handler))
+        self.assertNotIn("rule-1", self._stored_text())
+        self.assertNotIn("rule-away", self._stored_text())
+        self.assertNotIn("rule-1:0", self._source_records())
+        self.assertNotIn("rule-away:0", self._source_records())
+
+    def test_a_numeric_credential_is_not_stored(self):
+        secret = "123456"
+        self._enable("proxmox", {}, {"PROXMOX_HOST": "https://pve.example.test"})
+
+        def proxmox_poll(credentials, settings, **kwargs):
+            self.assertIn(secret, credentials.values())
+            return Outcome([Record("node_status", "pve", {
+                "sample": 123456, "label": secret, "ports": 7, "ok": True,
+            })], cursor={"sample": 123456, "page": 3})
+
+        dispatch_due(connection, now=self.now, environ={
+            "PROXMOX_TOKEN_ID": "token-id", "PROXMOX_TOKEN_SECRET": secret,
+        }, registry={"proxmox": SimpleNamespace(poll=proxmox_poll)})
+        with connection.cursor() as cursor:
+            cursor.execute("""
+                SELECT f.payload::text, s.cursor::text
+                FROM facts_fact f
+                JOIN facts_endpoint e ON e.id = f.endpoint_id
+                JOIN collector_state s ON s.integration_key = e.integration_key
+            """)
+            payload_text, cursor_text = cursor.fetchone()
+        self.assertNotIn(secret, payload_text)
+        self.assertNotIn(secret, cursor_text)
+        payload, stored_cursor = json.loads(payload_text), json.loads(cursor_text)
+        self.assertEqual(payload["sample"], "")
+        self.assertEqual(payload["label"], "")
+        self.assertEqual(payload["ports"], 7)
+        self.assertIs(payload["ok"], True)
+        self.assertEqual(stored_cursor, {"sample": "", "page": 3})
+
+    def test_a_fractional_json_decimal_matching_a_credential_is_not_stored(self):
+        accounts = (
+            '{"accounts":[{"account_id":"acc-home","name":"Checking","balances":{"current":19.95}}],'
+            '"item":{"item_id":"item-home"}}'
+        )
+        sync = (
+            '{"added":[{"transaction_id":"tx-home","account_id":"acc-home",'
+            '"amount":123456.0,"fee":123456.50,"ordinary":19.95}],'
+            '"modified":[],"removed":[],"next_cursor":"done","has_more":false}'
+        )
+
+        def handler(method, url, kwargs):
+            if url.endswith("/accounts/get"):
+                return 200, accounts, None
+            if url.endswith("/transactions/sync"):
+                return 200, sync, None
+            raise AssertionError(url)
+
+        for secret in ("0123456", "123456"):
+            self._enable("plaid", {"account": "item-home"}, {"PLAID_ENVIRONMENT": "sandbox"})
+            with connection.cursor() as cursor:
+                cursor.execute("UPDATE facts_endpoint SET latest_settled_fact_id = NULL")
+                cursor.execute("DELETE FROM facts_fact")
+                cursor.execute("DELETE FROM facts_endpoint")
+            dispatch_due(connection, now=self.now, environ={
+                "PLAID_CLIENT_ID": "client-id", "PLAID_SECRET": secret, "PLAID_ACCESS_TOKEN": "access-token",
+            }, transport=_Transport(handler))
+            with connection.cursor() as cursor:
+                cursor.execute("""
+                    SELECT f.source_record, f.payload::text
+                    FROM facts_fact f
+                    JOIN facts_endpoint e ON e.id = f.endpoint_id
+                    WHERE e.integration_key = 'plaid'
+                """)
+                stored = {source: json.loads(payload) for source, payload in cursor.fetchall()}
+            self.assertEqual(stored["tx-home"]["amount"], "")
+            self.assertEqual(stored["tx-home"]["fee"], "123456.50")
+            self.assertEqual(stored["tx-home"]["ordinary"], "19.95")
+            self.assertEqual(stored["acc-home"]["balances"]["current"], "19.95")
+            dumped = json.dumps(stored)
+            self.assertNotIn("0123456", dumped)
+            self.assertNotIn("123456.0", dumped)
+            self.assertNotIn('"123456"', dumped)
+            self.assertNotIn("access-token", dumped)
+            self.assertNotIn("client-id", dumped)
+
+    def test_a_runtime_bearer_token_is_absent_from_the_staged_read(self):
+        secret = "s3cr3t"
+        self._enable("nodered", {}, {"NODERED_URL": "https://nodered.example.test"})
+
+        def handler(method, url, kwargs):
+            if url.endswith("/auth/token"):
+                self.assertEqual(method, "POST")
+                return 200, {"access_token": secret}, None
+            if url.endswith("/settings"):
+                return 200, {secret: "marker", "note": f"prefix-{secret}-suffix", "version": "4"}, None
+            if url.endswith("/flows"):
+                return 200, {"rev": "9", "flows": [{"id": secret, "type": "debug", "name": f"label-{secret}"}]}, None
+            if url.endswith("/flows/state"):
+                return 404, {}, None
+            if url.endswith("/diagnostics"):
+                return 200, {"ok": True}, None
+            raise AssertionError(url)
+
+        transport = _Transport(handler)
+        dispatch_due(connection, now=self.now, environ={
+            "NODERED_USERNAME": "reader", "NODERED_PASSWORD": "password-value",
+        }, transport=transport)
+        self.assertEqual(transport.calls[0][0], "POST")
+        self.assertTrue(transport.calls[0][1].endswith("/auth/token"))
+        self.assertEqual(transport.calls[1][2]["headers"]["Authorization"], f"Bearer {secret}")
+        with connection.cursor() as cursor:
+            cursor.execute("""
+                SELECT f.source_record, f.payload::text
+                FROM facts_fact f
+                JOIN facts_endpoint e ON e.id = f.endpoint_id
+                WHERE e.integration_key = 'nodered'
+                ORDER BY e.dataset, f.source_record
+            """)
+            rows = cursor.fetchall()
+        self.assertNotIn(secret, json.dumps(rows))
+        settings_row = next(row for row in rows if row[0] == "settings")
+        payload = json.loads(settings_row[1])
+        self.assertEqual(payload["redacted"], "marker")
+        self.assertEqual(payload["note"], "prefix--suffix")
+        self.assertIn(("redacted",), [(row[0],) for row in rows])
+        node = next(row for row in rows if row[0] == "redacted")
+        self.assertEqual(json.loads(node[1])["name"], "label-")
+
+    def _enable(self, key, target_scope, settings_document):
+        with connection.cursor() as cursor:
+            cursor.execute("UPDATE collector_integration SET enabled = false")
+            cursor.execute(
+                """
+                UPDATE collector_integration
+                SET enabled = true, target_scope = %s::jsonb, settings = %s::jsonb
+                WHERE integration_key = %s
+                """,
+                [json.dumps(target_scope), json.dumps(settings_document), key],
+            )
+            cursor.execute("DELETE FROM collector_state WHERE integration_key = %s", [key])
+            cursor.execute(
+                "SELECT org_node_id::text, rbac_domain FROM collector_integration WHERE integration_key = %s", [key],
+            )
+            return cursor.fetchone()
+
+    def _retarget(self, key, target_scope):
+        """Point the same row at another binding and let the next dispatch run again."""
+        with connection.cursor() as cursor:
+            cursor.execute("UPDATE facts_endpoint SET latest_settled_fact_id = NULL")
+            cursor.execute("DELETE FROM facts_fact")
+            cursor.execute("DELETE FROM facts_endpoint")
+            cursor.execute(
+                "UPDATE collector_integration SET target_scope = %s::jsonb WHERE integration_key = %s",
+                [json.dumps(target_scope), key],
+            )
+            cursor.execute("DELETE FROM collector_state WHERE integration_key = %s", [key])
+
+    def _source_records(self):
+        with connection.cursor() as cursor:
+            cursor.execute("SELECT source_record FROM facts_fact ORDER BY source_record")
+            return [row[0] for row in cursor.fetchall()]
+
+    def _stored_text(self):
+        with connection.cursor() as cursor:
+            cursor.execute("SELECT COALESCE(json_agg(payload), '[]'::json)::text FROM facts_fact")
+            return cursor.fetchone()[0]
+
+    def _visible(self, domain, node_id):
+        """Source records a scoped reader of this domain and node can see.
+
+        This branch still has ``facts_scope_allows(text, uuid, boolean)``. Main's D6
+        migration drops that function and enforces the same read through ``v_shared_facts``
+        and ``app.fact_grants``. CI tests the merge, so the reader follows whichever one
+        the database has.
+        """
+        with connection.cursor() as cursor:
+            cursor.execute("SELECT to_regprocedure('facts_scope_allows(text, uuid, boolean)')")
+            if cursor.fetchone()[0] is not None:
+                cursor.execute("SELECT set_config('app.allowed_domains', %s, true)", [domain])
+                cursor.execute("SELECT set_config('app.allowed_nodes', %s, true)", [node_id])
+                cursor.execute("SELECT set_config('app.public_only', 'false', true)")
+                cursor.execute("""
+                    SELECT f.source_record FROM facts_fact f
+                    JOIN facts_endpoint e ON e.id = f.endpoint_id
+                    WHERE facts_scope_allows(e.rbac_domain, e.org_node_id, e.public)
+                    ORDER BY f.source_record
+                """)
+            else:
+                key = {
+                    "operational": "operations", "financial": "finance", "people": "human_resources",
+                }.get(domain, domain)
+                cursor.execute(
+                    "SELECT set_config('app.fact_grants', %s, true), set_config('app.public_only', 'false', true)",
+                    [json.dumps({key: {"read": [str(node_id)]}})],
+                )
+                cursor.execute("SELECT source_record FROM v_shared_facts ORDER BY source_record")
+            return [row[0] for row in cursor.fetchall()]
+
+    def test_out_of_scope_records_are_dropped_before_a_scoped_reader_can_see_them(self):
+        with connection.cursor() as cursor:
+            cursor.execute("UPDATE collector_integration SET enabled = false")
+            cursor.execute(
+                "UPDATE collector_integration SET enabled = true, target_scope = %s::jsonb WHERE integration_key = 'proxmox'",
+                [json.dumps({"site": "home"})],
+            )
+            cursor.execute("SELECT org_node_id::text, rbac_domain FROM collector_integration WHERE integration_key = 'proxmox'")
+            node_id, domain = cursor.fetchone()
+        given = {}
+
+        def proxmox_poll(credentials, settings, **kwargs):
+            given["scope"] = kwargs.get("target_scope")
+            return Outcome([
+                Record("node_status", "home", {"name": "home"}, scope={"site": "home"}),
+                Record("node_status", "guest", {"name": "guest"}, scope={"site": "guest"}),
+                Record("node_status", "unscoped", {"name": "unscoped"}),
+            ])
+
+        dispatch_due(connection, now=self.now, environ={}, registry={"proxmox": SimpleNamespace(poll=proxmox_poll)})
+        self.assertEqual(given["scope"], {"site": "home"})
+        self.assertEqual(self._source_records(), ["home"])
+        self.assertEqual(self._visible(domain, node_id), ["home"])
+        self.assertEqual(self._visible(domain, "00000000-0000-0000-0000-000000000000"), [])
+
+    def test_credential_values_are_not_stored_in_facts_or_the_cursor(self):
+        token = "collector-token-value-aaa"
+        password = "collector-password-bbb"
+        with connection.cursor() as cursor:
+            cursor.execute("UPDATE collector_integration SET enabled = false")
+            cursor.execute("UPDATE collector_integration SET enabled = true WHERE integration_key = 'proxmox'")
+
+        def proxmox_poll(credentials, settings, **kwargs):
+            self.assertEqual(set(credentials.values()), {token, password})
+            return Outcome([Record("node_status", token, {
+                "label": password,
+                "nested": {"note": token},
+                "headers": [{"name": "Authorization", "value": token}, {"name": "Accept", "value": "application/json"}],
+                "endpoint": f"https://user:{token}@pve.example.test/api",
+                "keep": "visible",
+            })], cursor={"next": token})
+
+        dispatch_due(connection, now=self.now, environ={
+            "PROXMOX_TOKEN_ID": token, "PROXMOX_TOKEN_SECRET": password,
+        }, registry={"proxmox": SimpleNamespace(poll=proxmox_poll)})
+        with connection.cursor() as cursor:
+            cursor.execute("""
+                SELECT f.source_record, f.payload::text, s.cursor::text, COALESCE(r.error_class, '')
+                FROM facts_fact f
+                JOIN facts_endpoint e ON e.id = f.endpoint_id
+                JOIN collector_state s ON s.integration_key = e.integration_key
+                JOIN collector_run r ON r.integration_key = e.integration_key
+            """)
+            stored = cursor.fetchall()
+        self.assertTrue(stored)
+        dumped = json.dumps(stored)
+        self.assertNotIn(token, dumped)
+        self.assertNotIn(password, dumped)
+        payload = json.loads(stored[0][1])
+        self.assertEqual(stored[0][0], "redacted")
+        self.assertEqual(payload["headers"][0]["value"], {"present": True})
+        self.assertEqual(payload["headers"][1]["value"], "application/json")
+        self.assertEqual(payload["keep"], "visible")
+        self.assertEqual(payload["endpoint"], "https://pve.example.test/api")
+        self.assertEqual(json.loads(stored[0][2]), {"next": ""})
+
+
+class _Transport:
+    def __init__(self, handler):
+        self.handler = handler
+        self.calls = []
+
+    def __call__(self, method, url, **kwargs):
+        self.calls.append((method, url, kwargs))
+        status, body, extra = self.handler(method, url, kwargs)
+        extra = extra or {}
+        if not isinstance(body, (bytes, str)):
+            body = json.dumps(body)
+        return Response(status, body, extra.get("headers"), extra.get("cookies"))
+
+
+def _plaid_handler(method, url, kwargs):
+    if url.endswith("/accounts/get"):
+        return 200, {
+            "accounts": [
+                {"account_id": "acc-home", "name": "Checking"},
+                {"account_id": "acc-other", "name": "Savings"},
+            ],
+            "item": {"item_id": "item-home"},
+        }, None
+    if url.endswith("/transactions/sync"):
+        return 200, {
+            "added": [
+                {"transaction_id": "tx-home", "account_id": "acc-home", "amount": 1},
+                {"transaction_id": "tx-guest", "account_id": "acc-guest", "amount": 2},
+            ],
+            "modified": [], "removed": [], "next_cursor": "done", "has_more": False,
+        }, None
+    raise AssertionError(url)
+
+
+def _cpanel_handler(method, url, kwargs):
+    function = url.rsplit("/execute/", 1)[-1]
+    if function == "DomainInfo/list_domains":
+        return 200, {"status": 1, "data": {
+            "main_domain": "example.com", "addon_domains": [], "sub_domains": [], "parked_domains": [],
+        }}, None
+    if function == "DomainInfo/domains_data":
+        return 200, {"status": 1, "data": [{
+            "domain": "example.com", "documentroot": "/home/fixtureuser/public_html", "user": "fixtureuser",
+        }]}, None
+    if function == "DNS/parse_zone":
+        return 200, {"status": 1, "data": [{"type": "record", "record_type": "A"}]}, None
+    if function == "SSL/list_certs":
+        return 200, {"status": 1, "data": [{"id": "cert-1"}]}, None
+    if function == "ResourceUsage/get_usages":
+        return 200, {"status": 1, "data": [{"id": "disk_usage", "usage": 5}]}, None
+    raise AssertionError(function)
+
+
+def _prism_handler(method, url, kwargs):
+    if url.endswith("/api/folders"):
+        return 200, [
+            {"uid": "folder-home", "title": "Home"},
+            {"uid": "folder-away", "title": "Away"},
+        ], None
+    if url.endswith("/api/ruler/grafana/api/v1/rules"):
+        return 200, {
+            "Home": [{"name": "PRISM Alerts", "rules": [{"grafana_alert": {"uid": "rule-1", "namespace_uid": "folder-home"}, "labels": {}}]}],
+            "Away": [{"name": "PRISM Alerts", "rules": [{"grafana_alert": {"uid": "rule-away", "namespace_uid": "folder-away"}, "labels": {}}]}],
+        }, None
+    if url.endswith("/api/prometheus/grafana/api/v1/rules"):
+        return 200, {"data": {"groups": [
+            {"name": "PRISM Alerts", "file": "Home", "rules": [{"uid": "rule-1"}]},
+            {"name": "PRISM Alerts", "file": "Away", "rules": [{"uid": "rule-away"}]},
+        ]}}, None
+    if "/rules/history" in url:
+        return 200, {"data": {"values": []}}, None
+    raise AssertionError(url)
+
+
+def _square_handler(method, url, kwargs):
+    if url.endswith("/v2/customers"):
+        return 200, {"customers": [{"id": "cust-1", "email_address": "a@example.test"}]}, None
+    if url.endswith("/v2/payments"):
+        return 200, {"payments": [
+            {"id": "pay-home", "location_id": "LOC1", "amount_money": {"amount": 100, "currency": "USD"}},
+            {"id": "pay-guest", "location_id": "LOC2", "amount_money": {"amount": 200, "currency": "USD"}},
+        ]}, None
+    if url.endswith("/v2/orders/search"):
+        wanted = set(kwargs["json"]["location_ids"])
+        orders = []
+        if "LOC1" in wanted:
+            orders.append({"id": "ord-home", "location_id": "LOC1"})
+        if "LOC2" in wanted:
+            orders.append({"id": "ord-guest", "location_id": "LOC2"})
+        return 200, {"orders": orders}, None
+    if url.endswith("/v2/subscriptions/search"):
+        return 200, {"subscriptions": [
+            {"id": "sub-home", "location_id": "LOC1"},
+            {"id": "sub-guest", "location_id": "LOC2"},
+        ]}, None
+    if url.endswith("/v2/bank-accounts"):
+        return 200, {"bank_accounts": [{"id": "ba-1", "account_number_suffix": "12"}]}, None
+    if url.endswith("/v2/payouts"):
+        return 200, {"payouts": [
+            {"id": "po-home", "location_id": "LOC1"},
+            {"id": "po-guest", "location_id": "LOC2"},
+        ]}, None
+    raise AssertionError(url)
+
+
+def _session():
+    """A second database session. Advisory locks are reentrant on the Django test connection."""
+    conf = connection.settings_dict
+    kwargs = {"dbname": conf["NAME"], "autocommit": True}
+    if conf.get("USER"):
+        kwargs["user"] = conf["USER"]
+    if conf.get("PASSWORD"):
+        kwargs["password"] = conf["PASSWORD"]
+    if conf.get("HOST"):
+        kwargs["host"] = conf["HOST"]
+    if conf.get("PORT"):
+        kwargs["port"] = conf["PORT"]
+    return psycopg.connect(**kwargs)
 
 
 class CollectorTests(SimpleTestCase):
     command = "apps.commondata.management.commands.run_collector"
 
-    def test_disabled_worker_heartbeats_without_dialing_out_or_polling(self):
+    def test_collector_checks_the_login_then_starts_huey(self):
         runtime = MagicMock()
         cursor = runtime.cursor.return_value.__enter__.return_value
         cursor.fetchone.return_value = ("agora_collector", "agora_collector")
         cursor.fetchall.return_value = [("proxmox", False), ("plaid", False)]
         output = StringIO()
-        with patch.dict(os.environ, clear=True), patch.dict(settings.DATABASES, {"agora_collector": {}}), \
+        with patch.dict(os.environ, {"AGORA_PROCESS_ROLE": "collector"}, clear=True), \
+                patch.dict(settings.DATABASES, {"agora_collector": {}}), \
                 patch(f"{self.command}.connections", {"agora_collector": runtime}), \
-                patch(f"{self.command}.sleep", side_effect=[None, None, KeyboardInterrupt]) as sleep, \
+                patch.object(settings, "HUEY", {"name": "agora-collector"}, create=True), \
+                patch(f"{self.command}.call_command") as run_huey, \
+                patch("apps.commondata.collector.schedule.cycle") as polled, \
                 patch.object(socket.socket, "connect", side_effect=AssertionError("unexpected dial-out")), \
                 patch.object(socket.socket, "connect_ex", side_effect=AssertionError("unexpected dial-out")):
             call_command("run_collector", stdout=output)
-        self.assertEqual(sleep.call_count, 3)
+        run_huey.assert_called_once_with("run_huey")
+        polled.assert_not_called()
         self.assertEqual(cursor.execute.call_count, 2)
-        runtime.close.assert_called_once()
-        self.assertEqual(output.getvalue().splitlines(), [
-            "collector started with 2 disabled integrations", "collector heartbeat", "collector heartbeat",
-        ])
+        self.assertEqual(runtime.close.call_count, 1)
+        self.assertEqual(output.getvalue().splitlines(), ["collector started with 2 disabled integrations"])
 
-    def test_worker_rejects_an_enabled_integration_and_a_wrong_login(self):
+    def test_huey_dispatch_is_collector_only_and_does_not_take_a_redis_lock(self):
+        env = {
+            "DJANGO_SECRET_KEY": "test-only",
+            "AGORA_ISSUER": "https://agora.example.jstem.io",
+            "DATABASE_URL": "postgresql://localhost/test",
+            "PYTHONPATH": os.getcwd(),
+            "PATH": os.environ.get("PATH", ""),
+        }
+        collector = subprocess.run([sys.executable, "-c", _HUEY_COLLECTOR], env=env | {
+            "AGORA_PROCESS_ROLE": "collector", "REDIS_URL": "redis://127.0.0.1:9/0",
+        }, capture_output=True, text=True)
+        self.assertEqual(collector.returncode, 0, collector.stderr)
+        self.assertIn("huey-ok", collector.stdout)
+        web = subprocess.run([sys.executable, "-c", _HUEY_WEB], env=env | {
+            "REDIS_URL": "redis://127.0.0.1:9/0",
+        }, capture_output=True, text=True)
+        self.assertEqual(web.returncode, 0, web.stderr)
+        self.assertIn("web-ok", web.stdout)
+        missing = subprocess.run([sys.executable, "-c", _HUEY_NEEDS_REDIS], env=env | {
+            "AGORA_PROCESS_ROLE": "collector",
+        }, capture_output=True, text=True)
+        self.assertNotEqual(missing.returncode, 0)
+        self.assertIn("REDIS_URL", missing.stderr + missing.stdout)
+
+    def test_worker_rejects_a_wrong_login(self):
         runtime = MagicMock()
         cursor = runtime.cursor.return_value.__enter__.return_value
-        cursor.fetchall.return_value = [("proxmox", True)]
+        cursor.fetchone.return_value = ("agora_collector", "agora_app")
         with patch.dict(settings.DATABASES, {"agora_collector": {}}), \
                 patch(f"{self.command}.connections", {"agora_collector": runtime}):
-            cursor.fetchone.return_value = ("agora_collector", "agora_collector")
-            with self.assertRaisesMessage(CommandError, "every integration to be disabled"):
-                call_command("run_collector")
-            cursor.fetchone.return_value = ("agora_collector", "agora_app")
             with self.assertRaisesMessage(CommandError, "must authenticate as agora_collector"):
                 call_command("run_collector")
 
@@ -114,3 +814,45 @@ class CollectorTests(SimpleTestCase):
                 self.assertEqual(router.db_for_read(model), "agora_collector")
                 self.assertEqual(router.db_for_write(model), "agora_collector")
                 self.assertFalse(router.allow_migrate("agora_collector", "commondata"))
+
+
+_HUEY_COLLECTOR = """
+import os
+os.environ.setdefault("DJANGO_SETTINGS_MODULE", "config.settings")
+import django
+django.setup()
+from django.conf import settings
+from huey.api import PeriodicTask
+from huey.contrib import djhuey
+import apps.commondata.tasks as tasks
+assert "huey.contrib.djhuey" in settings.INSTALLED_APPS
+assert type(djhuey.HUEY).__name__ == "RedisHuey"
+assert djhuey.HUEY.immediate is False
+assert isinstance(tasks.dispatch_due_polls.s(), PeriodicTask)
+names = tasks.dispatch_due_polls.func.__code__.co_names
+assert "dispatch_due" in names
+assert "acquire_dispatch_lock" not in names and "lock_task" not in names
+assert any(type(task).__name__ == "dispatch_due_polls" for task in djhuey.HUEY._registry.periodic_tasks)
+print("huey-ok")
+"""
+
+_HUEY_WEB = """
+import os, sys
+os.environ.setdefault("DJANGO_SETTINGS_MODULE", "config.settings")
+os.environ.pop("AGORA_PROCESS_ROLE", None)
+import django
+django.setup()
+from django.conf import settings
+assert "huey" not in sys.modules
+assert "huey.contrib.djhuey" not in sys.modules
+assert not hasattr(settings, "HUEY")
+print("web-ok")
+"""
+
+_HUEY_NEEDS_REDIS = """
+import os
+os.environ.setdefault("DJANGO_SETTINGS_MODULE", "config.settings")
+os.environ.pop("REDIS_URL", None)
+import django
+django.setup()
+"""

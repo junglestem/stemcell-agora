@@ -1,7 +1,5 @@
 """Mental Break scores and the leaderboard (#363, current since #450): the score events, the gamer tag, the rollup and what the board shows. All of it is local to the tenant (#380): a test at the end
 pins that no outbound stats sync exists. The drawer in a real browser is `frontend/test/browser.leaderboard.mjs`."""
-import io
-import json
 import uuid
 from datetime import datetime, timedelta, timezone as tz
 from unittest import mock
@@ -9,9 +7,24 @@ from unittest import mock
 from django.db import IntegrityError
 from django.test import TestCase
 
-
 from . import screen, services
 from .models import BoardState, Player, ScoreEvent, Standing
+
+
+NOW = datetime(2026, 12, 13, 9, 0, tzinfo=tz.utc)
+
+
+def run() -> str:
+    return str(uuid.uuid4())
+
+
+def play(sub="sub-a", game="snake", score=10, now=NOW, name="Ada Lovelace", **kw):
+    return services.record_score(game=game, score=score, run=run(), sub=sub, name=name, now=now, **kw)[0]
+
+
+def demo(initials="ACE", game="snake", score=10, now=NOW):
+    return services.record_score(game=game, score=score, run=run(), initials=initials, now=now)[0]
+
 
 class InitialsAndScreenTests(TestCase):
     def test_initials_come_from_the_name(self):

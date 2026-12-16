@@ -38,7 +38,7 @@ class StructureTests(TestCase):
             configure_disabled_integration(actor=world.olive, **{**settings, "node": world.south})
         with connection.cursor() as cursor:
             cursor.execute("SELECT enabled, cadence_seconds, credential_env FROM collector_integration")
-            self.assertEqual(cursor.fetchall(), [(False, 300, "SAMPLE_CREDENTIAL")])
+            self.assertEqual(cursor.fetchall(), [(False, 300, ["SAMPLE_CREDENTIAL"])])
 
 
 class RoutingTests(SimpleTestCase):

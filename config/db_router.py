@@ -11,11 +11,20 @@ AGORA_APPS = frozenset({
 
 WEB_ROLES = {"agora_app": "agora_app", "moab_ro": "moab_ro", "moab_app": "moab_app", "canopy_app": "canopy_app"}
 
+COLLECTOR_TABLES = frozenset({
+    "collector_integration", "collector_state", "collector_run", "collector_secret.oauth_token",
+    '"collector_secret"."oauth_token"', "facts_endpoint", "facts_fact", "telemetry_measurement",
+    "registry_device_seen",
+})
+
 
 class ModuleRouter:
     @staticmethod
     def alias(model):
         label = model._meta.app_label
+        if (label == "commondata" and "agora_collector" in settings.DATABASES
+                and model._meta.db_table in COLLECTOR_TABLES):
+            return "agora_collector"
         if label in AGORA_APPS:
             return settings.AGORA_DB_ALIAS
         if label == "moab_shared":

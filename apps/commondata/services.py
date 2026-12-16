@@ -27,7 +27,7 @@ def configure_disabled_integration(*, actor, node, integration_key, rbac_domain,
                 rate_limit_per_minute = EXCLUDED.rate_limit_per_minute
             WHERE NOT collector_integration.enabled AND collector_integration.org_node_id = EXCLUDED.org_node_id
             RETURNING integration_key
-        """, (integration_key, node.pk, rbac_domain, Jsonb(target_scope), credential_env, cadence_seconds,
+        """, (integration_key, node.pk, rbac_domain, Jsonb(target_scope), None if credential_env is None else [credential_env], cadence_seconds,
               timeout_seconds, concurrency_limit, rate_limit_per_minute))
         if cursor.fetchone() is None:
             raise PermissionDenied

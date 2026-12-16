@@ -1,0 +1,114 @@
+"""Exercise the provisioner and migration job on the disposable CI database."""
+import os
+import secrets
+import subprocess
+import sys
+from urllib.parse import urlsplit
+
+import psycopg
+from psycopg import errors
+
+ROLES = ("agora_migrate", "agora_app", "agora_collector", "moab_ro", "moab_app", "canopy_app", "grafana_ro")
+
+
+def manage(*args, env, succeeds=True):
+    result = subprocess.run([sys.executable, "manage.py", *args], env=env, check=succeeds, capture_output=not succeeds)
+    if not succeeds and result.returncode == 0:
+        raise AssertionError(f"{args} unexpectedly succeeded")
+
+
+def assert_denied(connection, statement):
+    try:
+        connection.execute(statement)
+    except errors.InsufficientPrivilege:
+        return
+    raise AssertionError(f"Unexpected privilege: {statement}")
+
+
+def main():
+    administrator_url = os.environ["DATABASE_URL"]
+    endpoint = urlsplit(administrator_url).netloc.rsplit("@", 1)[1]
+    database = urlsplit(administrator_url).path
+    passwords = {role: secrets.token_hex(24) for role in ROLES}
+    urls = {role: f"postgresql://{role}:{password}@{endpoint}{database}" for role, password in passwords.items()}
+    provision = dict(os.environ, AGORA_PROVISION_DATABASE_URL=administrator_url,
+                     **{f"{role.upper()}_PASSWORD": password for role, password in passwords.items()})
+    migrate = dict(os.environ, DATABASE_URL=urls["agora_migrate"])
+    web = dict(os.environ, AGORA_APP_DATABASE_URL=urls["agora_app"], MOAB_RO_DATABASE_URL=urls["moab_ro"],
+               MOAB_APP_DATABASE_URL=urls["moab_app"], CANOPY_APP_DATABASE_URL=urls["canopy_app"])
+
+    # Exercise ownership transfer on a populated migration history first.
+    manage("migrate", "locations", "--noinput", env=os.environ)
+    manage("provision_db_roles", env=provision)
+    manage("migrate", "--check", "--database", "agora_app", env=web, succeeds=False)
+    manage("migrate_agora", env=migrate)
+    manage("migrate_agora", env=migrate)
+    manage("verify_db_roles", "--catalog", env=migrate)
+    manage("migrate", "--check", "--database", "agora_app", env=web)
+    manage("verify_db_roles", "--aliases", env=web)
+    manage("verify_db_roles", "--aliases", env=dict(web, MOAB_RO_DATABASE_URL=urls["grafana_ro"]), succeeds=False)
+
+    manage("bootstrap_tenant", "--tenant-name", "Sandbox", "--owner-email", "owner@example.test",
+           "--owner-name", "Sandbox Owner", env=dict(web, AGORA_BOOTSTRAP_PASSWORD=secrets.token_hex(24)))
+    with psycopg.connect(urls["agora_app"], autocommit=True) as connection:
+        node = connection.execute("SELECT id FROM tenancy_orgnode").fetchone()[0]
+        connection.execute("""
+            INSERT INTO collector_integration (integration_key, org_node_id, rbac_domain)
+            VALUES ('sandbox', %s, 'operational')
+        """, (node,))
+    with psycopg.connect(urls["agora_collector"]) as connection:
+        for domain, published in (("operational", True), ("operational", False), ("financial", False)):
+            endpoint_id = connection.execute("""
+                INSERT INTO facts_endpoint (integration_key, dataset, org_node_id, rbac_domain, category, public)
+                VALUES ('sandbox', %s, %s, %s, 'sandbox', %s) RETURNING id
+            """, (f"{domain}-{published}", node, domain, published)).fetchone()[0]
+            connection.execute("""
+                INSERT INTO facts_fact (endpoint_id, source_record, observed_at, state, payload)
+                VALUES (%s, 'sample', now(), 'settled', '{}')
+            """, (endpoint_id,))
+    with psycopg.connect(urls["moab_ro"]) as connection:
+        assert connection.execute("SELECT count(*) FROM v_shared_facts").fetchone() == (0,)
+        connection.execute("""
+            SELECT set_config('app.allowed_domains', 'operational', true),
+                   set_config('app.allowed_nodes', %s, true),
+                   set_config('app.public_only', 'true', true)
+        """, (str(node),))
+        assert connection.execute("SELECT count(*) FROM v_shared_facts").fetchone() == (1,)
+        connection.commit()
+        assert connection.execute("SELECT count(*) FROM v_shared_facts").fetchone() == (0,)
+
+    for role in ("moab_ro", "grafana_ro"):
+        with psycopg.connect(urls[role], autocommit=True) as connection:
+            assert connection.execute("SHOW default_transaction_read_only").fetchone() == ("on",)
+            connection.execute("SET default_transaction_read_only = off")
+            assert connection.execute("SELECT count(*) FROM telemetry_measurement").fetchone() == (0,)
+            assert_denied(connection, "INSERT INTO telemetry_measurement (sensor_id, metric, ts, value) VALUES (1, 'x', now(), 1)")
+            assert_denied(connection, "CREATE TEMP TABLE scratch (id integer)")
+            assert_denied(connection, "SELECT * FROM collector_secret.oauth_token")
+    with psycopg.connect(urls["canopy_app"], autocommit=True) as connection:
+        assert connection.execute("SELECT count(*) FROM v_operational_facts").fetchone() == (2,)
+        assert_denied(connection, "SELECT * FROM facts_fact")
+        assert_denied(connection, "SELECT * FROM registry_device_seen")
+        assert_denied(connection, "UPDATE control_command SET parameters = '{}'")
+        assert_denied(connection, "SELECT * FROM collector_secret.oauth_token")
+    with psycopg.connect(urls["agora_collector"], autocommit=True) as connection:
+        assert connection.execute("SELECT count(*) FROM collector_secret.oauth_token").fetchone() == (0,)
+        assert_denied(connection, "UPDATE accounts_user SET is_active = false")
+        assert_denied(connection, "INSERT INTO control_command DEFAULT VALUES")
+        connection.execute("""
+            INSERT INTO telemetry_measurement (sensor_id, metric, ts, value)
+            VALUES (1, 'x', timestamp with time zone '2026-01-01 00:00:00+00', 1)
+            ON CONFLICT DO NOTHING
+        """)
+    with psycopg.connect(administrator_url, autocommit=True) as connection:
+        # A single test measurement is inside the disposable sandbox only.
+        assert connection.execute("""
+            SELECT count(*) FROM timescaledb_information.chunks
+            WHERE hypertable_name = 'telemetry_measurement'
+        """).fetchone() == (1,)
+        connection.execute("GRANT SELECT (verification_digest) ON registry_webhook_source TO grafana_ro")
+        manage("verify_db_roles", "--catalog", env=migrate, succeeds=False)
+
+
+if __name__ == "__main__":
+    main()

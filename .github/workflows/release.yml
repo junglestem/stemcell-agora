@@ -1,0 +1,46 @@
+name: Release Agora
+
+on:
+  workflow_run:
+    workflows: ["CI"]
+    branches: [main]
+    types: [completed]
+  workflow_dispatch:
+    inputs:
+      provision_database:
+        description: Provision database roles and TimescaleDB on first release
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: agora-render-release
+  cancel-in-progress: false
+
+jobs:
+  release:
+    if: >-
+      (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main') ||
+      (github.event.workflow_run.conclusion == 'success' &&
+       github.event.workflow_run.event == 'push' && vars.RENDER_AUTO_RELEASE == 'true')
+    runs-on: [self-hosted, herd]
+    timeout-minutes: 55
+    environment: agora-render
+    env:
+      RELEASE_SHA: ${{ github.event.workflow_run.head_sha || github.sha }}
+      PROVISION_DATABASE: ${{ inputs.provision_database || false }}
+      RENDER_MIGRATION_BASE_ID: ${{ vars.RENDER_MIGRATION_BASE_ID }}
+      RENDER_WEB_ID: ${{ vars.RENDER_WEB_ID }}
+      RENDER_PUSH_ID: ${{ vars.RENDER_PUSH_ID }}
+      RENDER_OUTBOX_ID: ${{ vars.RENDER_OUTBOX_ID }}
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          ref: ${{ env.RELEASE_SHA }}
+          persist-credentials: false
+      - name: Migrate and deploy the checked commit
+        env:
+          RENDER_API_KEY: ${{ secrets.RENDER_API_KEY }}
+        run: python3 tools/render/release.py

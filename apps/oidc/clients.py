@@ -148,7 +148,7 @@ def _apply_endpoint(profile: ClientProfile, push_url: str) -> None:
         sub.save(update_fields=["enabled"])
 
 
-@transaction.atomic
+@transaction.atomic(using=settings.AGORA_DB_ALIAS)
 def apply(clients: list[Declared], *, vault_only: bool = False) -> list[Applied]:
     """Create or update each declared client. Never rotates an existing secret.
 

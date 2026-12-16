@@ -15,7 +15,7 @@ class RenderBlueprintStubTests(SimpleTestCase):
         self.assertIn("*** STUB ***", TEXT)
 
     def test_the_expected_resources_exist(self):
-        self.assertEqual(re.findall(r"^  - type: (\w+)", CODE, re.M), ["web", "worker", "pserv", "cron"])
+        self.assertEqual(re.findall(r"^  - type: (\w+)", CODE, re.M), ["web", "worker", "pserv", "cron", "cron"])
         self.assertEqual(re.findall(r"^  - name: (agora-\S+)", CODE, re.M), ["agora-shared", "agora-db"])
         self.assertIn('postgresMajorVersion: "16"', CODE)  # the version CI runs against
         self.assertIn("ipAllowList: []", CODE)  # private network only
@@ -25,10 +25,10 @@ class RenderBlueprintStubTests(SimpleTestCase):
         self.assertRegex(CODE, r"- key: BREAKGLASS_LOGIN_PATH\n\s+sync: false")  # never the public default, never a value in the repo
 
     def test_web_serves_core_and_checks_health(self):
-        self.assertIn("startCommand: gunicorn config.wsgi:application --bind 0.0.0.0:$PORT", CODE)
+        self.assertIn("startCommand: python manage.py migrate --check --database agora_app && gunicorn config.wsgi:application --bind 0.0.0.0:$PORT", CODE)
         self.assertIn("healthCheckPath: /healthz", CODE)
-        self.assertIn("autoDeployTrigger: checksPass", CODE)
-        self.assertRegex(CODE, r"- key: DATABASE_URL\n\s+fromDatabase:\n\s+name: agora-db\n\s+property: connectionString")
+        self.assertIn('autoDeployTrigger: "off"', service_block("agora-web"))
+        self.assertRegex(CODE, r"- key: AGORA_APP_DATABASE_URL\n\s+sync: false")
 
     def test_one_region_and_no_previews(self):
         self.assertEqual(set(re.findall(r"^\s+region: (\S+)", CODE, re.M)), {"ohio"})
@@ -57,16 +57,16 @@ class KernelDeployContractTests(SimpleTestCase):
         for key in ("AGORA_ISSUER", "OIDC_RSA_PRIVATE_KEY", "OIDC_CLIENTS_FILE", "BREAKGLASS_ALERT_TO"):
             self.assertRegex(web, rf"- key: {key}[^\n]*\n\s+sync: false", key)
 
-    def test_pre_deploy_migrates_applies_clients_without_printing_secrets_and_checks_the_deploy(self):
+    def test_pre_deploy_checks_schema_and_runtime_roles_before_applying_clients(self):
         web = service_block("agora-web")
         command = re.search(r"preDeployCommand: (.+)", web).group(1)
         steps = [s.strip() for s in command.split("&&")]
-        self.assertEqual(steps, ["python manage.py migrate --noinput", "python manage.py sync_oidc_clients --vault-only", "python manage.py check --deploy --fail-level ERROR"])
+        self.assertEqual(steps, ["python manage.py migrate --check --database agora_app", "python manage.py verify_db_roles --aliases", "python manage.py sync_oidc_clients --vault-only", "python manage.py check --deploy --fail-level ERROR"])
 
     def test_the_cron_drains_the_outbox_to_the_relay_and_alone_holds_agoras_relay_credential(self):
         cron, web = service_block("agora-outbox"), service_block("agora-web")
         self.assertIn('schedule: "* * * * *"', cron)
-        self.assertIn("startCommand: python manage.py send_outbox", cron)
+        self.assertIn("python manage.py send_outbox", cron)
         for key in ("EMAIL_HOST", "EMAIL_PORT", "EMAIL_USE_TLS", "EMAIL_HOST_USER", "EMAIL_HOST_PASSWORD", "EMAIL_FROM"):
             self.assertRegex(cron, rf"- key: {key}\b")
             self.assertNotIn(key, web)
@@ -101,10 +101,10 @@ class KernelDeployContractTests(SimpleTestCase):
 
     def test_the_push_worker_runs_the_worker_command_and_holds_the_signing_key_but_no_mail_or_client_secrets(self):
         worker, web = service_block("agora-push"), service_block("agora-web")
-        self.assertIn("startCommand: python manage.py push_changes", worker)
+        self.assertIn("python manage.py push_changes", worker)
         for key in ("AGORA_ISSUER", "OIDC_RSA_PRIVATE_KEY"):
             self.assertRegex(worker, rf"- key: {key}[^\n]*\n\s+sync: false", key)  # dashboard-only, like the web service's
-        self.assertRegex(worker, r"- key: DATABASE_URL\n\s+fromDatabase:\n\s+name: agora-db")
+        self.assertRegex(worker, r"- key: AGORA_APP_DATABASE_URL\n\s+sync: false")
         self.assertNotRegex(worker, r"EMAIL_|GRAPH_|RELAY_|OIDC_CLIENT|OIDC_CLIENTS_FILE|BREAKGLASS|STEMCELL_SUITE")  # nothing it does not need
         self.assertIn("fromGroup: agora-shared", worker)
         self.assertNotIn("push_changes", web)

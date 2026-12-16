@@ -11,6 +11,7 @@ inherited from a company or the root. Every raised or cleared event also leaves 
 """
 from typing import NamedTuple
 
+from django.conf import settings
 from django.db import transaction
 from django.db.models import Q
 from django.utils import timezone
@@ -87,7 +88,7 @@ def subscribable_sites(user, tenant) -> list:
     return [n for n in access.readable_nodes(user, tenant) if n.kind == tenancy.OrgNode.SITE]
 
 
-@transaction.atomic
+@transaction.atomic(using=settings.AGORA_DB_ALIAS)
 def set_subscription(user, node, event_type: str, *, enabled: bool) -> NotificationOptIn:
     """Opt in (or switch an existing opt-in on or off) for one site and one business event type, for yourself. Needs read access to the site."""
     if event_type not in TYPES:

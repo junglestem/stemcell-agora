@@ -28,6 +28,7 @@ platform-layer migration retired (`restore_sole_tenant`, issue #32).
 """
 from dataclasses import dataclass, field
 
+from django.conf import settings
 from django.db import transaction
 from django.utils.text import slugify
 
@@ -230,7 +231,7 @@ def _last_owner_guard(target, node: OrgNode, role_key: str):
 
 
 # --- grants ---------------------------------------------------------------------------------------------------------------
-@transaction.atomic
+@transaction.atomic(using=settings.AGORA_DB_ALIAS)
 def grant_role(actor, target, node: OrgNode, role_key: str) -> Grant:
     """Assign `role_key` at `node` to `target`. The one place a grant is created."""
     _need_active_actor(actor)
@@ -270,7 +271,7 @@ def grant_role(actor, target, node: OrgNode, role_key: str) -> Grant:
     return grant
 
 
-@transaction.atomic
+@transaction.atomic(using=settings.AGORA_DB_ALIAS)
 def revoke_role(actor, target, node: OrgNode, role_key: str, *, _via_membership_end=False) -> bool:
     """Remove `role_key` at `node` from `target`. Authority to revoke is the same ceiling as authority to grant."""
     _need_active_actor(actor)
@@ -304,7 +305,7 @@ class InviteResult:
     notes: list = field(default_factory=list)
 
 
-@transaction.atomic
+@transaction.atomic(using=settings.AGORA_DB_ALIAS)
 def invite_member(actor, tenant: Tenant, email: str, name: str) -> InviteResult:
     """Add a person to the tenant (creating their account if needed) and email them. No grants: access is a separate, audited step."""
     _need_active_actor(actor)
@@ -338,7 +339,7 @@ def invite_member(actor, tenant: Tenant, email: str, name: str) -> InviteResult:
     return InviteResult(email=email)
 
 
-@transaction.atomic
+@transaction.atomic(using=settings.AGORA_DB_ALIAS)
 def end_membership(actor, tenant: Tenant, user) -> bool:
     """End a user's membership in the tenant and remove their grants there (so re-adding never resurrects old access).
     The actor must be allowed to revoke every one of those grants; they cannot use this to strip an owner they could not revoke."""
@@ -400,7 +401,7 @@ def can_manage_account(actor, user) -> bool:
     return True
 
 
-@transaction.atomic
+@transaction.atomic(using=settings.AGORA_DB_ALIAS)
 def set_user_active(actor, user, active: bool) -> bool:
     """Deactivate (or reactivate) an account: a tenant owner, for an account whose authority sits entirely inside their tenant.
     Never self, never the last owner, never a deletion (the identity stays as the audit anchor). Deactivation revokes the user's
@@ -420,7 +421,7 @@ def set_user_active(actor, user, active: bool) -> bool:
     return True
 
 
-@transaction.atomic
+@transaction.atomic(using=settings.AGORA_DB_ALIAS)
 def rename_user(actor, user, name: str):
     """Pseudonymize or correct a display name (ruling 6): the same authority as deactivation; the id and every record link stay."""
     _need_active_actor(actor)
@@ -554,7 +555,7 @@ def role_label(key: str) -> str:
 
 
 # --- provisioning (deploy time, from the command line; no actor) -----------------------------------------------------------------
-@transaction.atomic
+@transaction.atomic(using=settings.AGORA_DB_ALIAS)
 def provision_tenant(name: str, slug: str, owner_email: str, owner_name: str, password: str) -> tuple:
     """Create a tenant, its corporate node and its first owner (an ordinary user holding an ordinary tenant_owner grant), writing one
     audit entry. This is the one grant made without an actor (there is no one to authorize it). It is never reachable from the
@@ -699,7 +700,7 @@ def _ensure_owner(report: RestoreReport, root: OrgNode, owner_email: str) -> Non
     report.changes.append(f"owner named: {user.email}")
 
 
-@transaction.atomic
+@transaction.atomic(using=settings.AGORA_DB_ALIAS)
 def restore_sole_tenant(*, slug: str = "", owner_email: str = "") -> RestoreReport:
     """Repair an instance whose ONLY tenant was retired by the original access.0003 (stemcell-agora#32): reactivate it, restore the
     memberships and grants that migration removed (the first administrator becomes the tenant owner), and give a reserved slug a

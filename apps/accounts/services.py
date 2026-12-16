@@ -87,7 +87,7 @@ def active_memberships() -> list[tuple]:
 
 
 # --- primitive writes (policy-free) ---------------------------------------------------------------------------------------
-@transaction.atomic
+@transaction.atomic(using=settings.AGORA_DB_ALIAS)
 def create_user(email: str, name: str, password: str | None = None):
     email = normalize_email(email)
     name = (name or "").strip()
@@ -98,7 +98,7 @@ def create_user(email: str, name: str, password: str | None = None):
     return User.objects.create_user(email, name, password)
 
 
-@transaction.atomic
+@transaction.atomic(using=settings.AGORA_DB_ALIAS)
 def set_active(user, active: bool):
     """Deactivate or reactivate. Deactivation announces itself so token stores can revoke (apps.oidc listens)."""
     changed = user.is_active != active
@@ -109,7 +109,7 @@ def set_active(user, active: bool):
     return user
 
 
-@transaction.atomic
+@transaction.atomic(using=settings.AGORA_DB_ALIAS)
 def rename(user, name: str):
     """Pseudonymization (ruling 6) is just this: the display name changes, the id (sub) and every record link stay."""
     name = (name or "").strip()
@@ -120,7 +120,7 @@ def rename(user, name: str):
     return user
 
 
-@transaction.atomic
+@transaction.atomic(using=settings.AGORA_DB_ALIAS)
 def add_membership(user, tenant) -> Membership:
     membership, created = Membership.objects.get_or_create(user=user, tenant=tenant)
     if not created and not membership.is_active:
@@ -129,7 +129,7 @@ def add_membership(user, tenant) -> Membership:
     return membership
 
 
-@transaction.atomic
+@transaction.atomic(using=settings.AGORA_DB_ALIAS)
 def end_membership(user, tenant) -> Membership | None:
     membership = Membership.objects.filter(user=user, tenant=tenant, is_active=True).first()
     if membership:
@@ -138,7 +138,7 @@ def end_membership(user, tenant) -> Membership | None:
     return membership
 
 
-@transaction.atomic
+@transaction.atomic(using=settings.AGORA_DB_ALIAS)
 def set_password(user, raw_password: str):
     user.set_password(raw_password)
     user.save(update_fields=["password"])
@@ -297,7 +297,7 @@ def request_reset_code(email: str, *, audience: str, app_name: str, entitled) ->
     user = get_by_email(email)
     if user is None or not user.is_active or not entitled(user):
         return
-    with transaction.atomic():
+    with transaction.atomic(using=settings.AGORA_DB_ALIAS):
         user = _lock_account(user)  # before the void and the insert, so a second request cannot insert a code this one does not void
         ResetCode.objects.filter(user=user, audience=audience, used_at__isnull=True).update(used_at=timezone.now())  # a new code voids the old ones
         code = "".join(secrets.choice(CODE_ALPHABET) for _ in range(CODE_LENGTH))
@@ -338,7 +338,7 @@ def _verify_code(email: str, audience: str, code: str, entitled):
 
 def check_reset_code(email: str, *, audience: str, code: str, entitled) -> None:
     """Is this (email, code) a live pair for this app? Does not spend the code. Raises ResetCodeInvalid otherwise."""
-    with transaction.atomic():
+    with transaction.atomic(using=settings.AGORA_DB_ALIAS):
         found = _verify_code(email, audience, code, entitled)
     if found is None:
         raise ResetCodeInvalid("invalid")
@@ -348,7 +348,7 @@ def complete_reset(email: str, *, audience: str, code: str, new_password: str, e
     """Spend the code and set the password (Django's validators, the same ones as the browser flow). Raises ResetCodeInvalid for any code
     problem, PasswordRejected (with the validator's messages) when the password is not acceptable, in which case the code is NOT spent: the
     person has proven the mailbox and may try another password."""
-    with transaction.atomic():
+    with transaction.atomic(using=settings.AGORA_DB_ALIAS):
         found = _verify_code(email, audience, code, entitled)
         if found is not None:
             user, _row = found

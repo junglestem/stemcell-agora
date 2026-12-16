@@ -75,6 +75,7 @@ INSTALLED_APPS = [
     # The kernel tier. A module is present when its app is listed here; there are no flags. Layering (enforced by
     # lint-imports): console > breakglass/oidc > units > locations > access > accounts > tenancy; outbox and core are leaves.
     "apps.core",
+    "apps.commondata",
     "apps.outbox",
     "apps.tenancy",
     "apps.accounts",
@@ -92,6 +93,7 @@ INSTALLED_APPS = [
 ]
 
 MIDDLEWARE = [
+    "config.db_middleware.AgoraDatabaseBoundary",
     "django.middleware.security.SecurityMiddleware",
     "whitenoise.middleware.WhiteNoiseMiddleware",  # serves collectstatic output (CSS, JS, logos) from gunicorn
     "django.contrib.sessions.middleware.SessionMiddleware",
@@ -120,7 +122,20 @@ TEMPLATES = [
     },
 ]
 
-DATABASES = {"default": _database(os.environ.get("DATABASE_URL", ""))}
+# A runtime process routes Agora explicitly and keeps Django's fallback inert.
+# The isolated migration job and local one-connection test setup use default.
+AGORA_DB_ALIAS = "agora_app" if os.environ.get("AGORA_APP_DATABASE_URL") else "default"
+if AGORA_DB_ALIAS == "agora_app":
+    DATABASES = {
+        "default": {"ENGINE": "django.db.backends.dummy"},
+        "agora_app": {**_database(os.environ["AGORA_APP_DATABASE_URL"]), "TEST": {"MIRROR": "default"}},
+    }
+else:
+    DATABASES = {"default": _database(os.environ.get("DATABASE_URL", ""))}
+for _alias in ("moab_ro", "moab_app", "canopy_app"):
+    if _url := os.environ.get(f"{_alias.upper()}_DATABASE_URL"):
+        DATABASES[_alias] = {**_database(_url), "TEST": {"MIRROR": "default"}}
+DATABASE_ROUTERS = ["config.db_router.ModuleRouter"]
 DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"
 
 LANGUAGE_CODE = "en-us"

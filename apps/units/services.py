@@ -20,8 +20,9 @@ from contextlib import contextmanager
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
 
+from django.conf import settings
 from django.core.exceptions import ValidationError
-from django.db import connection, transaction
+from django.db import connections, transaction
 from django.utils import timezone
 
 from apps.access import services as access
@@ -246,10 +247,10 @@ def _one_snapshot():
     so rows committed between two statements would show up in the second and not the first. Opened outermost, this transaction is
     REPEATABLE READ and read only; opened inside a caller's transaction, that transaction's own isolation governs (it cannot be changed
     after its first query)."""
-    nested = connection.in_atomic_block
-    with transaction.atomic():
+    nested = connections[settings.AGORA_DB_ALIAS].in_atomic_block
+    with transaction.atomic(using=settings.AGORA_DB_ALIAS):
         if not nested:
-            with connection.cursor() as cursor:
+            with connections[settings.AGORA_DB_ALIAS].cursor() as cursor:
                 cursor.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
         yield
 
@@ -366,7 +367,7 @@ def _create_unit_rows(tenant: Tenant, code, name, name_plural, symbol, pattern_f
     return unit
 
 
-@transaction.atomic
+@transaction.atomic(using=settings.AGORA_DB_ALIAS)
 def create_unit(actor, tenant: Tenant, *, code, name, name_plural, symbol, int_digits, scale, step, min_value, max_value=None, grouping=False) -> Unit:
     """A new unit with its default pattern, in one transaction."""
     tenant, root = _begin(actor, tenant)
@@ -375,7 +376,7 @@ def create_unit(actor, tenant: Tenant, *, code, name, name_plural, symbol, int_d
     return unit
 
 
-@transaction.atomic
+@transaction.atomic(using=settings.AGORA_DB_ALIAS)
 def update_unit(actor, tenant: Tenant, code, *, name, name_plural, symbol) -> Unit:
     """Change a unit's names and symbol. The code is the stable key and never changes."""
     tenant, root = _begin(actor, tenant)
@@ -401,7 +402,7 @@ def update_unit(actor, tenant: Tenant, code, *, name, name_plural, symbol) -> Un
     return unit
 
 
-@transaction.atomic
+@transaction.atomic(using=settings.AGORA_DB_ALIAS)
 def set_unit_active(actor, tenant: Tenant, code, active: bool) -> Unit:
     """Retire or restore a unit. A retired unit leaves the pickers and still resolves for the records that carry it."""
     tenant, root = _begin(actor, tenant)
@@ -426,7 +427,7 @@ def _check_default_amount(unit: Unit, box: Container | None, amount: Decimal) ->
         raise UnitsError({"default_amount": f"The amount is {why} for this container's pattern ({pattern.mask})."})
 
 
-@transaction.atomic
+@transaction.atomic(using=settings.AGORA_DB_ALIAS)
 def create_container(actor, tenant: Tenant, *, code, name, unit, default_amount) -> Container:
     """A container type holding a default amount of one unit. `unit` is the unit's code."""
     tenant, root = _begin(actor, tenant)
@@ -465,7 +466,7 @@ def create_container(actor, tenant: Tenant, *, code, name, unit, default_amount)
     return box
 
 
-@transaction.atomic
+@transaction.atomic(using=settings.AGORA_DB_ALIAS)
 def update_container(actor, tenant: Tenant, code, *, name, default_amount) -> Container:
     """Change a container's name and default amount. Its code and its unit never change."""
     tenant, root = _begin(actor, tenant)
@@ -500,7 +501,7 @@ def update_container(actor, tenant: Tenant, code, *, name, default_amount) -> Co
     return box
 
 
-@transaction.atomic
+@transaction.atomic(using=settings.AGORA_DB_ALIAS)
 def set_container_active(actor, tenant: Tenant, code, active: bool) -> Container:
     tenant, root = _begin(actor, tenant)
     box = Container.objects.select_for_update(of=("self",)).select_related("unit").filter(tenant=tenant, code=code).first()
@@ -531,7 +532,7 @@ def _pattern_key(tenant: Tenant, context, unit, container) -> tuple[Unit, Contai
     return unit_row, box, context
 
 
-@transaction.atomic
+@transaction.atomic(using=settings.AGORA_DB_ALIAS)
 def save_pattern(actor, tenant: Tenant, *, context, unit, container=None, int_digits, scale, step, min_value, max_value=None, grouping=False) -> Pattern:
     """Create or replace the pattern for (context, unit[, container]); that key never changes. Narrowing a pattern is refused while a
     container default would stop fitting."""
@@ -555,7 +556,7 @@ def save_pattern(actor, tenant: Tenant, *, context, unit, container=None, int_di
     return row
 
 
-@transaction.atomic
+@transaction.atomic(using=settings.AGORA_DB_ALIAS)
 def delete_pattern(actor, tenant: Tenant, *, context, unit, container=None) -> None:
     """Remove a pattern; resolution falls back as the rule says. A unit's default pattern cannot be deleted, and neither can a pattern whose
     removal would leave a container default that does not fit the pattern it would fall back to."""
@@ -580,7 +581,7 @@ def starter_template() -> dict:
     return tomllib.loads(STARTER_PATH.read_text())
 
 
-@transaction.atomic
+@transaction.atomic(using=settings.AGORA_DB_ALIAS)
 def apply_starter(tenant: Tenant, actor=None) -> bool:
     """Copy the starter set into a tenant that has no units yet. Returns False (and changes nothing) once the tenant has any unit, so an
     instance that adjusted or retired a template row is never put back. With an actor: units.manage at the corporate node (the Units

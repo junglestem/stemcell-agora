@@ -11,6 +11,7 @@ from django.db import connection, connections
 from django.test import Client, TestCase, SimpleTestCase, override_settings
 
 from apps.canopy import credentials, services
+from apps.canopy.management.commands.reconcile_junglestem_canopy import reconcile
 from config.doors import shared_cookie_domain
 from apps.canopy.models import ControlCommand, DeviceCredential, GeneratedDashboard, NotificationRoute, Twin
 from config.testkit import ADDRESS, PASSWORD, RealCommitTestCase, World, member
@@ -135,6 +136,36 @@ class DoorTests(TestCase):
         agora = self.client.get("/", HTTP_HOST="localhost")
         self.assertContains(agora, "People")
         self.assertNotContains(agora, "Add gateway")
+
+    def test_reconciled_registry_renders_in_canopy(self):
+        world = World()
+        inventory = (
+            {10: str(world.north.pk)},
+            [(20, 10, "old-gateway")],
+            [(30, 10, "cold-room", "Cold room")],
+            [(40, 20, 30)],
+            {"gateway": "Gateway", "sensor": "Sensor"},
+            [(20, "old-gateway", "gateway"), (40, "old-sensor", "sensor")],
+        )
+        self.assertEqual(reconcile("default", world.acme, inventory, False), (2, 1, 2, 1, 1))
+        self.assertEqual(reconcile("default", world.acme, inventory, False), (2, 1, 2, 1, 1))
+        self.client.force_login(world.olive)
+        home = self.client.get("/", HTTP_HOST=HOST)
+        for text in ("profile-menu", "old-gateway", "old-sensor", "cold-room"):
+            self.assertContains(home, text)
+        self.assertContains(home, 'data-app-id="canopy" aria-current="true"')
+        self.assertContains(home, 'href="/application/help/view"')
+        help_page = self.client.get("/application/help/view", HTTP_HOST=HOST)
+        self.assertContains(help_page, "Help · Canopy")
+        registry = self.client.get("/.well-known/stemcell-suite.json", HTTP_HOST=HOST).json()
+        self.assertIn({"id": "canopy", "name": "Canopy", "path": "/"}, registry["apps"])
+        gateways = self.client.get("/administration/gateways/view", HTTP_HOST=HOST)
+        self.assertContains(gateways, world.loc_north.name)
+        self.assertContains(gateways, "old-gateway")
+        result = self.client.get("/administration/gateways/view", {"q": "missing"}, HTTP_HOST=HOST,
+                                 HTTP_HX_REQUEST="true")
+        self.assertNotContains(result, "old-gateway")
+        self.assertContains(result, "No gateways found.")
 
     def test_a_site_manager_is_turned_away(self):
         world = World()

@@ -3,11 +3,13 @@ import io
 import json
 import zipfile
 
+from django.conf import settings
 from django.contrib.auth.decorators import login_required
 from django.http import HttpResponse
 from django.shortcuts import redirect, render
 from django.views.decorators.cache import never_cache
 from django.views.decorators.http import require_http_methods, require_POST
+from django.views.decorators.vary import vary_on_headers
 
 from . import services
 
@@ -29,6 +31,7 @@ def _closed(request):
 def _page(request, **extra):
     user = request.user
     response = render(request, "canopy/home.html", {
+        "canopy_navigation": True,
         "gateways": services.list_gateways(user, request),
         "devices": services.list_devices(user, request),
         "device_types": services.list_device_types(user, request),
@@ -64,6 +67,32 @@ def home(request):
     if closed_page:
         return closed_page
     return _page(request)
+
+
+@login_required
+@require_http_methods(["GET"])
+def my_settings(request):
+    return redirect(f"{settings.AGORA_ISSUER}/account/profile")
+
+
+@login_required
+@require_http_methods(["GET"])
+def help_page(request):
+    return render(request, "canopy/help.html", {"canopy_navigation": services.reachable(request.user, request)})
+
+
+@login_required
+@require_http_methods(["GET"])
+@vary_on_headers("HX-Request")
+def manage_gateways(request):
+    closed_page = _closed(request)
+    if closed_page:
+        return closed_page
+    query = request.GET.get("q", "").strip()
+    gateways = services.list_gateways(request.user, request, query=query)
+    context = {"gateways": gateways, "query": query, "canopy_navigation": True}
+    template = "canopy/gateway_rows.html" if request.headers.get("HX-Request") == "true" else "canopy/gateways.html"
+    return render(request, template, context)
 
 
 def _act(request, fn):

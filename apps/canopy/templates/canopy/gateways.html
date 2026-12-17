@@ -1,0 +1,15 @@
+{% extends "canopy/base.html" %}
+{% block title %}Manage Gateways · Canopy{% endblock %}
+{% block content %}
+<h1>Manage Gateways</h1>
+<form method="get" hx-get="{% url 'admin_gateways_view' %}" hx-target="#gateway-rows"
+      hx-trigger="input changed delay:500ms from:#gateway-search, submit">
+  <label for="gateway-search">Search</label>
+  <input id="gateway-search" name="q" type="search" value="{{ query }}">
+  <button type="submit">Search</button>
+</form>
+<table>
+  <thead><tr><th scope="col">Identifier</th><th scope="col">Location</th></tr></thead>
+  <tbody id="gateway-rows">{% include "canopy/gateway_rows.html" %}</tbody>
+</table>
+{% endblock %}

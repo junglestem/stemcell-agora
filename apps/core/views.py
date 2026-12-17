@@ -20,7 +20,7 @@ def healthz(request):
 def suite_registry(request):
     """The deployment's suite registry, public by design: app ids, names and URLs only. The icon bar and the browser
     extension read the same list."""
-    response = JsonResponse(suite.registry(suite.own_origin(request)))
+    response = JsonResponse(suite.registry(suite.own_origin(request), current=suite.current_app(request)))
     response["Cache-Control"] = "public, max-age=300"
     return response
 

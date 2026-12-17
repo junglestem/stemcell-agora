@@ -236,8 +236,11 @@ def _twin(user, request, twin_id) -> Twin:
     return twin
 
 
-def list_gateways(user, request=None):
-    return list(_gateways(user, request))
+def list_gateways(user, request=None, *, query=""):
+    gateways = _gateways(user, request)
+    if query:
+        gateways = gateways.filter(identifier__icontains=query)
+    return list(gateways.select_related("location"))
 
 
 def list_devices(user, request=None):

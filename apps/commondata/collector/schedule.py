@@ -15,6 +15,7 @@ from psycopg.types.json import Jsonb
 
 from apps.commondata.collector.errors import NotConfigured, PollError
 from apps.commondata.collector.http import Http
+from apps.commondata.collector.pollers.qbo_auth import CLIENT_ENV, KEY_ENV
 from apps.commondata.collector.project import guard, guard_text, secret_values
 from apps.commondata.collector.stage import Outcome, Record, stage_records
 
@@ -103,7 +104,8 @@ def _attempt(connection, row, *, now, environ, registry, transport, sleep, probe
             run_id = cursor.fetchone()[0]
     timeout = (min(5, row["timeout"]), row["timeout"])
     http = Http(transport=transport, timeout=timeout)
-    credentials = _credentials(row["credential_env"], environ)
+    names = (*CLIENT_ENV, KEY_ENV) if key == "quickbooks" else row["credential_env"]
+    credentials = _credentials(names, environ)
     row["secrets"] = secret_values(credentials)
     try:
         poller = registry[key]
@@ -114,6 +116,7 @@ def _attempt(connection, row, *, now, environ, registry, transport, sleep, probe
         outcome = _call_poll(
             poller, credentials, row["settings"], now=now, timeout=timeout, state_cursor=row["cursor"],
             http=http, sleep=sleep, prober=prober, target_scope=row["target_scope"],
+            **({"connection": connection} if key == "quickbooks" else {}),
         )
     except NotConfigured:
         _finish(connection, row, run_id, now, outcome="skipped", error_class=None, failures=row["failures"],

@@ -21,6 +21,8 @@ class AgoraDatabaseBoundary:
             allowed = {"agora_app"}
             if getattr(request, "urlconf", None) == "apps.moab.door":
                 allowed.update({"moab_app", "moab_ro"})
+            elif getattr(request, "urlconf", None) == "apps.canopy.door":
+                allowed.add("canopy_app")
             for alias in WEB_ROLES.keys() - allowed:
                 if alias in connections:
                     stack.enter_context(connections[alias].execute_wrapper(refuse_module_query))

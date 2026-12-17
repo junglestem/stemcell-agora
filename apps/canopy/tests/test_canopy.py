@@ -5,14 +5,15 @@ import re
 import sys
 import uuid
 import zipfile
+from unittest.mock import patch
 
-from django.db import connection
+from django.db import connection, connections
 from django.test import Client, TestCase, SimpleTestCase, override_settings
 
 from apps.canopy import credentials, services
 from config.doors import shared_cookie_domain
 from apps.canopy.models import ControlCommand, DeviceCredential, GeneratedDashboard, NotificationRoute, Twin
-from config.testkit import ADDRESS, PASSWORD, World, member
+from config.testkit import ADDRESS, PASSWORD, RealCommitTestCase, World, member
 
 HOST = "canopy.test"
 
@@ -89,6 +90,24 @@ class CredentialTests(SimpleTestCase):
 
     def test_the_username_carries_the_generation(self):
         self.assertEqual(credentials.mqtt_username("gw-01", 3), "gw-01~3")
+
+
+@override_settings(CANOPY_HOST="canopy.junglestem.jstem.io", ALLOWED_HOSTS=["canopy.junglestem.jstem.io"])
+class SplitConnectionHomeTests(RealCommitTestCase):
+    def test_authenticated_canopy_home_uses_canopy_connection(self):
+        world = World()
+        self.client.force_login(world.olive)
+        # Exercise the deployed router against the same test database on a separate connection.
+        with (
+            patch.dict(connections.databases, canopy_app=connection.settings_dict.copy()),
+            patch.object(type(self), "databases", {"default", "canopy_app"}),
+        ):
+            try:
+                response = self.client.get("/", HTTP_HOST="canopy.junglestem.jstem.io", secure=True)
+                self.assertContains(response, "Canopy")
+            finally:
+                connections["canopy_app"].close()
+                del connections["canopy_app"]
 
 
 @override_settings(CANOPY_HOST=HOST, ALLOWED_HOSTS=[HOST, "localhost", "127.0.0.1"])

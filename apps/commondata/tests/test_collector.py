@@ -9,6 +9,7 @@ from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
 import psycopg
+from cryptography.fernet import Fernet
 from django.conf import settings
 from django.core.management import call_command
 from django.core.management.base import CommandError
@@ -18,6 +19,7 @@ from django.test import SimpleTestCase, TestCase
 from apps.commondata.collector.dispatch import LOCK_KEY, dispatch_due
 from apps.commondata.collector.errors import NotConfigured, PollError
 from apps.commondata.collector.http import Response
+from apps.commondata.collector.pollers import quickbooks
 from apps.commondata.collector.schedule import cycle
 from apps.commondata.collector.stage import Outcome, Record
 from config.db_router import ModuleRouter
@@ -77,6 +79,79 @@ class SeedTests(TestCase):
         self.assertEqual(output.getvalue().splitlines(), [
             "Created 15 disabled collector integrations", "Created 0 disabled collector integrations",
         ])
+
+
+class QuickBooksRotationTests(TestCase):
+    def test_scheduled_cycles_rotate_and_reuse_the_encrypted_pair(self):
+        call_command("seed_collector_config", "--org-node-id", str(World().north.pk),
+                     "--integration-settings", '{"QBO_REALM_ID":"1234"}', stdout=StringIO())
+        with connection.cursor() as cursor:
+            cursor.execute("""
+                UPDATE collector_integration SET enabled = true, credential_env = ARRAY['QBO_ACCESS_TOKEN'],
+                    target_scope = '{"account":["1234"]}'
+                WHERE integration_key = 'quickbooks'
+            """)
+        start = datetime(2026, 12, 16, 12, 0, tzinfo=timezone.utc)
+        key = Fernet.generate_key().decode()
+        seed = {
+            "system": "sandbox-1234",
+            "access_token": "fixture-original-access",
+            "refresh_token": "fixture-original-refresh",
+            "access_expires_at": (start + timedelta(minutes=15)).isoformat(),
+            "refresh_expires_at": (start + timedelta(days=90)).isoformat(),
+        }
+        with patch.dict(os.environ, {"COLLECTOR_VAULT_KEY": key}):
+            with patch("sys.stdin", StringIO(json.dumps(seed))):
+                call_command("seed_qbo_token", database=connection.alias, stdout=StringIO())
+            with patch("sys.stdin", StringIO(json.dumps(seed))):
+                with self.assertRaisesRegex(CommandError, "a token row already exists"):
+                    call_command("seed_qbo_token", database=connection.alias, stdout=StringIO())
+
+        presented = []
+        refreshes = []
+
+        def transport(method, url, **kwargs):
+            if method == "POST":
+                refreshes.append(kwargs["data"]["refresh_token"])
+                if len(refreshes) == 2:
+                    return Response(400, json.dumps({
+                        "error": "invalid_grant", "error_description": "fixture-rotated-refresh",
+                    }))
+                return Response(200, json.dumps({
+                    "access_token": "fixture-rotated-access", "refresh_token": "fixture-rotated-refresh",
+                    "expires_in": 3600, "x_refresh_token_expires_in": 8640000,
+                }))
+            presented.append(kwargs["headers"]["Authorization"])
+            return Response(200, '{"QueryResponse":{"Invoice":[{"Id":"1"}]}}')
+
+        logs = []
+        environ = {"COLLECTOR_VAULT_KEY": key, "QBO_CLIENT_ID": "fixture-client",
+                   "QBO_CLIENT_SECRET": "fixture-client-secret"}
+        for minutes in (0, 5, 10, 55):
+            cycle(connection, now=start + timedelta(minutes=minutes), environ=environ,
+                  registry={"quickbooks": quickbooks}, transport=transport, log=logs.append)
+
+        self.assertEqual(refreshes, ["fixture-original-refresh", "fixture-rotated-refresh"])
+        self.assertEqual(presented, ["Bearer fixture-original-access"] * 3 + ["Bearer fixture-rotated-access"] * 6)
+        with connection.cursor() as cursor:
+            cursor.execute("SELECT ciphertext FROM collector_secret.oauth_token WHERE integration_key = 'quickbooks'")
+            ciphertext = bytes(cursor.fetchone()[0])
+            self.assertNotIn(b"fixture-rotated-refresh", ciphertext)
+            pair = json.loads(Fernet(key).decrypt(ciphertext))
+            self.assertEqual(pair, seed | {
+                "access_token": "fixture-rotated-access",
+                "refresh_token": "fixture-rotated-refresh",
+                "access_expires_at": (start + timedelta(minutes=65)).isoformat(),
+                "refresh_expires_at": (start + timedelta(days=100, minutes=5)).isoformat(),
+            })
+            cursor.execute("SELECT outcome, error_class FROM collector_run ORDER BY id")
+            self.assertEqual(cursor.fetchall(), [("settled", None)] * 3 + [("failed", "qbo_refresh_invalid_grant")])
+            cursor.execute("""
+                SELECT latest_settled_fact_id FROM facts_endpoint
+                WHERE integration_key = 'quickbooks' AND dataset = 'invoice'
+            """)
+            self.assertIsNotNone(cursor.fetchone()[0])
+        self.assertNotIn("fixture-", " ".join(logs))
 
 
 class SchedulerTests(TestCase):

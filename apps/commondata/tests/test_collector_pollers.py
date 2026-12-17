@@ -2,6 +2,7 @@ import json
 import tempfile
 from datetime import datetime, timezone
 from decimal import Decimal
+from unittest.mock import patch
 
 from django.test import SimpleTestCase
 
@@ -377,16 +378,17 @@ class QuickBooksTests(SimpleTestCase):
             entity = "Invoice" if "Invoice" in kwargs["params"]["query"] else "Payment" if "Payment" in kwargs["params"]["query"] else "Account"
             return 200, {"QueryResponse": {entity: [{"Id": entity[:1], "Name": entity}]}}, None
 
-        outcome, calls = run(quickbooks.poll, {"QBO_ACCESS_TOKEN": "static"}, {
-            "QBO_REALM_ID": "1234", "QBO_ENVIRONMENT": "sandbox",
-        }, handler)
+        with patch.object(quickbooks, "access_pair", return_value={
+            "access_token": "fixture-access", "refresh_token": "fixture-refresh",
+        }):
+            outcome, calls = run(quickbooks.poll, {}, {
+                "QBO_REALM_ID": "1234", "QBO_ENVIRONMENT": "sandbox",
+            }, handler)
         self.assertEqual({record.dataset for record in outcome.records}, {"invoice", "payment", "account"})
         self.assertTrue(all(record.scope == {"account": "1234"} for record in outcome.records))
-        self.assertFalse(any(method != "GET" for method, _, _ in calls))
-        with self.assertRaises(NotConfigured):
-            run(quickbooks.poll, {"QBO_ACCESS_TOKEN": ""}, {"QBO_REALM_ID": "1234"}, handler)
-        with self.assertRaises(PollError):
-            run(quickbooks.poll, {"QBO_ACCESS_TOKEN": "static"}, {"QBO_REALM_ID": "1234", "QBO_ENVIRONMENT": "production"}, handler)
+        self.assertTrue(all(method == "GET" for method, _, _ in calls))
+        with self.assertRaisesRegex(PollError, "refused_environment"):
+            run(quickbooks.poll, {}, {"QBO_REALM_ID": "1234", "QBO_ENVIRONMENT": "production"}, handler)
 
 
 class GitHubTests(SimpleTestCase):

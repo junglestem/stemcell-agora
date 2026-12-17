@@ -1,7 +1,7 @@
-"""Read-only QuickBooks Online poll for the sandbox company, using a static access token.
+"""Read-only QuickBooks Online poll for the sandbox company.
 
-Queries are ``SELECT *`` for Invoice, Payment (last 30 calendar days), and Account. Refresh-token
-rotation is not performed. A production host is refused before any request. Every row is bound to
+Queries are ``SELECT *`` for Invoice, Payment (last 30 calendar days), and Account. A production host
+is refused before any request. Every row is bound to
 the realm in the request URL. A row whose ``RealmId`` names a different company is rejected.
 """
 import re
@@ -12,7 +12,8 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 from apps.commondata.collector.errors import NotConfigured, PollError
 from apps.commondata.collector.stage import Outcome, Record
 
-from .common import require_credentials, setting
+from .common import setting
+from .qbo_auth import access_pair
 
 MINOR_VERSION = 75
 PAGE_SIZE = 1000
@@ -21,8 +22,7 @@ HOSTS = {"sandbox": "sandbox-quickbooks.api.intuit.com"}
 REALM = re.compile(r"[0-9]{1,32}")
 
 
-def poll(credentials, settings, *, now, timeout, state_cursor, http, sleep=None, prober=None):
-    require_credentials(credentials, "QBO_ACCESS_TOKEN")
+def poll(credentials, settings, *, now, timeout, state_cursor, http, sleep=None, prober=None, connection=None):
     realm = setting(settings, "QBO_REALM_ID")
     if not realm:
         raise NotConfigured()
@@ -39,13 +39,14 @@ def poll(credentials, settings, *, now, timeout, state_cursor, http, sleep=None,
     today = now.astimezone(zone).date()
     since = today - timedelta(days=PAYMENT_DAYS - 1)
     window = f" WHERE TxnDate >= '{since.isoformat()}' AND TxnDate <= '{today.isoformat()}'"
-    headers = {"Authorization": f"Bearer {credentials['QBO_ACCESS_TOKEN']}", "Accept": "application/json"}
+    pair = access_pair(connection, credentials, realm, now, http)
+    headers = {"Authorization": f"Bearer {pair['access_token']}", "Accept": "application/json"}
     url = f"https://{host}/v3/company/{realm}/query"
     records = []
     records += _query(http, url, headers, "Invoice", "Id", realm=realm)
     records += _query(http, url, headers, "Payment", "Id", window, realm=realm)
     records += _query(http, url, headers, "Account", "Name", realm=realm)
-    return Outcome(records)
+    return Outcome(records, secrets=[pair["access_token"], pair["refresh_token"]])
 
 
 def _query(http, url, headers, entity, order, where="", *, realm):

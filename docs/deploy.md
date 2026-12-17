@@ -94,3 +94,25 @@ Add `--breakglass` (with `BREAKGLASS_PASSWORD` set) to also exercise the break-g
 ## Time
 
 Everything is stored in UTC; pages render `<time datetime=…Z>` and the browser localizes. No deployment time zone is assumed.
+
+## QuickBooks sandbox token cutover
+
+After merging #108, have Rexy stop the old Moab QuickBooks refresh job before reading its final pair. Keep the Agora collector as the only refresh writer for the sandbox company.
+
+Generate a Fernet key with `Fernet.generate_key()` from `cryptography.fernet`. Store it in the deployment vault and provide it as `COLLECTOR_VAULT_KEY` to the seed process and `agora-collector`. Retain the key with the deployment secrets so a restart or restore can decrypt the pair. The worker uses the existing `QBO_CLIENT_ID` and `QBO_CLIENT_SECRET`. Remove any legacy `QBO_ACCESS_TOKEN` from the collector's deployment configuration.
+
+In a trusted shell with the collector's database and encryption key configuration, stream the source row directly from Moab. Use a configured libpq service named `moab-readonly` for the old database and turn off shell tracing. This query emits the pair into the seed command's stdin. Keep that stream out of terminal output and files.
+
+```bash
+set -o pipefail
+psql 'service=moab-readonly' -XAt -v ON_ERROR_STOP=1 -c "
+  SELECT row_to_json(pair)
+  FROM (
+    SELECT system, access_token, refresh_token, access_expires_at, refresh_expires_at
+    FROM adapter_quickbooks_quickbookstoken
+    WHERE system = 'sandbox-9341458600290816'
+  ) AS pair
+" | python manage.py seed_qbo_token
+```
+
+The command uses the `agora_collector` database alias, checks the configured sandbox realm, and refuses to overwrite an existing pair. Confirm that the QuickBooks integration is enabled with a five-minute cadence and the sandbox company in its target scope. After an unattended cycle that refreshes the pair, check that the encrypted row's `updated_at` advanced, the run settled, and the demo board finance panels show current sandbox data.

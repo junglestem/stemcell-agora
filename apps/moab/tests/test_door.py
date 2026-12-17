@@ -1,4 +1,5 @@
 from django.core.files.uploadedfile import SimpleUploadedFile
+from django.db import connections
 from django.test import TestCase, override_settings
 
 from apps.moab import mentalbreak
@@ -138,7 +139,7 @@ class DoorTests(TestCase):
         cursor.fetchall.return_value = [("junglestem-com", now, now, {"state": "up"})]
         with (
             patch("apps.moab.read_models.websites.connections", {"moab_ro": connection}),
-            patch("apps.commondata.services.connections", {"moab_ro": connection}),
+            patch("apps.commondata.services.connections", {"default": connections["default"], "moab_ro": connection}),
             patch("apps.commondata.services.transaction") as transaction,
             patch("apps.moab.composer_client.complete", return_value=Completion(
                 json.dumps(reply), "test/model", 0, 0, 0, None)),
@@ -168,7 +169,7 @@ class DoorTests(TestCase):
         connection = MagicMock()
         with (
             patch("apps.moab.read_models.websites.connections", {"moab_ro": connection}),
-            patch("apps.commondata.services.connections", {"moab_ro": connection}),
+            patch("apps.commondata.services.connections", {"default": connections["default"], "moab_ro": connection}),
             patch("apps.moab.composer_client.complete") as complete,
         ):
             response = self.post("/ask", {"question": "Which websites are up?", "integration": "websites"},

@@ -1,0 +1,19 @@
+{% if overview %}
+  <h1>System Overview</h1>
+  {% for source in sources %}
+    <h2>{{ source.display_name }}</h2>
+    <p>{{ source.description }}</p>
+    <dl>
+      {% for entity in source.schema.entities %}
+        <dt>{{ entity.name }}</dt>
+        <dd>{{ entity.description }}</dd>
+      {% endfor %}
+    </dl>
+  {% empty %}
+    <p>No integration readers are available for this board.</p>
+  {% endfor %}
+{% else %}
+  <h1>Moab User Guide</h1>
+  <p>Open App Integrations or Documents to choose data for a question. Ask about the sources you selected in the question box.</p>
+  <p>Use Theme to set light or dark mode. Display theme changes how answers are laid out.</p>
+{% endif %}

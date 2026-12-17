@@ -4,6 +4,7 @@ from functools import wraps
 from pathlib import Path
 
 from django import forms
+from django.conf import settings
 from django.core.exceptions import PermissionDenied
 from django.db import router, transaction
 from django.http import Http404, JsonResponse
@@ -215,6 +216,8 @@ def preferences(request):
     allowed = {}
     if values.get("theme") in ("system", "light", "dark"):
         allowed["theme"] = values["theme"]
+    if isinstance(values.get("display_theme"), str) and values["display_theme"] in DISPLAY_THEMES:
+        allowed["display_theme"] = values["display_theme"]
     if isinstance(values.get("party"), bool):
         if values["party"] and not _party_available(request.user):
             raise PermissionDenied
@@ -234,6 +237,24 @@ def preferences(request):
     return JsonResponse({"preferences": _preferences(request.user)})
 
 
+INTEGRATION_NAMES = {
+    "analytics": "Analytics", "cpanel": "cPanel", "github": "GitHub", "godaddy": "GoDaddy",
+    "homeassistant": "Home Assistant", "nodered": "Node-RED", "plaid": "Plaid", "porkbun": "Porkbun",
+    "prism": "PRISM", "proxmox": "Proxmox", "quickbooks": "QuickBooks", "render": "Render",
+    "square": "Square", "unifi_home": "UniFi Home", "websites": "Websites",
+}
+DISPLAY_THEMES = {"standard": "Standard", "showcase": "Showcase", "editorial": "Editorial", "compact": "Compact"}
+
+
+@require_entry
+@require_safe
+def guide_viewer(request, *, overview=False):
+    return render(request, "shell/guide_fragment.html", {
+        "overview": overview,
+        "sources": integrations.catalog(document_views.scope_for(request.user)) if overview else (),
+    })
+
+
 @never_cache
 @require_entry
 @require_safe
@@ -241,21 +262,36 @@ def index(request):
     account = request.user.is_authenticated
     tier, _ = _authority(request.user)
     saved = _preferences(request.user)
-    offered = integrations.available(document_views.scope_for(request.user))
+    scope = document_views.scope_for(request.user)
+    offered = {item["key"]: item for item in integrations.available(scope)}
+    tiles = []
+    for key, name in INTEGRATION_NAMES.items():
+        if key not in scope.integration_keys:
+            continue
+        item = offered.get(key)
+        tiles.append({
+            "key": key, "name": name, "title": item["description"] if item else "Query reader unavailable",
+            "state": "ready" if item else "unavailable", "hue": 7, "monogram": name[:2].upper(),
+            "demo": scope.public_only and key in {"plaid", "quickbooks", "websites"},
+        })
     return render(request, "shell/game_shell.html", {
-        "selector": {"integrations": [
-            {"key": item["key"], "name": item["display_name"], "title": item["description"],
-             "state": "ready", "hue": 7, "monogram": item["display_name"][:2].upper()}
-            for item in offered
-        ], "saved_views": account, "views": query_views.shelf(str(request.user.pk)) if account else []} if offered or account else None,
+        "selector": {
+            "integrations": tiles, "saved_views": account,
+            "views": query_views.shelf(scope.owner_sub) if account else [],
+        } if tiles or account else None,
         "signed_in": account,
         "username": request.user.name if account else "jungleSTEM Demo",
         "is_admin": tier in {"tenant_owner", "tenant_admin"},
         "kiosk_on": kiosk_enabled(),
         "party_gated": not _party_available(request.user),
         "party": saved.get("party", False) if account else None,
-        "preferences": saved,
-        "documents": document_views.drawer_for(request.user),
+        "preferences": {"values": saved},
+        "email": request.user.email if account else "",
+        "settings_url": settings.AGORA_ISSUER + "/account/profile",
+        "theme_choices": (("system", "System"), ("light", "Light"), ("dark", "Dark")),
+        "display_theme": saved.get("display_theme", "showcase"),
+        "display_theme_choices": DISPLAY_THEMES.items(),
+        "documents": document_views.drawer_for(scope),
         "disk_label": documents.disk_label(request.user.name if account else "jungleSTEM Demo"),
         "mentalbreak": mentalbreak.shelf(),
         "composer": {"configured": composer_client.configured()},

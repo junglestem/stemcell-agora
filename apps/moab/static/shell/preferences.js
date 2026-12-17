@@ -19,7 +19,7 @@
   let state;
   try { state = JSON.parse(node.textContent); } catch { return; }
   const server = state.values || {};
-  const adapters = { theme: window.MoabTheme, party: window.MoabParty, game_volume: window.MoabGameVolume };  // each: stored(), adopt(value), in the shape the server keeps
+  const adapters = { theme: window.MoabTheme, display_theme: window.MoabDisplayTheme, party: window.MoabParty, game_volume: window.MoabGameVolume };  // each: stored(), adopt(value), in the shape the server keeps
   const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);  // a value is a boolean, a string or (game_volume) a small object
 
   const touched = new Set();  // names the user changed on this page

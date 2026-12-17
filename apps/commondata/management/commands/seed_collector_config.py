@@ -11,25 +11,25 @@ from apps.commondata.dbroles import require
 # Integration key, credential environment names, non-secret setting names, RBAC domain.
 # Every row is inserted disabled. ON CONFLICT DO NOTHING leaves an existing row, including its enabled flag, alone.
 INTEGRATIONS = (
-    ("proxmox", ("PROXMOX_TOKEN_ID", "PROXMOX_TOKEN_SECRET"), ("PROXMOX_HOST",), "operational"),
-    ("homeassistant", ("HOMEASSISTANT_TOKEN",), ("HOMEASSISTANT_URL",), "operational"),
-    ("nodered", ("NODERED_USERNAME", "NODERED_PASSWORD"), ("NODERED_URL",), "operational"),
-    ("unifi_home", ("UNIFI_HOME_USERNAME", "UNIFI_HOME_PASSWORD", "UNIFI_HOME_API_KEY"), ("UNIFI_HOME_URL",), "operational"),
-    ("render", ("RENDER_API_KEY",), ("RENDER_OWNER_ID",), "operational"),
-    ("square", ("SQUARE_ACCESS_TOKEN",), ("SQUARE_ENVIRONMENT",), "financial"),
-    ("plaid", ("PLAID_CLIENT_ID", "PLAID_SECRET", "PLAID_ACCESS_TOKEN"), ("PLAID_ENVIRONMENT",), "financial"),
-    ("github", ("GITHUB_TOKEN",), (), "operational"),
-    ("godaddy", ("GODADDY_API_KEY", "GODADDY_API_SECRET"), (), "operational"),
-    ("porkbun", ("PORKBUN_API_KEY", "PORKBUN_SECRET_API_KEY"), (), "operational"),
+    ("proxmox", ("PROXMOX_TOKEN_ID", "PROXMOX_TOKEN_SECRET"), ("PROXMOX_HOST",), "operations"),
+    ("homeassistant", ("HOMEASSISTANT_TOKEN",), ("HOMEASSISTANT_URL",), "operations"),
+    ("nodered", ("NODERED_USERNAME", "NODERED_PASSWORD"), ("NODERED_URL",), "operations"),
+    ("unifi_home", ("UNIFI_HOME_USERNAME", "UNIFI_HOME_PASSWORD", "UNIFI_HOME_API_KEY"), ("UNIFI_HOME_URL",), "operations"),
+    ("render", ("RENDER_API_KEY",), ("RENDER_OWNER_ID",), "operations"),
+    ("square", ("SQUARE_ACCESS_TOKEN",), ("SQUARE_ENVIRONMENT",), "finance"),
+    ("plaid", ("PLAID_CLIENT_ID", "PLAID_SECRET", "PLAID_ACCESS_TOKEN"), ("PLAID_ENVIRONMENT",), "finance"),
+    ("github", ("GITHUB_TOKEN",), (), "operations"),
+    ("godaddy", ("GODADDY_API_KEY", "GODADDY_API_SECRET"), (), "operations"),
+    ("porkbun", ("PORKBUN_API_KEY", "PORKBUN_SECRET_API_KEY"), (), "operations"),
     ("prism", ("INFLUX_PRISM_READ_TOKEN", "GRAFANA_READ_TOKEN"),
-     ("INFLUX_URL", "INFLUX_ORG", "INFLUX_PRISM_BUCKET", "GRAFANA_URL"), "operational"),
-    ("websites", (), (), "operational"),
-    ("quickbooks", ("QBO_ACCESS_TOKEN",), ("QBO_REALM_ID", "QBO_ENVIRONMENT", "QBO_TIME_ZONE"), "financial"),
+     ("INFLUX_URL", "INFLUX_ORG", "INFLUX_PRISM_BUCKET", "GRAFANA_URL"), "operations"),
+    ("websites", (), (), "operations"),
+    ("quickbooks", ("QBO_ACCESS_TOKEN",), ("QBO_REALM_ID", "QBO_ENVIRONMENT", "QBO_TIME_ZONE"), "finance"),
     # GA4. The property list and the service-account key are not seeded. The row stays disabled
     # until an operator sets GA_PROPERTY_IDS and the key path.
-    ("analytics", ("GOOGLE_APPLICATION_CREDENTIALS",), ("GA_PROPERTY_IDS",), "operational"),
+    ("analytics", ("GOOGLE_APPLICATION_CREDENTIALS",), ("GA_PROPERTY_IDS",), "sales_marketing"),
     # cPanel. The token is the credential. The host and the account name are settings.
-    ("cpanel", ("CPANEL_TOKEN",), ("CPANEL_HOST", "CPANEL_USER"), "operational"),
+    ("cpanel", ("CPANEL_TOKEN",), ("CPANEL_HOST", "CPANEL_USER"), "operations"),
 )
 DEFAULT_SETTINGS = {
     "INFLUX_PRISM_BUCKET": "stemcell-moab-prism",

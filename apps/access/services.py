@@ -529,14 +529,21 @@ def effective_grants(user, module: str) -> dict:
     return Resolver(cat.load().roles_of_module(module)).grants_for(user.pk)
 
 
+DATA_DOMAINS = ("finance", "operations", "customer_service", "human_resources", "sales_marketing")
+
+
 def moab_domain_claims(actor) -> dict:
-    """Build the local Moab D6 read claim from active Operations grants."""
+    """Project active role grants onto the Moab D6 read surface."""
     if not actor.is_authenticated or not actor.is_active:
         return {}
     roles = [key for key, role in cat.load().roles.items() if "operations.read" in role.permissions]
     grants = Resolver(roles).grants_for(actor.pk)
     nodes = sorted({node for granted_nodes in grants.values() for node in granted_nodes})
-    return {"operations": {"read": nodes}} if nodes else {}
+    owner_nodes = grants.get("agora.tenant_owner", [])
+    claims = {domain: {"read": owner_nodes} for domain in DATA_DOMAINS} if owner_nodes else {}
+    if nodes:
+        claims["operations"] = {"read": nodes}
+    return claims
 
 
 def grant_resolver(module: str) -> Resolver:

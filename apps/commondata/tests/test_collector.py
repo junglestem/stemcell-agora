@@ -51,9 +51,11 @@ class SeedTests(TestCase):
             })
             self.assertEqual(json.loads(by_key["quickbooks"][4])["QBO_ENVIRONMENT"], "sandbox")
             self.assertEqual(
-                {row[0] for row in first if row[5] == "financial"}, {"plaid", "quickbooks", "square"},
+                {row[0] for row in first if row[5] == "finance"}, {"plaid", "quickbooks", "square"},
             )
-            self.assertTrue(all(row[5] == "operational" for row in first if row[0] not in {"plaid", "quickbooks", "square"}))
+            self.assertEqual({row[0] for row in first if row[5] == "sales_marketing"}, {"analytics"})
+            self.assertTrue(all(row[5] == "operations" for row in first
+                                if row[0] not in {"plaid", "quickbooks", "square", "analytics"}))
             self.assertNotIn("ga4", by_key)
             self.assertEqual(by_key["analytics"][3], ["GOOGLE_APPLICATION_CREDENTIALS"])
             self.assertEqual(json.loads(by_key["analytics"][4]), {"GA_PROPERTY_IDS": None})

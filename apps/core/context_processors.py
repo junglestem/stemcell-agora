@@ -7,6 +7,11 @@ def instance(request):
     return {"instance_name": settings.AGORA_INSTANCE_NAME}
 
 
+def favicon(request):
+    """The browser-tab icon for this door. Anonymous pages have no suite bar, and they still need the door's own mark."""
+    return {"door_favicon": suite.tab_icon(suite.door_id(request))}
+
+
 def chrome(request):
     """Shell chrome. The suite icon bar is a signed-in surface only (owner ruling, Dec 7, 2026): for an anonymous viewer
     nothing here is set, so no template can render it by accident."""

@@ -5,7 +5,7 @@ from datetime import datetime, timedelta, timezone as dt_timezone
 from django.apps import apps
 from django.conf import settings
 from django.template import Context, Template
-from django.test import TestCase
+from django.test import TestCase, override_settings
 
 from apps.core import services
 
@@ -131,6 +131,81 @@ class SkeletonBootTests(TestCase):
         self.assertRegex(css, r"@media \(max-width:600px\) \{[^}]*\.brand-tagline \{ display:none;")
         self.assertIn("--header-h:54.375px", css)
         self.assertRegex(css, r"\.sidebar \{[^}]*width:60px")
+
+
+@override_settings(
+    CANOPY_HOST="canopy.door.test",
+    MOAB_HOST="moab.door.test",
+    ALLOWED_HOSTS=["localhost", "canopy.door.test", "moab.door.test", "testserver"],
+)
+class DoorFaviconTests(TestCase):
+    """Each door's tab icon is that app's suite-switcher mark, read back from the page and from the static file it links."""
+
+    def _icons(self, host, path, status=200):
+        response = self.client.get(path, HTTP_HOST=host)
+        self.assertEqual(response.status_code, status, (host, path))
+        head = response.content.decode().split("</head>", 1)[0]
+        tags = re.findall(r'<link rel="icon"[^>]*>', head)
+        self.assertTrue(tags, head)
+        return head, tags
+
+    def _served(self, href):
+        from django.contrib.staticfiles.views import serve
+        from django.core.signals import request_finished
+        from django.db import close_old_connections
+        from django.test import RequestFactory
+
+        relative = href.split("static/", 1)[1]
+        asset = serve(RequestFactory().get(href), relative, insecure=True)
+        self.assertEqual(asset.status_code, 200, href)
+        # FileResponse.close() sends request_finished, which would drop the test's open transaction.
+        request_finished.disconnect(close_old_connections)
+        try:
+            body = b"".join(asset.streaming_content)
+            asset.close()
+        finally:
+            request_finished.connect(close_old_connections)
+        return body
+
+    def test_each_door_serves_its_own_mark(self):
+        from django.contrib.staticfiles import finders
+
+        def file_bytes(name):
+            return open(finders.find(name), "rb").read()
+
+        agora_head, agora_tags = self._icons("localhost", "/login/")
+        self.assertEqual(len(agora_tags), 1)
+        self.assertIn('type="image/png"', agora_tags[0])
+        self.assertIn("core/img/favicon-32.png", agora_tags[0])
+        self.assertIn("core/img/apple-touch-icon.png", agora_head)
+        agora_icon = self._served(re.search(r'href="([^"]+)"', agora_tags[0]).group(1))
+        self.assertEqual(agora_icon, file_bytes("core/img/favicon-32.png"))
+
+        moab_head, moab_tags = self._icons("moab.door.test", "/login")
+        self.assertEqual(len(moab_tags), 2)
+        self.assertIn("shell/img/favicon.svg", moab_tags[0])
+        self.assertIn('type="image/svg+xml"', moab_tags[0])
+        self.assertIn("shell/img/favicon-32.png", moab_tags[1])
+        self.assertNotIn("core/img/favicon-32.png", moab_head)
+        moab_icon = self._served(re.search(r'href="([^"]+)"', moab_tags[0]).group(1))
+        self.assertEqual(moab_icon, file_bytes("core/img/suite-moab.svg"))
+        self.assertEqual(moab_icon, file_bytes("shell/img/favicon.svg"))
+        moab_png = self._served(re.search(r'href="([^"]+)"', moab_tags[1]).group(1))
+        self.assertEqual(moab_png, file_bytes("shell/img/favicon-32.png"))
+        self.assertNotEqual(moab_png, agora_icon)
+
+        canopy_head, canopy_tags = self._icons("canopy.door.test", "/login/")
+        self.assertEqual(len(canopy_tags), 1)
+        self.assertIn("core/img/suite-canopy.svg", canopy_tags[0])
+        self.assertIn('type="image/svg+xml"', canopy_tags[0])
+        self.assertNotIn("favicon-32.png", canopy_head)
+        self.assertNotIn("apple-touch-icon", canopy_head)
+        canopy_icon = self._served(re.search(r'href="([^"]+)"', canopy_tags[0]).group(1))
+        self.assertEqual(canopy_icon, file_bytes("core/img/suite-canopy.svg"))
+        missing_head, missing_tags = self._icons("canopy.door.test", "/no-such-page/", status=404)
+        self.assertIn("core/img/suite-canopy.svg", missing_tags[0])
+        self.assertNotIn("favicon-32.png", missing_head)
+        self.assertEqual(len({agora_icon, moab_icon, canopy_icon}), 3)
 
 
 class TimeStandardTests(TestCase):

@@ -5,9 +5,9 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="color-scheme" content="light dark">
   <title>{% block title %}Agora{% endblock %}</title>
-  {# Agora mark: the temple icon from the junglestem brand set (as carried in Moab's suite assets) on the suite's dark surface; see apps/core/static/core/img/README.md #}
-  <link rel="icon" type="image/png" sizes="32x32" href="{% static 'core/img/favicon-32.png' %}">
-  <link rel="apple-touch-icon" href="{% static 'core/img/apple-touch-icon.png' %}">
+  {# Tab icon is the door's own mark (Agora temple, Canopy tree, Moab mesa). See apps/core/suite.py TAB_ICONS and apps/core/static/core/img/README.md. #}
+  <link rel="icon" type="{{ door_favicon.type }}"{% if door_favicon.sizes %} sizes="{{ door_favicon.sizes }}"{% endif %} href="{% static door_favicon.href %}">
+  {% if door_favicon.apple %}<link rel="apple-touch-icon" href="{% static door_favicon.apple %}">{% endif %}
   {# theme.js runs before first paint: it resolves the stored choice (system, light or dark) to the effective theme, so a remembered theme never flashes the other one #}
   <script src="{% static 'core/theme.js' %}"></script>
   {# right-panel.js also runs before first paint: it applies the remembered collapsed/expanded state of the events panel to <html> #}

@@ -9,6 +9,7 @@ from apps.core.services import utcnow
 
 from .. import integrations
 from ..entry import INTEGRATION_NAMES
+from . import cpanel
 
 # Entity -> (collector dataset, allowlisted scalar projections).
 # A projection names a public query field, its type and the path in the staged payload.
@@ -20,8 +21,8 @@ SURFACES = {
     },
     "cpanel": {
         "hosted_domain": ("domain", "name kind"),
-        "dns_record": ("dns_record", "name type ttl:i"),
-        "ssl_cert": ("ssl_cert", "id issuer subject not_after"),
+        "dns_record": ("dns_record", "domain type name value ttl:i priority:i"),
+        "ssl_cert": ("ssl_cert", "domain issuer expires days_to_expiry:i expiry_window"),
         "account_usage": ("account_usage", "id usage:n maximum:n"),
     },
     "github": {
@@ -114,7 +115,11 @@ def _readable(key, scope):
     return key in scope.integration_keys and (scope.public_only or "moab_ro" in connections)
 
 
-def _payload_rows(dataset, payload):
+def _payload_rows(key, dataset, record, payload, now):
+    if key == "cpanel" and dataset == "dns_record":
+        return cpanel.dns_rows(record, payload)
+    if key == "cpanel" and dataset == "ssl_cert":
+        return cpanel.cert_rows(payload, now.date())
     if dataset != "grafana_rules":
         return (payload,)
     if isinstance(payload, list):
@@ -136,16 +141,17 @@ def _read(key, entity, scope):
     )
     if not records:
         return integrations.EntityRead([], None)
+    now = utcnow()
     fields = tuple(_fields(spec))
     rows = [
         {"source_record": record, **{field.name: _value(row, path, field.type) for field, path in fields}}
-        for record, _, _, payload in records for row in _payload_rows(dataset, payload)
+        for record, _, _, payload in records for row in _payload_rows(key, dataset, record, payload, now)
     ]
     _, oldest, staged, _ = min(records, key=lambda record: record[1])
     return integrations.EntityRead(rows, {
         "ref": f"{key}.{dataset}", "system": key, "mode": "polled", "state": "settled",
         "observed_at": oldest.isoformat(), "staged_at": staged.isoformat(),
-        "age_seconds": max(0, int((utcnow() - oldest).total_seconds())),
+        "age_seconds": max(0, int((now - oldest).total_seconds())),
     })
 
 

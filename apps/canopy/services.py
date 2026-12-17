@@ -216,7 +216,7 @@ def _devices(user, request):
 
 def _twins(user, request):
     ids = _location_ids(user, request)
-    qs = Twin.objects.all()
+    qs = Twin.objects.select_related("location")
     if ids is None:
         return qs
     return qs.filter(location_id__in=ids)
@@ -297,7 +297,9 @@ def list_commands(user, request=None):
 
 def list_sensors(user, request=None):
     device_ids = _devices(user, request).values_list("pk", flat=True)
-    return list(Sensor.objects.select_related("device").filter(device_id__in=device_ids).order_by("key"))
+    return list(
+        Sensor.objects.select_related("device", "twin").filter(device_id__in=device_ids).order_by("key", "pk")
+    )
 
 
 def list_metrics(user, request=None):

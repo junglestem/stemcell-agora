@@ -1,0 +1,29 @@
+{% extends "canopy/base.html" %}
+{% block title %}{{ title }} · Canopy{% endblock %}
+{% block content %}
+{% include "canopy/registry_nav.html" %}
+<h1>{{ title }} details</h1>
+<dl class="registry-fields">
+{% for label, value in fields %}
+  <dt>{{ label }}</dt><dd>{{ value }}</dd>
+{% endfor %}
+</dl>
+{% if title == "Twins" %}
+  <h2>Bound sensors</h2>
+  <ul>
+  {% for sensor, url in sensors %}
+    <li><a href="{{ url }}">{{ sensor.device.identifier }} · {{ sensor.key }}</a></li>
+  {% empty %}
+    <li>No bound sensors.</li>
+  {% endfor %}
+  </ul>
+  <h2>Thresholds</h2>
+  <ul>
+  {% for threshold in thresholds %}
+    <li>{{ threshold.metric.key }} · {{ threshold.lower_bound|default_if_none:"—" }} to {{ threshold.upper_bound|default_if_none:"—" }}</li>
+  {% empty %}
+    <li>No thresholds.</li>
+  {% endfor %}
+  </ul>
+{% endif %}
+{% endblock %}

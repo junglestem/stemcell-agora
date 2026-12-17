@@ -1,0 +1,5 @@
+<nav aria-label="Canopy registry" class="registry-nav">
+  {% for label, url in registry_navigation %}
+    <a href="{{ url }}"{% if list_url == url %} aria-current="page"{% endif %}>{{ label }}</a>
+  {% endfor %}
+</nav>

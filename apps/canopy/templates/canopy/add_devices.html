@@ -1,0 +1,9 @@
+<form method="post" action="{% url 'create_device' %}">
+  {% csrf_token %}
+  <input type="hidden" name="registry_page" value="1">
+  <label>Type <select name="device_type">{% for row in device_types %}<option value="{{ row.key }}">{{ row.label }}</option>{% endfor %}</select></label>
+  <label>Gateway <select name="gateway_id">{% for row in gateways %}<option value="{{ row.pk }}">{{ row.identifier }}</option>{% endfor %}</select></label>
+  <label>Identifier <input name="identifier" required></label>
+  <label><input type="checkbox" name="control_enabled"> Control enabled</label>
+  <button type="submit">Add device</button>
+</form>

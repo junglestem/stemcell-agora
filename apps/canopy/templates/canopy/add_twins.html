@@ -1,0 +1,7 @@
+<form method="post" action="{% url 'create_twin' %}">
+  {% csrf_token %}
+  <input type="hidden" name="registry_page" value="1">
+  <label>Location <select name="location_id">{% for loc in locations %}<option value="{{ loc.pk }}">{{ loc.name }}</option>{% endfor %}</select></label>
+  <label>Label <input name="label" required></label>
+  <button type="submit">Add twin</button>
+</form>

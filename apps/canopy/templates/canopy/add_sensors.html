@@ -1,0 +1,8 @@
+<form method="post" action="{% url 'create_sensor' %}">
+  {% csrf_token %}
+  <input type="hidden" name="registry_page" value="1">
+  <label>Device <select name="device_id">{% for row in devices %}<option value="{{ row.pk }}">{{ row.identifier }}</option>{% endfor %}</select></label>
+  <label>Twin <select name="twin_id"><option value="">None</option>{% for row in twins %}<option value="{{ row.pk }}">{{ row.label }}</option>{% endfor %}</select></label>
+  <label>Key <input name="key" required></label>
+  <button type="submit">Add sensor</button>
+</form>

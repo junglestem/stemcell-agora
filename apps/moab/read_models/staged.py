@@ -116,6 +116,13 @@ def _readable(key, scope):
 
 
 def _payload_rows(key, dataset, record, payload, now):
+    if key == "unifi_home" and dataset == "device" and isinstance(payload, dict):
+        # Both UniFi APIs stage raw device records under the same dataset.
+        state = _value(payload, "state", "string")
+        if state is not None:
+            state = state.strip().lower()
+            state = {"0": "offline", "1": "online"}.get(state, state)
+        return ({**payload, "id": payload.get("id") or payload.get("_id"), "state": state},)
     if key == "cpanel" and dataset == "dns_record":
         return cpanel.dns_rows(record, payload)
     if key == "cpanel" and dataset == "ssl_cert":

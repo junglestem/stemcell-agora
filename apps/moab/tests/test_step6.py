@@ -12,6 +12,7 @@ from psycopg.types.json import Jsonb
 from apps.access.services import moab_domain_claims
 from apps.moab import document_views, integrations
 from apps.moab.boards.models import Pin
+from apps.moab.integrations.query import Condition, Query, run
 from apps.moab.read_models import staged, websites
 from apps.outbox.models import OutboxMessage
 from config.testkit import World
@@ -94,6 +95,10 @@ class JungleSTEMPortTests(TestCase):
         self.client.force_login(self.owner)
         now = datetime(2026, 12, 17, tzinfo=UTC)
         fixtures = {
+            ("proxmox", "cluster_member"): (
+                "0:pve", {"name": "pve", "type": "node", "online": 1},
+                [{"name": "pve", "type": "node", "online": 1}],
+            ),
             ("analytics", "daily_traffic"): (
                 "123:20261216",
                 {"property_id": "123", "dimensions": {"date": "20261216"},
@@ -182,6 +187,41 @@ class JungleSTEMPortTests(TestCase):
                         else:
                             self.assertEqual([row["source_record"] for row in result.rows], ["first", "second"])
                         self.assertEqual(result.source["ref"], f"{key}.{dataset}")
+
+    def test_owner_can_query_online_unifi_devices_from_settled_facts(self):
+        query = Query("online", "device", ("state", "name", "model", "id"),
+                      (Condition("state", "eq", "online"),), (("name", "asc"),))
+        devices = [
+            {"id": "modern", "name": "Switch", "model": "USW", "state": "ONLINE"},
+            {"_id": "classic", "name": "Access point", "model": "UAP", "state": 1},
+            {"_id": "disconnected", "name": "Spare", "model": "UAP", "state": 0},
+        ]
+        with connection.cursor() as cursor:
+            cursor.execute("""
+                INSERT INTO facts_endpoint
+                    (integration_key, dataset, org_node_id, rbac_domain, category, public)
+                VALUES ('unifi_home', 'device', %s, 'operational', 'source', false)
+                RETURNING id
+            """, (self.root.pk,))
+            endpoint = cursor.fetchone()[0]
+            cursor.executemany("""
+                INSERT INTO facts_fact (endpoint_id, source_record, observed_at, state, payload)
+                VALUES (%s, %s, %s, 'settled', %s)
+            """, [(endpoint, device["name"], timezone.now(), Jsonb(device)) for device in devices])
+        with (
+            patch.object(staged, "connections", {"moab_ro": connection}),
+            patch.object(staged.shared, "connections", {"default": connection, "moab_ro": connection}),
+            patch("django.db.transaction.connections", {"default": connection, "moab_ro": connection}),
+        ):
+            scope = document_views.scope_for(self.owner)
+            reader = integrations.get("unifi_home")
+            result = reader.read("device", scope)
+            rows, count = run(query, reader.schema.entity("device"), result.rows)
+            self.assertEqual(count, 2)
+            self.assertEqual(rows, [
+                {"state": "online", "name": "Access point", "model": "UAP", "id": "classic"},
+                {"state": "online", "name": "Switch", "model": "USW", "id": "modern"},
+            ])
 
     def test_drawer_omits_integration_without_domain_grant(self):
         self.client.force_login(self.owner)

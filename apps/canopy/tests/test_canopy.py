@@ -59,6 +59,16 @@ def _audits(command_id=None):
         return cursor.fetchall()
 
 
+def _registry_state(html):
+    fields = {}
+    for element_id in ("registry-table-state", "registry-table-sort"):
+        block = re.search(rf'id="{element_id}".*?</div>', html, re.S)
+        if block is None:
+            continue
+        fields.update(re.findall(r'name="([^"]+)" value="([^"]*)"', block.group(0)))
+    return fields
+
+
 def _plant(owner, location):
     services.create_device_type(owner, key="meter", label="Meter")
     gateway = services.create_gateway(owner, location_id=location.pk, identifier="gw-1")
@@ -1075,3 +1085,71 @@ class ParityEditorTests(TestCase):
         )
         self.assertContains(narrowed, "gw-a.lab")
         self.assertNotContains(narrowed, "gw-b.lab")
+
+    def test_gateway_search_keeps_sort_and_page_size_chosen_together(self):
+        world = World()
+        self.client.force_login(world.olive)
+        services.create_gateway(
+            world.olive, location_id=world.loc_north.pk, identifier="gw-z",
+            hostname="gw-z.lab", zone="Warehouse", name="Alpha",
+        )
+        services.create_gateway(
+            world.olive, location_id=world.loc_north.pk, identifier="gw-a",
+            hostname="gw-a.lab", zone="Shipping", name="Beta",
+        )
+        services.create_gateway(
+            world.olive, location_id=world.loc_north.pk, identifier="gw-c",
+            hostname="other.example", zone="Warehouse", name="Gamma",
+        )
+        listed = self.client.get("/administration/gateways/view", HTTP_HOST=HOST)
+        page = listed.content.decode()
+        self.assertIn(
+            'hx-include="#registry-table-sort, #registry-table-state input[name=per_page]"', page,
+        )
+        self.assertIn('hx-include="#registry-table-state"', page)
+        self.assertIn('hx-disinherit="hx-include"', page)
+        self.assertIn('name="sort" value="name"', page)
+        self.assertLess(page.find(">Alpha<"), page.find(">Beta<"))
+        others = self.client.get("/registry/device-types/view", HTTP_HOST=HOST)
+        self.assertNotContains(others, "registry-table-state")
+
+        by_host = self.client.get(
+            "/administration/gateways/view",
+            {"sort": "hostname", "dir": "asc", "per_page": "25"},
+            HTTP_HOST=HOST, HTTP_HX_REQUEST="true",
+        )
+        host_body = by_host.content.decode()
+        self.assertLess(host_body.find(">Beta<"), host_body.find(">Alpha<"))
+        self.assertIn("Hostname ↑", host_body)
+        self.assertNotIn("Name ↑", host_body)
+
+        sized = self.client.get(
+            "/administration/gateways/view",
+            {"q": "", "sort": "hostname", "dir": "asc", "per_page": "50"},
+            HTTP_HOST=HOST, HTTP_HX_REQUEST="true",
+        )
+        sized_body = sized.content.decode()
+        state = _registry_state(sized_body)
+        self.assertEqual(state, {"q": "", "per_page": "50", "sort": "hostname", "dir": "asc"})
+        self.assertIn('value="50" selected', sized_body)
+        self.assertNotIn("registry-search", sized_body)
+        self.assertLess(sized_body.find(">Beta<"), sized_body.find(">Alpha<"))
+
+        found = self.client.get(
+            "/administration/gateways/view",
+            {"q": ".lab", "sort": state["sort"], "dir": state["dir"], "per_page": state["per_page"]},
+            HTTP_HOST=HOST, HTTP_HX_REQUEST="true",
+        )
+        found_body = found.content.decode()
+        beta = found_body.find(">Beta<")
+        alpha = found_body.find(">Alpha<")
+        self.assertGreaterEqual(beta, 0)
+        self.assertLess(beta, alpha)
+        self.assertNotContains(found, ">Gamma<")
+        self.assertIn("Hostname ↑", found_body)
+        self.assertNotIn("Name ↑", found_body)
+        self.assertEqual(
+            _registry_state(found_body),
+            {"q": ".lab", "per_page": "50", "sort": "hostname", "dir": "asc"},
+        )
+        self.assertIn('value="50" selected', found_body)

@@ -1,8 +1,8 @@
 """Presentation of the Canopy registry on the consolidated schema.
 
 List and detail follow the tranche-1 registry screens. Gateways use the legacy
-Minew table's columns, search, sort and page size. Device types, devices and
-twins open an editor. Gateway edit and export stay off this page.
+Minew table's columns, search, sort, page size, and shared state. Device types,
+devices and twins open an editor. Gateway edit and export stay off this page.
 """
 from django.contrib.auth.decorators import login_required
 from django.core.paginator import Paginator

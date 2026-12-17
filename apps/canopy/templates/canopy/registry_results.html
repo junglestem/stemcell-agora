@@ -1,3 +1,13 @@
+{% if section == "gateways" %}
+<div id="registry-table-state" hidden>
+  <input type="hidden" name="q" value="{{ query }}">
+  <input type="hidden" name="per_page" value="{{ per_page }}">
+</div>
+<div id="registry-table-sort" hidden>
+  <input type="hidden" name="sort" value="{{ sort }}">
+  <input type="hidden" name="dir" value="{{ direction }}">
+</div>
+{% endif %}
 <div class="registry-table">
   <table>
     <thead>
@@ -6,7 +16,7 @@
         {% for header in headers %}
           <th scope="col">
             {% if header.query %}
-              <a href="{{ list_url }}{{ header.query }}" hx-get="{{ list_url }}{{ header.query }}" hx-target="#registry-results">
+              <a href="{{ list_url }}{{ header.query }}" hx-get="{{ list_url }}{{ header.query }}" hx-target="#registry-results" hx-include="#registry-table-state">
                 {{ header.label }}{% if header.active %} {% if header.direction == "asc" %}↑{% else %}↓{% endif %}{% endif %}
               </a>
             {% else %}{{ header.label }}{% endif %}
@@ -26,7 +36,7 @@
 {% if page_sizes or results.has_other_pages %}
 <nav class="registry-nav" aria-label="Results pages">
   {% if page_sizes %}
-    <form method="get" action="{{ list_url }}" hx-get="{{ list_url }}" hx-target="#registry-results">
+    <form method="get" action="{{ list_url }}" hx-get="{{ list_url }}" hx-target="#registry-results" hx-disinherit="hx-include">
       <input type="hidden" name="q" value="{{ query }}">
       <input type="hidden" name="sort" value="{{ sort }}">
       <input type="hidden" name="dir" value="{{ direction }}">
@@ -42,13 +52,13 @@
   {% if results.has_previous %}
     <a href="{{ list_url }}?q={{ query|urlencode }}&amp;sort={{ sort }}&amp;dir={{ direction }}&amp;per_page={{ per_page }}&amp;page={{ results.previous_page_number }}"
        hx-get="{{ list_url }}?q={{ query|urlencode }}&amp;sort={{ sort }}&amp;dir={{ direction }}&amp;per_page={{ per_page }}&amp;page={{ results.previous_page_number }}"
-       hx-target="#registry-results">Previous</a>
+       hx-target="#registry-results" hx-disinherit="hx-include">Previous</a>
   {% endif %}
   <span>{{ results.start_index }}–{{ results.end_index }} of {{ results.paginator.count }}</span>
   {% if results.has_next %}
     <a href="{{ list_url }}?q={{ query|urlencode }}&amp;sort={{ sort }}&amp;dir={{ direction }}&amp;per_page={{ per_page }}&amp;page={{ results.next_page_number }}"
        hx-get="{{ list_url }}?q={{ query|urlencode }}&amp;sort={{ sort }}&amp;dir={{ direction }}&amp;per_page={{ per_page }}&amp;page={{ results.next_page_number }}"
-       hx-target="#registry-results">Next</a>
+       hx-target="#registry-results" hx-disinherit="hx-include">Next</a>
   {% endif %}
 </nav>
 {% endif %}

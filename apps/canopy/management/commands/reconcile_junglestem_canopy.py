@@ -104,11 +104,16 @@ def reconcile(alias, tenant, inventory, verify):
             """)
         type_ids = {slug: match(DeviceType, {"key": slug}, {"label": name}) for slug, name in types.items()}
         gateways = {
-            pk: match(Gateway, {"identifier": identifier}, {"location_id": location_ids[site]})
+            # The rollback registry gateway has no Minew hostname column. The device
+            # identifier is that hostname (serial or MAC written without colons).
+            pk: match(Gateway, {"identifier": identifier}, {
+                "location_id": location_ids[site], "hostname": identifier,
+            })
             for pk, site, identifier in source_gateways
         }
         twins = {
-            pk: match(Twin, {"location_id": location_ids[site], "label": f"{code} — {name}"}, {})
+            # label stays the tranche-1 display "{code} — {name}". code is the legacy site code.
+            pk: match(Twin, {"location_id": location_ids[site], "label": f"{code} — {name}"}, {"code": code})
             for pk, site, code, name in source_twins
         }
         devices = {

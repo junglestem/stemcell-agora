@@ -3,12 +3,151 @@
 {% block content %}
 {% include "canopy/registry_nav.html" %}
 <h1>{{ title }} details</h1>
+{% if error %}<p role="alert">{{ error }}</p>{% endif %}
 <dl class="registry-fields">
 {% for label, value in fields %}
   <dt>{{ label }}</dt><dd>{{ value }}</dd>
 {% endfor %}
+{% if section == "gateways" %}
+  <dt>Identifier</dt><dd>{{ record.identifier }}</dd>
+  <dt>Offline timeout</dt><dd>{{ record.offline_timeout_minutes }} minutes</dd>
+  <dt>Status topic</dt><dd>{{ record.status_publish_topic|default:"—" }}</dd>
+{% endif %}
+{% if section == "devices" %}
+  <dt>Publish topic</dt><dd>{{ device_topic }}</dd>
+  <dt>Offline timeout</dt>
+  <dd>{% if record.offline_timeout_minutes %}{{ record.offline_timeout_minutes }}{% else %}{{ record.device_type.offline_timeout_minutes }} (device type){% endif %} minutes</dd>
+{% endif %}
 </dl>
-{% if title == "Twins" %}
+
+{% if section == "device-types" %}
+<section class="registry-editor">
+  <h2>Family</h2>
+  <form method="post" action="{% url 'update_device_type' record.pk %}">
+    {% csrf_token %}
+    <input type="hidden" name="active_present" value="1">
+    <label>Key <input value="{{ record.key }}" disabled></label>
+    <label>Name <input name="label" value="{{ record.label }}" required></label>
+    <label>Role
+      <select name="role">
+        <option value="gateway"{% if record.role == "gateway" %} selected{% endif %}>Gateway</option>
+        <option value="sensor"{% if record.role == "sensor" %} selected{% endif %}>Sensor</option>
+        <option value="gateway_sensor"{% if record.role == "gateway_sensor" %} selected{% endif %}>Sensor and gateway</option>
+      </select>
+    </label>
+    <label>Transport
+      <select name="default_transport">
+        <option value="mqtt"{% if record.default_transport == "mqtt" %} selected{% endif %}>MQTT</option>
+        <option value="webhook"{% if record.default_transport == "webhook" %} selected{% endif %}>Webhook</option>
+      </select>
+    </label>
+    <label>Offline timeout (minutes) <input name="offline_timeout_minutes" type="number" min="1" value="{{ record.offline_timeout_minutes }}" required></label>
+    <label>Topic template <input name="topic_template" value="{{ record.topic_template }}" required></label>
+    <label><input type="checkbox" name="active"{% if record.active %} checked{% endif %}> Active</label>
+    <button type="submit">Save device type</button>
+  </form>
+</section>
+{% endif %}
+
+{% if section == "devices" %}
+<section class="registry-editor">
+  <h2>Transport</h2>
+  <form method="post" action="{% url 'update_device' record.pk %}">
+    {% csrf_token %}
+    <input type="hidden" name="active_present" value="1">
+    <input type="hidden" name="control_enabled_present" value="1">
+    <label>Identifier <input value="{{ record.identifier }}" disabled></label>
+    <label>Name <input name="name" value="{{ record.name }}"></label>
+    <label>Type
+      <select name="device_type">
+        {% for row in device_types %}
+          <option value="{{ row.key }}"{% if row.pk == record.device_type_id %} selected{% endif %}>{{ row.label }}</option>
+        {% endfor %}
+      </select>
+    </label>
+    <label>Transport
+      <select name="transport">
+        <option value="mqtt"{% if record.transport == "mqtt" %} selected{% endif %}>MQTT</option>
+        <option value="webhook"{% if record.transport == "webhook" %} selected{% endif %}>Webhook</option>
+      </select>
+    </label>
+    <label>Offline timeout (minutes) <input name="offline_timeout_minutes" type="number" min="1" value="{{ record.offline_timeout_minutes|default_if_none:"" }}"></label>
+    <label><input type="checkbox" name="control_enabled"{% if record.control_enabled %} checked{% endif %}> Control enabled</label>
+    <label><input type="checkbox" name="active"{% if record.active %} checked{% endif %}> Active</label>
+    <h2>Gateway facet</h2>
+    <label>Relay gateway
+      <select name="gateway_id">
+        {% for row in gateways %}
+          <option value="{{ row.pk }}"{% if row.pk == record.gateway_id %} selected{% endif %}>{{ row.identifier }} · {{ row.location.name }}</option>
+        {% endfor %}
+      </select>
+    </label>
+    <button type="submit">Save device</button>
+  </form>
+  <h2>Sensor facets</h2>
+  {% if record.device_type.role == "gateway" %}
+    <p>This device family has no sensor facet.</p>
+  {% else %}
+    <ul>
+    {% for sensor in facets %}
+      <li>
+        {{ sensor.key }}
+        <form method="post" action="{% url 'rebind_sensor' record.pk %}">
+          {% csrf_token %}
+          <input type="hidden" name="sensor_id" value="{{ sensor.pk }}">
+          <label>Twin
+            <select name="twin_id">
+              <option value="">None</option>
+              {% for twin in twins %}
+                <option value="{{ twin.pk }}"{% if twin.pk == sensor.twin_id %} selected{% endif %}>{{ twin.label }}</option>
+              {% endfor %}
+            </select>
+          </label>
+          <button type="submit">Bind sensor</button>
+        </form>
+      </li>
+    {% empty %}
+      <li>No sensor facets.</li>
+    {% endfor %}
+    </ul>
+    <form method="post" action="{% url 'create_sensor' %}">
+      {% csrf_token %}
+      <input type="hidden" name="return_detail" value="1">
+      <input type="hidden" name="detail_pk" value="{{ record.pk }}">
+      <input type="hidden" name="device_id" value="{{ record.pk }}">
+      <label>Key <input name="key" required></label>
+      <label>Twin
+        <select name="twin_id">
+          <option value="">None</option>
+          {% for twin in twins %}<option value="{{ twin.pk }}">{{ twin.label }}</option>{% endfor %}
+        </select>
+      </label>
+      <button type="submit">Add sensor facet</button>
+    </form>
+  {% endif %}
+</section>
+{% endif %}
+
+{% if section == "twins" %}
+<section class="registry-editor">
+  <h2>Twin</h2>
+  <form method="post" action="{% url 'update_twin' record.pk %}">
+    {% csrf_token %}
+    <input type="hidden" name="active_present" value="1">
+    <label>Location
+      <select name="location_id">
+        {% for loc in locations %}
+          <option value="{{ loc.pk }}"{% if loc.pk == record.location_id %} selected{% endif %}>{{ loc.name }}</option>
+        {% endfor %}
+      </select>
+    </label>
+    <label>Code <input name="code" value="{{ record.code }}"></label>
+    <label>Name <input name="label" value="{{ record.label }}" required></label>
+    <label>Kind <input name="kind" value="{{ record.kind }}"></label>
+    <label>Description <textarea name="description">{{ record.description }}</textarea></label>
+    <label><input type="checkbox" name="active"{% if record.active %} checked{% endif %}> Active</label>
+    <button type="submit">Save twin</button>
+  </form>
   <h2>Bound sensors</h2>
   <ul>
   {% for sensor, url in sensors %}
@@ -25,5 +164,45 @@
     <li>No thresholds.</li>
   {% endfor %}
   </ul>
+  <form method="post" action="{% url 'set_threshold' %}">
+    {% csrf_token %}
+    <input type="hidden" name="return_detail" value="1">
+    <input type="hidden" name="twin_id" value="{{ record.pk }}">
+    <label>Metric
+      <select name="metric_key">
+        {% for metric in metrics %}<option value="{{ metric.key }}">{{ metric.key }}</option>{% endfor %}
+      </select>
+    </label>
+    <label>Lower <input name="lower"></label>
+    <label>Upper <input name="upper"></label>
+    <button type="submit">Set threshold</button>
+  </form>
+  <h2>Routes</h2>
+  <ul>
+  {% for route in routes %}
+    <li>{{ route.threshold.metric.key }} · {{ route.target.address }}</li>
+  {% empty %}
+    <li>No routes.</li>
+  {% endfor %}
+  </ul>
+  <form method="post" action="{% url 'route_threshold' %}">
+    {% csrf_token %}
+    <input type="hidden" name="return_detail" value="1">
+    <input type="hidden" name="detail_pk" value="{{ record.pk }}">
+    <label>Threshold
+      <select name="threshold_id">
+        {% for threshold in thresholds %}
+          <option value="{{ threshold.pk }}">{{ threshold.metric.key }}</option>
+        {% endfor %}
+      </select>
+    </label>
+    <label>Target
+      <select name="target_id">
+        {% for target in targets %}<option value="{{ target.pk }}">{{ target.address }}</option>{% endfor %}
+      </select>
+    </label>
+    <button type="submit">Add route</button>
+  </form>
+</section>
 {% endif %}
 {% endblock %}

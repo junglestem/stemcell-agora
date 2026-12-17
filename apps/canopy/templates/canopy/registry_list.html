@@ -4,11 +4,18 @@
 {% include "canopy/registry_nav.html" %}
 <h1>Manage {{ title }}</h1>
 <div class="registry-toolbar">
+  {# HTMX appends hx-include after the fields below, so the partial's sort, dir, and per_page win. #}
   <form method="get" action="{{ list_url }}" hx-get="{{ list_url }}" hx-target="#registry-results"
         hx-trigger="input changed delay:500ms from:#registry-search, search from:#registry-search, submit"
-        hx-sync="this:replace">
+        hx-sync="this:replace"
+        {% if section == "gateways" %}hx-include="#registry-table-sort, #registry-table-state input[name=per_page]"{% endif %}>
     <label for="registry-search">Search</label>
     <input type="search" name="q" id="registry-search" value="{{ query }}">
+    {% if sort %}
+      <input type="hidden" name="sort" value="{{ sort }}">
+      <input type="hidden" name="dir" value="{{ direction }}">
+      <input type="hidden" name="per_page" value="{{ per_page }}">
+    {% endif %}
     <button type="submit">Search</button>
   </form>
 </div>

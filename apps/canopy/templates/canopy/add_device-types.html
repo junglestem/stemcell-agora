@@ -1,7 +1,24 @@
 <form method="post" action="{% url 'create_device_type' %}">
   {% csrf_token %}
   <input type="hidden" name="registry_page" value="1">
+  <input type="hidden" name="active_present" value="1">
   <label>Key <input name="key" required></label>
-  <label>Label <input name="label" required></label>
+  <label>Name <input name="label" required></label>
+  <label>Role
+    <select name="role">
+      <option value="gateway">Gateway</option>
+      <option value="sensor">Sensor</option>
+      <option value="gateway_sensor" selected>Sensor and gateway</option>
+    </select>
+  </label>
+  <label>Transport
+    <select name="default_transport">
+      <option value="mqtt" selected>MQTT</option>
+      <option value="webhook">Webhook</option>
+    </select>
+  </label>
+  <label>Offline timeout (minutes) <input name="offline_timeout_minutes" type="number" min="1" value="15" required></label>
+  <label>Topic template <input name="topic_template" value="canopy/dev/{identifier}/#" required></label>
+  <label><input type="checkbox" name="active" checked> Active</label>
   <button type="submit">Add device type</button>
 </form>

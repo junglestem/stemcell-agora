@@ -10,8 +10,19 @@ from .validators import validate_identifier, validate_metric_key, validate_slug
 
 
 class DeviceType(models.Model):
+    """A device family. Role and transport are the legacy registry metadata.
+
+    The consolidated device still points at a gateway row. Role does not collapse
+    gateway and sensor onto the device primary key.
+    """
+
     key = models.CharField(max_length=64, unique=True, validators=[validate_slug])
     label = models.CharField(max_length=120)
+    role = models.CharField(max_length=16, default="gateway_sensor")
+    default_transport = models.CharField(max_length=16, default="mqtt")
+    offline_timeout_minutes = models.PositiveIntegerField(default=15)
+    topic_template = models.CharField(max_length=255, default="canopy/dev/{identifier}/#")
+    active = models.BooleanField(default=True)
 
     class Meta:
         managed = False
@@ -23,8 +34,22 @@ class DeviceType(models.Model):
 
 
 class Gateway(models.Model):
+    """Registry gateway plus the Minew inventory columns the management table shows.
+
+    ``identifier`` stays the registry key. Hostname, zone, name, last seen and status
+    are the inventory fields. The API key and the humidity/temperature readings are not
+    stored here.
+    """
+
     location = models.ForeignKey("locations.Location", on_delete=models.PROTECT, related_name="+")
     identifier = models.CharField(max_length=64, unique=True, validators=[validate_identifier])
+    hostname = models.TextField(blank=True, default="")
+    zone = models.TextField(blank=True, default="")
+    name = models.TextField(blank=True, default="")
+    last_seen_at = models.TextField(blank=True, default="")
+    active = models.BooleanField(default=True)
+    offline_timeout_minutes = models.PositiveIntegerField(default=15)
+    status_publish_topic = models.TextField(blank=True, default="")
 
     class Meta:
         managed = False
@@ -36,10 +61,16 @@ class Gateway(models.Model):
 
 
 class Device(models.Model):
+    """One enrolled device. Its gateway row is the relay facet; its sensors are the sensor facets."""
+
     device_type = models.ForeignKey(DeviceType, on_delete=models.PROTECT, related_name="devices")
     gateway = models.ForeignKey(Gateway, on_delete=models.PROTECT, related_name="devices")
     identifier = models.CharField(max_length=64, unique=True, validators=[validate_identifier])
+    name = models.CharField(max_length=120, blank=True, default="")
+    transport = models.CharField(max_length=16, default="mqtt")
+    offline_timeout_minutes = models.PositiveIntegerField(null=True, blank=True)
     control_enabled = models.BooleanField(default=False)
+    active = models.BooleanField(default=True)
 
     class Meta:
         managed = False
@@ -51,8 +82,14 @@ class Device(models.Model):
 
 
 class Twin(models.Model):
+    """The observed thing. ``label`` is the display name; ``code`` is unique per location when set."""
+
     location = models.ForeignKey("locations.Location", on_delete=models.PROTECT, related_name="+")
     label = models.CharField(max_length=120)
+    code = models.CharField(max_length=64, blank=True, default="")
+    kind = models.CharField(max_length=64, default="generic")
+    description = models.TextField(blank=True, default="")
+    active = models.BooleanField(default=True)
 
     class Meta:
         managed = False

@@ -1,9 +1,21 @@
 <form method="post" action="{% url 'create_device' %}">
   {% csrf_token %}
   <input type="hidden" name="registry_page" value="1">
+  <input type="hidden" name="active_present" value="1">
+  <input type="hidden" name="control_enabled_present" value="1">
   <label>Type <select name="device_type">{% for row in device_types %}<option value="{{ row.key }}">{{ row.label }}</option>{% endfor %}</select></label>
   <label>Gateway <select name="gateway_id">{% for row in gateways %}<option value="{{ row.pk }}">{{ row.identifier }}</option>{% endfor %}</select></label>
   <label>Identifier <input name="identifier" required></label>
+  <label>Name <input name="name"></label>
+  <label>Transport
+    <select name="transport">
+      <option value="">Device type default</option>
+      <option value="mqtt">MQTT</option>
+      <option value="webhook">Webhook</option>
+    </select>
+  </label>
+  <label>Offline timeout (minutes) <input name="offline_timeout_minutes" type="number" min="1"></label>
   <label><input type="checkbox" name="control_enabled"> Control enabled</label>
+  <label><input type="checkbox" name="active" checked> Active</label>
   <button type="submit">Add device</button>
 </form>

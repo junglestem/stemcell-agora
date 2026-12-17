@@ -11,6 +11,7 @@ from django.views.decorators.cache import never_cache
 from django.views.decorators.http import require_http_methods, require_POST
 
 from . import registry, services
+from .validators import DEFAULT_OFFLINE_TIMEOUT_MINUTES, DEFAULT_TOPIC_TEMPLATE
 
 
 def closed(request, exception=None):
@@ -81,11 +82,29 @@ def help_page(request):
     return render(request, "canopy/help.html", {"canopy_navigation": services.reachable(request.user, request)})
 
 
+def _flag(data, name, default):
+    """A checkbox is absent when cleared. Forms that own the field send ``name_present``."""
+    if f"{name}_present" not in data and name not in data:
+        return default
+    return data.get(name) == "on"
+
+
+def _detail_pk(request):
+    if request.POST.get("return_detail") != "1":
+        return None
+    raw = request.POST.get("detail_pk") or request.POST.get("twin_id")
+    try:
+        return int(raw)
+    except (TypeError, ValueError):
+        return None
+
+
 def _act(request, fn, *, section=None):
     closed_page = _closed(request)
     if closed_page:
         return closed_page
     registry_page = section and request.POST.get("registry_page") == "1"
+    detail_pk = _detail_pk(request) if section else None
     try:
         fn()
     except services.Missing:
@@ -93,56 +112,136 @@ def _act(request, fn, *, section=None):
     except services.Refused as exc:
         error = exc.error_class
     else:
+        if detail_pk is not None:
+            return redirect("canopy_registry_detail", section, detail_pk)
         return redirect(registry.list_url(section) if registry_page else "home")
+    if detail_pk is not None:
+        return registry.page(request, section, detail_pk, error=error)
     if registry_page:
         return registry.page(request, section, error=error)
     return _page(request, error=error)
 
 
+def _save(request, section, pk, fn):
+    closed_page = _closed(request)
+    if closed_page:
+        return closed_page
+    try:
+        fn()
+    except services.Missing:
+        return registry.page(request, section, pk, error="That record is not available.")
+    except services.Refused as exc:
+        return registry.page(request, section, pk, error=exc.error_class)
+    return redirect("canopy_registry_detail", section, pk)
+
+
 @login_required
 @require_POST
 def create_device_type(request):
+    data = request.POST
     return _act(request, lambda: services.create_device_type(
-        request.user, key=request.POST.get("key", ""), label=request.POST.get("label", ""), request=request,
+        request.user, key=data.get("key", ""), label=data.get("label", ""),
+        role=data.get("role") or "gateway_sensor",
+        default_transport=data.get("default_transport") or "mqtt",
+        offline_timeout_minutes=data.get("offline_timeout_minutes") or DEFAULT_OFFLINE_TIMEOUT_MINUTES,
+        topic_template=data.get("topic_template") or DEFAULT_TOPIC_TEMPLATE,
+        active=_flag(data, "active", True), request=request,
     ), section="device-types")
 
 
 @login_required
 @require_POST
+def update_device_type(request, pk):
+    data = request.POST
+    return _save(request, "device-types", pk, lambda: services.update_device_type(
+        request.user, pk, label=data.get("label", ""), role=data.get("role", ""),
+        default_transport=data.get("default_transport", ""),
+        offline_timeout_minutes=data.get("offline_timeout_minutes", ""),
+        topic_template=data.get("topic_template", ""), active=_flag(data, "active", False), request=request,
+    ))
+
+
+@login_required
+@require_POST
 def create_gateway(request):
+    data = request.POST
     return _act(request, lambda: services.create_gateway(
-        request.user, location_id=request.POST.get("location_id"),
-        identifier=request.POST.get("identifier", ""), request=request,
+        request.user, location_id=data.get("location_id"), identifier=data.get("identifier", ""),
+        hostname=data.get("hostname", ""), zone=data.get("zone", ""), name=data.get("name", ""),
+        active=_flag(data, "active", True),
+        offline_timeout_minutes=data.get("offline_timeout_minutes") or DEFAULT_OFFLINE_TIMEOUT_MINUTES,
+        status_publish_topic=data.get("status_publish_topic", ""), request=request,
     ), section="gateways")
 
 
 @login_required
 @require_POST
 def create_device(request):
+    data = request.POST
     return _act(request, lambda: services.create_device(
-        request.user, device_type_key=request.POST.get("device_type", ""),
-        gateway_id=request.POST.get("gateway_id"), identifier=request.POST.get("identifier", ""),
-        control_enabled=request.POST.get("control_enabled") == "on", request=request,
+        request.user, device_type_key=data.get("device_type", ""),
+        gateway_id=data.get("gateway_id"), identifier=data.get("identifier", ""),
+        name=data.get("name", ""), transport=data.get("transport", ""),
+        offline_timeout_minutes=data.get("offline_timeout_minutes") or None,
+        control_enabled=_flag(data, "control_enabled", False), active=_flag(data, "active", True),
+        request=request,
     ), section="devices")
 
 
 @login_required
 @require_POST
+def update_device(request, pk):
+    data = request.POST
+    return _save(request, "devices", pk, lambda: services.update_device(
+        request.user, pk, name=data.get("name", ""), device_type_key=data.get("device_type", ""),
+        gateway_id=data.get("gateway_id"), transport=data.get("transport", ""),
+        offline_timeout_minutes=data.get("offline_timeout_minutes") or None,
+        control_enabled=_flag(data, "control_enabled", False), active=_flag(data, "active", False),
+        request=request,
+    ))
+
+
+@login_required
+@require_POST
 def create_twin(request):
+    data = request.POST
     return _act(request, lambda: services.create_twin(
-        request.user, location_id=request.POST.get("location_id"),
-        label=request.POST.get("label", ""), request=request,
+        request.user, location_id=data.get("location_id"), label=data.get("label", ""),
+        code=data.get("code", ""), kind=data.get("kind") or "generic",
+        description=data.get("description", ""), active=_flag(data, "active", True), request=request,
     ), section="twins")
 
 
 @login_required
 @require_POST
+def update_twin(request, pk):
+    data = request.POST
+    return _save(request, "twins", pk, lambda: services.update_twin(
+        request.user, pk, location_id=data.get("location_id"), label=data.get("label", ""),
+        code=data.get("code", ""), kind=data.get("kind") or "generic",
+        description=data.get("description", ""), active=_flag(data, "active", False), request=request,
+    ))
+
+
+@login_required
+@require_POST
 def create_sensor(request):
-    twin_id = request.POST.get("twin_id") or None
+    data = request.POST
+    section = "devices" if data.get("return_detail") == "1" else "sensors"
     return _act(request, lambda: services.create_sensor(
-        request.user, device_id=request.POST.get("device_id"), key=request.POST.get("key", ""),
-        twin_id=twin_id, request=request,
-    ), section="sensors")
+        request.user, device_id=data.get("device_id"), key=data.get("key", ""),
+        twin_id=data.get("twin_id") or None, request=request,
+    ), section=section)
+
+
+@login_required
+@require_POST
+def rebind_sensor(request, pk):
+    data = request.POST
+    return _save(request, "devices", pk, lambda: services.rebind_sensor(
+        request.user, data.get("sensor_id"), device_id=pk, twin_id=data.get("twin_id") or None,
+        request=request,
+    ))
 
 
 @login_required
@@ -157,10 +256,11 @@ def create_metric(request):
 @login_required
 @require_POST
 def set_threshold(request):
+    section = "twins" if request.POST.get("return_detail") == "1" else None
     return _act(request, lambda: services.set_threshold(
         request.user, twin_id=request.POST.get("twin_id"), metric_key=request.POST.get("metric_key", ""),
         lower=request.POST.get("lower") or None, upper=request.POST.get("upper") or None, request=request,
-    ))
+    ), section=section)
 
 
 @login_required
@@ -175,10 +275,11 @@ def create_notification_target(request):
 @login_required
 @require_POST
 def route_threshold(request):
+    section = "twins" if request.POST.get("return_detail") == "1" else None
     return _act(request, lambda: services.route_threshold(
         request.user, threshold_id=request.POST.get("threshold_id"),
         target_id=request.POST.get("target_id"), request=request,
-    ))
+    ), section=section)
 
 
 @login_required

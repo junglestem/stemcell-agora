@@ -53,13 +53,15 @@
       <div id="selector-panel" class="selector-panel" role="group" aria-label="Data sources" inert>
         <div class="drawer-body">
         {# Trays (#318): each of the three sections is its own recessed tray (no divider lines between them) with a small quiet centered label at its head, which also names the section's group. #}
+        {% if suite_bar %}
         <section class="selector-tray">
         <p class="selector-label" id="selector-suite-label">Agora Business Suite</p>
         <div class="selector-grid" id="selector-suite" data-group="suite" role="group" aria-labelledby="selector-suite-label">{% for t in suite_bar %}{% if t.adopted %}
-          <a class="src suite-destination" href="{{ t.href }}"{% if t.id == "moab" %} aria-current="page"{% endif %}><img src="{% static t.icon %}" alt="" width="40" height="40"{% if t.on_dark %} class="on-dark"{% endif %}><span class="src-label">{{ t.name }}</span></a>
+          <a class="src suite-destination" href="{{ t.href }}"{% if t.id == "moab" %} aria-current="page"{% endif %} draggable="false"><img draggable="false" src="{% static t.icon %}" alt="" width="40" height="40"{% if t.on_dark %} class="on-dark"{% endif %}><span class="src-label">{{ t.name }}</span></a>
         {% endif %}{% endfor %}
         </div>
         </section>
+        {% endif %}
         <section class="selector-tray">
         <p class="selector-label" id="selector-integrations-label">App Integrations</p>
         <div class="selector-grid" id="selector-integrations" data-group="integrations" role="group" aria-labelledby="selector-integrations-label">{% for i in selector.integrations %}

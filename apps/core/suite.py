@@ -196,13 +196,17 @@ def _unique(entries: list[dict], deployment_origin: str) -> list[dict]:
     return apps
 
 
-def registry(deployment_origin: str = "") -> dict:
+def registry(deployment_origin: str = "", *, anchor_agora: bool = False) -> dict:
     """The document served at /.well-known/stemcell-suite.json (contract v1): the deployment's adopted apps. Agora is present whether or not it is configured.
     The synthesised Agora root goes first and takes part in the de-duplication like any entry, so a configured sibling at the same origin and path (this app's own
     place) is dropped rather than listed beside it."""
     entries = _valid_entries()
     if not any(a["id"] == SELF_ID for a in entries):
-        entries.insert(0, {"id": SELF_ID, "name": "Agora", "path": "/"})
+        agora = {"id": SELF_ID, "name": "Agora", "path": "/"}
+        issuer_origin = _origin(settings.AGORA_ISSUER, any_http=True)
+        if anchor_agora and deployment_origin and issuer_origin and deployment_origin != issuer_origin:
+            agora["origin"] = issuer_origin
+        entries.insert(0, agora)
     deployment = _clean((getattr(settings, "SUITE_DEPLOYMENT", "") or "").strip())[:64].strip() or "Agora"
     return {"schema": SCHEMA, "deployment": deployment, "apps": _unique(entries, deployment_origin)}
 
@@ -211,7 +215,7 @@ def icon_bar(deployment_origin: str = "") -> list[dict]:
     """The bar's four tiles in their fixed order, each with its adoption state from the registry and its destination: an adopted app's registry URL, or a
     not-adopted app's page on junglestem.com. The first registry entry for an id wins (an id may be listed once per origin)."""
     adopted = {}
-    for app in registry(deployment_origin)["apps"]:
+    for app in registry(deployment_origin, anchor_agora=True)["apps"]:
         adopted.setdefault(app["id"], app)
     tiles = []
     for tile in BAR:

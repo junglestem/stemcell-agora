@@ -5,6 +5,7 @@ from functools import wraps
 from pathlib import Path
 
 from django import forms
+from django.contrib.auth import update_session_auth_hash
 from django.core.exceptions import PermissionDenied
 from django.db import router, transaction
 from django.http import Http404, JsonResponse
@@ -115,10 +116,10 @@ def settings_page(request):
 def settings_password(request, step):
     if not request.user.is_authenticated:
         raise PermissionDenied
-    return _reset_password(request, step, request.user.email)
+    return _reset_password(request, step, request.user.email, keep_session=True)
 
 
-def _reset_password(request, step, email):
+def _reset_password(request, step, email, *, keep_session=False):
     if step not in {"request", "validate", "complete"}:
         raise Http404
     code = request.POST.get("code", "")[:1024]
@@ -146,7 +147,13 @@ def _reset_password(request, step, email):
         return _invalid("That code did not work. Check it, or ask for a new one.", error="invalid_code")
     except accounts.PasswordRejected as exc:
         return _invalid(" ".join(exc.messages) or "That password was not accepted.", error="invalid_password")
-    return JsonResponse({"status": "ok", "message": "Your password has been changed. Sign in."})
+    message = "Your password has been changed."
+    if keep_session:
+        request.user.refresh_from_db(fields=["password"])
+        update_session_auth_hash(request, request.user)
+    else:
+        message += " Sign in."
+    return JsonResponse({"status": "ok", "message": message})
 
 
 def _invalid(message, error="invalid_request"):

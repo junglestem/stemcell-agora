@@ -129,6 +129,7 @@ if os.environ.get("AGORA_PROCESS_ROLE", "web") == "collector":
 
 MIDDLEWARE = [
     "apps.moab.middleware.MoabHostMiddleware",
+    "apps.canopy.middleware.CanopyHostMiddleware",
     "config.db_middleware.AgoraDatabaseBoundary",
     "django.middleware.security.SecurityMiddleware",
     "whitenoise.middleware.WhiteNoiseMiddleware",  # serves collectstatic output (CSS, JS, logos) from gunicorn
@@ -137,8 +138,6 @@ MIDDLEWARE = [
     "django.middleware.csrf.CsrfViewMiddleware",
     "django.contrib.auth.middleware.AuthenticationMiddleware",
     "django.middleware.clickjacking.XFrameOptionsMiddleware",
-    # Last, so the session is already loaded. A Canopy host swaps the whole URLconf.
-    "apps.canopy.middleware.CanopyHostMiddleware",
 ]
 
 ROOT_URLCONF = "config.urls"

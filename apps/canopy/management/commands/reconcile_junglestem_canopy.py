@@ -13,19 +13,19 @@ from apps.tenancy import services as tenancy
 from ...models import Device, DeviceType, Gateway, Sensor, Twin
 
 
-def source_registry(dsn, root_id):
+def source_registry(dsn):
     try:
         with psycopg.connect(dsn) as source:
             source.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY")
-            if not source.execute(
-                "SELECT 1 FROM clients WHERE is_operator = 1 AND agora_node_id = %s",
-                (str(root_id),),
-            ).fetchone():
-                raise CommandError("The rollback operator is not mapped to the jungleSTEM corporate node.")
+            # The rollback snapshot identifies the operator by company. Agora
+            # supplies its corporate node independently of Canopy's cached link.
+            operators = source.execute("SELECT id FROM clients WHERE is_operator <> 0").fetchall()
+            if len(operators) != 1:
+                raise CommandError("Expected exactly one operator company in the rollback database.")
+            operator_id, = operators[0]
             sites = dict(source.execute("""
-                SELECT l.id, l.agora_node_id FROM locations l
-                JOIN clients c ON c.id = l.client_id WHERE c.is_operator = 1 AND c.agora_node_id = %s
-            """, (str(root_id),)).fetchall())
+                SELECT id, agora_node_id FROM locations WHERE client_id = %s
+            """, (operator_id,)).fetchall())
             gateways = source.execute("""
                 SELECT g.device_id, g.location_id, d.identifier
                 FROM registry_gateway g JOIN registry_device d ON d.id = g.device_id
@@ -50,7 +50,7 @@ def source_registry(dsn, root_id):
             """, (list(set(gateway_ids) | {row[0] for row in sensors}),)).fetchall()
     except psycopg.Error as exc:
         raise CommandError(f"Could not read the rollback registry ({type(exc).__name__}).") from None
-    return sites, gateways, twins, sensors, types, devices
+    return operator_id, (sites, gateways, twins, sensors, types, devices)
 
 
 def reconcile(alias, tenant, inventory, verify):
@@ -63,8 +63,8 @@ def reconcile(alias, tenant, inventory, verify):
         except (ValueError, TypeError):
             raise CommandError(f"Rollback location {site} needs an Agora site mapping.") from None
         location = locations.location_of_node(node_id)
-        if location is None or location.tenant_id != tenant.pk:
-            raise CommandError(f"Rollback location {site} is outside the Agora tenant.")
+        if location is None or location.tenant_id != tenant.pk or not location.is_tenant_site:
+            raise CommandError(f"Rollback location {site} does not map to an operating site of the Agora tenant.")
         location_ids[site] = location.pk
 
     # A gateway's own Device can refer to its gateway facet. A standalone
@@ -159,12 +159,13 @@ class Command(BaseCommand):
         dsn = os.environ.get("LEGACY_CANOPY_DATABASE_URL")
         if not dsn:
             raise CommandError("Set LEGACY_CANOPY_DATABASE_URL to the rollback database's read-only login.")
-        inventory = source_registry(dsn, root.pk)
+        operator_id, inventory = source_registry(dsn)
         try:
             counts = reconcile(settings.AGORA_DB_ALIAS, tenant, inventory, verify)
         except (DataError, IntegrityError, DeviceType.DoesNotExist, Gateway.DoesNotExist, Device.DoesNotExist,
                 Twin.DoesNotExist, Sensor.DoesNotExist, Twin.MultipleObjectsReturned) as exc:
             raise CommandError(f"The destination registry could not be matched ({type(exc).__name__}).") from None
+        self.stdout.write(f"Rollback operator company {operator_id} -> corporate node {root.pk} (tenant {tenant.pk})")
         self.stdout.write("Verified jungleSTEM registry: "
                           + ", ".join(f"{label}={count}" for label, count in zip(
                               ("device types", "gateways", "devices", "twins", "sensors"), counts, strict=True,

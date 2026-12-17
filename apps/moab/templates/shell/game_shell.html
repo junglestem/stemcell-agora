@@ -55,7 +55,7 @@
         {# Trays (#318): each of the three sections is its own recessed tray (no divider lines between them) with a small quiet centered label at its head, which also names the section's group. #}
         {% if suite_bar %}
         <section class="selector-tray">
-        <p class="selector-label" id="selector-suite-label">Agora Business Suite</p>
+        <p class="selector-label" id="selector-suite-label">Agora Business Operating System</p>
         <div class="selector-grid" id="selector-suite" data-group="suite" role="group" aria-labelledby="selector-suite-label">{% for t in suite_bar %}{% if t.adopted %}
           <a class="src suite-destination" href="{{ t.href }}"{% if t.id == "moab" %} aria-current="page"{% endif %} draggable="false"><img draggable="false" src="{% static t.icon %}" alt="" width="40" height="40"{% if t.on_dark %} class="on-dark"{% endif %}><span class="src-label">{{ t.name }}</span></a>
         {% endif %}{% endfor %}

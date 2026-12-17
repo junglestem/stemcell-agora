@@ -9,9 +9,8 @@ from django.http import HttpResponse
 from django.shortcuts import redirect, render
 from django.views.decorators.cache import never_cache
 from django.views.decorators.http import require_http_methods, require_POST
-from django.views.decorators.vary import vary_on_headers
 
-from . import services
+from . import registry, services
 
 
 def closed(request, exception=None):
@@ -32,6 +31,7 @@ def _page(request, **extra):
     user = request.user
     response = render(request, "canopy/home.html", {
         "canopy_navigation": True,
+        "registry_navigation": registry.navigation(),
         "gateways": services.list_gateways(user, request),
         "devices": services.list_devices(user, request),
         "device_types": services.list_device_types(user, request),
@@ -81,31 +81,22 @@ def help_page(request):
     return render(request, "canopy/help.html", {"canopy_navigation": services.reachable(request.user, request)})
 
 
-@login_required
-@require_http_methods(["GET"])
-@vary_on_headers("HX-Request")
-def manage_gateways(request):
+def _act(request, fn, *, section=None):
     closed_page = _closed(request)
     if closed_page:
         return closed_page
-    query = request.GET.get("q", "").strip()
-    gateways = services.list_gateways(request.user, request, query=query)
-    context = {"gateways": gateways, "query": query, "canopy_navigation": True}
-    template = "canopy/gateway_rows.html" if request.headers.get("HX-Request") == "true" else "canopy/gateways.html"
-    return render(request, template, context)
-
-
-def _act(request, fn):
-    closed_page = _closed(request)
-    if closed_page:
-        return closed_page
+    registry_page = section and request.POST.get("registry_page") == "1"
     try:
         fn()
     except services.Missing:
-        return _page(request, error="That record is not available.")
+        error = "That record is not available."
     except services.Refused as exc:
-        return _page(request, error=exc.error_class)
-    return redirect("home")
+        error = exc.error_class
+    else:
+        return redirect(registry.list_url(section) if registry_page else "home")
+    if registry_page:
+        return registry.page(request, section, error=error)
+    return _page(request, error=error)
 
 
 @login_required
@@ -113,7 +104,7 @@ def _act(request, fn):
 def create_device_type(request):
     return _act(request, lambda: services.create_device_type(
         request.user, key=request.POST.get("key", ""), label=request.POST.get("label", ""), request=request,
-    ))
+    ), section="device-types")
 
 
 @login_required
@@ -122,7 +113,7 @@ def create_gateway(request):
     return _act(request, lambda: services.create_gateway(
         request.user, location_id=request.POST.get("location_id"),
         identifier=request.POST.get("identifier", ""), request=request,
-    ))
+    ), section="gateways")
 
 
 @login_required
@@ -132,7 +123,7 @@ def create_device(request):
         request.user, device_type_key=request.POST.get("device_type", ""),
         gateway_id=request.POST.get("gateway_id"), identifier=request.POST.get("identifier", ""),
         control_enabled=request.POST.get("control_enabled") == "on", request=request,
-    ))
+    ), section="devices")
 
 
 @login_required
@@ -141,7 +132,7 @@ def create_twin(request):
     return _act(request, lambda: services.create_twin(
         request.user, location_id=request.POST.get("location_id"),
         label=request.POST.get("label", ""), request=request,
-    ))
+    ), section="twins")
 
 
 @login_required
@@ -151,7 +142,7 @@ def create_sensor(request):
     return _act(request, lambda: services.create_sensor(
         request.user, device_id=request.POST.get("device_id"), key=request.POST.get("key", ""),
         twin_id=twin_id, request=request,
-    ))
+    ), section="sensors")
 
 
 @login_required

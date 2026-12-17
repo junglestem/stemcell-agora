@@ -1,0 +1,19 @@
+.registry-nav, .registry-toolbar form, .registry-add form {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: .75rem 1.25rem;
+}
+.registry-nav { margin-block: 1rem; }
+.registry-nav [aria-current="page"] { font-weight: 700; }
+.registry-add { margin-block: 1rem; }
+.registry-add summary { width: fit-content; cursor: pointer; font-weight: 600; }
+.registry-add form { margin-block: .75rem; }
+.registry-table { overflow-x: auto; border: 1px solid #a8a29e; border-radius: .35rem; }
+.registry-table table { border-collapse: collapse; width: 100%; }
+.registry-table th, .registry-table td { padding: .65rem 1rem; text-align: left; }
+.registry-table th { background: #44403c; color: white; }
+.registry-table tbody tr + tr { border-top: 1px solid #a8a29e; }
+.registry-fields { display: grid; grid-template-columns: max-content 1fr; gap: .5rem 1.5rem; }
+.registry-fields dt { font-weight: 600; }
+.registry-fields dd { margin: 0; }

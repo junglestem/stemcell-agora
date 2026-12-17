@@ -1,0 +1,7 @@
+<form method="post" action="{% url 'create_device_type' %}">
+  {% csrf_token %}
+  <input type="hidden" name="registry_page" value="1">
+  <label>Key <input name="key" required></label>
+  <label>Label <input name="label" required></label>
+  <button type="submit">Add device type</button>
+</form>

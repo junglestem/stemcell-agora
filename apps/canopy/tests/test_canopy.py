@@ -151,8 +151,9 @@ class DoorTests(TestCase):
         self.assertEqual(reconcile("default", world.acme, inventory, False), (2, 1, 2, 1, 1))
         self.client.force_login(world.olive)
         home = self.client.get("/", HTTP_HOST=HOST)
-        for text in ("profile-menu", "old-gateway", "old-sensor", "cold-room"):
-            self.assertContains(home, text)
+        self.assertContains(home, "profile-menu")
+        for section, label in (("devices", "old-sensor"), ("twins", "cold-room"), ("sensors", "old-sensor")):
+            self.assertContains(self.client.get(f"/registry/{section}/view", HTTP_HOST=HOST), label)
         self.assertContains(home, 'data-app-id="canopy" aria-current="true"')
         self.assertContains(home, 'href="/application/help/view"')
         help_page = self.client.get("/application/help/view", HTTP_HOST=HOST)
@@ -244,7 +245,8 @@ class DoorTests(TestCase):
             HTTP_HOST=HOST,
         ).status_code, 302)
         home = self.client.get("/", HTTP_HOST=HOST)
-        self.assertContains(home, "door-dev temp")
+        detail = self.client.get(f"/registry/twins/{twin.pk}/", HTTP_HOST=HOST)
+        self.assertContains(detail, "door-dev · temp")
         self.assertContains(home, "ops@acme.example")
         bundle = self.client.post("/grafana/", HTTP_HOST=HOST)
         self.assertEqual(bundle["Content-Type"], "application/zip")
@@ -828,18 +830,27 @@ class SharedSessionTests(TestCase):
         csrf_cookie = next(cookie for cookie in from_agora._jar if cookie["key"] == "csrftoken")
         self.assertIn("acme.jstem.io", session["domain"])
         self.assertIn("acme.jstem.io", csrf_cookie["domain"])
-        canopy = from_agora.get("/", STACK_CANOPY)
+        canopy = from_agora.get("/administration/gateways/view", STACK_CANOPY)
         self.assertContains(canopy, "Add gateway")
         created = from_agora.post(
             "/registry/gateways/",
             {
-                "location_id": str(world.loc_north.pk), "identifier": "from-agora",
+                "location_id": str(world.loc_north.pk), "identifier": "from-agora", "registry_page": "1",
                 "csrfmiddlewaretoken": _csrf(canopy),
             },
             STACK_CANOPY,
         )
-        self.assertEqual(created.status_code, 302)
-        self.assertEqual([row.identifier for row in services.list_gateways(world.olive)], ["from-agora"])
+        self.assertRedirects(created, "/administration/gateways/view", fetch_redirect_response=False)
+        gateway, = services.list_gateways(world.olive)
+        self.assertEqual(gateway.identifier, "from-agora")
+        self.assertContains(from_agora.get(created.url + "?q=from-agora", STACK_CANOPY), "from-agora")
+        self.assertNotContains(from_agora.get(created.url + "?q=no-match", STACK_CANOPY), "from-agora")
+        detail = from_agora.get(f"/registry/gateways/{gateway.pk}/", STACK_CANOPY)
+        self.assertContains(detail, gateway.identifier)
+        self.assertContains(detail, world.loc_north.name)
+        for section in ("device-types", "devices", "twins", "sensors"):
+            with self.subTest(section=section):
+                self.assertContains(from_agora.get(f"/registry/{section}/view", STACK_CANOPY), "Manage")
 
         from_canopy = Browser()
         self.assertEqual(from_canopy.sign_in(world.olive.email, STACK_CANOPY).status_code, 302)

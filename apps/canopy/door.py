@@ -5,7 +5,7 @@ console, and the break-glass path stay on the Agora host.
 """
 from django.urls import include, path
 
-from . import views
+from . import registry, views
 
 handler403 = "apps.canopy.views.closed"
 handler404 = "apps.canopy.views.missing"
@@ -16,12 +16,14 @@ urlpatterns = [
     path("application/help/view", views.help_page, name="app_help_view"),
     path("", include("apps.core.urls")),
     path("", views.home, name="home"),
-    path("administration/gateways/view", views.manage_gateways, name="admin_gateways_view"),
+    path("administration/gateways/view", registry.browse, {"section": "gateways"}, name="admin_gateways_view"),
     path("registry/device-types/", views.create_device_type, name="create_device_type"),
     path("registry/gateways/", views.create_gateway, name="create_gateway"),
     path("registry/devices/", views.create_device, name="create_device"),
     path("registry/twins/", views.create_twin, name="create_twin"),
     path("registry/sensors/", views.create_sensor, name="create_sensor"),
+    path("registry/<slug:section>/view", registry.browse, name="canopy_registry"),
+    path("registry/<slug:section>/<int:pk>/", registry.browse, name="canopy_registry_detail"),
     path("registry/metrics/", views.create_metric, name="create_metric"),
     path("registry/thresholds/", views.set_threshold, name="set_threshold"),
     path("registry/targets/", views.create_notification_target, name="create_notification_target"),

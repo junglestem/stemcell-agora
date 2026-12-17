@@ -5,53 +5,7 @@
 {% if error %}<p role="alert">{{ error }}</p>{% endif %}
 {% if issued_secret %}<p>Issued once. It is not stored. <code id="issued-secret">{{ issued_secret }}</code></p>{% endif %}
 
-<h2>Device types</h2>
-<ul>{% for row in device_types %}<li>{{ row.key }} — {{ row.label }}</li>{% empty %}<li>None yet.</li>{% endfor %}</ul>
-<form method="post" action="{% url 'create_device_type' %}">
-  {% csrf_token %}
-  <label>Key <input name="key" required></label>
-  <label>Label <input name="label" required></label>
-  <button type="submit">Add device type</button>
-</form>
-
-<h2>Gateways</h2>
-<ul>{% for row in gateways %}<li>{{ row.identifier }}</li>{% empty %}<li>None yet.</li>{% endfor %}</ul>
-<form method="post" action="{% url 'create_gateway' %}">
-  {% csrf_token %}
-  <label>Location <select name="location_id">{% for loc in locations %}<option value="{{ loc.pk }}">{{ loc.name }}</option>{% endfor %}</select></label>
-  <label>Identifier <input name="identifier" required></label>
-  <button type="submit">Add gateway</button>
-</form>
-
-<h2>Devices</h2>
-<ul>{% for row in devices %}<li>{{ row.identifier }}</li>{% empty %}<li>None yet.</li>{% endfor %}</ul>
-<form method="post" action="{% url 'create_device' %}">
-  {% csrf_token %}
-  <label>Type <select name="device_type">{% for row in device_types %}<option value="{{ row.key }}">{{ row.label }}</option>{% endfor %}</select></label>
-  <label>Gateway <select name="gateway_id">{% for row in gateways %}<option value="{{ row.pk }}">{{ row.identifier }}</option>{% endfor %}</select></label>
-  <label>Identifier <input name="identifier" required></label>
-  <label><input type="checkbox" name="control_enabled"> Control enabled</label>
-  <button type="submit">Add device</button>
-</form>
-
-<h2>Twins</h2>
-<ul>{% for row in twins %}<li>{{ row.label }}</li>{% empty %}<li>None yet.</li>{% endfor %}</ul>
-<form method="post" action="{% url 'create_twin' %}">
-  {% csrf_token %}
-  <label>Location <select name="location_id">{% for loc in locations %}<option value="{{ loc.pk }}">{{ loc.name }}</option>{% endfor %}</select></label>
-  <label>Label <input name="label" required></label>
-  <button type="submit">Add twin</button>
-</form>
-
-<h2>Sensors</h2>
-<ul>{% for row in sensors %}<li>{{ row.device.identifier }} {{ row.key }}</li>{% empty %}<li>None yet.</li>{% endfor %}</ul>
-<form method="post" action="{% url 'create_sensor' %}">
-  {% csrf_token %}
-  <label>Device <select name="device_id">{% for row in devices %}<option value="{{ row.pk }}">{{ row.identifier }}</option>{% endfor %}</select></label>
-  <label>Twin <select name="twin_id"><option value="">None</option>{% for row in twins %}<option value="{{ row.pk }}">{{ row.label }}</option>{% endfor %}</select></label>
-  <label>Key <input name="key" required></label>
-  <button type="submit">Add sensor</button>
-</form>
+{% include "canopy/registry_nav.html" %}
 
 <h2>Metrics</h2>
 <ul>{% for row in metrics %}<li>{{ row.device_type.key }} {{ row.key }} {{ row.unit }}</li>{% empty %}<li>None yet.</li>{% endfor %}</ul>

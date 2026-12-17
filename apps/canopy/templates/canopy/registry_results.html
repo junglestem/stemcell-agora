@@ -1,0 +1,25 @@
+<div class="registry-table">
+  <table>
+    <thead><tr><th scope="col">Actions</th>{% for label in columns %}<th scope="col">{{ label }}</th>{% endfor %}</tr></thead>
+    <tbody>
+    {% for url, cells in results %}
+      <tr><td><a href="{{ url }}" aria-label="View {{ cells.0 }}">View</a></td>{% for value in cells %}<td>{{ value }}</td>{% endfor %}</tr>
+    {% empty %}
+      <tr><td colspan="{{ columns|length|add:1 }}">No {{ title|lower }} found.</td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+</div>
+{% if results.has_other_pages %}
+<nav class="registry-nav" aria-label="Results pages">
+  {% if results.has_previous %}
+    <a href="?q={{ query|urlencode }}&amp;page={{ results.previous_page_number }}"
+       hx-get="{{ list_url }}?q={{ query|urlencode }}&amp;page={{ results.previous_page_number }}" hx-target="#registry-results">Previous</a>
+  {% endif %}
+  <span>Page {{ results.number }} of {{ results.paginator.num_pages }}</span>
+  {% if results.has_next %}
+    <a href="?q={{ query|urlencode }}&amp;page={{ results.next_page_number }}"
+       hx-get="{{ list_url }}?q={{ query|urlencode }}&amp;page={{ results.next_page_number }}" hx-target="#registry-results">Next</a>
+  {% endif %}
+</nav>
+{% endif %}

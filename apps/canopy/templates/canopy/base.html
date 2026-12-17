@@ -1,4 +1,6 @@
 {% extends "core/base.html" %}
+{% load static %}
+{% block head %}{{ block.super }}<link rel="stylesheet" href="{% static 'canopy/registry.css' %}">{% endblock %}
 {% block title %}Canopy{% endblock %}
 {% block app_label %}Canopy{% endblock %}
 {% block app_name %}Canopy{% endblock %}

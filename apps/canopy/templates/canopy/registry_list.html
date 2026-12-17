@@ -1,0 +1,23 @@
+{% extends "canopy/base.html" %}
+{% block title %}Manage {{ title }} · Canopy{% endblock %}
+{% block content %}
+{% include "canopy/registry_nav.html" %}
+<h1>Manage {{ title }}</h1>
+<div class="registry-toolbar">
+  <form method="get" action="{{ list_url }}" hx-get="{{ list_url }}" hx-target="#registry-results"
+        hx-trigger="input changed delay:500ms from:#registry-search, search from:#registry-search, submit"
+        hx-sync="this:replace">
+    <label for="registry-search">Search</label>
+    <input type="search" name="q" id="registry-search" value="{{ query }}">
+    <button type="submit">Search</button>
+  </form>
+</div>
+<details class="registry-add"{% if error %} open{% endif %}>
+  <summary>Add {{ title|lower|slice:":-1" }}</summary>
+  {% if error %}<p role="alert">{{ error }}</p>{% endif %}
+  {% include add_template %}
+</details>
+<div id="registry-results" aria-live="polite">
+  {% include "canopy/registry_results.html" %}
+</div>
+{% endblock %}

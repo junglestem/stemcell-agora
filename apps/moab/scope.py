@@ -19,6 +19,7 @@ class Scope:
     operations_read_nodes: frozenset[UUID] = frozenset()
 
     integration_keys: frozenset[str] = frozenset()
+    fact_grants: frozenset = frozenset()
 
     def can_read(self, domain: str, public: bool = False) -> bool:
         if domain not in self.read_domains:

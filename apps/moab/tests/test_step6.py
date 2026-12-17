@@ -1,4 +1,5 @@
 import re
+from datetime import UTC, datetime
 from io import StringIO
 from unittest.mock import patch
 
@@ -6,11 +7,12 @@ from django.core.management import call_command
 from django.db import connection
 from django.test import TestCase, override_settings
 from django.utils import timezone
+from psycopg.types.json import Jsonb
 
 from apps.access.services import moab_domain_claims
 from apps.moab import document_views, integrations
 from apps.moab.boards.models import Pin
-from apps.moab.read_models import websites
+from apps.moab.read_models import staged, websites
 from apps.outbox.models import OutboxMessage
 from config.testkit import World
 
@@ -87,6 +89,112 @@ class JungleSTEMPortTests(TestCase):
                             for verbs in claims.values()))
         for control in ("theme-item", "display-item", "settings-item", "help-item", "privacy-item", "kiosk-item"):
             self.assertContains(response, f'id="{control}"')
+
+    def test_owner_can_select_and_read_every_source(self):
+        self.client.force_login(self.owner)
+        now = datetime(2026, 12, 17, tzinfo=UTC)
+        fixtures = {
+            ("analytics", "daily_traffic"): (
+                "123:20261216",
+                {"property_id": "123", "dimensions": {"date": "20261216"},
+                 "metrics": {"sessions": 42, "totalUsers": 31}},
+                [{"property_id": "123", "date": "20261216", "sessions": 42, "users": 31}],
+            ),
+            ("analytics", "top_page"): (
+                "123:/pricing:0",
+                {"property_id": "123", "dimensions": {"pagePath": "/pricing"},
+                 "metrics": {"screenPageViews": 23}},
+                [{"property_id": "123", "page": "/pricing", "views": 23}],
+            ),
+            ("analytics", "traffic_source"): (
+                "123:google:organic:0",
+                {"property_id": "123", "dimensions": {"sessionSource": "google", "sessionMedium": "organic"},
+                 "metrics": {"sessions": 19}},
+                [{"property_id": "123", "source": "google", "medium": "organic", "sessions": 19}],
+            ),
+            ("cpanel", "hosted_domain"): (
+                "example.com", {"name": "example.com", "kind": "main"},
+                [{"name": "example.com", "kind": "main"}],
+            ),
+            ("cpanel", "dns_record"): (
+                "example.com:3",
+                {"type": "record", "record_type": "MX", "dname_b64": "ZXhhbXBsZS5jb20u",
+                 "data_b64": ["MTA=", "bWFpbC5leGFtcGxlLmNvbS4="], "ttl": 14400},
+                [{"domain": "example.com", "type": "MX", "name": "@", "value": "mail.example.com",
+                  "ttl": 14400, "priority": 10}],
+            ),
+            ("cpanel", "ssl_cert"): (
+                "installed",
+                {"id": "installed", "domain_is_configured": 1, "domains": ["example.com", "www.example.com"],
+                 "issuer": {"organizationName": "Example CA"}, "not_after": 1798761600},
+                [{"domain": domain, "issuer": "Example CA", "expires": "2027-01-01",
+                  "days_to_expiry": 15, "expiry_window": "within_30"}
+                 for domain in ("example.com", "www.example.com")],
+            ),
+            ("cpanel", "account_usage"): (
+                "disk_usage", {"id": "disk_usage", "usage": 5, "maximum": 10},
+                [{"id": "disk_usage", "usage": 5, "maximum": 10}],
+            ),
+        }
+        # Exercise the shared view and grant binding on the test database.
+        with (
+            patch.object(staged, "utcnow", return_value=now),
+            patch.object(staged, "connections", {"moab_ro": connection}),
+            patch.object(websites, "connections", {"moab_ro": connection}),
+            patch.object(staged.shared, "connections", {"default": connection, "moab_ro": connection}),
+            patch("django.db.transaction.connections", {"default": connection, "moab_ro": connection}),
+        ):
+            response = self.client.get("/", HTTP_HOST=HOST)
+            self.assertEqual(response.status_code, 200)
+            tiles = response.context["selector"]["integrations"]
+            self.assertEqual({tile["state"] for tile in tiles}, {"ready"})
+            scope = document_views.scope_for(self.owner)
+            self.assertEqual({item["key"] for item in integrations.available(scope)}, set().union(*DOMAINS.values()))
+            self.assertEqual(websites.read("http_status", scope).rows[0]["state"], "private-sentinel")
+            for key, surface in staged.SURFACES.items():
+                reader = integrations.get(key)
+                domain = staged.DOMAINS.get(key, "operations")
+                for entity, (dataset, _) in surface.items():
+                    with self.subTest(source=key, entity=entity), connection.cursor() as cursor:
+                        self.assertEqual(reader.read(entity, scope).rows, [])
+                        cursor.execute("""
+                            INSERT INTO facts_endpoint
+                                (integration_key, dataset, org_node_id, rbac_domain, category, public)
+                            VALUES (%s, %s, %s, %s, 'source', false) RETURNING id
+                        """, (key, dataset, self.root.pk, domain))
+                        endpoint = cursor.fetchone()[0]
+                        fixture = fixtures.get((key, entity))
+                        if fixture:
+                            record, payload, expected = fixture
+                            facts = [(record, payload)]
+                        else:
+                            facts = [(record, [{"uid": record}] if dataset == "grafana_rules" else {"name": record})
+                                     for record in ("first", "second")]
+                        cursor.executemany("""
+                            INSERT INTO facts_fact (endpoint_id, source_record, observed_at, state, payload)
+                            VALUES (%s, %s, %s, 'settled', %s)
+                        """, [(endpoint, record, now, Jsonb(payload)) for record, payload in facts])
+                        result = reader.read(entity, scope)
+                        if fixture:
+                            self.assertEqual(result.rows, [
+                                {"source_record": facts[0][0], **row} for row in expected
+                            ])
+                        else:
+                            self.assertEqual([row["source_record"] for row in result.rows], ["first", "second"])
+                        self.assertEqual(result.source["ref"], f"{key}.{dataset}")
+
+    def test_drawer_omits_integration_without_domain_grant(self):
+        self.client.force_login(self.owner)
+        operations = frozenset({("operations", "read", self.root.pk)})
+        with patch.object(staged.shared, "moab_read_grants", return_value=operations):
+            response = self.client.get("/", HTTP_HOST=HOST)
+            self.assertEqual(response.status_code, 200)
+            self.assertEqual({tile["key"] for tile in response.context["selector"]["integrations"]},
+                             DOMAINS["operations"])
+            scope = document_views.scope_for(self.owner)
+            reader = integrations.get("analytics")
+            self.assertFalse(integrations.readable(reader, scope))
+            self.assertEqual(reader.read("daily_traffic", scope).rows, [])
 
     @override_settings(AGORA_ISSUER="https://agora.ci.jstem.io",
                        SUITE_APPS='[{"id":"moab","origin":"https://moab.ci.jstem.io"},'

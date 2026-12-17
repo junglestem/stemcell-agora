@@ -154,3 +154,29 @@ def moab_website_facts(*, dataset, since, read_nodes):
         )
         return [(record, observed, staged, json.loads(payload) if isinstance(payload, str) else payload)
                 for record, observed, staged, payload in cursor.fetchall()]
+
+
+def moab_staged_facts(*, integration, dataset, domain, grants):
+    """Read the latest settled observation of each source record in scope."""
+    if "moab_ro" not in connections:
+        return []
+    tenant = tenancy.deployment_tenant()
+    if tenant is None or not tenant.is_active:
+        return []
+    nodes = {node for node, _, owner in tenancy.active_graph() if owner == tenant.pk}
+    anchors = sorted(nodes.intersection(node for key, verb, node in grants
+                                        if (key, verb) == (domain, "read")))
+    if not anchors:
+        return []
+    with transaction.atomic(using="moab_ro"), connections["moab_ro"].cursor() as cursor:
+        bind_fact_grants(cursor, {domain: {"read": anchors}})
+        cursor.execute("""
+            SELECT DISTINCT ON (endpoint_id, source_record)
+                   source_record, observed_at, staged_at, payload
+            FROM public.v_shared_facts
+            WHERE integration_key = %s AND dataset = %s AND rbac_domain = %s
+              AND org_node_id = ANY(%s::uuid[])
+            ORDER BY endpoint_id, source_record, observed_at DESC, id DESC
+        """, (integration, dataset, domain, anchors))
+        return [(record, observed, staged, json.loads(payload) if isinstance(payload, str) else payload)
+                for record, observed, staged, payload in cursor.fetchall()]

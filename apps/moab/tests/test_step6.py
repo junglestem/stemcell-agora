@@ -86,6 +86,23 @@ class JungleSTEMPortTests(TestCase):
         for control in ("theme-item", "display-item", "settings-item", "help-item", "privacy-item", "kiosk-item"):
             self.assertContains(response, f'id="{control}"')
 
+    @override_settings(SUITE_APPS='[{"id":"moab","origin":"https://moab.ci.jstem.io"},'
+                                  '{"id":"canopy","origin":"https://canopy.ci.jstem.io"}]')
+    def test_board_chrome_on_the_moab_door(self):
+        self.client.force_login(self.owner)
+        Pin.objects.create(owner_sub=str(self.owner.pk), kind=Pin.INTEGRATION,
+                           title="Website status", sources=["websites"])
+        response = self.client.get("/", HTTP_HOST=HOST)
+        self.assertContains(response, 'href="/settings"')
+        self.assertContains(response, 'data-app-id="moab" aria-current="true"')
+        self.assertContains(response, 'class="src suite-destination" href="https://canopy.ci.jstem.io/"')
+        self.assertContains(response, 'data-source="websites"')
+        for key in ("eraser", "help-viewer-item", "help-overview-item"):
+            self.assertContains(response, f'id="{key}"')
+        for tile in response.context["selector"]["integrations"]:
+            self.assertContains(response, f'/static/{tile["icon"]}')
+        self.assertContains(self.client.get("/settings", HTTP_HOST=HOST), "Change password")
+
     def test_kiosk_catalog_and_direct_reads_are_demo_only(self):
         self.client.force_login(self.owner)
         self.client.post("/kiosk", {"enabled": True}, HTTP_HOST=HOST, content_type="application/json")

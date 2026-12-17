@@ -114,6 +114,9 @@ class NotificationOwnerMigrationTests(TestCase):
                     [row[0] for row in cursor.fetchall()],
                     ["ops@acme.example", "ops@acme.example", "pager@globex.example"],
                 )
+            # The SQL above stops at the owner-column migration. Current Canopy
+            # services also read the parity columns added after that point.
+            _migrate(leaves)
             addresses = [row.address for row in services.list_notification_targets(world.olive)]
             self.assertEqual(addresses, ["ops@acme.example"])
             rendered = "\n".join(services.generate_grafana(world.olive).values())

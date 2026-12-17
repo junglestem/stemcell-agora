@@ -1,4 +1,4 @@
-.registry-nav, .registry-toolbar form, .registry-add form {
+.registry-nav, .registry-toolbar form, .registry-add form, .registry-editor form {
   display: flex;
   flex-wrap: wrap;
   align-items: center;

@@ -37,12 +37,23 @@ from .models import (
     TwinThreshold,
     WebhookSource,
 )
-from .validators import validate_identifier, validate_metric_key, validate_slug
+from .validators import (
+    DEFAULT_OFFLINE_TIMEOUT_MINUTES,
+    DEFAULT_TOPIC_TEMPLATE,
+    topic_templates_can_overlap,
+    validate_identifier,
+    validate_metric_key,
+    validate_slug,
+    validate_topic_template,
+)
 
 CANOPY_TIERS = frozenset({"tenant_owner", "tenant_admin"})
 TIER_RANK = {"tenant_admin": 1, "tenant_owner": 2}
 SECRET_KEYS = frozenset({"password", "secret", "token"})
 TOPIC_TEMPLATE = "canopy/cmd/{identifier}/{endpoint_slug}"
+ROLES = frozenset({"gateway", "sensor", "gateway_sensor"})
+TRANSPORTS = frozenset({"mqtt", "webhook"})
+ZONES = frozenset({"Warehouse", "Shipping"})
 
 
 class Missing(LookupError):
@@ -198,6 +209,62 @@ def _clean(validator, value):
         raise Refused("invalid") from exc
 
 
+def _choice(value, allowed):
+    text = str(value or "").strip()
+    if text not in allowed:
+        raise Refused("invalid")
+    return text
+
+
+def _bounded_text(value, limit, *, required=False):
+    text = str(value or "").strip()
+    if required and not text:
+        raise Refused("invalid")
+    if len(text) > limit:
+        raise Refused("invalid")
+    return text
+
+
+def _minutes(value, *, blank, ceiling=None):
+    if value is None or str(value).strip() == "":
+        if blank:
+            return None
+        raise Refused("invalid")
+    try:
+        number = int(str(value).strip())
+    except (TypeError, ValueError) as exc:
+        raise Refused("invalid") from exc
+    if number < 1 or (ceiling is not None and number > ceiling):
+        raise Refused("invalid")
+    return number
+
+
+def _zone(value):
+    text = str(value or "").strip()
+    if not text:
+        return ""
+    titled = text.title()
+    if titled not in ZONES:
+        raise Refused("invalid")
+    return titled
+
+
+def _topic_available(template, *, exclude_pk=None):
+    template = str(template or "").strip()
+    if len(template) > 255:
+        raise Refused("invalid")
+    _clean(validate_topic_template, template)
+    others = DeviceType.objects.exclude(pk=exclude_pk).values_list("topic_template", flat=True)
+    for other in others:
+        try:
+            validate_topic_template(other)
+        except ValidationError:
+            continue
+        if topic_templates_can_overlap(template, other):
+            raise Refused("topic_isolation")
+    return template
+
+
 def _gateways(user, request):
     ids = _location_ids(user, request)
     qs = Gateway.objects.all()
@@ -315,6 +382,15 @@ def list_thresholds(user, request=None):
     )
 
 
+def list_routes(user, request=None):
+    twin_ids = _twins(user, request).values_list("pk", flat=True)
+    return list(
+        NotificationRoute.objects.select_related("target", "threshold__metric", "threshold__twin")
+        .filter(threshold__twin_id__in=twin_ids)
+        .order_by("id")
+    )
+
+
 def list_notification_targets(user, request=None):
     if not reachable(user, request):
         return []
@@ -324,60 +400,185 @@ def list_notification_targets(user, request=None):
     return list(NotificationTarget.objects.filter(tenant_id__in=tenant_ids).order_by("address"))
 
 
-def create_device_type(user, *, key, label, request=None):
+def _device_type(key):
+    row = DeviceType.objects.filter(key=key).first()
+    if row is None:
+        raise Missing
+    return row
+
+
+def _require_writer(user, request):
     if not (_breakglass(request) or _tier(user)):
         raise Missing
+
+
+def create_device_type(
+    user, *, key, label, role="gateway_sensor", default_transport="mqtt",
+    offline_timeout_minutes=DEFAULT_OFFLINE_TIMEOUT_MINUTES,
+    topic_template=DEFAULT_TOPIC_TEMPLATE, active=True, request=None,
+):
+    _require_writer(user, request)
     _clean(validate_slug, key)
-    if not str(label).strip():
-        raise Refused("invalid")
+    label = _bounded_text(label, 120, required=True)
+    role = _choice(role, ROLES)
+    transport = _choice(default_transport, TRANSPORTS)
+    timeout = _minutes(offline_timeout_minutes, blank=False)
+    template = _topic_available(topic_template)
     try:
         with _atomic(DeviceType):
-            return DeviceType.objects.create(key=key, label=str(label).strip())
-    except IntegrityError as exc:
-        raise Refused("duplicate") from exc
-
-
-def create_gateway(user, *, location_id, identifier, request=None):
-    loc = _require_location(user, request, location_id, write=True)
-    _clean(validate_identifier, identifier)
-    try:
-        with _atomic(Gateway):
-            return Gateway.objects.create(location=loc, identifier=identifier)
-    except IntegrityError as exc:
-        raise Refused("duplicate") from exc
-
-
-def create_device(user, *, device_type_key, gateway_id, identifier, control_enabled=False, request=None):
-    if not (_breakglass(request) or _tier(user)):
-        raise Missing
-    gateway = _gateways(user, request).filter(pk=gateway_id).first()
-    if gateway is None:
-        raise Missing
-    _require_location(user, request, gateway.location_id, write=True)
-    device_type = DeviceType.objects.filter(key=device_type_key).first()
-    if device_type is None:
-        raise Missing
-    _clean(validate_identifier, identifier)
-    try:
-        with _atomic(Device):
-            return Device.objects.create(
-                device_type=device_type, gateway=gateway, identifier=identifier,
-                control_enabled=bool(control_enabled),
+            return DeviceType.objects.create(
+                key=key, label=label, role=role, default_transport=transport,
+                offline_timeout_minutes=timeout, topic_template=template, active=bool(active),
             )
     except IntegrityError as exc:
         raise Refused("duplicate") from exc
 
 
-def create_twin(user, *, location_id, label, request=None):
+def update_device_type(
+    user, pk, *, label, role, default_transport, offline_timeout_minutes, topic_template, active, request=None,
+):
+    _require_writer(user, request)
+    row = DeviceType.objects.filter(pk=pk).first()
+    if row is None:
+        raise Missing
+    role = _choice(role, ROLES)
+    if role == "gateway" and Sensor.objects.filter(device__device_type=row).exists():
+        raise Refused("role_mismatch")
+    transport = _choice(default_transport, TRANSPORTS)
+    timeout = _minutes(offline_timeout_minutes, blank=False)
+    template = _topic_available(topic_template, exclude_pk=row.pk)
+    row.label = _bounded_text(label, 120, required=True)
+    row.role = role
+    row.default_transport = transport
+    row.offline_timeout_minutes = timeout
+    row.topic_template = template
+    row.active = bool(active)
+    row.save()
+    return row
+
+
+def create_gateway(
+    user, *, location_id, identifier, hostname="", zone="", name="", active=True,
+    offline_timeout_minutes=DEFAULT_OFFLINE_TIMEOUT_MINUTES, status_publish_topic="", request=None,
+):
     loc = _require_location(user, request, location_id, write=True)
-    if not str(label).strip():
-        raise Refused("invalid")
-    return Twin.objects.create(location=loc, label=str(label).strip())
+    _clean(validate_identifier, identifier)
+    hostname = _bounded_text(hostname, 255) or identifier
+    try:
+        with _atomic(Gateway):
+            return Gateway.objects.create(
+                location=loc, identifier=identifier, hostname=hostname, zone=_zone(zone),
+                name=_bounded_text(name, 255), active=bool(active),
+                offline_timeout_minutes=_minutes(offline_timeout_minutes, blank=False, ceiling=720),
+                status_publish_topic=_bounded_text(status_publish_topic, 255),
+            )
+    except IntegrityError as exc:
+        raise Refused("duplicate") from exc
+
+
+def create_device(
+    user, *, device_type_key, gateway_id, identifier, control_enabled=False, name="", transport="",
+    offline_timeout_minutes=None, active=True, request=None,
+):
+    _require_writer(user, request)
+    gateway = _gateways(user, request).filter(pk=gateway_id).first()
+    if gateway is None:
+        raise Missing
+    _require_location(user, request, gateway.location_id, write=True)
+    device_type = _device_type(device_type_key)
+    _clean(validate_identifier, identifier)
+    transport = _choice(str(transport or "").strip() or device_type.default_transport, TRANSPORTS)
+    try:
+        with _atomic(Device):
+            return Device.objects.create(
+                device_type=device_type, gateway=gateway, identifier=identifier,
+                name=_bounded_text(name, 120), transport=transport,
+                offline_timeout_minutes=_minutes(offline_timeout_minutes, blank=True),
+                control_enabled=bool(control_enabled), active=bool(active),
+            )
+    except IntegrityError as exc:
+        raise Refused("duplicate") from exc
+
+
+def update_device(
+    user, device_id, *, name, device_type_key, gateway_id, transport, offline_timeout_minutes,
+    control_enabled, active, request=None,
+):
+    device = _device(user, request, device_id)
+    _require_location(user, request, device.gateway.location_id, write=True)
+    gateway = _gateways(user, request).filter(pk=gateway_id).first()
+    if gateway is None:
+        raise Missing
+    _require_location(user, request, gateway.location_id, write=True)
+    device_type = _device_type(device_type_key)
+    if device_type.role == "gateway" and device.sensors.exists():
+        raise Refused("role_mismatch")
+    for sensor in device.sensors.select_related("twin"):
+        if sensor.twin_id and sensor.twin.location_id != gateway.location_id:
+            raise Refused("location_mismatch")
+    transport = _choice(str(transport or "").strip() or device_type.default_transport, TRANSPORTS)
+    device.device_type = device_type
+    device.gateway = gateway
+    device.name = _bounded_text(name, 120)
+    device.transport = transport
+    device.offline_timeout_minutes = _minutes(offline_timeout_minutes, blank=True)
+    device.control_enabled = bool(control_enabled)
+    device.active = bool(active)
+    device.save()
+    return device
+
+
+def _twin_fields(*, label, code, kind, description):
+    code = _bounded_text(code, 64)
+    if code:
+        _clean(validate_slug, code)
+    kind = _bounded_text(kind, 64) or "generic"
+    _clean(validate_slug, kind)
+    return _bounded_text(label, 120, required=True), code, kind, _bounded_text(description, 4000)
+
+
+def create_twin(user, *, location_id, label, code="", kind="generic", description="", active=True, request=None):
+    loc = _require_location(user, request, location_id, write=True)
+    label, code, kind, description = _twin_fields(label=label, code=code, kind=kind, description=description)
+    try:
+        with _atomic(Twin):
+            return Twin.objects.create(
+                location=loc, label=label, code=code, kind=kind, description=description, active=bool(active),
+            )
+    except IntegrityError as exc:
+        raise Refused("duplicate") from exc
+
+
+def update_twin(
+    user, twin_id, *, location_id, label, code="", kind="generic", description="", active=True, request=None,
+):
+    twin = _twin(user, request, twin_id)
+    _require_location(user, request, twin.location_id, write=True)
+    loc = _require_location(user, request, location_id, write=True)
+    if twin.location_id != loc.pk:
+        for sensor in Sensor.objects.select_related("device__gateway").filter(twin=twin):
+            if sensor.device.gateway.location_id != loc.pk:
+                raise Refused("location_mismatch")
+    label, code, kind, description = _twin_fields(label=label, code=code, kind=kind, description=description)
+    twin.location = loc
+    twin.label = label
+    twin.code = code
+    twin.kind = kind
+    twin.description = description
+    twin.active = bool(active)
+    try:
+        with _atomic(Twin):
+            twin.save()
+    except IntegrityError as exc:
+        raise Refused("duplicate") from exc
+    return twin
 
 
 def create_sensor(user, *, device_id, key, twin_id=None, request=None):
     device = _device(user, request, device_id)
     _require_location(user, request, device.gateway.location_id, write=True)
+    if device.device_type.role == "gateway":
+        raise Refused("role_mismatch")
     twin = None
     if twin_id is not None:
         twin = _twin(user, request, twin_id)
@@ -389,6 +590,24 @@ def create_sensor(user, *, device_id, key, twin_id=None, request=None):
             return Sensor.objects.create(device=device, twin=twin, key=key)
     except IntegrityError as exc:
         raise Refused("duplicate") from exc
+
+
+def rebind_sensor(user, sensor_id, *, device_id, twin_id=None, request=None):
+    device = _device(user, request, device_id)
+    _require_location(user, request, device.gateway.location_id, write=True)
+    sensor = Sensor.objects.filter(pk=sensor_id, device=device).first()
+    if sensor is None:
+        raise Missing
+    if device.device_type.role == "gateway":
+        raise Refused("role_mismatch")
+    twin = None
+    if twin_id not in (None, ""):
+        twin = _twin(user, request, twin_id)
+        if twin.location_id != device.gateway.location_id:
+            raise Refused("location_mismatch")
+    sensor.twin = twin
+    sensor.save(update_fields=["twin"])
+    return sensor
 
 
 def create_metric(user, *, device_type_key, key, unit, request=None):

@@ -9,6 +9,11 @@
         hx-sync="this:replace">
     <label for="registry-search">Search</label>
     <input type="search" name="q" id="registry-search" value="{{ query }}">
+    {% if sort %}
+      <input type="hidden" name="sort" value="{{ sort }}">
+      <input type="hidden" name="dir" value="{{ direction }}">
+      <input type="hidden" name="per_page" value="{{ per_page }}">
+    {% endif %}
     <button type="submit">Search</button>
   </form>
 </div>

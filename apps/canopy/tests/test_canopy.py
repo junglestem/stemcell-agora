@@ -902,3 +902,176 @@ class HostOnlySessionTests(TestCase):
         canopy = from_agora.get("/", BARE_CANOPY)
         self.assertEqual(canopy.status_code, 302)
         self.assertIn("/login/", canopy["Location"])
+
+
+@override_settings(CANOPY_HOST=HOST, ALLOWED_HOSTS=[HOST, "localhost", "127.0.0.1"])
+class ParityEditorTests(TestCase):
+    """Tranche 2: twin editor, device facets and transport, Minew list fields."""
+
+    def test_the_twin_editor_saves_code_kind_and_description_and_keeps_bounds(self):
+        world = World()
+        self.client.force_login(world.olive)
+        _gateway, device, twin = _plant(world.olive, world.loc_north)
+        services.create_sensor(world.olive, device_id=device.pk, key="temp", twin_id=twin.pk)
+        services.create_metric(world.olive, device_type_key="meter", key="temp", unit="C")
+        saved = self.client.post(
+            f"/registry/twins/{twin.pk}/edit",
+            {
+                "location_id": str(world.loc_north.pk), "code": "tank-1", "label": "North tank",
+                "kind": "tank", "description": "Glycol loop", "active_present": "1", "active": "on",
+            },
+            HTTP_HOST=HOST,
+        )
+        self.assertRedirects(saved, f"/registry/twins/{twin.pk}/", fetch_redirect_response=False)
+        detail = self.client.get(f"/registry/twins/{twin.pk}/", HTTP_HOST=HOST)
+        self.assertContains(detail, "tank-1")
+        self.assertContains(detail, "North tank")
+        self.assertContains(detail, "Glycol loop")
+        self.assertContains(detail, "dev-1 · temp")
+        self.assertEqual(self.client.post(
+            "/registry/thresholds/",
+            {
+                "twin_id": twin.pk, "metric_key": "temp", "lower": "1", "upper": "9",
+                "return_detail": "1",
+            },
+            HTTP_HOST=HOST,
+        ).status_code, 302)
+        detail = self.client.get(saved["Location"], HTTP_HOST=HOST)
+        self.assertContains(detail, "temp")
+        self.assertContains(detail, "1")
+        self.assertContains(detail, "9")
+        moved = self.client.post(
+            f"/registry/twins/{twin.pk}/edit",
+            {
+                "location_id": str(world.loc_south.pk), "code": "tank-1", "label": "North tank",
+                "kind": "tank", "description": "Glycol loop", "active_present": "1", "active": "on",
+            },
+            HTTP_HOST=HOST,
+        )
+        self.assertContains(moved, "location_mismatch", status_code=400)
+
+    def test_device_transport_and_sensor_facet_follow_the_family_role(self):
+        world = World()
+        self.client.force_login(world.olive)
+        gateway, device, twin = _plant(world.olive, world.loc_north)
+        family = services.list_device_types(world.olive)[0]
+        edited = self.client.post(
+            f"/registry/device-types/{family.pk}/edit",
+            {
+                "label": "Meter", "role": "sensor", "default_transport": "webhook",
+                "offline_timeout_minutes": "20", "topic_template": "canopy/dev/{identifier}/up",
+                "active_present": "1", "active": "on",
+            },
+            HTTP_HOST=HOST,
+        )
+        self.assertRedirects(edited, f"/registry/device-types/{family.pk}/", fetch_redirect_response=False)
+        page = self.client.get(edited["Location"], HTTP_HOST=HOST)
+        self.assertContains(page, "Webhook")
+        self.assertContains(page, "canopy/dev/{identifier}/up")
+        saved = self.client.post(
+            f"/registry/devices/{device.pk}/edit",
+            {
+                "name": "North meter", "device_type": "meter", "gateway_id": gateway.pk,
+                "transport": "webhook", "offline_timeout_minutes": "5",
+                "active_present": "1", "active": "on", "control_enabled_present": "1",
+            },
+            HTTP_HOST=HOST,
+        )
+        self.assertRedirects(saved, f"/registry/devices/{device.pk}/", fetch_redirect_response=False)
+        detail = self.client.get(saved["Location"], HTTP_HOST=HOST)
+        self.assertContains(detail, "North meter")
+        self.assertContains(detail, "canopy/dev/dev-1/up")
+        self.assertContains(detail, "Gateway facet")
+        self.assertContains(detail, "Add sensor facet")
+        added = self.client.post(
+            "/registry/sensors/",
+            {
+                "device_id": device.pk, "key": "temp", "twin_id": twin.pk,
+                "return_detail": "1", "detail_pk": device.pk,
+            },
+            HTTP_HOST=HOST,
+        )
+        self.assertRedirects(added, f"/registry/devices/{device.pk}/", fetch_redirect_response=False)
+        self.assertContains(self.client.get(added["Location"], HTTP_HOST=HOST), "temp")
+        south = services.create_twin(world.olive, location_id=world.loc_south.pk, label="South twin")
+        sensor = services.list_sensors(world.olive)[0]
+        refused = self.client.post(
+            f"/registry/devices/{device.pk}/rebind",
+            {"sensor_id": sensor.pk, "twin_id": south.pk},
+            HTTP_HOST=HOST,
+        )
+        self.assertContains(refused, "location_mismatch", status_code=400)
+        narrowed = self.client.post(
+            f"/registry/device-types/{family.pk}/edit",
+            {
+                "label": "Meter", "role": "gateway", "default_transport": "mqtt",
+                "offline_timeout_minutes": "15", "topic_template": "canopy/dev/{identifier}/up",
+                "active_present": "1",
+            },
+            HTTP_HOST=HOST,
+        )
+        self.assertContains(narrowed, "role_mismatch", status_code=400)
+        services.create_device_type(
+            world.olive, key="relay", label="Relay", role="gateway",
+            topic_template="canopy/gw/{identifier}/status",
+        )
+        relay = services.create_device(
+            world.olive, device_type_key="relay", gateway_id=gateway.pk, identifier="gw-dev",
+        )
+        blocked = self.client.get(f"/registry/devices/{relay.pk}/", HTTP_HOST=HOST)
+        self.assertContains(blocked, "no sensor facet")
+        stolen = self.client.post(
+            f"/registry/devices/{relay.pk}/rebind",
+            {"sensor_id": sensor.pk, "twin_id": twin.pk},
+            HTTP_HOST=HOST,
+        )
+        self.assertContains(stolen, "That record is not available.", status_code=400)
+        denied = self.client.post(
+            "/registry/sensors/",
+            {"device_id": relay.pk, "key": "temp", "return_detail": "1", "detail_pk": relay.pk},
+            HTTP_HOST=HOST,
+        )
+        self.assertContains(denied, "role_mismatch", status_code=400)
+        overlap = self.client.post(
+            "/registry/device-types/",
+            {
+                "key": "other", "label": "Other", "role": "sensor", "default_transport": "mqtt",
+                "offline_timeout_minutes": "15", "topic_template": "canopy/{identifier}/#",
+                "registry_page": "1",
+            },
+            HTTP_HOST=HOST,
+        )
+        self.assertContains(overlap, "topic_isolation", status_code=400)
+
+    def test_the_gateway_list_shows_minew_fields_and_sorts_without_an_editor(self):
+        world = World()
+        self.client.force_login(world.olive)
+        services.create_gateway(
+            world.olive, location_id=world.loc_north.pk, identifier="gw-b",
+            hostname="gw-b.lab", zone="Shipping", name="Beta",
+        )
+        services.create_gateway(
+            world.olive, location_id=world.loc_north.pk, identifier="gw-a",
+            hostname="gw-a.lab", zone="Warehouse", name="Alpha",
+        )
+        listed = self.client.get("/administration/gateways/view", HTTP_HOST=HOST)
+        self.assertContains(listed, "Hostname")
+        self.assertContains(listed, "Last seen")
+        self.assertContains(listed, "gw-a.lab")
+        self.assertContains(listed, "Warehouse")
+        self.assertNotContains(listed, "Export")
+        self.assertLess(listed.content.decode().find(">Alpha<"), listed.content.decode().find(">Beta<"))
+        flipped = self.client.get(
+            "/administration/gateways/view", {"sort": "zone", "dir": "asc"}, HTTP_HOST=HOST,
+        )
+        self.assertLess(flipped.content.decode().find(">Beta<"), flipped.content.decode().find(">Alpha<"))
+        gateway = services.list_gateways(world.olive)[0]
+        detail = self.client.get(f"/registry/gateways/{gateway.pk}/", HTTP_HOST=HOST)
+        self.assertContains(detail, gateway.identifier)
+        self.assertNotContains(detail, "Save gateway")
+        narrowed = self.client.get(
+            "/administration/gateways/view", {"q": "warehouse", "per_page": "25"},
+            HTTP_HOST=HOST, HTTP_HX_REQUEST="true",
+        )
+        self.assertContains(narrowed, "gw-a.lab")
+        self.assertNotContains(narrowed, "gw-b.lab")

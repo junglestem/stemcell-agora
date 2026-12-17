@@ -6,11 +6,12 @@ from django.core.management import call_command
 from django.db import connection
 from django.test import TestCase, override_settings
 from django.utils import timezone
+from psycopg.types.json import Jsonb
 
 from apps.access.services import moab_domain_claims
 from apps.moab import document_views, integrations
 from apps.moab.boards.models import Pin
-from apps.moab.read_models import websites
+from apps.moab.read_models import staged, websites
 from apps.outbox.models import OutboxMessage
 from config.testkit import World
 
@@ -87,6 +88,56 @@ class JungleSTEMPortTests(TestCase):
                             for verbs in claims.values()))
         for control in ("theme-item", "display-item", "settings-item", "help-item", "privacy-item", "kiosk-item"):
             self.assertContains(response, f'id="{control}"')
+
+    def test_owner_can_select_and_read_every_source(self):
+        self.client.force_login(self.owner)
+        # Exercise the shared view and grant binding on the test database.
+        with (
+            patch.object(staged, "connections", {"moab_ro": connection}),
+            patch.object(websites, "connections", {"moab_ro": connection}),
+            patch.object(staged.shared, "connections", {"default": connection, "moab_ro": connection}),
+            patch("django.db.transaction.connections", {"default": connection, "moab_ro": connection}),
+        ):
+            response = self.client.get("/", HTTP_HOST=HOST)
+            self.assertEqual(response.status_code, 200)
+            tiles = response.context["selector"]["integrations"]
+            self.assertEqual({tile["state"] for tile in tiles}, {"ready"})
+            scope = document_views.scope_for(self.owner)
+            self.assertEqual({item["key"] for item in integrations.available(scope)}, set().union(*DOMAINS.values()))
+            self.assertEqual(websites.read("http_status", scope).rows[0]["state"], "private-sentinel")
+            for key, surface in staged.SURFACES.items():
+                reader = integrations.get(key)
+                domain = staged.DOMAINS.get(key, "operations")
+                for entity, (dataset, _) in surface.items():
+                    with self.subTest(source=key, entity=entity), connection.cursor() as cursor:
+                        self.assertEqual(reader.read(entity, scope).rows, [])
+                        cursor.execute("""
+                            INSERT INTO facts_endpoint
+                                (integration_key, dataset, org_node_id, rbac_domain, category, public)
+                            VALUES (%s, %s, %s, %s, 'source', false) RETURNING id
+                        """, (key, dataset, self.root.pk, domain))
+                        endpoint = cursor.fetchone()[0]
+                        cursor.executemany("""
+                            INSERT INTO facts_fact (endpoint_id, source_record, observed_at, state, payload)
+                            VALUES (%s, %s, %s, 'settled', %s)
+                        """, [(endpoint, record, timezone.now(), Jsonb([{"uid": record}] if dataset == "grafana_rules" else {"name": record}))
+                              for record in ("first", "second")])
+                        result = reader.read(entity, scope)
+                        self.assertEqual([row["source_record"] for row in result.rows], ["first", "second"])
+                        self.assertEqual(result.source["ref"], f"{key}.{dataset}")
+
+    def test_drawer_omits_integration_without_domain_grant(self):
+        self.client.force_login(self.owner)
+        operations = frozenset({("operations", "read", self.root.pk)})
+        with patch.object(staged.shared, "moab_read_grants", return_value=operations):
+            response = self.client.get("/", HTTP_HOST=HOST)
+            self.assertEqual(response.status_code, 200)
+            self.assertEqual({tile["key"] for tile in response.context["selector"]["integrations"]},
+                             DOMAINS["operations"])
+            scope = document_views.scope_for(self.owner)
+            reader = integrations.get("analytics")
+            self.assertFalse(integrations.readable(reader, scope))
+            self.assertEqual(reader.read("daily_traffic", scope).rows, [])
 
     @override_settings(AGORA_ISSUER="https://agora.ci.jstem.io",
                        SUITE_APPS='[{"id":"moab","origin":"https://moab.ci.jstem.io"},'

@@ -23,6 +23,7 @@ def scope_for(user):
         public_only=not user.is_authenticated,
         operations_read_nodes=nodes,
         integration_keys=keys,
+        fact_grants=grants,
         owner_sub=str(user.pk) if user.is_authenticated else "",
     )
 

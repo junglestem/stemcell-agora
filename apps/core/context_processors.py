@@ -14,7 +14,7 @@ def chrome(request):
     if user is None or not user.is_authenticated:
         return {}
     return {
-        "suite_bar": suite.icon_bar(suite.own_origin(request)),
+        "suite_bar": suite.icon_bar(suite.own_origin(request), current=suite.current_app(request)),
         "chrome_user": {"name": user.get_full_name() or user.email, "email": user.email},
         "logout_url": getattr(settings, "LOGOUT_PATH", "/logout/"),
     }

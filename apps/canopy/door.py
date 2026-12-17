@@ -5,17 +5,18 @@ console, and the break-glass path stay on the Agora host.
 """
 from django.urls import include, path
 
-from apps.core import views as core_views
-
 from . import views
 
 handler403 = "apps.canopy.views.closed"
 handler404 = "apps.canopy.views.missing"
 
 urlpatterns = [
-    path("healthz", core_views.healthz, name="healthz"),
+    path("account/profile", views.my_settings),
     path("", include("apps.accounts.urls")),
+    path("application/help/view", views.help_page, name="app_help_view"),
+    path("", include("apps.core.urls")),
     path("", views.home, name="home"),
+    path("administration/gateways/view", views.manage_gateways, name="admin_gateways_view"),
     path("registry/device-types/", views.create_device_type, name="create_device_type"),
     path("registry/gateways/", views.create_gateway, name="create_gateway"),
     path("registry/devices/", views.create_device, name="create_device"),

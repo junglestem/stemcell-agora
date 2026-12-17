@@ -1,3 +1,4 @@
+import re
 from io import StringIO
 from unittest.mock import patch
 
@@ -10,6 +11,7 @@ from apps.access.services import moab_domain_claims
 from apps.moab import document_views, integrations
 from apps.moab.boards.models import Pin
 from apps.moab.read_models import websites
+from apps.outbox.models import OutboxMessage
 from config.testkit import World
 
 HOST = "moab.ci.jstem.io"
@@ -86,18 +88,73 @@ class JungleSTEMPortTests(TestCase):
         for control in ("theme-item", "display-item", "settings-item", "help-item", "privacy-item", "kiosk-item"):
             self.assertContains(response, f'id="{control}"')
 
+    @override_settings(AGORA_ISSUER="https://agora.ci.jstem.io",
+                       SUITE_APPS='[{"id":"moab","origin":"https://moab.ci.jstem.io"},'
+                                  '{"id":"canopy","origin":"https://canopy.ci.jstem.io"}]')
+    def test_board_chrome_on_the_moab_door(self):
+        self.client.force_login(self.owner)
+        Pin.objects.create(owner_sub=str(self.owner.pk), kind=Pin.INTEGRATION,
+                           title="Website status", sources=["websites"])
+        response = self.client.get("/", HTTP_HOST=HOST, secure=True)
+        self.assertContains(response, 'href="/settings"')
+        for app in ("agora", "moab", "canopy"):
+            href = f"https://{app}.ci.jstem.io/"
+            self.assertContains(response, f'href="{href}" data-app-switcher data-app-id="{app}"')
+            self.assertContains(response, f'class="src suite-destination" href="{href}"')
+        self.assertContains(response, 'data-app-id="moab" aria-current="true"')
+        self.assertContains(response, 'data-source="websites"')
+        for key in ("eraser", "help-viewer-item", "help-overview-item"):
+            self.assertContains(response, f'id="{key}"')
+        for tile in response.context["selector"]["integrations"]:
+            self.assertContains(response, f'/static/{tile["icon"]}')
+        self.assertContains(self.client.get("/settings", HTTP_HOST=HOST), "Change password")
+
+    def test_settings_password_change_preserves_board_session(self):
+        self.client.force_login(self.owner)
+        response = self.client.post("/settings/password/request", HTTP_HOST=HOST)
+        self.assertEqual(response.json()["status"], "accepted")
+        body = OutboxMessage.objects.latest("pk").body
+        code = re.search(r"\b[A-Z2-9]{4}-[A-Z2-9]{4}\b", body).group()
+        response = self.client.post("/settings/password/validate", {"code": code}, HTTP_HOST=HOST)
+        self.assertEqual(response.json()["status"], "valid")
+        password = "a brand new passphrase 77"
+        response = self.client.post("/settings/password/complete", {
+            "code": code, "new_password": password, "confirm_password": password,
+        }, HTTP_HOST=HOST)
+        self.assertEqual(response.json(), {"status": "ok", "message": "Your password has been changed."})
+        self.owner.refresh_from_db()
+        self.assertTrue(self.owner.check_password(password))
+        board = self.client.get("/", HTTP_HOST=HOST)
+        self.assertEqual(board.status_code, 200)
+        self.assertEqual(board.wsgi_request.user, self.owner)
+
+    def test_eraser_position_persists(self):
+        self.client.force_login(self.owner)
+        position = {"x": 20.5, "y": 10}
+        response = self.client.post("/preferences", {"values": {"eraser_position": position}},
+                                    HTTP_HOST=HOST, content_type="application/json")
+        self.assertEqual(response.status_code, 200)
+        response = self.client.get("/preferences", HTTP_HOST=HOST)
+        self.assertEqual(response.json()["preferences"]["eraser_position"], position)
+
     def test_kiosk_catalog_and_direct_reads_are_demo_only(self):
         self.client.force_login(self.owner)
         self.client.post("/kiosk", {"enabled": True}, HTTP_HOST=HOST, content_type="application/json")
         pin = Pin.objects.create(owner_sub=str(self.owner.pk), kind=Pin.INTEGRATION, title="Private pin")
         self.client.post("/logout", HTTP_HOST=HOST)
+        for step in ("request", "validate", "complete"):
+            self.assertRedirects(self.client.post(f"/settings/password/{step}", HTTP_HOST=HOST),
+                                 "/login", fetch_redirect_response=False)
         self.client.post("/kiosk/enter", HTTP_HOST=HOST)
+        for step in ("request", "validate", "complete"):
+            self.assertEqual(self.client.post(f"/settings/password/{step}", HTTP_HOST=HOST).status_code, 403)
         response = self.client.get("/", HTTP_HOST=HOST)
         self.assertEqual(response.status_code, 200)
         self.assertEqual({tile["key"] for tile in response.context["selector"]["integrations"]}, DEMO)
         self.assertNotContains(response, 'id="settings-item"')
         self.assertNotContains(response, 'id="kiosk-item"')
         self.assertNotContains(response, "Private pin")
+        self.assertNotContains(response, 'id="selector-suite"')
         self.assertEqual(self.client.get(f"/pins/{pin.pk}", HTTP_HOST=HOST).status_code, 404)
 
         scope = document_views.scope_for(response.wsgi_request.user)

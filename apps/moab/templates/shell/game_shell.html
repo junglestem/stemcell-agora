@@ -1,6 +1,14 @@
 {% extends "shell/base.html" %}
 {% load static %}
 {% block topbar %}
+    {% if signed_in %}
+    <div id="app-switcher" class="app-switcher">
+      <nav class="app-bar" aria-label="Suite apps">
+        {% for t in suite_bar %}{% if t.adopted %}<a class="app-tile" href="{{ t.href }}" data-app-switcher data-app-id="{{ t.id }}"{% if t.id == "moab" %} aria-current="true" title="{{ t.name }} (this app)"{% else %} target="_blank" rel="noopener" title="{{ t.name }}" aria-label="{{ t.name }} (opens in a new tab)"{% endif %}><img src="{% static t.icon %}" alt="" width="20" height="20"{% if t.on_dark %} class="on-dark"{% endif %}><span>{{ t.name }}</span></a>{% else %}<a class="app-tile-off" href="{{ t.href }}" data-app-id="{{ t.id }}" target="_blank" rel="noopener" title="{{ t.name }}: not adopted. Learn more on junglestem.com" aria-label="{{ t.name }} (not adopted; opens junglestem.com in a new tab)"><img src="{% static t.icon %}" alt="" width="20" height="20"{% if t.on_dark %} class="on-dark"{% endif %}><span>{{ t.name }}</span></a>{% endif %}{% endfor %}
+      </nav>
+    </div>
+    {% endif %}
+
 <div id="profile" class="profile">
   <button type="button" id="profile-button" class="avatar" aria-haspopup="menu" aria-expanded="false" aria-controls="profile-menu" aria-label="Account menu">{{ username|slice:":1"|upper }}</button>
   <div id="profile-menu" class="profile-pop" role="menu" aria-label="Account" hidden>
@@ -12,7 +20,7 @@
       <div class="profile-sep" role="separator"></div>
       <button type="button" id="theme-item" role="menuitem" class="mi" aria-haspopup="menu" aria-expanded="false" aria-controls="theme-menu"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/></svg>Theme<svg class="chev" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg></button>
       <button type="button" id="display-item" role="menuitem" class="mi" aria-haspopup="menu" aria-expanded="false" aria-controls="display-menu"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3a9 9 0 1 0 0 18c1 0 1.5-.7 1.5-1.5 0-.4-.2-.8-.4-1.1-.3-.4-.4-.7-.4-1.1 0-.8.7-1.5 1.5-1.5H16a5 5 0 0 0 5-5c0-4.4-4-8-9-8z"/><circle cx="7.5" cy="11" r="1"/><circle cx="10" cy="7" r="1"/><circle cx="14.5" cy="7" r="1"/></svg>Display theme<svg class="chev" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg></button>
-      {% if signed_in %}<a id="settings-item" role="menuitem" class="mi" href="{{ settings_url }}"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M9.671 4.136a2.34 2.34 0 0 1 4.659 0 2.34 2.34 0 0 0 3.319 1.915 2.34 2.34 0 0 1 2.33 4.033 2.34 2.34 0 0 0 0 3.831 2.34 2.34 0 0 1-2.33 4.033 2.34 2.34 0 0 0-3.319 1.915 2.34 2.34 0 0 1-4.659 0 2.34 2.34 0 0 0-3.32-1.915 2.34 2.34 0 0 1-2.33-4.033 2.34 2.34 0 0 0 0-3.831A2.34 2.34 0 0 1 6.35 6.051a2.34 2.34 0 0 0 3.319-1.915"/><circle cx="12" cy="12" r="3"/></svg>My Settings</a>{% endif %}
+      {% if signed_in %}<a id="settings-item" role="menuitem" class="mi" href="{% url 'shell:settings' %}"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M9.671 4.136a2.34 2.34 0 0 1 4.659 0 2.34 2.34 0 0 0 3.319 1.915 2.34 2.34 0 0 1 2.33 4.033 2.34 2.34 0 0 0 0 3.831 2.34 2.34 0 0 1-2.33 4.033 2.34 2.34 0 0 0-3.319 1.915 2.34 2.34 0 0 1-4.659 0 2.34 2.34 0 0 0-3.32-1.915 2.34 2.34 0 0 1-2.33-4.033 2.34 2.34 0 0 0 0-3.831A2.34 2.34 0 0 1 6.35 6.051a2.34 2.34 0 0 0 3.319-1.915"/><circle cx="12" cy="12" r="3"/></svg>My Settings</a>{% endif %}
       {% if not party_gated %}<button type="button" id="party-item" role="menuitemcheckbox" class="mi mi-row" aria-checked="false" data-sound-on="{% static 'shell/audio/party-on.mp3' %}" data-sound-off="{% static 'shell/audio/party-off.mp3' %}" data-sound-click="{% static 'shell/audio/rocker-click.wav' %}"><svg class="ico ico-clown" viewBox="0 0 24 24" aria-hidden="true"><circle cx="4" cy="11.4" r="1.8"/><circle cx="3.9" cy="7.2" r="1.8"/><circle cx="6.6" cy="4.2" r="1.8"/><circle cx="20" cy="11.4" r="1.8"/><circle cx="20.1" cy="7.2" r="1.8"/><circle cx="17.4" cy="4.2" r="1.8"/><circle cx="12" cy="14" r="7"/><path d="M9.2 11.2h.01M14.8 11.2h.01"/><circle cx="12" cy="14.4" r="2.1"/><path d="M8.2 17.5c1.9 3 5.7 3 7.6 0"/><path class="slash" d="M3 3l18 18"/></svg>Party Mode</button>{% endif %}
       {% if is_admin %}<button type="button" id="kiosk-item" role="menuitemcheckbox" class="mi mi-row" aria-checked="{{ kiosk_on|yesno:'true,false' }}" data-url="{% url 'shell:kiosk' %}" data-state-url="{% url 'shell:kiosk_state' %}"><svg class="ico ico-eye" viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/><path class="slash" d="M3 3l18 18"/></svg>Kiosk mode</button>{% endif %}
       <div class="profile-sep" role="separator"></div>
@@ -45,12 +53,15 @@
       <div id="selector-panel" class="selector-panel" role="group" aria-label="Data sources" inert>
         <div class="drawer-body">
         {# Trays (#318): each of the three sections is its own recessed tray (no divider lines between them) with a small quiet centered label at its head, which also names the section's group. #}
+        {% if suite_bar %}
         <section class="selector-tray">
         <p class="selector-label" id="selector-suite-label">Agora Business Suite</p>
-        <div class="selector-grid" id="selector-suite" data-group="suite" role="group" aria-labelledby="selector-suite-label">{% for s in selector.suite %}
-          <button type="button" class="src{% if s.state != 'ready' %} unavail{% endif %}" draggable="true" data-key="{{ s.key }}" data-state="{{ s.state }}" aria-pressed="{{ s.selected|yesno:'true,false' }}" data-hue="{{ s.hue }}"{% if s.state != "ready" %} aria-disabled="true"{% endif %} title="{{ s.title }}"><img src="{% static s.icon %}" alt="" width="40" height="40"{% if s.on_dark %} class="on-dark"{% endif %} draggable="false"><span class="src-label">{{ s.name }}</span></button>{% endfor %}
+        <div class="selector-grid" id="selector-suite" data-group="suite" role="group" aria-labelledby="selector-suite-label">{% for t in suite_bar %}{% if t.adopted %}
+          <a class="src suite-destination" href="{{ t.href }}"{% if t.id == "moab" %} aria-current="page"{% endif %} draggable="false"><img draggable="false" src="{% static t.icon %}" alt="" width="40" height="40"{% if t.on_dark %} class="on-dark"{% endif %}><span class="src-label">{{ t.name }}</span></a>
+        {% endif %}{% endfor %}
         </div>
         </section>
+        {% endif %}
         <section class="selector-tray">
         <p class="selector-label" id="selector-integrations-label">App Integrations</p>
         <div class="selector-grid" id="selector-integrations" data-group="integrations" role="group" aria-labelledby="selector-integrations-label">{% for i in selector.integrations %}
@@ -116,6 +127,26 @@
     </form>
   </div>
 
+  <button type="button" id="eraser" class="eraser" aria-label="Erase the board" title="Erase" data-pound="{% static 'shell/audio/eraser-pound.mp3' %}">
+    <svg class="eraser-art" viewBox="0 0 126 52" focusable="false" aria-hidden="true">
+      <defs><mask id="eraser-logo-mask" maskUnits="userSpaceOnUse" x="19" y="3" width="88" height="29" style="mask-type:alpha"><image href="{% static 'shell/img/junglestem-logo.png' %}" x="19" y="3" width="88" height="29" preserveAspectRatio="xMidYMid meet"/></mask></defs>
+      <rect x="1" y="4" width="124" height="46" rx="8" fill="#19191b"/>
+      <rect x="3" y="2" width="120" height="46" rx="7" fill="#c8a878"/>
+      <rect x="3" y="2" width="120" height="46" rx="7" fill="none" stroke="#a8895a" stroke-width="1.2"/>
+      <rect x="7" y="5" width="112" height="40" rx="5" fill="#dec493"/>
+      <rect x="7" y="5" width="112" height="40" rx="5" fill="none" stroke="#b99c68" stroke-width="1"/>
+      <g stroke="#c3a26e" stroke-width="1.1" fill="none" opacity=".75">
+        <path d="M9 14 Q63 11 117 14"/><path d="M9 38 Q63 41 117 38"/>
+        <path d="M9 20 Q63 18 117 20" opacity=".5"/><path d="M9 32 Q63 34 117 32" opacity=".5"/>
+      </g>
+      <ellipse cx="94" cy="17" rx="4.4" ry="1.9" fill="none" stroke="#bd9c64" stroke-width="1" opacity=".8"/>
+      <rect x="19" y="3" width="88" height="29" fill="#191919" mask="url(#eraser-logo-mask)"/>
+      {# #491: bold black inlay like the wordmark. The explicit stroke matters: shell.css gives every svg stroke:currentColor at 1.8, which the text would inherit as a pale outline (the "glow") on the dark theme. #}
+      <text class="eraser-label" x="63" y="41.5" text-anchor="middle" textLength="58" lengthAdjust="spacing" fill="#191919" stroke="#191919" stroke-width=".55" stroke-linejoin="round" font-family="Montserrat, 'Avenir Next', 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11.5" font-weight="900">ERASER</text>
+      <g fill="#f2f3e6" opacity=".5"><circle cx="18" cy="12" r="1.2"/><circle cx="106" cy="40" r="1.3"/><circle cx="34" cy="42" r="1"/></g>
+    </svg>
+    <span class="eraser-dust" aria-hidden="true"></span>
+  </button>
   <div id="upload-dialog" class="upload-dialog help-viewer" hidden>
     <section class="upload-panel help-panel" role="dialog" aria-modal="true" aria-labelledby="upload-title" tabindex="-1" data-url="{% url 'shell:document_upload' %}" data-accept="{{ documents.accept }}" data-refused="{{ documents.refused }}" data-file-limit="{{ documents.limits.file_bytes }}" data-quota-full="{{ documents.quota_full }}">
       <header class="help-bar">
@@ -149,4 +180,5 @@
   <script src="{% static 'shell/board-view.js' %}"></script>
   <script src="{% static 'shell/pins.js' %}"></script>
   <script src="{% static 'shell/shell.js' %}"></script>
+  <script src="{% static 'shell/eraser.js' %}"></script>
 {% endblock %}

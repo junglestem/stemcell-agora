@@ -1080,3 +1080,5 @@ body.help-open { overflow:hidden; }
   .dialup-line:last-child:not([data-done="true"]) .dialup-say::after { content:"\2588"; margin-left:.25rem; animation:dialup-blink 1s steps(2, start) infinite; }  /* the cursor, on the line in progress */
   @keyframes dialup-blink { to { visibility:hidden; } }
 }
+
+.suite-destination { cursor:pointer; text-decoration:none; color:var(--text); }

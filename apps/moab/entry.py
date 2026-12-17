@@ -1,10 +1,11 @@
 """The Moab door uses the instance account and session."""
 import json
+import math
 from functools import wraps
 from pathlib import Path
 
 from django import forms
-from django.conf import settings
+from django.contrib.auth import update_session_auth_hash
 from django.core.exceptions import PermissionDenied
 from django.db import router, transaction
 from django.http import Http404, JsonResponse
@@ -92,9 +93,35 @@ def login(request):
 @require_POST
 @sensitive_post_parameters("code", "new_password", "confirm_password")
 def login_reset(request, step):
+    return _reset_password(request, step, request.POST.get("email", "").strip())
+
+
+@never_cache
+@require_entry
+@require_safe
+def settings_page(request):
+    if not request.user.is_authenticated:
+        raise PermissionDenied
+    return render(request, "shell/settings.html", {
+        "account_email": request.user.email,
+        "scope": document_views.scope_for(request.user),
+        "reset_unavailable": RESET_UNAVAILABLE,
+    })
+
+
+@never_cache
+@require_entry
+@require_POST
+@sensitive_post_parameters("code", "new_password", "confirm_password")
+def settings_password(request, step):
+    if not request.user.is_authenticated:
+        raise PermissionDenied
+    return _reset_password(request, step, request.user.email, keep_session=True)
+
+
+def _reset_password(request, step, email, *, keep_session=False):
     if step not in {"request", "validate", "complete"}:
         raise Http404
-    email = request.POST.get("email", "").strip()
     code = request.POST.get("code", "")[:1024]
     password = request.POST.get("new_password", "")
     policy = {"audience": "moab", "entitled": _entitled}
@@ -120,7 +147,13 @@ def login_reset(request, step):
         return _invalid("That code did not work. Check it, or ask for a new one.", error="invalid_code")
     except accounts.PasswordRejected as exc:
         return _invalid(" ".join(exc.messages) or "That password was not accepted.", error="invalid_password")
-    return JsonResponse({"status": "ok", "message": "Your password has been changed. Sign in."})
+    message = "Your password has been changed."
+    if keep_session:
+        request.user.refresh_from_db(fields=["password"])
+        update_session_auth_hash(request, request.user)
+    else:
+        message += " Sign in."
+    return JsonResponse({"status": "ok", "message": message})
 
 
 def _invalid(message, error="invalid_request"):
@@ -227,6 +260,12 @@ def preferences(request):
             and type(volume["level"]) is int and 0 <= volume["level"] <= 10
             and isinstance(volume["muted"], bool)):
         allowed["game_volume"] = volume
+    position = values.get("eraser_position")
+    if isinstance(position, dict) and set(position) == {"x", "y"} and all(
+        type(value) in (int, float) and -100_000 <= value <= 100_000 and math.isfinite(value)
+        for value in position.values()
+    ):
+        allowed["eraser_position"] = {key: round(value, 1) for key, value in position.items()}
     alias = router.db_for_write(UserPreference)
     with transaction.atomic(using=alias):
         row, _ = UserPreference.objects.select_for_update().get_or_create(user_sub=str(request.user.pk))
@@ -243,6 +282,22 @@ INTEGRATION_NAMES = {
     "prism": "PRISM", "proxmox": "Proxmox", "quickbooks": "QuickBooks", "render": "Render",
     "square": "Square", "unifi_home": "UniFi Home", "websites": "Websites",
 }
+ICON_NAMES = {"godaddy": "domains", "cpanel": "hosting", "porkbun": "registrar", "unifi_home": "unifi"}
+ON_DARK_ICONS = {"prism", "square", "github", "render", "godaddy", "plaid", "proxmox"}
+
+
+def integration_mark(key):
+    name = ICON_NAMES.get(key, key)
+    extension = "png" if key == "prism" else "svg"
+    return {
+        "key": key,
+        "name": INTEGRATION_NAMES[key],
+        "icon": f"shell/img/integrations/{name}.{extension}",
+        "on_dark": key in ON_DARK_ICONS,
+        "hue": 7,
+    }
+
+
 DISPLAY_THEMES = {"standard": "Standard", "showcase": "Showcase", "editorial": "Editorial", "compact": "Compact"}
 
 
@@ -270,14 +325,17 @@ def index(request):
             continue
         item = offered.get(key)
         tiles.append({
-            "key": key, "name": name, "title": item["description"] if item else "Query reader unavailable",
-            "state": "ready" if item else "unavailable", "hue": 7, "monogram": name[:2].upper(),
+            **integration_mark(key), "default_name": name, "title": item["description"] if item else "Query reader unavailable",
+            "state": "ready" if item else "unavailable",
             "demo": scope.public_only and key in {"plaid", "quickbooks", "websites"},
         })
+    pins = query_views.shelf(scope.owner_sub) if account else []
+    for pin in pins:
+        pin["marks"] = [integration_mark(key) for key in pin["sources"] if key in scope.integration_keys and key in INTEGRATION_NAMES]
     return render(request, "shell/game_shell.html", {
         "selector": {
             "integrations": tiles, "saved_views": account,
-            "views": query_views.shelf(scope.owner_sub) if account else [],
+            "views": pins,
         } if tiles or account else None,
         "signed_in": account,
         "username": request.user.name if account else "jungleSTEM Demo",
@@ -287,7 +345,6 @@ def index(request):
         "party": saved.get("party", False) if account else None,
         "preferences": {"values": saved},
         "email": request.user.email if account else "",
-        "settings_url": settings.AGORA_ISSUER + "/account/profile",
         "theme_choices": (("system", "System"), ("light", "Light"), ("dark", "Dark")),
         "display_theme": saved.get("display_theme", "showcase"),
         "display_theme_choices": DISPLAY_THEMES.items(),

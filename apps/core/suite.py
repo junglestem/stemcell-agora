@@ -180,6 +180,34 @@ def current_app(request) -> str:
     return "canopy" if getattr(request, "urlconf", None) == "apps.canopy.door" else SELF_ID
 
 
+def door_id(request) -> str:
+    """The door this request is being served on: agora, moab, or canopy.
+
+    The suite bar's current tile uses `current_app` (Agora stays current on its own door). The tab icon uses this,
+    because a Canopy or Moab page that shares the Agora layout must not wear Agora's favicon."""
+    urlconf = getattr(request, "urlconf", None)
+    if urlconf == "apps.canopy.door":
+        return "canopy"
+    if urlconf == "apps.moab.door":
+        return "moab"
+    return SELF_ID
+
+
+# Tab icons, one per door, the same marks as the suite switcher (`BAR`). Agora's file is the 32px temple on the dark
+# surface: the switcher asset is a white temple on transparency (`on_dark`) and disappears on a light browser tab.
+# Canopy's is the tree SVG itself. Moab's shell does not use this layout; it links `shell/img/favicon.svg`, which is
+# the same bytes as `suite-moab.svg`. A Moab request that does render this layout still gets the mesa, not the temple.
+TAB_ICONS = {
+    "agora": {"href": "core/img/favicon-32.png", "type": "image/png", "sizes": "32x32", "apple": "core/img/apple-touch-icon.png"},
+    "moab": {"href": "core/img/suite-moab.svg", "type": "image/svg+xml", "sizes": "", "apple": ""},
+    "canopy": {"href": "core/img/suite-canopy.svg", "type": "image/svg+xml", "sizes": "", "apple": ""},
+}
+
+
+def tab_icon(app_id: str) -> dict:
+    return TAB_ICONS.get(app_id, TAB_ICONS[SELF_ID])
+
+
 def own_origin(request) -> str:
     """This deployment's origin as the extension sees it, canonicalised exactly as a configured origin is (case, default port, trailing slash), so a registry entry
     that names the deployment's own origin compares equal to an entry that names none. "" if the request's host does not parse."""

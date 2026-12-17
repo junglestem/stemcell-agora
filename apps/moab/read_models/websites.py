@@ -95,17 +95,21 @@ def _row(entity: str, site: site_table.Site, value: dict) -> dict:
 
 
 def readable(scope):
-    return "moab_ro" in connections and scope.can_read("devops", public=True) and (scope.public_only or bool(scope.operations_read_nodes))
+    if scope.public_only:
+        return KEY in scope.integration_keys
+    return "moab_ro" in connections and bool(scope.operations_read_nodes)
 
 
 def read(entity, scope):
     if not readable(scope):
         return integrations.EntityRead(rows=[], source=None)
+    if scope.public_only:
+        return integrations.EntityRead(rows=list(SAMPLE.get(entity, ())), source=None)
     now = utcnow()
     dataset = "verdict" if entity == "verdict" else "http"
     records = shared.moab_website_facts(
         dataset=dataset, since=now - timedelta(days=HISTORY_DAYS),
-        read_nodes=scope.operations_read_nodes, public_only=scope.public_only,
+        read_nodes=scope.operations_read_nodes,
     )
     by_slug = {site.slug: site for site in site_table.SITES}
     rows = []

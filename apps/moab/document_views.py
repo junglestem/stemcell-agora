@@ -14,12 +14,15 @@ from .scope import Scope
 
 
 def scope_for(user):
-    nodes = shared.moab_operations_read_nodes(user)
+    grants = shared.moab_read_grants(user)
+    nodes = frozenset(node for domain, _, node in grants if domain == "operations")
+    keys = shared.moab_integration_keys(grants, demo_owner_sub=None if user.is_authenticated else documents.DEMO_OWNER)
     return Scope(
         "owner" if user.is_authenticated else "anonymous",
         frozenset({"devops"}) if nodes or not user.is_authenticated else frozenset(),
         public_only=not user.is_authenticated,
         operations_read_nodes=nodes,
+        integration_keys=keys,
         owner_sub=str(user.pk) if user.is_authenticated else "",
     )
 
@@ -29,8 +32,7 @@ def _owner(scope):
     return documents.DEMO_OWNER if scope.public_only else scope.owner_sub
 
 
-def drawer_for(user):
-    scope = scope_for(user)
+def drawer_for(scope):
     return {
         "documents": documents.listing(scope, kiosk=scope.public_only),
         "can_upload": True,
@@ -44,7 +46,7 @@ def drawer_for(user):
 
 
 def _reply(request, extra, status=200):
-    drawer = drawer_for(request.user)
+    drawer = drawer_for(scope_for(request.user))
     html = render_to_string("shell/_documents_grid.html", {"documents": drawer, "can_upload": True}, request=request)
     return JsonResponse({
         **extra, "grid_html": html, "usage": drawer["usage"],

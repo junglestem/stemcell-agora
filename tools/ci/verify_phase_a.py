@@ -180,7 +180,7 @@ def main():
         assert connection.execute("""
             SELECT org_node_id, rbac_domain, enabled
             FROM collector_integration WHERE integration_key = 'websites'
-        """).fetchone() == (node, "operational", False)
+        """).fetchone() == (node, "operations", False)
     with psycopg.connect(urls["agora_collector"]) as connection:
         for dataset, domain, published, record in (
             ("http", "operational", True, "public"),
@@ -199,15 +199,15 @@ def main():
     manage("shell", "-c", (
         "from datetime import timedelta; from django.utils.timezone import now; "
         "from apps.accounts.services import get_by_email; "
-        "from apps.commondata.services import moab_operations_read_nodes, moab_website_facts; "
+        "from apps.commondata.services import moab_read_grants, moab_website_facts; "
         "since = now()-timedelta(days=1); "
-        "nodes = moab_operations_read_nodes(get_by_email('owner@example.test')); "
+        "grants = moab_read_grants(get_by_email('owner@example.test')); "
+        "nodes = {node for domain, verb, node in grants if (domain, verb) == ('operations', 'read')}; "
         "assert [row[0] for row in moab_website_facts(dataset='http', since=since, "
-        "read_nodes=nodes, public_only=True)] == ['public']; "
-        "assert moab_website_facts(dataset='verdict', since=since, read_nodes=nodes, public_only=True) == []; "
+        "read_nodes=nodes)] == ['public']; "
         "assert [row[0] for row in moab_website_facts(dataset='verdict', since=since, "
-        "read_nodes=nodes, public_only=False)] == ['private operations']; "
-        "assert moab_website_facts(dataset='verdict', since=since, read_nodes=(), public_only=False) == []"
+        "read_nodes=nodes)] == ['private operations']; "
+        "assert moab_website_facts(dataset='verdict', since=since, read_nodes=()) == []"
     ), env=web)
 
     with psycopg.connect(administrator_url, autocommit=True) as connection:

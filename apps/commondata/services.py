@@ -99,7 +99,7 @@ def bind_fact_grants(cursor, claims, *, public_only=False):
     )
 
 
-def moab_operations_read_nodes(actor):
+def moab_read_grants(actor):
     """Resolve the actor's Moab D6 claims within the deployment tenant."""
     grants = resolve_grants(access.moab_domain_claims(actor))
     if not grants:
@@ -108,11 +108,28 @@ def moab_operations_read_nodes(actor):
     if tenant is None or not tenant.is_active:
         return frozenset()
     nodes = {node for node, _, owner in tenancy.active_graph() if owner == tenant.pk}
-    return frozenset(node for domain, verb, node in grants
-                     if domain == "operations" and verb == "read" and node in nodes)
+    return frozenset((domain, verb, node) for domain, verb, node in grants
+                     if verb == "read" and node in nodes)
 
 
-def moab_website_facts(*, dataset, since, read_nodes, public_only):
+def moab_integration_keys(grants, *, demo_owner_sub=None):
+    """Read only catalog metadata, filtered by D6 units or the demo catalog's owner."""
+    tenant = tenancy.deployment_tenant()
+    if not tenant or not tenant.is_active:
+        return frozenset()
+    nodes = {node for node, _, owner in tenancy.active_graph() if owner == tenant.pk}
+    with connections[settings.AGORA_DB_ALIAS].cursor() as cursor:
+        cursor.execute("""
+            SELECT integration_key, org_node_id, public.fact_domain_key(rbac_domain), demo_owner_sub
+            FROM public.collector_integration WHERE org_node_id = ANY(%s::uuid[])
+        """, (list(nodes),))
+        return frozenset(
+            key for key, node, domain, demo in cursor.fetchall()
+            if (demo == demo_owner_sub if demo_owner_sub else (domain, "read", node) in grants)
+        )
+
+
+def moab_website_facts(*, dataset, since, read_nodes):
     """Read the deployment's Website facts through the dedicated shared role."""
     if dataset not in {"http", "verdict"} or "moab_ro" not in connections:
         return []
@@ -120,18 +137,12 @@ def moab_website_facts(*, dataset, since, read_nodes, public_only):
     if tenant is None or not tenant.is_active:
         return []
     nodes = {node for node, _, owner in tenancy.active_graph() if owner == tenant.pk}
-    if public_only:
-        root = tenancy.root_of(tenant).pk
-        if root not in nodes:
-            return []
-        anchors = [root]
-    else:
-        nodes.intersection_update(read_nodes)
-        anchors = sorted(nodes)
+    nodes.intersection_update(read_nodes)
+    anchors = sorted(nodes)
     if not nodes:
         return []
     with transaction.atomic(using="moab_ro"), connections["moab_ro"].cursor() as cursor:
-        bind_fact_grants(cursor, {"operations": {"read": anchors}}, public_only=public_only)
+        bind_fact_grants(cursor, {"operations": {"read": anchors}})
         cursor.execute(
             """SELECT source_record, observed_at, staged_at, payload
                FROM public.v_shared_facts

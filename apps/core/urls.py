@@ -10,5 +10,4 @@ urlpatterns = [
     path("application/help/view", RedirectView.as_view(pattern_name="core:app_help_view", permanent=True)),
     path("help/", views.app_help_view, name="app_help_view"),
     path("help/schema/", views.schema_dictionary, name="schema_dictionary"),
-    path("help/runbooks/", views.runbooks, name="runbooks"),
 ]

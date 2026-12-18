@@ -31,14 +31,6 @@ def schema_dictionary(request):
     return render(request, "core/schema.html", {"entries": guides.schema_dictionary()})
 
 
-@login_required
-@never_cache
-@require_safe
-def runbooks(request):
-    """Steps of each published process, read from the definition when the page opens."""
-    return render(request, "core/runbooks.html", {"books": guides.runbooks()})
-
-
 def permission_denied(request, exception=None):
     return render(request, "core/error.html", {"title": "Not permitted", "message": "You do not have access to this."}, status=403)
 

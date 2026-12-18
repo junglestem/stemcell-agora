@@ -34,6 +34,7 @@ urlpatterns = [
     path("units/pattern/delete/", views.pattern_delete, name="pattern_delete"),
     path("system/audit/", views.tenant_audit, name="tenant_audit"),
     path("system/logs/", views.logs_view, name="logs"),
+    path("help/runbooks/", views.runbooks, name="runbooks"),
     re_path(r"^(?P<rest>(?:sites|companies|people|audit|logs)/.*)$", views.legacy_section),
     # Old tenant-prefixed bookmarks go through the same route mapping.
     re_path(r"^t/(?P<slug>[-\w]+)/(?P<rest>.*)$", views.legacy_tenant_prefix, name="legacy_tenant_prefix"),

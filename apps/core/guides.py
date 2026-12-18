@@ -1,7 +1,8 @@
-"""Get Help pages that are read from the running deployment, not from a stored copy.
+"""Helpers the shared shell uses when a page renders. Nothing here is written back.
 
-The schema dictionary walks the installed models when the page renders. Runbooks walk the
-published process definitions the same way. Nothing here is written back.
+The schema dictionary walks the installed models. `steps_from_bpmn` turns one process
+definition into an ordered step list. The workflow app calls it from its services seam
+when the runbooks page renders.
 """
 import xml.etree.ElementTree as ET
 
@@ -102,26 +103,3 @@ def steps_from_bpmn(xml_text):
         if node_id not in seen:
             ordered.append(node)
     return ordered
-
-
-def runbooks():
-    """The latest published version of each process, read when the page renders."""
-    if not apps.is_installed("apps.workflow"):
-        return []
-    from apps.workflow.models import ProcessDefinition
-
-    latest = {}
-    published = ProcessDefinition.objects.filter(status=ProcessDefinition.PUBLISHED).order_by("key", "-version")
-    for row in published:
-        latest.setdefault(row.key, row)
-    books = []
-    for key in sorted(latest):
-        row = latest[key]
-        books.append({
-            "key": row.key,
-            "version": row.version,
-            "process_id": row.process_id,
-            "steps": steps_from_bpmn(row.bpmn_xml),
-            "readable": bool(row.bpmn_xml.strip()),
-        })
-    return books

@@ -126,7 +126,7 @@ def shell(request):
     guides = [
         link("User guide", "core:app_help_view", icon="book"),
         link("Schema and data dictionary", "core:schema_dictionary", icon="table"),
-        link("Runbooks", "core:runbooks", icon="checklist"),
+        link("Runbooks", "console:runbooks", icon="checklist"),
     ]
     bottom.append(group("Get Help", guides, "ask"))
     bottom.append(link(

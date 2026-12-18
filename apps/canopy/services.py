@@ -477,26 +477,37 @@ def create_gateway(
 
 
 def gateway_for_write(user, pk, request=None, *, lock=False, delete=False):
+    """Observe edit and delete. Canopy keeps this on the operator admin.
+
+    For an Agora user that is the tenant owner at this location. Break-glass
+    is that tier. A tenant administrator holds the data verbs and still does not.
+    """
     gateways = _gateways(user, request)
     if lock:
         gateways = gateways.select_for_update()
     row = gateways.filter(pk=pk).first()
     if row is None:
         raise Missing
-    _require_location(
+    loc = _require_location(
         user, request, row.location_id, write=True,
         permission="data.delete" if delete else "data.update",
     )
+    if _tier_at(user, request, loc) != "tenant_owner":
+        raise Missing
     return row
 
 
 def update_gateway(user, pk, *, name, hostname, zone, request=None):
-    with _atomic(Gateway):
-        row = gateway_for_write(user, pk, request, lock=True)
-        row.name = _bounded_text(name, 255)
-        row.hostname = _bounded_text(hostname, 255) or row.identifier
-        row.zone = _zone(zone)
-        row.save(update_fields=["name", "hostname", "zone"])
+    try:
+        with _atomic(Gateway):
+            row = gateway_for_write(user, pk, request, lock=True)
+            row.name = _bounded_text(name, 255)
+            row.hostname = _bounded_text(hostname, 255) or row.identifier
+            row.zone = _zone(zone)
+            row.save(update_fields=["name", "hostname", "zone"])
+    except IntegrityError as exc:
+        raise Refused("duplicate") from exc
+    return row
 
 
 def delete_gateway(user, pk, request=None):

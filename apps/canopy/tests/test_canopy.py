@@ -1656,10 +1656,9 @@ class ObserveGatewaySlideOverTests(StaticLiveServerTestCase, RealCommitTestCase)
         page.get_by_role("button", name="Sign in", exact=True).click()
         sidebar = page.locator(".shell-sidebar")
         expect(sidebar).to_be_visible()
-        configure = sidebar.locator("details").filter(has=page.locator("summary[title='Configure']"))
-        configure.locator("summary[title='Configure']").click()
-        configure.locator("summary[title='Telemetry']").click()
-        configure.locator(f'a[href="{list_path}"]').click()
+        sidebar.locator('summary[title="Monitor & Manage"]').click()
+        sidebar.locator('summary[title="Telemetry"]').click()
+        sidebar.locator(f'a[href="{list_path}"]').click()
         expect(page.locator("h1")).to_contain_text("Gateways")
         # The heading arrives with the HTML. The search form's HTMX listeners arrive with the defer script.
         page.wait_for_function(

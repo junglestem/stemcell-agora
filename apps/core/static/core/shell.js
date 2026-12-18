@@ -108,13 +108,38 @@
       if (root && window.htmx) window.htmx.process(root);
     }
 
+    // The HTMX controls update #registry-results and leave the address bare, so the
+    // refresh has to read their search, sort, page size, and page.
+    function listAddress() {
+      const params = new URLSearchParams();
+      const search = document.getElementById("registry-search");
+      const state = document.getElementById("registry-table-state");
+      const sort = document.getElementById("registry-table-sort");
+      const pageField = document.getElementById("registry-table-page");
+      const sortField = sort && sort.querySelector('[name="sort"]');
+      const dirField = sort && sort.querySelector('[name="dir"]');
+      const perPage = state && state.querySelector('[name="per_page"]');
+      const queryField = state && state.querySelector('[name="q"]');
+      const q = search ? search.value : queryField ? queryField.value : "";
+      if (q) params.set("q", q);
+      if (sortField && sortField.value) params.set("sort", sortField.value);
+      if (dirField && dirField.value) params.set("dir", dirField.value);
+      if (perPage && perPage.value) params.set("per_page", perPage.value);
+      if (pageField && pageField.value) params.set("page", pageField.value);
+      const query = params.toString();
+      return query ? `${location.pathname}?${query}` : location.pathname;
+    }
+
     async function refreshList() {
       const results = document.getElementById("registry-results");
-      if (!results) return;
-      const listed = await fetch(location.href, { headers: { "HX-Request": "true" }, credentials: "same-origin" });
-      if (!listed.ok) return;
-      results.innerHTML = await listed.text();
-      activateInserted(results);
+      if (!results) return false;
+      const listed = await fetch(listAddress(), { headers: { "HX-Request": "true" }, credentials: "same-origin" });
+      if (!listed.ok) return false;
+      const fresh = document.getElementById("registry-results");
+      if (!fresh) return false;
+      fresh.innerHTML = await listed.text();
+      activateInserted(fresh);
+      return true;
     }
 
     async function openDetail(url, signal) {
@@ -166,9 +191,11 @@
         const results = document.getElementById("registry-results");
         const next = page.getElementById("registry-results");
         if (results && next && response.ok) {
-          results.replaceWith(next);
-          activateInserted(next);
-          detail.close();
+          if (await refreshList()) {
+            detail.close();
+            return;
+          }
+          location.assign(response.url || form.action);
           return;
         }
         location.assign(response.url || form.action);

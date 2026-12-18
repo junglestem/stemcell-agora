@@ -7,6 +7,8 @@
   <input type="hidden" name="sort" value="{{ sort }}">
   <input type="hidden" name="dir" value="{{ direction }}">
 </div>
+{# Outside #registry-table-state so a sort link does not send the current page. #}
+<input type="hidden" id="registry-table-page" name="page" value="{{ results.number }}">
 {% endif %}
 <div class="registry-table">
   <table>

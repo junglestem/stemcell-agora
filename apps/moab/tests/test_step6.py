@@ -76,8 +76,9 @@ class JungleSTEMPortTests(TestCase):
         self.client.force_login(self.owner)
         response = self.client.get("/", HTTP_HOST=HOST)
         self.assertEqual(response.status_code, 200)
+        # #143: the scope selector lists enabled integrations. setUp enables analytics only.
         self.assertEqual({tile["key"] for tile in response.context["selector"]["integrations"]},
-                         set().union(*DOMAINS.values()))
+                         {"analytics"})
         claims = moab_domain_claims(self.owner)
         self.assertEqual(set(claims), {*DOMAINS, "human_resources", "customer_service"})
         self.assertTrue(all(set(verbs) == {"read"} and str(self.root.pk) in verbs["read"]
@@ -221,11 +222,17 @@ class JungleSTEMPortTests(TestCase):
     def test_drawer_omits_integration_without_domain_grant(self):
         self.client.force_login(self.owner)
         operations = frozenset({("operations", "read", self.root.pk)})
+        with connection.cursor() as cursor:
+            cursor.execute(
+                "UPDATE collector_integration SET enabled = true WHERE integration_key = 'cpanel'"
+            )
         with patch.object(staged.shared, "moab_read_grants", return_value=operations):
             response = self.client.get("/", HTTP_HOST=HOST)
             self.assertEqual(response.status_code, 200)
+            # Enabled cpanel is in the operations grant. Enabled analytics is not, and the
+            # other operations rows stay disabled, so the selector shows cpanel alone.
             self.assertEqual({tile["key"] for tile in response.context["selector"]["integrations"]},
-                             DOMAINS["operations"])
+                             {"cpanel"})
             scope = document_views.scope_for(self.owner)
             reader = integrations.get("analytics")
             self.assertFalse(integrations.readable(reader, scope))

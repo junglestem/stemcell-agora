@@ -1,10 +1,10 @@
 <li>
 {% if item.children %}
-  <details{% if item.active %} open data-active{% endif %}>
-    <summary class="shell-link" title="{{ item.label }}">{% include "core/icon.html" with icon=item.icon only %}<span>{{ item.label }}</span><span class="shell-chevron">{% include "core/icon.html" with icon="chevron" only %}</span></summary>
+  <details{% if item.active %} open{% endif %}>
+    <summary class="shell-link" title="{{ item.label }}">{% if show_glyph %}{% include "core/icon.html" with icon=item.icon only %}{% endif %}<span>{{ item.label }}</span><span class="shell-chevron">{% include "core/icon.html" with icon="chevron" only %}</span></summary>
     <ul>{% for child in item.children %}{% include "core/nav_item.html" with item=child only %}{% endfor %}</ul>
   </details>
 {% else %}
-  <a class="shell-link" href="{{ item.url }}" title="{{ item.label }}"{% if item.active %} aria-current="page"{% endif %}>{% include "core/icon.html" with icon=item.icon only %}<span>{{ item.label }}</span></a>
+  <a class="shell-link" href="{{ item.url }}" title="{{ item.label }}"{% if item.active %} aria-current="page"{% endif %}>{% if show_glyph %}{% include "core/icon.html" with icon=item.icon only %}{% endif %}<span>{{ item.label }}</span></a>
 {% endif %}
 </li>

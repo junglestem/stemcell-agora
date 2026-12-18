@@ -562,17 +562,79 @@ class CompanyAndSiteLinkTests(ConsoleBase):
                        'title="Overview"', 'title="Canopy guide"', 'title="System overview"'):
             self.assertNotIn(absent, sidebar)
 
-    def test_every_nav_glyph_is_used_once(self):
+    def test_only_top_level_nav_entries_carry_a_glyph_and_each_glyph_is_unique(self):
         body = self.html(self.olive_c, "/")
         nav = body[body.index('aria-label="Primary"'):body.index("</nav>")]
+
+        def opens_with_glyph(title):
+            start = nav.index(">", nav.index(f'title="{title}"')) + 1
+            return nav[start:start + 80].lstrip().startswith("<svg")
+
+        parents = (
+            "Home", "Monitor &amp; Manage", "Health &amp; Events", "Configure",
+            "Organizations", "Get Help", "Settings",
+        )
         glyphs = []
-        for match in re.finditer(r'class="shell-link"(.*?)</(?:summary|a)>', nav, re.S):
-            chunk = re.sub(r'<span class="shell-chevron">.*?</span>', "", match.group(1), flags=re.S)
-            svg = re.search(r"<svg.*?</svg>", chunk, re.S)
-            self.assertIsNotNone(svg)
-            glyphs.append(re.sub(r"\s+", "", svg.group(0)))
-        self.assertGreaterEqual(len(glyphs), 20)
+        for title in parents:
+            self.assertTrue(opens_with_glyph(title), title)
+            start = nav.index(">", nav.index(f'title="{title}"')) + 1
+            svg = re.search(r"<svg.*?</svg>", nav[start:], re.S).group(0)
+            glyphs.append(re.sub(r"\s+", "", svg))
         self.assertEqual(len(glyphs), len(set(glyphs)), glyphs)
+        for title in (
+            "Analytics", "Pinned views", "Documents", "Logs", "Application logs", "Audit", "Telemetry",
+            "Twins", "Metrics", "Thresholds", "Business events", "Notifications", "Targets", "Routing",
+            "Devices", "Conduits", "MQTT", "Webhooks", "Users", "Sites", "Companies",
+            "User guide", "Schema and data dictionary", "Runbooks",
+        ):
+            self.assertFalse(opens_with_glyph(title), title)
+
+    def test_only_the_open_leaf_is_selected_and_the_band_uses_theme_tokens(self):
+        from django.contrib.staticfiles import finders
+
+        css = open(finders.find("core/shell.css")).read()
+        self.assertNotIn("data-active", css)
+        selected = re.search(
+            r"\.shell-navigation \.shell-link\[aria-current=\"page\"\] \{([^}]*)\}", css
+        ).group(1)
+        self.assertIn("background: var(--sel-bg)", selected)
+        self.assertIn("color: var(--accent)", selected)
+        self.assertIn("font-weight: 650", selected)
+        self.assertNotRegex(selected, r"#[0-9a-fA-F]")
+        square = css[css.index(".shell-navigation .shell-link,"):css.index(".shell-navigation li li >")]
+        self.assertIn("border-radius: 0", square)
+        self.assertIn("padding-inline: 24px", square)
+
+        def rail(path):
+            body = self.html(self.olive_c, path)
+            return body[body.index('<aside class="shell-sidebar"'):body.index("</aside>")]
+
+        def tag(source, title):
+            found = re.search(rf'<a class="shell-link"[^>]*title="{title}"[^>]*>', source)
+            self.assertIsNotNone(found, title)
+            return found.group(0)
+
+        home = rail("/")
+        self.assertEqual(home.count('aria-current="page"'), 1)
+        self.assertIn('aria-current="page"', tag(home, "Home"))
+        self.assertIsNone(re.search(r"<summary[^>]*aria-current", home))
+        self.assertNotIn("data-active", home)
+        self.assertNotIn("<details open>", home)
+
+        events = rail("/observe/health/business-events/")
+        self.assertEqual(events.count('aria-current="page"'), 1)
+        self.assertIn('aria-current="page"', tag(events, "Business events"))
+        self.assertRegex(events, r'<details open>\s*<summary class="shell-link" title="Health &amp; Events">')
+        self.assertNotRegex(events, r'<summary class="shell-link" title="Health &amp; Events"[^>]*aria-current')
+        self.assertRegex(events, r'<details>\s*<summary class="shell-link" title="Notifications">')
+        self.assertRegex(events, r'<details>\s*<summary class="shell-link" title="Configure">')
+        self.assertNotIn("data-active", events)
+
+        settings_page = rail("/settings/")
+        self.assertEqual(settings_page.count('aria-current="page"'), 1)
+        self.assertIn('aria-current="page"', tag(settings_page, "Settings"))
+        self.assertRegex(settings_page, r'<details>\s*<summary class="shell-link" title="Get Help">')
+        self.assertNotIn("<details open>", settings_page)
 
     def test_devices_opens_its_catalog_and_mqtt_is_one_screen(self):
         devices = self.html(self.olive_c, "/observe/registry/devices/view")

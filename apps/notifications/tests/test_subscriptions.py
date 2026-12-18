@@ -172,7 +172,7 @@ class MySettingsSubscriptionTests(Base):
         c = signed_in("ann@acme.example")
         body = c.get("/").content.decode()
         menu = body[body.index('class="shell-profile"'):body.index('id="shell-search-trigger"')]
-        self.assertIn("Account</a>", menu)
+        self.assertIn("<span>Account</span></a>", menu)
         self.assertNotIn("Notifications", menu)
         self.assertNotIn("M18 8a6 6 0 0 0-12 0", menu)  # the bell icon
         self.assertEqual(c.get("/account/notifications/").status_code, 404)

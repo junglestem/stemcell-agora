@@ -103,11 +103,18 @@
       }
     }
 
+    // innerHTML and replaceWith skip HTMX init. process() is htmx 2's hook for markup inserted outside a request.
+    function activateInserted(root) {
+      if (root && window.htmx) window.htmx.process(root);
+    }
+
     async function refreshList() {
       const results = document.getElementById("registry-results");
       if (!results) return;
       const listed = await fetch(location.href, { headers: { "HX-Request": "true" }, credentials: "same-origin" });
-      if (listed.ok) results.innerHTML = await listed.text();
+      if (!listed.ok) return;
+      results.innerHTML = await listed.text();
+      activateInserted(results);
     }
 
     async function openDetail(url, signal) {
@@ -143,7 +150,8 @@
 
     detail.addEventListener("submit", async event => {
       const form = event.target;
-      if (!(form instanceof HTMLFormElement)) return;
+      // method=dialog is the native × control. Only mounted mutation POSTs are fetched.
+      if (!(form instanceof HTMLFormElement) || form.method !== "post") return;
       event.preventDefault();
       const body = event.submitter ? new FormData(form, event.submitter) : new FormData(form);
       try {
@@ -159,6 +167,7 @@
         const next = page.getElementById("registry-results");
         if (results && next && response.ok) {
           results.replaceWith(next);
+          activateInserted(next);
           detail.close();
           return;
         }

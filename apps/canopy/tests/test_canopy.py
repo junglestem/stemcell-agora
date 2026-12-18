@@ -1368,12 +1368,16 @@ class ObserveGatewayTests(TestCase):
 @skipUnless(find_spec("playwright"), "Playwright is required for the browser regression")
 @override_settings(ALLOWED_HOSTS=["localhost"], SESSION_COOKIE_SECURE=False, CSRF_COOKIE_SECURE=False)
 class ObserveGatewaySlideOverTests(StaticLiveServerTestCase, RealCommitTestCase):
-    """Sidebar, gateway list, and slide-over post edit and delete to their own URLs."""
+    """Sidebar, gateway list, and slide-over: mutations post to their own URLs, × does not, and the list stays live."""
 
     def test_sidebar_slide_over_posts_edit_and_delete(self):
         from playwright.sync_api import expect, sync_playwright
 
         world = World()
+        services.create_gateway(
+            world.olive, location_id=world.loc_north.pk, identifier="alpha-gw",
+            hostname="alpha.lab", name="Alpha", zone="Warehouse",
+        )
         gateway = services.create_gateway(
             world.olive, location_id=world.loc_north.pk, identifier="slide-gw",
             hostname="slide.lab", name="Slide", zone="Warehouse",
@@ -1382,6 +1386,14 @@ class ObserveGatewaySlideOverTests(StaticLiveServerTestCase, RealCommitTestCase)
         delete_path = reverse("observe_gateway_delete", args=[gateway.pk])
         list_path = reverse("admin_gateways_view")
         posts = []
+
+        def is_hx_get(request, needle):
+            return (
+                request.method == "GET"
+                and request.headers.get("hx-request") == "true"
+                and needle in request.url
+            )
+
         with sync_playwright() as playwright:
             chrome = which("google-chrome") or which("google-chrome-stable")
             browser = playwright.chromium.launch(executable_path=chrome, args=["--no-sandbox"])
@@ -1398,19 +1410,40 @@ class ObserveGatewaySlideOverTests(StaticLiveServerTestCase, RealCommitTestCase)
             configure.locator("summary[title='Telemetry']").click()
             configure.locator(f'a[href="{list_path}"]').click()
             expect(page.locator("h1")).to_contain_text("Gateways")
+            posts.clear()
             page.get_by_role("link", name="View Slide").click()
             detail = page.get_by_role("dialog", name="Gateways details")
             content = detail.locator(".shell-detail-content")
             expect(detail).to_be_visible()
             expect(content).to_contain_text("Slide")
+            detail.get_by_role("button", name="Close detail").click()
+            expect(detail).not_to_be_visible()
+            self.assertEqual(posts, [])
+            page.get_by_role("link", name="View Slide").click()
+            expect(detail).to_be_visible()
             content.get_by_role("link", name="Edit gateway").click()
             expect(content.get_by_role("button", name="Save gateway")).to_be_visible()
             edit_action = content.locator("form").evaluate("form => form.action")
             self.assertTrue(edit_action.endswith(edit_path), edit_action)
             self.assertNotIn(list_path, edit_action)
             content.locator('input[name="name"]').fill("Renamed")
-            content.get_by_role("button", name="Save gateway").click()
+            with page.expect_response(lambda response: is_hx_get(response.request, list_path)):
+                content.get_by_role("button", name="Save gateway").click()
             expect(content).to_contain_text("Renamed")
+            expect(page.locator(".registry-table")).to_contain_text("Renamed")
+            # The modal covers the list. × dismisses it, then the refreshed sort control must still be an HTMX get.
+            posts_after_save = len(posts)
+            detail.get_by_role("button", name="Close detail").click()
+            expect(detail).not_to_be_visible()
+            self.assertEqual(len(posts), posts_after_save)
+            name_sort = page.locator("#registry-results thead").get_by_role("link", name=re.compile(r"Name"))
+            with page.expect_request(lambda request: is_hx_get(request, "dir=desc")):
+                name_sort.click()
+            expect(page.locator("#registry-results thead").get_by_role("link", name=re.compile(r"Name"))).to_contain_text("↓")
+            expect(page.locator("#registry-results tbody tr").first).to_contain_text("Renamed")
+            self.assertNotIn("dir=", page.url)
+            page.get_by_role("link", name="View Renamed").click()
+            expect(detail).to_be_visible()
             content.get_by_role("link", name="Delete gateway").click()
             expect(content.get_by_role("button", name="Delete gateway")).to_be_visible()
             delete_action = content.locator("form").evaluate("form => form.action")
@@ -1419,6 +1452,12 @@ class ObserveGatewaySlideOverTests(StaticLiveServerTestCase, RealCommitTestCase)
             content.get_by_role("button", name="Delete gateway").click()
             expect(detail).not_to_be_visible()
             expect(page.locator(".registry-table")).not_to_contain_text("Renamed")
+            expect(page.locator(".registry-table")).to_contain_text("Alpha")
+            with page.expect_request(lambda request: is_hx_get(request, "per_page=50")):
+                page.locator("#registry-results select[name=per_page]").select_option("50")
+            expect(page.locator("#registry-results select[name=per_page]")).to_have_value("50")
+            expect(page.locator(".registry-table")).to_contain_text("Alpha")
+            self.assertNotIn("per_page=", page.url)
             browser.close()
         posted = [(method, url.split("?")[0]) for method, url in posts]
         self.assertIn(("POST", f"{self.live_server_url}{edit_path}"), posted)

@@ -1,22 +1,9 @@
-"""Canopy's URLconf. Mounted only when the request host is CANOPY_HOST.
-
-Sign-on is the accounts login (included by name, not imported). The issuer, the
-console, and the break-glass path stay on the Agora host.
-"""
-from django.urls import include, path
+"""Observe routes and the retained Canopy-host compatibility paths."""
+from django.urls import path
 
 from . import registry, views
 
-handler403 = "apps.canopy.views.closed"
-handler404 = "apps.canopy.views.missing"
-
-urlpatterns = [
-    path("account/profile", views.my_settings),
-    path("", include("apps.accounts.urls")),
-    path("application/help/view", views.help_page, name="app_help_view"),
-    path("", include("apps.core.urls")),
-    path("", views.home, name="home"),
-    path("administration/gateways/view", registry.browse, {"section": "gateways"}, name="admin_gateways_view"),
+registry_routes = [
     path("registry/device-types/", views.create_device_type, name="create_device_type"),
     path("registry/device-types/<int:pk>/edit", views.update_device_type, name="update_device_type"),
     path("registry/gateways/", views.create_gateway, name="create_gateway"),
@@ -28,6 +15,11 @@ urlpatterns = [
     path("registry/sensors/", views.create_sensor, name="create_sensor"),
     path("registry/<slug:section>/view", registry.browse, name="canopy_registry"),
     path("registry/<slug:section>/<int:pk>/", registry.browse, name="canopy_registry_detail"),
+]
+
+legacy_routes = [
+    path("administration/gateways/view", registry.browse, {"section": "gateways"}, name="admin_gateways_view"),
+    *registry_routes,
     path("registry/metrics/", views.create_metric, name="create_metric"),
     path("registry/thresholds/", views.set_threshold, name="set_threshold"),
     path("registry/targets/", views.create_notification_target, name="create_notification_target"),
@@ -40,4 +32,25 @@ urlpatterns = [
     path("control/cancel/", views.cancel_command, name="cancel_command"),
     path("grafana/", views.grafana, name="grafana"),
     path("broker/", views.broker, name="broker"),
+]
+
+observe_routes = [
+    path("", views.home, name="home"),
+    path("registry/gateways/view", registry.browse, {"section": "gateways"}, name="admin_gateways_view"),
+    *registry_routes,
+    path("telemetry/metrics/", views.home, {"panel": "metrics"}, name="canopy_metrics"),
+    path("telemetry/metrics/add/", views.create_metric, name="create_metric"),
+    path("telemetry/grafana/", views.home, {"panel": "grafana"}, name="canopy_grafana"),
+    path("telemetry/grafana/download/", views.grafana, name="grafana"),
+    path("health/thresholds/", views.home, {"panel": "thresholds"}, name="canopy_thresholds"),
+    path("health/thresholds/set/", views.set_threshold, name="set_threshold"),
+    path("notifications/targets/", views.home, {"panel": "targets"}, name="canopy_targets"),
+    path("notifications/targets/add/", views.create_notification_target, name="create_notification_target"),
+    path("notifications/routing/", views.home, {"panel": "routing"}, name="canopy_routing"),
+    path("notifications/routing/set/", views.route_threshold, name="route_threshold"),
+    path("connections/broker/", views.broker, name="broker"),
+    path("connections/mqtt/", views.home, {"panel": "mqtt"}, name="canopy_mqtt"),
+    path("connections/mqtt/issue/", views.issue_credential, name="issue_credential"),
+    path("connections/webhooks/", views.home, {"panel": "webhooks"}, name="canopy_webhooks"),
+    path("connections/webhooks/add/", views.create_webhook, name="create_webhook"),
 ]

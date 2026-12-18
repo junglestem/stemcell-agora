@@ -1,0 +1,37 @@
+<aside class="shell-sidebar">
+  <div class="shell-heading">
+    <details class="shell-account">
+      <summary title="Account menu" aria-label="Account menu">
+        <span class="shell-avatar" aria-hidden="true">{{ shell_tenant|default:instance_name|slice:":1"|upper }}</span>
+        <strong>{{ shell_tenant|default:instance_name }}</strong>
+        <span class="shell-chevron">{% include "core/icon.html" with icon="chevron" only %}</span>
+      </summary>
+      <div class="shell-profile">
+        <div class="shell-identity">
+          <span class="shell-avatar" aria-hidden="true">{{ chrome_user.name|slice:":1"|upper }}</span>
+          <div><strong>{{ chrome_user.name }}</strong><small>{{ chrome_user.email }}</small></div>
+        </div>
+        <a href="{% url 'accounts:account_profile_view' %}">Account</a>
+        <a href="{% url 'accounts:change_password' %}">Security</a>
+        {% if shell_teams %}<a href="{{ shell_teams }}">Teams</a>{% elif can_see_people %}<a href="{% url 'console:people' %}">Teams</a>{% endif %}
+        <form method="post" action="{% url 'accounts:logout' %}">{% csrf_token %}<button type="submit">Log out</button></form>
+      </div>
+    </details>
+    <button id="shell-search-trigger" class="shell-icon-button" type="button" aria-label="Search" title="Search (Ctrl or ⌘ K)">{% include "core/icon.html" with icon="search" only %}</button>
+  </div>
+  <nav class="shell-navigation" aria-label="Primary">
+    <ul>{% for item in shell_primary %}{% include "core/nav_item.html" with item=item only %}{% endfor %}</ul>
+    <ul class="shell-bottom">{% for item in shell_bottom %}{% include "core/nav_item.html" with item=item only %}{% endfor %}</ul>
+  </nav>
+  <button id="shell-collapse" class="shell-link" type="button" aria-expanded="true" aria-label="Collapse navigation" title="Collapse navigation">{% include "core/icon.html" with icon="collapse" only %}<span>Collapse navigation</span></button>
+</aside>
+<dialog id="shell-search" class="shell-search" aria-label="Search navigation">
+  <div class="shell-search-field">
+    {% include "core/icon.html" with icon="search" only %}
+    <input type="search" id="shell-search-input" placeholder="Search" aria-label="Search navigation">
+    <form method="dialog"><button type="submit" aria-label="Close search">Esc</button></form>
+  </div>
+  <ul>{% for item in shell_search %}<li><a href="{{ item.url }}">{{ item.label }} <small>{{ item.trail }}</small></a></li>{% endfor %}</ul>
+  <p id="shell-search-empty" hidden>No results</p>
+  <footer><kbd>Esc</kbd> Close <kbd>Enter</kbd> Go</footer>
+</dialog>

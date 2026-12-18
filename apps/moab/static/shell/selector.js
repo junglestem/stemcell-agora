@@ -1,34 +1,8 @@
-// The data-source selector panel (#229; the owner-approved mockup is the behavioural reference). The server draws the panel with the viewer's saved selection, icon order and saved views
-// (apps/shell/services.py selector_for); this script rolls it, toggles icons, swaps them, runs and renames saved views, and keeps the result.
-//   - roll: panel and tab are one assembly, bottom-anchored in a clipped window (.selector-clip) under the header. Opening grows the window to the panel plus the tab, closing
-//     shrinks it to the tab alone (CSS transitions the height, ~0.5s ease-in-out, the same both ways). The ONLY ways to open or close are the tab and Escape (and running a saved view).
-//   - sound (#308): the tab's pull-down plays drawer-open.mp3, its pull-up and Escape play drawer-close.mp3 (URLs drawn as data-sound-open / data-sound-close). Only on the viewer's own action: never on load or on a
-//     restored state. Both clips are preloaded, a toggle mid-clip restarts it from 0, volume is half, and Party Mode (#338, window.MoabSound.enabled()) gates them like every other sound: while it is off the drawers roll in silence. Running a saved view rolls the panel up silently.
-//   - toggle: an icon in the "ready" state flips aria-pressed; greyed ones (not installed, or installed with no data source yet) do nothing.
-//   - rearrange: dragging an icon (or a saved view) onto another in the SAME row swaps the two places (nothing else moves); rows never mix. Alt+Left/Right swaps with the neighbour.
-//   - saved views (the viewer's pins, kept by pins.js; drawn as source-logo cards, #292; one home for all of them, documents and integrations alike, #425): click runs the view live and rolls the panel up; press and HOLD the label without moving to rename it in place (Enter or blur keeps
-//     it, Escape cancels; F2 from the keyboard); the x removes it. Press-and-move is a drag: the split is the gesture.
-//   - integration tiles (#289): the same hold-still gesture renames an external integration's tile (a per-user display name, kept in the state as `names`, by integration key); an empty
-//     name restores the default friendly name, which the tile carries as data-default-name. The suite apps' tiles are the products' names and are never renamed. A click still toggles,
-//     a press-and-move is still a drag, and F2 renames from the keyboard. The name is display only: the key, the selection and the order are untouched.
-//   - keep: every change writes the whole state ({on, order, names}) through preferences.js (signed in); the server's copy is what the next page load draws. Signed out there is nowhere to keep it,
-//     so the choice lives for the page.
-//   - cap: the server's selection cap (`data-cap`, 0 for none) limits how many icons may be on; with a cap of 1 switching one on switches the other off (the one-source-at-a-time behaviour).
-//   - the Documents drawer (#321) is a second instance of the tiles, toggles and arrangement above, mounted from the same code (`mount("documents")`), but since #341 it is the games drawer's mirror
-//     (mentalbreak.js) from the LEFT side of the screen: `data-side="left"` makes `layout()` size its clipped window by WIDTH (closed: the tab alone; open: panel + tab) instead of by height, the same motion as the
-//     games drawer anchored the other way. Its sounds are the same clips at 1.5x (`data-rate`), its tiles `.src.doc` (a toggle with a delete x). It has no pinned views (#425): every saved view, over documents, integrations or both, lives in the selector's Pinned Views. The three drawers
-//     (this, the Documents drawer, the games drawer) are independent: opening or closing one never opens or closes another, and Escape closes the most recently opened (drawers.js keeps that order; `setOpen`
-//     reports every change to it). The selection is ONE set across the selector and the Documents drawer (`keys()`, saved as `data_sources.on`), and `save()` writes both drawers' arrangement together.
-//   - the context tiles (#414): a bottom-anchored stack of tiles beside the question box (`#context-tiles`, in the dock), one per source that is ON, in either drawer: a second PRESENTATION of the one selection above, not
-//     a second model. `renderTiles()` redraws it from the drawers' own pressed state after every change (`save()`, a redrawn file grid, first draw), so the drawers' selected styling and the stack cannot disagree.
-//     The tile's x un-picks its source exactly as clicking it in its drawer does (aria-pressed off, then `save()`). Category (the tile's colour): `suite` (an Agora Business Suite app), `app` (any other integration), `doc` (a document).
-//     The stack is bottom-up (the first in drawer order lowest), hidden while nothing is selected, and works wherever a drawer does: signed in or on the public board (nothing is kept there, so the stack is the page's own).
-// window.MoabSelection.keys() is the set that is on (what the question box scopes a question to); nameOf(key, fallback) is its friendly name as this viewer sees it (their own name for it, if they gave one).
+// Shared source selection, documents and pinned view controls for the Orient pages.
 (function () {
   const drawers = [];  // every drawer on the page: the selector, and (#321) the Documents drawer
   const MAX_NAME = 60;  // the longest name a tile may be given (services.MAX_NAME)
   const HOLD_MS = 550, HOLD_SLOP = 4;  // how long a still press on a saved view's label takes to begin a rename, and how far a press may drift and still count as still
-  const VOLUME = 0.5;  // a UI whisper, not a notification
   const SRC = ".src", ITEM = ".src, .view";
   const within = (event, selector) => (event.target && event.target.closest ? event.target.closest(selector) : null);
   const ready = (item) => item.dataset.state === "ready";
@@ -76,40 +50,9 @@
     if (where && where.focus) where.focus();  // the keyboard stays in the stack, or goes back to the question box when it is empty
   });
 
-  // ---- keep (shared) -----------------------------------------------------------------------------------------------------------------------------------------------------
   function save() {
-    renderTiles();  // every change to the selection or to a name passes through here, signed in or not
-    if (!window.MoabPreferences) return;
-    const order = {};
-    for (const d of drawers) for (const grid of d.grids) order[grid.dataset.group] = Array.from(grid.querySelectorAll(ITEM)).map((item) => item.dataset.key);
-    const names = {};  // the viewer's own names for integration tiles: only the ones that differ from the default friendly name
-    for (const item of sources()) {
-      const label = item.querySelector(".src-label"), fallback = item.dataset.defaultName;
-      if (label && fallback && label.textContent !== fallback) names[item.dataset.key] = label.textContent;
-    }
-    window.MoabPreferences.changed("data_sources", { on: keys(), order, names });
+    renderTiles();
   }
-
-  // ---- layout (shared): each drawer sizes its own clipped window -----------------------------------------------------------------------------------------------------------
-  // The selector rolls down: the window's HEIGHT is the motion (closed: the tab alone). A side drawer (the Documents drawer, on the left) rolls out sideways like the games drawer (mentalbreak.js layout()): the
-  // window's WIDTH is the motion, and --header-h (what the panel's tallest may be) is kept current. The selector is as tall as its own content; the Documents drawer is as tall as the games drawer (its mirror), measured from the games panel (`#mb-panel`).
-  const twin = document.getElementById("mb-panel");  // the games drawer's panel (mentalbreak.js): the Documents drawer matches its size, and follows it when it grows (the credits unfolding)
-  function layout() {
-    const header = document.querySelector && document.querySelector("header.topbar");
-    for (const d of drawers) {
-      if (d.side) {
-        if (header) document.documentElement.style.setProperty("--header-h", header.offsetHeight + "px");
-        d.panel.style.minHeight = twin && twin.offsetHeight ? twin.offsetHeight + "px" : "";  // the exact mirror: as tall as the games drawer's panel, so the two side drawers (and their pulls, centred on them) are level
-        if (window.MoabPanelBar) window.MoabPanelBar.settle(d.panel);  // #404: no scrollbar where there was none (drawers.js)
-        d.clip.style.width = (d.isOpen() ? d.panel.offsetWidth + d.tab.offsetWidth : d.tab.offsetWidth) + "px";
-        d.clip.style.height = Math.max(d.panel.offsetHeight + ((typeof getComputedStyle === "function" ? parseFloat(getComputedStyle(d.panel).marginTop) : 0) || 0), d.tab.offsetHeight) + "px";  // #404: the panel hangs below the layer's top (its margin) and is that much shorter: the bottom is unchanged
-      } else {
-        d.clip.style.height = (d.isOpen() ? d.panel.offsetHeight + d.tab.offsetHeight : d.tab.offsetHeight) + "px";
-      }
-    }
-  }
-  window.addEventListener("resize", layout);
-  if (twin && typeof window.ResizeObserver === "function") new window.ResizeObserver(layout).observe(twin);
 
   function mount(prefix) {
     const root = document.getElementById(prefix);
@@ -119,54 +62,22 @@
     const items = (grid) => Array.from(grid.querySelectorAll(ITEM));
     const mySources = () => grids.flatMap((grid) => Array.from(grid.querySelectorAll(SRC)));
     const CAP = Number(root.dataset.cap) || 0;  // 0: no cap; the one place the server says how many sources a question may span
-    const RATE = Number(root.dataset.rate) || 1;  // the drawer sounds' speed: 1 for the selector, 1.5 for the Documents drawer
-    const SIDE = root.dataset.side === "left";  // the Documents drawer: rolls out from the left edge, sized by width (layout())
     let open = false;
 
-    // ---- sound ----------------------------------------------------------------------------------------------------------------------------------------------------------
-    function loadClip(url) {
-      if (!url || typeof window.Audio !== "function") return null;
-      try {
-        const audio = new window.Audio(url);
-        audio.preload = "auto";
-        audio.volume = VOLUME;
-        if (RATE !== 1) audio.playbackRate = RATE;
-        if (typeof audio.load === "function") audio.load();  // fetched now, so the first click has no lag
-        return audio;
-      } catch { return null; }
-    }
-    const clips = { open: loadClip(root.dataset.soundOpen), close: loadClip(root.dataset.soundClose) };
-    function play(which) {
-      const audio = clips[which];
-      if (!audio || (window.MoabSound && !window.MoabSound.enabled())) return;
-      try {
-        audio.currentTime = 0;  // toggled again mid-clip: start over
-        if (RATE !== 1) audio.playbackRate = RATE;  // a browser may reset the rate when it reloads the clip
-        const started = audio.play();
-        if (started && typeof started.catch === "function") started.catch(() => {});  // blocked or undecodable: silent, never an error
-      } catch { /* silent */ }
-    }
-
-    // ---- roll -----------------------------------------------------------------------------------------------------------------------------------------------------------
     function setOpen(next) {
       open = next;
       root.dataset.open = String(open);
       tab.setAttribute("aria-expanded", String(open));
-      if (open) panel.removeAttribute("inert"); else panel.setAttribute("inert", "");  // rolled away, the icons are neither seen nor reachable
-      if (window.MoabDrawers) { if (open) window.MoabDrawers.opened(prefix, onEscape); else window.MoabDrawers.closed(prefix); }  // drawers.js: Escape closes the most recently opened
-      layout();
+      panel.hidden = !open;
+      panel.inert = !open;
     }
-    // The viewer's own roll (tab or Escape): the sound goes with it. setOpen alone (first draw, running a saved view) stays silent. Each drawer rolls on its own: no other drawer is touched.
-    function roll(next) {
-      play(next ? "open" : "close");
-      setOpen(next);
-    }
-    function onEscape() {  // Escape reached this drawer (it is the most recently opened): the same as its tab
-      const inside = panel.contains(document.activeElement);
-      roll(false);
-      if (inside) tab.focus();  // the focused icon just went inert: keep the keyboard where it can continue
-    }
-    tab.addEventListener("click", () => roll(!open));
+    tab.addEventListener("click", () => setOpen(!open));
+    root.addEventListener("keydown", event => {
+      if (event.key === "Escape" && open) {
+        setOpen(false);
+        tab.focus();
+      }
+    });
 
     // ---- toggle -----------------------------------------------------------------------------------------------------------------------------------------------------------
     root.addEventListener("click", (event) => {
@@ -220,7 +131,6 @@
       setTimeout(() => item.classList.add("dragging"), 0);
     });
     const clearMarks = () => root.querySelectorAll(".dropmark, .dragging").forEach((node) => node.classList.remove("dropmark", "dragging"));
-    root.addEventListener("dragend", () => { clearMarks(); dragging = null; layout(); });
     root.addEventListener("dragover", (event) => {
       const item = within(event, ITEM);
       if (!item || !sameRow(item)) return;  // no drop outside the dragged item's own row
@@ -487,12 +397,11 @@
         views.insertBefore(view, emptyNote);
       }
       if (emptyNote) emptyNote.hidden = mine.length > 0;
-      layout();  // the row may have grown or shrunk
     }
     if (views && pins() && pins().subscribe) pins().subscribe(drawViews);
 
     // ---- the drawer's handle for the page ---------------------------------------------------------------------------------------------------------------------------------
-    const self = { prefix, root, panel, clip, tab, grids, side: SIDE, cap: CAP, sources: mySources, isOpen: () => open, setOpen };
+    const self = { prefix, root, panel, clip, tab, grids, cap: CAP, sources: mySources, isOpen: () => open, setOpen };
     drawers.push(self);
     return self;
   }
@@ -507,7 +416,6 @@
       grid.innerHTML = html;
       const kept = new Set();
       for (const item of grid.querySelectorAll(SRC)) if (pressed.has(item.dataset.key)) { item.setAttribute("aria-pressed", "true"); kept.add(item.dataset.key); }
-      layout();
       renderTiles();
       if (kept.size !== pressed.size) save();  // a document that was on is gone
       return true;
@@ -515,9 +423,11 @@
     return false;
   }
 
-  mount("selector");
-  mount("documents");
-  layout();
+  const selector = mount("selector");
+  const documents = mount("documents");
+  const panel = selector?.root.dataset.initialPanel;
+  selector?.setOpen(panel === "pinned" || panel === "source");
+  documents?.setOpen(panel === "documents" || panel === "document_questions");
   renderTiles();
   const nameOf = (key, fallback) => { const item = sources().find((i) => i.dataset.key === key); const label = item && item.querySelector(".src-label"); return label ? label.textContent : fallback !== undefined ? fallback : key; };
   window.MoabSelection = { keys, cap: () => Math.max(0, ...drawers.map((d) => d.cap)), nameOf, replaceGroup, renderTiles, drawer: (prefix) => drawers.find((d) => d.prefix === prefix) || null };

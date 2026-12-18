@@ -1,7 +1,7 @@
 {% extends "core/base.html" %}
 {% block title %}OIDC clients · Break-glass{% endblock %}
-{% block topbar %}<form method="post" action="{% url 'breakglass:logout' %}">{% csrf_token %}<button type="submit" class="link">End break-glass session</button></form>{% endblock %}
 {% block content %}
+<form method="post" action="{% url 'breakglass:logout' %}">{% csrf_token %}<button type="submit" class="link">End break-glass session</button></form>
 <p class="crumbs"><a href="{% url 'breakglass:home' %}">Triage</a></p>
 <h1>OIDC clients</h1>
 <p class="muted">Emergency repair only. The declaration file is re-applied on the next deploy, so make the durable fix there too.</p>

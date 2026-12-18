@@ -411,11 +411,11 @@ class OwnerImmutabilityTests(ModelBase):
 
         c = Client()
         self.assertEqual(c.post("/login/", {"email": "adam@acme.example", "password": testkit.PASSWORD}).status_code, 302)
-        body = c.get(f"/people/{self.w.olive.pk}/").content.decode()
+        body = c.get(f"/users-and-access/{self.w.olive.pk}/").content.decode()
         self.assertIn("The tenant owner's access is fixed", body)
         for absent in ("grants/revoke/", 'name="role"', "Remove from", "Deactivate account"):
             self.assertNotIn(absent, body, absent)
-        posted = c.post(f"/people/{self.w.olive.pk}/grants/add/", {"node": str(self.w.north.pk), "role": "agora.right_view"}, HTTP_HX_REQUEST="true")
+        posted = c.post(f"/users-and-access/{self.w.olive.pk}/grants/add/", {"node": str(self.w.north.pk), "role": "agora.right_view"}, HTTP_HX_REQUEST="true")
         self.assertIn("cannot be changed", posted.content.decode())
         self.assertEqual({g.role for g in Grant.objects.filter(user=self.w.olive)}, {"agora.tenant_owner"})
 

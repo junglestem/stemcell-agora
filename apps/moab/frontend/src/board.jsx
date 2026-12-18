@@ -4,7 +4,7 @@
 // Every widget reads a dataset of the one answer (a query, read once), so two widgets reading the same query show the same figures; each shows its own empty state and its own freshness.
 import React, { Component, useState } from "react";
 import { useRenderNode } from "@openuidev/react-lang";
-import { Coverage, Provenance, Spark, fmt, niceCeil, pieGeometry, renderers as base, swatch, useControls, useDataset } from "./components.jsx";
+import { Coverage, Provenance, Spark, chartDatum, fmt, niceCeil, pieGeometry, renderers as base, swatch, useControls, useDataset } from "./components.jsx";
 import { aggregate, cellText, choices, figure, grouped, ranking, slices, sortRows, TABLE_PAGE, timeSeries, totals, trend } from "./datasets.js";
 import { activeCount, clearPatch, picks } from "./controls.js";
 
@@ -378,12 +378,12 @@ function TimeSeries({ props }) {
                   const bw = Math.max(2, (g.band * 0.7) / panel.series.length);
                   const bx = g.x(i) - (g.band * 0.35) + si * bw;
                   const top = Math.min(g.y(v), g.baseline), height = Math.abs(g.y(v) - g.baseline);
-                  return <rect key={`${si}-${i}`} className={`moab-b-tsbar ${several ? swatch(si) : ""}`} x={bx} y={top} width={bw} height={Math.max(1, height)}><title>{s.name}: {s.texts[i]} · {panel.dates[i]}</title></rect>;
+                  return <rect key={`${si}-${i}`} className={`moab-b-tsbar ${several ? swatch(si) : ""}`} x={bx} y={top} width={bw} height={Math.max(1, height)} {...chartDatum(s.name, `${s.texts[i]} · ${panel.dates[i]}`)} />;
                 })) : g.lines.map((runs, si) => (
                   <g key={si}>
                     {type === "area" ? runs.filter((r) => r.length > 1).map((r, i) => <path key={`a${i}`} className={`moab-b-tsfill ${several ? swatch(si) : "moab-b-tsfill-one"}`} d={`${runPath(r, props.curve)} L${r[r.length - 1].x.toFixed(1)},${g.baseline} L${r[0].x.toFixed(1)},${g.baseline} Z`} />) : null}
                     {runs.map((r, i) => (r.length > 1 ? <path key={i} className={tone(si)} d={runPath(r, props.curve)} /> : null))}
-                    {runs.flat().map((d) => <circle key={d.i} className={several ? `moab-multi-dot ${swatch(si)}` : "moab-chart-dot"} cx={d.x} cy={d.y} r={panel.dates.length > 40 ? 1.5 : 3.5}><title>{panel.series[si].name}: {panel.series[si].texts[d.i]} · {panel.dates[d.i]}</title></circle>)}
+                    {runs.flat().map((d) => <circle key={d.i} className={several ? `moab-multi-dot ${swatch(si)}` : "moab-chart-dot"} cx={d.x} cy={d.y} r={panel.dates.length > 40 ? 1.5 : 3.5} {...chartDatum(panel.series[si].name, `${panel.series[si].texts[d.i]} · ${panel.dates[d.i]}`)} />)}
                   </g>
                 ))}
               </svg>
@@ -422,7 +422,7 @@ function Bars({ props }) {
               {panel.groups.map((g) => (
                 <div key={g.label} className={`moab-b-col ${shown.cls(g.label)}`}>
                   <div className="moab-b-colbars">{g.bars.map((b, i) => (
-                    <span key={b.name} className={`moab-b-colbar ${several ? swatch(i) : ""}`} style={{ height: `${Math.max(b.share * 100, b.scaled !== null && b.scaled > 0n ? 1.5 : 0)}%` }} title={`${b.name}: ${b.value}`}><span className="moab-b-colvalue">{compact(b, specs[i])}</span></span>
+                    <span key={b.name} className={`moab-b-colbar ${several ? swatch(i) : ""}`} style={{ height: `${Math.max(b.share * 100, b.scaled !== null && b.scaled > 0n ? 1.5 : 0)}%` }} {...chartDatum(b.name, b.value)}><span className="moab-b-colvalue">{compact(b, specs[i])}</span></span>
                   ))}</div>
                   <Name label={g.label} shown={shown} className="moab-b-collabel" title={g.label} text={/^\d{4}-\d{2}-\d{2}$/.test(g.label) ? g.label.slice(5) : g.label} />
                 </div>
@@ -433,7 +433,7 @@ function Bars({ props }) {
               {panel.groups.map((g) => (
                 <li key={g.label} className={`moab-dbar-row ${shown.cls(g.label)}`}>
                   <Name label={g.label} shown={shown} className="moab-dbar-label" />
-                  <span className="moab-b-tracks">{g.bars.map((b, i) => <span key={b.name} className="moab-dbar-track" aria-hidden="true" title={`${b.name}: ${b.value}`}><span className={`moab-dbar-fill ${several ? swatch(i) : ""}`} style={{ width: `${Math.max(b.share * 100, b.scaled !== null && b.scaled > 0n ? 1.5 : 0)}%` }} /></span>)}</span>
+                  <span className="moab-b-tracks">{g.bars.map((b, i) => <span key={b.name} className="moab-dbar-track" aria-hidden="true" {...chartDatum(b.name, b.value)}><span className={`moab-dbar-fill ${several ? swatch(i) : ""}`} style={{ width: `${Math.max(b.share * 100, b.scaled !== null && b.scaled > 0n ? 1.5 : 0)}%` }} /></span>)}</span>
                   <span className="moab-dbar-value">{g.bars.map((b, i) => <span key={b.name} className="moab-b-val">{compact(b, specs[i])}</span>)}</span>
                 </li>
               ))}
@@ -490,8 +490,8 @@ function Donut({ props }) {
             <div className="moab-pie-body">
               <svg className="moab-chart-svg moab-pie-svg" viewBox="0 0 160 160" role="img" aria-label={`${panel.slices.map((x) => `${x.label} ${(x.share * 100).toFixed(1)}%`).join(", ")}`}>
                 {panel.slices.map((x, i) => (
-                  geo[i].full ? <circle key={x.label} className={`moab-slice ${swatch(i)}`} cx="80" cy="80" r="58" style={{ fill: "none", strokeWidth: 28 }}><title>{x.label}: {x.value}</title></circle>
-                    : <path key={x.label} className={`moab-slice ${swatch(i)} ${shown.cls(x.label)}`} d={geo[i].d} onClick={shown.pickable(x.label) ? () => shown.pick(x.label) : undefined} style={shown.pickable(x.label) ? { cursor: "pointer" } : undefined}><title>{x.label}: {x.value} ({(x.share * 100).toFixed(1)}%)</title></path>
+                  geo[i].full ? <circle key={x.label} className={`moab-slice ${swatch(i)}`} cx="80" cy="80" r="58" style={{ fill: "none", strokeWidth: 28 }} {...chartDatum(x.label, x.value)} />
+                    : <path key={x.label} className={`moab-slice ${swatch(i)} ${shown.cls(x.label)}`} d={geo[i].d} onClick={shown.pickable(x.label) ? () => shown.pick(x.label) : undefined} style={shown.pickable(x.label) ? { cursor: "pointer" } : undefined} {...chartDatum(x.label, `${x.value} (${(x.share * 100).toFixed(1)}%)`)} />
                 ))}
                 <text className="moab-b-donut-total" x="80" y={props.centerLabel ? 78 : 86} textAnchor="middle">{text({ scaled: whole, value: panel.total })}</text>
                 {props.centerLabel ? <text className="moab-chart-text" x="80" y="96" textAnchor="middle">{props.centerLabel}</text> : null}

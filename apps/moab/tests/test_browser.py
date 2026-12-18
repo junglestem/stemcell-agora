@@ -1,45 +1,99 @@
-"""Run with Playwright and Chromium installed to exercise the actual Moab door."""
+"""Signed-in shell route and interaction regression."""
 from importlib.util import find_spec
+from shutil import which
 from unittest import skipUnless
 
 from django.contrib.staticfiles.testing import StaticLiveServerTestCase
+from django.core.management import call_command
 from django.test import override_settings
 
+from apps.canopy import services as canopy
 from config.testkit import PASSWORD, RealCommitTestCase, World
 
 
 @skipUnless(find_spec("playwright"), "Playwright is required for the browser regression")
-@override_settings(MOAB_HOST="localhost", ALLOWED_HOSTS=["localhost"], SESSION_COOKIE_SECURE=False)
-class MoabBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
-    def test_sign_in_reaches_the_board_and_a_guest_stays_on_login(self):
+@override_settings(ALLOWED_HOSTS=["localhost"], SESSION_COOKIE_SECURE=False, CSRF_COOKIE_SECURE=False)
+class ShellBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
+    def test_signed_in_navigation_search_and_documents(self):
         from playwright.sync_api import expect, sync_playwright
 
         fixture = World()
+        call_command("seed_collector_config", org_node_id=fixture.acme_root.pk, verbosity=0)
+        canopy.create_gateway(fixture.olive, location_id=fixture.loc_north.pk, identifier="shell-gateway", name="shell-gateway")
         with sync_playwright() as playwright:
-            browser = playwright.chromium.launch(args=["--no-sandbox"])
+            browser = playwright.chromium.launch(executable_path=which("google-chrome"), args=["--no-sandbox"])
             account = browser.new_page()
+            errors = []
+            account.on("pageerror", lambda error: errors.append(str(error)))
             account.goto(self.live_server_url)
-            expect(account).to_have_url(f"{self.live_server_url}/login")
+            expect(account).to_have_url(f"{self.live_server_url}/login/?next=/")
             account.get_by_role("textbox", name="Email").fill(fixture.olive.email)
             account.locator('input[name="password"]').fill(PASSWORD)
             account.get_by_role("button", name="Sign in", exact=True).click()
-            account.get_by_role("button", name="Account menu").click()
-            account.get_by_role("menuitemcheckbox", name="Party Mode").click()
-            account.get_by_role("button", name="Mental Break").click()
-            account.get_by_role("button", name="Play Snake", exact=True).click()
-            expect(account.locator("#mb-frame")).to_have_attribute("src", "/mentalbreak/content/games/snake/index.html")
+            expect(account.locator(".shell-sidebar")).to_be_visible()
 
+            account.locator(".shell-account summary").click()
+            for label in ("Account", "Security", "Teams"):
+                expect(account.locator(".shell-profile").get_by_role("link", name=label)).to_be_visible()
+            expect(account.locator(".shell-profile").get_by_role("button", name="Log out")).to_be_visible()
+            account.keyboard.press("Escape")
+            expect(account.locator(".shell-profile")).not_to_be_visible()
+
+            account.get_by_role("button", name="Search", exact=True).click()
+            search = account.get_by_role("searchbox", name="Search navigation")
+            search.fill("Gateways")
+            expect(account.locator("#shell-search").get_by_role("link", name="Gateways", exact=False)).to_be_visible()
+            search.press("Enter")
+            expect(account.locator("h1")).to_contain_text("Gateways")
+            account.wait_for_load_state()
+            account.get_by_role("link", name="View shell-gateway").click()
+            detail = account.get_by_role("dialog", name="Gateways details")
+            expect(detail).to_be_visible()
+            expect(detail).to_contain_text("shell-gateway")
+            expect(account.locator(".registry-table")).to_be_visible()
+            detail.get_by_role("button", name="Close detail").click()
+            expect(detail).not_to_be_visible()
+            account.keyboard.press("Control+k")
+            expect(search).to_be_focused()
+            search.press("Escape")
+            expect(account.locator("#shell-search")).not_to_be_visible()
+
+            links = set(account.locator(".shell-sidebar a[href], #shell-search a[href]").evaluate_all(
+                "(links) => links.map(link => link.getAttribute('href'))"
+            ))
+            self.assertIn("/orient/sources/websites/", links)
+            self.assertIn("/system/audit/", links)
+            self.assertIn("/observe/connections/broker/", links)
+            self.assertGreaterEqual(len(links), 30)
+            for path in sorted(links):
+                if not path.startswith("/"):
+                    continue
+                with self.subTest(route=path):
+                    self.assertEqual(account.goto(f"{self.live_server_url}{path}").status, 200)
+                    expect(account.locator(".shell-sidebar")).to_be_visible()
+                    expect(account.locator(".topbar, .app-switcher, .rightbar, #eraser")).to_have_count(0)
+
+            account.goto(f"{self.live_server_url}/settings/")
+            with account.expect_response(lambda response: response.url.endswith("/settings/moab/preferences")
+                                         and response.request.method == "POST") as saved:
+                account.get_by_label("Appearance").select_option("dark")
+            self.assertEqual(saved.value.status, 200)
+            expect(account.locator("html")).to_have_attribute("data-theme", "dark")
+
+            account.goto(f"{self.live_server_url}/orient/sources/documents/")
             csrf = account.locator('meta[name="csrf-token"]').get_attribute("content")
-            uploaded = account.request.post(f"{self.live_server_url}/documents", headers={"X-CSRFToken": csrf},
-                multipart={"file": {"name": "private.csv", "mimeType": "text/csv", "buffer": b"region,total\nNorth,10\n"}})
+            uploaded = account.request.post(
+                f"{self.live_server_url}/orient/sources/documents/upload",
+                headers={"X-CSRFToken": csrf},
+                multipart={"file": {"name": "private.csv", "mimeType": "text/csv", "buffer": b"region,total\nNorth,10\n"}},
+            )
             self.assertEqual(uploaded.status, 201)
             account.reload()
             expect(account.locator("#documents-files")).to_contain_text("private.csv")
-            account.get_by_role("button", name="Account menu").click()
-            expect(account.get_by_role("menuitemcheckbox", name="Kiosk mode")).to_have_count(0)
             guest = browser.new_page()
-            guest.goto(self.live_server_url)
-            expect(guest).to_have_url(f"{self.live_server_url}/login")
-            expect(guest.get_by_role("button", name="Enter kiosk mode", exact=False)).to_have_count(0)
-            expect(guest.locator("#documents-files")).to_have_count(0)
+            for path in ("/", "/observe/registry/gateways/view", "/orient/boards/", "/settings/"):
+                guest.goto(f"{self.live_server_url}{path}")
+                expect(guest.locator('input[name="password"]')).to_be_visible()
+                expect(guest.locator(".shell-sidebar")).to_have_count(0)
+            self.assertEqual(errors, [])
             browser.close()

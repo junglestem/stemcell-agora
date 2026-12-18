@@ -11,5 +11,5 @@ class CanopyHostMiddleware:
         host = request.get_host().split(":")[0].lower()
         if canopy and host == canopy:
             # Not config.urls: this door has no console, issuer, or break-glass fall-through.
-            request.urlconf = "apps.canopy.door"
+            request.urlconf = "apps.canopy.host_urls"
         return self.get_response(request)

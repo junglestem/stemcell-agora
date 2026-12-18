@@ -144,4 +144,4 @@ class UnitsPageTests(TestCase):
 
     def test_authoring_is_shown_in_the_audit_trail(self):
         self.owner.post("/units/new-unit/", UNIT_POST)
-        self.assertIn("unit.create", self.owner.get("/audit/").content.decode())
+        self.assertIn("unit.create", self.owner.get("/system/audit/").content.decode())

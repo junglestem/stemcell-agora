@@ -113,7 +113,7 @@
   // ---- after the upload: delete ---------------------------------------------------------------------------------------------------------------------
   async function remove(id, name) {
     let result = null;
-    try { result = await post(`/documents/${id}/remove`); } catch (e) { /* offline */ }
+    try { result = await post(`${panel.dataset.url.replace(/\/upload$/, "")}/${id}/remove`); } catch (e) { /* offline */ }
     if (!result || !result.ok) { say((result && result.data.error) || "Could not delete that document.", "bad"); return false; }
     adopt(result.data);
     if (window.MoabPins && window.MoabPins.sync) window.MoabPins.sync(result.data.pins || []);

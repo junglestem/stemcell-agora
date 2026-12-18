@@ -1,5 +1,4 @@
 from django.contrib.auth.decorators import login_required
-from django.http import HttpResponse
 from django.shortcuts import redirect, render
 from django.urls import reverse
 from django.views.decorators.cache import never_cache
@@ -13,15 +12,14 @@ SESSION_ERROR = "subscriptions_error"  # read back (and cleared) by the subscrip
 
 
 @never_cache
+@login_required
 @require_safe
-def events_panel(request):
-    """The events panel's body, an HTMX fragment for #rb-events-panel. Signed-in only: an expired session gets a bare 401, which HTMX
-    does not swap in, rather than a redirect that would draw the sign-in page inside the panel."""
-    if not request.user.is_authenticated:
-        return HttpResponse(status=401)
+def events(request):
     tenant = tenancy.deployment_tenant()
     panel = services.events_for(request.user, tenant) if tenant else services.Panel(False, False, [])
-    return render(request, "notifications/_events_panel.html", {"permitted": panel.permitted, "subscribed": panel.subscribed, "events": panel.events})
+    return render(request, "notifications/events.html", {
+        "permitted": panel.permitted, "subscribed": panel.subscribed, "events": panel.events,
+    })
 
 
 @never_cache

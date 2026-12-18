@@ -151,10 +151,10 @@ TEMPLATES = [
         "OPTIONS": {
             "context_processors": [
                 "django.template.context_processors.request",
-                "apps.core.context_processors.chrome",  # suite icon bar (signed-in only) and the signed-in user's display data
+                "apps.core.context_processors.chrome",
                 "apps.core.context_processors.instance",  # the stack's own name (the login screen shows it)
-                "apps.core.context_processors.favicon",  # per-door tab icon (Agora temple, Moab mesa, Canopy tree)
-                "apps.console.context_processors.shell",  # the left rail's context for My Settings (an accounts page drawn in the console shell)
+                "apps.core.context_processors.favicon",
+                "apps.console.context_processors.shell",
             ],
         },
     },
@@ -384,10 +384,6 @@ EMAIL_HOST_PASSWORD = os.environ.get("EMAIL_HOST_PASSWORD", "")  # secret: env/v
 EMAIL_USE_TLS = _bool("EMAIL_USE_TLS", True)  # the Blueprint sets it off for the relay's private-network listener (no certificate there)
 EMAIL_TIMEOUT = int(os.environ.get("EMAIL_TIMEOUT", "90"))  # the relay's Graph call is bounded at about 60 s; never wait forever
 DEFAULT_FROM_EMAIL = os.environ.get("EMAIL_FROM", "agora@localhost")  # the deployment's configured sending domain (ruling 4)
-
-# --- Suite chrome: the registry behind the icon bar and /.well-known/stemcell-suite.json (same env names as Moab) --------
-SUITE_DEPLOYMENT = os.environ.get("STEMCELL_SUITE_DEPLOYMENT", "").strip()
-SUITE_APPS = os.environ.get("STEMCELL_SUITE_APPS", "").strip()
 
 # Frozen Moab composer connection. Adapter credentials belong to the collector.
 COMPOSER_BASE_URL = os.environ.get("COMPOSER_BASE_URL", "https://openrouter.ai/api/v1").rstrip("/")

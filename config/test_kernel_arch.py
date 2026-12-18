@@ -188,7 +188,6 @@ class PolicyPathTests(SimpleTestCase):
             "apps/moab/documents/services.py": 1,
             "apps/moab/document_views.py": 1,
             "apps/moab/query_views.py": 1,
-            "apps/moab/leaderboard/services.py": 1,
         }
         seen = {}
         for rel, tree in local_sources():

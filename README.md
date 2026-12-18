@@ -15,7 +15,7 @@ A Django modular monolith in the STEMcell pattern (mirrors stemcell-moab): serve
 | Path | What |
 | --- | --- |
 | `config/` | settings, root URLconf, WSGI, `testkit.py` (shared test fixtures), architecture tests |
-| `apps/core/` | the shell: `/healthz`, base layout and theme, favicon, the suite icon bar, time helpers, login throttle |
+| `apps/core/` | the shared ABOS sidebar, appearance, `/healthz`, favicon, time helpers, and login throttle |
 | `apps/outbox/` | transactional email: enqueue in the caller's transaction, drain by command (submits to the relay) |
 | `relay/` | the suite mail relay: a private SMTP-submission service that alone talks Microsoft Graph, one credential per submitting service ([docs/mail-relay.md](docs/mail-relay.md)) |
 | `apps/tenancy/` | tenants and the org tree (corporate root, site children) |

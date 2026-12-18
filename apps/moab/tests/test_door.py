@@ -1,12 +1,9 @@
 import json
-import uuid
 
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.db import connections
 from django.test import TestCase, override_settings
 
-from apps.moab import mentalbreak
-from apps.moab.leaderboard.models import ScoreEvent
 from config.testkit import PASSWORD, World, user
 
 MOAB = "moab.ci.jstem.io"
@@ -27,62 +24,27 @@ class DoorTests(TestCase):
         return self.client.post(path, value or {}, HTTP_HOST=host, **kwargs)
 
     def sign_in(self):
-        return self.post("/login", {"email": self.world.olive.email, "password": PASSWORD})
+        return self.post("/login/", {"email": self.world.olive.email, "password": PASSWORD})
 
-    def test_guest_has_no_shell_game_or_score_access(self):
-        for path in ("/", "/mentalbreak/content/games/snake/index.html", "/arcade/top", "/arcade/score", "/settings", "/preferences"):
+    def test_guest_uses_the_single_login_and_retired_routes_are_absent(self):
+        for path in ("/", "/orient/boards/", "/settings/", "/settings/moab/preferences"):
             response = self.get(path)
-            self.assertEqual((response.status_code, response["Location"]), (302, "/login"), path)
-        posted = self.post("/arcade/score", {"game": "snake", "score": 3, "initials": "ACE"})
-        self.assertEqual((posted.status_code, posted["Location"]), (302, "/login"))
-        login = self.get("/login")
-        self.assertContains(login, 'id="moab-login"')
-        self.assertNotContains(login, "kiosk-enter")
-        self.assertNotContains(login, "See the demo.")
-        for path in ("/kiosk", "/kiosk/state", "/kiosk/enter", "/kiosk/exit"):
+            self.assertEqual((response.status_code, response["Location"].split("?")[0]), (302, "/login/"))
+        self.assertContains(self.get("/login/"), "Sign in")
+        for path in ("/kiosk", "/kiosk/state", "/kiosk/enter", "/kiosk/exit",
+                     "/mentalbreak/content/games/snake/index.html", "/arcade/top", "/arcade/score"):
             self.assertEqual(self.get(path).status_code, 404, path)
             self.assertEqual(self.post(path).status_code, 404, path)
-        session = self.client.session
-        session["moab_kiosk"] = True
-        session.save()
-        self.assertEqual(self.get("/")["Location"], "/login")
 
-    def test_a_signed_in_score_is_the_account_and_the_board_has_no_initials_prompt(self):
-        self.sign_in()
-        board = self.get("/")
-        self.assertNotContains(board, 'id="mb-initials"')
-        self.assertNotContains(board, "Enter your initials")
-        response = self.client.post(
-            "/arcade/score",
-            json.dumps({"game": "snake", "score": 3, "result": "", "run": str(uuid.uuid4()), "initials": "ACE"}),
-            content_type="application/json",
-            HTTP_HOST=MOAB,
-        )
-        self.assertEqual(response.status_code, 200)
-        event = ScoreEvent.objects.get()
-        self.assertEqual(event.sub, str(self.world.olive.pk))
-        self.assertEqual(event.initials, "")
-
-    def test_signing_in_uses_one_instance_session_and_host_routing_isolated(self):
+    def test_signing_in_uses_one_instance_session_and_both_mounts_show_the_board(self):
         self.assertEqual(self.sign_in()["Location"], "/")
-        self.assertEqual(self.get("/").status_code, 200)
-        self.assertEqual(self.get("/login/").status_code, 404)
-        self.assertNotContains(self.get("/login/", host=AGORA), 'id="moab-login"', status_code=302)
-        self.assertEqual(self.get("/arcade/top", host=AGORA).status_code, 404)
+        self.assertContains(self.get("/"), "Main board")
+        self.assertContains(self.get("/orient/boards/", host=AGORA), "shell-sidebar")
 
     def test_signed_in_user_without_access_cannot_enter(self):
         self.client.force_login(self.guest)
         self.assertEqual(self.get("/").status_code, 403)
-
-    def test_frozen_registry_is_rendered_and_game_is_same_origin(self):
-        self.sign_in()
-        self.post("/preferences", {"values": {"party": True}}, content_type="application/json")
-        home = self.get("/")
-        for game in mentalbreak.GAMES:
-            self.assertContains(home, f'data-key="{game.key}"')
-        frame = self.get("/mentalbreak/content/games/snake/index.html")
-        self.assertEqual(frame.status_code, 200)
-        self.assertEqual(frame["X-Frame-Options"], "SAMEORIGIN")
+        self.assertEqual(self.get("/orient/boards/", host=AGORA).status_code, 403)
 
     @override_settings(COMPOSER_API_KEY="test-key", COMPOSER_MODEL="test/model")
     def test_document_board_reopens_without_a_second_provider_call(self):
@@ -92,7 +54,7 @@ class DoorTests(TestCase):
         from apps.moab.composer_client import Completion
 
         self.sign_in()
-        uploaded = self.post("/documents", {"file": SimpleUploadedFile("numbers.csv", b"region,total\nNorth,10\n")})
+        uploaded = self.post("/orient/sources/documents/upload", {"file": SimpleUploadedFile("numbers.csv", b"region,total\nNorth,10\n")})
         key = uploaded.json()["uploaded"]["key"]
         interaction = "test-board"
         reply = {
@@ -102,17 +64,17 @@ class DoorTests(TestCase):
         }
         with patch("apps.moab.composer_client.complete", return_value=Completion(
                 json.dumps(reply), "test/model", 0, 0, 0, None)) as model:
-            answer = self.post("/ask", {"question": "Show revenue by region.", "integration": key,
+            answer = self.post("/orient/ask/query", {"question": "Show revenue by region.", "integration": key,
                                        "interaction": interaction}, content_type="application/json")
             self.assertEqual(answer.status_code, 200)
             payload = answer.json()
             self.assertIn("sales", payload["datasets"], payload)
             self.assertEqual(payload["datasets"]["sales"]["rows"], [{"region": "North", "total": 10}])
             token = payload["feedback_token"]
-            pinned = self.post("/pins", {"answer": token, "interaction": interaction}, content_type="application/json")
+            pinned = self.post("/orient/boards/pins", {"answer": token, "interaction": interaction}, content_type="application/json")
             self.assertEqual(pinned.status_code, 201)
             pin_id = pinned.json()["pin"]["id"]
-            self.assertEqual(self.get(f"/pins/{pin_id}").json()["datasets"]["sales"]["rows"],
+            self.assertEqual(self.get(f"/orient/boards/pins/{pin_id}").json()["datasets"]["sales"]["rows"],
                              [{"region": "North", "total": 10}])
             model.assert_called_once()
 
@@ -146,7 +108,7 @@ class DoorTests(TestCase):
             patch("apps.moab.composer_client.complete", return_value=Completion(
                 json.dumps(reply), "test/model", 0, 0, 0, None)),
         ):
-            response = self.post("/ask", {"question": "Which websites are up?", "integration": "websites"},
+            response = self.post("/orient/ask/query", {"question": "Which websites are up?", "integration": "websites"},
                                  content_type="application/json")
         payload = response.json()
         self.assertEqual(payload["datasets"]["status"]["rows"], [{"site": "junglestem.com", "state": "up"}])
@@ -173,7 +135,7 @@ class DoorTests(TestCase):
             patch("apps.commondata.services.connections", {"default": connections["default"], "moab_ro": connection}),
             patch("apps.moab.composer_client.complete") as complete,
         ):
-            response = self.post("/ask", {"question": "Which websites are up?", "integration": "websites"},
+            response = self.post("/orient/ask/query", {"question": "Which websites are up?", "integration": "websites"},
                                  content_type="application/json")
         self.assertEqual(response.json()["datasets"], {})
         self.assertTrue(response.json()["refusal_text"])

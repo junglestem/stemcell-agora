@@ -1,4 +1,0 @@
-/* Shared by every Mental Break game page (#333): the page is the monitor's screen, black, with no scrollbars and no chrome; the game's canvas is scaled to fit it, keeping its own proportions (the screen is 4:3, #348; a game of another aspect is letterboxed in black, never stretched). */
-html, body { margin:0; width:100%; height:100%; overflow:hidden; background:#000; color:#ddd; }
-body { display:flex; align-items:center; justify-content:center; font:16px/1.4 "Courier New", ui-monospace, monospace; }
-canvas { display:block; max-width:100%; max-height:100%; width:100%; height:100%; object-fit:contain; image-rendering:pixelated; image-rendering:crisp-edges; }

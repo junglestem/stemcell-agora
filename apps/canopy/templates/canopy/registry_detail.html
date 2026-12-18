@@ -1,7 +1,7 @@
 {% extends "canopy/base.html" %}
 {% block title %}{{ title }} · Canopy{% endblock %}
 {% block content %}
-{% include "canopy/registry_nav.html" %}
+<section id="registry-detail">
 <h1>{{ title }} details</h1>
 {% if error %}<p role="alert">{{ error }}</p>{% endif %}
 <dl class="registry-fields">
@@ -205,4 +205,5 @@
   </form>
 </section>
 {% endif %}
+</section>
 {% endblock %}

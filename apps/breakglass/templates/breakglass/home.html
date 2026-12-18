@@ -1,7 +1,7 @@
 {% extends "core/base.html" %}
 {% block title %}Break-glass triage · Agora{% endblock %}
-{% block topbar %}<form method="post" action="{% url 'breakglass:logout' %}">{% csrf_token %}<button type="submit" class="link">End break-glass session</button></form>{% endblock %}
 {% block content %}
+<form method="post" action="{% url 'breakglass:logout' %}">{% csrf_token %}<button type="submit" class="link">End break-glass session</button></form>
 <p class="flash error">Break-glass session. Every action here is logged and alerted. This account can triage and repair Agora's own OIDC configuration; it cannot create users or change access.</p>
 <h1>Local triage</h1>
 <table>

@@ -12,8 +12,8 @@ from apps.notifications.models import NotificationOptIn as Opt
 from config import testkit
 from config.testkit import member
 
-PANEL = "/events/panel/"
-SETTINGS = "/account/profile"
+PANEL = "/observe/health/business-events/"
+SETTINGS = "/settings/"
 SAVE = "/account/subscriptions/"
 
 
@@ -171,8 +171,8 @@ class MySettingsSubscriptionTests(Base):
     def test_the_profile_menu_has_no_notifications_row_and_the_old_page_is_gone(self):
         c = signed_in("ann@acme.example")
         body = c.get("/").content.decode()
-        menu = body[body.index('id="profile-menu"'):body.index('id="theme-menu"')]
-        self.assertIn("My Settings</a>", menu)
+        menu = body[body.index('class="shell-profile"'):body.index('id="shell-search-trigger"')]
+        self.assertIn("Account</a>", menu)
         self.assertNotIn("Notifications", menu)
         self.assertNotIn("M18 8a6 6 0 0 0-12 0", menu)  # the bell icon
         self.assertEqual(c.get("/account/notifications/").status_code, 404)

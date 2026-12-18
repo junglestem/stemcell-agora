@@ -1,240 +1,20 @@
-/* Moab shell: a chat. Palette discipline: neutral surfaces, Canopy's brand green (--accent) used sparingly
-   (the wordmark, focus, the send button, note rules). The greens are Canopy's brand scale (stemcell-canopy static/css/app.css):
-   --brand-700 #4c7520, --brand-800 #3b5b18 (its Sign in button and hover), --brand-400 #8dc63f (the dark-theme accent). Theme = light by default values, dark by system preference
-   or by an explicit data-theme choice (theme.js). */
-:root {
-  color-scheme: light;
-  --bg:#faf7f0; --panel:#faf7f0; --line:#e2e6e0; --text:#18201b; --muted:#68736b;
-  --ok:#1f8a4c; --warn:#a56a00; --bad:#c9302c; --accent:#4c7520; --on-accent:#ffffff; --bubble:#eceee9;
-  --composer:var(--panel); --send-bg:var(--accent); --send-fg:var(--on-accent); --sel-bg:#e8f0dc;
-  /* --accent is the green as ink and stroke (links, the wordmark, focus, chart lines); --accent-fill is the green as a surface under --on-accent text */
-  --accent-fill:#4c7520; --accent-fill-hover:#3b5b18;
-  --login-card:#faf7f0; --focus-ring:#416d20; /* Canopy login: .login-panel background (--ui-panel) and the field focus outline (--ui-accent) */
-  /* The composer box (owner direction, #143): light keeps its warm panel surface and ink; the dark palettes below give it a lighter gray surface, white text and a near-black send button. */
-  --ask-bg:var(--composer); --ask-edge:var(--line); --ask-edge-focus:var(--field-line); --ask-text:var(--text); --ask-placeholder:var(--muted);
-  --on-dark-ink:brightness(.3); /* re-ink for marks drawn in cream (the icon bar's Agora and Bazaar): a near-black on the light surface */
-  --header-rule-w:1px; --header-rule:#d8dfe3; /* the thin full-width line under the header: Agora's values (stemcell-agora base.css, its --rail-border), Canopy #107 */
-  /* categorical series colours (#237): an Okabe-Ito based eight, the same order everywhere (a legend, a pie, a stack); each reads >= 3:1 on the card; every mark is also labelled or titled, so colour is never the only cue */
-  --s0:#0072b2; --s1:#d55e00; --s2:#009e73; --s3:#cc79a7; --s4:#b07a00; --s5:#3b9bd6; --s6:#6a3d9a; --s7:#6f6f6f;
-  --tray-deepen:7%; --tray-shadow:inset 0 3px 8px rgba(40,30,10,.20), inset 0 1px 2px rgba(40,30,10,.16), inset 0 -1px 0 rgba(255,255,255,.75);  /* #318: how much deeper than the panel a section tray sits (a share of black mixed into --panel) and its inset shadow: the recess */
-  --field-line:#7a857d; /* input borders: >= 3:1 on the card (WCAG 1.4.11); --line is a hairline divider, too faint to outline a field */
-}
-@media (prefers-color-scheme: dark) {
-  :root:not([data-theme="light"]) {
-    color-scheme: dark;
-    --bg:#181819; --panel:#181819; --line:#242d27; --text:#e5ebe6; --muted:#8a968d;
-    --ok:#3fb96a; --warn:#d29922; --bad:#f06a63; --accent:#8dc63f; --on-accent:#ffffff; --bubble:#1b231e;
-    --composer:#0e0e0e; --send-bg:#0a0a0b; --send-fg:#e8e8ea; --field-line:#6a766e; --sel-bg:#1c2e12; --on-dark-ink:brightness(1);
-    --accent-fill:#4c7520; --accent-fill-hover:#3b5b18; --login-card:#202022; --focus-ring:#acd774;
-    --ask-bg:#2f2f31; --ask-edge:rgba(255,255,255,.08); --ask-edge-focus:rgba(255,255,255,.38); --ask-text:#ffffff; --ask-placeholder:#b4b4b9;
-    --header-rule:#3b4148; --tray-deepen:42%; --tray-shadow:inset 0 3px 9px rgba(0,0,0,.65), inset 0 1px 2px rgba(0,0,0,.5), inset 0 -1px 0 rgba(255,255,255,.06);
-    --s0:#56b4e9; --s1:#f08a4b; --s2:#2fcf9b; --s3:#e8a3cf; --s4:#f0b429; --s5:#8fd0f5; --s6:#b19cd9; --s7:#b0b0b0;
-  }
-}
-:root[data-theme="dark"] {
-  color-scheme: dark;
-  --bg:#181819; --panel:#181819; --line:#242d27; --text:#e5ebe6; --muted:#8a968d;
-  --ok:#3fb96a; --warn:#d29922; --bad:#f06a63; --accent:#8dc63f; --on-accent:#ffffff; --bubble:#1b231e;
-  --composer:#0e0e0e; --send-bg:#0a0a0b; --send-fg:#e8e8ea; --field-line:#6a766e; --sel-bg:#1c2e12; --on-dark-ink:brightness(1);
-  --accent-fill:#4c7520; --accent-fill-hover:#3b5b18; --login-card:#202022; --focus-ring:#acd774;
-  --ask-bg:#2f2f31; --ask-edge:rgba(255,255,255,.08); --ask-edge-focus:rgba(255,255,255,.38); --ask-text:#ffffff; --ask-placeholder:#b4b4b9;
-  --header-rule:#3b4148; --tray-deepen:42%; --tray-shadow:inset 0 3px 9px rgba(0,0,0,.65), inset 0 1px 2px rgba(0,0,0,.5), inset 0 -1px 0 rgba(255,255,255,.06);
-  --s0:#56b4e9; --s1:#f08a4b; --s2:#2fcf9b; --s3:#e8a3cf; --s4:#f0b429; --s5:#8fd0f5; --s6:#b19cd9; --s7:#b0b0b0;
-}
-* { box-sizing: border-box; }
-body { margin:0; background:var(--bg); color:var(--text); font:15px/1.5 system-ui, sans-serif; min-height:100dvh; display:flex; flex-direction:column; }
-svg { width:1.05rem; height:1.05rem; fill:none; stroke:currentColor; stroke-width:1.8; stroke-linecap:round; stroke-linejoin:round; flex:none; }
-a { color:var(--accent); }
-:focus-visible { outline:2px solid var(--accent); outline-offset:2px; }
-
-button { background:transparent; color:var(--text); border:1px solid var(--line); border-radius:8px; padding:.35rem .75rem; cursor:pointer; font:inherit; }
-button:hover { border-color:var(--accent); }
-button.on { background:var(--accent-fill); color:var(--on-accent); border-color:var(--accent-fill); }
-button.primary { background:var(--accent-fill); color:var(--on-accent); border-color:var(--accent-fill); }
-button.primary:hover { background:var(--accent-fill-hover); border-color:var(--accent-fill-hover); }
-
-/* header: jungleSTEM logo, product name and tagline left; the PDF download and the profile button right.
-   Edge to edge (issue #74, Canopy's arrangement): the header spans the full width, so the lockup sits at the left edge and the
-   action cluster (.topbar-end, whatever buttons it holds) at the right edge. Only the page body below keeps the 56rem reading column. */
-.topbar { position:sticky; top:0; z-index:3000; background:var(--bg); display:flex; align-items:center; gap:1rem; padding:.7rem 1.25rem; width:100%; box-shadow:inset 0 calc(var(--header-rule-w) * -1) 0 var(--header-rule); } /* sticky + top:0 + z-index:3000 + the page background: the header stays pinned while the chat scrolls under it (#234; Agora's .topbar and Canopy's .header mechanism) */ /* the line is an inset shadow, not a border: a border would take its pixel out of the header and shift every centred item (Canopy #107, Agora's .topbar) */
-.brand { display:flex; align-items:center; gap:.55rem; min-width:0; text-decoration:none; color:var(--text); }
-.brand-logo { height:2.25rem; width:auto; flex:none; margin-block:-.375rem; transform:translateY(-17.7%); }
-/* Logo size and centring (issue #45). The png is a 1024x333 box whose lettering is only a band of it: the STEM capitals are
-   115px tall (34.5% of the box) and sit 17.7% of the box height below its centre. So the box is sized for the lettering, not
-   the box: 2.25rem puts the STEM capitals at ~12.4px against "Moab"'s ~10.5px cap height (the logo reads at least as big as the name),
-   and translateY(-17.7%) lifts the lettering onto the same centre line the flex row centres the name and tagline on. The negative
-   block margin trims the transparent padding out of layout, so the header is no taller than it was. */
-.brand-name { font-weight:600; letter-spacing:.04em; }
-.brand-tagline { color:var(--muted); font-size:.75rem; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
-/* the logo follows the effective theme: the original (white lettering) on dark, the light variant (black lettering) on light.
-   theme.js sets data-theme to the effective theme; the media rule keeps system-following without script. */
-.logo-dark { display:none; }
-@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) .logo-dark { display:inline; } :root:not([data-theme="light"]) .logo-light { display:none; } }
-:root[data-theme="dark"] .logo-dark { display:inline; }
-:root[data-theme="dark"] .logo-light { display:none; }
-.topbar-end { margin-left:auto; display:flex; align-items:center; gap:.6rem; }
-.report { border:0; padding:.3rem; border-radius:6px; color:var(--muted); display:flex; }
-.report:not(:disabled):hover { color:var(--text); }
-
-.signin { white-space:nowrap; color:var(--muted); font-size:.85rem; padding:.2rem .5rem; border-radius:6px; text-decoration:none; }
-.signin:hover { color:var(--text); background:var(--bubble); }
-
-/* profile menu: a square initial button; the dropdown (Render's account menu is the reference for structure and spacing) holds identity,
-   then one muted icon at the left of every row: Theme (opens its submenu), Sound, the user guide and Sign out. */
-.profile { position:relative; }
-.avatar { display:inline-flex; align-items:center; justify-content:center; flex:none; width:2rem; height:2rem; padding:0; border-radius:6px; border:1px solid var(--accent-fill); background:var(--accent-fill); color:var(--on-accent); font-weight:600; font-size:.9rem; line-height:1; text-transform:uppercase; }
-button.avatar:hover { background:var(--accent-fill-hover); border-color:var(--accent-fill-hover); }
-.profile-pop { position:absolute; right:0; top:calc(100% + .4rem); z-index:5; width:16.5rem; max-width:calc(100vw - 1.8rem); background:var(--panel); border:1px solid var(--line); border-radius:10px; padding:.4rem; box-shadow:0 6px 24px rgba(0,0,0,.18); }
-.profile-pop[hidden] { display:none; }
-#profile-menu { background:color-mix(in srgb, var(--panel) 75%, transparent); backdrop-filter:blur(14px); -webkit-backdrop-filter:blur(14px); } /* #200: the suite card recipe (owner ruling 2026-12-10, the jungleSTEM website menu card): surface at 75% (amended from 50% for contrast) plus a 14px backdrop blur; supersedes the #193 40%. Never the opacity property, so rows, text and icons stay solid. Scoped to the account menu. */
-/* #202: the account menu's size and type are Agora's profile menu, measured in a rendered browser (Agora base.css .profile-pop, .profile-email, .profile-pop .mi): 247.5px wide, 12px email, 14.25px rows (weight 400, colour var(--text), line-height 1.3, so 18.525px rows). Px, as Agora has them, because Moab's rem is 16px and would drift. Scoped to the account menu. */
-#profile-menu { width:247.5px; }
-#profile-menu .profile-email { font-size:12px; }
-#profile-menu .mi { font-size:14.25px; }
-.profile-pop form { margin:0; }
-.profile-id { display:flex; align-items:center; gap:.7rem; padding:.6rem .65rem; }
-.profile-id .avatar { width:2.2rem; height:2.2rem; }
-.profile-who { display:flex; flex-direction:column; min-width:0; }
-.profile-name { font-weight:700; overflow:hidden; text-overflow:ellipsis; }
-.profile-email { color:var(--muted); font-size:.8rem; overflow:hidden; text-overflow:ellipsis; }
-.profile-sep { height:1px; background:var(--line); margin:.35rem .25rem; }
-.mi { display:flex; align-items:center; gap:.75rem; width:100%; padding:.6rem .65rem; border:0; border-radius:6px; background:transparent; color:var(--text); text-align:left; text-decoration:none; font-size:.95rem; line-height:1.3; }
-.mi:hover, .mi:focus-visible { background:var(--bubble); }
-.mi:focus-visible { outline:2px solid var(--accent); outline-offset:-2px; }
-.mi[aria-current="true"] { color:var(--accent); font-weight:600; }
-/* the icon at the left of every row: one size, muted. The Theme submenu is Render's layout (Back, then System / Light / Dark, each keeping its icon);
-   the chosen row is highlighted green on green, the jungleSTEM family's treatment in place of Render's purple, and carries a checkmark at its right.
-   --sel-bg is a pale green tint in the light theme and a deep green in the dark one; the text, icon and tick are the accent (>= 4.5:1 on it in both). */
-.mi .ico { width:1.2rem; height:1.2rem; color:var(--muted); fill:none; }
-.mi .chev { width:1rem; height:1rem; margin-left:auto; color:var(--muted); }
-.submenu[hidden], #menu-main[hidden] { display:none; }
-.mi-back { color:var(--muted); }
-.mi .tick { width:1.1rem; height:1.1rem; margin-left:auto; visibility:hidden; }
-.mi[role="menuitemradio"][aria-checked="true"] { background:var(--sel-bg); color:var(--accent); font-weight:600; }
-.mi[role="menuitemradio"][aria-checked="true"] .ico, .mi[role="menuitemradio"][aria-checked="true"] .tick { color:var(--accent); }
-.mi[role="menuitemradio"][aria-checked="true"] .tick { visibility:visible; }
-/* Icon toggles (owner ruling, #79): Party Mode (#338, once Sound) and Kiosk mode are each ONE icon that is the switch, with no widget beside it and no colour change.
-   Plain while on, a slash through it while off. aria-checked is the only state (the server draws it for Kiosk, menu.js for Sound); this pair of rules
-   is the entire on/off treatment, so changing the look of "off" is a change here and nowhere else. */
-.mi[role="menuitemcheckbox"] .slash { stroke-linecap:round; }
-.mi[role="menuitemcheckbox"][aria-checked="true"] .slash { display:none; }
-/* Party Mode (#338, replacing the #314 Sounds section): ONE row, the clown glyph, and it is the control. Both states use the menu's own icon ink (the muted `.mi .ico` colour, the same as Theme, My Settings, Kiosk mode, Help, Privacy Policy and Sign out; #421): no colour rule of its own.
-   On is that glyph plain; off (the default) is the same glyph dimmed, with the slash above through it (upper-left to lower-right, the speaker's and the eye's: same stroke, same ink). Monochrome: no accent, no switch, no on/off text. */
-.mi .ico-clown { stroke-linecap:round; stroke-linejoin:round; }
-#party-item[aria-checked="false"] .ico-clown { opacity:.55; }
-/* Off, the playful layer is not drawn (#338): no chalkboard wallpaper (the board is the theme's plain background). The Mental Break tab is locked in behaviour only (a click refuses and plays the door lock,
-   mentalbreak.js); its pull is drawn exactly as when unlocked, the standard drawer pull (#420). <html data-party> is the server's first paint and sound.js's live copy. */
-.chalk { opacity:0; visibility:hidden; transition:opacity 2s ease-in-out, visibility 0s linear 2s; }
-:root[data-party="on"] .chalk { opacity:1; visibility:visible; transition:opacity 2s ease-in-out, visibility 0s; }
-/* #467, analogue: the wallpaper, the glow and a drawer that is out do not snap with the mode, they fade over 2 s like a light dimming (off) or warming up (on). The mode itself changes at once, a beat after the rocker's click (menu.js);
-   only the drawing eases, by transition on the root's data-party. visibility drops to hidden when the fade ends, so a faded wallpaper is as gone as display:none was. The first paint is the server's state, so nothing fades on load. */
-
-/* suite icon bar (#131, replacing the #64 dropdown): four tiles in a row, immediately left of the profile button, always visible, in the fixed order the template draws.
-   An adopted app is a full-colour tile (.app-tile); the current app also gets aria-current, drawn as the accent ink on the selected tint with a bar under it. A not-adopted
-   app is .app-tile-off: greyed (greyscale and faded), linking to its product page. Wide screens show the label beside the icon; narrow screens keep order and icons and the label
-   falls back to the tooltip and the accessible name (visually hidden, not removed). Marks drawn for a dark menu (.on-dark: Agora in cream, Bazaar in khaki) are re-inked by --on-dark-ink on light. */
-.app-switcher { display:flex; align-items:center; }
-.app-bar { display:flex; align-items:center; gap:.1rem; }
-.app-tile, .app-tile-off { position:relative; display:inline-flex; align-items:center; gap:.4rem; height:2rem; padding:0 .5rem; border-radius:6px; color:var(--text); font-size:.8rem; line-height:1; text-decoration:none; white-space:nowrap; }
-.app-tile img, .app-tile-off img { width:20px; height:20px; object-fit:contain; flex:none; }
-a.app-tile:hover, a.app-tile:focus-visible, a.app-tile-off:hover, a.app-tile-off:focus-visible { background:var(--bubble); }
-a.app-tile:focus-visible, a.app-tile-off:focus-visible { outline:2px solid var(--accent); outline-offset:-2px; }
-.app-tile[aria-current="true"] { color:var(--accent); background:var(--sel-bg); box-shadow:inset 0 -2px 0 var(--accent); }
-.app-tile-off { color:var(--muted); }
-.app-tile-off img { filter:grayscale(1); opacity:.45; }
-.on-dark { filter:var(--on-dark-ink); }
-.app-tile-off img.on-dark { filter:grayscale(1) var(--on-dark-ink); }
-@media (max-width:48rem) {
-  .app-tile, .app-tile-off { padding:0 .4rem; }
-  .app-tile span, .app-tile-off span { position:absolute; width:1px; height:1px; overflow:hidden; clip:rect(0 0 0 0); clip-path:inset(50%); white-space:nowrap; }
-}
-
 /* pinned views (#126, #280): a pin is made and undone at the answer, beside the thumbs; its saved-view chip lives in the data-source panel (the top-bar dropdown and its count badge are gone) */
 /* the pin control on a view: pin or unpin the thing you are looking at */
-.pin-control, .expand-control { display:inline-flex; align-items:center; gap:.35rem; margin-top:.45rem; padding:.2rem .7rem; border-radius:999px; font-size:.85rem; color:var(--muted); background:var(--composer); }
+.pin-control, .expand-control { display:inline-flex; align-items:center; gap:.35rem; margin-top:.45rem; padding:.2rem .7rem; border-radius:999px; font-size:.85rem; color:var(--muted); background:var(--panel); }
 .pin-control svg { width:.9rem; height:.9rem; fill:none; }
 .pin-control:hover:not(:disabled), .expand-control:hover { color:var(--text); }
 .pin-control[aria-pressed="true"] { color:var(--dt-accent); border-color:var(--dt-accent); }
 .pin-control[aria-pressed="true"] svg { fill:currentColor; }
 .pin-control:disabled { opacity:.6; }
-/* a board view (Grafana kiosk embed) under its Moab headline */
 .board-view { display:flex; flex-direction:column; gap:.4rem; }
 .board-title { margin:0; font-size:1.05rem; }
 .board-description { margin:0; color:var(--muted); font-size:.9rem; }
 .board-embed { width:100%; height:min(34rem, 70vh); border:1px solid var(--line); border-radius:10px; background:var(--panel); }
-@media (max-width:48rem) {
-  .pins { position:static; }
-  .pins-pop { position:fixed; left:.9rem; right:.9rem; top:3.4rem; width:auto; }
-}
-
 /* the conversation */
 .thread { flex:1; width:100%; max-width:56rem; margin:0 auto; padding:1rem 1.25rem 1.5rem; display:flex; flex-direction:column; gap:1.1rem; }
-/* The chalkboard wallpaper (#323, _chalk.html): doodles in the corners and along the edges of the main area, the centre clean. A background layer only: fixed behind the thread (z-index -1, no pointer events), and for the bottom corners inside the dock, under the composer (z-index -1 there paints over the dock's fade and under the form). Stroke colour and strength come from the display theme (--dt-chalk, --dt-chalk-a); no text, card or composer surface is touched. */
-.chalk { position:fixed; inset:0; z-index:-1; pointer-events:none; overflow:hidden; }
-.dock .chalk { position:absolute; }
-.chalk-defs { position:absolute; width:0; height:0; }
-.chalk-doodle { position:absolute; height:auto; fill:none; stroke:var(--dt-chalk); stroke-width:1.5; stroke-linecap:round; stroke-linejoin:round; opacity:var(--dt-chalk-a); filter:url(#chalk-rough); }
-.chalk-doodle * { vector-effect:non-scaling-stroke; }
-.chalk-bars { top:4.75rem; left:max(.9rem, 2.4vw); width:clamp(4.5rem, 8.4vw, 9rem); }
-.chalk-bulb { top:4.5rem; right:max(.9rem, 2.4vw); width:clamp(3.6rem, 6.4vw, 6.8rem); }
-.chalk-arrow { top:55%; left:max(.9rem, 2.4vw); width:clamp(2.2rem, 3.4vw, 3.8rem); }
-.chalk-mono { bottom:7.6rem; left:max(.9rem, 2.4vw); width:clamp(4.8rem, 7vw, 7.6rem); }  /* the owner's monogram (CW, a heart, JS), in the bottom-left corner above the gear */
-.chalk-gear { bottom:.7rem; left:max(.9rem, 2.4vw); width:clamp(3.6rem, 6.2vw, 6rem); }
-.chalk-pie { bottom:.6rem; right:max(.9rem, 2.4vw); width:clamp(3.8rem, 6.4vw, 6.2rem); }
-@media (max-width:64rem) { .chalk-arrow, .chalk-mono { display:none; } }  /* the edge arrow and the monogram need the side gutter the 56rem column leaves on a wide screen */
-@media (max-width:42rem) { .chalk-doodle { opacity:calc(var(--dt-chalk-a) * .6); } }  /* the column fills the screen: the doodles sit behind text, so they recede further */
-/* The chalkboard eraser (#472, index.html #eraser, eraser.js): a flat top-view wooden eraser whose home is just right of the question box (#482, vertically centred on the composer row; before, #472, it rested in the lower-right corner). A fixed layer of the board (z-index 2, like the kiosk slot): the drawers hang in the
-   header's layer (3000) and slide over it, the dialogs and the full-screen board (20, 30) cover it. The art is the approved SVG, inline (the wood, the black felt rim, the jungleSTEM mark with ERASER printed under it); nothing here recolours it. The home is placed by eraser.js from the composer's own box (so it follows the composer wherever the dock puts it); the left/bottom here are the same place worked out from the composer's 56rem column and 3.5rem row, for the moment before the script runs, and where the composer fills the screen (no gutter) the eraser rests above its right end instead. Both modes: it is a plain
-   button that erases on a click. Party Mode on (:root[data-party="on"]) is the only thing that lets it be grabbed (touch-action:none, the grab cursor), and the tap pulse and the dust below exist only while eraser.js is running a hold. */
-.eraser { --eraser-w:clamp(5.6rem, 8.6vw, 8.4rem); position:fixed; left:calc(50% + 28rem + .75rem); bottom:calc(2.65rem + env(safe-area-inset-bottom) - var(--eraser-w) * .206); z-index:2; width:var(--eraser-w); aspect-ratio:126 / 52; margin:0; padding:0; border:0; border-radius:8px; background:transparent; cursor:pointer;
-  -webkit-tap-highlight-color:transparent; -webkit-user-select:none; user-select:none; -webkit-touch-callout:none; }
-.eraser:hover { border:0; background:transparent; }
-.eraser:focus-visible { outline:2px dashed var(--accent); outline-offset:4px; }
-.eraser-art { display:block; width:100%; height:100%; overflow:visible; pointer-events:none; filter:drop-shadow(0 2px 3px rgba(0,0,0,.4)); }
-:root[data-party="on"] .eraser { touch-action:none; cursor:grab; }
-:root[data-party="on"] .eraser.eraser-dragging { cursor:grabbing; }
-.eraser-tap { animation:eraser-press .2s ease-out; }  /* seen from above, a press is the whole block shrinking a touch toward the board and coming back */
-@keyframes eraser-press { 0% { transform:scale(1); } 40% { transform:scale(.9); } 100% { transform:scale(1); } }
-.eraser-dust { position:absolute; inset:0; pointer-events:none; }
-.eraser-puff { position:absolute; left:var(--x); top:var(--y); width:var(--s); height:var(--s); margin:calc(var(--s) / -2) 0 0 calc(var(--s) / -2); border-radius:50%; pointer-events:none; opacity:0;
-  background:radial-gradient(circle, color-mix(in srgb, var(--mb-chalk, #eadfc4) 85%, transparent) 0, color-mix(in srgb, var(--mb-chalk, #eadfc4) 45%, transparent) 55%, transparent 100%); animation:eraser-puff .75s ease-out forwards; }
-@keyframes eraser-puff { 0% { opacity:.9; transform:translate(0, 0) scale(.5); } 100% { opacity:0; transform:translate(var(--dx), var(--dy)) scale(1.9); } }
-@media (prefers-reduced-motion: reduce) { .eraser-tap, .eraser-puff { animation:none; } .eraser-puff { display:none; } }
-@media (max-width:72rem) { .eraser { left:auto; right:max(.9rem, 2.4vw); bottom:calc(7.4rem + env(safe-area-inset-bottom)); } }  /* no gutter beside the composer: above its right end */
-@media (max-width:42rem) { .eraser { --eraser-w:5.2rem; bottom:calc(5.6rem + env(safe-area-inset-bottom)); } }
-.welcome { margin:auto; text-align:center; color:var(--muted); }
-.welcome p { margin:.3rem 0; }
-/* The empty-state prompt: headline presence (~52px desktop, scaling down to ~28px at 390px). Size/weight/face only; colour stays var(--muted) from .welcome. */
-.welcome .welcome-prompt { font-family:var(--dt-display); font-size:clamp(1.75rem, 1rem + 3.4vw, 3.25rem); font-weight:600; line-height:1.15; letter-spacing:-.01em; overflow-wrap:break-word; text-wrap:balance; }
-.chip { display:inline-block; margin:.15rem .2rem; padding:.1rem .7rem; border:1px solid var(--dt-edge); border-radius:999px; color:var(--dt-accent); text-decoration:none; }  /* #279: the welcome-state suggestion chips read the theme's edge and accent */
-.msg { max-width:100%; }
-.msg.q { align-self:flex-end; background:var(--dt-q-bg); color:var(--dt-ink); border-radius:16px 16px 4px 16px; padding:.5rem .9rem; max-width:80%; overflow-wrap:anywhere; display:flex; align-items:center; gap:.4rem; }
-.msg.q svg { width:.85rem; height:.85rem; color:var(--dt-mut); }
-.msg.a { align-self:stretch; min-width:0; }
-.msg.pending, .msg.err { color:var(--muted); }
-.msg.a.steer { color:var(--dt-mut); font-size:.9rem; }  /* the reply to words that steered a board (#362, WS10): a sentence, not an answer; the board itself changed in place */
-.msg.a.steer p { margin:0; }
-.msg.err { color:var(--bad); }
-.corrections { display:flex; flex-wrap:wrap; gap:.4rem; margin-top:.45rem; }
-.corrections button { text-align:left; overflow-wrap:anywhere; max-width:100%; }
-/* The Q&A chat chrome follows the display theme (#258): colours only, read from the same --dt-* set as the answers. Standard maps each to the suite token it always used. */
-.corrections button, .interp-fix button { color:var(--dt-ink); border-color:var(--dt-edge); }
-.corrections button:hover, .interp-fix button:hover { border-color:var(--dt-accent); }
-.corrections :focus-visible, .interp :focus-visible, .ask :focus-visible { outline-color:var(--dt-accent); }
-.meta { margin:.45rem 0 0; color:var(--muted); font-size:.8rem; }
-
 /* the question box, anchored at the bottom */
 .dock { position:sticky; bottom:0; background:linear-gradient(to top, var(--bg) 70%, transparent); padding:0 1.25rem calc(.9rem + env(safe-area-inset-bottom)); }
-/* Selected-context tiles (#414): the selection (apps and documents picked in the drawers) as a bottom-anchored stack in the gutter LEFT of the question box. selector.js fills and empties it (hidden while nothing is picked).
-   Geometry: the stack is the left gutter beside the composer (the dock's width less the composer's, halved), with one margin (1.5rem, clear of the Documents drawer's 20px pull) on its left and right sides and under it (plus the safe area), so the tiles are as wide as the gutter allows, capped at 16rem on a very wide screen (centred in the gutter, so the side margins stay equal). The tiles are a flex column with one even gap, bottom-anchored
-   (the stack is as tall as its tiles and sits on the bottom margin), so a tile removed lets those above drop down and no gap is ever left. When the stack outgrows the board (the viewport under the header) it scrolls inside itself.
-   Where the gutter is too narrow for a readable tile (under 80rem wide) the same stack sits in the dock's own flow above the status line instead, as a centred wrapping row of 14rem tiles, so it never takes the composer's room and never covers the end of the thread (it pushes the thread up, #414).
-   Colour is the category (data-cat, set by selector.js): the suite apps wear the suite accent, other integrated apps the series blue, documents the series amber; each is a tinted surface over the panel with its own edge, so it reads in light and dark
-   and under every display theme (they are suite tokens, not display-theme ones). */
-.ctx-stack { --ctx-m:1.5rem; position:absolute; left:0; bottom:0; z-index:1; box-sizing:border-box; width:calc((100% - min(56rem, 100% - 2.5rem)) / 2); margin:0; padding:0 var(--ctx-m) calc(var(--ctx-m) + env(safe-area-inset-bottom)); list-style:none; display:flex; flex-direction:column; gap:.6rem; max-height:calc(100dvh - var(--header-h, 4rem)); overflow-y:auto; overscroll-behavior:contain; scrollbar-width:thin; }
-.ctx-stack[hidden] { display:none; }
-.ctx-tile { --cat:var(--s0); position:relative; flex:none; box-sizing:border-box; width:min(100%, 16rem); min-height:2.75rem; margin:0 auto; padding:.4rem 2rem; display:flex; align-items:center; justify-content:center; text-align:center; border:1px solid var(--cat); border-radius:10px; background:color-mix(in srgb, var(--cat) 20%, var(--panel)); color:var(--text); font-size:.85rem; line-height:1.25; }
-.ctx-tile[data-cat="suite"] { --cat:var(--accent); }
+.ctx-tile { --cat:var(--s0); position:relative; flex:none; box-sizing:border-box; max-width:100%; min-height:2.75rem; margin:0; padding:.4rem 2rem; display:flex; align-items:center; justify-content:center; text-align:center; border:1px solid var(--cat); border-radius:10px; background:color-mix(in srgb, var(--cat) 20%, var(--panel)); color:var(--text); font-size:.85rem; line-height:1.25; }
 .ctx-tile[data-cat="app"] { --cat:var(--s0); }
 .ctx-tile[data-cat="doc"] { --cat:var(--s4); }
 .ctx-label { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }  /* a long name is cut with an ellipsis; the tile's title carries the whole of it */
@@ -242,32 +22,25 @@ a.app-tile:focus-visible, a.app-tile-off:focus-visible { outline:2px solid var(-
 .ctx-x:hover { border:0; opacity:1; background:color-mix(in srgb, var(--cat) 35%, transparent); }
 .ctx-x svg { width:.8rem; height:.8rem; fill:none; stroke:currentColor; stroke-width:2.2; stroke-linecap:round; }
 .ctx-x:focus-visible { outline:2px solid var(--cat); outline-offset:1px; opacity:1; }
-@media (max-width:80rem) { .ctx-stack { position:static; width:auto; max-width:56rem; margin:0 auto .6rem; padding:0 .4rem; flex-direction:row; flex-wrap:wrap; justify-content:center; max-height:calc(100dvh - var(--header-h, 4rem) - 8rem); } .ctx-tile { width:14rem; max-width:100%; margin:0; } }
 .status { max-width:56rem; margin:0 auto .9rem; min-height:1.2rem; padding:0 .4rem; font-size:.82rem; color:var(--muted); }  /* #293: .9rem (14.4px, the dock's own bottom padding) of air between the status line and the top of the composer box, for every status message and in every display theme and width; spacing only */
 .status.ok { color:var(--dt-accent); }  /* #279: a confirmation ("Thanks, recorded.", "Pin removed.") is the theme's accent, not the semantic --ok green; warn and bad keep their suite tokens (they say something is wrong) */
-.status.warn { color:var(--warn); } .status.bad { color:var(--bad); }
+.status.warn { color:var(--warn); } .status.bad { color:var(--danger); }
 /* The composer box (owner direction, #143): a roomy 56px pill. No green: the edge is a neutral hairline that brightens a little on focus (the box's only focus
    cue, so it stays visible). The surface is a mid gray clearly lighter than the page in dark, the text white and the placeholder a readable light gray; the send
    button is a near-black circle with a light arrow. Presentation only: the form, input and buttons are unchanged. */
-.ask { max-width:56rem; margin:0 auto; display:flex; align-items:center; gap:.6rem; min-height:3.5rem; background:var(--ask-bg); border:1px solid var(--ask-edge); border-radius:999px; padding:.45rem .5rem .45rem .75rem; box-shadow:0 2px 12px rgba(0,0,0,.06); }
-.ask:focus-within { border-color:var(--ask-edge-focus); }
+.ask { max-width:56rem; margin:0 auto; display:flex; align-items:center; gap:.6rem; min-height:3.5rem; background:var(--panel); border:1px solid var(--line); border-radius:999px; padding:.45rem .5rem .45rem .75rem; box-shadow:0 2px 12px var(--shadow-ink); }
+.ask:focus-within { border-color:var(--focus-ring); }
 .add { width:2.4rem; height:2.4rem; padding:0; border:0; border-radius:50%; display:flex; align-items:center; justify-content:center; background:transparent; color:var(--muted); flex:none; }  /* the + (#321) that opens the upload interface; it took the squeegee's place and look */
 .add:hover { color:var(--text); background:var(--bubble); }
 .add svg { width:1.35rem; height:1.35rem; fill:none; stroke:currentColor; stroke-width:2; stroke-linecap:round; }
-.ask input { flex:1; min-width:0; border:0; outline:0; background:transparent; color:var(--ask-text); font:inherit; font-size:1rem; padding:.5rem 0; }
-.ask input::placeholder { color:var(--ask-placeholder); opacity:1; }
-/* Party Mode's lettering (#476): the composer's "Your data, but fun." is the empty-state prompt (.welcome-prompt, words swapped by shell.js; the input's own hint, "Ask about your business data.", is untouched). With the mode on it is set in Monoton (SIL OFL, self-hosted from fonts/, see fonts/NOTICE.md; no external font call) with a slight neon-sign glow in the same green as the drawer's party light: soft and tight, not a searchlight. Off, none of this applies and the prompt is exactly the standard one. Monoton has one weight (400, so no synthetic bold) and its wide inline strokes need a little air to stay legible; the standard face shows until the file arrives (font-display:swap). */
-@font-face { font-family:"Moab Neon"; src:url("fonts/monoton-latin.woff2") format("woff2"); font-weight:400; font-style:normal; font-display:swap; }
-:root[data-party="on"] .welcome .welcome-prompt { font-family:"Moab Neon", var(--dt-display, system-ui, sans-serif); font-weight:400; letter-spacing:.03em; text-shadow:0 0 3px rgba(70,255,120,.5), 0 0 9px rgba(70,255,120,.25); }
-.send { width:2.5rem; height:2.5rem; padding:0; border-radius:50%; display:flex; align-items:center; justify-content:center; flex:none; background:var(--send-bg); color:var(--send-fg); border-color:var(--send-bg); }
-.send:hover { opacity:.88; border-color:var(--send-bg); } /* not the generic green hover ring */
-
+.ask input { flex:1; min-width:0; border:0; outline:0; background:transparent; color:var(--text); font:inherit; font-size:1rem; padding:.5rem 0; }
+.ask input::placeholder { color:var(--muted); opacity:1; }
 /* Feedback controls sit below the response they rate. */
 .response-actions { display:flex; align-items:center; flex-wrap:wrap; gap:.5rem; margin-top:.45rem; }  /* #229: each response's thumbs and its pin control, side by side */
 .feedback { display:flex; gap:.3rem; }
 .response-actions .pin-control, .response-actions .expand-control { margin-top:0; }
 .feedback-form[hidden], .feedback-error[hidden] { display:none; }
-.thumb { width:2.2rem; height:2.2rem; padding:0; border-radius:50%; display:flex; align-items:center; justify-content:center; color:var(--muted); background:var(--composer); }
+.thumb { width:2.2rem; height:2.2rem; padding:0; border-radius:50%; display:flex; align-items:center; justify-content:center; color:var(--muted); background:var(--panel); }
 .thumb:hover { color:var(--text); }
 .thumb:hover, .pin-control:hover:not(:disabled) { border-color:var(--dt-accent); }
 .expand-control:hover { border-color:var(--dt-accent); }
@@ -277,7 +50,7 @@ a.app-tile:focus-visible, a.app-tile-off:focus-visible { outline:2px solid var(-
 .feedback-cats { display:flex; flex-wrap:wrap; gap:.4rem 1rem; margin:0; padding:0; border:0; }
 .feedback-cats legend { padding:0; margin-bottom:.25rem; font-size:.8rem; color:var(--muted); }
 .feedback-cats label { display:inline-flex; align-items:center; gap:.35rem; }
-.feedback-form textarea { width:100%; resize:vertical; padding:.5rem .7rem; background:var(--composer); color:var(--text); border:1px solid var(--field-line); border-radius:8px; font:inherit; }
+.feedback-form textarea { width:100%; resize:vertical; padding:.5rem .7rem; background:var(--panel); color:var(--text); border:1px solid var(--field-line); border-radius:8px; font:inherit; }
 /* #279: the feedback family's accent colours (selected thumbs and pin, the vote form's checkboxes, focus rings and Send, the help chips) read the active display theme's --dt-* set, as the chat chrome does (#258). Colours only. */
 .response-actions :focus-visible, .feedback-form :focus-visible, .help-chips :focus-visible { outline-color:var(--dt-accent); }
 .board-screen :focus-visible { outline-color:var(--dt-accent); }
@@ -285,80 +58,11 @@ a.app-tile:focus-visible, a.app-tile-off:focus-visible { outline:2px solid var(-
 .feedback-cats input { accent-color:var(--dt-accent); }
 .feedback-form .feedback-send { background:var(--dt-fill); color:var(--dt-on-fill); border-color:var(--dt-fill); }
 .feedback-form .feedback-send:hover { background:var(--dt-fill-hover); border-color:var(--dt-fill-hover); }
-.feedback-error { margin:0; color:var(--bad); font-size:.85rem; }
+.feedback-error { margin:0; color:var(--danger); font-size:.85rem; }
 .feedback-actions { display:flex; justify-content:flex-end; gap:.5rem; }
 
-/* sign in: the shared STEMcell login treatment: Canopy's box (owner ruling, 2026-12-09: its width, geometry, spacing and labelled fields, from
-   stemcell-canopy static/css/theme.css .login-panel), carrying Moab's own branding and Moab's own wallpaper. Canopy's root font size is 15px, so
-   its rem values render at 15/16 of Moab's (its 28rem box is 420px wide); the card is therefore set in em against a 15px card font, which
-   renders every size and space below at Canopy's pixels. Fields are labelled by placeholder and aria-label, as in Canopy, with a full-width green
-   button. Only the backdrop is Moab's: Balanced Rock in daylight under cumulus, Arches National Park. The photo is never filtered or
-   brightened and stays the same daytime photo in both themes; the opaque, theme-aware card carries all the text, and the page has no header and no theme
-   or sound switch: it renders in the effective theme and offers no way to change it. */
-.login-page { background:#02040a url("img/moab-login-backdrop.jpg") 62% 0 / cover no-repeat; }
-.login-wrap { flex:1; display:flex; flex-direction:column; align-items:center; justify-content:center; gap:1.5rem; padding:1.25em; font-size:15px; } /* the page gutter in Canopy's pixels too (its 1.25rem at a 15px root) */
-.login-card { font-size:15px; width:100%; max-width:28em; padding:1.5em 2em 1.75em; background:color-mix(in srgb, var(--login-card) 75%, transparent); backdrop-filter:blur(14px); -webkit-backdrop-filter:blur(14px); color:var(--text); border:1px solid var(--line); border-radius:8px; box-shadow:0 10px 40px rgba(0,0,0,.45); }
-@media (max-width:30rem) { .login-card { padding:1.25em 1.25em 1.5em; } }
-/* The branding is seamless (owner ruling, 2026-12-09): no border and the card's own colour, so the logo, name and tagline sit directly on the card in both themes. */
-.login-branding { display:flex; flex-wrap:wrap; align-items:center; justify-content:center; column-gap:.6em; row-gap:.1em; margin-bottom:1.25em; padding:.5em .75em; background:transparent; border:0; color:var(--text); }
-.login-home { display:flex; align-items:center; gap:.55em; color:inherit; text-decoration:none; }
-.login-home:focus-visible { outline-color:var(--focus-ring); }
-.login-logo { height:2.75em; width:auto; flex:none; margin-block:-.5em; transform:translateY(-17.7%); } /* the logo follows the effective theme (.logo-dark / .logo-light): white lettering on the dark card, black on the light one */
-.login-brand { font-size:1.15em; font-weight:600; letter-spacing:.04em; line-height:1; }
-.login-tagline { font-size:.75em; font-style:italic; color:var(--muted); }
-.login { display:flex; flex-direction:column; gap:.75em; }
-.login input { padding:.6em .8em; background:var(--login-card); border:1px solid var(--field-line); border-radius:8px; color:var(--text); font:inherit; }
-.login input::placeholder { color:var(--muted); opacity:1; }
-.login input:focus-visible { outline:2px solid var(--focus-ring); outline-offset:3px; } /* Canopy's focus highlight; the border keeps its 3:1 colour */
-.login button, .login .button { padding:.6em; border-radius:8px; }
-.login .button { display:block; text-align:center; text-decoration:none; background:var(--accent-fill); color:var(--on-accent); border:1px solid var(--accent-fill); }
-.login .button:hover { background:var(--accent-fill-hover); border-color:var(--accent-fill-hover); }
-.login-card .moab-bad { margin:0 0 .857em; font-size:.875em; } /* a refused sign-in: Canopy's .login-error (.875 of the card font), sitting the form's .75em gap above the fields */
-.login-note { margin:0; color:var(--muted); font-size:.9em; }
-.login-aside { margin:1.3333em 0 0; text-align:right; font-size:.75em; } /* "Forgot password?", bottom-right under the form, as in Canopy (its 1rem top margin, 15px, at the aside's own .75em size) */
-.login-aside a { color:var(--muted); } .login-aside a:hover { text-decoration:underline; }
-.login-card [hidden] { display:none !important; } /* the reset panels swap in place (login-reset.js): `.login`'s display would otherwise beat the hidden attribute */
-.login .login-aside { margin-top:.5em; } /* inside a reset step the aside follows the button by the form's own gap, not the sign-in form's larger one */
-.login-aside a + a { margin-left:1.25em; }
-.login .login-note { line-height:1.4; }
-
-/* Data-source selector panel (#229; the owner-approved mockup is the reference; it replaced the #204 dropdown above the composer). An overlay anchored 2px under the header's bottom edge, centred,
-   half the viewport wide (#292; never narrower than 340px, but yielding to a narrower viewport; on a narrow screen, the full width left after the shadow room), on a layer above the page content: absolutely positioned, so opening it never moves anything.
-   Panel and tab are ONE rigid assembly, bottom-anchored inside a clipped window (.selector-clip) directly under the header. The window's height is the whole motion: closed it is the tab alone
-   (20px), open it is panel + tab, and selector.js sets it. The assembly never moves inside the window, so the box rolls up behind the header line with its icons showing, like a shade, and nothing
-   fades. The surface is the solid panel colour (#318: fully opaque, no blur; the suite's translucent card recipe, #200, stays on the other cards), top corners square (flush under the header), bottom corners rounded, a drop shadow for lift.
-   The window clips with overflow. It carries transparent padding at the sides and bottom so the shadow is
-   not cut off (the shadow is sized to fit it), and lets pointer events through that padding, so it covers nothing it does not draw; the shadow is on only while open, so the closed state is the tab alone. */
-/* (.topbar is position:sticky, #234: that already makes it the containing block the absolutely positioned .selector below is placed against; a position:relative here would unpin the header) */
-.selector { position:absolute; top:calc(100% + 2px); left:50%; transform:translateX(-50%); width:50%; min-width:min(340px, calc(100vw - 48px)); max-width:calc(100vw - 48px); z-index:3; }  /* #341: the bottom drawer layer, under the side drawers (4) and under the account and pinned menus (5): a menu you open sits over it; the 48px is the shadow room, so the window never passes the screen's edge */
-@media (max-width: 720px) { .selector { width:calc(100vw - 48px); } }
-.selector-clip { position:relative; overflow:hidden; box-sizing:content-box; height:20px; margin:0 -24px; padding:0 24px 40px; pointer-events:none; transition:height .5s ease-in-out; }
-.selector-assembly { position:absolute; left:24px; right:24px; bottom:40px; display:flex; flex-direction:column; pointer-events:auto; }
-.selector-panel, .selector-tab { background:var(--panel); }  /* #318: the drawer assembly is fully opaque, the solid panel colour, and with nothing translucent there is no backdrop blur; the suite's translucent card recipe is unchanged everywhere else (login cards, the profile menu) */
-.selector-panel { border-radius:0 0 14px 14px; box-shadow:0 0 0 rgba(0,0,0,0); transition:box-shadow .5s ease-in-out; }
-.selector[data-open="true"] .selector-panel { box-shadow:0 10px 24px rgba(0,0,0,.5); }
-:root[data-theme="light"] .selector[data-open="true"] .selector-panel { box-shadow:0 10px 24px rgba(0,0,0,.18); }
-@media (prefers-color-scheme: light) { :root:not([data-theme="dark"]) .selector[data-open="true"] .selector-panel { box-shadow:0 10px 24px rgba(0,0,0,.18); } }
-.selector-panel { display:flex; flex-direction:column; padding:14px 14px 16px; }
-/* Trays (#318, replacing the divider lines): each of the three sections is one big rounded rectangle recessed into the panel: a surface deeper than the panel's (black mixed into --panel, so it follows the suite's light and
-   dark) under an inset shadow, so it reads as carved into the panel. Its label heads it and its tiles or cards sit inside it. Geometry only, no material; the colours are the suite's tokens. */
-.selector-tray, .mb-shelf, .doc-tray { border-radius:16px; background:color-mix(in srgb, #000 var(--tray-deepen), var(--panel)); box-shadow:var(--tray-shadow); }
-.selector-tray:has(> .selector-views) { min-height:258px; }  /* #425: the Pinned Views tray is twice the height it had (a label and one row of cards measured 129px), so the app drawer is taller by that much, downward; it is the one home of every pinned view. More rows than fit grow it further. */
 .selector-grid { display:flex; flex-wrap:wrap; gap:10px 6px; padding:6px 12px 14px; }
 .selector-tray .selector-grid { align-items:flex-start; }  /* #444: a tile is as tall as its own icon and label. A flex line stretches every tile to its tallest neighbour (a DEMO twin wraps "QuickBooks Demo" onto a second line), and a selected tile's card then ran well below its label; packed at the start, the selected card hugs icon + label. */
-/* Section labels (#318; #366 carries them into the side drawers: .mb-rowlabel is the same rule): a small, quiet, centered heading at the head of each tray (the suite apps, the app integrations, the pinned views, the shelves, the documents): the panel's muted ink, no box or rule of its own. */
-.selector-label, .mb-rowlabel { margin:0; padding:12px 16px 0; text-align:center; font-size:11px; line-height:1.3; font-weight:500; letter-spacing:.06em; color:var(--muted); text-transform:uppercase; }  /* #387: ALL CAPS like the games drawer's shelf titles; CSS only, the markup text stays as written */
-.selector-tabrow { display:flex; justify-content:center; }
-.selector-tab { width:150px; height:20px; padding:0; border:0; border-radius:0 0 12px 12px; display:flex; align-items:center; justify-content:center; color:var(--muted); cursor:pointer; }
-.selector-tab:hover { border:0; color:var(--text); }
-.selector-tab:focus, .selector-tab:focus-visible { outline:none; }  /* #257: the pull handle never shows the accent ring, in any state; keyboard focus reads as the glyph taking the hover colour instead */
-.selector-tab:focus-visible { color:var(--text); }
-/* #257: the tab carries its own drop shadow in every state (the panel's shadow family, tab-sized), so the closed pill reads as a surface distinct from the header, not just the handle glyph. It falls into
-   .selector-clip's 40px bottom padding (10px offset + 24px blur = 34px), so it is not clipped; open, it sits under the panel's own shadow and the two read as one assembly shadow. */
-.selector-tab { box-shadow:0 10px 24px rgba(0,0,0,.5); }
-:root[data-theme="light"] .selector-tab { box-shadow:0 10px 24px rgba(0,0,0,.18); }
-@media (prefers-color-scheme: light) { :root:not([data-theme="dark"]) .selector-tab { box-shadow:0 10px 24px rgba(0,0,0,.18); } }
-.selector-tab svg { width:30px; height:10px; stroke-width:2; }
 .src { width:86px; padding:10px 4px 8px; border-radius:12px; border:1px solid transparent; background:transparent; cursor:grab; color:var(--text); display:flex; flex-direction:column; align-items:center; gap:7px; font-size:12px; line-height:1.3; }
 .src:hover:not([aria-pressed="true"]) { border-color:transparent; background:var(--bubble); }
 .src.unavail:hover { background:transparent; }
@@ -375,18 +79,6 @@ a.app-tile:focus-visible, a.app-tile-off:focus-visible { outline:2px solid var(-
 .selector-grid { position:relative; }
 .src.renaming { opacity:1; }
 .src-edit { position:absolute; margin-top:57px; box-sizing:border-box; padding:2px 4px; font:inherit; font-size:12px; line-height:1.3; text-align:center; color:var(--text); background:var(--panel); border:1px solid var(--accent); border-radius:6px; outline:none; z-index:1; }  /* #289: the rename editor, laid over the renamed tile's label; its top is the tile's plus the mark's height */
-/* DEMO tiles (#316, #325, #337): sandbox sample data, marked with the word "Demo" in plain red text over the icon wherever the tile is drawn, the public kiosk included. Text only: no badge, no pill, no border,
-   no fill, no rotation (the #317 stamp and its #325 restyle are gone). It is horizontal and bold at production size, centred on the 40px icon (the tile's padding is 10px, so the icon's centre is 30px down) and
-   absolutely placed, so the tile's own layout is unchanged and the logo stays recognisable around the letters. The red is fixed, not a theme variable, and is the one that holds up on every surface it meets: the
-   dark page, the light page, and the taupe a selected tile turns; a thin light halo and a thin dark one around the letters (text-shadow, no background) keep it readable over a dark or a light logo. It is code-driven
-   by the integration's demo flag (data-demo), never by its name, so a demo tile is not renamable (no data-default-name) and the label under it always says "Demo". The off state dims the mark and the label but
-   never the overlay: it has to stay legible on every tile, selected or not. */
-.src[data-demo] { position:relative; }
-.demo-overlay { position:absolute; left:50%; top:30px; transform:translate(-50%,-50%); color:#ff1f2e; font:800 13px/1 system-ui, -apple-system, "Segoe UI", sans-serif; letter-spacing:.01em; white-space:nowrap; pointer-events:none;
-                text-shadow:0 0 2px rgba(255,255,255,.95), 0 0 3px rgba(255,255,255,.7), 0 1px 2px rgba(0,0,0,.55); }
-.src[data-demo] .src-label { white-space:normal; overflow:visible; text-overflow:clip; text-align:center; overflow-wrap:anywhere; }  /* "Demo" is part of the name: wrap it onto a second line rather than lose it to an ellipsis ("QuickBook...") */
-.src[data-demo][aria-pressed="false"] { opacity:1; }
-.src[data-demo][aria-pressed="false"] img, .src[data-demo][aria-pressed="false"] .mono, .src[data-demo][aria-pressed="false"] .src-label { opacity:.55; }
 .src.dragging { opacity:.35; }
 .src.dropmark { border-color:var(--dt-ask-ink); background:color-mix(in srgb, var(--dt-ask-bg) 55%, transparent); }
 .src:focus-visible { outline-offset:-2px; }
@@ -618,17 +310,6 @@ a.app-tile:focus-visible, a.app-tile-off:focus-visible { outline:2px solid var(-
 .guide-system p { margin:0; }
 .guide-system code { font-family:ui-monospace,monospace; font-size:.85rem; }
 
-/* My Settings (#191): reuses the guide page's frame; the card holds the password reset steps (settings-password.js) in the login card's field style. */
-.settings-card { max-width:26rem; padding:1rem 1.1rem; background:var(--panel); border:1px solid var(--line); border-radius:12px; }
-.settings-card [hidden] { display:none !important; }
-.settings-form { display:flex; flex-direction:column; gap:.7rem; }
-.settings-form input { width:100%; box-sizing:border-box; padding:.5rem .65rem; background:var(--panel); color:var(--text); border:1px solid var(--field-line); border-radius:8px; font:inherit; }
-.settings-form .login-note { margin:0; color:var(--muted); font-size:.9em; line-height:1.4; }
-.settings-form .login-note strong { color:var(--text); font-weight:600; }
-.settings-actions { display:flex; align-items:center; gap:1.25rem; }
-.settings-actions a { color:var(--muted); font-size:.85rem; } .settings-actions a:hover { text-decoration:underline; }
-.settings-card .moab-bad { margin:0 0 .7rem; font-size:.875em; }
-
 /* the display visualization set (#237): hand-drawn SVG/HTML, the same quiet cards; series colours are --s0..--s7 (declared with the theme palettes above) */
 .moab-c0 { --c:var(--s0); } .moab-c1 { --c:var(--s1); } .moab-c2 { --c:var(--s2); } .moab-c3 { --c:var(--s3); }
 .moab-c4 { --c:var(--s4); } .moab-c5 { --c:var(--s5); } .moab-c6 { --c:var(--s6); } .moab-c7 { --c:var(--s7); }
@@ -647,7 +328,7 @@ a.app-tile:focus-visible, a.app-tile-off:focus-visible { outline:2px solid var(-
 .moab-gauge-track { fill:none; stroke:var(--bubble); stroke-width:16; stroke-linecap:butt; }
 .moab-gauge-value { fill:none; stroke:var(--accent); stroke-width:16; stroke-linecap:butt; }
 .moab-gauge-within { stroke:var(--ok); }
-.moab-gauge-over, .moab-gauge-under { stroke:var(--bad); }
+.moab-gauge-over, .moab-gauge-under { stroke:var(--danger); }
 .moab-gauge-target { stroke:var(--text); stroke-width:2.5; }
 .moab-gauge-text { fill:var(--text); font-size:20px; font-weight:600; font-variant-numeric:tabular-nums; }
 .moab-gauge-bound { font-size:.8rem; }
@@ -696,10 +377,10 @@ body.help-open { overflow:hidden; }
 .help-doc h4 { font-size:.95rem; margin:1.1rem 0 .3rem; color:var(--muted); }
 .help-doc p { margin:.4rem 0; }
 .help-doc ul { margin:.3rem 0; padding-left:1.3rem; }
-.help-doc blockquote { margin:.6rem 0; padding:.4rem .9rem; border-left:3px solid var(--field-line); color:var(--muted); background:var(--composer); border-radius:0 6px 6px 0; }
+.help-doc blockquote { margin:.6rem 0; padding:.4rem .9rem; border-left:3px solid var(--field-line); color:var(--muted); background:var(--panel); border-radius:0 6px 6px 0; }
 .help-doc blockquote p { margin:0; }
 .help-doc code { font-family:ui-monospace,monospace; font-size:.85em; }
-.help-doc pre { margin:.5rem 0; padding:.6rem .8rem; overflow:auto; background:var(--composer); border:1px solid var(--line); border-radius:8px; }
+.help-doc pre { margin:.5rem 0; padding:.6rem .8rem; overflow:auto; background:var(--panel); border:1px solid var(--line); border-radius:8px; }
 .help-doc table { width:100%; border-collapse:collapse; margin:.6rem 0; font-size:.88rem; display:block; overflow-x:auto; }
 .help-doc th, .help-doc td { text-align:left; vertical-align:top; padding:.35rem .6rem; border-bottom:1px solid var(--line); }
 .help-doc th { color:var(--muted); font-weight:600; white-space:nowrap; }
@@ -713,25 +394,6 @@ body.help-open { overflow:hidden; }
 .help-chip:hover { border-color:var(--dt-accent); }
 .help-chip .view-label:focus-visible { outline-color:var(--dt-accent); }
 
-/* ---- Documents (#321) --------------------------------------------------------------------------------------------------------------------------------------------------- */
-/* Documents (#321): its tiles and toggles are the selector's (the .selector-grid and .src rules above apply to them; pinned views live only in the selector, #425). Its drawer is the games drawer's mirror (#341; see .mb-left below). The selector's
-   panel is a fixed frame (#438): when a window is shorter than its content, only the .drawer-body inside it scrolls, so a long list never runs off the screen and the panel's own edges, padding and corners stay put. */
-.selector-panel { max-height:calc(100vh - 150px); }
-/* The drawer frame and its scrolling interior (#438, the help viewer's .help-panel / .help-body shape): every drawer panel (.selector-panel, .mb-panel: the games drawer, Documents and jungleGYM) is the FRAME, a flex column with
-   a max-height that carries the surface, radius, shadow and padding and never scrolls; its one .drawer-body child is the interior and is the only thing that scrolls. min-height:0 lets the body shrink to the frame's cap, so the frame's
-   top, sides and bottom edge (padding and rounded corners included) stay where they are at every scroll position. The body lays out what the panel itself laid out before (the app drawer's, Documents' and jungleGYM's trays are a flex column; the games drawer's is a plain block). */
-.drawer-body { flex:1 1 auto; min-height:0; overflow-y:auto; overscroll-behavior:contain; }
-.selector-panel .drawer-body, #documents-panel .drawer-body, .arcade-panel .drawer-body { display:flex; flex-direction:column; }
-.selector-panel .drawer-body, #documents-panel .drawer-body { gap:12px; }
-/* Only the panel and the tab take clicks: the assembly's own full-width strip beside a tab does not. */
-.selector, .selector-assembly, .selector-tabrow { pointer-events:none; }
-/* Stacking (#341): the app drawer is the bottom layer (z-index 3 above); the two side drawers, Documents and Games, share the one layer above it (.mb, 4); the menus stay over all three (5). */
-.selector-panel, .selector-tab { pointer-events:auto; }
-/* Trays in the side drawers (#366): the same recessed tray as the app drawer's (.selector-tray's rule above is shared by .mb-cat, the games drawer's category sections, and .doc-tray, the Documents drawer's one section, so radius, inset shadow and surface cannot drift; #489: the recessed tray is the suite's drawer design language for ALL drawers, and no drawer redesign removes it unless the owner directs that for that drawer), spaced in the panel as the app drawer spaces its trays. */
-#documents-panel { position:relative; padding:14px 14px 16px; }  /* #513: the storage meter is positioned against this frame, over the scrolling interior */
-/* The Documents drawer (#341) is the games drawer's mirror (the .mb rules below, with .mb-left), not a narrower pull-down beside the selector: no rule here sizes or places it. Its single "Documents" label is the selector's
-   tray-label style (#318, owner addition) at the head of the panel. */
-.doc-tray { flex:1 1 auto; padding-bottom:calc(6.5rem + 1.5rem + var(--side-drop) + .5rem); }  /* #425: the one tray fills the scrolling interior (the panel is as tall as the games drawer's); no pinned-views tray shares it. #513: the padding lets the last row scroll clear of the meter that floats over this interior (the --side-drop the body's ::after takes back is added, so the clearance survives it) */
 .doc-grid { gap:12px 6px; }
 .doc-grid .src.doc { width:96px; min-height:116px; padding:12px 4px 8px; gap:5px; position:relative; cursor:pointer; justify-content:flex-start; }
 .doc-grid .src.doc[aria-pressed="false"] { opacity:.8; }  /* documents start off like integrations, but a whole drawer at .55 reads as disabled */
@@ -740,14 +402,14 @@ body.help-open { overflow:hidden; }
 .src.doc .src-label { padding:0 2px; }
 /* The icon family: one portrait paper shape; the paper is paper in every theme (so it reads on the dark panel and on the composer-surface selection), the band takes the type's colour and the letters are white on it.
    The eight band colours are fixed (not the series colours, which brighten in dark): each holds 4.5:1 against the white letters. */
-.doc-icon { width:36px; height:46px; flex:none; overflow:visible; --doc-hue:#5b6068; }
+.doc-icon { width:36px; height:46px; flex:none; overflow:visible; --doc-hue:var(--muted); }
 .src .doc-icon { width:36px; height:46px; }
-.doc-icon[data-hue="0"] { --doc-hue:#b3261e; } .doc-icon[data-hue="1"] { --doc-hue:#b8480a; } .doc-icon[data-hue="2"] { --doc-hue:#1e7a4c; } .doc-icon[data-hue="3"] { --doc-hue:#8a6200; }
-.doc-icon[data-hue="4"] { --doc-hue:#1f5fa8; } .doc-icon[data-hue="5"] { --doc-hue:#6a3d9a; } .doc-icon[data-hue="6"] { --doc-hue:#0f7b80; } .doc-icon[data-hue="7"] { --doc-hue:#5b6068; }
-.doc-paper { fill:#f6f3ee; stroke:rgba(0,0,0,.3); stroke-width:1; }
-.doc-fold { fill:#ded8cd; stroke:rgba(0,0,0,.3); stroke-width:1; stroke-linejoin:round; }
+.doc-icon[data-hue="0"] { --doc-hue:var(--s0); } .doc-icon[data-hue="1"] { --doc-hue:var(--s1); } .doc-icon[data-hue="2"] { --doc-hue:var(--s2); } .doc-icon[data-hue="3"] { --doc-hue:var(--s3); }
+.doc-icon[data-hue="4"] { --doc-hue:var(--s4); } .doc-icon[data-hue="5"] { --doc-hue:var(--s5); } .doc-icon[data-hue="6"] { --doc-hue:var(--s6); } .doc-icon[data-hue="7"] { --doc-hue:var(--muted); }
+.doc-paper { fill:var(--panel); stroke:var(--field-line); stroke-width:1; }
+.doc-fold { fill:var(--bubble); stroke:var(--field-line); stroke-width:1; stroke-linejoin:round; }
 .doc-band { fill:var(--doc-hue); }
-.doc-type { fill:#fff; font:700 7.4px/1 ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif; letter-spacing:.03em; }
+.doc-type { fill:var(--panel); font:700 7.4px/1 ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif; letter-spacing:.03em; }
 .doc-x { position:absolute; top:4px; width:18px; height:18px; padding:0; border:0; border-radius:50%; display:flex; align-items:center; justify-content:center; cursor:pointer; background:color-mix(in srgb, var(--text) 12%, transparent); color:var(--muted); }
 .doc-x { right:3px; }
 .doc-x:hover { background:color-mix(in srgb, var(--text) 24%, transparent); color:var(--text); border:0; }
@@ -760,23 +422,12 @@ body.help-open { overflow:hidden; }
 .view-mark-doc .doc-icon { width:18px; height:23px; }
 .interp-doc { margin-left:.35rem; padding:0 .4rem; border:1px solid var(--dt-edge, var(--line)); border-radius:999px; font-size:.7rem; color:var(--muted); }
 /* the upload interface: the help viewer's dialog, narrower */
-/* #409: the drawers hang inside the header (.topbar, z-index 3000), so every drawer layer is capped at 3000 in the page's stacking order; the help viewer's 20 put this dialog UNDER them. The upload dialog sits above the header, so above the app drawer (3), the side drawers (4), the arcade panel (3) and the menus (5) however they stack. The CRT game overlay (5000) and the help viewer (20) are untouched. */
-.upload-dialog { z-index:3100; }
 .upload-panel { max-width:34rem; }
 .upload-body { padding:1rem 1.25rem 1.4rem; display:flex; flex-direction:column; gap:.9rem; overflow:auto; }
 .upload-drop { display:flex; flex-direction:column; align-items:center; gap:.5rem; padding:1.6rem 1rem; border:2px dashed var(--field-line); border-radius:12px; text-align:center; color:var(--muted); }
 .upload-drop.over, .upload-drop:focus-visible { border-color:var(--accent); background:color-mix(in srgb, var(--accent) 8%, transparent); outline:none; }
 .upload-drop strong { color:var(--text); }
 .upload-gauge { display:flex; align-items:center; gap:.75rem; }  /* #384: free space as a Windows-drive-style capacity bar, drawn in the display theme's tokens only: the fill is the USED share, the accent normally and --dt-bad when free is under 10% (data-low) */
-#documents-panel > .upload-gauge { position:absolute; z-index:1; left:14px; right:14px; bottom:16px; margin:0; padding:.7rem .85rem; border-radius:12px; background:color-mix(in srgb, var(--panel) 75%, transparent); backdrop-filter:blur(14px); -webkit-backdrop-filter:blur(14px); pointer-events:none; }  /* #513: the same bar, pinned at the frame's foot and floating over the scrolling grid (a sibling of .drawer-body, so it does not scroll away). The surface is the suite card (#200): --panel at 75% plus a 14px blur, never opacity, so the floppy, the bar and the readout stay solid while documents pass underneath. pointer-events:none because the meter has no controls: a wheel or a touch over the card hits the grid under it */
-/* the floppy beside the bar (#384, owner amendments 3 to 5): a flat 2D disk, drawn as an object so its own palette (charcoal body, light shutter, white label, dark ink) is fixed; only the label's header band follows the theme (--dt-accent) and the body's edge the theme's edge. The name is handwritten in Caveat (SIL OFL), self-hosted from fonts/ (see fonts/NOTICE.md); no external font call. */
-@font-face { font-family:"Moab Hand"; src:url("fonts/caveat-latin.woff2") format("woff2"); font-weight:600; font-style:normal; font-display:swap; }
-.upload-floppy { flex:none; width:6.5rem; height:6.5rem; stroke:none; --fl-body:#2d3139; --fl-shutter:#d9dde3; --fl-label:#ffffff; --fl-ink:#1d2433; --fl-rule:#c9d0da; }
-.upload-floppy .floppy-body { fill:var(--fl-body); stroke:var(--dt-edge); stroke-width:.8; }
-.upload-floppy .floppy-shutter { fill:var(--fl-shutter); } .upload-floppy .floppy-slot { fill:var(--fl-body); } .upload-floppy .floppy-label { fill:var(--fl-label); }
-.upload-floppy .floppy-band { fill:var(--dt-accent); }
-.upload-floppy .floppy-rule { fill:none; stroke:var(--fl-rule); stroke-width:.6; }
-.upload-floppy .floppy-name { fill:var(--fl-ink); font-family:"Moab Hand", "Segoe Print", "Bradley Hand", "Comic Sans MS", cursive; font-weight:600; }
 .upload-stack { flex:1; min-width:0; display:flex; flex-direction:column; gap:.3rem; }
 /* the bar is 1.8rem tall: twice the .9rem it first shipped at (issue 395) */
 .upload-bar { height:1.8rem; border:1px solid var(--dt-edge); border-radius:2px; background:var(--dt-track); overflow:hidden; }
@@ -785,279 +436,94 @@ body.help-open { overflow:hidden; }
 .upload-free { font-size:.85rem; color:var(--dt-mut); font-variant-numeric:tabular-nums; }
 .upload-results { list-style:none; margin:0; padding:0; display:flex; flex-direction:column; gap:.3rem; font-size:.85rem; }
 .upload-results .upload-ok { color:var(--dt-accent); }
-.upload-results .upload-error { color:var(--bad); }
+.upload-results .upload-error { color:var(--danger); }
 .upload-results .upload-working { color:var(--muted); }
-/* Mental Break (#333): the games drawer on the RIGHT of the board (mentalbreak.js, templates/shell/_mentalbreak.html) and the chalk monitor a game plays on (_mentalbreak_crt.html).
-   The drawer is the selector drawer's assembly (above) turned on its side: an overlay anchored 2px under the header at the right edge; panel and tab are ONE rigid assembly in a clipped window
-   (.mb-clip), left-anchored in it, so as the window's WIDTH grows (mentalbreak.js sets it; closed it is the tab alone) the box rolls out from behind the screen's edge like a shade, nothing
-   fades. The window clips with overflow (no clip-path: it would become a backdrop root and the blur would see nothing), carries transparent padding for the shadow on the sides it can fall and lets
-   pointer events through, so it covers nothing it does not draw. Card treatment is the suite standard (#200): the surface at 75% plus a 14px blur, the leading corners rounded. The drawer is only ever shelf size. Width (#350): panel + pull is 45vw, so the two side drawers are 45% each and all three can be open with a centre gap between the sides (the 392px of #341 stays as the floor on narrow screens, where the two simply overlap as the independent layers they are); the tiles inside keep their own size and wrap into more columns. */
-.mb { --side-drop:25px; position:absolute; top:calc(100% + 2px); right:0; z-index:4; }  /* the side drawers' layer (#341): above the app drawer (3), under the menus (5). #404: --side-drop is the margin between the header and the tops of all three side panels (games, Leader Board, Documents share this rule); it is taken by the PANEL (margin-top below), not the layer, so the layer, the pulls and the bottoms stay where they were */
-.mb-clip { position:relative; overflow:hidden; box-sizing:content-box; width:20px; height:150px; padding:24px 0 40px 40px; margin:-24px 0 -40px -40px; pointer-events:none; transition:width .5s ease-in-out; }
-.mb-assembly { position:absolute; left:40px; top:24px; display:flex; align-items:center; pointer-events:none; }
-.mb-tabcol { align-self:flex-start; margin-top:var(--mb-tab-top, 0px); flex:none; }  /* #367: the pull sits at a place the frame decides (mentalbreak.js layout(): the middle of the shelf with the credits folded), never centred on a panel whose height the credits change */
-.mb-panel, .mb-tab { background:var(--panel); pointer-events:auto; }  /* #366: like the app drawer's card (#318), the side drawers' cards are fully opaque, the solid panel colour with no blur, so the three drawers share one surface under their trays */
-.mb-panel { width:max(min(392px, calc(100vw - 20px - 24px)), calc(45vw - 20px)); max-height:calc(100dvh - var(--header-h, 64px) - 70px - var(--side-drop)); display:flex; flex-direction:column; margin-top:var(--side-drop); border-radius:0 0 0 14px; padding:0 0 10px; color:var(--dt-ink); box-shadow:0 0 0 rgba(0,0,0,0); transition:box-shadow .5s ease-in-out; }
-.mb-panel .drawer-body::after { content:""; display:block; margin-bottom:calc(-1 * var(--side-drop)); }  /* #404: the panel starts --side-drop lower and ends where it always did, so it is --side-drop shorter (the last of its content scrolls inside the frame, #438, as it does at the viewport cap; the frame's own bottom padding and corners stay below it); an empty last child of the body with a negative bottom margin takes the height off whatever the body holds, shelf or tray */
-.mb-panel.mb-fits .drawer-body { scrollbar-width:none; }  /* #404: a panel that did not scroll before the drop must not grow a scrollbar that takes width and re-wraps its shelf (drawers.js settle() sets this where it fits); it still scrolls */
-.mb-panel.mb-fits .drawer-body::-webkit-scrollbar { display:none; }
-.mb[data-open="true"] .mb-panel { box-shadow:-10px 10px 24px rgba(0,0,0,.5); }
-:root[data-theme="light"] .mb[data-open="true"] .mb-panel { box-shadow:-10px 10px 24px rgba(0,0,0,.18); }
-@media (prefers-color-scheme: light) { :root:not([data-theme="dark"]) .mb[data-open="true"] .mb-panel { box-shadow:-10px 10px 24px rgba(0,0,0,.18); } }
-.mb-tab { position:relative; width:20px; height:150px; padding:0; border:0; border-radius:12px 0 0 12px; display:flex; align-items:center; justify-content:center; color:var(--muted); cursor:pointer; box-shadow:-10px 10px 24px rgba(0,0,0,.5); }
 
-:root[data-theme="light"] .mb-tab { box-shadow:-10px 10px 24px rgba(0,0,0,.18); }
-@media (prefers-color-scheme: light) { :root:not([data-theme="dark"]) .mb-tab { box-shadow:-10px 10px 24px rgba(0,0,0,.18); } }
-/* Party Mode's glow (#394, full height #448, layered above the drawer #456): with the mode on, green light leaks along the WHOLE vertical seam at the screen's right edge, where the drawer sits hidden when shut, not just around the pull, the briefcase in
-   Pulp Fiction. A pseudo-element of the clipped window carries it, on a z-layer ABOVE the assembly (z-index:1 against the assembly's auto: the panel, the pull and everything in them), so the light still shows over the drawer's right edge when the drawer is OPEN; it takes no pointer events, so the drawer under it is as clickable as ever, and the pull's own styling is untouched (the light only lies over it). It runs the panel's full height (from the panel's top, 24px + --side-drop into the window, to the
-   window's bottom padding, the panel's bottom) as a 30px band anchored at the seam (the window's right edge): the first 20px lie over the pull, the 10px beside it, left of the handle, are what shows past it, a quarter of the 40px the light leaked into the left padding before #454 (a 15px band would lie wholly over the pull: no glow beside it), brightest at the seam and fading to nothing across the band (the stops keep the old gradient's values at the pull's edge, 20px, and scale its tail to the 10px); the ends fade out too. Its width is fixed, not stretched to the open panel, so it hugs the right edge in both states. The mode off, there is none.
-   #mb only: the Documents drawer has no glow. */
-#mb .mb-clip::before { content:""; position:absolute; z-index:1; right:0; width:30px; top:calc(24px + var(--side-drop)); bottom:40px; pointer-events:none; opacity:0; transition:opacity 2s ease-in-out; animation:mb-glow 2.6s ease-in-out infinite alternate;
-  background:linear-gradient(to left, color-mix(in srgb, var(--mb-glow) 80%, transparent) 0, color-mix(in srgb, var(--mb-glow) 55%, transparent) 20px, color-mix(in srgb, var(--mb-glow) 22%, transparent) 25.5px, transparent 100%);
-  -webkit-mask-image:linear-gradient(to bottom, transparent 0, #000 14px, #000 calc(100% - 14px), transparent 100%); mask-image:linear-gradient(to bottom, transparent 0, #000 14px, #000 calc(100% - 14px), transparent 100%); }
-/* The glow's colour follows the display theme (owner palette, Dec 14, 2026, #482): Standard green, Showcase purple, Editorial amber, Compact blue. --mb-glow is a custom property on the root, so a display-theme or light/dark switch restyles the glow at once, in place, with the rest of the board (#246). Dark variants are the vivid hue; light variants are the same hue deepened and saturated so the same falloff still reads as a glow on a light page. Standard (no data-display-theme, or "standard") is the green the glow always had. Scope: this glow only; the jungleGYM neon and the Party Mode placeholder keep their own colours. */
-:root, :root[data-display-theme="standard"] { --mb-glow:#12983f; }
-:root[data-display-theme="showcase"] { --mb-glow:#6a35e0; }
-:root[data-display-theme="editorial"] { --mb-glow:#c27400; }
-:root[data-display-theme="compact"] { --mb-glow:#1a68d0; }
-:root[data-theme="dark"] { --mb-glow:#46ff78; }
-:root[data-theme="dark"][data-display-theme="showcase"] { --mb-glow:#a070ff; }
-:root[data-theme="dark"][data-display-theme="editorial"] { --mb-glow:#ffb21f; }
-:root[data-theme="dark"][data-display-theme="compact"] { --mb-glow:#4aa3ff; }
-:root[data-party="on"] #mb .mb-clip::before { opacity:1; }
-/* The pulse is a filter, not the opacity, and runs always (#467): opacity is the fade's, so the glow can dim out from wherever the pulse is without a snap when the mode ends. */
-@keyframes mb-glow { from { filter:opacity(.6); } to { filter:opacity(1); } }
-@media (prefers-reduced-motion: reduce) { #mb .mb-clip::before { animation:none; } }
-/* A drawer that is out when the party ends (mentalbreak.js sets data-party-fading on the root for the fade's length) dims out in place over 2 s, then rolls shut unseen: the window's width waits out the fade. The jungleGYM panel follows it. */
-:root[data-party-fading] #mb .mb-panel, :root[data-party-fading] .arcade .mb-panel { opacity:0; transition:opacity 2s ease-in-out, box-shadow .5s ease-in-out; }
-:root[data-party-fading] #mb .mb-clip, :root[data-party-fading] .arcade .mb-clip { transition:width .5s ease-in-out 2s; }
-.mb-tab:hover { border:0; color:var(--text); }
-.mb-tab:focus, .mb-tab:focus-visible { outline:none; }  /* the pull handle never shows the accent ring (#257's rule); keyboard focus reads as the lettering taking the hover colour */
-.mb-tab:focus-visible { color:var(--text); }
-.mb-tab svg { width:10px; height:30px; stroke-width:2; }  /* #341: the standard drawer pull, the selector's two-line glyph (30x10) turned on its side; the handle carries no text */
-/* The Documents drawer (#341): the exact mirror, anchored to the LEFT edge. The assembly is panel then pull, right-anchored in the clipped window, so as the window's width grows rightward the box rolls out from behind
-   the screen's left edge and the pull (the rightmost part) is what shows when closed. The shadow, the padding and the pull's rounded corners swap sides; everything else (width: 45vw as above, height cap, card treatment, motion) is shared. */
-.mb-left { right:auto; left:0; }
-.mb-left .mb-clip { padding:24px 40px 40px 0; margin:-24px -40px -40px 0; }
-.mb-left .mb-assembly { left:auto; right:40px; }
-.mb-left .mb-panel { border-radius:0 0 14px 0; width:max(min(392px, calc(100vw - 20px - 40px)), calc(45vw - 20px)); }  /* the shadow room is on the right here, inside the page: on a phone the window (panel + pull + 40px) must still fit the screen, or the page scrolls sideways */
-.mb-left[data-open="true"] .mb-panel { box-shadow:10px 10px 24px rgba(0,0,0,.5); }
-:root[data-theme="light"] .mb-left[data-open="true"] .mb-panel { box-shadow:10px 10px 24px rgba(0,0,0,.18); }
-@media (prefers-color-scheme: light) { :root:not([data-theme="dark"]) .mb-left[data-open="true"] .mb-panel { box-shadow:10px 10px 24px rgba(0,0,0,.18); } }
-.mb-left .mb-tab { border-radius:0 12px 12px 0; box-shadow:10px 10px 24px rgba(0,0,0,.5); }
-:root[data-theme="light"] .mb-left .mb-tab { box-shadow:10px 10px 24px rgba(0,0,0,.18); }
-@media (prefers-color-scheme: light) { :root:not([data-theme="dark"]) .mb-left .mb-tab { box-shadow:10px 10px 24px rgba(0,0,0,.18); } }
-/* The shelf (#495, superseding #489's per-category trays, #440's sections and #402's flat flow; docs/games-drawer-layout.md is the canonical reference): ONE continuous recessed tray (.mb-shelf, by the shared .selector-tray rule above, so --tray-deepen and --tray-shadow cannot drift from the app and Documents drawers) holds the whole games flow. Inside it ONE grid (.mb-carts) of fixed 100px columns at a fixed 10px column gap; the number of columns is whatever the drawer's width holds (auto-fill), and the leftover width stays empty at the row's end. The cartridges (.mb-slot) flow packed, left to right and top to bottom, in registry order straight across category boundaries: nothing spreads to fill a row, and the only empty space is the tail of the last row.
-   A category's title is never a slot. It is the first child of its first cartridge's own slot, and every slot spans TWO rows of the grid with its children placed on them by subgrid: row 1 is the header line, row 2 the cartridge, its best score and its Standings pill (tight under it, as before). A grid row's header line is the tallest title in it, so it is as tall as a title where a category starts in that row (6px lead, the label, 2px to the cartridge) and ZERO high where none does: a header line appears only above a row where a category starts, and the title sits over that row's cartridge, left-aligned with it. A title is nowrap and may run right over the (empty) header cells beside it; a title directly followed by another title is held to its own column (an ellipsis) so two never overprint. A title whose right edge would cross the tray (TABLE AND BOARD once its cartridge is in the last column and the tracks fit tightly) is right-aligned to that column instead (.mb-rowlabel-end, set from mentalbreak.js), so the whole heading stays inside the tray. The label keeps #366's shared label rule (.selector-label, .mb-rowlabel: caps and ink). The drawer carries no title or tagline of its own: it opens onto the first header line. */
-.mb-shelf { margin:4px 10px 0; padding:0 10px; }
-.mb-carts { display:grid; grid-template-columns:repeat(auto-fill, 100px); justify-content:start; align-items:start; gap:0 10px; }
-.mb-slot { grid-row:span 2; display:grid; grid-template-columns:minmax(0, 1fr); grid-template-rows:subgrid; gap:0; width:100px; min-width:0; }
-.mb-slot-body { grid-row:2; position:relative; display:flex; flex-direction:column; align-items:center; gap:3px; padding-bottom:6px; }
-.mb-slot .mb-rowlabel { grid-row:1; justify-self:start; width:max-content; margin:0; padding:6px 0 2px 2px; text-align:left; white-space:nowrap; font-size:.7rem; font-weight:600; line-height:1.25; letter-spacing:.12em; text-transform:uppercase; color:var(--dt-mut); }
-.mb-slot .mb-rowlabel.mb-rowlabel-end { justify-self:end; }  /* #408: the whole heading, right-aligned to its column, once left-aligning it would cross the tray */
-.mb-slot:has(> .mb-rowlabel):has(+ .mb-slot > .mb-rowlabel) > .mb-rowlabel { max-width:100%; overflow:hidden; text-overflow:ellipsis; }
-/* A cartridge (#333): a flat 2D vector illustration in the drawer's ordinary rendered world (only the monitor on the board is chalk): a dark slate shell silhouette with a ridged head and neck, a cream-bordered
-   label, the title in bold retro letters on the game's accent band, and a flat scene motif of its own (the SVG in templates/shell/_mentalbreak.html, the scenes in templates/shell/mb_art/). No gradients and no photoreal
-   shading: the colours are fixed in both themes (the panel behind is the theme's). Hover lifts it; on click it dips into the slot and the monitor comes on. */
-.cart { position:relative; width:96px; height:131px; padding:0; border:0; border-radius:0; background:none; cursor:pointer; transition:transform .16s ease-out, filter .16s ease-out; }
-.cart:hover { border:0; transform:translateY(-4px); filter:drop-shadow(0 6px 4px rgba(0,0,0,.35)); }
-.cart:focus-visible { outline:2px solid var(--dt-accent); outline-offset:3px; transform:translateY(-4px); }
-.cart.inserting { transform:translateY(10px) scale(.97); filter:none; transition-duration:.16s; }
-.cart-svg { display:block; width:100%; height:100%; overflow:visible; stroke:none; }  /* the global svg rule strokes in currentColor: the cartridge draws its own strokes */
-.cart-text { font-family:"Arial Black", "Rockwell Extra Bold", Impact, "Helvetica Neue", system-ui, sans-serif; font-weight:900; letter-spacing:.01em; }
-.mb-defs { position:absolute; width:0; height:0; overflow:hidden; }
-.cart-best { font-size:.7rem; color:var(--dt-mut); letter-spacing:.02em; }
-/* The leaderboard (#363): the trophy under a scored cartridge, the gamer tag field and the standings view. Flat, in the drawer's own ink; the board is plain text rows. */
-.cart-trophy { display:inline-flex; align-items:center; gap:4px; padding:2px 7px; border:1px solid var(--line); border-radius:999px; background:none; color:var(--dt-mut); font:inherit; font-size:.68rem; letter-spacing:.02em; cursor:pointer; }
-.cart-trophy:hover { border-color:var(--dt-mut); color:var(--dt-ink); }
-.cart-trophy:focus-visible, .mb-st-close:focus-visible, .mb-tag button:focus-visible { outline:2px solid var(--dt-accent); outline-offset:2px; }
-.cart-trophy svg { width:13px; height:13px; fill:none; stroke:currentColor; stroke-width:1.7; stroke-linecap:round; stroke-linejoin:round; }
-.mb-tag { padding:10px 18px 2px; }
-.arcade-tray .mb-tag { margin-top:auto; padding:16px 0 0; }  /* the gamer tag, pinned at the jungleGYM panel's bottom (#402): the tray fills the panel, the tag takes its last line */
-.mb-tag-row { display:flex; gap:6px; }
-.mb-tag-row input { flex:none; width:25%; min-width:8.5rem;  /* a quarter of the row on a desktop; on a phone (a 240px row at 320px) the floor keeps the "Gamer Tag" placeholder and a 12-character tag readable, with Save still beside it (#399) */ box-sizing:border-box; padding:6px 9px; border:1px solid var(--line); border-radius:8px; background:var(--dt-ask-bg, transparent); color:var(--dt-ink); font:inherit; font-size:.85rem; }
-.mb-tag-row input:focus-visible { outline:2px solid var(--dt-accent); outline-offset:1px; }
-.mb-tag button { padding:6px 12px; border:1px solid var(--line); border-radius:8px; background:none; color:var(--dt-ink); font:inherit; font-size:.8rem; cursor:pointer; }
-.mb-tag button:hover { border-color:var(--dt-mut); }
-.mb-tag-note { margin:5px 0 0; font-size:.7rem; line-height:1.4; color:var(--dt-mut); }
-.mb-tag-note:empty { margin:0; }
-.mb-tag-note[data-state="bad"] { color:var(--dt-ink); font-weight:600; }
-.mb-standings { margin:10px 14px 2px; padding:10px 12px 8px; border:1px solid var(--line); border-radius:12px; }
-.mb-standings[hidden] { display:none; }
-.mb-st-head { display:flex; align-items:center; justify-content:space-between; gap:8px; }
-.mb-st-head h3 { margin:0; font-size:.84rem; font-weight:650; text-transform:uppercase; color:var(--dt-ink); }  /* #387: a drawer section title, ALL CAPS like the shelf titles */
-.mb-st-close { padding:0 6px; border:0; background:none; color:var(--dt-mut); font-size:1.2rem; line-height:1; cursor:pointer; }
-.mb-st-close:hover { border:0; color:var(--dt-ink); }
-.mb-st-empty[hidden] { display:none; }
-.mb-st-date { margin:6px 0 4px; font-size:.7rem; color:var(--dt-mut); }
-.mb-st-rows { list-style:none; margin:0; padding:0; }
-.mb-st-row { display:grid; grid-template-columns:2.2em 1fr auto; gap:8px; align-items:baseline; padding:3px 6px; border-radius:6px; font-size:.82rem; color:var(--dt-ink); font-variant-numeric:tabular-nums; }
-.mb-st-row .rk { color:var(--dt-mut); }
-.mb-st-row .nm { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
-.mb-st-row.mine { background:color-mix(in srgb, var(--dt-accent) 18%, transparent); font-weight:650; }
-.mb-st-empty { margin:4px 0 2px; font-size:.74rem; color:var(--dt-mut); }
-.cart-badge { position:absolute; top:-6px; right:2px; min-width:1.4em; padding:0 .4em; border-radius:999px; background:var(--dt-accent); color:#fff; font-size:.72rem; font-weight:700; line-height:1.5em; text-align:center; pointer-events:none; }  /* Chess (#370): what waits on you */
-.mb-credits { margin:8px 18px 0; padding-top:8px; border-top:1px solid var(--line); font-size:.74rem; line-height:1.45; color:var(--dt-mut); }
-.mb-credits-toggle { display:flex; align-items:center; gap:.4em; width:100%; padding:0; border:0; background:none; font:inherit; text-align:left; cursor:pointer; font-weight:600; letter-spacing:.04em; color:var(--dt-ink); }
-.mb-credits-toggle::before { content:"\25B8"; display:inline-block; transition:transform .12s; }
-.mb-credits-toggle[aria-expanded="true"]::before { transform:rotate(90deg); }
-.mb-credits-toggle:hover { border:0; }
-.mb-credits-toggle:focus-visible { outline:2px solid var(--dt-accent); outline-offset:2px; }
-.mb-trademark { margin:.6rem 0 .4rem; color:var(--dt-ink); }
-.mb-credit-list { margin:0; padding-left:1.1em; }
-.mb-credit-list li { margin:.35rem 0; }
-.mb-credit-list strong { color:var(--dt-ink); font-weight:600; }
-/* jungleGYM (#381): the leaderboard panel slaved to the games drawer (templates/shell/_arcade.html, static/shell/arcade.js). It is the Documents drawer's left-anchored window (.mb .mb-left above) with no tab: closed it is 0 wide,
-   open it is the panel, the width the whole motion, driven only by the games drawer's events (~0.25s behind it). Layer: 3, under the Documents and Games drawers' 4 (so Documents opening over it covers it) and above the app drawer
-   (same layer, later in the page). One recessed tray (.arcade-tray, the #318 .selector-tray recipe) fills the panel: no subsections, only the marquee and the games. All flat 2D; the tray and rows use the theme's own inks (--dt-accent, --dt-ink, --dt-mut), the title and lamps the #392 palette (--jg-*, below). */
-.arcade { z-index:3; }
-.arcade .mb-clip { width:0; height:0; }  /* shut from the first paint: there is no pull to leave showing, and arcade.js sets the window's size once it knows the panel's (no 20px-to-0 shrink on load) */
-.arcade-panel { padding:10px; }
-.arcade-tray { flex:1; display:flex; flex-direction:column; padding:14px 16px 18px; border-radius:16px; background:color-mix(in srgb, #000 var(--tray-deepen), var(--panel)); box-shadow:var(--tray-shadow); }  /* the .selector-tray recipe (#318), copied verbatim: the Arcade's one section is a tray like the app drawer's */
-.jg-marquee { display:flex; flex-direction:column; align-items:center; gap:7px; }
-.jg-title { margin:0; padding:.3em .8em .36em; border-radius:12px; overflow:hidden; background:var(--jg-wall); box-shadow:inset 0 0 0 1px rgba(255,255,255,.07), inset 0 2px 10px rgba(0,0,0,.6); font-family:ui-rounded, "SF Pro Rounded", "Hiragino Maru Gothic ProN", "Arial Rounded MT Bold", "Varela Round", Nunito, system-ui, sans-serif; font-size:1.9rem; line-height:1.1; font-weight:400; letter-spacing:.1em; text-align:center; }  /* #392: "jungle" lowercase + "GYM" capped, the jungleSTEM wordmark's shape, drawn as a neon sign (#417, below); no text-transform, the case is the brand */
-.jg-jungle, .jg-gym { color:var(--jg-core); -webkit-text-stroke:.07em var(--jg-tube); paint-order:stroke fill; stroke-linejoin:round; text-shadow:var(--jg-halo); animation:jg-flicker 9s linear infinite; }
-.jg-jungle { --jg-tube:var(--jg-tube-jungle); --jg-halo:var(--jg-halo-jungle); }
-.jg-gym { --jg-tube:var(--jg-tube-gym); --jg-halo:var(--jg-halo-gym); animation-duration:13s; animation-delay:-4s; }
-/* #392 palette. The title takes the jungleSTEM logo's colours, sampled from the logo files the shell ships (img/junglestem-logo.png, the dark-theme original, and junglestem-logo-light.png): "jungle" is the logo's own lettering ink, white on dark and black on
-   light (the same swap as .logo-dark / .logo-light), and "GYM" is a richer green (#4fd12b, deepened from the logo's STEM green #8dc63f in #477). The sign sits on its own dark plate in every theme, so the light-theme swap does not apply to it.
-   NEON (#417, replacing the flat glow text of amendment 2 on #392): the name is a neon sign on a dark wall. The title sits on its own dark plate (it clips the glow, so the halo never spills onto the panel) (--jg-wall, the same in every theme, like a sign bolted to a wall) so it renders identically on light and dark and in every display theme.
-   Each letter is a lit glass tube, built in layers rather than a bold font with a blur: a thin, even-weight, rounded face (a system rounded stack; no new font), a near-white hot core (--jg-core), a thin rim of the tube colour hugging the core (-webkit-text-stroke with paint-order:stroke, so the rim sits behind the core and the stroke stays an even width all round), then a stack of text-shadows
-   that bleed that colour into the wall, tight and bright first, wide and faint last. The two-tone logo pattern stays: "jungle" is the logo's white/pale tube, "GYM" a richer, more saturated green tube, #4fd12b (deepened from the logo's STEM green #8dc63f, #477). All flat 2D, no filter, no image.
-   A very slow, shallow flicker (jg-flicker, below) makes the tubes breathe; it is never faster than one dip every few seconds, never below 85% brightness, and prefers-reduced-motion gets a static sign.
-   The lamps are NOT the logo's colours (owner amendment 1 on #392): amber, like an Edison bulb. The chase steps each lamp's brightness through three amber stops (--jg-lamp-hi, the glowing filament; -mid; -lo, the dim between steps), never hue. On dark the stops run bright
-   filament to deep amber; on light the lit stops are deep amber (#a85a00 4.8:1, #c27510 3.4:1 on the off-white) so a lit lamp reads, and the dim stop is the pale one. Colours are fixed, not theme-accent variables, so they stay the same under every display theme. */
-:root { --jg-wall:#0a0d09; --jg-core:#fffef6; --jg-tube-jungle:#d7ecd0; --jg-tube-gym:#4fd12b;
-  --jg-halo-jungle:0 0 2px #fff, 0 0 6px rgba(215,236,208,.95), 0 0 13px rgba(200,232,190,.75), 0 0 26px rgba(170,215,150,.5), 0 0 44px rgba(141,198,63,.3);
-  --jg-halo-gym:0 0 2px #d4ffc0, 0 0 6px #4fd12b, 0 0 13px rgba(79,209,43,.9), 0 0 26px rgba(79,209,43,.6), 0 0 46px rgba(79,209,43,.4); --jg-lamp-hi:#a85a00; --jg-lamp-mid:#c27510; --jg-lamp-lo:#d9a24d; --jg-glow:rgba(194,117,16,.55); }
-@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) { --jg-lamp-hi:#ffc247; --jg-lamp-mid:#e0911a; --jg-lamp-lo:#7a4f16; --jg-glow:rgba(255,194,71,.7); } }
-:root[data-theme="dark"] { --jg-lamp-hi:#ffc247; --jg-lamp-mid:#e0911a; --jg-lamp-lo:#7a4f16; --jg-glow:rgba(255,194,71,.7); }
-.jg-lamps { display:flex; justify-content:space-between; width:100%; max-width:420px; }
-.jg-lamps i { display:block; width:9px; height:9px; border-radius:50%; background:var(--jg-lamp-hi); box-shadow:0 0 6px var(--jg-glow); animation:jg-chase 1.2s linear infinite; }
-.jg-lamps i:nth-child(3n+2) { animation-delay:.4s; }
-.jg-lamps i:nth-child(3n) { animation-delay:.8s; }
-.jg-lamps + .jg-title + .jg-lamps i { animation-direction:reverse; }  /* the bottom string chases the other way */
-@keyframes jg-flicker { 0%, 88%, 100% { opacity:1; } 89% { opacity:.9; } 90% { opacity:1; } 91% { opacity:.86; } 92.5% { opacity:1; } }  /* a slow, shallow stutter once per cycle: two soft dips of a few hundredths of a second spread over >1s, nowhere near the 3 flashes a second that could strobe */
-@keyframes jg-chase { 0%, 30% { background:var(--jg-lamp-hi); box-shadow:0 0 6px var(--jg-glow); } 31%, 55% { background:var(--jg-lamp-mid); box-shadow:0 0 3px var(--jg-glow); } 56%, 100% { background:var(--jg-lamp-lo); box-shadow:none; } }
-.jg-game[hidden] { display:none; }
-.jg-games { display:grid; grid-template-columns:repeat(auto-fill, minmax(230px, 1fr)); gap:14px 16px; margin-top:14px; }
-.jg-game { display:flex; align-items:center; gap:12px; padding:10px 12px; border:1px solid var(--line); border-radius:12px; }
-.jg-logo { flex:none; width:48px; height:65px; }
-.jg-logo .cart-svg { width:100%; height:100%; }
-.jg-board { flex:1; min-width:0; }
-.jg-name { margin:0 0 4px; font-size:.84rem; font-weight:650; color:var(--dt-ink); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
-.jg-rows { list-style:none; margin:0; padding:0; }
-.jg-row { display:grid; grid-template-columns:1.6em 1fr auto; gap:8px; align-items:baseline; padding:2px 6px; border-radius:6px; font-size:.82rem; color:var(--dt-ink); font-variant-numeric:tabular-nums; }
-.jg-row .rk { color:var(--dt-mut); }
-.jg-row .nm { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
-.jg-row.mine { background:color-mix(in srgb, var(--dt-accent) 18%, transparent); font-weight:650; }
-@media (prefers-reduced-motion: reduce) { .jg-jungle, .jg-gym { animation:none; } .jg-lamps i { animation:none; opacity:1; } .jg-lamps i:nth-child(even) { background:var(--jg-lamp-mid); box-shadow:none; } }  /* a static string of lamps: no chase */
-@media (max-width: 720px) { .mb-carts { grid-template-columns:repeat(auto-fill, 92px); } .mb-slot { width:92px; } .cart { width:88px; height:120px; } }
-/* Phones (#402, review of #403): up to 640px the jungleGYM panel (left, 45vw or 392px wide) and the games panel (right) overlap, and the panel's layer (3) is under Games' (4), so the Gamer Tag at its bottom was covered, and with no pull of its own the panel can't be got out from under it. Below the overlap only the tag is wanted from this panel: .arcade is lifted above Games (4; it is later in the page, so it paints over), the board and its marquee are hidden, the panel and tray lose their surfaces and clicks, and the tag row is a solid bar pinned at the panel's bottom (the panel is as tall as Games' and tracks it), so the shelf stays playable and only the bar's strip is taken. The games panel keeps that strip clear (padding) when the field exists. Wider than 640px the two panels no longer overlap the field, and the board shows as before. */
-@media (max-width: 640px) {
-  .arcade { z-index:4; pointer-events:none; }  /* the root box itself would take clicks meant for the shelf under it */
-  .arcade .arcade-panel { background:none; backdrop-filter:none; -webkit-backdrop-filter:none; box-shadow:none !important; pointer-events:none; padding-bottom:10px; }
-  .arcade .arcade-tray { background:none; box-shadow:none; padding:0 10px; }
-  .arcade .jg-marquee, .arcade .jg-games { display:none; }  /* out of flow (round 4 of #403): hiding them but keeping their box kept their height, so a populated board pushed the tag below a panel that cannot scroll (it takes no pointer events) */
-  .arcade .arcade-tray { margin-bottom:var(--side-drop); }  /* .mb-panel .drawer-body::after clips --side-drop off the panel's bottom (#404); the tray (flex:1) runs that far past the visible box, and the tag, pinned to its end, took the save note with it. Give the clip back so the whole bar and its note sit inside the visible panel */
-  .arcade .arcade-tray .mb-tag { pointer-events:auto; margin:auto 0 0; padding:8px 10px 8px; border:1px solid var(--line); border-radius:12px; background:var(--panel); }
-  body:has(#mb-tag) #mb-panel { padding-bottom:84px; }
+/* Board tools stay within the page. Opening one does not cover navigation. */
+#selector.selector, #documents.documents, #dock.dock {
+  position: static;
+  width: auto;
+  margin: 0 0 16px;
+  background: transparent;
+  padding: 0;
+}
+#selector .selector-clip, #documents .mb-clip,
+#selector .selector-assembly, #documents .mb-assembly {
+  position: static;
+  display: flex;
+  flex-direction: column-reverse;
+  width: auto;
+  height: auto;
+  max-height: none;
+  overflow: visible;
+  pointer-events: auto;
+}
+#selector-panel, #documents-panel {
+  position: static;
+  width: 100%;
+  max-width: none;
+  max-height: none;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  padding: 12px;
+  margin: 8px 0;
+  box-shadow: none;
+  overflow: auto;
+}
+#selector-panel[hidden], #documents-panel[hidden] { display: none; }
+.selector-label { margin: 8px 12px 4px; font-weight: 600; }
+#selector .selector-tabrow, #documents .mb-tabcol { display: block; width: auto; }
+#selector-tab, #documents-tab {
+  width: auto;
+  height: auto;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--panel);
+  padding: 8px 12px;
+  box-shadow: none;
+}
+#selector .selector-tray, #documents .doc-tray {
+  background: var(--panel);
+  border: 0;
+  box-shadow: none;
+}
+#dock .ctx-stack { display: flex; flex-wrap: wrap; gap: 8px; list-style: none; padding: 0; }
+#dock .ctx-stack[hidden] { display: none; }
+#dock .ask { border-radius: 10px; box-shadow: none; margin: 0; }
+#dock .ask:focus-within { outline: 1px solid var(--focus-ring); }
+#dock .ask input { border: 0; outline: 0; }
+#thread { width: auto; max-width: none; margin: 0 0 16px; padding: 0; }
+#thread:empty { display: none; }
+.board-screen { z-index: 20; }
+.ask .send { background: var(--accent-fill); color: var(--on-accent); padding: 8px; display: flex; }
+.ask .send:hover { background: var(--accent-fill-hover); }
+.ask .send svg, .upload-dialog button svg, .view-x svg, .doc-x svg, .pin-control svg {
+  width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.8;
+}
+.view-x svg, .doc-x svg { width: 10px; height: 10px; }
+.moab-seg { background: var(--bubble); border-radius: 9px; padding: 3px; }
+.moab-seg .moab-btn[aria-pressed="true"] {
+  background: var(--panel); border-color: var(--focus-ring); color: var(--text);
+  box-shadow: 0 2px 4px var(--shadow-ink);
 }
 
-/* The monitor (#333): a flat chalk diagram of an old tube monitor, over the board. The board behind it is dimmed to a slate (dark) or cream (light) wash with NO click handler, so a stray click does not
-   end a game; the drawing is an SVG in a 1000 x 720 space and the live screen and the power button are placed in the same space with percentages, so the whole thing scales as one piece. Chalk tone follows
-   the theme: beige on a dark board, a deeper sepia-tan on a light one. The game rendering inside the glass is the game's own (green phosphor for Zork reads perfectly in the frame). */
-/* chalk tone follows the theme: beige on a dark board, a deeper sepia-tan on a light one so the drawing still reads */
-:root { --mb-chalk:#eadfc4; --mb-ink:#f3ead3; --mb-board:rgba(12,17,15,.95); --mb-card:#0c110f; }
-:root[data-theme="light"] { --mb-chalk:#6e4f2b; --mb-ink:#4a3419; --mb-board:rgba(250,247,240,.96); --mb-card:#faf7f0; }
-@media (prefers-color-scheme: light) { :root:not([data-theme="dark"]) { --mb-chalk:#6e4f2b; --mb-ink:#4a3419; --mb-board:rgba(250,247,240,.96); --mb-card:#faf7f0; } }
-.mb-crt { position:fixed; inset:0; z-index:5000; }
-.mb-crt[hidden] { display:none; }
-.mb-board { position:absolute; inset:0; background:var(--mb-board); backdrop-filter:blur(3px); -webkit-backdrop-filter:blur(3px); animation:mb-board-in .2s ease-out; }
-/* The monitor: a straight-on front elevation, a chalk rectangle, a screen, a strip, as large as the board area allows. */
-/* #348: the monitor is a 4:3 tube. The board area is the viewport under the header (10px below it, 42px above the bottom for the caption, 2.5vw at the sides); the screen is the largest 4:3 rectangle
-   that fits that area once the bezel (--pad each side) and the control strip are taken out, so it is height-bound on a wide board and width-bound on a narrow one; the whole drawing is centred in the area. */
-.mb-tv { position:absolute; color:var(--mb-chalk); outline:none; --strip:70px; --pad:20px; --side:2.5vw; --area-w:calc(100vw - 2 * var(--side)); --area-h:calc(100dvh - var(--header-h, 56px) - 52px);
-  --sh:max(60px, min(calc(var(--area-h) - var(--strip) - 2 * var(--pad)), calc((var(--area-w) - 2 * var(--pad)) * 3 / 4))); --sw:calc(var(--sh) * 4 / 3);
-  width:calc(var(--sw) + 2 * var(--pad)); height:calc(var(--sh) + var(--strip) + 2 * var(--pad));
-  left:calc(50% - (var(--sw) + 2 * var(--pad)) / 2); top:calc(var(--header-h, 56px) + 10px + (var(--area-h) - var(--sh) - var(--strip) - 2 * var(--pad)) / 2); }
-.mb-chalklayer { position:absolute; inset:0; pointer-events:none; filter:url(#mb-chalk-rough); z-index:2; }
-.mb-chalklayer i { position:absolute; display:block; border:2.6px solid currentColor; border-radius:3px; }
-.mb-edge-a { inset:0; }
-.mb-edge-b { inset:5px 4px 4px 6px; border-width:1.4px; opacity:.5; border-radius:2px; }
-.mb-rim { left:14px; right:14px; top:14px; bottom:calc(var(--strip) + 14px); border-width:1.6px; border-radius:4px; opacity:.85; }
-.mb-rule { left:3px; right:3px; bottom:calc(var(--strip) + 2px); height:0; border-width:2px 0 0 0; border-radius:0; opacity:.9; }
-.mb-screen { position:absolute; left:20px; right:20px; top:20px; bottom:calc(var(--strip) + 20px); border-radius:6px; overflow:hidden; background:#000; z-index:1; transform-origin:50% 50%; }
-.mb-tv[data-power="on"] .mb-screen { animation:mb-on .34s ease-out; }
-.mb-tv[data-power="off"] .mb-screen { animation:mb-off .5s ease-in forwards; }
-.mb-frame { display:block; width:100%; height:100%; border:0; background:#000; }
-.mb-glass { position:absolute; inset:0; pointer-events:none; border-radius:inherit; box-shadow:inset 0 0 26px rgba(0,0,0,.5); }
-/* the control strip: the volume buttons left, the mark centre, the power symbol right; the drawings are fixed in size and the strip carries them */
-.mb-strip { position:absolute; left:26px; right:26px; bottom:6px; height:calc(var(--strip) - 4px); display:grid; grid-template-columns:1fr auto 1fr; align-items:center; z-index:3; pointer-events:none; }
-.mb-mark, .mb-power svg, .mb-volbtn svg, .mb-osd-icon { flex:none; stroke:none; }  /* the global svg rule sizes and strokes every svg: these draw their own */
-/* #365: the three volume buttons (mute, down, up), chalk speaker icons in the strip's left cell: the same hover and press as the power button */
-.mb-vol { justify-self:start; display:flex; gap:3px; align-items:center; pointer-events:none; }
-.mb-volbtn { position:relative; width:50px; height:50px; padding:0; border:0; border-radius:50%; background:transparent; color:var(--mb-chalk); cursor:pointer; pointer-events:auto; display:flex; align-items:center; justify-content:center; }
-.mb-volbtn svg { width:42px; height:42px; }
-.mb-volbtn:hover { border:0; background:color-mix(in srgb, var(--mb-chalk) 16%, transparent); }
-.mb-volbtn:active { background:color-mix(in srgb, var(--mb-chalk) 28%, transparent); }
-.mb-volbtn:active svg { transform:translateY(1px) scale(.95); }
-.mb-volbtn[aria-pressed="true"] { background:color-mix(in srgb, var(--mb-chalk) 22%, transparent); }
-.mb-volbtn:focus-visible { outline:2px dashed var(--mb-chalk); outline-offset:3px; }
-/* the on-screen display: bright chalk on a dark plate whatever the board's theme (it sits on the black glass, over a game), lower left, fading after a moment */
-.mb-osd { position:absolute; left:4%; bottom:6%; z-index:2; display:flex; align-items:center; gap:.7em; padding:.5em .9em .5em .6em; border-radius:6px; color:#eadfc4; background:rgba(0,0,0,.62); box-shadow:0 0 0 1.5px rgba(234,223,196,.55); pointer-events:none; opacity:0; transition:opacity .35s ease-out; }
-.mb-osd[data-show="true"] { opacity:1; transition:none; }
-.mb-osd-icon { width:2.2em; height:2.2em; font-size:clamp(11px, 1.9vh, 20px); }
-.mb-osd-bar { display:flex; gap:.28em; font-size:clamp(11px, 1.9vh, 20px); }
-.mb-osd-bar i { display:block; width:.85em; height:1.5em; border:1.6px solid currentColor; border-radius:1px; opacity:.5; }
-.mb-osd-bar i.on { background:currentColor; opacity:1; }
-.mb-osd-sr { position:absolute; width:1px; height:1px; overflow:hidden; clip:rect(0 0 0 0); white-space:nowrap; }  /* the spoken level (the live region): not drawn */
-.mb-osd .osd-x, .mb-osd .osd-w1, .mb-osd .osd-w2 { display:none; }
-.mb-osd[data-icon="mute"] .osd-x, .mb-osd[data-icon="low"] .osd-w1, .mb-osd[data-icon="high"] .osd-w1, .mb-osd[data-icon="high"] .osd-w2 { display:inline; }
-.mb-mark { justify-self:center; width:180px; height:58px; color:var(--mb-chalk); }
-.mb-power svg { width:44px; height:44px; }
-.mb-power { justify-self:end; position:relative; width:56px; height:56px; padding:0; border:0; border-radius:50%; background:transparent; color:var(--mb-chalk); cursor:pointer; pointer-events:auto; display:flex; align-items:center; justify-content:center; }
-.mb-power:hover { border:0; background:color-mix(in srgb, var(--mb-chalk) 16%, transparent); }
-.mb-power:active { background:color-mix(in srgb, var(--mb-chalk) 28%, transparent); }
-.mb-power:focus-visible { outline:2px dashed var(--mb-chalk); outline-offset:3px; }
-/* the LED sits at the power symbol's shoulder and is lit while the monitor is on */
-.mb-led { position:absolute; right:68px; bottom:calc(50% - 4.5px); width:9px; height:9px; border-radius:50%; background:#ff5a3c; box-shadow:0 0 6px 2px rgba(255,90,60,.85), 0 0 16px 4px rgba(255,90,60,.4); pointer-events:none; transition:opacity .12s; }
-.mb-tv[data-power="off"] .mb-led { background:transparent; box-shadow:inset 0 0 0 1.5px var(--mb-chalk); opacity:.6; }
-.mb-caption { position:absolute; top:100%; left:0; right:0; margin:9px 0 0; text-align:center; font:500 .84rem/1.3 "Arial Narrow", "Liberation Sans Narrow", "DejaVu Sans Condensed", system-ui, sans-serif; letter-spacing:.04em; color:var(--mb-ink); filter:url(#mb-chalk-fine); }
-.mb-caption strong { font-weight:700; }
-.mb-caption em { font-style:normal; opacity:.7; }
-/* narrow: the volume buttons stay (a mute set on a wide screen must be undoable here, #365), smaller; the strip is volume, logo, power, the logo taking what is left and shrinking before anything else does */
-@media (max-width: 720px) { .mb-tv { --side:8px; --strip:60px; } .mb-strip { left:12px; right:12px; grid-template-columns:auto minmax(0, 1fr) auto; column-gap:4px; } .mb-mark { justify-self:center; width:96px; max-width:100%; height:auto; } .mb-volbtn { width:40px; height:40px; } .mb-volbtn svg { width:34px; height:34px; } .mb-power { width:48px; height:48px; } .mb-power svg { width:38px; height:38px; } }
-/* the collapse: the picture squeezes to a bright line, the line to a dot, the dot is gone */
-@keyframes mb-off { 0% { transform:scale(1,1); filter:brightness(1); opacity:1; } 38% { transform:scale(1,.012); filter:brightness(3.2); opacity:1; } 78% { transform:scale(.012,.012); filter:brightness(4); opacity:1; } 100% { transform:scale(0,0); opacity:0; } }
-@keyframes mb-on { 0% { transform:scale(.02,.01); filter:brightness(4); } 55% { transform:scale(1,.02); filter:brightness(3); } 100% { transform:scale(1,1); filter:brightness(1); } }
-@keyframes mb-board-in { from { opacity:0; } to { opacity:1; } }
-@media (prefers-reduced-motion: reduce) {
-  .mb-clip, .mb-panel { transition:none; }
-  .cart, .cart:hover, .cart.inserting { transition:none; }
-  .mb-tv[data-power="on"] .mb-screen, .mb-tv[data-power="off"] .mb-screen, .mb-board { animation:none; }
-  .mb-osd { transition:none; }
+.chart-hover {
+  position: fixed;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  max-width: calc(100vw - 16px);
+  z-index: 25;
+  pointer-events: none;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  box-shadow: 0 8px 20px var(--shadow-ink);
+  background: var(--panel);
+  color: var(--text);
+  font-size: 13px;
 }
-
-/* The dial-up connection overlay (#368, dialup.js): a retro connection dialog over the board for the modem clip's length. It is drawn from the active display theme's tokens (--dt-*, display-themes.css), so
-   it follows the theme and its light/dark variant: the title bar is the theme's solid accent, the window its surface, the bar its track and bar fill. The bar's width is set by the script from the clip's own
-   clock, so there is no transition on it. Segmenting is a mask, so the fill still reads as the classic block bar. Above everything else on the page (the highest other layer is 5000). */
-.dialup { position:fixed; inset:0; z-index:6000; display:flex; align-items:center; justify-content:center; padding:1rem; background:var(--bg); cursor:pointer; outline:none; }
-.dialup-win { width:min(26rem, 100%); background:var(--dt-surface); color:var(--dt-ink); border:2px solid var(--dt-edge); border-radius:min(var(--dt-rad), 10px); box-shadow:5px 5px 0 var(--dt-edge); overflow:hidden; font-family:ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace; }
-.dialup-title { padding:.4rem .75rem; background:var(--dt-fill); color:var(--dt-on-fill); font-family:var(--dt-display); font-size:.95rem; font-weight:700; letter-spacing:.02em; }
-.dialup-log { list-style:none; margin:0; padding:.9rem .9rem .3rem; min-height:6.6rem; font-size:.88rem; line-height:1.5; }
-.dialup-line { display:flex; flex-wrap:wrap; column-gap:.75rem; }
-.dialup-line[data-done="true"] .dialup-say::before { content:"\2713\00a0"; }
-.dialup-line:not([data-done="true"]) .dialup-say::before { content:"\25b8\00a0"; }
-.dialup-say { font-weight:700; }
-.dialup-note { color:var(--dt-mut); }
-.dialup-bar { margin:.6rem .9rem .5rem; height:1.35rem; background:var(--dt-track); border:2px inset var(--dt-edge); border-radius:2px; overflow:hidden; }
-.dialup-fill { width:0; height:100%; background:var(--dt-accent); mask:repeating-linear-gradient(90deg, #000 0 10px, transparent 10px 13px); -webkit-mask:repeating-linear-gradient(90deg, #000 0 10px, transparent 10px 13px); }
-.dialup-hint { padding:0 .9rem .8rem; color:var(--dt-mut); font-size:.75rem; }
-.dialup[data-still="true"] .dialup-bar { display:none; }  /* the still version: one steady line, no bar, nothing moving */
-@media (prefers-reduced-motion: no-preference) {
-  .dialup-line:last-child:not([data-done="true"]) .dialup-say::after { content:"\2588"; margin-left:.25rem; animation:dialup-blink 1s steps(2, start) infinite; }  /* the cursor, on the line in progress */
-  @keyframes dialup-blink { to { visibility:hidden; } }
-}
-
-.suite-destination { cursor:pointer; text-decoration:none; color:var(--text); }
+.chart-hover[hidden] { display: none; }
+.chart-hover > span:first-child { width: 10px; height: 10px; border-radius: 3px; background: var(--accent); }
+.chart-hover > strong { margin-inline-start: auto; }

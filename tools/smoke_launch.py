@@ -201,15 +201,15 @@ def main() -> int:
     other, _other_owner = access.provision_tenant(f"Smoke Other {stamp}", other_slug, f"other-{stamp}@smoke.example", "Other Owner", secrets.token_urlsafe(24))
     corp = tenancy.root_of(tenant)
     site_facts = {"address_line1": "1 Main St", "city": "Springfield", "region": "IL", "postal_code": "62701", "country": "US", "timezone": "UTC"}
-    r1 = admin.post(f"/sites/create/", {"company": str(corp.pk), "kind": "production_site", "name": f"Plant A {stamp}", **site_facts})
-    r2 = admin.post(f"/sites/create/", {"company": str(corp.pk), "kind": "facility", "name": f"Warehouse B {stamp}", **site_facts})
+    r1 = admin.post(f"/sites-and-companies/sites/create/", {"company": str(corp.pk), "kind": "production_site", "name": f"Plant A {stamp}", **site_facts})
+    r2 = admin.post(f"/sites-and-companies/sites/create/", {"company": str(corp.pk), "kind": "facility", "name": f"Warehouse B {stamp}", **site_facts})
     kids = [n for n in tenancy.nodes_of(tenant) if n.parent_id == corp.pk and stamp in n.name]
     check("org tree: the owner adds two child (site) nodes under the corporate node", r1.status_code == 302 and r2.status_code == 302 and len(kids) == 2 and all(k.tenant_id == tenant.pk for k in kids), f"corporate={corp.name!r} new children={sorted(k.name for k in kids)}")
     plant = Location.objects.get(tenant=tenant, name=f"Plant A {stamp}")
 
     # invites -> real set-password links -> the invited users sign in
     for email, nm in ((m1_email, "Member Corp"), (m2_email, "Member Site")):
-        r = admin.post(f"/people/invite/", {"name": nm, "email": email})
+        r = admin.post(f"/users-and-access/invite/", {"name": nm, "email": email})
         check(f"invite {nm} queues an invite email (outbox)", r.status_code in (200, 302) and bool(invite_link(email)), f"{r.status_code}")
     passwords = {}
     for email in (m1_email, m2_email):
@@ -224,7 +224,7 @@ def main() -> int:
     m1, m2 = accounts.get_by_email(m1_email), accounts.get_by_email(m2_email)
 
     def grant(user, node, role):
-        return admin.post(f"/people/{user.pk}/grants/add/", {"node": str(node.pk), "role": role})
+        return admin.post(f"/users-and-access/{user.pk}/grants/add/", {"node": str(node.pk), "role": role})
 
     g1 = grant(m1, corp, "agora.right_update")  # the client-app roles (moab.*, canopy.*) are no longer grantable (Option A): their access is the tier and rights claims
     g2 = grant(m2, kids[0], "agora.right_view")
@@ -243,19 +243,19 @@ def main() -> int:
     # a person holding the create right keeps the customer locations
     manager = Client(args.base_url, args.host, args.forwarded_https)
     check("locations: the manager signs in", manager.login(m1_email, passwords[m1_email]) and gl.status_code in (200, 302), f"grant {gl.status_code}")
-    r = manager.post("/sites/customer/create/", {"name": f"Acme Receiving Dock {stamp}", **site_facts})
+    r = manager.post("/sites-and-companies/sites/customer/create/", {"name": f"Acme Receiving Dock {stamp}", **site_facts})
     cust = Location.objects.filter(tenant=tenant, name=f"Acme Receiving Dock {stamp}").first()
     check("locations: plain location (customer site, no org node) created", r.status_code == 302 and cust is not None and cust.node_id is None, f"kind={getattr(cust, 'kind', None)}")
     check("locations: production-site location is a location type and nothing more (own org node, same model)", plant.kind == "production_site" and plant.node_id is not None and type(plant) is type(cust), f"kind={plant.kind} node={plant.node.name!r}")
-    page = manager.get("/sites/")
+    page = manager.get("/sites-and-companies/sites/")
     check("locations: customer site listed on the Sites page", f"Acme Receiving Dock {stamp}" in page.text, f"{page.status_code}")
-    check("the tenant owner has global full CRUD: reads locations too", admin.get("/sites/").status_code == 200, "GET sites 200 for the owner")
+    check("the tenant owner has global full CRUD: reads locations too", admin.get("/sites-and-companies/sites/").status_code == 200, "GET sites 200 for the owner")
 
     # --- 5. deactivation ----------------------------------------------------------------------------------------------------
     victim = Client(args.base_url, args.host, args.forwarded_https)
     check("member can authenticate before deactivation", victim.login(m1_email, passwords[m1_email]) and victim.get("/").status_code in (200, 302), "login + / 200 or 302 (to their tenant console)")
     uid_before = m1.pk
-    r = admin.post(f"/people/{m1.pk}/account/", {"action": "deactivate"})
+    r = admin.post(f"/users-and-access/{m1.pk}/account/", {"action": "deactivate"})
     check("deactivate: the tenant owner deactivates the user", r.status_code == 302, f"{r.status_code}")
     m1.refresh_from_db()
     check("deactivate: the user record remains (inactive), same id", m1.pk == uid_before and m1.is_active is False, f"id={str(m1.pk)[:8]}… is_active={m1.is_active}")

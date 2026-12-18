@@ -3,7 +3,6 @@ import io
 import json
 import zipfile
 
-from django.conf import settings
 from django.contrib.auth.decorators import login_required
 from django.http import HttpResponse
 from django.shortcuts import redirect, render
@@ -30,6 +29,14 @@ def _closed(request):
 
 def _page(request, **extra):
     user = request.user
+    panels = {
+        "create_metric": "metrics", "set_threshold": "thresholds",
+        "create_notification_target": "targets", "route_threshold": "routing",
+        "issue_credential": "mqtt", "create_webhook": "webhooks",
+    }
+    if "panel" not in extra:
+        extra["panel"] = panels.get(request.resolver_match.url_name)
+    extra.setdefault("legacy_commands", request.path_info.startswith("/control/"))
     response = render(request, "canopy/home.html", {
         "canopy_navigation": True,
         "registry_navigation": registry.navigation(),
@@ -42,7 +49,7 @@ def _page(request, **extra):
         "thresholds": services.list_thresholds(user, request),
         "targets": services.list_notification_targets(user, request),
         "tenants": services.actor_tenants(user, request),
-        "commands": services.list_commands(user, request),
+        "commands": services.list_commands(user, request) if extra["legacy_commands"] else (),
         "locations": services.actor_locations(user, request),
         **extra,
     })
@@ -63,17 +70,11 @@ def _object(raw, error):
 
 @login_required
 @require_http_methods(["GET"])
-def home(request):
+def home(request, panel=None, legacy_commands=False):
     closed_page = _closed(request)
     if closed_page:
         return closed_page
-    return _page(request)
-
-
-@login_required
-@require_http_methods(["GET"])
-def my_settings(request):
-    return redirect(f"{settings.AGORA_ISSUER}/account/profile")
+    return _page(request, panel=panel, legacy_commands=legacy_commands)
 
 
 @login_required
@@ -114,7 +115,13 @@ def _act(request, fn, *, section=None):
     else:
         if detail_pk is not None:
             return redirect("canopy_registry_detail", section, detail_pk)
-        return redirect(registry.list_url(section) if registry_page else "home")
+        if request.path_info.startswith("/control/"):
+            return redirect("/")
+        destination = {
+            "create_metric": "canopy_metrics", "set_threshold": "canopy_thresholds",
+            "create_notification_target": "canopy_targets", "route_threshold": "canopy_routing",
+        }.get(request.resolver_match.url_name, "home")
+        return redirect(registry.list_url(section) if registry_page else destination)
     if detail_pk is not None:
         return registry.page(request, section, detail_pk, error=error)
     if registry_page:

@@ -162,7 +162,12 @@ class ShellBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
             account.goto(f"{self.live_server_url}/orient/boards/")
             account.get_by_role("button", name="Scope", exact=True).click()
             with account.expect_response(lambda response: response.url.endswith("/remove")) as removal:
-                scope.get_by_role("button", name="Delete document: private.csv", exact=True).click()
+                remove = scope.get_by_role("button", name="Delete document: private.csv", exact=True)
+                remove.hover()
+                expect(remove).to_have_css("background-color", "rgba(0, 0, 0, 0)")
+                expect(remove).to_have_css("border-top-width", "0px")
+                expect(remove).to_have_css("box-shadow", "none")
+                remove.click()
             self.assertEqual(removal.value.status, 200)
             expect(scope.get_by_text("private.csv")).to_have_count(0)
 
@@ -205,6 +210,11 @@ class ShellBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
 
             scope = account.locator("#scope-card")
             account.get_by_role("button", name="Scope", exact=True).click()
+            width, previous_width = scope.evaluate("""card => [
+                card.getBoundingClientRect().width,
+                Math.min(innerWidth, Math.max(30 * parseFloat(getComputedStyle(document.documentElement).fontSize), innerWidth * 0.42)),
+            ]""")
+            self.assertAlmostEqual(width, previous_width / 2, delta=1)
             baseline = scope.get_by_role("button", name="ABOS data")
             expect(baseline).to_have_attribute("aria-current", "true")
             expect(baseline.locator("svg, img")).to_have_count(0)

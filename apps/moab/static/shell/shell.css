@@ -20,7 +20,7 @@
 .ask-row { max-width:56rem; margin:0 auto; display:flex; align-items:center; gap:.6rem; }
 .ask-row .ask { flex:1 1 auto; max-width:none; margin:0; }
 #open-scope, #clear-board { flex:none; min-height:3.5rem; padding:0 .9rem; border:1px solid var(--line); border-radius:10px; background:var(--panel); color:var(--text); }
-#scope-card { overflow:auto; }
+#scope-card { width:min(100vw, max(15rem, 21vw)); overflow:auto; }
 #scope-card .scope-baseline { display:flex; align-items:center; width:100%; min-height:44px; margin:0 0 8px; padding:8px 12px; border:1px solid transparent; border-radius:8px; background:transparent; color:var(--text); font:inherit; font-weight:650; text-align:start; }
 #scope-card .scope-baseline[aria-current="true"] { background:var(--sel-bg); border-color:var(--focus-ring); }
 #scope-card .scope-baseline:hover { background:var(--bubble); }
@@ -406,7 +406,7 @@ body.help-open { overflow:hidden; }
 .doc-grid { gap:12px 6px; }
 .doc-grid .src.doc { width:96px; min-height:116px; padding:12px 4px 8px; gap:5px; position:relative; cursor:pointer; justify-content:flex-start; }
 .doc-grid .src.doc[aria-pressed="false"] { opacity:.8; }  /* documents start off like integrations, but a whole drawer at .55 reads as disabled */
-.doc-meta { font-size:10.5px; line-height:1.2; color:var(--muted); }
+.doc-meta { flex:none; font-size:10.5px; line-height:1.2; color:var(--muted); }
 .src.doc[aria-pressed="true"] .doc-meta { color:var(--dt-ask-ink); opacity:.78; }
 .src.doc .src-label { padding:0 2px; }
 /* The icon family: one portrait paper shape; the paper is paper in every theme (so it reads on the dark panel and on the composer-surface selection), the band takes the type's colour and the letters are white on it.
@@ -419,12 +419,8 @@ body.help-open { overflow:hidden; }
 .doc-fold { fill:var(--bubble); stroke:var(--field-line); stroke-width:1; stroke-linejoin:round; }
 .doc-band { fill:var(--doc-hue); }
 .doc-type { fill:var(--panel); font:700 7.4px/1 var(--font-ui); letter-spacing:.03em; }
-.doc-x { position:absolute; top:4px; width:18px; height:18px; padding:0; border:0; border-radius:50%; display:flex; align-items:center; justify-content:center; cursor:pointer; background:color-mix(in srgb, var(--text) 12%, transparent); color:var(--muted); }
-.doc-x { right:3px; }
-.doc-x:hover { background:color-mix(in srgb, var(--text) 24%, transparent); color:var(--text); border:0; }
-.doc-x svg { width:9px; height:9px; stroke-width:2.4; }
-.src.doc[aria-pressed="true"] .doc-x { background:color-mix(in srgb, var(--dt-ask-ink) 16%, transparent); color:var(--dt-ask-ink); }
-.src.doc[aria-pressed="true"] .doc-x:hover { background:color-mix(in srgb, var(--dt-ask-ink) 30%, transparent); }
+.doc-x { flex:none; width:24px; height:24px; margin-inline-start:auto; padding:0; border:0; box-shadow:none; display:flex; align-items:center; justify-content:center; cursor:pointer; background:transparent; color:var(--text); }
+.doc-x:hover { color:var(--accent); }
 .doc-x:focus-visible { outline:2px solid var(--accent); outline-offset:1px; }
 /* a pinned view's card marks a document source with its paper icon where an integration shows a logo */
 .view-mark.view-mark-doc { width:20px; height:26px; background:transparent; box-shadow:none; }

@@ -130,16 +130,91 @@
       return query ? `${location.pathname}?${query}` : location.pathname;
     }
 
+    // Phase B. One fragment GET from the live list controls, then htmx.process.
+    // Throws when the read fails so the caller can retry the GET. Never posts.
     async function refreshList() {
       const results = document.getElementById("registry-results");
-      if (!results) return false;
+      if (!results) throw new Error("missing registry list");
       const listed = await fetch(listAddress(), { headers: { "HX-Request": "true" }, credentials: "same-origin" });
-      if (!listed.ok) return false;
+      if (!listed.ok) throw new Error("list refresh failed");
       const fresh = document.getElementById("registry-results");
-      if (!fresh) return false;
+      if (!fresh) throw new Error("missing registry list");
       fresh.innerHTML = await listed.text();
       activateInserted(fresh);
-      return true;
+    }
+
+    function noteOn(form, message) {
+      let alert = form.querySelector("[data-mutation-error]");
+      if (!alert) {
+        alert = document.createElement("p");
+        alert.setAttribute("role", "alert");
+        alert.dataset.mutationError = "";
+        form.prepend(alert);
+      }
+      alert.textContent = message;
+    }
+
+    function offerListRefresh(closeAfter) {
+      if (content.querySelector("[data-list-refresh]")) return;
+      const note = document.createElement("p");
+      note.dataset.listRefresh = "";
+      note.setAttribute("role", "status");
+      const retry = document.createElement("button");
+      retry.type = "button";
+      retry.textContent = "Refresh list";
+      retry.addEventListener("click", () => {
+        note.remove();
+        refreshAfterCommit(closeAfter);
+      });
+      note.append("The list could not be refreshed. ", retry);
+      content.append(note);
+    }
+
+    // Retry the GET once, then leave a button that only calls this again.
+    async function refreshAfterCommit(closeAfter) {
+      try {
+        await refreshList();
+      } catch {
+        try {
+          await refreshList();
+        } catch {
+          offerListRefresh(closeAfter);
+          return;
+        }
+      }
+      content.querySelector("[data-list-refresh]")?.remove();
+      if (closeAfter && detail.open) detail.close();
+    }
+
+    // Phase A. Exactly one POST to the form's explicit action. A thrown fetch is a lost response.
+    async function postMutation(form, submitter) {
+      const body = submitter ? new FormData(form, submitter) : new FormData(form);
+      const response = await fetch(form.action, { method: "POST", body, credentials: "same-origin" });
+      const page = new DOMParser().parseFromString(await response.text(), "text/html");
+      if (!response.ok) return { state: "rejected", page };
+      return { state: "committed", page };
+    }
+
+    // Save and delete share this. closeAfter is the only branch: a list document closes, a detail stays.
+    async function commitSlideOver(form, submitter) {
+      let posted;
+      try {
+        posted = await postMutation(form, submitter);
+      } catch {
+        noteOn(form, "The result was not confirmed.");
+        await refreshAfterCommit(false);
+        return;
+      }
+      if (posted.state === "rejected") {
+        const section = posted.page.getElementById("registry-detail");
+        if (section) mount(section);
+        else noteOn(form, "The change was not saved.");
+        return;
+      }
+      const section = posted.page.getElementById("registry-detail");
+      const closeAfter = posted.page.getElementById("registry-results") !== null && section === null;
+      if (section) mount(section);
+      await refreshAfterCommit(closeAfter);
     }
 
     async function openDetail(url, signal) {
@@ -173,35 +248,13 @@
       }
     });
 
-    detail.addEventListener("submit", async event => {
+    detail.addEventListener("submit", event => {
       const form = event.target;
       // method=dialog is the native × control. Only mounted mutation POSTs are fetched.
       if (!(form instanceof HTMLFormElement) || form.method !== "post") return;
       event.preventDefault();
-      const body = event.submitter ? new FormData(form, event.submitter) : new FormData(form);
-      try {
-        const response = await fetch(form.action, { method: "POST", body, credentials: "same-origin" });
-        const page = new DOMParser().parseFromString(await response.text(), "text/html");
-        const section = page.getElementById("registry-detail");
-        if (section && (response.ok || response.status === 400)) {
-          mount(section);
-          refreshList().catch(() => {});
-          return;
-        }
-        const results = document.getElementById("registry-results");
-        const next = page.getElementById("registry-results");
-        if (results && next && response.ok) {
-          if (await refreshList()) {
-            detail.close();
-            return;
-          }
-          location.assign(response.url || form.action);
-          return;
-        }
-        location.assign(response.url || form.action);
-      } catch {
-        form.submit();
-      }
+      // A failure after the POST must not reach form.submit(). That replayed a committed delete.
+      commitSlideOver(form, event.submitter).catch(() => offerListRefresh(false));
     });
   }
 

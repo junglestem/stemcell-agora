@@ -1400,7 +1400,7 @@ class ObserveGatewayTests(TestCase):
 @skipUnless(find_spec("playwright"), "Playwright is required for the browser regression")
 @override_settings(ALLOWED_HOSTS=["localhost"], SESSION_COOKIE_SECURE=False, CSRF_COOKIE_SECURE=False)
 class ObserveGatewaySlideOverTests(StaticLiveServerTestCase, RealCommitTestCase):
-    """Sidebar, gateway list, and slide-over: mutations post to their own URLs, × does not, and the list keeps its HTMX state."""
+    """Sidebar, gateway list, and slide-over: one mutation POST, then a separate list read."""
 
     def _open_gateways(self, playwright, email, list_path, posts):
         from playwright.sync_api import expect
@@ -1636,3 +1636,185 @@ class ObserveGatewaySlideOverTests(StaticLiveServerTestCase, RealCommitTestCase)
         self.assertIn(("POST", f"{self.live_server_url}{edit_path}"), posted)
         self.assertIn(("POST", f"{self.live_server_url}{delete_path}"), posted)
         self.assertFalse(any(url.rstrip("/").endswith(list_path.rstrip("/")) for method, url in posted))
+
+    def test_a_committed_delete_posts_once_when_the_list_refresh_fails(self):
+        from playwright.sync_api import expect, sync_playwright
+
+        world = World()
+        gateway = services.create_gateway(
+            world.olive, location_id=world.loc_north.pk, identifier="slide-gw",
+            hostname="slide.lab", name="Slide", zone="Warehouse",
+        )
+        services.create_gateway(
+            world.olive, location_id=world.loc_north.pk, identifier="other-gw",
+            hostname="other.example", name="Other", zone="Warehouse",
+        )
+        delete_path = reverse("observe_gateway_delete", args=[gateway.pk])
+        list_path = reverse("admin_gateways_view")
+        posts = []
+
+        def fail_fragment(route):
+            if route.request.headers.get("hx-request") == "true":
+                route.abort("failed")
+            else:
+                route.continue_()
+
+        with sync_playwright() as playwright:
+            browser, page = self._open_gateways(playwright, world.olive.email, list_path, posts)
+            search = page.locator("#registry-search")
+            with page.expect_response(lambda response: (
+                response.request.method == "GET" and response.request.headers.get("hx-request") == "true"
+                and _query_has(response.request.url, "q", "Slide")
+            )):
+                search.fill("Slide")
+            expect(page.locator(".registry-table")).not_to_contain_text("Other")
+            page.get_by_role("link", name="View Slide").click()
+            detail = page.get_by_role("dialog", name="Gateways details")
+            content = detail.locator(".shell-detail-content")
+            content.get_by_role("link", name="Delete gateway").click()
+            expect(content.get_by_role("button", name="Delete gateway")).to_be_visible()
+            page.route(f"**{list_path}**", fail_fragment)
+            content.get_by_role("button", name="Delete gateway").click()
+            expect(content.get_by_role("button", name="Refresh list")).to_be_visible()
+            expect(page.locator(".registry-table")).to_contain_text("Slide")
+            posted = [(method, url.split("?")[0]) for method, url in posts]
+            self.assertEqual(posted, [("POST", f"{self.live_server_url}{delete_path}")])
+            page.unroute(f"**{list_path}**", fail_fragment)
+            with page.expect_response(lambda response: (
+                response.request.method == "GET" and response.request.headers.get("hx-request") == "true"
+                and _query_has(response.request.url, "q", "Slide")
+            )):
+                content.get_by_role("button", name="Refresh list").click()
+            expect(detail).not_to_be_visible()
+            expect(search).to_have_value("Slide")
+            expect(page.locator(".registry-table")).not_to_contain_text("Slide")
+            expect(page.locator(".registry-table")).not_to_contain_text("Other")
+            self.assertEqual(
+                [(method, url.split("?")[0]) for method, url in posts],
+                [("POST", f"{self.live_server_url}{delete_path}")],
+            )
+            browser.close()
+        with self.assertRaises(services.Gateway.DoesNotExist):
+            gateway.refresh_from_db()
+
+    def test_a_rejected_edit_does_not_refresh_and_stays_usable(self):
+        from playwright.sync_api import expect, sync_playwright
+
+        world = World()
+        services.create_gateway(
+            world.olive, location_id=world.loc_north.pk, identifier="alpha",
+            hostname="taken.lab", name="Alpha", zone="Warehouse",
+        )
+        gateway = services.create_gateway(
+            world.olive, location_id=world.loc_north.pk, identifier="keep-gw",
+            hostname="keep.lab", name="Keep", zone="Shipping",
+        )
+        edit_path = reverse("observe_gateway_edit", args=[gateway.pk])
+        list_path = reverse("admin_gateways_view")
+        posts = []
+        fragments = []
+
+        with sync_playwright() as playwright:
+            browser, page = self._open_gateways(playwright, world.olive.email, list_path, posts)
+            page.on(
+                "request",
+                lambda request: fragments.append(request.url) if request.headers.get("hx-request") == "true" else None,
+            )
+            page.get_by_role("link", name="View Keep").click()
+            detail = page.get_by_role("dialog", name="Gateways details")
+            content = detail.locator(".shell-detail-content")
+            content.get_by_role("link", name="Edit gateway").click()
+            expect(content.get_by_role("button", name="Save gateway")).to_be_visible()
+            fragments.clear()
+            posts.clear()
+            content.locator('input[name="hostname"]').fill("taken.lab")
+            content.get_by_role("button", name="Save gateway").click()
+            expect(content.get_by_role("alert")).to_contain_text("duplicate")
+            # The refresh used to start in the same turn as the error. Give that request time to show up.
+            page.wait_for_timeout(400)
+            self.assertEqual(fragments, [])
+            expect(content.get_by_role("button", name="Save gateway")).to_be_enabled()
+            expect(content.locator('input[name="hostname"]')).to_be_enabled()
+            expect(content.locator('input[name="hostname"]')).to_have_value("taken.lab")
+            self.assertTrue(content.locator("form").evaluate("form => form.action").endswith(edit_path))
+            self.assertEqual(
+                [(method, url.split("?")[0]) for method, url in posts],
+                [("POST", f"{self.live_server_url}{edit_path}")],
+            )
+            content.locator('input[name="hostname"]').fill("free.lab")
+            content.locator('input[name="name"]').fill("Renamed")
+            with page.expect_response(lambda response: (
+                response.request.method == "GET" and response.request.headers.get("hx-request") == "true"
+            )):
+                content.get_by_role("button", name="Save gateway").click()
+            expect(content).to_contain_text("Renamed")
+            expect(page.locator("#registry-results")).to_contain_text("Renamed")
+            self.assertEqual(
+                [(method, url.split("?")[0]) for method, url in posts],
+                [
+                    ("POST", f"{self.live_server_url}{edit_path}"),
+                    ("POST", f"{self.live_server_url}{edit_path}"),
+                ],
+            )
+            browser.close()
+        gateway.refresh_from_db()
+        self.assertEqual((gateway.name, gateway.hostname), ("Renamed", "free.lab"))
+
+    def test_a_lost_edit_response_is_reread_without_a_second_post(self):
+        from playwright.sync_api import expect, sync_playwright
+
+        world = World()
+        gateway = services.create_gateway(
+            world.olive, location_id=world.loc_north.pk, identifier="slide-gw",
+            hostname="slide.lab", name="Slide", zone="Warehouse",
+        )
+        edit_path = reverse("observe_gateway_edit", args=[gateway.pk])
+        list_path = reverse("admin_gateways_view")
+        posts = []
+
+        def abort_post(route):
+            if route.request.method == "POST":
+                route.abort("failed")
+            else:
+                route.continue_()
+
+        with sync_playwright() as playwright:
+            browser, page = self._open_gateways(playwright, world.olive.email, list_path, posts)
+            page.get_by_role("link", name="View Slide").click()
+            detail = page.get_by_role("dialog", name="Gateways details")
+            content = detail.locator(".shell-detail-content")
+            content.get_by_role("link", name="Edit gateway").click()
+            expect(content.get_by_role("button", name="Save gateway")).to_be_visible()
+            page.route(f"**{edit_path}**", abort_post)
+            content.locator('input[name="name"]').fill("Renamed")
+            with page.expect_response(lambda response: (
+                response.request.method == "GET" and response.request.headers.get("hx-request") == "true"
+                and list_path in response.request.url
+            )):
+                content.get_by_role("button", name="Save gateway").click()
+            expect(content.get_by_role("alert")).to_contain_text("not confirmed")
+            expect(detail).to_be_visible()
+            expect(content.get_by_role("button", name="Save gateway")).to_be_enabled()
+            expect(page.locator(".registry-table")).to_contain_text("Slide")
+            expect(page.locator(".registry-table")).not_to_contain_text("Renamed")
+            self.assertEqual(
+                [(method, url.split("?")[0]) for method, url in posts],
+                [("POST", f"{self.live_server_url}{edit_path}")],
+            )
+            page.unroute(f"**{edit_path}**", abort_post)
+            with page.expect_response(lambda response: (
+                response.request.method == "GET" and response.request.headers.get("hx-request") == "true"
+            )):
+                content.get_by_role("button", name="Save gateway").click()
+            expect(content).to_contain_text("Renamed")
+            expect(page.locator("#registry-results")).to_contain_text("Renamed")
+            self.assertEqual(
+                [(method, url.split("?")[0]) for method, url in posts],
+                [
+                    ("POST", f"{self.live_server_url}{edit_path}"),
+                    ("POST", f"{self.live_server_url}{edit_path}"),
+                ],
+            )
+            browser.close()
+        gateway.refresh_from_db()
+        self.assertEqual(gateway.name, "Renamed")

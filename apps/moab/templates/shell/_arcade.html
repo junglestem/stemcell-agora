@@ -27,7 +27,7 @@
             {% endif %}{% endfor %}{% endfor %}
           </div>
           {% if arcade.mode == "account" %}
-          {# The gamer tag (#363, moved here from the games drawer in #402): the field belongs with the boards it names, pinned at the panel's bottom below the per-game top 3s. Not a <form>: a save is a fetch that completes in place (mentalbreak.js), and with no form there is nothing a stray submit (or a script that has not run yet) could navigate the page away with. Enter in the field saves. The field holds the tag in effect; the status beside it is the only text, and it is only ever the outcome of a save. The public board has no tag: it enters three initials per score on the monitor. #}
+          {# The gamer tag (#363, moved here from the games drawer in #402): the field belongs with the boards it names, pinned at the panel's bottom below the per-game top 3s. Not a <form>: a save is a fetch that completes in place (mentalbreak.js), and with no form there is nothing a stray submit (or a script that has not run yet) could navigate the page away with. Enter in the field saves. The field holds the tag in effect; the status beside it is the only text, and it is only ever the outcome of a save. #}
           <div class="mb-tag" id="mb-tag" role="group" aria-label="Gamer Tag">
             <div class="mb-tag-row"><input type="text" id="mb-tag-input" name="tag" maxlength="12" spellcheck="false" autocomplete="off" autocapitalize="off" value="{{ arcade.tag }}" placeholder="Gamer Tag" aria-label="Gamer Tag" aria-describedby="mb-tag-note"><button type="button" id="mb-tag-save">Save</button></div>
             <p class="mb-tag-note" id="mb-tag-note" role="status" aria-live="polite"></p>

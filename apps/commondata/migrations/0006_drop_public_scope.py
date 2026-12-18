@@ -2,8 +2,12 @@ from django.db import migrations
 
 
 # Grants decide every row. There is no public-scope alternative.
-# The reverse restores the view 0005 left in place (grant ancestry, then the
-# public_only alternative). The closing parenthesis of EXISTS stays.
+# Expand/contract (docs/deploy.md, Deploy sequence): this release replaces the
+# view only. collector_integration.demo_owner_sub stays, with the table's
+# grants, because the previous web build still selects the column when opening
+# the signed-in board. The column drop is a later release, after that build is
+# retired. The reverse restores the view 0005 left in place (grant ancestry,
+# then the public_only alternative). The closing parenthesis of EXISTS stays.
 _VIEW_BODY = """
             WITH RECURSIVE ancestors AS (
                 SELECT n.id AS node_id, n.id AS anchor_id, n.parent_id, n.tenant_id
@@ -50,9 +54,5 @@ PRIOR_SHARED_FACTS_VIEW = (
 class Migration(migrations.Migration):
     dependencies = [("commondata", "0005_step6_domains")]
     operations = [
-        migrations.RunSQL(
-            "ALTER TABLE collector_integration DROP COLUMN demo_owner_sub;",
-            "ALTER TABLE collector_integration ADD COLUMN demo_owner_sub text;",
-        ),
         migrations.RunSQL(SHARED_FACTS_VIEW, PRIOR_SHARED_FACTS_VIEW),
     ]

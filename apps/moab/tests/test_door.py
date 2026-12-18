@@ -1,8 +1,12 @@
+import json
+import uuid
+
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.db import connections
 from django.test import TestCase, override_settings
 
 from apps.moab import mentalbreak
+from apps.moab.leaderboard.models import ScoreEvent
 from config.testkit import PASSWORD, World, user
 
 MOAB = "moab.ci.jstem.io"
@@ -26,9 +30,11 @@ class DoorTests(TestCase):
         return self.post("/login", {"email": self.world.olive.email, "password": PASSWORD})
 
     def test_guest_has_no_shell_game_or_score_access(self):
-        for path in ("/", "/mentalbreak/content/games/snake/index.html", "/arcade/top", "/settings", "/preferences"):
+        for path in ("/", "/mentalbreak/content/games/snake/index.html", "/arcade/top", "/arcade/score", "/settings", "/preferences"):
             response = self.get(path)
             self.assertEqual((response.status_code, response["Location"]), (302, "/login"), path)
+        posted = self.post("/arcade/score", {"game": "snake", "score": 3, "initials": "ACE"})
+        self.assertEqual((posted.status_code, posted["Location"]), (302, "/login"))
         login = self.get("/login")
         self.assertContains(login, 'id="moab-login"')
         self.assertNotContains(login, "kiosk-enter")
@@ -40,6 +46,22 @@ class DoorTests(TestCase):
         session["moab_kiosk"] = True
         session.save()
         self.assertEqual(self.get("/")["Location"], "/login")
+
+    def test_a_signed_in_score_is_the_account_and_the_board_has_no_initials_prompt(self):
+        self.sign_in()
+        board = self.get("/")
+        self.assertNotContains(board, 'id="mb-initials"')
+        self.assertNotContains(board, "Enter your initials")
+        response = self.client.post(
+            "/arcade/score",
+            json.dumps({"game": "snake", "score": 3, "result": "", "run": str(uuid.uuid4()), "initials": "ACE"}),
+            content_type="application/json",
+            HTTP_HOST=MOAB,
+        )
+        self.assertEqual(response.status_code, 200)
+        event = ScoreEvent.objects.get()
+        self.assertEqual(event.sub, str(self.world.olive.pk))
+        self.assertEqual(event.initials, "")
 
     def test_signing_in_uses_one_instance_session_and_host_routing_isolated(self):
         self.assertEqual(self.sign_in()["Location"], "/")

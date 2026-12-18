@@ -34,17 +34,20 @@ class ShellBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
             expect(account.locator(".shell-sidebar")).to_be_visible()
 
             account.locator(".shell-account summary").click()
-            for label in ("Account", "Security", "Teams"):
+            for label in ("Account", "Security"):
                 expect(account.locator(".shell-profile").get_by_role("link", name=label)).to_be_visible()
             expect(account.locator(".shell-profile").get_by_role("button", name="Log out")).to_be_visible()
+            expect(account.locator(".shell-profile").get_by_text("Teams", exact=True)).to_have_count(0)
             account.keyboard.press("Escape")
             expect(account.locator(".shell-profile")).not_to_be_visible()
 
             account.get_by_role("button", name="Search", exact=True).click()
             search = account.get_by_role("searchbox", name="Search navigation")
-            search.fill("Gateways")
-            expect(account.locator("#shell-search").get_by_role("link", name="Gateways", exact=False)).to_be_visible()
+            search.fill("Devices")
+            expect(account.locator("#shell-search").get_by_role("link", name="Devices", exact=False)).to_be_visible()
             search.press("Enter")
+            expect(account.locator("h1")).to_contain_text("Devices")
+            account.get_by_role("navigation", name="Device catalog").get_by_role("link", name="Gateways", exact=True).click()
             expect(account.locator("h1")).to_contain_text("Gateways")
             account.wait_for_load_state()
             account.get_by_role("link", name="View shell-gateway").click()
@@ -62,10 +65,12 @@ class ShellBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
             links = set(account.locator(".shell-sidebar a[href], #shell-search a[href]").evaluate_all(
                 "(links) => links.map(link => link.getAttribute('href'))"
             ))
-            self.assertIn("/orient/sources/websites/", links)
             self.assertIn("/system/audit/", links)
-            self.assertIn("/observe/connections/broker/", links)
-            self.assertGreaterEqual(len(links), 30)
+            self.assertIn("/observe/connections/mqtt/", links)
+            self.assertIn("/help/schema/", links)
+            self.assertIn("/help/runbooks/", links)
+            self.assertNotIn("/observe/connections/broker/", links)
+            self.assertGreaterEqual(len(links), 18)
             for path in sorted(links):
                 if not path.startswith("/"):
                     continue
@@ -157,4 +162,131 @@ class ShellBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
             expect(board.locator(".moab-chart-table table")).to_have_css("font-size", "14.4px")
             expect(board.locator(".moab-chart-table th")).to_have_css("padding-top", "1.6px")
             expect(board.locator("h2")).to_have_css("font-size", "19.2px")
+            browser.close()
+
+    def test_the_selected_band_is_one_full_width_leaf_and_children_are_text(self):
+        from playwright.sync_api import sync_playwright
+
+        self.client.force_login(World().olive)
+        session = self.client.cookies[settings.SESSION_COOKIE_NAME]
+        with sync_playwright() as playwright:
+            browser = playwright.chromium.launch(executable_path=which("google-chrome"), args=["--no-sandbox"])
+            account = browser.new_page()
+            account.context.add_cookies([
+                {"name": session.key, "value": session.value, "url": self.live_server_url},
+            ])
+
+            def measure():
+                return account.evaluate("""() => {
+                    const sidebar = document.querySelector(".shell-sidebar");
+                    const side = sidebar.getBoundingClientRect();
+                    const innerRight = side.right - parseFloat(getComputedStyle(sidebar).borderRightWidth);
+                    const nav = document.querySelector(".shell-navigation");
+                    const links = [...nav.querySelectorAll(".shell-link")];
+                    const paint = (el) => {
+                        const style = getComputedStyle(el);
+                        const box = el.getBoundingClientRect();
+                        return {
+                            title: el.getAttribute("title"),
+                            tag: el.tagName,
+                            bg: style.backgroundColor,
+                            color: style.color,
+                            weight: style.fontWeight,
+                            radius: style.borderTopLeftRadius,
+                            left: box.left,
+                            right: box.right,
+                            glyphs: [...el.children].filter(node => node.tagName.toLowerCase() === "svg").length,
+                            chevron: !!el.querySelector(".shell-chevron"),
+                        };
+                    };
+                    const rows = links.map(el => ({...paint(el), top: !el.closest("li").parentElement.closest("li")}));
+                    const opaque = rows.filter(row => row.bg !== "rgba(0, 0, 0, 0)");
+                    const current = document.querySelector('.shell-navigation a[aria-current="page"]');
+                    const rule = document.querySelector(".shell-bottom").getBoundingClientRect();
+                    return {
+                        sideLeft: side.left,
+                        sideRight: innerRight,
+                        ruleWidth: rule.width,
+                        sideWidth: sidebar.clientWidth,
+                        current: current ? current.getAttribute("title") : null,
+                        opaque,
+                        rows,
+                    };
+                }""")
+
+            def full_width(row, snapshot):
+                self.assertAlmostEqual(row["left"], snapshot["sideLeft"], delta=1, msg=row["title"])
+                self.assertAlmostEqual(row["right"], snapshot["sideRight"], delta=1, msg=row["title"])
+                self.assertEqual(row["radius"], "0px", row["title"])
+
+            account.goto(f"{self.live_server_url}/")
+            home = measure()
+            self.assertEqual(home["current"], "Home")
+            self.assertEqual([row["title"] for row in home["opaque"]], ["Home"])
+            full_width(home["opaque"][0], home)
+            self.assertEqual(home["opaque"][0]["weight"], "650")
+            self.assertAlmostEqual(home["ruleWidth"], home["sideWidth"], delta=1)
+            parents = [row for row in home["rows"] if row["top"]]
+            child_rows = [row for row in home["rows"] if not row["top"]]
+            self.assertTrue(all(row["glyphs"] == 1 for row in parents), parents)
+            self.assertTrue(child_rows)
+            self.assertTrue(all(row["glyphs"] == 0 for row in child_rows), child_rows)
+
+            account.goto(f"{self.live_server_url}/observe/health/business-events/")
+            events = measure()
+            self.assertEqual(events["current"], "Business events")
+            self.assertEqual([row["title"] for row in events["opaque"]], ["Business events"])
+            full_width(events["opaque"][0], events)
+            health = next(row for row in events["rows"] if row["title"] == "Health & Events")
+            idle = next(row for row in events["rows"] if row["title"] == "Configure")
+            self.assertEqual(health["bg"], "rgba(0, 0, 0, 0)")
+            self.assertEqual(health["color"], idle["color"])
+            self.assertEqual(health["weight"], "500")
+            self.assertEqual(health["glyphs"], 1)
+            self.assertEqual(next(row["glyphs"] for row in events["rows"] if row["title"] == "Business events"), 0)
+            self.assertEqual(next(row["glyphs"] for row in events["rows"] if row["title"] == "Notifications"), 0)
+
+            account.locator('.shell-navigation summary[title="Configure"]').hover()
+            hovered = measure()
+            configure = next(row for row in hovered["opaque"] if row["title"] == "Configure")
+            selected = next(row for row in hovered["opaque"] if row["title"] == "Business events")
+            full_width(configure, hovered)
+            self.assertEqual(configure["weight"], "500")
+            self.assertEqual(configure["color"], idle["color"])
+            self.assertNotEqual(configure["bg"], selected["bg"])
+            self.assertEqual(selected["color"], events["opaque"][0]["color"])
+
+            account.locator("main").hover()
+            account.evaluate("""() => {
+                document.documentElement.dataset.theme = "dark";
+                document.documentElement.dataset.palette = "editorial";
+            }""")
+            themed = measure()
+            self.assertEqual([row["title"] for row in themed["opaque"]], ["Business events"])
+            self.assertNotEqual(themed["opaque"][0]["bg"], events["opaque"][0]["bg"])
+            self.assertNotEqual(themed["opaque"][0]["color"], events["opaque"][0]["color"])
+            full_width(themed["opaque"][0], themed)
+            themed_health = next(row for row in themed["rows"] if row["title"] == "Health & Events")
+            self.assertEqual(themed_health["bg"], "rgba(0, 0, 0, 0)")
+            self.assertNotEqual(themed_health["color"], themed["opaque"][0]["color"])
+
+            account.goto(f"{self.live_server_url}/settings/")
+            settings_page = measure()
+            self.assertEqual([row["title"] for row in settings_page["opaque"]], ["Settings"])
+            full_width(settings_page["opaque"][0], settings_page)
+            self.assertEqual(settings_page["opaque"][0]["glyphs"], 1)
+            help_row = next(row for row in settings_page["rows"] if row["title"] == "Get Help")
+            self.assertEqual(help_row["bg"], "rgba(0, 0, 0, 0)")
+            self.assertEqual(help_row["glyphs"], 1)
+            account.locator('.shell-navigation summary[title="Get Help"]').hover()
+            help_hover = measure()
+            help_band = next(row for row in help_hover["opaque"] if row["title"] == "Get Help")
+            full_width(help_band, help_hover)
+            covered = account.evaluate("""() => {
+                const row = document.querySelector('.shell-navigation summary[title="Get Help"]');
+                const box = row.getBoundingClientRect();
+                const hit = document.elementFromPoint(box.left + 4, box.top - 4);
+                return hit === row;
+            }""")
+            self.assertTrue(covered)
             browser.close()

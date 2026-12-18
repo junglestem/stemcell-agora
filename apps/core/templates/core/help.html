@@ -1,13 +1,43 @@
 {% extends "core/base.html" %}
-{% block title %}Help · Agora{% endblock %}
+{% block title %}User guide · Agora{% endblock %}
 {% block content %}
-<h1>Help</h1>
+<h1>User guide</h1>
+<p>Agora Business Operating System is the signed-in shell for this deployment. The left rail is the map. This page is the guide for that rail.</p>
+
+<h2>Monitor &amp; Manage</h2>
+<p><strong>Analytics</strong> is where you ask a question. Choose the sources the question should read, then ask in the box at the bottom of the board. Clear the board when you want to start again.</p>
+<p><strong>Pinned views</strong> keeps the questions you saved. Open one to run it again.</p>
+<p><strong>Documents</strong> holds files you upload for a question. A document is visible to you, not to every account on the tenant.</p>
+<p><strong>Logs</strong> holds three records:</p>
 <ul>
-  {% if shell_has_moab %}
-  <li><a href="{% url 'moab_help:user_guide_viewer' %}">User guide</a></li>
-  <li><a href="{% url 'moab_help:guide_viewer' %}">System overview</a></li>
-  {% endif %}
-  {% if shell_has_canopy %}<li><a href="{% url 'canopy_help' %}">Canopy guide</a></li>{% endif %}
+  <li><strong>Application logs</strong> are the operational log for people who may read them.</li>
+  <li><strong>Audit</strong> is the record of who changed what.</li>
+  <li><strong>Telemetry</strong> lists twins and the metrics those twins report.</li>
+</ul>
+
+<h2>Health &amp; Events</h2>
+<p><strong>Thresholds</strong> set the bounds on a twin's metric. <strong>Business events</strong> are the order and inventory events Agora has raised for sites you can read.</p>
+<p><strong>Notifications</strong> names where an alert is sent. <strong>Targets</strong> are the addresses. <strong>Routing</strong> binds a threshold to a target.</p>
+
+<h2>Configure</h2>
+<p><strong>Devices</strong> is the catalog. From that screen you add and edit devices, and you open device types, gateways, and sensors. Those are part of Devices, not separate menus.</p>
+<p><strong>Conduits</strong> is how a device connects.</p>
+<ul>
+  <li><strong>MQTT</strong> is one screen: the broker files (passwd and acl) and the credential you issue for a device. A credential is shown once and is not stored.</li>
+  <li><strong>Webhooks</strong> registers a source key on a device.</li>
+</ul>
+
+<h2>Organizations</h2>
+<p><strong>Users</strong> is where an authorized person invites someone, grants a role at a company or a site, and retires an account. <strong>Sites</strong> and <strong>Companies</strong> are the places those grants attach to. A site sits under the tenant or under a client company. A client company is not a site.</p>
+
+<h2>Settings and the account menu</h2>
+<p>Open <strong>Settings</strong> for appearance, the color palette, and your password. Changing the password signs out your other sessions.</p>
+<p>The account menu at the top of the rail has <strong>Account</strong>, <strong>Security</strong>, and <strong>Log out</strong>.</p>
+
+<h2>Also in Get Help</h2>
+<ul>
+  <li><a href="{% url 'core:schema_dictionary' %}">Schema and data dictionary</a> lists the tables and fields of this deployment. It is built when you open the page.</li>
+  <li><a href="{% url 'console:runbooks' %}">Runbooks</a> lists the steps of each published process automation. It is built from those definitions when you open the page.</li>
   <li><a href="https://junglestem.com/privacy-policy/">Privacy Policy</a></li>
 </ul>
 {% endblock %}

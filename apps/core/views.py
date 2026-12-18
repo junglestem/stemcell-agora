@@ -3,7 +3,10 @@ from django.contrib.auth.decorators import login_required
 from django.db import connections
 from django.http import JsonResponse
 from django.shortcuts import render
+from django.views.decorators.cache import never_cache
 from django.views.decorators.http import require_safe
+
+from . import guides
 
 def healthz(request):
     """Liveness + database reachability for the app itself."""
@@ -16,8 +19,16 @@ def healthz(request):
 @login_required
 @require_safe
 def app_help_view(request):
-    """The in-app help page the profile menu's Help item opens (Canopy's `app_help_view` pattern, issue #64)."""
+    """The consolidated ABOS user guide. Signed in, like the rest of Get Help."""
     return render(request, "core/help.html")
+
+
+@login_required
+@never_cache
+@require_safe
+def schema_dictionary(request):
+    """Field dictionary of the installed product models, built for this request and not stored."""
+    return render(request, "core/schema.html", {"entries": guides.schema_dictionary()})
 
 
 def permission_denied(request, exception=None):

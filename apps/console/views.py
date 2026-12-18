@@ -6,11 +6,13 @@ Controls the viewer's authority does not cover are not rendered at all (the temp
 re-check everything, so an absent control is a courtesy, never the protection. A viewer who may not open the tenant gets a 404."""
 from functools import wraps
 
+from django.apps import apps
 from django.contrib.auth.decorators import login_required
 from django.http import Http404, HttpResponseRedirect
 from django.shortcuts import redirect, render
 from django.urls import reverse
 from django.utils.http import url_has_allowed_host_and_scheme
+from django.views.decorators.cache import never_cache
 from django.views.decorators.http import require_http_methods, require_POST, require_safe
 
 from apps.access import services as access
@@ -669,3 +671,20 @@ def tenant_audit(request):
     except access.PolicyDenied:
         raise Http404("Not found.")
     return render(request, "console/audit.html", base_context(request, entries=entries, scope_title=f"Audit trail: {request.tenant.name}"))
+
+
+# --- runbooks -------------------------------------------------------------------------------------------------------------------
+@login_required
+@never_cache
+@require_safe
+def runbooks(request):
+    """Steps of each published process, read from the definition when the page opens.
+
+    A kernel-only stack omits apps.workflow. The page stays, and it lists nothing.
+    """
+    books = []
+    if apps.is_installed("apps.workflow"):
+        from apps.workflow.services import published_runbooks
+
+        books = published_runbooks()
+    return render(request, "core/runbooks.html", {"books": books})

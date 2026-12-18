@@ -3,7 +3,7 @@
   {% if not permitted %}
     <div class="event-note">Events unavailable</div>
   {% elif not subscribed %}
-    <div class="event-note">No site subscriptions. <a href="{% url 'accounts:account_profile_view' %}#subscriptions">Notification settings</a></div>
+    <div class="event-note">No site subscriptions.</div>
   {% elif not events %}
     <div class="event-note">No recent events</div>
   {% endif %}

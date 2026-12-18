@@ -7,6 +7,7 @@
   tick             advance with no input: fire due timers and run budgeted continuations. The entry point any driver calls (E4's
                    Huey worker; an operator in a shell). The core assumes no scheduler.
   open_tasks       the user tasks an instance is waiting on (E3's WorkItem projection replaces this read)
+  published_runbooks  the latest published version of each process, as steps for the runbooks page
   register_handler a domain app names a function a BPMN service task may call (from its AppConfig.ready())
 
 Every state-changing call is one transaction (runner.py, spec §3). `complete` and `deliver_message` are idempotent: a repeat of the
@@ -32,6 +33,8 @@ from django.db import IntegrityError, transaction
 from lxml import etree
 from SpiffWorkflow.exceptions import SpiffWorkflowException, WorkflowException
 from SpiffWorkflow.util.task import TaskState
+
+from apps.core.guides import steps_from_bpmn
 
 from . import engine, handlers, runner
 from .errors import (  # noqa: F401  (the errors are part of the seam: callers import them from here)
@@ -179,6 +182,25 @@ def open_tasks(instance_id) -> list[OpenTask]:
         return []
     wf = engine.load(instance.state, instance)
     return [OpenTask(str(t.id), t.task_spec.name, t.task_spec.bpmn_name or t.task_spec.name) for t in engine.ready_manual_tasks(wf)]
+
+
+def published_runbooks() -> list[dict]:
+    """The latest published version of each process, read when the runbooks page renders. Nothing is stored."""
+    latest = {}
+    published = ProcessDefinition.objects.filter(status=ProcessDefinition.PUBLISHED).order_by("key", "-version")
+    for row in published:
+        latest.setdefault(row.key, row)
+    books = []
+    for key in sorted(latest):
+        row = latest[key]
+        books.append({
+            "key": row.key,
+            "version": row.version,
+            "process_id": row.process_id,
+            "steps": steps_from_bpmn(row.bpmn_xml),
+            "readable": bool(row.bpmn_xml.strip()),
+        })
+    return books
 
 
 # -- internals -------------------------------------------------------------------------------------------------------------------

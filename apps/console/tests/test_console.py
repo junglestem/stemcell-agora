@@ -43,16 +43,19 @@ class ChromeTests(ConsoleBase):
     def test_signed_in_sidebar_has_the_account_actions_and_search(self):
         body = self.html(self.olive_c, "/")
         for marker in ("shell-sidebar", "shell-account", "shell-search", ">Account<",
-                       ">Security<", ">Teams<", "Log out", 'title="Users"',
+                       ">Security<", "Log out", 'title="Users"',
                        'title="Monitor &amp; Manage"', 'title="Health &amp; Events"',
                        'title="Configure"', 'title="Organizations"', 'title="Get Help"'):
             self.assertIn(marker, body)
+        self.assertNotIn(">Teams<", body)
         sidebar = body[body.index('aria-label="Primary"'):body.index("</aside>")]
         for marker in ('title="Observe"', 'title="Orient"', 'title="System"',
-                       "Grafana", 'title="Sources"', 'title="Composer"', 'title="Tags"'):
+                       "Grafana", 'title="Sources"', 'title="Composer"', 'title="Tags"',
+                       'title="Departments"', 'title="Gateways"', 'title="Device types"',
+                       'title="Broker configuration"', 'title="MQTT credentials"'):
             self.assertNotIn(marker, sidebar)
         profile = body[body.index('class="shell-profile"'):body.index("</details>")]
-        for label in ("Account", "Security", "Teams", "Log out"):
+        for label in ("Account", "Security", "Log out"):
             start = profile.index(f">{label}<")
             begin = max(profile.rfind("<a ", 0, start), profile.rfind("<button", 0, start))
             self.assertIn("<svg", profile[begin:start], label)
@@ -68,10 +71,20 @@ class ChromeTests(ConsoleBase):
 
     def test_help_is_a_signed_in_page(self):
         body = self.html(self.olive_c, "/help/")
-        self.assertIn("<h1>Help</h1>", body)
+        self.assertIn("<h1>User guide</h1>", body)
         self.assertIn("shell-sidebar", body)
         self.assertIn("Privacy Policy", body)
-        self.assertEqual(Client().get("/help/").status_code, 302)
+        self.assertIn("Schema and data dictionary", body)
+        schema = self.html(self.olive_c, "/help/schema/")
+        self.assertIn("<h1>Schema and data dictionary</h1>", schema)
+        self.assertIn("tenancy.OrgNode", schema)
+        main = schema[schema.index("<main"):]
+        self.assertNotIn("Acme", main)
+        books = self.html(self.olive_c, "/help/runbooks/")
+        self.assertIn("<h1>Runbooks</h1>", books)
+        self.assertIn("No published process automations yet.", books)
+        for path in ("/help/", "/help/schema/", "/help/runbooks/"):
+            self.assertEqual(Client().get(path).status_code, 302, path)
 
     def test_there_is_no_django_admin(self):
         for path in ("/admin/", "/admin/login/", "/django-admin/"):
@@ -533,14 +546,136 @@ class CompanyAndSiteLinkTests(ConsoleBase):
         sidebar = body[body.index('aria-label="Primary"'):body.index("</aside>")]
         offsets = [sidebar.index(f'title="{label}"') for label in labels]
         self.assertEqual(offsets, sorted(offsets))
-        self.assertLess(sidebar.index('title="Gateways"'), sidebar.index('title="Devices"'))
-        self.assertLess(sidebar.index('title="Devices"'), sidebar.index('title="Sensors"'))
-        self.assertLess(sidebar.index('title="Sensors"'), sidebar.index('title="Device types"'))
         self.assertLess(sidebar.index('title="Analytics"'), sidebar.index('title="Pinned views"'))
         self.assertLess(sidebar.index('title="Pinned views"'), sidebar.index('title="Documents"'))
+        self.assertLess(sidebar.index('title="Application logs"'), sidebar.index('title="Audit"'))
+        self.assertLess(sidebar.index('title="Audit"'), sidebar.index('title="Telemetry"'))
+        self.assertLess(sidebar.index('title="Devices"'), sidebar.index('title="Conduits"'))
+        self.assertLess(sidebar.index('title="MQTT"'), sidebar.index('title="Webhooks"'))
+        self.assertLess(sidebar.index('title="Users"'), sidebar.index('title="Sites"'))
+        self.assertLess(sidebar.index('title="Sites"'), sidebar.index('title="Companies"'))
+        self.assertLess(sidebar.index('title="User guide"'), sidebar.index('title="Schema and data dictionary"'))
+        self.assertLess(sidebar.index('title="Schema and data dictionary"'), sidebar.index('title="Runbooks"'))
         self.assertIn('title="Twins"', sidebar)
         self.assertIn('title="Metrics"', sidebar)
-        self.assertNotIn('title="Tags"', sidebar)
+        for absent in ('title="Tags"', 'title="Gateways"', 'title="Sensors"', 'title="Device types"',
+                       'title="Overview"', 'title="Canopy guide"', 'title="System overview"'):
+            self.assertNotIn(absent, sidebar)
+
+    def test_only_top_level_nav_entries_carry_a_glyph_and_each_glyph_is_unique(self):
+        body = self.html(self.olive_c, "/")
+        nav = body[body.index('aria-label="Primary"'):body.index("</nav>")]
+
+        def opens_with_glyph(title):
+            start = nav.index(">", nav.index(f'title="{title}"')) + 1
+            return nav[start:start + 80].lstrip().startswith("<svg")
+
+        parents = (
+            "Home", "Monitor &amp; Manage", "Health &amp; Events", "Configure",
+            "Organizations", "Get Help", "Settings",
+        )
+        glyphs = []
+        for title in parents:
+            self.assertTrue(opens_with_glyph(title), title)
+            start = nav.index(">", nav.index(f'title="{title}"')) + 1
+            svg = re.search(r"<svg.*?</svg>", nav[start:], re.S).group(0)
+            glyphs.append(re.sub(r"\s+", "", svg))
+        self.assertEqual(len(glyphs), len(set(glyphs)), glyphs)
+        for title in (
+            "Analytics", "Pinned views", "Documents", "Logs", "Application logs", "Audit", "Telemetry",
+            "Twins", "Metrics", "Thresholds", "Business events", "Notifications", "Targets", "Routing",
+            "Devices", "Conduits", "MQTT", "Webhooks", "Users", "Sites", "Companies",
+            "User guide", "Schema and data dictionary", "Runbooks",
+        ):
+            self.assertFalse(opens_with_glyph(title), title)
+
+    def test_only_the_open_leaf_is_selected_and_the_band_uses_theme_tokens(self):
+        from django.contrib.staticfiles import finders
+
+        css = open(finders.find("core/shell.css")).read()
+        self.assertNotIn("data-active", css)
+        selected = re.search(
+            r"\.shell-navigation \.shell-link\[aria-current=\"page\"\] \{([^}]*)\}", css
+        ).group(1)
+        self.assertIn("background: var(--sel-bg)", selected)
+        self.assertIn("color: var(--accent)", selected)
+        self.assertIn("font-weight: 650", selected)
+        self.assertNotRegex(selected, r"#[0-9a-fA-F]")
+        square = css[css.index(".shell-navigation .shell-link,"):css.index(".shell-navigation li li >")]
+        self.assertIn("border-radius: 0", square)
+        self.assertIn("padding-inline: 24px", square)
+
+        def rail(path):
+            body = self.html(self.olive_c, path)
+            return body[body.index('<aside class="shell-sidebar"'):body.index("</aside>")]
+
+        def tag(source, title):
+            found = re.search(rf'<a class="shell-link"[^>]*title="{title}"[^>]*>', source)
+            self.assertIsNotNone(found, title)
+            return found.group(0)
+
+        home = rail("/")
+        self.assertEqual(home.count('aria-current="page"'), 1)
+        self.assertIn('aria-current="page"', tag(home, "Home"))
+        self.assertIsNone(re.search(r"<summary[^>]*aria-current", home))
+        self.assertNotIn("data-active", home)
+        self.assertNotIn("<details open>", home)
+
+        events = rail("/observe/health/business-events/")
+        self.assertEqual(events.count('aria-current="page"'), 1)
+        self.assertIn('aria-current="page"', tag(events, "Business events"))
+        self.assertRegex(events, r'<details open>\s*<summary class="shell-link" title="Health &amp; Events">')
+        self.assertNotRegex(events, r'<summary class="shell-link" title="Health &amp; Events"[^>]*aria-current')
+        self.assertRegex(events, r'<details>\s*<summary class="shell-link" title="Notifications">')
+        self.assertRegex(events, r'<details>\s*<summary class="shell-link" title="Configure">')
+        self.assertNotIn("data-active", events)
+
+        settings_page = rail("/settings/")
+        self.assertEqual(settings_page.count('aria-current="page"'), 1)
+        self.assertIn('aria-current="page"', tag(settings_page, "Settings"))
+        self.assertRegex(settings_page, r'<details>\s*<summary class="shell-link" title="Get Help">')
+        self.assertNotIn("<details open>", settings_page)
+
+    def test_devices_opens_its_catalog_and_mqtt_is_one_screen(self):
+        devices = self.html(self.olive_c, "/observe/registry/devices/view")
+        start = devices.index('aria-label="Device catalog"')
+        catalog = devices[start:devices.index("</nav>", start)]
+        for label in ("Devices", "Device types", "Gateways", "Sensors"):
+            self.assertIn(f">{label}<", catalog)
+        self.assertNotIn(">Tags<", catalog)
+        mqtt = self.html(self.olive_c, "/observe/connections/mqtt/")
+        self.assertIn("<h1>MQTT</h1>", mqtt)
+        self.assertLess(mqtt.index("Broker configuration"), mqtt.index(">Credentials<"))
+        self.assertIn("Issue credential", mqtt)
+        self.assertIn('id="mqtt-passwd"', mqtt)
+        self.assertIn('id="mqtt-acl"', mqtt)
+        same = self.html(self.olive_c, "/observe/connections/broker/")
+        self.assertIn("<h1>MQTT</h1>", same)
+        self.assertIn("Broker configuration", same)
+        self.assertIn("Issue credential", same)
+
+    def test_a_published_process_becomes_a_runbook_when_the_page_opens(self):
+        from apps.workflow.models import ProcessDefinition
+
+        ProcessDefinition.objects.create(
+            key="ship", version=1, process_id="ship", status="published",
+            bpmn_xml="""<?xml version="1.0" encoding="UTF-8"?>
+<bpmn:definitions xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL">
+  <bpmn:process id="ship" isExecutable="true">
+    <bpmn:startEvent id="start"/>
+    <bpmn:sequenceFlow id="a" sourceRef="start" targetRef="pack"/>
+    <bpmn:userTask id="pack" name="Pack the order"/>
+    <bpmn:sequenceFlow id="b" sourceRef="pack" targetRef="end"/>
+    <bpmn:endEvent id="end"/>
+  </bpmn:process>
+</bpmn:definitions>
+""",
+        )
+        body = self.html(self.olive_c, "/help/runbooks/")
+        self.assertIn("Pack the order", body)
+        self.assertIn("Person.", body)
+        self.assertLess(body.index("Start."), body.index("Pack the order"))
+        self.assertNotIn("No published process automations yet.", body)
 
     def test_analytics_keeps_the_question_box_at_the_bottom_with_clear_beside_it(self):
         body = self.html(self.olive_c, "/orient/boards/")

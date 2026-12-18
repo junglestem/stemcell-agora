@@ -40,6 +40,8 @@ def _page(request, **extra):
     if "panel" not in extra:
         extra["panel"] = panels.get(_action_name(request))
     extra.setdefault("legacy_commands", request.path_info.startswith("/control/"))
+    if extra.get("panel") == "mqtt":
+        extra.update(services.broker_files(user, request))
     response = render(request, "canopy/home.html", {
         "canopy_navigation": True,
         "registry_navigation": registry.navigation(),
@@ -392,10 +394,11 @@ def grafana(request):
 @login_required
 @require_http_methods(["GET"])
 def broker(request):
+    """The broker address renders the same MQTT screen as credentials. One page, two bookmarks."""
     closed_page = _closed(request)
     if closed_page:
         return closed_page
-    return render(request, "canopy/broker.html", services.broker_files(request.user, request))
+    return _page(request, panel="mqtt")
 
 
 @login_required

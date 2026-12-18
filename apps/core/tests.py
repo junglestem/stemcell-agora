@@ -10,6 +10,14 @@ from django.test import TestCase, override_settings
 from apps.core import services
 
 
+class GuideBuildTests(TestCase):
+    def test_a_broken_process_definition_contributes_no_steps(self):
+        from apps.core.guides import steps_from_bpmn
+
+        self.assertEqual(steps_from_bpmn("<not xml"), [])
+        self.assertEqual(steps_from_bpmn("<bpmn:definitions xmlns:bpmn=\"http://www.omg.org/spec/BPMN/20100524/MODEL\"/>"), [])
+
+
 class SkeletonBootTests(TestCase):
     def test_core_is_installed_as_the_shared_shell(self):
         self.assertEqual(apps.get_app_config("core").name, "apps.core")

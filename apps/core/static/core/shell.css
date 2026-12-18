@@ -141,12 +141,12 @@
   display: flex;
   flex-direction: column;
   gap: 12px;
-  padding: 12px;
+  padding: 12px 0;
   background: var(--panel);
   border-inline-end: 1px solid var(--line);
   z-index: 10;
 }
-.shell-heading { display: flex; gap: 4px; align-items: center; }
+.shell-heading { display: flex; gap: 4px; align-items: center; padding-inline: 12px; }
 .shell-account { flex: 1; min-width: 0; position: relative; }
 .shell-account summary, .shell-link {
   display: flex;
@@ -207,7 +207,7 @@ details[open] > summary > .shell-chevron svg { transform: rotate(180deg); }
 .shell-navigation { overflow: auto; overflow-anchor: none; flex: 1; display: flex; flex-direction: column; }
 .shell-navigation ul, .shell-search ul { list-style: none; margin: 0; padding: 0; }
 .shell-navigation > ul { flex-shrink: 0; }
-.shell-navigation details > ul { padding-inline-start: 16px; }
+.shell-navigation details > ul { padding-inline-start: 0; }
 .shell-sidebar :focus-visible { outline-offset: -2px; }
 .shell-navigation .shell-bottom { padding-top: 12px; }
 .shell-bottom::before { content: ""; display: block; border-top: 1px solid var(--line); margin-bottom: 6px; }
@@ -218,12 +218,67 @@ details[open] > summary > .shell-chevron svg { transform: rotate(180deg); }
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.shell-link:hover, .shell-profile a:hover, .shell-profile button:hover, .shell-icon-button:hover, .shell-account summary:hover { background: var(--bubble); }
-.shell-sidebar .shell-link[aria-current="page"], .shell-navigation details[data-active] > summary {
-  background: var(--sel-bg);
-  color: var(--accent-hover, var(--accent));
+.shell-navigation .shell-link,
+#shell-collapse {
+  border-radius: 0;
+  padding-inline: 24px;
 }
-.shell-link[aria-current="page"] svg, .shell-navigation details[data-active] > summary svg { color: var(--accent); }
+.shell-navigation li li > .shell-link,
+.shell-navigation li li > details > .shell-link { padding-inline-start: 72px; }
+.shell-navigation li li li > .shell-link,
+.shell-navigation li li li > details > .shell-link { padding-inline-start: 88px; }
+.shell-navigation li li li li > .shell-link,
+.shell-navigation li li li li > details > .shell-link { padding-inline-start: 104px; }
+.shell-profile a:hover, .shell-profile button:hover, .shell-icon-button:hover, .shell-account summary:hover { background: var(--bubble); }
+.shell-navigation .shell-link:hover,
+#shell-collapse:hover { background: var(--bubble); }
+.shell-navigation .shell-link[aria-current="page"] {
+  background: var(--sel-bg);
+  color: var(--accent);
+  font-weight: 650;
+}
+/* A highlighted row paints across the section rule. The extension is the band, not extra layout. */
+.shell-navigation .shell-bottom > li:first-child > a.shell-link:is(:hover, [aria-current="page"]),
+.shell-navigation .shell-bottom > li:first-child > details > summary.shell-link:is(:hover, [aria-current="page"]),
+.shell-navigation > ul:not(.shell-bottom) > li:last-child > a.shell-link:is(:hover, [aria-current="page"]),
+.shell-navigation > ul:not(.shell-bottom) > li:last-child > details:not([open]) > summary.shell-link:hover,
+.shell-navigation > ul:not(.shell-bottom) > li:last-child > details[open] > ul > li:last-child > a.shell-link:is(:hover, [aria-current="page"]),
+.shell-navigation > ul:not(.shell-bottom) > li:last-child > details[open] > ul > li:last-child > details:not([open]) > summary.shell-link:hover,
+.shell-navigation > ul:not(.shell-bottom) > li:last-child > details[open] > ul > li:last-child > details[open] > ul > li:last-child > a.shell-link:is(:hover, [aria-current="page"]),
+.shell-navigation > ul:not(.shell-bottom) > li:last-child > details[open] > ul > li:last-child > details[open] > ul > li:last-child > details:not([open]) > summary.shell-link:hover,
+.shell-navigation > ul:not(.shell-bottom) > li:last-child > details[open] > ul > li:last-child > details[open] > ul > li:last-child > details[open] > ul > li:last-child > a.shell-link:is(:hover, [aria-current="page"]) {
+  position: relative;
+  z-index: 1;
+}
+.shell-navigation .shell-bottom > li:first-child > a.shell-link:is(:hover, [aria-current="page"])::after,
+.shell-navigation .shell-bottom > li:first-child > details > summary.shell-link:is(:hover, [aria-current="page"])::after,
+.shell-navigation > ul:not(.shell-bottom) > li:last-child > a.shell-link:is(:hover, [aria-current="page"])::after,
+.shell-navigation > ul:not(.shell-bottom) > li:last-child > details:not([open]) > summary.shell-link:hover::after,
+.shell-navigation > ul:not(.shell-bottom) > li:last-child > details[open] > ul > li:last-child > a.shell-link:is(:hover, [aria-current="page"])::after,
+.shell-navigation > ul:not(.shell-bottom) > li:last-child > details[open] > ul > li:last-child > details:not([open]) > summary.shell-link:hover::after,
+.shell-navigation > ul:not(.shell-bottom) > li:last-child > details[open] > ul > li:last-child > details[open] > ul > li:last-child > a.shell-link:is(:hover, [aria-current="page"])::after,
+.shell-navigation > ul:not(.shell-bottom) > li:last-child > details[open] > ul > li:last-child > details[open] > ul > li:last-child > details:not([open]) > summary.shell-link:hover::after,
+.shell-navigation > ul:not(.shell-bottom) > li:last-child > details[open] > ul > li:last-child > details[open] > ul > li:last-child > details[open] > ul > li:last-child > a.shell-link:is(:hover, [aria-current="page"])::after {
+  content: "";
+  position: absolute;
+  inset-inline: 0;
+  background: inherit;
+}
+.shell-navigation .shell-bottom > li:first-child > a.shell-link:is(:hover, [aria-current="page"])::after,
+.shell-navigation .shell-bottom > li:first-child > details > summary.shell-link:is(:hover, [aria-current="page"])::after {
+  bottom: 100%;
+  height: 7px;
+}
+.shell-navigation > ul:not(.shell-bottom) > li:last-child > a.shell-link:is(:hover, [aria-current="page"])::after,
+.shell-navigation > ul:not(.shell-bottom) > li:last-child > details:not([open]) > summary.shell-link:hover::after,
+.shell-navigation > ul:not(.shell-bottom) > li:last-child > details[open] > ul > li:last-child > a.shell-link:is(:hover, [aria-current="page"])::after,
+.shell-navigation > ul:not(.shell-bottom) > li:last-child > details[open] > ul > li:last-child > details:not([open]) > summary.shell-link:hover::after,
+.shell-navigation > ul:not(.shell-bottom) > li:last-child > details[open] > ul > li:last-child > details[open] > ul > li:last-child > a.shell-link:is(:hover, [aria-current="page"])::after,
+.shell-navigation > ul:not(.shell-bottom) > li:last-child > details[open] > ul > li:last-child > details[open] > ul > li:last-child > details:not([open]) > summary.shell-link:hover::after,
+.shell-navigation > ul:not(.shell-bottom) > li:last-child > details[open] > ul > li:last-child > details[open] > ul > li:last-child > details[open] > ul > li:last-child > a.shell-link:is(:hover, [aria-current="page"])::after {
+  top: 100%;
+  height: 13px;
+}
 .shell-crumbs { margin: 0 0 12px; }
 .shell-crumbs + .crumbs { display: none; }
 .shell-search {
@@ -249,7 +304,7 @@ details[open] > summary > .shell-chevron svg { transform: rotate(180deg); }
 .shell-search kbd { margin-inline-start: 8px; font-weight: 600; }
 .app-frame[data-collapsed] { grid-template-columns: 76px minmax(0, 1fr); }
 /* Keep the header height constant when a rail group opens the full sidebar. */
-[data-collapsed] .shell-heading { margin-inline: -8px; gap: 0; }
+[data-collapsed] .shell-heading { margin-inline: 0; gap: 0; padding-inline: 4px; }
 [data-collapsed] .shell-account summary { padding-inline: 0; justify-content: center; }
 [data-collapsed] .shell-icon-button { padding: 6px; }
 [data-collapsed] .shell-account strong, [data-collapsed] .shell-chevron,

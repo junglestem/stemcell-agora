@@ -378,3 +378,184 @@ details[open] > summary > .shell-chevron svg { transform: rotate(180deg); }
 @keyframes shell-detail-enter { from { transform: translateX(100%); } }
 @media (prefers-reduced-motion: reduce) { .shell-detail[open] { animation: none; } }
 #appearance-settings { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; }
+
+/* One dropdown. Tokens only: resting border is the theme's interactive border, surfaces follow the theme. */
+.app-signed-in abos-dropdown {
+  display: inline-flex;
+  position: relative;
+  vertical-align: middle;
+  max-width: 100%;
+  min-width: min(100%, 12rem);
+}
+.app-signed-in .row > label abos-dropdown,
+.app-signed-in .stack > label abos-dropdown { display: flex; width: 100%; }
+.app-signed-in abos-dropdown > select {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  opacity: 0;
+  pointer-events: none;
+}
+.app-signed-in .abos-dropdown-trigger {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  width: 100%;
+  min-height: 48px;
+  margin: 0;
+  padding: 8px 14px;
+  border: 2px solid var(--focus-ring);
+  border-radius: 12px;
+  background: var(--elevation-0, var(--bubble));
+  color: var(--muted);
+  box-shadow: none;
+  font: inherit;
+  font-size: 14px;
+  line-height: 20px;
+  text-align: start;
+  cursor: pointer;
+}
+.app-signed-in .abos-dropdown-trigger:hover,
+.app-signed-in .abos-dropdown-trigger:disabled {
+  border-color: var(--focus-ring);
+  background: var(--elevation-0, var(--bubble));
+  color: var(--muted);
+}
+.app-signed-in .abos-dropdown-trigger:disabled { opacity: .55; cursor: not-allowed; }
+.app-signed-in .abos-dropdown-value {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.app-signed-in .abos-dropdown-chevron {
+  width: 16px;
+  height: 16px;
+  flex: none;
+  transition: transform 160ms ease;
+}
+.app-signed-in abos-dropdown[open] .abos-dropdown-chevron { transform: rotate(180deg); }
+.app-signed-in .abos-dropdown-menu {
+  z-index: 40;
+  box-sizing: border-box;
+  margin: 0;
+  padding: 6px;
+  overflow: hidden;
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  background: var(--panel);
+  color: var(--text);
+  box-shadow: 0 1px 2px var(--button-shadow-ink, var(--shadow-ink)), 0 8px 24px var(--shadow-ink);
+}
+.app-signed-in .abos-dropdown-menu[hidden] { display: none; }
+.app-signed-in .abos-dropdown-menu:not([hidden]) {
+  display: flex;
+  flex-direction: column;
+}
+.app-signed-in .abos-dropdown-head,
+.app-signed-in .abos-dropdown-reset { display: none; }
+.app-signed-in .abos-dropdown-menu[data-variant="filter"] .abos-dropdown-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 8px 4px 8px 14px;
+}
+.app-signed-in .abos-dropdown-title {
+  font-size: 16px;
+  line-height: 24px;
+  font-weight: 700;
+}
+.app-signed-in .abos-dropdown-close {
+  display: inline-grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  min-height: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+  color: var(--text);
+  font-size: 20px;
+  line-height: 1;
+}
+.app-signed-in .abos-dropdown-close:hover,
+.app-signed-in .abos-dropdown-close:focus-visible {
+  border: 0;
+  background: transparent;
+  box-shadow: none;
+  color: var(--accent);
+}
+.app-signed-in .abos-dropdown-options {
+  overflow: auto;
+  min-height: 0;
+  margin: 0;
+  padding: 0;
+}
+.app-signed-in .abos-dropdown-group {
+  padding: 10px 14px 4px;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 16px;
+  font-weight: 600;
+}
+.app-signed-in .abos-dropdown-option {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  margin: 0;
+  padding: 12px 14px;
+  border-radius: 8px;
+  color: var(--text);
+  font-size: 14px;
+  line-height: 20px;
+  cursor: pointer;
+}
+.app-signed-in .abos-dropdown-option[aria-disabled="true"] { opacity: .55; cursor: not-allowed; }
+.app-signed-in .abos-dropdown-option.is-highlight { background: var(--sel-bg); }
+.app-signed-in .abos-dropdown-menu[data-variant="filter"] .abos-dropdown-option[aria-selected="true"] {
+  background: var(--sel-bg);
+  color: var(--accent);
+}
+.app-signed-in .abos-dropdown-check-slot {
+  display: inline-flex;
+  width: 16px;
+  height: 16px;
+  flex: none;
+}
+.app-signed-in .abos-dropdown-check { width: 16px; height: 16px; display: block; }
+.app-signed-in .abos-dropdown-menu[data-variant="filter"] .abos-dropdown-reset {
+  display: block;
+  width: 100%;
+  min-height: 0;
+  margin: 4px 0 0;
+  padding: 10px 14px 8px;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+  color: var(--text);
+  font: inherit;
+  font-size: 14px;
+  line-height: 20px;
+  font-weight: 400;
+  text-align: start;
+  cursor: pointer;
+}
+.app-signed-in .abos-dropdown-reset:hover,
+.app-signed-in .abos-dropdown-reset:focus-visible {
+  border: 0;
+  background: transparent;
+  box-shadow: none;
+  color: var(--accent);
+}
+@media (prefers-reduced-motion: reduce) {
+  .app-signed-in .abos-dropdown-chevron { transition: none; }
+}

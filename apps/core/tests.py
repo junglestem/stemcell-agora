@@ -87,7 +87,7 @@ class SkeletonBootTests(TestCase):
         from django.contrib.staticfiles import finders
 
         for name in (
-            "core/base.css", "core/theme.js", "core/local-time.js", "core/shell.js", "core/vendor/htmx.min.js",
+            "core/base.css", "core/theme.js", "core/local-time.js", "core/shell.js", "core/dropdown.js", "core/vendor/htmx.min.js",
             "core/img/junglestem-logo.png", "core/img/junglestem-logo-light.png",
             "core/img/favicon-32.png", "core/img/apple-touch-icon.png", "core/img/agora-login-wallpaper-hallstatt.jpg",
         ):

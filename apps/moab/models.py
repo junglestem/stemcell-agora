@@ -1,5 +1,4 @@
 from django.db import models
-from django.utils import timezone
 
 from .boards.models import SavedBoardState
 from .boards.models import Pin, UserPreference
@@ -10,15 +9,6 @@ __all__ = [
     "BoardState", "Document", "DocumentTable", "Pin", "Player",
     "SavedBoardState", "ScoreEvent", "Standing", "UserPreference",
 ]
-
-
-class KioskSetting(models.Model):
-    enabled = models.BooleanField(default=False)
-    changed_by_sub = models.CharField(max_length=64, blank=True, default="")
-    changed_at = models.DateTimeField(default=timezone.now)
-
-    class Meta:
-        db_table = '"moab_local"."access_kiosksetting"'
 
 
 class ChessGame(models.Model):

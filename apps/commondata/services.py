@@ -88,14 +88,14 @@ def resolve_grants(claims):
     return frozenset(grants)
 
 
-def bind_fact_grants(cursor, claims, *, public_only=False):
+def bind_fact_grants(cursor, claims):
     """Bind verified D6 anchors inside the shared-view connection's request transaction."""
     bound = {}
     for domain, verb, node_id in sorted(_grant_anchors(claims)):
         bound.setdefault(domain, {}).setdefault(verb, []).append(str(node_id))
     cursor.execute(
-        "SELECT set_config('app.fact_grants', %s, true), set_config('app.public_only', %s, true)",
-        (json.dumps(bound), "true" if public_only else "false"),
+        "SELECT set_config('app.fact_grants', %s, true), set_config('app.public_only', 'false', true)",
+        (json.dumps(bound),),
     )
 
 
@@ -112,20 +112,20 @@ def moab_read_grants(actor):
                      if verb == "read" and node in nodes)
 
 
-def moab_integration_keys(grants, *, demo_owner_sub=None):
-    """Read only catalog metadata, filtered by D6 units or the demo catalog's owner."""
+def moab_integration_keys(grants):
+    """Read only catalog metadata, filtered by the viewer's D6 read units."""
     tenant = tenancy.deployment_tenant()
     if not tenant or not tenant.is_active:
         return frozenset()
     nodes = {node for node, _, owner in tenancy.active_graph() if owner == tenant.pk}
     with connections[settings.AGORA_DB_ALIAS].cursor() as cursor:
         cursor.execute("""
-            SELECT integration_key, org_node_id, public.fact_domain_key(rbac_domain), demo_owner_sub
+            SELECT integration_key, org_node_id, public.fact_domain_key(rbac_domain)
             FROM public.collector_integration WHERE org_node_id = ANY(%s::uuid[])
         """, (list(nodes),))
         return frozenset(
-            key for key, node, domain, demo in cursor.fetchall()
-            if (demo == demo_owner_sub if demo_owner_sub else (domain, "read", node) in grants)
+            key for key, node, domain in cursor.fetchall()
+            if (domain, "read", node) in grants
         )
 
 

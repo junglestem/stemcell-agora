@@ -322,15 +322,6 @@ a.app-tile:focus-visible, a.app-tile-off:focus-visible { outline:2px solid var(-
 .login-aside a + a { margin-left:1.25em; }
 .login .login-note { line-height:1.4; }
 
-/* Kiosk (#57): the eye button on the login screen, lower-left, only drawn while the global switch is on; (the kiosk board's exit is a row of its profile menu since #330). */
-.kiosk-slot { position:fixed; left:max(1rem, env(safe-area-inset-left)); bottom:max(1rem, env(safe-area-inset-bottom)); z-index:2; }
-.kiosk-slot form { margin:0; display:flex; flex-direction:column; align-items:center; }  /* #272: the hint and the eye share one centred axis; both render paths (server form, kiosk.js) draw this same form, so they align identically */
-.kiosk-enter { display:flex; align-items:center; justify-content:center; width:2.75rem; height:2.75rem; padding:0; border-radius:50%; background:var(--login-card); color:var(--muted); border:1px solid var(--line); box-shadow:0 4px 16px rgba(0,0,0,.45); cursor:pointer; }
-.kiosk-hint { display:block; margin:0 0 .35rem; color:var(--muted); font-size:.75rem; line-height:1.2; white-space:nowrap; text-shadow:0 0 2px var(--login-card), 0 0 4px var(--login-card), 0 0 8px var(--login-card); }  /* the page behind the login screen is a photograph: the halo keeps the quiet label legible on it */
-.kiosk-enter:hover { color:var(--text); }
-.kiosk-enter:focus-visible { outline:2px solid var(--focus-ring); outline-offset:3px; }
-.kiosk-enter svg { width:1.4rem; height:1.4rem; fill:none; stroke:currentColor; stroke-width:2; stroke-linecap:round; stroke-linejoin:round; }
-
 /* Data-source selector panel (#229; the owner-approved mockup is the reference; it replaced the #204 dropdown above the composer). An overlay anchored 2px under the header's bottom edge, centred,
    half the viewport wide (#292; never narrower than 340px, but yielding to a narrower viewport; on a narrow screen, the full width left after the shadow room), on a layer above the page content: absolutely positioned, so opening it never moves anything.
    Panel and tab are ONE rigid assembly, bottom-anchored inside a clipped window (.selector-clip) directly under the header. The window's height is the whole motion: closed it is the tab alone
@@ -1034,18 +1025,6 @@ body.help-open { overflow:hidden; }
 .mb-tv[data-power="off"] .mb-led { background:transparent; box-shadow:inset 0 0 0 1.5px var(--mb-chalk); opacity:.6; }
 .mb-caption { position:absolute; top:100%; left:0; right:0; margin:9px 0 0; text-align:center; font:500 .84rem/1.3 "Arial Narrow", "Liberation Sans Narrow", "DejaVu Sans Condensed", system-ui, sans-serif; letter-spacing:.04em; color:var(--mb-ink); filter:url(#mb-chalk-fine); }
 .mb-caption strong { font-weight:700; }
-/* The arcade initials prompt (#363), the public board only: a chalk-slate card over the monitor, one wide-set field of three capitals. */
-.mb-initials { position:absolute; left:50%; top:50%; transform:translate(-50%,-50%); z-index:6; min-width:min(320px, calc(100vw - 32px)); padding:18px 22px 16px; text-align:center; border:2px solid var(--mb-chalk); border-radius:6px; background:var(--mb-card); color:var(--mb-ink); box-shadow:0 0 0 6px rgba(0,0,0,.35); font:600 .9rem/1.3 "Arial Narrow", "Liberation Sans Narrow", "DejaVu Sans Condensed", system-ui, sans-serif; letter-spacing:.06em; }
-.mb-initials[hidden] { display:none; }
-.mb-in-title { margin:0 0 10px; font-size:1.05rem; text-transform:uppercase; }
-.mb-in-label { display:block; margin:0 0 6px; text-transform:uppercase; opacity:.8; }
-.mb-in-input { width:6.2ch; box-sizing:content-box; padding:6px 0 6px .5em; border:0; border-bottom:3px solid var(--mb-chalk); background:transparent; color:var(--mb-ink); font:700 2.2rem/1.1 ui-monospace, "DejaVu Sans Mono", monospace; letter-spacing:.5em; text-align:center; text-transform:uppercase; outline:none; }
-.mb-in-input:focus-visible { border-bottom-color:#ff5a3c; }
-.mb-in-error { min-height:1.2em; margin:6px 0 4px; font-size:.78rem; color:#ff7a5c; }
-.mb-in-actions { display:flex; justify-content:center; gap:12px; }
-.mb-in-actions button { padding:6px 16px; border:2px solid var(--mb-chalk); border-radius:4px; background:transparent; color:var(--mb-ink); font:inherit; text-transform:uppercase; cursor:pointer; }
-.mb-in-actions button:hover { background:color-mix(in srgb, var(--mb-chalk) 18%, transparent); }
-.mb-in-actions button:focus-visible { outline:2px dashed var(--mb-chalk); outline-offset:3px; }
 .mb-caption em { font-style:normal; opacity:.7; }
 /* narrow: the volume buttons stay (a mute set on a wide screen must be undoable here, #365), smaller; the strip is volume, logo, power, the logo taking what is left and shrinking before anything else does */
 @media (max-width: 720px) { .mb-tv { --side:8px; --strip:60px; } .mb-strip { left:12px; right:12px; grid-template-columns:auto minmax(0, 1fr) auto; column-gap:4px; } .mb-mark { justify-self:center; width:96px; max-width:100%; height:auto; } .mb-volbtn { width:40px; height:40px; } .mb-volbtn svg { width:34px; height:34px; } .mb-power { width:48px; height:48px; } .mb-power svg { width:38px; height:38px; } }

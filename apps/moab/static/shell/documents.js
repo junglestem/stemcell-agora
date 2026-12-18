@@ -1,4 +1,4 @@
-// Documents (#321): the + beside the question box, the upload interface it opens, and what happens to a document after (delete). Served to a signed-in viewer in their own view, and to the public demo board (#406, uploads under the shared Demo identity); not served otherwise.
+// Documents (#321): the + beside the question box, the upload interface it opens, and what happens to a document after (delete). Served to a signed-in viewer in their own view.
 //   - the + opens a dialog (the help viewer's pattern: Esc, the X or a click outside closes it, focus goes back to the +): choose files or drop them. Files go up one at a time, each answered with a clear
 //     message (accepted, or why not: wrong type, over 10 MB, over the 100 MB in all, unreadable). The checks that matter are the server's; the type, size and remaining storage are also checked here only so an obvious miss
 //     is said at once, without sending megabytes.

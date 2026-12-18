@@ -1,6 +1,5 @@
-// The profile (account) menu: a square button with the user's initial (J on the public board, #330/#396), and its dropdown. It is one menu for the signed-in
-// board and the public (kiosk) board; the template draws the public one without My Settings and Kiosk mode, and with Exit kiosk where Sign out sits. Theme and Party Mode are set
-// through window.MoabTheme (theme.js) and window.MoabParty (sound.js); Sign out and Exit kiosk are plain POST forms that the browser submits.
+// The profile (account) menu: a square button with the user's initial, and its dropdown. Theme and Party Mode are set
+// through window.MoabTheme (theme.js) and window.MoabParty (sound.js); Sign out is a plain POST form that the browser submits.
 //   - the Help row (#330) opens a third submenu the same way, of links rather than radio options: User Guide and System Overview (help-viewer.js opens the written guide in a panel over the board)
 //   - click the button to open; click it again, press Esc, or click anywhere outside to close
 //   - Arrow Up/Down, Home and End move through the items; Tab closes the menu and carries on to the next control

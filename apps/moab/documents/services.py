@@ -1,7 +1,7 @@
 """documents seam (#321): a person's uploaded files as data sources.
 
 Upload checks the type (by extension AND by what is inside), the size (10 MB a file, 100 MB a person), extracts and stages the content (`extract.py`) and stores a copy; list and delete are per
-owner (there is no public/private switch, #395: a document is its owner's alone). On a public-only scope the only eligible documents are the demo identity's (#517). Other apps reach documents only through this module. The integration seam sees documents through `sources.PROVIDER` (registered in `AppConfig.ready`), not through here."""
+owner (there is no public/private switch, #395: a document is its owner's alone). Other apps reach documents only through this module. The integration seam sees documents through `sources.PROVIDER` (registered in `AppConfig.ready`), not through here."""
 from __future__ import annotations
 
 import re
@@ -102,16 +102,6 @@ def is_document_key(key) -> bool:
 QUOTA_FULL = "Your document storage is full. Delete documents to make room."
 
 
-DEMO_OWNER = "moab-demo"  # the shared jungleSTEM Demo identity (#406): whose documents anybody on the public demo board uploads. Not an Agora `sub` (those are never this); one quota (MAX_USER_BYTES) is shared across all demo use
-
-
-def is_demo_viewer(scope: Scope, *, kiosk: bool) -> bool:
-    """True for a viewer on the public demo board: the public role with nobody signed in, in a live kiosk session. `kiosk` is the caller's answer to "did this visitor enter through the kiosk door while its admin switch is on"
-    (`access.in_kiosk`): the scope alone cannot say, because every anonymous request has the public scope, so without it an anonymous request that never entered the board (or whose switch was turned off) would pass. A signed-in
-    person viewing as the public role is not (they stay read-only, #321)."""
-    return bool(kiosk) and scope.public_only and not scope.owner_sub
-
-
 def usage(owner_sub: str) -> dict:
     """A person's room, from the same `MAX_USER_BYTES` the upload enforces. Feeds the Documents drawer's capacity bar (#384, which restyled #342's gauge; #513 moved that same bar to the drawer foot): `used_percent` (0 to 100, of that maximum) is the fill, `low` is true when
     free space is under a tenth of the maximum (the fill turns warning red), and `free_text` / `limit_text` are the "X free of Y" readout, in KB, MB or GB as they grow. Drawn by the page at load and redrawn from every upload and delete reply."""
@@ -161,24 +151,18 @@ def upload(owner_sub: str, filename: str, data: bytes) -> Document:
     return document
 
 
-def listing(scope: Scope, *, kiosk: bool = False) -> list[dict]:
-    """The documents this viewer sees as tiles: their own when signed in and not on a public-only role, or, on a public-only scope, only the demo identity's (`DEMO_OWNER`, #517). There is no per-document
-    public/private flag (#395). Another signed-in person never sees someone else's, and a signed-in person viewing as the public role sees the demo set. `editable` is whether they may delete a document: only its owner, and not while viewing as the public role.
-    The one exception (#406): on the public demo board (`kiosk`, a live kiosk session) a viewer may delete the demo identity's documents (`editable`), and only those."""
-    demo = is_demo_viewer(scope, kiosk=kiosk)
-    if scope.public_only:
-        found = Document.objects.defer("content").filter(owner_sub=DEMO_OWNER)
-    elif scope.owner_sub:
-        found = Document.objects.defer("content").filter(owner_sub=scope.owner_sub)
-    else:
+def listing(scope: Scope) -> list[dict]:
+    """The documents this viewer sees as tiles: their own. There is no per-document public/private flag (#395). Another person never sees someone else's. `editable` is whether they may delete a document: only its owner."""
+    if not scope.owner_sub:
         return []
+    found = Document.objects.defer("content").filter(owner_sub=scope.owner_sub)
     tiles = []
     for document in found.order_by("id").prefetch_related("tables"):
         kind = kinds.BY_EXTENSION.get(document.extension)
         tiles.append({
             "id": document.pk, "key": key_of(document.pk), "name": document.name, "extension": document.extension, "icon": kind.icon if kind else document.extension.lstrip(".").upper()[:4],
             "type": kind.label if kind else "", "family": kind.family if kind else "", "hue": kind.hue if kind else 7, "size": document.size_bytes, "size_text": megabytes(document.size_bytes),
-            "uploaded_at": document.created_at.isoformat(), "editable": not scope.public_only or (demo and document.owner_sub == DEMO_OWNER), "notes": list(document.notes),
+            "uploaded_at": document.created_at.isoformat(), "editable": True, "notes": list(document.notes),
             "tables": [{"name": t.name, "label": t.label, "rows": t.row_count, "truncated": t.truncated} for t in document.tables.all()],
         })
     return tiles

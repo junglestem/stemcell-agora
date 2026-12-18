@@ -39,11 +39,11 @@ class Integration:
     description: str
     schema: Schema
     read: Reader
-    public: bool = False  # whether its facts are readable by the public (anonymous) role, as a fact endpoint's flag is
+    public: bool = False  # retained on the integration record; Moab no longer has a public reader
     demo: bool = False  # a DEMO twin of a real integration (#316): sandbox sample data, marked with the red "Demo" text overlay (#337) wherever its tile is drawn and never renamable (a display name cannot hide the marking)
     kind: str = "integration"  # "integration" (a registered adapter) or "document" (a viewer's uploaded file, #321): what a label says the data is
     sample: Mapping[str, tuple[dict, ...]] = field(default_factory=dict)  # the canonical sample (#362, WS1): per entity, a few rows in exactly the shape the poller stages, kept beside the schema (the adapter's `sample.py`) and held to both by `contract` (CI); empty only for a per-user document source, whose shape is read from the file
-    can_read: Callable[[Scope], bool] | None = None  # a per-user source decides readability itself (its owner, or the public board); a registered integration leaves it None and the domain scope decides
+    can_read: Callable[[Scope], bool] | None = None  # a per-user source decides readability itself (its owner); a registered integration leaves it None and the domain scope decides
 
 
 INTEGRATION, DOCUMENT = "integration", "document"
@@ -104,7 +104,7 @@ def get(key: str) -> Integration | None:
 def readable(integration: Integration, scope: Scope) -> bool:
     if integration.can_read is not None:
         return integration.can_read(scope)
-    return scope.can_read(integration.domain, integration.public)
+    return scope.can_read(integration.domain)
 
 
 def catalog(scope: Scope | None = None, *, dynamic: bool = False) -> list[Integration]:

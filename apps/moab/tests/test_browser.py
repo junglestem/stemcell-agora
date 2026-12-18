@@ -11,7 +11,7 @@ from config.testkit import PASSWORD, RealCommitTestCase, World
 @skipUnless(find_spec("playwright"), "Playwright is required for the browser regression")
 @override_settings(MOAB_HOST="localhost", ALLOWED_HOSTS=["localhost"], SESSION_COOKIE_SECURE=False)
 class MoabBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
-    def test_sign_in_game_and_kiosk_document_isolation(self):
+    def test_sign_in_reaches_the_board_and_a_guest_stays_on_login(self):
         from playwright.sync_api import expect, sync_playwright
 
         fixture = World()
@@ -36,11 +36,10 @@ class MoabBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
             account.reload()
             expect(account.locator("#documents-files")).to_contain_text("private.csv")
             account.get_by_role("button", name="Account menu").click()
-            account.get_by_role("menuitemcheckbox", name="Kiosk mode").click()
-            expect(account.get_by_role("menuitemcheckbox", name="Kiosk mode")).to_have_attribute("aria-checked", "true")
-            kiosk = browser.new_page()
-            kiosk.goto(self.live_server_url)
-            kiosk.get_by_role("button", name="Enter kiosk mode", exact=False).click()
-            expect(kiosk).to_have_url(f"{self.live_server_url}/")
-            expect(kiosk.locator("#documents-files")).not_to_contain_text("private.csv")
+            expect(account.get_by_role("menuitemcheckbox", name="Kiosk mode")).to_have_count(0)
+            guest = browser.new_page()
+            guest.goto(self.live_server_url)
+            expect(guest).to_have_url(f"{self.live_server_url}/login")
+            expect(guest.get_by_role("button", name="Enter kiosk mode", exact=False)).to_have_count(0)
+            expect(guest.locator("#documents-files")).to_have_count(0)
             browser.close()

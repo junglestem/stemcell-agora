@@ -56,7 +56,7 @@
 # still appear in the legacy `grants` claim; they add no node to `rights` and entitle nobody. There is no migration of those rows.
 #   canopy.*  were confirmed against Canopy's roles table (admin, manager, viewer); superseded as above.
 #   moab.*    owner and operator were Moab's real roles; moab.viewer was an S0 placeholder; superseded as above.
-#             Moab's `anonymous` role is its local kiosk/public view, not an identity, and has no key here.
+#             There is no anonymous key. Moab's entry is a signed-in account; the public kiosk view is gone.
 
 version = 2
 

@@ -1,6 +1,6 @@
 // Mental Break (#333): the games drawer on the right side of the board, and the chalk CRT monitor a game plays on. The server draws both (templates/shell/_mentalbreak.html and
-// _mentalbreak_crt.html, from apps/shell/mentalbreak.py); this script rolls the drawer, launches a cartridge on the monitor and powers it off. It runs for every viewer: signed in, the
-// public board, the kiosk. Everything stays in the browser (a game's saves are its own: Parchment keeps a text adventure's in localStorage; the best score of an arcade game is kept here,
+// _mentalbreak_crt.html, from apps/shell/mentalbreak.py); this script rolls the drawer, launches a cartridge on the monitor and powers it off. It runs for a signed-in account.
+// Everything stays in the browser (a game's saves are its own: Parchment keeps a text adventure's in localStorage; the best score of an arcade game is kept here,
 // localStorage "moab-mb-best") with ONE deliberate, owner-directed exception (#363): a FINISHED game's final score and result go to this deployment's server (apps/leaderboard), for the
 // leaderboard, and the drawer reads the current board back. Nothing else is ever sent: no gameplay, no state. A failed post is swallowed: a game never depends on it.
 // A second one (#370): a signed-in viewer's open drawer asks how many networked chess matters wait on them (the badge on the Chess cartridge).
@@ -25,8 +25,7 @@
 //     audio only; the drawer, the chalk, the modem and the TV power clips here never read it. A press re-applies it in the game page at once and shows the on-screen display (a chalk
 //     bar of ten blocks and a speaker icon, fading after a moment).
 //   - scores: a game page posts {mb: "score", n}; the best per game is kept and shown under its cartridge.
-//   - leaderboard (#363): a game page posts {mb: "over", n, result} once per finished game. Signed in, that is ONE post under the person's account (a run id makes a retry the same event); on the
-//     public board (the shared jungleSTEM Demo identity) the monitor first asks for three arcade initials, per score, and posts them with it (Skip posts nothing). The trophy under a scored cartridge
+//   - leaderboard (#363): a game page posts {mb: "over", n, result} once per finished game. That is ONE post under the person's account (a run id makes a retry the same event). The trophy under a scored cartridge
 //     opens that game's standings in the drawer (the day's published board, with its date: this deployment's own, and nothing from anywhere else, #380); the gamer tag is a field at the bottom of the jungleGYM drawer (#402; not in this
 //     one) that shows the tag in effect and saves in place.
 //   - jungleGYM (#381): every change of the drawer's state fires `mb:drawer` ({detail:{open}}) on #mb. The leaderboard panel on the left (arcade.js) listens and follows ~0.25s later; nothing else couples them.
@@ -45,11 +44,8 @@
   const OFF_MS = 560;  // the power-off animation (shell.css, mb-off) plus the board's fade; a fallback in case animationend never comes
   const reduced = () => Boolean(window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches);
   let open = false, playing = null, launcher = null, leaving = false, inerted = [];
-  const mode = root.dataset.arcade || "demo";  // "account" (signed in) or "demo" (the public board, under the shared jungleSTEM Demo identity)
   const csrf = (document.querySelector('meta[name="csrf-token"]') || {}).content || "";
-  const initialsForm = document.getElementById("mb-initials"), initialsInput = document.getElementById("mb-in-input"), initialsError = document.getElementById("mb-in-error");
   let scored = false;  // the cartridge on the monitor keeps scores (an adventure or the easter egg does not)
-  let pending = null;  // a finished game waiting for its initials (the public board only)
 
   // ---- sound (the drawer's pull; a game's own sound is bridge.js's) -----------------------------------------------------------------------------------------------------
   const VOLUME = 0.5, TV_VOLUME = 0.6, LOCK_VOLUME = 0.5;  // the drawer clips, the TV power clips, and the door lock
@@ -215,7 +211,7 @@
     if (inside) tab.focus();
   }
   // The Chess cartridge's badge (#370): challenges to answer, games where it is your move, draw offers to answer. Asked when the drawer opens and every WAITING_MS while it stays open;
-  // only a signed-in page carries the URL (the public board and a kiosk have no networked chess).
+  // only a signed-in page carries the URL.
   const WAITING_MS = 15000;
   const badge = root.querySelector('[data-badge-for="chess"]');
   async function checkWaiting() {
@@ -296,32 +292,8 @@
   function finished(key, n, result) {
     record(key, n);  // the shelf's best, even when the last once-a-second tick missed the final points
     if (!root.dataset.scoreUrl) return;
-    const entry = { game: key, score: n, result: result || "", run: runId() };
-    if (mode === "account") send(entry);
-    else if (n > 0 && !pending) askInitials(entry);  // nobody enters initials for nothing
+    send({ game: key, score: n, result: result || "", run: runId() });
   }
-  function askInitials(entry) {
-    pending = entry;
-    document.getElementById("mb-in-score").textContent = entry.score.toLocaleString("en-US");
-    initialsInput.value = "";
-    initialsError.textContent = "";
-    initialsForm.hidden = false;
-    setTimeout(() => { try { initialsInput.focus(); } catch { /* gone */ } }, 0);
-  }
-  function closeInitials(refocus) {
-    pending = null;
-    initialsForm.hidden = true;
-    if (refocus && playing) focusGame();
-  }
-  initialsInput.addEventListener("input", () => { initialsInput.value = initialsInput.value.replace(/[^A-Za-z]/g, "").toUpperCase(); initialsError.textContent = ""; });
-  initialsForm.addEventListener("submit", (event) => {
-    event.preventDefault();
-    const initials = initialsInput.value.toUpperCase();
-    if (!/^[A-Z]{3}$/.test(initials)) { initialsError.textContent = "Three letters, A to Z."; initialsInput.focus(); return; }
-    send({ ...pending, initials });
-    closeInitials(true);
-  });
-  document.getElementById("mb-in-skip").addEventListener("click", () => closeInitials(true));
 
   const tagBox = document.getElementById("mb-tag");
   if (tagBox) {  // the gamer tag (signed in only), at the bottom of the jungleGYM drawer (jungleGYM, #402; found by id, it is not inside #mb). The field always holds the tag in effect; a save completes in place: it never navigates, reloads or closes the drawer.
@@ -483,7 +455,6 @@
   }
   function done() {
     if (!playing) return;
-    closeInitials(false);  // a prompt left unanswered when the monitor goes off posts nothing
     frame.src = "about:blank";  // unloads the game: its loop, its saves-in-progress and its sound stop with it
     crt.hidden = true;
     tv.dataset.power = "off";
@@ -514,14 +485,10 @@
   });
   power.addEventListener("click", powerOff);
   // The board behind the monitor takes no click: a stray click mid-game must not end it (the scrim has no handler, and it covers everything).
-  frame.addEventListener("load", () => { if (playing && !leaving && !pending) focusGame(); });
+  frame.addEventListener("load", () => { if (playing && !leaving) focusGame(); });
 
   document.addEventListener("keydown", (event) => {
     if (playing) {
-      if (pending) {  // the initials prompt has the keys: Escape skips it, Tab and typing are the form's
-        if (event.key === "Escape") { event.preventDefault(); event.stopPropagation(); closeInitials(true); }
-        return;
-      }
       if (event.key === "Escape") { event.preventDefault(); event.stopPropagation(); powerOff(); return; }
       const onButton = event.target === power || (event.target.closest && event.target.closest(".mb-volbtn"));
       if (event.key === "Tab" || (onButton && (event.key === "Enter" || event.key === " "))) return;  // Tab moves between the game and the strip's buttons; a button's own activation
@@ -539,5 +506,5 @@
     else if (data.mb === "over" && playing && !leaving && scored && Number.isFinite(data.n) && data.n >= 0) finished(playing, Math.floor(data.n), data.result === "win" || data.result === "loss" ? data.result : "");
   });
 
-  window.MentalBreak = { playing: () => playing, drawerOpen: () => open, initialsOpen: () => Boolean(pending), hum: () => ({ volume: humVolume, target: humTarget(), singing: Boolean(hum && hum.paused === false) }) };
+  window.MentalBreak = { playing: () => playing, drawerOpen: () => open, hum: () => ({ volume: humVolume, target: humTarget(), singing: Boolean(hum && hum.paused === false) }) };
 })();

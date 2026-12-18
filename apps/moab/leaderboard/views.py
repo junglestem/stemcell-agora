@@ -1,7 +1,6 @@
 """The leaderboard's HTTP edge (#363). Three small endpoints under /arcade/: a finished game's score, one game's board and the viewer's gamer tag. Local to the tenant (#380): none of them calls out.
 
-Who plays is the board's own split: a signed-in user (their scores accrue to their profile), or anyone on the public board, kiosk session or not (its scores are arcade initials under the
-shared jungleSTEM Demo identity, with no account behind them). A failed post is only ever the browser's to ignore: no game depends on it."""
+A score posts under the signed-in account. The board still shows every recorded row, including scores from before the public board closed. A failed post is only ever the browser's to ignore: no game depends on it."""
 import json
 
 from django.http import JsonResponse
@@ -25,14 +24,14 @@ def _account(request) -> bool:
 
 @require_POST
 def score(request):
-    """One finished game. An account's score carries no more than game, score, result and a run id; a public-board entry adds its three initials (it is refused without them)."""
+    """One finished game for the signed-in account. The post carries game, score, result and a run id."""
+    if not request.user.is_authenticated:
+        return JsonResponse({"error": "sign in to post a score"}, status=403)
     body = _body(request)
-    account = _account(request)
     try:
         _, created = services.record_score(
             game=body.get("game"), score=body.get("score"), result=body.get("result") or "", run=body.get("run"),
-            sub=str(request.user.pk) if account else "", name=getattr(request.user, "name", "") if account else "", email=request.user.email if account else "",
-            initials="" if account else body.get("initials"),
+            sub=str(request.user.pk), name=getattr(request.user, "name", ""), email=request.user.email,
         )
     except services.ScoreError as exc:
         return JsonResponse({"error": str(exc)}, status=400)
@@ -57,7 +56,7 @@ def top(request):
 
 @require_POST
 def tag(request):
-    """Set or clear the signed-in user's gamer tag. Only an account has one (the public board plays under the shared Demo identity)."""
+    """Set or clear the signed-in user's gamer tag. Only an account has one."""
     if not request.user.is_authenticated:
         return JsonResponse({"error": "sign in to set a gamer tag"}, status=403)
     try:

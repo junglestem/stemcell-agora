@@ -10,7 +10,6 @@ from django.core.exceptions import PermissionDenied
 from django.db import router, transaction
 from django.http import Http404, JsonResponse
 from django.shortcuts import redirect, render
-from django.utils import timezone
 from django.views.decorators.cache import never_cache
 from django.views.decorators.debug import sensitive_post_parameters
 from django.views.decorators.clickjacking import xframe_options_sameorigin
@@ -26,9 +25,7 @@ from . import composer_client, document_views, integrations, mentalbreak, query_
 from .boards.models import UserPreference
 from .documents import services as documents
 from .leaderboard import services as leaderboard
-from .models import KioskSetting
 
-KIOSK_KEY = "moab_kiosk"
 GAME_ROOT = Path(__file__).parent / "mentalbreak"
 RESET_UNAVAILABLE = "Could not complete that right now. Try again later."
 
@@ -46,18 +43,13 @@ def _entitled(user):
                 and _authority(user)[1].get("view"))
 
 
-def kiosk_enabled():
-    return KioskSetting.objects.filter(pk=1, enabled=True).exists()
-
-
 def require_entry(view):
     @wraps(view)
     def wrapped(request, *args, **kwargs):
         if request.user.is_authenticated:
             if not _entitled(request.user):
                 raise PermissionDenied
-        elif not (request.session.get(KIOSK_KEY) and kiosk_enabled()):
-            request.session.pop(KIOSK_KEY, None)
+        else:
             return redirect("shell:login")
         return view(request, *args, **kwargs)
     return wrapped
@@ -72,7 +64,6 @@ class SignInForm(forms.Form):
 @require_http_methods(["GET", "HEAD", "POST"])
 @sensitive_post_parameters("password")
 def login(request):
-    request.session.pop(KIOSK_KEY, None)
     if request.user.is_authenticated:
         return redirect("shell:index")
     form = SignInForm(request.POST if request.method == "POST" else None)
@@ -85,7 +76,7 @@ def login(request):
                 accounts.login(request, user)
                 return redirect("shell:index")
     return render(request, "shell/login.html", {
-        "kiosk_on": kiosk_enabled(), "message": message, "reset_unavailable": RESET_UNAVAILABLE,
+        "message": message, "reset_unavailable": RESET_UNAVAILABLE,
     })
 
 
@@ -164,38 +155,6 @@ def _invalid(message, error="invalid_request"):
 def logout(request):
     accounts.logout(request)
     return redirect("shell:login")
-
-
-@never_cache
-@require_safe
-def kiosk_state(request):
-    return JsonResponse({"enabled": kiosk_enabled()})
-
-
-@require_POST
-def kiosk_enter(request):
-    if not kiosk_enabled():
-        return redirect("shell:login")
-    accounts.logout(request)
-    request.session[KIOSK_KEY] = True
-    return redirect("shell:index")
-
-
-@require_POST
-@require_entry
-def kiosk_setting(request):
-    if _authority(request.user)[0] not in {"tenant_owner", "tenant_admin"}:
-        raise PermissionDenied
-    try:
-        enabled = json.loads(request.body).get("enabled")
-    except (ValueError, AttributeError):
-        enabled = None
-    if not isinstance(enabled, bool):
-        return _invalid("enabled must be true or false")
-    KioskSetting.objects.update_or_create(pk=1, defaults={
-        "enabled": enabled, "changed_by_sub": str(request.user.pk), "changed_at": timezone.now(),
-    })
-    return JsonResponse({"enabled": enabled})
 
 
 def _party_available(user):
@@ -314,7 +273,6 @@ def guide_viewer(request, *, overview=False):
 @require_entry
 @require_safe
 def index(request):
-    account = request.user.is_authenticated
     tier, _ = _authority(request.user)
     saved = _preferences(request.user)
     scope = document_views.scope_for(request.user)
@@ -327,35 +285,27 @@ def index(request):
         tiles.append({
             **integration_mark(key), "default_name": name, "title": item["description"] if item else "Query reader unavailable",
             "state": "ready" if item else "unavailable",
-            "demo": scope.public_only and key in {"plaid", "quickbooks", "websites"},
         })
-    pins = query_views.shelf(scope.owner_sub) if account else []
+    pins = query_views.shelf(scope.owner_sub)
     for pin in pins:
         pin["marks"] = [integration_mark(key) for key in pin["sources"] if key in scope.integration_keys and key in INTEGRATION_NAMES]
     return render(request, "shell/game_shell.html", {
-        "selector": {
-            "integrations": tiles, "saved_views": account,
-            "views": pins,
-        } if tiles or account else None,
-        "signed_in": account,
-        "username": request.user.name if account else "jungleSTEM Demo",
+        "selector": {"integrations": tiles, "saved_views": True, "views": pins},
+        "signed_in": True,
+        "username": request.user.name,
         "is_admin": tier in {"tenant_owner", "tenant_admin"},
-        "kiosk_on": kiosk_enabled(),
         "party_gated": not _party_available(request.user),
-        "party": saved.get("party", False) if account else None,
+        "party": saved.get("party", False),
         "preferences": {"values": saved},
-        "email": request.user.email if account else "",
+        "email": request.user.email,
         "theme_choices": (("system", "System"), ("light", "Light"), ("dark", "Dark")),
         "display_theme": saved.get("display_theme", "showcase"),
         "display_theme_choices": DISPLAY_THEMES.items(),
         "documents": document_views.drawer_for(scope),
-        "disk_label": documents.disk_label(request.user.name if account else "jungleSTEM Demo"),
+        "disk_label": documents.disk_label(request.user.name),
         "mentalbreak": mentalbreak.shelf(),
         "composer": {"configured": composer_client.configured()},
-        "arcade": {
-            **leaderboard.drawer_state(str(request.user.pk) if account else ""),
-            "mode": "account" if account else "demo",
-        },
+        "arcade": {**leaderboard.drawer_state(str(request.user.pk)), "mode": "account"},
     })
 
 

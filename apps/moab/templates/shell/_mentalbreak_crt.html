@@ -31,12 +31,4 @@
     </div>
     <p class="mb-caption" id="mb-caption"><strong id="mb-caption-title"></strong> <span id="mb-caption-controls"></span> <em>Esc or the power button turns it off.</em></p>
   </section>
-  {# The arcade initials prompt (#363): shown over the monitor only on the public board, after a game ends with a score, and only then. It is a sibling of the monitor, not part of it: the monitor itself carries no text. #}
-  <form id="mb-initials" class="mb-initials" role="dialog" aria-modal="true" aria-labelledby="mb-in-title" autocomplete="off" novalidate hidden>
-    <p class="mb-in-title" id="mb-in-title">Score <strong id="mb-in-score"></strong></p>
-    <label class="mb-in-label" for="mb-in-input">Enter your initials</label>
-    <input type="text" id="mb-in-input" class="mb-in-input" maxlength="3" minlength="3" pattern="[A-Za-z]{3}" inputmode="text" autocapitalize="characters" spellcheck="false" aria-describedby="mb-in-error">
-    <p class="mb-in-error" id="mb-in-error" role="alert"></p>
-    <div class="mb-in-actions"><button type="submit" class="mb-in-post">Post</button><button type="button" class="mb-in-skip" id="mb-in-skip">Skip</button></div>
-  </form>
 </div>

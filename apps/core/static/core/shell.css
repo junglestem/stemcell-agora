@@ -200,7 +200,7 @@ details[open] > summary > .shell-chevron svg { transform: rotate(180deg); }
 .shell-navigation > ul { flex-shrink: 0; }
 .shell-navigation details > ul { padding-inline-start: 16px; }
 .shell-sidebar :focus-visible { outline-offset: -2px; }
-.shell-navigation .shell-bottom { margin-top: auto; padding-top: 12px; }
+.shell-navigation .shell-bottom { padding-top: 12px; }
 .shell-bottom::before { content: ""; display: block; border-top: 1px solid var(--line); margin-bottom: 6px; }
 .shell-link { width: 100%; border: 0; font-weight: 500; }
 .shell-link:hover, .shell-profile a:hover, .shell-profile button:hover, .shell-icon-button:hover, .shell-account summary:hover { background: var(--bubble); }

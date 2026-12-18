@@ -162,7 +162,7 @@ class DoorTests(TestCase):
     def test_each_host_serves_only_its_own_door(self):
         self.assertEqual(self.client.get("/healthz", HTTP_HOST=HOST).status_code, 200)
         self.assertEqual(self.client.get("/sites/", HTTP_HOST=HOST).status_code, 301)
-        self.assertEqual(self.client.get("/users-and-access/", HTTP_HOST=HOST).status_code, 302)
+        self.assertEqual(self.client.get("/organizations/users/", HTTP_HOST=HOST).status_code, 302)
         self.assertEqual(self.client.get("/.well-known/openid-configuration", HTTP_HOST=HOST).status_code, 404)
         self.assertEqual(self.client.get("/local-access/", HTTP_HOST=HOST).status_code, 404)
         self.assertEqual(self.client.get("/registry/gateways/", HTTP_HOST="localhost").status_code, 404)
@@ -201,7 +201,7 @@ class DoorTests(TestCase):
         for section, label in (("devices", "old-sensor"), ("twins", "cold-room"), ("sensors", "old-sensor")):
             self.assertContains(self.client.get(f"/registry/{section}/view", HTTP_HOST=HOST), label)
         self.assertNotContains(home, 'data-app-id="canopy"')
-        self.assertContains(home, 'href="/help/"')
+        self.assertContains(home, 'href="/help/user-guide/"')
         help_page = self.client.get("/application/help/view", HTTP_HOST=HOST)
         self.assertContains(help_page, "Help · Canopy")
         self.assertEqual(self.client.get("/.well-known/stemcell-suite.json", HTTP_HOST=HOST).status_code, 404)
@@ -214,7 +214,7 @@ class DoorTests(TestCase):
         self.assertContains(result, "No gateways found.")
 
     def test_shared_names_reverse_to_observe_and_legacy_paths_still_open(self):
-        self.assertEqual(reverse("admin_gateways_view", urlconf="apps.canopy.host_urls"), "/observe/registry/gateways/view")
+        self.assertEqual(reverse("admin_gateways_view", urlconf="apps.canopy.host_urls"), "/monitor/telemetry/gateways/")
         self.assertEqual(reverse("legacy_admin_gateways_view", urlconf="apps.canopy.host_urls"), "/administration/gateways/view")
         self.assertEqual(reverse("create_metric", urlconf="apps.canopy.host_urls"), "/observe/telemetry/metrics/add/")
         self.assertEqual(reverse("legacy_create_metric", urlconf="apps.canopy.host_urls"), "/registry/metrics/")
@@ -222,10 +222,10 @@ class DoorTests(TestCase):
         self.assertEqual(reverse("legacy_broker", urlconf="apps.canopy.host_urls"), "/broker/")
         self.assertEqual(reverse("grafana", urlconf="apps.canopy.host_urls"), "/observe/telemetry/grafana/download/")
         self.assertEqual(reverse("legacy_grafana", urlconf="apps.canopy.host_urls"), "/grafana/")
-        self.assertEqual(reverse("canopy_registry", args=["devices"], urlconf="apps.canopy.host_urls"), "/observe/registry/devices/view")
+        self.assertEqual(reverse("canopy_registry", args=["devices"], urlconf="apps.canopy.host_urls"), "/monitor/telemetry/devices/")
         self.assertEqual(reverse("legacy_canopy_registry", args=["devices"], urlconf="apps.canopy.host_urls"), "/registry/devices/view")
         self.assertEqual(reverse("declare_endpoint", urlconf="apps.canopy.host_urls"), "/control/endpoints/")
-        self.assertEqual(reverse("admin_gateways_view", urlconf="config.urls"), "/observe/registry/gateways/view")
+        self.assertEqual(reverse("admin_gateways_view", urlconf="config.urls"), "/monitor/telemetry/gateways/")
         with self.assertRaises(NoReverseMatch):
             reverse("legacy_admin_gateways_view", urlconf="config.urls")
 
@@ -237,10 +237,10 @@ class DoorTests(TestCase):
             "/registry/devices/view",
             "/broker/",
             "/observe/",
-            "/observe/registry/gateways/view",
-            "/observe/registry/devices/view",
+            "/monitor/telemetry/gateways/",
+            "/monitor/telemetry/devices/",
             "/observe/connections/broker/",
-            "/observe/telemetry/metrics/",
+            "/monitor/telemetry/metrics/",
         ):
             with self.subTest(path=path):
                 self.assertEqual(self.client.get(path, HTTP_HOST=HOST).status_code, 200)
@@ -326,7 +326,7 @@ class DoorTests(TestCase):
         self.assertContains(detail, "door-dev · temp")
         self.assertContains(home, "ops@acme.example")
         bundle = self.client.post("/grafana/", HTTP_HOST=HOST)
-        self.assertRedirects(bundle, "/observe/telemetry/metrics/", fetch_redirect_response=False)
+        self.assertRedirects(bundle, "/monitor/telemetry/metrics/", fetch_redirect_response=False)
         self.assertNotIn("grafana", bundle.get("Content-Type", ""))
         issued = self.client.post("/registry/credentials/", {"device_id": device.pk}, HTTP_HOST=HOST)
         self.assertIn("no-store", issued["Cache-Control"])
@@ -697,10 +697,10 @@ class GrafanaRemovalTests(TestCase):
         for path in ("/observe/telemetry/grafana/", "/observe/telemetry/grafana/download/", "/grafana/"):
             with self.subTest(path=path):
                 response = self.client.get(path, HTTP_HOST=HOST)
-                self.assertRedirects(response, "/observe/telemetry/metrics/", fetch_redirect_response=False)
+                self.assertRedirects(response, "/monitor/telemetry/metrics/", fetch_redirect_response=False)
         posted = self.client.post("/observe/telemetry/grafana/download/", HTTP_HOST=HOST)
-        self.assertRedirects(posted, "/observe/telemetry/metrics/", fetch_redirect_response=False)
-        self.assertNotContains(self.client.get("/observe/telemetry/metrics/", HTTP_HOST=HOST), "Download dashboards")
+        self.assertRedirects(posted, "/monitor/telemetry/metrics/", fetch_redirect_response=False)
+        self.assertNotContains(self.client.get("/monitor/telemetry/metrics/", HTTP_HOST=HOST), "Download dashboards")
 
 
 def _measure(sensor_id, twin_id, metric, value, *, age="0 seconds"):
@@ -1137,7 +1137,7 @@ class SharedSessionTests(TestCase):
             },
             STACK_CANOPY,
         )
-        self.assertRedirects(created, "/observe/registry/gateways/view", fetch_redirect_response=False)
+        self.assertRedirects(created, "/monitor/telemetry/gateways/", fetch_redirect_response=False)
         gateway, = services.list_gateways(world.olive)
         self.assertEqual(gateway.identifier, "from-agora")
         self.assertContains(from_agora.get(created.url + "?q=from-agora", STACK_CANOPY), "from-agora")
@@ -1219,7 +1219,7 @@ class ParityEditorTests(TestCase):
             },
             HTTP_HOST=HOST,
         )
-        self.assertRedirects(saved, f"/observe/registry/twins/{twin.pk}/", fetch_redirect_response=False)
+        self.assertRedirects(saved, f"/monitor/telemetry/twins/{twin.pk}/", fetch_redirect_response=False)
         detail = self.client.get(f"/registry/twins/{twin.pk}/", HTTP_HOST=HOST)
         self.assertContains(detail, "tank-1")
         self.assertContains(detail, "North tank")
@@ -1261,7 +1261,7 @@ class ParityEditorTests(TestCase):
             },
             HTTP_HOST=HOST,
         )
-        self.assertRedirects(edited, f"/observe/registry/device-types/{family.pk}/", fetch_redirect_response=False)
+        self.assertRedirects(edited, f"/monitor/telemetry/device-types/{family.pk}/", fetch_redirect_response=False)
         page = self.client.get(edited["Location"], HTTP_HOST=HOST)
         self.assertContains(page, "Webhook")
         self.assertContains(page, "canopy/dev/{identifier}/up")
@@ -1274,7 +1274,7 @@ class ParityEditorTests(TestCase):
             },
             HTTP_HOST=HOST,
         )
-        self.assertRedirects(saved, f"/observe/registry/devices/{device.pk}/", fetch_redirect_response=False)
+        self.assertRedirects(saved, f"/monitor/telemetry/devices/{device.pk}/", fetch_redirect_response=False)
         detail = self.client.get(saved["Location"], HTTP_HOST=HOST)
         self.assertContains(detail, "North meter")
         self.assertContains(detail, "canopy/dev/dev-1/up")
@@ -1288,7 +1288,7 @@ class ParityEditorTests(TestCase):
             },
             HTTP_HOST=HOST,
         )
-        self.assertRedirects(added, f"/observe/registry/devices/{device.pk}/", fetch_redirect_response=False)
+        self.assertRedirects(added, f"/monitor/telemetry/devices/{device.pk}/", fetch_redirect_response=False)
         self.assertContains(self.client.get(added["Location"], HTTP_HOST=HOST), "temp")
         south = services.create_twin(world.olive, location_id=world.loc_south.pk, label="South twin")
         sensor = services.list_sensors(world.olive)[0]
@@ -1496,8 +1496,8 @@ class CanopyHostBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
         )
         self.assertEqual(legacy, ("/administration/gateways/view", "/registry/devices/view", "/broker/"))
         self.assertEqual(observe[:3], (
-            "/observe/registry/gateways/view",
-            "/observe/registry/devices/view",
+            "/monitor/telemetry/gateways/",
+            "/monitor/telemetry/devices/",
             "/observe/connections/broker/",
         ))
         fixture = World()
@@ -1525,8 +1525,9 @@ class ObserveGatewayTests(TestCase):
     def test_edit_and_confirmed_delete_in_shell(self):
         world = World()
         gateway = services.create_gateway(world.olive, location_id=world.loc_north.pk, identifier="observe-gw")
-        detail = f"/observe/registry/gateways/{gateway.pk}/"
-        edit, delete = f"{detail}edit", f"{detail}delete"
+        detail = f"/monitor/telemetry/gateways/{gateway.pk}/"
+        edit = f"/observe/registry/gateways/{gateway.pk}/edit"
+        delete = f"/observe/registry/gateways/{gateway.pk}/delete"
 
         for path in (edit, delete):
             self.assertRedirects(self.client.get(path), f"/login/?next={path}", fetch_redirect_response=False)
@@ -1542,7 +1543,7 @@ class ObserveGatewayTests(TestCase):
         self.assertContains(self.client.get(detail), "Shipping gateway")
         self.assertContains(self.client.get(delete), "Delete Shipping gateway?")
         self.assertContains(self.client.get(detail), "Shipping gateway")
-        self.assertRedirects(self.client.post(delete), "/observe/registry/gateways/view")
+        self.assertRedirects(self.client.post(delete), "/monitor/telemetry/gateways/")
         self.assertEqual(self.client.get(detail).status_code, 404)
 
     def test_slide_over_forms_name_their_mutation_urls(self):
@@ -1612,8 +1613,9 @@ class ObserveGatewayTests(TestCase):
             world.olive, location_id=world.loc_north.pk, identifier="observe-gw",
             hostname="gw.lab", name="North gateway", zone="Warehouse",
         )
-        detail = f"/observe/registry/gateways/{gateway.pk}/"
-        edit, delete = f"{detail}edit", f"{detail}delete"
+        detail = f"/monitor/telemetry/gateways/{gateway.pk}/"
+        edit = f"/observe/registry/gateways/{gateway.pk}/edit"
+        delete = f"/observe/registry/gateways/{gateway.pk}/delete"
         self.client.force_login(admin)
         page = self.client.get(detail)
         self.assertContains(page, "observe-gw")

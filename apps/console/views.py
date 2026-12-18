@@ -17,6 +17,7 @@ from django.views.decorators.http import require_http_methods, require_POST, req
 
 from apps.access import services as access
 from apps.accounts import services as accounts
+from apps.canopy import services as canopy
 from apps.locations import services as locations
 from apps.logs import services as logs
 from apps.tenancy import services as tenancy
@@ -113,11 +114,11 @@ def home(request):
 
 
 LEGACY_SECTIONS = {
-    "sites": "sites-and-companies/sites",
-    "companies": "sites-and-companies",
-    "people": "users-and-access",
-    "audit": "system/audit",
-    "logs": "system/logs",
+    "sites": "organizations/sites",
+    "companies": "organizations/companies",
+    "people": "organizations/users",
+    "audit": "monitor/logs/audit",
+    "logs": "monitor/logs/application-logs",
 }
 
 
@@ -693,3 +694,19 @@ def runbooks(request):
 
         books = published_runbooks()
     return render(request, "core/runbooks.html", {"books": books})
+
+
+@login_required
+@never_cache
+@require_safe
+def placeholder(request, title, visibility=None):
+    if visibility == "canopy" and not canopy.reachable(request.user, request):
+        raise Http404("Not found.")
+    if visibility == "people" and not (open_tenant(request) and base_context(request)["can_see_people"]):
+        raise Http404("Not found.")
+    if visibility in {"operator", "owner"}:
+        tier, _ = access.access_resolver().access_for(request.user.pk)
+        allowed_tiers = {"tenant_owner", "tenant_admin"} if visibility == "operator" else {"tenant_owner"}
+        if tier not in allowed_tiers:
+            raise Http404("Not found.")
+    return render(request, "console/placeholder.html", {"title": title})

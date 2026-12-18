@@ -5,6 +5,6 @@
     <ul>{% for child in item.children %}{% include "core/nav_item.html" with item=child only %}{% endfor %}</ul>
   </details>
 {% else %}
-  <a class="shell-link" href="{{ item.url }}" title="{{ item.label }}"{% if item.active %} aria-current="page"{% endif %}>{% if show_glyph %}{% include "core/icon.html" with icon=item.icon only %}{% endif %}<span>{{ item.label }}</span></a>
+  <a class="shell-link{% if item.icon == "departments" %} shell-link-with-glyph{% endif %}" href="{{ item.url }}" title="{{ item.label }}"{% if item.active %} aria-current="page"{% endif %}>{% if show_glyph or item.icon == "departments" %}{% include "core/icon.html" with icon=item.icon only %}{% endif %}<span>{{ item.label }}</span></a>
 {% endif %}
 </li>

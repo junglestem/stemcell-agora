@@ -240,7 +240,7 @@ class JungleSTEMPortTests(TestCase):
 
     def test_the_board_shares_the_abos_shell(self):
         self.client.force_login(self.world.olive)
-        response = self.client.get("/orient/boards/", HTTP_HOST=HOST)
+        response = self.client.get("/monitor/analytics/", HTTP_HOST=HOST)
         self.assertContains(response, "shell-sidebar")
         self.assertContains(response, "Analytics")
         self.assertNotContains(response, 'class="topbar"')

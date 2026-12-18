@@ -12,7 +12,7 @@ from apps.notifications.models import NotificationOptIn as Opt
 from config import testkit
 from config.testkit import member
 
-PANEL = "/observe/health/business-events/"
+PANEL = "/health/business-events/"
 SETTINGS = "/settings/"
 SAVE = "/account/subscriptions/"
 

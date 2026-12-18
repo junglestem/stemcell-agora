@@ -148,7 +148,7 @@ def page(request, section, pk=None, *, error=None):
             return render(request, "canopy/missing.html", status=404)
         context["record"] = record
         context["fields"] = zip(context["columns"], _cells(record, columns, section=section), strict=True)
-        if section == "gateways" and request.path_info.startswith("/observe/"):
+        if section == "gateways" and request.resolver_match.url_name == "canopy_registry_detail":
             for action in ("edit", "delete"):
                 try:
                     services.gateway_for_write(request.user, pk, request, delete=action == "delete")

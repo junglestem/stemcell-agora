@@ -73,6 +73,18 @@ def _registry_state(html):
     return fields
 
 
+def _fragment_form_action(html):
+    """The action the slide-over keeps after #registry-detail moves into the list document."""
+    section = re.search(r'<section id="registry-detail".*?</section>', html, re.S)
+    if section is None:
+        return ""
+    form = re.search(r"<form\b([^>]*)>", section.group(0))
+    if form is None:
+        return ""
+    action = re.search(r'\baction="([^"]*)"', form.group(1))
+    return action.group(1) if action else ""
+
+
 def _plant(owner, location):
     services.create_device_type(owner, key="meter", label="Meter")
     gateway = services.create_gateway(owner, location_id=location.pk, identifier="gw-1")
@@ -1260,6 +1272,37 @@ class ObserveGatewayTests(TestCase):
         self.assertRedirects(self.client.post(delete), "/observe/registry/gateways/view")
         self.assertEqual(self.client.get(detail).status_code, 404)
 
+    def test_slide_over_forms_name_their_mutation_urls(self):
+        world = World()
+        gateway = services.create_gateway(
+            world.olive, location_id=world.loc_north.pk, identifier="slide-gw",
+            hostname="slide.lab", name="Slide", zone="Warehouse",
+        )
+        self.client.force_login(world.olive)
+        list_url = reverse("admin_gateways_view")
+        detail_url = reverse("canopy_registry_detail", args=["gateways", gateway.pk])
+        edit_url = reverse("observe_gateway_edit", args=[gateway.pk])
+        delete_url = reverse("observe_gateway_delete", args=[gateway.pk])
+        listed = self.client.get(list_url)
+        self.assertContains(listed, 'id="shell-detail"')
+        self.assertContains(listed, "View Slide")
+
+        edit_action = _fragment_form_action(self.client.get(edit_url).content.decode())
+        self.assertEqual(edit_action, edit_url)
+        self.assertNotEqual(edit_action, list_url)
+        self.assertTrue(edit_action.startswith("/"))
+        saved = self.client.post(edit_action, {"name": "Renamed", "hostname": "slide.lab", "zone": "Shipping"})
+        self.assertRedirects(saved, detail_url)
+        gateway.refresh_from_db()
+        self.assertEqual((gateway.name, gateway.zone), ("Renamed", "Shipping"))
+
+        delete_action = _fragment_form_action(self.client.get(delete_url).content.decode())
+        self.assertEqual(delete_action, delete_url)
+        self.assertNotEqual(delete_action, list_url)
+        self.assertTrue(delete_action.startswith("/"))
+        self.assertRedirects(self.client.post(delete_action), list_url)
+        self.assertEqual(self.client.get(detail_url).status_code, 404)
+
     def test_delete_refuses_a_gateway_with_a_device(self):
         world = World()
         gateway, _device, _twin = _plant(world.olive, world.loc_north)
@@ -1320,3 +1363,66 @@ class ObserveGatewayTests(TestCase):
         self.assertRedirects(saved, detail)
         gateway.refresh_from_db()
         self.assertEqual((gateway.name, gateway.hostname, gateway.zone), ("Glass", "glass.lab", "Shipping"))
+
+
+@skipUnless(find_spec("playwright"), "Playwright is required for the browser regression")
+@override_settings(ALLOWED_HOSTS=["localhost"], SESSION_COOKIE_SECURE=False, CSRF_COOKIE_SECURE=False)
+class ObserveGatewaySlideOverTests(StaticLiveServerTestCase, RealCommitTestCase):
+    """Sidebar, gateway list, and slide-over post edit and delete to their own URLs."""
+
+    def test_sidebar_slide_over_posts_edit_and_delete(self):
+        from playwright.sync_api import expect, sync_playwright
+
+        world = World()
+        gateway = services.create_gateway(
+            world.olive, location_id=world.loc_north.pk, identifier="slide-gw",
+            hostname="slide.lab", name="Slide", zone="Warehouse",
+        )
+        edit_path = reverse("observe_gateway_edit", args=[gateway.pk])
+        delete_path = reverse("observe_gateway_delete", args=[gateway.pk])
+        list_path = reverse("admin_gateways_view")
+        posts = []
+        with sync_playwright() as playwright:
+            chrome = which("google-chrome") or which("google-chrome-stable")
+            browser = playwright.chromium.launch(executable_path=chrome, args=["--no-sandbox"])
+            page = browser.new_page()
+            page.on("request", lambda request: posts.append((request.method, request.url)) if request.method == "POST" else None)
+            page.goto(self.live_server_url + "/")
+            page.get_by_role("textbox", name="Email").fill(world.olive.email)
+            page.locator('input[name="password"]').fill(PASSWORD)
+            page.get_by_role("button", name="Sign in", exact=True).click()
+            sidebar = page.locator(".shell-sidebar")
+            expect(sidebar).to_be_visible()
+            configure = sidebar.locator("details").filter(has=page.locator("summary[title='Configure']"))
+            configure.locator("summary[title='Configure']").click()
+            configure.locator("summary[title='Telemetry']").click()
+            configure.locator(f'a[href="{list_path}"]').click()
+            expect(page.locator("h1")).to_contain_text("Gateways")
+            page.get_by_role("link", name="View Slide").click()
+            detail = page.get_by_role("dialog", name="Gateways details")
+            content = detail.locator(".shell-detail-content")
+            expect(detail).to_be_visible()
+            expect(content).to_contain_text("Slide")
+            content.get_by_role("link", name="Edit gateway").click()
+            expect(content.get_by_role("button", name="Save gateway")).to_be_visible()
+            edit_action = content.locator("form").evaluate("form => form.action")
+            self.assertTrue(edit_action.endswith(edit_path), edit_action)
+            self.assertNotIn(list_path, edit_action)
+            content.locator('input[name="name"]').fill("Renamed")
+            content.get_by_role("button", name="Save gateway").click()
+            expect(content).to_contain_text("Renamed")
+            content.get_by_role("link", name="Delete gateway").click()
+            expect(content.get_by_role("button", name="Delete gateway")).to_be_visible()
+            delete_action = content.locator("form").evaluate("form => form.action")
+            self.assertTrue(delete_action.endswith(delete_path), delete_action)
+            self.assertNotIn(list_path, delete_action)
+            content.get_by_role("button", name="Delete gateway").click()
+            expect(detail).not_to_be_visible()
+            expect(page.locator(".registry-table")).not_to_contain_text("Renamed")
+            browser.close()
+        posted = [(method, url.split("?")[0]) for method, url in posts]
+        self.assertIn(("POST", f"{self.live_server_url}{edit_path}"), posted)
+        self.assertIn(("POST", f"{self.live_server_url}{delete_path}"), posted)
+        self.assertFalse(any(url.rstrip("/").endswith(list_path.rstrip("/")) for method, url in posted))
+        with self.assertRaises(services.Gateway.DoesNotExist):
+            gateway.refresh_from_db()

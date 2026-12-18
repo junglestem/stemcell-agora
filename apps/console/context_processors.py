@@ -41,7 +41,9 @@ def shell(request):
     canopy_visible = canopy.reachable(user, request)
     if canopy_visible:
         registry = [
-            link("Gateways", "admin_gateways_view", active=match.kwargs.get("section") == "gateways"),
+            link("Gateways", "admin_gateways_view", active=(match.kwargs.get("section") == "gateways" or match.url_name in {
+                "observe_gateway_edit", "observe_gateway_delete",
+            })),
             group("Tags & Devices", [
                 link("Devices", "canopy_registry", "devices", active=match.kwargs.get("section") == "devices"),
                 link("Sensors", "canopy_registry", "sensors", active=match.kwargs.get("section") == "sensors"),

@@ -1,0 +1,27 @@
+{% extends "canopy/base.html" %}
+{% block title %}{% if delete %}Delete gateway{% else %}Edit gateway{% endif %} · Canopy{% endblock %}
+{% block content %}
+<section class="registry-editor">
+  <h1>{% if delete %}Delete gateway{% else %}Edit gateway{% endif %}</h1>
+  {% if error %}<p role="alert">{{ error }}</p>{% endif %}
+  <form method="post">
+    {% csrf_token %}
+    {% if delete %}
+      <p>Delete {{ gateway.name|default:gateway.identifier }}?</p>
+      <button type="submit">Delete gateway</button>
+    {% else %}
+      <label>Name <input name="name" value="{{ fields.name }}" maxlength="255"></label>
+      <label>Hostname <input name="hostname" value="{{ fields.hostname }}" maxlength="255"></label>
+      <label>Zone
+        <select name="zone">
+          <option value="">—</option>
+          <option{% if fields.zone == "Warehouse" %} selected{% endif %}>Warehouse</option>
+          <option{% if fields.zone == "Shipping" %} selected{% endif %}>Shipping</option>
+        </select>
+      </label>
+      <button type="submit">Save gateway</button>
+    {% endif %}
+    <a href="{% url 'canopy_registry_detail' 'gateways' gateway.pk %}">Cancel</a>
+  </form>
+</section>
+{% endblock %}

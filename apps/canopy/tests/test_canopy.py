@@ -1240,3 +1240,32 @@ class CanopyHostBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
             expect(guest.locator('input[name="password"]')).to_be_visible()
             expect(guest.locator(".shell-sidebar")).to_have_count(0)
             browser.close()
+
+
+class ObserveGatewayTests(TestCase):
+    def test_edit_and_confirmed_delete_in_shell(self):
+        world = World()
+        gateway = services.create_gateway(world.olive, location_id=world.loc_north.pk, identifier="observe-gw")
+        detail = f"/observe/registry/gateways/{gateway.pk}/"
+        edit, delete = f"{detail}edit", f"{detail}delete"
+
+        for path in (edit, delete):
+            self.assertRedirects(self.client.get(path), f"/login/?next={path}", fetch_redirect_response=False)
+
+        self.client.force_login(world.olive)
+        self.assertContains(self.client.get(detail), "Edit gateway")
+        self.assertContains(self.client.get(edit), "observe-gw")
+        saved = self.client.post(edit, {"name": "Shipping gateway", "hostname": "gw.lab", "zone": "Shipping"})
+        self.assertRedirects(saved, detail)
+        self.assertContains(self.client.get(detail), "Shipping gateway")
+        self.assertContains(self.client.get(delete), "Delete Shipping gateway?")
+        self.assertContains(self.client.get(detail), "Shipping gateway")
+        self.assertRedirects(self.client.post(delete), "/observe/registry/gateways/view")
+        self.assertEqual(self.client.get(detail).status_code, 404)
+
+    def test_delete_refuses_a_gateway_with_a_device(self):
+        world = World()
+        gateway, _device, _twin = _plant(world.olive, world.loc_north)
+        self.client.force_login(world.olive)
+        response = self.client.post(f"/observe/registry/gateways/{gateway.pk}/delete")
+        self.assertContains(response, "This gateway has dependent records.", status_code=400)

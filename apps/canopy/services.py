@@ -476,6 +476,38 @@ def create_gateway(
         raise Refused("duplicate") from exc
 
 
+def gateway_for_write(user, pk, request=None, *, lock=False, delete=False):
+    gateways = _gateways(user, request)
+    if lock:
+        gateways = gateways.select_for_update()
+    row = gateways.filter(pk=pk).first()
+    if row is None:
+        raise Missing
+    loc = _require_location(user, request, row.location_id, write=not delete)
+    if delete and (loc.archived_at is not None or (
+        not _breakglass(request) and not access.can(user, loc.tenant, "data.delete", loc.node)
+    )):
+        raise Missing
+    return row
+
+
+def update_gateway(user, pk, *, name, hostname, zone, request=None):
+    with _atomic(Gateway):
+        row = gateway_for_write(user, pk, request, lock=True)
+        row.name = _bounded_text(name, 255)
+        row.hostname = _bounded_text(hostname, 255) or row.identifier
+        row.zone = _zone(zone)
+        row.save(update_fields=["name", "hostname", "zone"])
+
+
+def delete_gateway(user, pk, request=None):
+    try:
+        with _atomic(Gateway):
+            gateway_for_write(user, pk, request, lock=True, delete=True).delete()
+    except IntegrityError as exc:
+        raise Refused("This gateway has dependent records.") from exc
+
+
 def create_device(
     user, *, device_type_key, gateway_id, identifier, control_enabled=False, name="", transport="",
     offline_timeout_minutes=None, active=True, request=None,

@@ -148,6 +148,13 @@ def page(request, section, pk=None, *, error=None):
             return render(request, "canopy/missing.html", status=404)
         context["record"] = record
         context["fields"] = zip(context["columns"], _cells(record, columns, section=section), strict=True)
+        if section == "gateways" and request.path_info.startswith("/observe/"):
+            for action in ("edit", "delete"):
+                try:
+                    services.gateway_for_write(request.user, pk, request, delete=action == "delete")
+                except services.Missing:
+                    continue
+                context[f"gateway_{action}_url"] = reverse(f"observe_gateway_{action}", args=[pk])
         if section == "devices":
             context["facets"] = [
                 sensor for sensor in services.list_sensors(request.user, request) if sensor.device_id == pk

@@ -406,3 +406,42 @@ def broker(request):
     if closed_page:
         return closed_page
     return render(request, "canopy/broker.html", services.broker_files(request.user, request))
+
+
+@login_required
+@require_http_methods(["GET", "POST"])
+def observe_gateway_edit(request, pk):
+    return _observe_gateway_action(request, pk, delete=False)
+
+
+@login_required
+@require_http_methods(["GET", "POST"])
+def observe_gateway_delete(request, pk):
+    return _observe_gateway_action(request, pk, delete=True)
+
+
+def _observe_gateway_action(request, pk, *, delete):
+    closed_page = _closed(request)
+    if closed_page:
+        return closed_page
+    error = None
+    try:
+        gateway = services.gateway_for_write(request.user, pk, request, delete=delete)
+        if request.method == "POST":
+            if delete:
+                services.delete_gateway(request.user, pk, request)
+                return redirect("admin_gateways_view")
+            services.update_gateway(
+                request.user, pk, name=request.POST.get("name", ""),
+                hostname=request.POST.get("hostname", ""), zone=request.POST.get("zone", ""),
+                request=request,
+            )
+            return redirect("canopy_registry_detail", "gateways", pk)
+    except services.Missing:
+        return missing(request)
+    except services.Refused as exc:
+        error = exc.error_class
+    return render(request, "canopy/observe_gateway_action.html", {
+        "gateway": gateway, "delete": delete, "error": error,
+        "fields": request.POST if error else gateway,
+    }, status=400 if error else 200)

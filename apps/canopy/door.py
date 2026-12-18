@@ -49,6 +49,8 @@ legacy_routes = [
 observe_routes = [
     path("", views.home, name="home"),
     path("registry/gateways/view", registry.browse, {"section": "gateways"}, name="admin_gateways_view"),
+    path("registry/gateways/<int:pk>/edit", views.observe_gateway_edit, name="observe_gateway_edit"),
+    path("registry/gateways/<int:pk>/delete", views.observe_gateway_delete, name="observe_gateway_delete"),
     *registry_routes,
     path("telemetry/metrics/", views.home, {"panel": "metrics"}, name="canopy_metrics"),
     path("telemetry/metrics/add/", views.create_metric, name="create_metric"),

@@ -93,18 +93,27 @@ class ShellBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
 
             account.goto(f"{self.live_server_url}/orient/sources/documents/")
             csrf = account.locator('meta[name="csrf-token"]').get_attribute("content")
-            uploaded = account.request.post(
-                f"{self.live_server_url}/orient/sources/documents/upload",
-                headers={"X-CSRFToken": csrf},
-                multipart={"file": {"name": "private.csv", "mimeType": "text/csv", "buffer": b"region,total\nNorth,10\n"}},
-            )
+            account.get_by_role("button", name="Add document", exact=True).click()
+            upload_dialog = account.get_by_role("dialog", name="Add documents")
+            expect(upload_dialog).to_be_visible()
+            with account.expect_response(lambda response: response.url.endswith("/sources/documents/upload")) as upload:
+                upload_dialog.locator("#upload-input").set_input_files(
+                    {"name": "private.csv", "mimeType": "text/csv", "buffer": b"region,total\nNorth,10\n"}
+                )
+            uploaded = upload.value
             self.assertEqual(uploaded.status, 201)
-            account.reload()
+            document_key = uploaded.json()["uploaded"]["key"]
+            upload_dialog.get_by_role("button", name="Close", exact=True).click()
             expect(account.locator("#documents-files")).to_contain_text("private.csv")
+            expect(account.get_by_role("meter", name="Free storage space")).to_be_visible()
+
             account.goto(f"{self.live_server_url}/orient/boards/pinned/")
             expect(account.locator("h1")).to_have_text("Pinned views")
-            expect(account.locator("#ask, #scope-card, #thread")).to_have_count(0)
-            expect(account.get_by_text("No saved views")).to_be_visible()
+            expect(account.locator("#ask, #thread")).to_have_count(0)
+            account.get_by_role("button", name="Scope", exact=True).click()
+            shelf = account.get_by_role("dialog", name="Pinned views")
+            expect(shelf.get_by_text("No saved views")).to_be_visible()
+            expect(shelf.get_by_text("ABOS data")).to_have_count(0)
 
             interaction = "browser-pin"
             completion = Completion(json.dumps({
@@ -116,7 +125,7 @@ class ShellBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
                 answer = account.request.post(
                     f"{self.live_server_url}/orient/ask/query", headers={"X-CSRFToken": csrf},
                     data={"question": "Show revenue by region.", "interaction": interaction,
-                          "integration": uploaded.json()["uploaded"]["key"]},
+                          "integration": document_key},
                 )
                 self.assertEqual(answer.status, 200)
                 pin = account.request.post(
@@ -125,10 +134,12 @@ class ShellBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
                 )
                 self.assertEqual(pin.status, 201)
                 account.reload()
-                account.get_by_role("button", name="Show revenue by region.", exact=True).click()
+                account.get_by_role("button", name="Scope", exact=True).click()
+                shelf.get_by_role("button", name="Show revenue by region.", exact=True).click()
                 result = account.locator("#pinned-result")
                 expect(result.get_by_role("cell", name="North")).to_be_visible()
-                account.get_by_role("button", name="Remove saved view: Show revenue by region.").click()
+                account.get_by_role("button", name="Scope", exact=True).click()
+                shelf.get_by_role("button", name="Remove saved view: Show revenue by region.").click()
                 expect(result).to_be_hidden()
                 expect(account.get_by_text("No saved views")).to_be_visible()
                 model.assert_called_once()
@@ -179,6 +190,24 @@ class ShellBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
             expect(scope.get_by_text("App Integrations")).to_be_visible()
             expect(scope.get_by_text("Documents", exact=True)).to_be_visible()
             expect(scope.get_by_text("Pinned views", exact=True)).to_have_count(0)
+            expect(scope.get_by_role("button", name="Add document", exact=True)).to_be_visible()
+            gauge = scope.evaluate("""card => {
+                const list = card.querySelector("#documents-files");
+                const gauge = card.querySelector("#upload-gauge");
+                const bottom = gauge.getBoundingClientRect().bottom;
+                for (let i = 0; i < 50; i++) {
+                    const row = document.createElement("div");
+                    row.className = "src doc";
+                    row.textContent = "Document " + i;
+                    list.append(row);
+                }
+                list.scrollTop = list.scrollHeight;
+                return {scrollTop: list.scrollTop, before: bottom, after: gauge.getBoundingClientRect().bottom,
+                    listBottom: list.getBoundingClientRect().bottom, gaugeTop: gauge.getBoundingClientRect().top};
+            }""")
+            self.assertGreater(gauge["scrollTop"], 0, gauge)
+            self.assertAlmostEqual(gauge["before"], gauge["after"], delta=1)
+            self.assertGreaterEqual(gauge["gaugeTop"], gauge["listBottom"])
             account.keyboard.press("Escape")
             self.assertTrue(account.locator("#dock").evaluate("""dock => {
                 const page = dock.closest("main");

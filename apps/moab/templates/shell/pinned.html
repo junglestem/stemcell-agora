@@ -3,10 +3,15 @@
 {% block title %}Pinned views · Agora{% endblock %}
 {% block content %}
 <h1>Pinned views</h1>
-<div id="pinned-views" class="selector-views" data-pins="{% url 'shell:pin_create' %}" data-rerun="{% url 'shell:rerun' %}">
-  {% for v in pins %}{% include "shell/_view_card.html" %}{% endfor %}
-  <p id="views-empty"{% if pins %} hidden{% endif %}>No saved views</p>
-</div>
+<button type="button" id="open-scope" aria-haspopup="dialog" aria-controls="scope-card">Scope</button>
+<dialog id="scope-card" class="shell-detail" aria-labelledby="scope-card-title">
+  <header><form method="dialog"><button type="submit" aria-label="Close scope">×</button></form></header>
+  <h2 id="scope-card-title">Pinned views</h2>
+  <div id="pinned-views" class="selector-views" data-pins="{% url 'shell:pin_create' %}" data-rerun="{% url 'shell:rerun' %}">
+    {% for v in pins %}{% include "shell/_view_card.html" %}{% endfor %}
+    <p id="views-empty"{% if pins %} hidden{% endif %}>No saved views</p>
+  </div>
+</dialog>
 <div id="status" role="status"></div>
 <section id="pinned-result" aria-live="polite" hidden></section>
 <script src="{% static 'shell/pins.js' %}" defer></script>

@@ -262,6 +262,7 @@
 
     function run(view) {
       if (!window.MoabShell || !window.MoabShell.openPin) return;
+      views.closest("dialog").close();
       window.MoabShell.openPin(view.dataset.key, labelOf(view).textContent);
     }
 

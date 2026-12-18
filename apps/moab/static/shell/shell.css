@@ -24,7 +24,7 @@
 #scope-card .scope-baseline { display:flex; align-items:center; width:100%; min-height:44px; margin:0 0 8px; padding:8px 12px; border:1px solid transparent; border-radius:8px; background:transparent; color:var(--text); font:inherit; font-weight:650; text-align:start; }
 #scope-card .scope-baseline[aria-current="true"] { background:var(--sel-bg); border-color:var(--focus-ring); }
 #scope-card .scope-baseline:hover { background:var(--bubble); }
-#scope-card .selector-grid, #scope-card .doc-grid { display:flex; flex-direction:column; align-items:stretch; gap:2px; padding:0 0 12px; }
+#scope-card .selector-grid { display:flex; flex-flow:column nowrap; align-items:stretch; gap:2px; padding:0 0 12px; }
 #scope-card .src { width:100%; max-width:none; flex-direction:row; justify-content:flex-start; align-items:center; gap:12px; min-height:44px; padding:8px 12px; border-radius:8px; text-align:start; cursor:pointer; }
 #scope-card .src img, #scope-card .src .mono, #scope-card .src .doc-icon { width:24px; height:24px; }
 .ctx-tile { --cat:var(--s0); position:relative; flex:none; box-sizing:border-box; max-width:100%; min-height:2.75rem; margin:0; padding:.4rem 2rem; display:flex; align-items:center; justify-content:center; text-align:center; border:1px solid var(--cat); border-radius:10px; background:color-mix(in srgb, var(--cat) 20%, var(--panel)); color:var(--text); font-size:.85rem; line-height:1.25; }
@@ -449,15 +449,14 @@ body.help-open { overflow:hidden; }
 .upload-results .upload-working { color:var(--muted); }
 
 /* Board tools stay within the page. Opening one does not cover navigation. */
-#selector.selector, #documents.documents {
+#selector.selector {
   position: static;
   width: auto;
   margin: 0 0 16px;
   background: transparent;
   padding: 0;
 }
-#selector .selector-clip, #documents .mb-clip,
-#selector .selector-assembly, #documents .mb-assembly {
+#selector .selector-clip, #selector .selector-assembly {
   position: static;
   display: flex;
   flex-direction: column-reverse;
@@ -467,7 +466,7 @@ body.help-open { overflow:hidden; }
   overflow: visible;
   pointer-events: auto;
 }
-#selector-panel, #documents-panel {
+#selector-panel {
   position: static;
   width: 100%;
   max-width: none;
@@ -480,10 +479,10 @@ body.help-open { overflow:hidden; }
   box-shadow: none;
   overflow: auto;
 }
-#selector-panel[hidden], #documents-panel[hidden] { display: none; }
+#selector-panel[hidden] { display: none; }
 .selector-label { margin: 8px 12px 4px; font-weight: 600; }
-#selector .selector-tabrow, #documents .mb-tabcol { display: block; width: auto; }
-#selector-tab, #documents-tab {
+#selector .selector-tabrow { display: block; width: auto; }
+#selector-tab {
   width: auto;
   height: auto;
   border: 1px solid var(--line);
@@ -492,7 +491,7 @@ body.help-open { overflow:hidden; }
   padding: 8px 12px;
   box-shadow: none;
 }
-#selector .selector-tray, #documents .doc-tray {
+#selector .selector-tray {
   background: var(--panel);
   border: 0;
   box-shadow: none;
@@ -537,3 +536,15 @@ body.help-open { overflow:hidden; }
 .chart-hover[hidden] { display: none; }
 .chart-hover > span:first-child { width: 10px; height: 10px; border-radius: 3px; background: var(--accent); }
 .chart-hover > strong { margin-inline-start: auto; }
+
+#scope-card[open]:has(#documents) { display:flex; flex-direction:column; }
+#scope-card:has(#documents) > :is(header, h2, .scope-baseline) { flex:none; }
+#scope-card:has(#documents) > #selector { flex:0 1 auto; max-height:40%; overflow:auto; }
+#documents { flex:1; min-height:10rem; display:flex; flex-direction:column; }
+#documents-panel { flex:1; min-height:0; display:flex; flex-direction:column; gap:8px; }
+#documents-panel > :is(h3, button, .upload-gauge) { flex:none; }
+#add-document { align-self:start; }
+#documents-files { flex:1; min-height:0; overflow:auto; }
+#documents-files > .doc { flex:none; }
+#upload-dialog { width:100%; height:100%; max-width:none; max-height:none; margin:0; border:0; }
+#upload-dialog:not([open]) { display:none; }

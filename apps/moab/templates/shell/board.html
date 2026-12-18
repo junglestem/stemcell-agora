@@ -1,6 +1,10 @@
 {% extends "shell/base.html" %}
 {% load static %}
 {% block title %}{{ board_title }} · Agora{% endblock %}
+{% block head %}
+{{ block.super }}
+<link rel="stylesheet" href="{% static 'canopy/registry.css' %}">
+{% endblock %}
 {% block pageclass %}analytics-page{% endblock %}
 {% block content %}
 <h1>{{ board_title }}</h1>

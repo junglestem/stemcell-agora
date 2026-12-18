@@ -538,8 +538,8 @@ body.help-open { overflow:hidden; }
 #scope-card:has(#documents) > #selector { flex:0 1 auto; max-height:40%; overflow:auto; }
 #documents { flex:1; min-height:10rem; display:flex; flex-direction:column; }
 #documents-panel { flex:1; min-height:0; display:flex; flex-direction:column; gap:8px; }
-#documents-panel > :is(h3, button, .upload-gauge) { flex:none; }
-#add-document { align-self:start; }
+#documents-panel > :is(h3, .registry-add, .upload-gauge) { flex:none; }
+#documents-panel > .registry-add { align-self:start; }
 #documents-files { flex:1; min-height:0; overflow:auto; }
 #documents-files > .doc { flex:none; }
 #upload-dialog { width:100%; height:100%; max-width:none; max-height:none; margin:0; border:0; }

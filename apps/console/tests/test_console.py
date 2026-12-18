@@ -47,6 +47,16 @@ class ChromeTests(ConsoleBase):
                        'title="Monitor &amp; Manage"', 'title="Health &amp; Events"',
                        'title="Configure"', 'title="Organizations"', 'title="Get Help"'):
             self.assertIn(marker, body)
+        collapse = re.search(r'<button id="shell-collapse".*?</button>', body, re.S).group(0)
+        self.assertIn(">Collapse<", collapse)
+        self.assertIn('aria-label="Collapse"', collapse)
+        self.assertIn('title="Collapse"', collapse)
+        self.assertNotIn("navigation", collapse)
+        from django.contrib.staticfiles import finders
+        script = open(finders.find("core/shell.js")).read()
+        self.assertNotIn("Collapse navigation", script)
+        self.assertNotIn("Expand navigation", script)
+        self.assertIn('collapsed ? "Expand" : "Collapse"', script)
         self.assertNotIn(">Teams<", body)
         sidebar = body[body.index('aria-label="Primary"'):body.index("</aside>")]
         for marker in ('title="Observe"', 'title="Orient"', 'title="System"',
@@ -698,6 +708,9 @@ class CompanyAndSiteLinkTests(ConsoleBase):
         self.assertIn('aria-current="true"', baseline.group(0))
         self.assertIn(">ABOS data<", body)
         self.assertNotIn('id="context-tiles"', body)
+        self.assertIn("canopy/registry.css", body)
+        self.assertRegex(body, r'<button type="button" class="registry-add" id="add-document" aria-haspopup="dialog" aria-controls="upload-dialog">Add document</button>')
+        self.assertNotIn("primary", body[body.index('id="add-document"') - 80:body.index('id="add-document"') + 40])
 
     def test_a_clients_grant_row_names_the_company_its_site_sits_under(self):
         w = self.w

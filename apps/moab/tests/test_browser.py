@@ -55,6 +55,16 @@ class ShellBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
             expect(account.locator("#shell-search").get_by_role("link", name="Devices", exact=False)).to_be_visible()
             search.press("Enter")
             expect(account.locator("h1")).to_contain_text("Devices")
+            device_add = account.locator("main .registry-add > summary")
+            expect(device_add).to_have_text("Add device")
+            device_style = device_add.evaluate("""el => {
+                const style = getComputedStyle(el);
+                return {
+                    fontWeight: style.fontWeight, cursor: style.cursor,
+                    backgroundColor: style.backgroundColor, borderTopWidth: style.borderTopWidth,
+                    paddingTop: style.paddingTop, paddingLeft: style.paddingLeft, fontSize: style.fontSize,
+                };
+            }""")
             account.locator(".shell-navigation").get_by_role("link", name="Gateways", exact=True).click()
             expect(account.locator("h1")).to_contain_text("Gateways")
             account.wait_for_load_state()
@@ -107,7 +117,20 @@ class ShellBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
                 "integrations => integrations.nextElementSibling.id === 'documents'"
             ))
             csrf = account.locator('meta[name="csrf-token"]').get_attribute("content")
-            account.get_by_role("button", name="Add document", exact=True).click()
+            add_document = account.get_by_role("button", name="Add document", exact=True)
+            document_style = add_document.evaluate("""el => {
+                const style = getComputedStyle(el);
+                return {
+                    fontWeight: style.fontWeight, cursor: style.cursor,
+                    backgroundColor: style.backgroundColor, borderTopWidth: style.borderTopWidth,
+                    paddingTop: style.paddingTop, paddingLeft: style.paddingLeft, fontSize: style.fontSize,
+                    tag: el.tagName, className: el.className,
+                };
+            }""")
+            self.assertEqual(document_style.pop("tag"), "BUTTON")
+            self.assertIn("registry-add", document_style.pop("className"))
+            self.assertEqual(document_style, device_style)
+            add_document.click()
             upload_dialog = account.get_by_role("dialog", name="Add documents")
             expect(upload_dialog).to_be_visible()
             with account.expect_response(lambda response: response.url.endswith("/sources/documents/upload")) as upload:

@@ -7,7 +7,20 @@
 .registry-nav { margin-block: 1rem; }
 .registry-nav [aria-current="page"] { font-weight: 700; }
 .registry-add { margin-block: 1rem; }
-.registry-add summary { width: fit-content; cursor: pointer; font-weight: 600; }
+.registry-add summary,
+button.registry-add { width: fit-content; cursor: pointer; font-weight: 600; }
+button.registry-add {
+  background: transparent;
+  color: inherit;
+  border: 0;
+  border-radius: 0;
+  padding: 0;
+  box-shadow: none;
+  min-height: 0;
+  font: inherit;
+  font-weight: 600;
+  line-height: inherit;
+}
 .registry-add form { margin-block: .75rem; }
 .registry-table { overflow-x: auto; border: 1px solid var(--line); border-radius: 10px; }
 .registry-table table { border-collapse: collapse; width: 100%; }

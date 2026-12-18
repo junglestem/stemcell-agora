@@ -60,7 +60,7 @@
   function setCollapsed(collapsed) {
     frame.toggleAttribute("data-collapsed", collapsed);
     collapse.setAttribute("aria-expanded", String(!collapsed));
-    const label = collapsed ? "Expand navigation" : "Collapse navigation";
+    const label = collapsed ? "Expand" : "Collapse";
     collapse.setAttribute("aria-label", label);
     collapse.title = label;
   }

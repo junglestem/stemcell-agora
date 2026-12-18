@@ -15,8 +15,9 @@ What each audience is shown (REACH below) is a projection of that one answer:
 Outside its reach a user has an empty `tier` ("") and empty `rights`: no entitlement (see `entitled`), whatever else is stored for them.
 
 `grants` stays as it was: the audience app's own stored roles, inheritance expanded. Nothing grants those roles any more and they add no
-node to `rights` and entitle nobody (there is no migration of rows stored before Option A). Kernel roles never appear in `grants`. A
-deactivated user, or one with no active membership, gets an empty `grants`, an empty `tier` and empty `rights`.
+node to `rights` and entitle nobody. `moab.owner` is not among them: `access.0005` deletes those grants (stemcell-agora#145). The other
+rows stored before Option A are not migrated. Kernel roles never appear in `grants`. A deactivated user, or one with no active membership,
+gets an empty `grants`, an empty `tier` and empty `rights`.
 """
 from apps.access import services as access
 

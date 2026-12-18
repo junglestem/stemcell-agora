@@ -114,7 +114,7 @@ class LegacyInstanceUpgradeTests(TestCase):
         for u in (owner, support, named):
             self.Membership.objects.create(user=u, tenant=tenant)
         self.Grant.objects.create(user=owner, node=root, role="agora.platform_admin")
-        self.Grant.objects.create(user=owner, node=root, role="moab.owner")
+        self.Grant.objects.create(user=owner, node=root, role="moab.operator")
         self.Grant.objects.create(user=support, node=root, role="agora.platform_support")
         self.Grant.objects.create(user=named, node=root, role="agora.tenant_admin")
         return tenant, root, owner, support, named
@@ -131,7 +131,7 @@ class LegacyInstanceUpgradeTests(TestCase):
         self.assertTrue(self.Node.objects.get(pk=root.pk).is_active)
         self.assertEqual(self.Membership.objects.filter(tenant=tenant, is_active=True).count(), 3)  # every membership intact
         roles = lambda u: sorted(self.Grant.objects.filter(user=u).values_list("role", flat=True))  # noqa: E731
-        self.assertEqual(roles(owner), ["agora.tenant_owner", "moab.owner"])  # platform_admin -> tenant_owner; the module role untouched
+        self.assertEqual(roles(owner), ["agora.tenant_owner", "moab.operator"])  # platform_admin -> tenant_owner; the module role untouched
         self.assertEqual(roles(support), [])  # support loses the grant and gets nothing in its place, keeps the membership
         self.assertEqual(roles(named), ["agora.tenant_admin"])
         self.assertFalse(self.Grant.objects.filter(role__in=MIGRATION.REMOVED_ROLES).exists())
@@ -241,16 +241,18 @@ class RestoreSoleTenantTests(TestCase):
         call_command("restore_sole_tenant", *args, stdout=out)
         return out.getvalue()
 
-    def retired_sole_tenant(self, *, support=True, name="jungleSTEM"):
+    def retired_sole_tenant(self, *, support=True, name="jungleSTEM", extra=()):
         tenant, root = tenancy.create_tenant(name, "platform")
         owner, sam, nina, gone = (accounts.create_user(e, e.split("@")[0], testkit.PASSWORD) for e in ("owner@jungle.example", "sam@jungle.example", "nina@jungle.example", "gone@jungle.example"))
         for u in (owner, sam, nina, gone):
             accounts.add_membership(u, tenant)
         Grant.objects.create(user=owner, node=root, role="agora.platform_admin")
-        Grant.objects.create(user=owner, node=root, role="moab.owner")
+        Grant.objects.create(user=owner, node=root, role="moab.operator")
         if support:
             Grant.objects.create(user=sam, node=root, role="agora.platform_support")
         Grant.objects.create(user=nina, node=root, role="agora.tenant_admin")
+        for role in extra:
+            Grant.objects.create(user=owner, node=root, role=role)
         accounts.end_membership(gone, tenant)  # left before the migration ran: must not come back
         MIGRATION.retire_tenants(live_apps, [tenant.pk])
         self.assertFalse(tenancy.get_tenant(slug="platform").is_active)
@@ -269,13 +271,13 @@ class RestoreSoleTenantTests(TestCase):
         self.assertEqual((tenant.slug, tenant.is_active, tenancy.root_of(tenant).is_active), ("junglestem", True, True))
         self.assertEqual({m.user.email for m in accounts.members_of(tenant, active_only=True)}, {"owner@jungle.example", "sam@jungle.example", "nina@jungle.example"})
         self.assertFalse(accounts.has_active_membership(gone, tenant))
-        self.assertEqual(sorted(Grant.objects.filter(user=owner).values_list("role", flat=True)), ["agora.tenant_owner", "moab.owner"])
+        self.assertEqual(sorted(Grant.objects.filter(user=owner).values_list("role", flat=True)), ["agora.tenant_owner", "moab.operator"])
         self.assertEqual(list(Grant.objects.filter(user=nina).values_list("role", flat=True)), ["agora.tenant_admin"])
         self.assertFalse(Grant.objects.filter(user=sam).exists())  # platform support is not restored
         self.assertIn("agora.platform_support", output)  # ...and the operator is told so
         # what the issue's manual repair verified: the owner has real authority again, and the owner role reaches the module feed
         self.assertTrue(access.authority(owner).has_permission(tenancy.root_of(tenant), "identity.accounts.manage"))
-        self.assertIn("moab.owner", str(access.effective_grants(owner, "moab")))
+        self.assertIn("moab.operator", str(access.effective_grants(owner, "moab")))
 
     def test_every_restoring_change_is_audited_actor_less_through_the_command(self):
         tenant, root, owner, sam, nina, gone = self.retired_sole_tenant()
@@ -289,8 +291,16 @@ class RestoreSoleTenantTests(TestCase):
         for r in rows:
             self.assertEqual((r.actor_id, r.detail["via"], r.detail["issue"], r.tenant_id), (None, "management command", "stemcell-agora#32", tenant.pk))
         self.assertEqual(
-            {r.role for r in rows if r.action == "grant.add"}, {"agora.tenant_owner", "moab.owner", "agora.tenant_admin"}
+            {r.role for r in rows if r.action == "grant.add"}, {"agora.tenant_owner", "moab.operator", "agora.tenant_admin"}
         )
+
+    def test_restoring_the_retired_tenant_does_not_bring_moab_owner_back(self):
+        tenant, root, owner, sam, nina, gone = self.retired_sole_tenant(extra=("moab.owner",))
+        output = self.run_command()
+        self.assertIn("not restored: moab.owner for owner@jungle.example: the user, node or role no longer exists", output)
+        self.assertFalse(Grant.objects.filter(role="moab.owner").exists())
+        self.assertIn("moab.operator", str(access.effective_grants(owner, "moab")))
+        self.assertTrue(access.authority(owner).has_permission(tenancy.root_of(tenant), "identity.accounts.manage"))
 
     def test_re_running_changes_nothing_and_never_undoes_a_later_revoke(self):
         tenant, root, owner, sam, nina, gone = self.retired_sole_tenant()

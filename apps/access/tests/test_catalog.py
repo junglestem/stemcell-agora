@@ -107,7 +107,7 @@ class CatalogInvariantTests(SimpleTestCase):
             self.assertTrue(key.startswith(role.module + "."))
 
     def test_the_removed_roles_are_gone(self):
-        for key in ("agora.locations_manager", "agora.locations_viewer"):
+        for key in ("agora.locations_manager", "agora.locations_viewer", "moab.owner"):
             self.assertIsNone(self.catalog.role(key))
 
     def test_the_detector_catches_each_broken_shape(self):

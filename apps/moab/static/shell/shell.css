@@ -11,18 +11,21 @@
 .board-description { margin:0; color:var(--muted); font-size:.9rem; }
 .board-embed { width:100%; height:min(34rem, 70vh); border:1px solid var(--line); border-radius:10px; background:var(--panel); }
 /* the conversation */
+.analytics-page { display:flex; flex-direction:column; }
+.analytics-page .ask-row { flex-wrap:wrap; }
+.analytics-page .ask { min-width:min(100%, 13rem); }
 .thread { flex:1; width:100%; max-width:56rem; margin:0 auto; padding:1rem 1.25rem 1.5rem; display:flex; flex-direction:column; gap:1.1rem; }
 /* the question box, anchored at the bottom */
 .dock { position:sticky; bottom:0; background:linear-gradient(to top, var(--bg) 70%, transparent); padding:0 1.25rem calc(.9rem + env(safe-area-inset-bottom)); }
 .ask-row { max-width:56rem; margin:0 auto; display:flex; align-items:center; gap:.6rem; }
 .ask-row .ask { flex:1 1 auto; max-width:none; margin:0; }
 #open-scope, #clear-board { flex:none; min-height:3.5rem; padding:0 .9rem; border:1px solid var(--line); border-radius:10px; background:var(--panel); color:var(--text); }
-#scope-card { overflow:auto; }
+#scope-card { width:min(100vw, max(15rem, 21vw)); overflow:auto; }
 #scope-card .scope-baseline { display:flex; align-items:center; width:100%; min-height:44px; margin:0 0 8px; padding:8px 12px; border:1px solid transparent; border-radius:8px; background:transparent; color:var(--text); font:inherit; font-weight:650; text-align:start; }
 #scope-card .scope-baseline[aria-current="true"] { background:var(--sel-bg); border-color:var(--focus-ring); }
 #scope-card .scope-baseline:hover { background:var(--bubble); }
-#scope-card .selector-grid, #scope-card .doc-grid, #scope-card .selector-views { display:flex; flex-direction:column; align-items:stretch; gap:2px; padding:0 0 12px; }
-#scope-card .src, #scope-card .selector-views .view { width:100%; max-width:none; flex-direction:row; justify-content:flex-start; align-items:center; gap:12px; min-height:44px; padding:8px 12px; border-radius:8px; text-align:start; cursor:pointer; }
+#scope-card .selector-grid { display:flex; flex-flow:column nowrap; align-items:stretch; gap:2px; padding:0 0 12px; }
+#scope-card .src { width:100%; max-width:none; flex-direction:row; justify-content:flex-start; align-items:center; gap:12px; min-height:44px; padding:8px 12px; border-radius:8px; text-align:start; cursor:pointer; }
 #scope-card .src img, #scope-card .src .mono, #scope-card .src .doc-icon { width:24px; height:24px; }
 .ctx-tile { --cat:var(--s0); position:relative; flex:none; box-sizing:border-box; max-width:100%; min-height:2.75rem; margin:0; padding:.4rem 2rem; display:flex; align-items:center; justify-content:center; text-align:center; border:1px solid var(--cat); border-radius:10px; background:color-mix(in srgb, var(--cat) 20%, var(--panel)); color:var(--text); font-size:.85rem; line-height:1.25; }
 .ctx-tile[data-cat="app"] { --cat:var(--s0); }
@@ -92,13 +95,9 @@
 .src.dragging { opacity:.35; }
 .src.dropmark { border-color:var(--dt-ask-ink); background:color-mix(in srgb, var(--dt-ask-bg) 55%, transparent); }
 .src:focus-visible { outline-offset:-2px; }
-/* Saved views (#229 amendment; #292 cards): the viewer's pins as small rectangular cards under a second divider, wrapping in rows. A card shows the logo of EVERY source its view spans in a small row (a view can span several
-   sources, #287) with the view's title underneath; it is a rectangle with rounded corners, not a pill. Each logo sits on a tile tinted in its source's colour (--s0..--s7, picked by the server from the source's key, so a source
-   keeps its colour everywhere). #318: a card is a TILE: the same footprint (86px wide, the same padding, 12px corners, 40px icon area above the label) as the app and integration tiles around it; #444: with NO card background or edge
-   (a pin is a link that paints a saved view, not a selector, and a fill reads as selected), only its icon and label on the tray in the panel's text ink; the icon area holds the one logo at the tile's size, or a small row of them (smaller as there are more). Click runs one, hold its title to rename it in place,
-   press-and-move drags to swap two, the x removes it. The base .view rules below are also the help chips' (shell.js), which override the colours; the card rules are scoped to the panel. */
+/* Saved-view cards carry the title and source marks, with rename and remove controls. */
 .selector-views { display:flex; flex-wrap:wrap; gap:10px 6px; padding:6px 12px 14px; }  /* the tiles' own gap (.selector-grid), so the cards sit on the same grid */
-.view { display:inline-flex; align-items:center; gap:8px; max-width:100%; padding:7px 8px 7px 13px; border-radius:999px; cursor:grab; font-size:12.5px; line-height:1.3; color:var(--text);
+.view { display:inline-flex; align-items:center; gap:8px; max-width:100%; padding:7px 8px 7px 13px; border-radius:999px; cursor:pointer; font-size:12.5px; line-height:1.3; color:var(--text);
         background:color-mix(in srgb, var(--accent) 13%, transparent); border:1px solid color-mix(in srgb, var(--accent) 45%, transparent); }
 .selector-views .view { position:relative; display:flex; flex-direction:column; align-items:center; gap:7px; width:86px; padding:10px 4px 8px; border-radius:12px; border:1px solid transparent; background:transparent; color:var(--text); font-size:12px; line-height:1.3; text-align:center; }  /* #444: a pinned view is a link that paints a saved view, not a toggled selector, and a filled card reads as selected in this drawer: icon + label only, no card (the tile's footprint is kept, so the pins stay on the tiles' grid). Hover is the drawer's ordinary link hover, an underline on the title (below), never a fill. */
 .selector-views .view:hover .view-label { text-decoration:underline; }
@@ -112,14 +111,14 @@
 .view-mark .mono { font-size:calc(var(--m) * .4); font-weight:700; line-height:1; color:var(--text); }
 .selector-views .view-label { max-width:100%; display:block; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }  /* one line, like a tile's label (the full title is the label's own text, shown whole while renaming) */
 .selector-views .view-x { position:absolute; top:3px; right:3px; z-index:1; }  /* the x stays (#444); its colours are the base .view-x's, the panel's own text ink on the tray */
-.selector-views .view[data-state]:not([data-state="ok"]) .view-label { color:var(--muted); }
+.selector-views .view[data-state]:not([data-state="ok"], [data-state="ready"]) .view-label { color:var(--muted); }
 .selector-views .view-label:focus-visible { outline-color:var(--text); }
 .selector-views .view.renaming .view-label { white-space:normal; overflow-wrap:anywhere; border-bottom-color:var(--text); }  /* the editor shows the whole title, wrapping inside the tile's width */
 .view-label { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; cursor:pointer; }
 .view-label:focus-visible { outline:2px solid var(--accent); outline-offset:3px; border-radius:4px; }
 .view.renaming { cursor:text; }
 .view.renaming .view-label { overflow:visible; text-overflow:clip; outline:none; border-bottom:1px dashed var(--accent); cursor:text; min-width:2ch; }
-.view[data-state]:not([data-state="ok"]) .view-label { color:var(--muted); text-decoration:line-through; text-decoration-color:color-mix(in srgb, var(--muted) 60%, transparent); }
+.view[data-state]:not([data-state="ok"], [data-state="ready"]) .view-label { color:var(--muted); text-decoration:line-through; text-decoration-color:color-mix(in srgb, var(--muted) 60%, transparent); }
 .view.dragging { opacity:.35; }
 .view.dropmark { border-color:var(--accent); }
 .selector-views .view.dropmark { border-color:var(--text); }
@@ -407,7 +406,7 @@ body.help-open { overflow:hidden; }
 .doc-grid { gap:12px 6px; }
 .doc-grid .src.doc { width:96px; min-height:116px; padding:12px 4px 8px; gap:5px; position:relative; cursor:pointer; justify-content:flex-start; }
 .doc-grid .src.doc[aria-pressed="false"] { opacity:.8; }  /* documents start off like integrations, but a whole drawer at .55 reads as disabled */
-.doc-meta { font-size:10.5px; line-height:1.2; color:var(--muted); }
+.doc-meta { flex:none; font-size:10.5px; line-height:1.2; color:var(--muted); }
 .src.doc[aria-pressed="true"] .doc-meta { color:var(--dt-ask-ink); opacity:.78; }
 .src.doc .src-label { padding:0 2px; }
 /* The icon family: one portrait paper shape; the paper is paper in every theme (so it reads on the dark panel and on the composer-surface selection), the band takes the type's colour and the letters are white on it.
@@ -420,12 +419,8 @@ body.help-open { overflow:hidden; }
 .doc-fold { fill:var(--bubble); stroke:var(--field-line); stroke-width:1; stroke-linejoin:round; }
 .doc-band { fill:var(--doc-hue); }
 .doc-type { fill:var(--panel); font:700 7.4px/1 var(--font-ui); letter-spacing:.03em; }
-.doc-x { position:absolute; top:4px; width:18px; height:18px; padding:0; border:0; border-radius:50%; display:flex; align-items:center; justify-content:center; cursor:pointer; background:color-mix(in srgb, var(--text) 12%, transparent); color:var(--muted); }
-.doc-x { right:3px; }
-.doc-x:hover { background:color-mix(in srgb, var(--text) 24%, transparent); color:var(--text); border:0; }
-.doc-x svg { width:9px; height:9px; stroke-width:2.4; }
-.src.doc[aria-pressed="true"] .doc-x { background:color-mix(in srgb, var(--dt-ask-ink) 16%, transparent); color:var(--dt-ask-ink); }
-.src.doc[aria-pressed="true"] .doc-x:hover { background:color-mix(in srgb, var(--dt-ask-ink) 30%, transparent); }
+.doc-x { flex:none; width:24px; height:24px; margin-inline-start:auto; padding:0; border:0; box-shadow:none; display:flex; align-items:center; justify-content:center; cursor:pointer; background:transparent; color:var(--text); }
+.doc-x:hover { color:var(--accent); }
 .doc-x:focus-visible { outline:2px solid var(--accent); outline-offset:1px; }
 /* a pinned view's card marks a document source with its paper icon where an integration shows a logo */
 .view-mark.view-mark-doc { width:20px; height:26px; background:transparent; box-shadow:none; }
@@ -450,15 +445,14 @@ body.help-open { overflow:hidden; }
 .upload-results .upload-working { color:var(--muted); }
 
 /* Board tools stay within the page. Opening one does not cover navigation. */
-#selector.selector, #documents.documents, #dock.dock {
+#selector.selector {
   position: static;
   width: auto;
   margin: 0 0 16px;
   background: transparent;
   padding: 0;
 }
-#selector .selector-clip, #documents .mb-clip,
-#selector .selector-assembly, #documents .mb-assembly {
+#selector .selector-clip, #selector .selector-assembly {
   position: static;
   display: flex;
   flex-direction: column-reverse;
@@ -468,7 +462,7 @@ body.help-open { overflow:hidden; }
   overflow: visible;
   pointer-events: auto;
 }
-#selector-panel, #documents-panel {
+#selector-panel {
   position: static;
   width: 100%;
   max-width: none;
@@ -481,10 +475,10 @@ body.help-open { overflow:hidden; }
   box-shadow: none;
   overflow: auto;
 }
-#selector-panel[hidden], #documents-panel[hidden] { display: none; }
+#selector-panel[hidden] { display: none; }
 .selector-label { margin: 8px 12px 4px; font-weight: 600; }
-#selector .selector-tabrow, #documents .mb-tabcol { display: block; width: auto; }
-#selector-tab, #documents-tab {
+#selector .selector-tabrow { display: block; width: auto; }
+#selector-tab {
   width: auto;
   height: auto;
   border: 1px solid var(--line);
@@ -493,11 +487,12 @@ body.help-open { overflow:hidden; }
   padding: 8px 12px;
   box-shadow: none;
 }
-#selector .selector-tray, #documents .doc-tray {
+#selector .selector-tray {
   background: var(--panel);
   border: 0;
   box-shadow: none;
 }
+#dock.dock { margin-top:auto; background:var(--bg); z-index:2; }
 #dock .ctx-stack { display: flex; flex-wrap: wrap; gap: 8px; list-style: none; padding: 0; }
 #dock .ctx-stack[hidden] { display: none; }
 #dock .ask { border-radius: 10px; box-shadow: none; margin: 0; }
@@ -537,3 +532,15 @@ body.help-open { overflow:hidden; }
 .chart-hover[hidden] { display: none; }
 .chart-hover > span:first-child { width: 10px; height: 10px; border-radius: 3px; background: var(--accent); }
 .chart-hover > strong { margin-inline-start: auto; }
+
+#scope-card[open]:has(#documents) { display:flex; flex-direction:column; }
+#scope-card:has(#documents) > :is(header, h2, .scope-baseline) { flex:none; }
+#scope-card:has(#documents) > #selector { flex:0 1 auto; max-height:40%; overflow:auto; }
+#documents { flex:1; min-height:10rem; display:flex; flex-direction:column; }
+#documents-panel { flex:1; min-height:0; display:flex; flex-direction:column; gap:8px; }
+#documents-panel > :is(h3, .registry-add, .upload-gauge) { flex:none; }
+#documents-panel > .registry-add { align-self:start; }
+#documents-files { flex:1; min-height:0; overflow:auto; }
+#documents-files > .doc { flex:none; }
+#upload-dialog { width:100%; height:100%; max-width:none; max-height:none; margin:0; border:0; }
+#upload-dialog:not([open]) { display:none; }

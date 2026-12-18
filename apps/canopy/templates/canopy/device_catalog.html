@@ -1,6 +1,4 @@
 <nav class="registry-nav" aria-label="Device catalog">
   <a href="{% url 'canopy_registry' 'devices' %}"{% if section == "devices" %} aria-current="page"{% endif %}>Devices</a>
   <a href="{% url 'canopy_registry' 'device-types' %}"{% if section == "device-types" %} aria-current="page"{% endif %}>Device types</a>
-  <a href="{% url 'admin_gateways_view' %}"{% if section == "gateways" %} aria-current="page"{% endif %}>Gateways</a>
-  <a href="{% url 'canopy_registry' 'sensors' %}"{% if section == "sensors" %} aria-current="page"{% endif %}>Sensors</a>
 </nav>

@@ -1,11 +1,14 @@
 """Signed-in shell route and interaction regression."""
+import json
 from importlib.util import find_spec
 from shutil import which
 from unittest import skipUnless
+from unittest.mock import patch
 
 from django.conf import settings
 from django.contrib.staticfiles.testing import StaticLiveServerTestCase
 from django.core.management import call_command
+from django.db import connections
 from django.test import override_settings
 
 from apps.canopy import services as canopy
@@ -15,11 +18,16 @@ from config.testkit import PASSWORD, RealCommitTestCase, World
 @skipUnless(find_spec("playwright"), "Playwright is required for the browser regression")
 @override_settings(ALLOWED_HOSTS=["localhost"], SESSION_COOKIE_SECURE=False, CSRF_COOKIE_SECURE=False)
 class ShellBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
+    @override_settings(COMPOSER_API_KEY="test-key", COMPOSER_MODEL="test/model")
     def test_signed_in_navigation_search_and_documents(self):
         from playwright.sync_api import expect, sync_playwright
 
+        from apps.moab.composer_client import Completion
+
         fixture = World()
         call_command("seed_collector_config", org_node_id=fixture.acme_root.pk, verbosity=0)
+        with connections[settings.AGORA_DB_ALIAS].cursor() as cursor:
+            cursor.execute("UPDATE public.collector_integration SET enabled = true WHERE integration_key = %s", ["websites"])
         canopy.create_gateway(fixture.olive, location_id=fixture.loc_north.pk, identifier="shell-gateway", name="shell-gateway")
         with sync_playwright() as playwright:
             browser = playwright.chromium.launch(executable_path=which("google-chrome"), args=["--no-sandbox"])
@@ -47,7 +55,17 @@ class ShellBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
             expect(account.locator("#shell-search").get_by_role("link", name="Devices", exact=False)).to_be_visible()
             search.press("Enter")
             expect(account.locator("h1")).to_contain_text("Devices")
-            account.get_by_role("navigation", name="Device catalog").get_by_role("link", name="Gateways", exact=True).click()
+            device_add = account.locator("main .registry-add > summary")
+            expect(device_add).to_have_text("Add device")
+            device_style = device_add.evaluate("""el => {
+                const style = getComputedStyle(el);
+                return {
+                    fontWeight: style.fontWeight, cursor: style.cursor,
+                    backgroundColor: style.backgroundColor, borderTopWidth: style.borderTopWidth,
+                    paddingTop: style.paddingTop, paddingLeft: style.paddingLeft, fontSize: style.fontSize,
+                };
+            }""")
+            account.locator(".shell-navigation").get_by_role("link", name="Gateways", exact=True).click()
             expect(account.locator("h1")).to_contain_text("Gateways")
             account.wait_for_load_state()
             account.get_by_role("link", name="View shell-gateway").click()
@@ -70,6 +88,7 @@ class ShellBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
             self.assertIn("/help/schema/", links)
             self.assertIn("/help/runbooks/", links)
             self.assertNotIn("/observe/connections/broker/", links)
+            self.assertNotIn("/orient/sources/documents/", links)
             self.assertGreaterEqual(len(links), 18)
             for path in sorted(links):
                 if not path.startswith("/"):
@@ -86,16 +105,95 @@ class ShellBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
             self.assertEqual(saved.value.status, 200)
             expect(account.locator("html")).to_have_attribute("data-theme", "dark")
 
-            account.goto(f"{self.live_server_url}/orient/sources/documents/")
+            for path in ("/orient/sources/documents/", "/orient/ask/documents/"):
+                self.assertEqual(account.goto(f"{self.live_server_url}{path}").status, 404)
+            account.goto(f"{self.live_server_url}/orient/boards/")
+            account.get_by_role("button", name="Scope", exact=True).click()
+            scope = account.get_by_role("dialog", name="Scope")
+            expect(scope.locator("#selector-integrations [data-key]")).to_have_count(1)
+            expect(scope.locator('#selector-integrations [data-key="websites"]')).to_be_visible()
+            expect(scope.locator("#selector-integrations button")).to_have_count(1)
+            self.assertTrue(scope.locator("#selector").evaluate(
+                "integrations => integrations.nextElementSibling.id === 'documents'"
+            ))
             csrf = account.locator('meta[name="csrf-token"]').get_attribute("content")
-            uploaded = account.request.post(
-                f"{self.live_server_url}/orient/sources/documents/upload",
-                headers={"X-CSRFToken": csrf},
-                multipart={"file": {"name": "private.csv", "mimeType": "text/csv", "buffer": b"region,total\nNorth,10\n"}},
-            )
+            add_document = account.get_by_role("button", name="Add document", exact=True)
+            document_style = add_document.evaluate("""el => {
+                const style = getComputedStyle(el);
+                return {
+                    fontWeight: style.fontWeight, cursor: style.cursor,
+                    backgroundColor: style.backgroundColor, borderTopWidth: style.borderTopWidth,
+                    paddingTop: style.paddingTop, paddingLeft: style.paddingLeft, fontSize: style.fontSize,
+                    tag: el.tagName, className: el.className,
+                };
+            }""")
+            self.assertEqual(document_style.pop("tag"), "BUTTON")
+            self.assertIn("registry-add", document_style.pop("className"))
+            self.assertEqual(document_style, device_style)
+            add_document.click()
+            upload_dialog = account.get_by_role("dialog", name="Add documents")
+            expect(upload_dialog).to_be_visible()
+            with account.expect_response(lambda response: response.url.endswith("/sources/documents/upload")) as upload:
+                upload_dialog.locator("#upload-input").set_input_files(
+                    {"name": "private.csv", "mimeType": "text/csv", "buffer": b"region,total\nNorth,10\n"}
+                )
+            uploaded = upload.value
             self.assertEqual(uploaded.status, 201)
-            account.reload()
+            document_key = uploaded.json()["uploaded"]["key"]
+            upload_dialog.get_by_role("button", name="Close", exact=True).click()
             expect(account.locator("#documents-files")).to_contain_text("private.csv")
+            expect(account.get_by_role("meter", name="Free storage space")).to_be_visible()
+
+            account.goto(f"{self.live_server_url}/orient/boards/pinned/")
+            expect(account.locator("h1")).to_have_text("Pinned views")
+            expect(account.locator("#ask, #thread")).to_have_count(0)
+            account.get_by_role("button", name="Scope", exact=True).click()
+            shelf = account.get_by_role("dialog", name="Pinned views")
+            expect(shelf.get_by_text("No saved views")).to_be_visible()
+            expect(shelf.get_by_text("ABOS data")).to_have_count(0)
+
+            interaction = "browser-pin"
+            completion = Completion(json.dumps({
+                "interpretation": "Revenue by region.",
+                "queries": [{"id": "sales", "entity": "data", "select": ["region", "total"]}],
+                "lang": 'root = Stack([d])\nd = DataTable("Sales", "sales", ["region", "total"])',
+            }), "test/model", 0, 0, 0, None)
+            with patch("apps.moab.composer_client.complete", return_value=completion) as model:
+                answer = account.request.post(
+                    f"{self.live_server_url}/orient/ask/query", headers={"X-CSRFToken": csrf},
+                    data={"question": "Show revenue by region.", "interaction": interaction,
+                          "integration": document_key},
+                )
+                self.assertEqual(answer.status, 200)
+                pin = account.request.post(
+                    f"{self.live_server_url}/orient/boards/pins", headers={"X-CSRFToken": csrf},
+                    data={"answer": answer.json()["feedback_token"], "interaction": interaction},
+                )
+                self.assertEqual(pin.status, 201)
+                account.reload()
+                account.get_by_role("button", name="Scope", exact=True).click()
+                shelf.get_by_role("button", name="Show revenue by region.", exact=True).click()
+                result = account.locator("#pinned-result")
+                expect(result.get_by_role("cell", name="North")).to_be_visible()
+                account.get_by_role("button", name="Scope", exact=True).click()
+                shelf.get_by_role("button", name="Remove saved view: Show revenue by region.").click()
+                expect(result).to_be_hidden()
+                expect(account.get_by_text("No saved views")).to_be_visible()
+                model.assert_called_once()
+
+
+            account.goto(f"{self.live_server_url}/orient/boards/")
+            account.get_by_role("button", name="Scope", exact=True).click()
+            with account.expect_response(lambda response: response.url.endswith("/remove")) as removal:
+                remove = scope.get_by_role("button", name="Delete document: private.csv", exact=True)
+                remove.hover()
+                expect(remove).to_have_css("background-color", "rgba(0, 0, 0, 0)")
+                expect(remove).to_have_css("border-top-width", "0px")
+                expect(remove).to_have_css("box-shadow", "none")
+                remove.click()
+            self.assertEqual(removal.value.status, 200)
+            expect(scope.get_by_text("private.csv")).to_have_count(0)
+
             guest = browser.new_page()
             for path in ("/", "/observe/registry/gateways/view", "/orient/boards/", "/settings/"):
                 guest.goto(f"{self.live_server_url}{path}")
@@ -131,6 +229,44 @@ class ShellBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
                 const faces = await document.fonts.load(`650 ${style.fontSize} Inter`, title.textContent);
                 return style.fontFamily.startsWith("Inter,") &&
                     faces.some(face => face.status === "loaded" && face.weight === "100 900");
+            }"""))
+
+            scope = account.locator("#scope-card")
+            account.get_by_role("button", name="Scope", exact=True).click()
+            width, previous_width = scope.evaluate("""card => [
+                card.getBoundingClientRect().width,
+                Math.min(innerWidth, Math.max(30 * parseFloat(getComputedStyle(document.documentElement).fontSize), innerWidth * 0.42)),
+            ]""")
+            self.assertAlmostEqual(width, previous_width / 2, delta=1)
+            baseline = scope.get_by_role("button", name="ABOS data")
+            expect(baseline).to_have_attribute("aria-current", "true")
+            expect(baseline.locator("svg, img")).to_have_count(0)
+            expect(scope.get_by_text("App Integrations")).to_be_visible()
+            expect(scope.get_by_text("Documents", exact=True)).to_be_visible()
+            expect(scope.get_by_text("Pinned views", exact=True)).to_have_count(0)
+            expect(scope.get_by_role("button", name="Add document", exact=True)).to_be_visible()
+            gauge = scope.evaluate("""card => {
+                const list = card.querySelector("#documents-files");
+                const gauge = card.querySelector("#upload-gauge");
+                const bottom = gauge.getBoundingClientRect().bottom;
+                for (let i = 0; i < 50; i++) {
+                    const row = document.createElement("div");
+                    row.className = "src doc";
+                    row.textContent = "Document " + i;
+                    list.append(row);
+                }
+                list.scrollTop = list.scrollHeight;
+                return {scrollTop: list.scrollTop, before: bottom, after: gauge.getBoundingClientRect().bottom,
+                    listBottom: list.getBoundingClientRect().bottom, gaugeTop: gauge.getBoundingClientRect().top};
+            }""")
+            self.assertGreater(gauge["scrollTop"], 0, gauge)
+            self.assertAlmostEqual(gauge["before"], gauge["after"], delta=1)
+            self.assertGreaterEqual(gauge["gaugeTop"], gauge["listBottom"])
+            account.keyboard.press("Escape")
+            self.assertTrue(account.locator("#dock").evaluate("""dock => {
+                const page = dock.closest("main");
+                const bottom = innerHeight - parseFloat(getComputedStyle(page).paddingBottom);
+                return Math.abs(dock.getBoundingClientRect().bottom - bottom) < 1;
             }"""))
 
             question = account.locator("#dock .ask #question")

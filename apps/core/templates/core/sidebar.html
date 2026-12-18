@@ -22,7 +22,7 @@
     <ul>{% for item in shell_primary %}{% include "core/nav_item.html" with item=item show_glyph=True only %}{% endfor %}</ul>
     <ul class="shell-bottom">{% for item in shell_bottom %}{% include "core/nav_item.html" with item=item show_glyph=True only %}{% endfor %}</ul>
   </nav>
-  <button id="shell-collapse" class="shell-link" type="button" aria-expanded="true" aria-label="Collapse navigation" title="Collapse navigation">{% include "core/icon.html" with icon="collapse" only %}<span>Collapse navigation</span></button>
+  <button id="shell-collapse" class="shell-link" type="button" aria-expanded="true" aria-label="Collapse" title="Collapse">{% include "core/icon.html" with icon="collapse" only %}<span>Collapse</span></button>
 </aside>
 <dialog id="shell-search" class="shell-search" aria-label="Search navigation">
   <div class="shell-search-field">

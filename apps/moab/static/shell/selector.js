@@ -3,7 +3,7 @@
   const drawers = [];  // every drawer on the page: the selector, and (#321) the Documents drawer
   const MAX_NAME = 60;  // the longest name a tile may be given (services.MAX_NAME)
   const HOLD_MS = 550, HOLD_SLOP = 4;  // how long a still press on a saved view's label takes to begin a rename, and how far a press may drift and still count as still
-  const SRC = ".src", ITEM = ".src, .view";
+  const SRC = ".src";
   const within = (event, selector) => (event.target && event.target.closest ? event.target.closest(selector) : null);
   const ready = (item) => item.dataset.state === "ready";
   const on = (item) => item.getAttribute("aria-pressed") === "true";
@@ -67,7 +67,7 @@
     if (!root) return null;
     const clip = document.getElementById(prefix + "-clip"), panel = document.getElementById(prefix + "-panel"), tab = document.getElementById(prefix + "-tab");
     const grids = Array.from(root.querySelectorAll("[data-group]"));
-    const items = (grid) => Array.from(grid.querySelectorAll(ITEM));
+    const items = (grid) => Array.from(grid.querySelectorAll(SRC));
     const mySources = () => grids.flatMap((grid) => Array.from(grid.querySelectorAll(SRC)));
     const CAP = Number(root.dataset.cap) || 0;  // 0: no cap; the one place the server says how many sources a question may span
     let open = false;
@@ -137,9 +137,8 @@
     let dragging = null;
     const sameRow = (item) => dragging && dragging !== item && dragging.parentElement === item.parentElement;
     root.addEventListener("dragstart", (event) => {
-      const item = within(event, ITEM);
+      const item = within(event, SRC);
       if (!item) return;
-      cancelHold();  // a press that moved is a drag, never a rename
       cancelTileHold();
       dragging = item;
       if (event.dataTransfer) { event.dataTransfer.effectAllowed = "move"; event.dataTransfer.setData("text/plain", item.dataset.key); }  // Firefox starts no drag without data
@@ -147,24 +146,24 @@
     });
     const clearMarks = () => root.querySelectorAll(".dropmark, .dragging").forEach((node) => node.classList.remove("dropmark", "dragging"));
     root.addEventListener("dragover", (event) => {
-      const item = within(event, ITEM);
+      const item = within(event, SRC);
       if (!item || !sameRow(item)) return;  // no drop outside the dragged item's own row
       event.preventDefault();
       item.classList.add("dropmark");
     });
     root.addEventListener("dragleave", (event) => {
-      const item = within(event, ITEM);
+      const item = within(event, SRC);
       if (item) item.classList.remove("dropmark");
     });
     root.addEventListener("drop", (event) => {
-      const item = within(event, ITEM);
+      const item = within(event, SRC);
       if (!item) return;
       event.preventDefault();
       item.classList.remove("dropmark");
       if (sameRow(item) && swap(dragging, item)) save();
     });
     root.addEventListener("keydown", (event) => {
-      const item = within(event, ITEM);
+      const item = within(event, SRC);
       if (!item || !event.altKey || event.ctrlKey || event.metaKey || event.shiftKey || (event.key !== "ArrowLeft" && event.key !== "ArrowRight")) return;
       const list = items(item.parentElement), at = list.indexOf(item), other = list[at + (event.key === "ArrowRight" ? 1 : -1)];
       event.preventDefault();
@@ -229,8 +228,32 @@
       beginTileRename(item);
     });
 
-    // ---- saved views ------------------------------------------------------------------------------------------------------------------------------------------------------
-    const views = document.getElementById(prefix + "-views"), emptyNote = document.getElementById("views-empty");
+    // ---- the drawer's handle for the page ---------------------------------------------------------------------------------------------------------------------------------
+    const self = { prefix, root, panel, clip, tab, grids, cap: CAP, sources: mySources, isOpen: () => open, setOpen };
+    drawers.push(self);
+    return self;
+  }
+
+  // Redraw one group's tiles from server-rendered HTML (the Documents drawer's file grid after an upload, or a delete, documents.js): which tiles are ON survives the redraw (a tile
+  // that is gone drops out of the selection, and that is saved), and the panel is re-measured.
+  function replaceGroup(group, html) {
+    for (const d of drawers) {
+      const grid = d.grids.find((g) => g.dataset.group === group);
+      if (!grid) continue;
+      const pressed = new Set(Array.from(grid.querySelectorAll(SRC)).filter(on).map((item) => item.dataset.key));
+      grid.innerHTML = html;
+      const kept = new Set();
+      for (const item of grid.querySelectorAll(SRC)) if (pressed.has(item.dataset.key)) { item.setAttribute("aria-pressed", "true"); kept.add(item.dataset.key); }
+      renderTiles();
+      if (kept.size !== pressed.size) save();  // a document that was on is gone
+      return true;
+    }
+    return false;
+  }
+
+  function mountPinnedViews() {
+    const views = document.getElementById("pinned-views"), emptyNote = document.getElementById("views-empty");
+    if (!views) return;
     const pins = () => window.MoabPins;
     const labelOf = (view) => view.querySelector(".view-label");
     const viewIsEditing = (view) => view.classList.contains("renaming");
@@ -239,7 +262,7 @@
 
     function run(view) {
       if (!window.MoabShell || !window.MoabShell.openPin) return;
-      setOpen(false);  // running a saved view rolls the panel up
+      views.closest("dialog").close();
       window.MoabShell.openPin(view.dataset.key, labelOf(view).textContent);
     }
 
@@ -257,7 +280,6 @@
       if (viewIsEditing(view)) return;
       const label = labelOf(view), original = label.textContent;
       view.classList.add("renaming");
-      view.draggable = false;
       label.contentEditable = "true";
       label.removeAttribute("role");
       label.focus();
@@ -271,7 +293,6 @@
         label.contentEditable = "false";
         label.setAttribute("role", "button");
         view.classList.remove("renaming");
-        view.draggable = true;
         const title = label.textContent.replace(/\s+/g, " ").trim().slice(0, 120);
         label.textContent = original;  // until the server has kept the new name, the old one stands
         if (!keep || !title || title === original) return;
@@ -290,7 +311,6 @@
     }
 
     function viewHandlers() {
-      if (!views) return;
       // One press per pointer. A single slot cannot tell two fingers apart: the second × overwrites it, and the first finger's release then settles the second press and leaves the first card undraggable (#506 review).
       const xPress = new Map();  // pointerId -> a primary press that started on that pointer's saved view's x
       const ateX = new Set();    // pointerIds whose following click must not run the view or remove: that pointer's pointerup already did, or the pointer left the x
@@ -311,8 +331,7 @@
         if (view) delete view.dataset.held;  // a fresh press: whatever an earlier hold left behind is over
         if (button && view && (event.button === undefined || event.button === 0)) {
           // The card is draggable, and a layout shift between down and up (the games drawer remeasuring a heading) moves the x out from under the pointer. The click is then retargeted and never removes. Capture the pointer and decide on pointerup from where the pointer itself is.
-          xPress.set(event.pointerId, { view, x: event.clientX, y: event.clientY, draggable: view.draggable });
-          view.draggable = false;
+          xPress.set(event.pointerId, { view, x: event.clientX, y: event.clientY });
           if (typeof button.setPointerCapture === "function" && event.pointerId !== undefined) {
             try { button.setPointerCapture(event.pointerId); } catch { /* the pointer ended already */ }
           }
@@ -329,7 +348,6 @@
       views.addEventListener("pointerup", (event) => {
         const press = endPress(event);
         if (!press || !press.view.isConnected) return;
-        press.view.draggable = press.draggable;
         const moved = Math.hypot(event.clientX - press.x, event.clientY - press.y) > HOLD_SLOP;
         ateX.add(event.pointerId);
         const id = event.pointerId;
@@ -338,8 +356,7 @@
         if (pins() && pins().remove) pins().remove(press.view.dataset.key);
       });
       views.addEventListener("pointercancel", (event) => {
-        const press = endPress(event);
-        if (press && press.view.isConnected) press.view.draggable = press.draggable;
+        endPress(event);
       });
       views.addEventListener("click", (event) => {
         const view = within(event, ".view");
@@ -368,81 +385,30 @@
     }
     viewHandlers();
 
-    // The shelf changed (a response pinned, a view removed or renamed, anywhere): draw the saved views to match. Views already here keep their places, new ones come last.
-    // A card's logo row (#292): one mark per source the view spans, copied from that source's own tile in the panel above (the same logo, or the monogram when it has none, and the same colour
-    // tint), so the cards always match the icons. A source with no tile here (one this viewer cannot see) draws nothing.
-    function marksFor(keys) {
-      const row = document.createElement("span");
-      row.className = "view-marks";
-      for (const key of Array.from(new Set(keys || []))) {
-        const tile = sources().find((item) => item.dataset.key === key);
-        if (!tile) continue;
-        const mark = document.createElement("span"), art = tile.querySelector("img"), mono = tile.querySelector(".mono"), paper = tile.querySelector(".doc-icon");
-        mark.className = "view-mark"; mark.dataset.hue = tile.dataset.hue || "7"; mark.dataset.source = key;
-        const label = tile.querySelector(".src-label");
-        if (label) mark.setAttribute("title", label.textContent);
-        if (paper) { mark.classList.add("view-mark-doc"); mark.append(paper.cloneNode(true)); }  // a document's mark is its own paper icon (#321)
-        else if (art) { const img = document.createElement("img"); img.src = art.getAttribute("src"); img.alt = ""; img.width = 16; img.height = 16; img.draggable = false; if (art.classList.contains("on-dark")) img.className = "on-dark"; mark.append(img); }
-        else if (mono) { const letters = document.createElement("span"); letters.className = "mono"; letters.setAttribute("aria-hidden", "true"); letters.textContent = mono.textContent; mark.append(letters); }
-      row.append(mark);
-      }
-      return row;
-    }
-    function drawViews(shelf) {
-      if (!views) return;
-      const mine = shelf;  // every pin files in the selector's Pinned Views (#425); the Documents drawer has no views container, so only the selector gets here
-      const byId = new Map(mine.map((pin) => [String(pin.id), pin]));
-      for (const view of Array.from(views.querySelectorAll(".view"))) {
+    pins().subscribe((shelf) => {
+      const byId = new Map(shelf.map((pin) => [String(pin.id), pin]));
+      for (const view of views.querySelectorAll(".view")) {
         const pin = byId.get(view.dataset.key);
         if (!pin) { view.remove(); continue; }
-        byId.delete(view.dataset.key);
         view.dataset.state = pin.state;
-        if (pin.note) view.setAttribute("title", pin.note); else view.removeAttribute("title");
-        if (!viewIsEditing(view) && labelOf(view).textContent !== pin.title) labelOf(view).textContent = pin.title;
+        if (pin.note) view.title = pin.note;
+        else view.removeAttribute("title");
+        if (!viewIsEditing(view)) labelOf(view).textContent = pin.title;
         view.querySelector(".view-x").setAttribute("aria-label", "Remove saved view: " + pin.title);
       }
-      for (const pin of byId.values()) {
-        const view = document.createElement("span"), label = document.createElement("span"), x = document.createElement("button");
-        view.className = "view"; view.draggable = true; view.dataset.key = String(pin.id); view.dataset.state = pin.state;
-        if (pin.note) view.setAttribute("title", pin.note);
-        label.className = "view-label"; label.setAttribute("role", "button"); label.setAttribute("tabindex", "0"); label.setAttribute("title", "Run this view. Hold to rename"); label.textContent = pin.title;
-        x.type = "button"; x.className = "view-x"; x.setAttribute("title", "Remove"); x.setAttribute("aria-label", "Remove saved view: " + pin.title);
-        x.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg>';
-        view.append(marksFor(pin.sources), label, x);
-        views.insertBefore(view, emptyNote);
-      }
-      if (emptyNote) emptyNote.hidden = mine.length > 0;
-    }
-    if (views && pins() && pins().subscribe) pins().subscribe(drawViews);
-
-    // ---- the drawer's handle for the page ---------------------------------------------------------------------------------------------------------------------------------
-    const self = { prefix, root, panel, clip, tab, grids, cap: CAP, sources: mySources, isOpen: () => open, setOpen };
-    drawers.push(self);
-    return self;
+      emptyNote.hidden = Boolean(views.querySelector(".view"));
+      const result = document.getElementById("pinned-result");
+      const active = byId.get(result.dataset.pin);
+      if (active) result.querySelector("h2").textContent = active.title;
+      else if (!result.hidden) window.MoabShell.closePin();
+    });
   }
 
-  // Redraw one group's tiles from server-rendered HTML (the Documents drawer's file grid after an upload, or a delete, documents.js): which tiles are ON survives the redraw (a tile
-  // that is gone drops out of the selection, and that is saved), and the panel is re-measured.
-  function replaceGroup(group, html) {
-    for (const d of drawers) {
-      const grid = d.grids.find((g) => g.dataset.group === group);
-      if (!grid) continue;
-      const pressed = new Set(Array.from(grid.querySelectorAll(SRC)).filter(on).map((item) => item.dataset.key));
-      grid.innerHTML = html;
-      const kept = new Set();
-      for (const item of grid.querySelectorAll(SRC)) if (pressed.has(item.dataset.key)) { item.setAttribute("aria-pressed", "true"); kept.add(item.dataset.key); }
-      renderTiles();
-      if (kept.size !== pressed.size) save();  // a document that was on is gone
-      return true;
-    }
-    return false;
-  }
-
+  mountPinnedViews();
   const selector = mount("selector");
   const documents = mount("documents");
   const panel = selector?.root.dataset.initialPanel || documents?.root.dataset.initialPanel;
-  const reveal = panel === "pinned" || panel === "source" || panel === "documents" || panel === "document_questions";
-  if (reveal) (selector || documents)?.setOpen(true);
+  if (panel === "source") (selector || documents)?.setOpen(true);
   const opener = document.getElementById("open-scope");
   const card = document.getElementById("scope-card");
   if (opener && card) opener.addEventListener("click", () => { if (!card.open) card.showModal(); });

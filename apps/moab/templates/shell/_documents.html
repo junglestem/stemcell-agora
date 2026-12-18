@@ -1,23 +1,19 @@
-{% load static %}
-<div id="documents" class="mb mb-left documents" data-open="true" data-side="left">
-  <div class="mb-clip" id="documents-clip">
-    <div class="mb-assembly">
-      <div id="documents-panel" class="mb-panel" role="group" aria-label="Documents">
-        <div class="drawer-body">
-        <section class="doc-tray">
-        <p class="selector-label" id="documents-label">Documents</p>
-        <div class="selector-grid doc-grid" id="documents-files" data-group="documents">{% include "shell/_documents_grid.html" with can_upload=documents.can_upload %}</div>
-        </section>
-        </div>
-        {% if documents.can_upload %}
-        <div id="upload-gauge" class="upload-gauge" role="meter" aria-label="Free storage space" aria-valuemin="0" aria-valuemax="{{ documents.usage.limit }}" aria-valuenow="{{ documents.usage.free }}" aria-valuetext="{{ documents.usage.free_text }} free of {{ documents.usage.limit_text }}"{% if documents.usage.low %} data-low{% endif %}>
-          <div class="upload-stack">
-            <div class="upload-bar" aria-hidden="true"><div id="upload-bar-fill" class="upload-bar-fill" style="width:{{ documents.usage.used_percent|stringformat:'.1f' }}%"></div></div>
-            <span id="upload-free" class="upload-free" aria-live="polite">{{ documents.usage.free_text }} free of {{ documents.usage.limit_text }}</span>
-          </div>
-        </div>
-        {% endif %}
+<section id="documents" class="documents" data-open="true" aria-labelledby="documents-label">
+  <div id="documents-panel" class="documents-panel">
+    <h3 class="selector-label" id="documents-label">Documents</h3>
+    {% if documents.can_upload %}
+    <button type="button" class="registry-add" id="add-document" aria-haspopup="dialog" aria-controls="upload-dialog">Add document</button>
+    {% endif %}
+    <div id="documents-files" class="selector-grid doc-grid" data-group="documents" role="group" aria-labelledby="documents-label" tabindex="0">
+      {% include "shell/_documents_grid.html" with can_upload=documents.can_upload %}
+    </div>
+    {% if documents.can_upload %}
+    <div id="upload-gauge" class="upload-gauge" role="meter" aria-label="Free storage space" aria-valuemin="0" aria-valuemax="{{ documents.usage.limit }}" aria-valuenow="{{ documents.usage.free }}" aria-valuetext="{{ documents.usage.free_text }} free of {{ documents.usage.limit_text }}"{% if documents.usage.low %} data-low{% endif %}>
+      <div class="upload-stack">
+        <div class="upload-bar" aria-hidden="true"><div id="upload-bar-fill" class="upload-bar-fill" style="width:{{ documents.usage.used_percent|stringformat:'.1f' }}%"></div></div>
+        <span id="upload-free" class="upload-free" aria-live="polite">{{ documents.usage.free_text }} free of {{ documents.usage.limit_text }}</span>
       </div>
     </div>
+    {% endif %}
   </div>
-</div>
+</section>

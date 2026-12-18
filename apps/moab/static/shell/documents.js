@@ -1,7 +1,4 @@
-// Documents (#321): the + beside the question box, the upload interface it opens, and what happens to a document after (delete). Served to a signed-in viewer in their own view.
-//   - the + opens a dialog (the help viewer's pattern: Esc, the X or a click outside closes it, focus goes back to the +): choose files or drop them. Files go up one at a time, each answered with a clear
-//     message (accepted, or why not: wrong type, over 10 MB, over the 100 MB in all, unreadable). The checks that matter are the server's; the type, size and remaining storage are also checked here only so an obvious miss
-//     is said at once, without sending megabytes.
+// Document upload and removal.
 //   - the drawer's tiles are the SERVER's markup (shell/_documents_grid.html): every reply carries the rendered grid (and the room left, which redraws the drawer's storage bar at its foot, #513) and selector.js swaps it in (keeping which tiles are on), so this script never builds a tile.
 //   - window.MoabDocuments.remove(id, name) deletes a document (its stored file and its staged data, for good, and its saved views).
 (function () {
@@ -86,9 +83,8 @@
   }
 
   // ---- the dialog --------------------------------------------------------------------------------------------------------------------------------------------------------
-  const focusable = () => Array.from(panel.querySelectorAll("a[href], button, [tabindex]:not([tabindex='-1'])")).filter((el) => !el.hidden && !el.disabled);
-  function open() { dialog.hidden = false; document.body.classList.add("help-open"); add.setAttribute("aria-expanded", "true"); panel.focus(); }
-  function close() { dialog.hidden = true; document.body.classList.remove("help-open"); add.setAttribute("aria-expanded", "false"); add.focus(); }
+  function open() { dialog.showModal(); }
+  function close() { dialog.close(); }
   add.addEventListener("click", open);
   closeButton.addEventListener("click", close);
   dialog.addEventListener("click", (event) => { if (event.target === dialog) close(); });
@@ -98,18 +94,6 @@
   for (const type of ["dragenter", "dragover"]) dialog.addEventListener(type, (event) => { event.preventDefault(); drop.classList.add("over"); });
   for (const type of ["dragleave", "drop"]) dialog.addEventListener(type, (event) => { if (type === "drop" || event.target === drop || event.target === dialog) drop.classList.remove("over"); });
   dialog.addEventListener("drop", (event) => { event.preventDefault(); if (event.dataTransfer && event.dataTransfer.files.length) upload(event.dataTransfer.files); });
-  document.addEventListener("keydown", (event) => {
-    if (dialog.hidden) return;
-    if (event.key === "Escape") { event.preventDefault(); event.stopPropagation(); close(); }
-    else if (event.key === "Tab") {
-      const list = focusable();
-      if (!list.length) return;
-      const first = list[0], last = list[list.length - 1];
-      if (event.shiftKey && (document.activeElement === first || document.activeElement === panel)) { event.preventDefault(); last.focus(); }
-      else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first.focus(); }
-    }
-  }, true);
-
   // ---- after the upload: delete ---------------------------------------------------------------------------------------------------------------------
   async function remove(id, name) {
     let result = null;

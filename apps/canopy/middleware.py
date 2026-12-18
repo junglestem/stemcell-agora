@@ -10,6 +10,6 @@ class CanopyHostMiddleware:
         canopy = getattr(settings, "CANOPY_HOST", "")
         host = request.get_host().split(":")[0].lower()
         if canopy and host == canopy:
-            # Not config.urls: this door has no console, issuer, or break-glass fall-through.
+            # The shell urlconf, not config.urls: the issuer and break-glass stay on the Agora host.
             request.urlconf = "apps.canopy.host_urls"
         return self.get_response(request)

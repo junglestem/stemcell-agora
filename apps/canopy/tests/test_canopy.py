@@ -5,10 +5,15 @@ import re
 import sys
 import uuid
 import zipfile
+from importlib.util import find_spec
+from shutil import which
+from unittest import skipUnless
 from unittest.mock import patch
 
+from django.contrib.staticfiles.testing import StaticLiveServerTestCase
 from django.db import connection, connections
 from django.test import Client, TestCase, SimpleTestCase, override_settings
+from django.urls import NoReverseMatch, reverse
 
 from apps.canopy import credentials, services
 from apps.canopy.management.commands.reconcile_junglestem_canopy import reconcile
@@ -176,6 +181,38 @@ class DoorTests(TestCase):
                                  HTTP_HX_REQUEST="true")
         self.assertNotContains(result, "old-gateway")
         self.assertContains(result, "No gateways found.")
+
+    def test_shared_names_reverse_to_observe_and_legacy_paths_still_open(self):
+        self.assertEqual(reverse("admin_gateways_view", urlconf="apps.canopy.host_urls"), "/observe/registry/gateways/view")
+        self.assertEqual(reverse("legacy_admin_gateways_view", urlconf="apps.canopy.host_urls"), "/administration/gateways/view")
+        self.assertEqual(reverse("create_metric", urlconf="apps.canopy.host_urls"), "/observe/telemetry/metrics/add/")
+        self.assertEqual(reverse("legacy_create_metric", urlconf="apps.canopy.host_urls"), "/registry/metrics/")
+        self.assertEqual(reverse("broker", urlconf="apps.canopy.host_urls"), "/observe/connections/broker/")
+        self.assertEqual(reverse("legacy_broker", urlconf="apps.canopy.host_urls"), "/broker/")
+        self.assertEqual(reverse("grafana", urlconf="apps.canopy.host_urls"), "/observe/telemetry/grafana/download/")
+        self.assertEqual(reverse("legacy_grafana", urlconf="apps.canopy.host_urls"), "/grafana/")
+        self.assertEqual(reverse("canopy_registry", args=["devices"], urlconf="apps.canopy.host_urls"), "/observe/registry/devices/view")
+        self.assertEqual(reverse("legacy_canopy_registry", args=["devices"], urlconf="apps.canopy.host_urls"), "/registry/devices/view")
+        self.assertEqual(reverse("declare_endpoint", urlconf="apps.canopy.host_urls"), "/control/endpoints/")
+        self.assertEqual(reverse("admin_gateways_view", urlconf="config.urls"), "/observe/registry/gateways/view")
+        with self.assertRaises(NoReverseMatch):
+            reverse("legacy_admin_gateways_view", urlconf="config.urls")
+
+        world = World()
+        self.client.force_login(world.olive)
+        for path in (
+            "/",
+            "/administration/gateways/view",
+            "/registry/devices/view",
+            "/broker/",
+            "/observe/",
+            "/observe/registry/gateways/view",
+            "/observe/registry/devices/view",
+            "/observe/connections/broker/",
+            "/observe/telemetry/metrics/",
+        ):
+            with self.subTest(path=path):
+                self.assertEqual(self.client.get(path, HTTP_HOST=HOST).status_code, 200)
 
     def test_a_site_manager_is_turned_away(self):
         world = World()
@@ -849,7 +886,7 @@ class SharedSessionTests(TestCase):
             },
             STACK_CANOPY,
         )
-        self.assertRedirects(created, "/administration/gateways/view", fetch_redirect_response=False)
+        self.assertRedirects(created, "/observe/registry/gateways/view", fetch_redirect_response=False)
         gateway, = services.list_gateways(world.olive)
         self.assertEqual(gateway.identifier, "from-agora")
         self.assertContains(from_agora.get(created.url + "?q=from-agora", STACK_CANOPY), "from-agora")
@@ -931,7 +968,7 @@ class ParityEditorTests(TestCase):
             },
             HTTP_HOST=HOST,
         )
-        self.assertRedirects(saved, f"/registry/twins/{twin.pk}/", fetch_redirect_response=False)
+        self.assertRedirects(saved, f"/observe/registry/twins/{twin.pk}/", fetch_redirect_response=False)
         detail = self.client.get(f"/registry/twins/{twin.pk}/", HTTP_HOST=HOST)
         self.assertContains(detail, "tank-1")
         self.assertContains(detail, "North tank")
@@ -973,7 +1010,7 @@ class ParityEditorTests(TestCase):
             },
             HTTP_HOST=HOST,
         )
-        self.assertRedirects(edited, f"/registry/device-types/{family.pk}/", fetch_redirect_response=False)
+        self.assertRedirects(edited, f"/observe/registry/device-types/{family.pk}/", fetch_redirect_response=False)
         page = self.client.get(edited["Location"], HTTP_HOST=HOST)
         self.assertContains(page, "Webhook")
         self.assertContains(page, "canopy/dev/{identifier}/up")
@@ -986,7 +1023,7 @@ class ParityEditorTests(TestCase):
             },
             HTTP_HOST=HOST,
         )
-        self.assertRedirects(saved, f"/registry/devices/{device.pk}/", fetch_redirect_response=False)
+        self.assertRedirects(saved, f"/observe/registry/devices/{device.pk}/", fetch_redirect_response=False)
         detail = self.client.get(saved["Location"], HTTP_HOST=HOST)
         self.assertContains(detail, "North meter")
         self.assertContains(detail, "canopy/dev/dev-1/up")
@@ -1000,7 +1037,7 @@ class ParityEditorTests(TestCase):
             },
             HTTP_HOST=HOST,
         )
-        self.assertRedirects(added, f"/registry/devices/{device.pk}/", fetch_redirect_response=False)
+        self.assertRedirects(added, f"/observe/registry/devices/{device.pk}/", fetch_redirect_response=False)
         self.assertContains(self.client.get(added["Location"], HTTP_HOST=HOST), "temp")
         south = services.create_twin(world.olive, location_id=world.loc_south.pk, label="South twin")
         sensor = services.list_sensors(world.olive)[0]
@@ -1152,3 +1189,54 @@ class ParityEditorTests(TestCase):
             {"q": ".lab", "per_page": "50", "sort": "hostname", "dir": "asc"},
         )
         self.assertIn('value="50" selected', found_body)
+
+
+@skipUnless(find_spec("playwright"), "Playwright is required for the browser regression")
+@override_settings(
+    ALLOWED_HOSTS=["localhost"],
+    CANOPY_HOST="localhost",
+    SESSION_COOKIE_SECURE=False,
+    CSRF_COOKIE_SECURE=False,
+)
+class CanopyHostBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
+    """Signed-in Canopy host: legacy paths still open, and bare names reverse to Observe."""
+
+    def test_legacy_paths_resolve_and_observe_names_reverse(self):
+        from playwright.sync_api import expect, sync_playwright
+
+        legacy = (
+            reverse("legacy_admin_gateways_view", urlconf="apps.canopy.host_urls"),
+            reverse("legacy_canopy_registry", args=["devices"], urlconf="apps.canopy.host_urls"),
+            reverse("legacy_broker", urlconf="apps.canopy.host_urls"),
+        )
+        observe = (
+            reverse("admin_gateways_view", urlconf="apps.canopy.host_urls"),
+            reverse("canopy_registry", args=["devices"], urlconf="apps.canopy.host_urls"),
+            reverse("broker", urlconf="apps.canopy.host_urls"),
+            reverse("home", urlconf="apps.canopy.host_urls"),
+        )
+        self.assertEqual(legacy, ("/administration/gateways/view", "/registry/devices/view", "/broker/"))
+        self.assertEqual(observe[:3], (
+            "/observe/registry/gateways/view",
+            "/observe/registry/devices/view",
+            "/observe/connections/broker/",
+        ))
+        fixture = World()
+        with sync_playwright() as playwright:
+            browser = playwright.chromium.launch(executable_path=which("google-chrome"), args=["--no-sandbox"])
+            account = browser.new_page()
+            account.goto(self.live_server_url + "/")
+            expect(account).to_have_url(f"{self.live_server_url}/login/?next=/")
+            account.get_by_role("textbox", name="Email").fill(fixture.olive.email)
+            account.locator('input[name="password"]').fill(PASSWORD)
+            account.get_by_role("button", name="Sign in", exact=True).click()
+            expect(account.locator(".shell-sidebar")).to_be_visible()
+            for path in (*legacy, *observe):
+                with self.subTest(path=path):
+                    self.assertEqual(account.goto(f"{self.live_server_url}{path}").status, 200)
+                    expect(account.locator(".shell-sidebar")).to_be_visible()
+            guest = browser.new_page()
+            guest.goto(f"{self.live_server_url}{legacy[0]}")
+            expect(guest.locator('input[name="password"]')).to_be_visible()
+            expect(guest.locator(".shell-sidebar")).to_have_count(0)
+            browser.close()

@@ -12,6 +12,7 @@ INTEGRATION_NAMES = {
     "prism": "PRISM", "proxmox": "Proxmox", "quickbooks": "QuickBooks", "render": "Render",
     "square": "Square", "unifi_home": "UniFi Home", "websites": "Websites",
 }
+
 def entitled(user):
     tenant = tenancy.deployment_tenant()
     if not tenant or not tenant.is_active or not user.is_authenticated or not user.is_active:

@@ -1,8 +1,7 @@
-// The three drawers' shared bookkeeping (#341): which drawers are open, and in what order they were opened. The app drawer (selector.js), the Documents drawer on the left (selector.js, mounted
-// from the same code) and the Mental Break games drawer on the right (mentalbreak.js) are independent: each one's own tab opens and closes it, and opening or closing one never touches another.
-// The one thing they share is Escape, which closes the drawer opened most recently. This file is only that: a stack and one key listener. It draws, rolls and plays nothing.
-//   - A drawer calls opened(id, close) whenever it is open (however it came to be) and closed(id) whenever it is shut. `close` is the drawer's own viewer-action close (sound included), so Escape
-//     behaves exactly like pressing its tab.
+// Which drawers are open, and in what order they were opened. Each drawer opens and closes on its own, and opening or closing one never touches another.
+// The one thing they share is Escape, which closes the drawer opened most recently. This file is only that: a stack and one key listener. It draws nothing.
+//   - A drawer calls opened(id, close) whenever it is open (however it came to be) and closed(id) whenever it is shut. `close` is the drawer's own close, so Escape
+//     behaves exactly like its own control.
 //   - Escape closes the top of the stack, and only that: a second Escape closes the next. A key a control has already taken (a rename in progress stops it at the field; the monitor powering off stops it in the capture phase) never reaches this listener.
 // window.MoabDrawers.order() lists the open drawers, oldest first (for tests).
 (function () {
@@ -29,6 +28,6 @@
     if (event.key !== "Escape" || !stack.length) return;
     stack[stack.length - 1].close();
   });
-  window.MoabPanelBar = { settle };  // not part of the Escape bookkeeping: its own name, so arcade.js (never in the Escape order) can use it without touching MoabDrawers
+  window.MoabPanelBar = { settle };  // side-panel scrollbar fit, separate from the Escape stack
   window.MoabDrawers = { opened, closed, order: () => stack.map((entry) => entry.id) };
 })();

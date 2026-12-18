@@ -42,9 +42,20 @@ class ConsoleBase(TestCase):
 class ChromeTests(ConsoleBase):
     def test_signed_in_sidebar_has_the_account_actions_and_search(self):
         body = self.html(self.olive_c, "/")
-        for marker in ("shell-sidebar", "shell-account", "shell-search", "Account</a>",
-                       "Security</a>", "Teams</a>", "Log out", "Users &amp; Access", "Observe", "Orient"):
+        for marker in ("shell-sidebar", "shell-account", "shell-search", ">Account<",
+                       ">Security<", ">Teams<", "Log out", 'title="Users"',
+                       'title="Monitor &amp; Manage"', 'title="Health &amp; Events"',
+                       'title="Configure"', 'title="Organizations"', 'title="Get Help"'):
             self.assertIn(marker, body)
+        sidebar = body[body.index('aria-label="Primary"'):body.index("</aside>")]
+        for marker in ('title="Observe"', 'title="Orient"', 'title="System"',
+                       "Grafana", 'title="Sources"', 'title="Composer"', 'title="Tags"'):
+            self.assertNotIn(marker, sidebar)
+        profile = body[body.index('class="shell-profile"'):body.index("</details>")]
+        for label in ("Account", "Security", "Teams", "Log out"):
+            start = profile.index(f">{label}<")
+            begin = max(profile.rfind("<a ", 0, start), profile.rfind("<button", 0, start))
+            self.assertIn("<svg", profile[begin:start], label)
         for marker in ("app-switcher", "app-tile", 'class="topbar"', 'id="rightbar"'):
             self.assertNotIn(marker, body)
 
@@ -70,7 +81,7 @@ class ChromeTests(ConsoleBase):
 class MySettingsShellTests(ConsoleBase):
     def assertInShell(self, body):
         self.assertLess(body.index('class="shell-sidebar"'), body.index('<main id="main"'))
-        self.assertIn("Users &amp; Access", body)
+        self.assertIn('title="Users"', body)
         self.assertIn("Change password", body)
 
     def test_both_routes_render_in_the_shell(self):
@@ -87,7 +98,7 @@ class MySettingsShellTests(ConsoleBase):
         body = self.html(signed_in("wes@acme.example"), "/settings/")
         self.assertIn('class="shell-sidebar"', body)
         self.assertIn('title="Home"', body)
-        self.assertNotIn('title="Users &amp; Access"', body)
+        self.assertNotIn('title="Users"', body)
 
 
 class TenantScopeOnlyTests(ConsoleBase):
@@ -145,7 +156,7 @@ class TenantScopeOnlyTests(ConsoleBase):
 
     def test_navigation_only_lists_sections_the_viewer_can_open(self):
         sid_home = self.html(self.sid_c, "/")
-        self.assertIn(">Users &amp; Access<", sid_home)
+        self.assertIn('title="Users"', sid_home)
         self.assertNotIn(">Audit<", sid_home)  # no identity.view at the corporate node
         self.assertEqual(self.sid_c.get("/system/audit/").status_code, 404)
         stranger = signed_in(self.wes.email)
@@ -513,12 +524,37 @@ class CompanyAndSiteLinkTests(ConsoleBase):
         self.assertEqual(self.sid_c.post(f"/sites-and-companies/{co.pk}/retire/").status_code, 404)
         self.assertEqual(signed_in(self.wes.email).get("/sites-and-companies/").status_code, 404)
 
-    def test_sidebar_places_home_then_ooda_then_tenant_and_system_links(self):
+    def test_sidebar_places_home_then_the_v2_sections(self):
         body = self.html(self.olive_c, "/")
-        labels = ("Home", "Observe", "Orient", "Sites &amp; Companies", "Users &amp; Access", "Settings", "Help", "System")
+        labels = (
+            "Home", "Monitor &amp; Manage", "Health &amp; Events", "Configure",
+            "Organizations", "Get Help", "Settings",
+        )
         sidebar = body[body.index('aria-label="Primary"'):body.index("</aside>")]
         offsets = [sidebar.index(f'title="{label}"') for label in labels]
         self.assertEqual(offsets, sorted(offsets))
+        self.assertLess(sidebar.index('title="Gateways"'), sidebar.index('title="Devices"'))
+        self.assertLess(sidebar.index('title="Devices"'), sidebar.index('title="Sensors"'))
+        self.assertLess(sidebar.index('title="Sensors"'), sidebar.index('title="Device types"'))
+        self.assertLess(sidebar.index('title="Analytics"'), sidebar.index('title="Pinned views"'))
+        self.assertLess(sidebar.index('title="Pinned views"'), sidebar.index('title="Documents"'))
+        self.assertIn('title="Twins"', sidebar)
+        self.assertIn('title="Metrics"', sidebar)
+        self.assertNotIn('title="Tags"', sidebar)
+
+    def test_analytics_keeps_the_question_box_at_the_bottom_with_clear_beside_it(self):
+        body = self.html(self.olive_c, "/orient/boards/")
+        self.assertLess(body.index('id="thread"'), body.index('class="ask-row"'))
+        row = body[body.index('class="ask-row"'):body.index('id="clear-board"')]
+        self.assertIn('id="ask"', row)
+        self.assertIn('id="open-scope"', row)
+        self.assertIn("Clear board", body[body.index('id="clear-board"'):body.index('id="clear-board"') + 80])
+        self.assertIn('id="scope-card"', body)
+        baseline = re.search(r'<button type="button" id="scope-baseline"[^>]*>', body)
+        self.assertIsNotNone(baseline)
+        self.assertIn('aria-current="true"', baseline.group(0))
+        self.assertIn(">ABOS data<", body)
+        self.assertNotIn('id="context-tiles"', body)
 
     def test_a_clients_grant_row_names_the_company_its_site_sits_under(self):
         w = self.w

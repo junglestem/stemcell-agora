@@ -1,11 +1,9 @@
 """Canopy door, registry, and control. The collector is not asked to publish."""
-import io
 import json
 import re
 import sys
 import time
 import uuid
-import zipfile
 from importlib.util import find_spec
 from shutil import which
 from unittest import skipUnless
@@ -19,7 +17,7 @@ from django.urls import NoReverseMatch, reverse
 from apps.canopy import credentials, services
 from apps.canopy.management.commands.reconcile_junglestem_canopy import reconcile
 from config.doors import shared_cookie_domain
-from apps.canopy.models import ControlCommand, DeviceCredential, GeneratedDashboard, NotificationRoute, Twin
+from apps.canopy.models import ControlCommand, DeviceCredential, NotificationRoute, Twin
 from config.testkit import ADDRESS, PASSWORD, RealCommitTestCase, World, member
 
 HOST = "canopy.test"
@@ -65,6 +63,10 @@ def _audits(command_id=None):
         return cursor.fetchall()
 
 
+def _query_has(url, key, value):
+    return re.search(rf"(?:^|[?&]){re.escape(key)}={re.escape(value)}(?:&|$)", url) is not None
+
+
 def _registry_state(html):
     fields = {}
     for element_id in ("registry-table-state", "registry-table-sort"):
@@ -73,6 +75,18 @@ def _registry_state(html):
             continue
         fields.update(re.findall(r'name="([^"]+)" value="([^"]*)"', block.group(0)))
     return fields
+
+
+def _fragment_form_action(html):
+    """The action the slide-over keeps after #registry-detail moves into the list document."""
+    section = re.search(r'<section id="registry-detail".*?</section>', html, re.S)
+    if section is None:
+        return ""
+    form = re.search(r"<form\b([^>]*)>", section.group(0))
+    if form is None:
+        return ""
+    action = re.search(r'\baction="([^"]*)"', form.group(1))
+    return action.group(1) if action else ""
 
 
 def _plant(owner, location):
@@ -150,7 +164,7 @@ class DoorTests(TestCase):
         home = self.client.get("/", HTTP_HOST=HOST)
         self.assertContains(home, "Canopy")
         agora = self.client.get("/", HTTP_HOST="localhost")
-        self.assertContains(agora, "Users &amp; Access")
+        self.assertContains(agora, 'title="Users"')
         self.assertNotContains(agora, "Add gateway")
 
     def test_reconciled_registry_renders_in_canopy(self):
@@ -296,10 +310,8 @@ class DoorTests(TestCase):
         self.assertContains(detail, "door-dev · temp")
         self.assertContains(home, "ops@acme.example")
         bundle = self.client.post("/grafana/", HTTP_HOST=HOST)
-        self.assertEqual(bundle["Content-Type"], "application/zip")
-        archive = zipfile.ZipFile(io.BytesIO(bundle.content))
-        self.assertIn("ops@acme.example", archive.read("provisioning/alerting/canopy.yaml").decode())
-        self.assertIn("grafana_ro", archive.read("provisioning/datasources/canopy.yaml").decode())
+        self.assertRedirects(bundle, "/observe/telemetry/metrics/", fetch_redirect_response=False)
+        self.assertNotIn("grafana", bundle.get("Content-Type", ""))
         issued = self.client.post("/registry/credentials/", {"device_id": device.pk}, HTTP_HOST=HOST)
         self.assertIn("no-store", issued["Cache-Control"])
         secret = re.search(r'id="issued-secret">([^<]+)', issued.content.decode()).group(1)
@@ -559,20 +571,19 @@ class ControlTests(TestCase):
         self.assertEqual(stepped.exception.error_class, "step_up_required")
 
 
-class GrafanaTests(TestCase):
-    def test_the_bundle_uses_grafana_ro_and_tombstones_a_removed_twin(self):
+@override_settings(CANOPY_HOST=HOST, ALLOWED_HOSTS=[HOST, "localhost", "127.0.0.1"])
+class GrafanaRemovalTests(TestCase):
+    def test_retired_grafana_urls_redirect_to_metrics(self):
         world = World()
-        _gateway, _device, twin = _plant(world.olive, world.loc_north)
-        files = services.generate_grafana(world.olive)
-        rendered = "\n".join(files.values())
-        self.assertIn("grafana_ro", rendered)
-        self.assertNotIn("financial", rendered)
-        self.assertNotIn("people", rendered)
-        self.assertEqual(GeneratedDashboard.objects.count(), 1)
-        Twin.objects.filter(pk=twin.pk).delete()
-        again = services.generate_grafana(world.olive)
-        self.assertIn('"delete": true', again["dashboards/tombstones.json"])
-        self.assertEqual(GeneratedDashboard.objects.count(), 0)
+        self.client.force_login(world.olive)
+        self.assertFalse(hasattr(services, "generate_grafana"))
+        for path in ("/observe/telemetry/grafana/", "/observe/telemetry/grafana/download/", "/grafana/"):
+            with self.subTest(path=path):
+                response = self.client.get(path, HTTP_HOST=HOST)
+                self.assertRedirects(response, "/observe/telemetry/metrics/", fetch_redirect_response=False)
+        posted = self.client.post("/observe/telemetry/grafana/download/", HTTP_HOST=HOST)
+        self.assertRedirects(posted, "/observe/telemetry/metrics/", fetch_redirect_response=False)
+        self.assertNotContains(self.client.get("/observe/telemetry/metrics/", HTTP_HOST=HOST), "Download dashboards")
 
 
 def _measure(sensor_id, twin_id, metric, value, *, age="0 seconds"):
@@ -671,16 +682,13 @@ class NotificationScopeTests(TestCase):
                 world.olive, tenant_id=globex.pk, address="olive@acme.example",
             )
         self.assertEqual(NotificationRoute.objects.count(), 0)
-        NotificationRoute.objects.create(threshold=threshold, target=foreign)
-        leaked = "\n".join(services.generate_grafana(world.olive).values())
-        self.assertNotIn("pager@globex.example", leaked)
         own = services.create_notification_target(
             world.olive, tenant_id=world.acme.pk, address="ops@acme.example",
         )
         services.route_threshold(world.olive, threshold_id=threshold.pk, target_id=own.pk)
-        rendered = "\n".join(services.generate_grafana(world.olive).values())
-        self.assertIn("ops@acme.example", rendered)
-        self.assertNotIn("pager@globex.example", rendered)
+        routed = [route.target.address for route in services.list_routes(world.olive)]
+        self.assertEqual(routed, ["ops@acme.example"])
+        self.assertNotIn("pager@globex.example", routed)
 
 
 class CanopyRoleScopeTests(TestCase):
@@ -759,11 +767,12 @@ class CanopyRoleScopeTests(TestCase):
         self.assertIn("dev-1~1", files["passwd"])
         self.assertNotIn("dev-g~1", files["passwd"])
         self.assertNotIn("dev-g", files["acl"])
-        bundle = "\n".join(services.generate_grafana(world.olive).values())
-        self.assertIn("North twin", bundle)
-        self.assertIn("ops@acme.example", bundle)
-        self.assertNotIn("Globex twin", bundle)
-        self.assertNotIn("pager@globex.example", bundle)
+        labels = {row.label for row in services.list_twins(world.olive)}
+        self.assertIn("North twin", labels)
+        self.assertNotIn("Globex twin", labels)
+        addresses = {row.address for row in services.list_notification_targets(world.olive)}
+        self.assertIn("ops@acme.example", addresses)
+        self.assertNotIn("pager@globex.example", addresses)
 
         with self.assertRaises(services.Missing):
             services.create_gateway(world.olive, location_id=site.pk, identifier="gw-olive")
@@ -902,7 +911,7 @@ class SharedSessionTests(TestCase):
         from_canopy = Browser()
         self.assertEqual(from_canopy.sign_in(world.olive.email, STACK_CANOPY).status_code, 302)
         agora = from_canopy.get("/", STACK_AGORA)
-        self.assertContains(agora, "Users &amp; Access")
+        self.assertContains(agora, 'title="Users"')
         self.assertNotContains(agora, "Add gateway")
         self.assertEqual(from_canopy.post(
             "/logout/", {"csrfmiddlewaretoken": _csrf(agora)}, STACK_AGORA,
@@ -1191,6 +1200,34 @@ class ParityEditorTests(TestCase):
         )
         self.assertIn('value="50" selected', found_body)
 
+    def test_a_gateway_page_past_the_end_falls_back_and_keeps_the_filter(self):
+        world = World()
+        self.client.force_login(world.olive)
+        for number in range(26):
+            services.create_gateway(
+                world.olive, location_id=world.loc_north.pk, identifier=f"batch-{number:02d}",
+                hostname=f"batch{number:02d}.lab", name=f"Batch {number:02d}",
+            )
+        services.create_gateway(
+            world.olive, location_id=world.loc_north.pk, identifier="other-gw",
+            hostname="other.example", name="Other",
+        )
+        response = self.client.get(
+            "/administration/gateways/view",
+            {"q": "batch", "sort": "name", "dir": "asc", "per_page": "25", "page": "9"},
+            HTTP_HOST=HOST, HTTP_HX_REQUEST="true",
+        )
+        body = response.content.decode()
+        self.assertContains(response, ">Batch 25<")
+        self.assertNotContains(response, ">Batch 00<")
+        self.assertNotContains(response, ">Other<")
+        self.assertIn('id="registry-table-page" name="page" value="2"', body)
+        self.assertEqual(
+            _registry_state(body),
+            {"q": "batch", "per_page": "25", "sort": "name", "dir": "asc"},
+        )
+        self.assertIn("26–26 of 26", body)
+
 
 @skipUnless(find_spec("playwright"), "Playwright is required for the browser regression")
 @override_settings(
@@ -1254,7 +1291,10 @@ class ObserveGatewayTests(TestCase):
             self.assertRedirects(self.client.get(path), f"/login/?next={path}", fetch_redirect_response=False)
 
         self.client.force_login(world.olive)
-        self.assertContains(self.client.get(detail), "Edit gateway")
+        detail_page = self.client.get(detail)
+        self.assertContains(detail_page, "Edit gateway")
+        self.assertContains(detail_page, "data-shell-detail")
+        self.assertContains(self.client.get(edit), 'id="registry-detail"')
         self.assertContains(self.client.get(edit), "observe-gw")
         saved = self.client.post(edit, {"name": "Shipping gateway", "hostname": "gw.lab", "zone": "Shipping"})
         self.assertRedirects(saved, detail)
@@ -1263,6 +1303,37 @@ class ObserveGatewayTests(TestCase):
         self.assertContains(self.client.get(detail), "Shipping gateway")
         self.assertRedirects(self.client.post(delete), "/observe/registry/gateways/view")
         self.assertEqual(self.client.get(detail).status_code, 404)
+
+    def test_slide_over_forms_name_their_mutation_urls(self):
+        world = World()
+        gateway = services.create_gateway(
+            world.olive, location_id=world.loc_north.pk, identifier="slide-gw",
+            hostname="slide.lab", name="Slide", zone="Warehouse",
+        )
+        self.client.force_login(world.olive)
+        list_url = reverse("admin_gateways_view")
+        detail_url = reverse("canopy_registry_detail", args=["gateways", gateway.pk])
+        edit_url = reverse("observe_gateway_edit", args=[gateway.pk])
+        delete_url = reverse("observe_gateway_delete", args=[gateway.pk])
+        listed = self.client.get(list_url)
+        self.assertContains(listed, 'id="shell-detail"')
+        self.assertContains(listed, "View Slide")
+
+        edit_action = _fragment_form_action(self.client.get(edit_url).content.decode())
+        self.assertEqual(edit_action, edit_url)
+        self.assertNotEqual(edit_action, list_url)
+        self.assertTrue(edit_action.startswith("/"))
+        saved = self.client.post(edit_action, {"name": "Renamed", "hostname": "slide.lab", "zone": "Shipping"})
+        self.assertRedirects(saved, detail_url)
+        gateway.refresh_from_db()
+        self.assertEqual((gateway.name, gateway.zone), ("Renamed", "Shipping"))
+
+        delete_action = _fragment_form_action(self.client.get(delete_url).content.decode())
+        self.assertEqual(delete_action, delete_url)
+        self.assertNotEqual(delete_action, list_url)
+        self.assertTrue(delete_action.startswith("/"))
+        self.assertRedirects(self.client.post(delete_action), list_url)
+        self.assertEqual(self.client.get(detail_url).status_code, 404)
 
     def test_delete_refuses_a_gateway_with_a_device(self):
         world = World()
@@ -1324,3 +1395,426 @@ class ObserveGatewayTests(TestCase):
         self.assertRedirects(saved, detail)
         gateway.refresh_from_db()
         self.assertEqual((gateway.name, gateway.hostname, gateway.zone), ("Glass", "glass.lab", "Shipping"))
+
+
+@skipUnless(find_spec("playwright"), "Playwright is required for the browser regression")
+@override_settings(ALLOWED_HOSTS=["localhost"], SESSION_COOKIE_SECURE=False, CSRF_COOKIE_SECURE=False)
+class ObserveGatewaySlideOverTests(StaticLiveServerTestCase, RealCommitTestCase):
+    """Sidebar, gateway list, and slide-over: one mutation POST, then a separate list read."""
+
+    def _open_gateways(self, playwright, email, list_path, posts):
+        from playwright.sync_api import expect
+
+        chrome = which("google-chrome") or which("google-chrome-stable")
+        browser = playwright.chromium.launch(executable_path=chrome, args=["--no-sandbox"])
+        page = browser.new_page()
+        page.on("request", lambda request: posts.append((request.method, request.url)) if request.method == "POST" else None)
+        page.goto(self.live_server_url + "/")
+        page.get_by_role("textbox", name="Email").fill(email)
+        page.locator('input[name="password"]').fill(PASSWORD)
+        page.get_by_role("button", name="Sign in", exact=True).click()
+        sidebar = page.locator(".shell-sidebar")
+        expect(sidebar).to_be_visible()
+        configure = sidebar.locator("details").filter(has=page.locator("summary[title='Configure']"))
+        configure.locator("summary[title='Configure']").click()
+        configure.locator("summary[title='Telemetry']").click()
+        configure.locator(f'a[href="{list_path}"]').click()
+        expect(page.locator("h1")).to_contain_text("Gateways")
+        # The heading arrives with the HTML. The search form's HTMX listeners arrive with the defer script.
+        page.wait_for_function(
+            """() => {
+              const form = document.querySelector("#registry-search")?.form;
+              const data = form && form["htmx-internal-data"];
+              return !!(data && data.initHash);
+            }"""
+        )
+        posts.clear()
+        return browser, page
+
+    def test_sidebar_slide_over_posts_edit_and_delete(self):
+        from playwright.sync_api import expect, sync_playwright
+
+        world = World()
+        services.create_gateway(
+            world.olive, location_id=world.loc_north.pk, identifier="alpha-gw",
+            hostname="alpha.lab", name="Alpha", zone="Warehouse",
+        )
+        services.create_gateway(
+            world.olive, location_id=world.loc_north.pk, identifier="other-gw",
+            hostname="other.example", name="Other", zone="Warehouse",
+        )
+        gateway = services.create_gateway(
+            world.olive, location_id=world.loc_north.pk, identifier="slide-gw",
+            hostname="slide.lab", name="Slide", zone="Warehouse",
+        )
+        edit_path = reverse("observe_gateway_edit", args=[gateway.pk])
+        delete_path = reverse("observe_gateway_delete", args=[gateway.pk])
+        list_path = reverse("admin_gateways_view")
+        posts = []
+
+        def kept(request, **expected):
+            return (
+                request.method == "GET"
+                and request.headers.get("hx-request") == "true"
+                and all(_query_has(request.url, key, value) for key, value in expected.items())
+            )
+
+        def controls_ready(page):
+            page.wait_for_function(
+                """() => {
+                  const node = document.querySelector("#registry-results [hx-get]");
+                  const data = node && node["htmx-internal-data"];
+                  return !!(data && data.initHash);
+                }"""
+            )
+
+        with sync_playwright() as playwright:
+            browser, page = self._open_gateways(playwright, world.olive.email, list_path, posts)
+            page.get_by_role("link", name="View Slide").click()
+            detail = page.get_by_role("dialog", name="Gateways details")
+            content = detail.locator(".shell-detail-content")
+            expect(detail).to_be_visible()
+            expect(content).to_contain_text("Slide")
+            detail.get_by_role("button", name="Close detail").click()
+            expect(detail).not_to_be_visible()
+            self.assertEqual(posts, [])
+
+            search = page.locator("#registry-search")
+            with page.expect_response(lambda response: kept(response.request, q="lab")):
+                search.fill("lab")
+            expect(page.locator(".registry-table")).not_to_contain_text("Other")
+            controls_ready(page)
+            with page.expect_response(lambda response: kept(response.request, q="lab", dir="desc")):
+                page.locator("#registry-results thead").get_by_role("link", name=re.compile(r"Name")).click()
+            expect(page.locator("#registry-results thead").get_by_role("link", name=re.compile(r"Name"))).to_contain_text("↓")
+            controls_ready(page)
+            with page.expect_response(lambda response: kept(response.request, q="lab", dir="desc", per_page="50")):
+                page.locator("#registry-results select[name=per_page]").select_option("50")
+            expect(page.locator("#registry-results tbody tr").first).to_contain_text("Slide")
+            controls_ready(page)
+
+            page.get_by_role("link", name="View Slide").click()
+            expect(detail).to_be_visible()
+            content.get_by_role("link", name="Edit gateway").click()
+            expect(content.get_by_role("button", name="Save gateway")).to_be_visible()
+            edit_action = content.locator("form").evaluate("form => form.action")
+            self.assertTrue(edit_action.endswith(edit_path), edit_action)
+            self.assertNotIn(list_path, edit_action)
+            content.locator('input[name="name"]').fill("Renamed")
+            saved = dict(q="lab", sort="name", dir="desc", per_page="50", page="1")
+            with page.expect_response(lambda response: kept(response.request, **saved)):
+                content.get_by_role("button", name="Save gateway").click()
+            expect(content).to_contain_text("Renamed")
+            expect(search).to_have_value("lab")
+            expect(page.locator("#registry-results select[name=per_page]")).to_have_value("50")
+            expect(page.locator("#registry-results thead").get_by_role("link", name=re.compile(r"Name"))).to_contain_text("↓")
+            expect(page.locator("#registry-results tbody tr").first).to_contain_text("Renamed")
+            expect(page.locator(".registry-table")).to_contain_text("Alpha")
+            expect(page.locator(".registry-table")).not_to_contain_text("Other")
+            self.assertNotIn("q=", page.url)
+            posts_after_save = len(posts)
+            detail.get_by_role("button", name="Close detail").click()
+            expect(detail).not_to_be_visible()
+            self.assertEqual(len(posts), posts_after_save)
+
+            with page.expect_response(lambda response: kept(response.request, q="lab", dir="asc")):
+                page.locator("#registry-results thead").get_by_role("link", name=re.compile(r"Name")).click()
+            controls_ready(page)
+            with page.expect_response(lambda response: kept(response.request, q="lab", dir="asc", per_page="100")):
+                page.locator("#registry-results select[name=per_page]").select_option("100")
+            expect(page.locator("#registry-results tbody tr").first).to_contain_text("Alpha")
+            controls_ready(page)
+            page.get_by_role("link", name="View Renamed").click()
+            expect(detail).to_be_visible()
+            content.get_by_role("link", name="Delete gateway").click()
+            expect(content.get_by_role("button", name="Delete gateway")).to_be_visible()
+            delete_action = content.locator("form").evaluate("form => form.action")
+            self.assertTrue(delete_action.endswith(delete_path), delete_action)
+            self.assertNotIn(list_path, delete_action)
+            removed = dict(q="lab", sort="name", dir="asc", per_page="100", page="1")
+            with page.expect_response(lambda response: kept(response.request, **removed)):
+                content.get_by_role("button", name="Delete gateway").click()
+            expect(detail).not_to_be_visible()
+            expect(search).to_have_value("lab")
+            expect(page.locator("#registry-results select[name=per_page]")).to_have_value("100")
+            expect(page.locator("#registry-results thead").get_by_role("link", name=re.compile(r"Name"))).to_contain_text("↑")
+            expect(page.locator(".registry-table")).to_contain_text("Alpha")
+            expect(page.locator(".registry-table")).not_to_contain_text("Renamed")
+            expect(page.locator(".registry-table")).not_to_contain_text("Other")
+            self.assertNotIn("q=", page.url)
+            with page.expect_request(lambda request: kept(request, q="lab", per_page="50")):
+                page.locator("#registry-results select[name=per_page]").select_option("50")
+            expect(page.locator(".registry-table")).to_contain_text("Alpha")
+            self.assertNotIn("per_page=", page.url)
+            browser.close()
+        posted = [(method, url.split("?")[0]) for method, url in posts]
+        self.assertIn(("POST", f"{self.live_server_url}{edit_path}"), posted)
+        self.assertIn(("POST", f"{self.live_server_url}{delete_path}"), posted)
+        self.assertFalse(any(url.rstrip("/").endswith(list_path.rstrip("/")) for method, url in posted))
+        with self.assertRaises(services.Gateway.DoesNotExist):
+            gateway.refresh_from_db()
+
+    def test_slide_over_keeps_the_page_and_falls_back_when_it_is_gone(self):
+        from playwright.sync_api import expect, sync_playwright
+
+        world = World()
+        target = None
+        for number in range(26):
+            target = services.create_gateway(
+                world.olive, location_id=world.loc_north.pk, identifier=f"batch-{number:02d}",
+                hostname=f"batch{number:02d}.lab", name=f"Batch {number:02d}",
+            )
+        services.create_gateway(
+            world.olive, location_id=world.loc_north.pk, identifier="other-gw",
+            hostname="other.example", name="Other",
+        )
+        edit_path = reverse("observe_gateway_edit", args=[target.pk])
+        delete_path = reverse("observe_gateway_delete", args=[target.pk])
+        list_path = reverse("admin_gateways_view")
+        posts = []
+
+        def kept(request, **expected):
+            return (
+                request.method == "GET"
+                and request.headers.get("hx-request") == "true"
+                and all(_query_has(request.url, key, value) for key, value in expected.items())
+            )
+
+        def controls_ready(page):
+            page.wait_for_function(
+                """() => {
+                  const node = document.querySelector("#registry-results [hx-get]");
+                  const data = node && node["htmx-internal-data"];
+                  return !!(data && data.initHash);
+                }"""
+            )
+
+        with sync_playwright() as playwright:
+            browser, page = self._open_gateways(playwright, world.olive.email, list_path, posts)
+            search = page.locator("#registry-search")
+            with page.expect_response(lambda response: kept(response.request, q="Batch")):
+                search.fill("Batch")
+            expect(page.locator(".registry-table")).not_to_contain_text("Other")
+            controls_ready(page)
+            with page.expect_response(lambda response: kept(response.request, q="Batch", page="2")):
+                page.locator("#registry-results").get_by_role("link", name="Next").click()
+            expect(page.locator("#registry-results tbody tr")).to_have_count(1)
+            expect(page.locator("#registry-results tbody tr")).to_contain_text("Batch 25")
+            controls_ready(page)
+
+            page.get_by_role("link", name="View Batch 25").click()
+            detail = page.get_by_role("dialog", name="Gateways details")
+            content = detail.locator(".shell-detail-content")
+            expect(detail).to_be_visible()
+            content.get_by_role("link", name="Edit gateway").click()
+            expect(content.get_by_role("button", name="Save gateway")).to_be_visible()
+            self.assertTrue(content.locator("form").evaluate("form => form.action").endswith(edit_path))
+            content.locator('select[name="zone"]').select_option("Warehouse")
+            on_page = dict(q="Batch", sort="name", dir="asc", per_page="25", page="2")
+            with page.expect_response(lambda response: kept(response.request, **on_page)):
+                content.get_by_role("button", name="Save gateway").click()
+            expect(search).to_have_value("Batch")
+            expect(page.locator("#registry-results tbody tr")).to_have_count(1)
+            expect(page.locator("#registry-results tbody tr")).to_contain_text("Batch 25")
+            expect(page.locator(".registry-table")).not_to_contain_text("Other")
+            self.assertNotIn("q=", page.url)
+
+            content.get_by_role("link", name="Delete gateway").click()
+            expect(content.get_by_role("button", name="Delete gateway")).to_be_visible()
+            self.assertTrue(content.locator("form").evaluate("form => form.action").endswith(delete_path))
+            with page.expect_response(lambda response: kept(response.request, **on_page)):
+                content.get_by_role("button", name="Delete gateway").click()
+            expect(detail).not_to_be_visible()
+            expect(search).to_have_value("Batch")
+            expect(page.locator(".registry-table")).to_contain_text("Batch 00")
+            expect(page.locator(".registry-table")).not_to_contain_text("Batch 25")
+            expect(page.locator(".registry-table")).not_to_contain_text("Other")
+            expect(page.locator("#registry-results")).to_contain_text("1–25 of 25")
+            self.assertNotIn("page=", page.url)
+            browser.close()
+        posted = [(method, url.split("?")[0]) for method, url in posts]
+        self.assertIn(("POST", f"{self.live_server_url}{edit_path}"), posted)
+        self.assertIn(("POST", f"{self.live_server_url}{delete_path}"), posted)
+        self.assertFalse(any(url.rstrip("/").endswith(list_path.rstrip("/")) for method, url in posted))
+
+    def test_a_committed_delete_posts_once_when_the_list_refresh_fails(self):
+        from playwright.sync_api import expect, sync_playwright
+
+        world = World()
+        gateway = services.create_gateway(
+            world.olive, location_id=world.loc_north.pk, identifier="slide-gw",
+            hostname="slide.lab", name="Slide", zone="Warehouse",
+        )
+        services.create_gateway(
+            world.olive, location_id=world.loc_north.pk, identifier="other-gw",
+            hostname="other.example", name="Other", zone="Warehouse",
+        )
+        delete_path = reverse("observe_gateway_delete", args=[gateway.pk])
+        list_path = reverse("admin_gateways_view")
+        posts = []
+
+        def fail_fragment(route):
+            if route.request.headers.get("hx-request") == "true":
+                route.abort("failed")
+            else:
+                route.continue_()
+
+        with sync_playwright() as playwright:
+            browser, page = self._open_gateways(playwright, world.olive.email, list_path, posts)
+            search = page.locator("#registry-search")
+            with page.expect_response(lambda response: (
+                response.request.method == "GET" and response.request.headers.get("hx-request") == "true"
+                and _query_has(response.request.url, "q", "Slide")
+            )):
+                search.fill("Slide")
+            expect(page.locator(".registry-table")).not_to_contain_text("Other")
+            page.get_by_role("link", name="View Slide").click()
+            detail = page.get_by_role("dialog", name="Gateways details")
+            content = detail.locator(".shell-detail-content")
+            content.get_by_role("link", name="Delete gateway").click()
+            expect(content.get_by_role("button", name="Delete gateway")).to_be_visible()
+            page.route(f"**{list_path}**", fail_fragment)
+            content.get_by_role("button", name="Delete gateway").click()
+            expect(content.get_by_role("button", name="Refresh list")).to_be_visible()
+            expect(page.locator(".registry-table")).to_contain_text("Slide")
+            posted = [(method, url.split("?")[0]) for method, url in posts]
+            self.assertEqual(posted, [("POST", f"{self.live_server_url}{delete_path}")])
+            page.unroute(f"**{list_path}**", fail_fragment)
+            with page.expect_response(lambda response: (
+                response.request.method == "GET" and response.request.headers.get("hx-request") == "true"
+                and _query_has(response.request.url, "q", "Slide")
+            )):
+                content.get_by_role("button", name="Refresh list").click()
+            expect(detail).not_to_be_visible()
+            expect(search).to_have_value("Slide")
+            expect(page.locator(".registry-table")).not_to_contain_text("Slide")
+            expect(page.locator(".registry-table")).not_to_contain_text("Other")
+            self.assertEqual(
+                [(method, url.split("?")[0]) for method, url in posts],
+                [("POST", f"{self.live_server_url}{delete_path}")],
+            )
+            browser.close()
+        with self.assertRaises(services.Gateway.DoesNotExist):
+            gateway.refresh_from_db()
+
+    def test_a_rejected_edit_does_not_refresh_and_stays_usable(self):
+        from playwright.sync_api import expect, sync_playwright
+
+        world = World()
+        services.create_gateway(
+            world.olive, location_id=world.loc_north.pk, identifier="alpha",
+            hostname="taken.lab", name="Alpha", zone="Warehouse",
+        )
+        gateway = services.create_gateway(
+            world.olive, location_id=world.loc_north.pk, identifier="keep-gw",
+            hostname="keep.lab", name="Keep", zone="Shipping",
+        )
+        edit_path = reverse("observe_gateway_edit", args=[gateway.pk])
+        list_path = reverse("admin_gateways_view")
+        posts = []
+        fragments = []
+
+        with sync_playwright() as playwright:
+            browser, page = self._open_gateways(playwright, world.olive.email, list_path, posts)
+            page.on(
+                "request",
+                lambda request: fragments.append(request.url) if request.headers.get("hx-request") == "true" else None,
+            )
+            page.get_by_role("link", name="View Keep").click()
+            detail = page.get_by_role("dialog", name="Gateways details")
+            content = detail.locator(".shell-detail-content")
+            content.get_by_role("link", name="Edit gateway").click()
+            expect(content.get_by_role("button", name="Save gateway")).to_be_visible()
+            fragments.clear()
+            posts.clear()
+            content.locator('input[name="hostname"]').fill("taken.lab")
+            content.get_by_role("button", name="Save gateway").click()
+            expect(content.get_by_role("alert")).to_contain_text("duplicate")
+            # The refresh used to start in the same turn as the error. Give that request time to show up.
+            page.wait_for_timeout(400)
+            self.assertEqual(fragments, [])
+            expect(content.get_by_role("button", name="Save gateway")).to_be_enabled()
+            expect(content.locator('input[name="hostname"]')).to_be_enabled()
+            expect(content.locator('input[name="hostname"]')).to_have_value("taken.lab")
+            self.assertTrue(content.locator("form").evaluate("form => form.action").endswith(edit_path))
+            self.assertEqual(
+                [(method, url.split("?")[0]) for method, url in posts],
+                [("POST", f"{self.live_server_url}{edit_path}")],
+            )
+            content.locator('input[name="hostname"]').fill("free.lab")
+            content.locator('input[name="name"]').fill("Renamed")
+            with page.expect_response(lambda response: (
+                response.request.method == "GET" and response.request.headers.get("hx-request") == "true"
+            )):
+                content.get_by_role("button", name="Save gateway").click()
+            expect(content).to_contain_text("Renamed")
+            expect(page.locator("#registry-results")).to_contain_text("Renamed")
+            self.assertEqual(
+                [(method, url.split("?")[0]) for method, url in posts],
+                [
+                    ("POST", f"{self.live_server_url}{edit_path}"),
+                    ("POST", f"{self.live_server_url}{edit_path}"),
+                ],
+            )
+            browser.close()
+        gateway.refresh_from_db()
+        self.assertEqual((gateway.name, gateway.hostname), ("Renamed", "free.lab"))
+
+    def test_a_lost_edit_response_is_reread_without_a_second_post(self):
+        from playwright.sync_api import expect, sync_playwright
+
+        world = World()
+        gateway = services.create_gateway(
+            world.olive, location_id=world.loc_north.pk, identifier="slide-gw",
+            hostname="slide.lab", name="Slide", zone="Warehouse",
+        )
+        edit_path = reverse("observe_gateway_edit", args=[gateway.pk])
+        list_path = reverse("admin_gateways_view")
+        posts = []
+
+        def abort_post(route):
+            if route.request.method == "POST":
+                route.abort("failed")
+            else:
+                route.continue_()
+
+        with sync_playwright() as playwright:
+            browser, page = self._open_gateways(playwright, world.olive.email, list_path, posts)
+            page.get_by_role("link", name="View Slide").click()
+            detail = page.get_by_role("dialog", name="Gateways details")
+            content = detail.locator(".shell-detail-content")
+            content.get_by_role("link", name="Edit gateway").click()
+            expect(content.get_by_role("button", name="Save gateway")).to_be_visible()
+            page.route(f"**{edit_path}**", abort_post)
+            content.locator('input[name="name"]').fill("Renamed")
+            with page.expect_response(lambda response: (
+                response.request.method == "GET" and response.request.headers.get("hx-request") == "true"
+                and list_path in response.request.url
+            )):
+                content.get_by_role("button", name="Save gateway").click()
+            expect(content.get_by_role("alert")).to_contain_text("not confirmed")
+            expect(detail).to_be_visible()
+            expect(content.get_by_role("button", name="Save gateway")).to_be_enabled()
+            expect(page.locator(".registry-table")).to_contain_text("Slide")
+            expect(page.locator(".registry-table")).not_to_contain_text("Renamed")
+            self.assertEqual(
+                [(method, url.split("?")[0]) for method, url in posts],
+                [("POST", f"{self.live_server_url}{edit_path}")],
+            )
+            page.unroute(f"**{edit_path}**", abort_post)
+            with page.expect_response(lambda response: (
+                response.request.method == "GET" and response.request.headers.get("hx-request") == "true"
+            )):
+                content.get_by_role("button", name="Save gateway").click()
+            expect(content).to_contain_text("Renamed")
+            expect(page.locator("#registry-results")).to_contain_text("Renamed")
+            self.assertEqual(
+                [(method, url.split("?")[0]) for method, url in posts],
+                [
+                    ("POST", f"{self.live_server_url}{edit_path}"),
+                    ("POST", f"{self.live_server_url}{edit_path}"),
+                ],
+            )
+            browser.close()
+        gateway.refresh_from_db()
+        self.assertEqual(gateway.name, "Renamed")

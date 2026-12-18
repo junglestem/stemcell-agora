@@ -101,7 +101,7 @@ INSTALLED_APPS = [
     "apps.console",
     # The engine tier (engines E2, #86): present only when listed. A kernel-only stack omits it and runs unchanged.
     "apps.workflow",
-    # Canopy (Phase C): twin registry, control drafts, Grafana bundle. Its door is CANOPY_HOST.
+    # Canopy (Phase C): twin registry and control drafts. Its door is CANOPY_HOST.
     "apps.canopy",
 ]
 

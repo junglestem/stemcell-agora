@@ -66,6 +66,7 @@ details[open] > summary > .shell-chevron svg { transform: rotate(180deg); }
 .shell-profile a, .shell-profile button {
   display: flex;
   align-items: center;
+  gap: 10px;
   min-height: 48px;
   padding: 0 12px;
   width: 100%;

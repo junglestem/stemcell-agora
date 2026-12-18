@@ -129,8 +129,8 @@ class SignInTests(TestCase):
         self.post()
         body = self.client.get("/settings/").content.decode()
         profile = body[body.index('class="shell-profile"'):body.index('id="shell-search-trigger"')]
-        self.assertIn('href="/settings/">Account</a>', profile)
-        self.assertIn('href="/settings/security/">Security</a>', profile)
+        self.assertRegex(profile, r'<a href="/settings/">(?:(?!</a>)[\s\S])*<span>Account</span></a>')
+        self.assertRegex(profile, r'<a href="/settings/security/">(?:(?!</a>)[\s\S])*<span>Security</span></a>')
         self.assertIn("Log out", profile)
 
 

@@ -115,13 +115,14 @@ def index(request, panel="board", source=None):
     for pin in pins:
         pin["marks"] = [integration_mark(key) for key in pin["sources"] if key in scope.integration_keys and key in INTEGRATION_NAMES]
     titles = {
-        "board": "Main board", "ask": "Composer", "pinned": "Pinned views",
-        "documents": "Documents", "document_questions": "Document questions",
+        "board": "Analytics", "ask": "Analytics", "pinned": "Pinned views",
+        "documents": "Documents", "document_questions": "Analytics",
     }
     return render(request, "shell/board.html", {
         "board_title": INTEGRATION_NAMES[source] if source else titles[panel],
         "board_panel": panel,
         "selector": {"integrations": tiles, "saved_views": True, "views": pins},
+        "scope_baseline": not any(tile["selected"] for tile in tiles),
         "signed_in": True,
         "documents": document_views.drawer_for(scope),
         "composer": {"configured": composer_client.configured()},

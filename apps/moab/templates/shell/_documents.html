@@ -1,8 +1,8 @@
 {% load static %}
-<div id="documents" class="mb mb-left documents" data-open="false" data-side="left">
+<div id="documents" class="mb mb-left documents" data-open="true" data-side="left">
   <div class="mb-clip" id="documents-clip">
     <div class="mb-assembly">
-      <div id="documents-panel" class="mb-panel" role="group" aria-label="Documents" inert hidden>
+      <div id="documents-panel" class="mb-panel" role="group" aria-label="Documents">
         <div class="drawer-body">
         <section class="doc-tray">
         <p class="selector-label" id="documents-label">Documents</p>
@@ -17,9 +17,6 @@
           </div>
         </div>
         {% endif %}
-      </div>
-      <div class="mb-tabcol">
-        <button type="button" id="documents-tab" class="mb-tab" aria-expanded="false" aria-controls="documents-panel" aria-label="Documents">Documents</button>
       </div>
     </div>
   </div>

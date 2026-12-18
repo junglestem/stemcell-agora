@@ -14,7 +14,15 @@
   const stack = document.getElementById("context-tiles");
   const categoryOf = (item) => (item.classList.contains("doc") ? "doc" : item.parentElement && item.parentElement.dataset.group === "suite" ? "suite" : "app");
   const labelOf = (item) => { const label = item.querySelector(".src-label"); return label ? label.textContent : item.dataset.key; };
+  function markBaseline() {
+    const baseline = document.getElementById("scope-baseline");
+    if (!baseline) return;
+    const any = sources().some((item) => ready(item) && on(item));
+    if (any) baseline.removeAttribute("aria-current");
+    else baseline.setAttribute("aria-current", "true");
+  }
   function renderTiles() {
+    markBaseline();
     if (!stack) return;
     const picked = sources().filter((item) => ready(item) && on(item)).reverse();  // the column is laid out top to bottom, and the first selected sits lowest
     const have = new Map(Array.from(stack.children).map((li) => [li.dataset.key, li]));
@@ -64,18 +72,25 @@
     const CAP = Number(root.dataset.cap) || 0;  // 0: no cap; the one place the server says how many sources a question may span
     let open = false;
 
+    const card = root.closest("#scope-card");
     function setOpen(next) {
-      open = next;
+      open = card ? true : next;
       root.dataset.open = String(open);
-      tab.setAttribute("aria-expanded", String(open));
-      panel.hidden = !open;
-      panel.inert = !open;
+      if (tab) tab.setAttribute("aria-expanded", String(open));
+      if (panel) {
+        panel.hidden = !open;
+        panel.inert = !open;
+      }
+      if (card && typeof card.showModal === "function") {
+        if (next && !card.open) card.showModal();
+        else if (!next && card.open) card.close();
+      }
     }
-    tab.addEventListener("click", () => setOpen(!open));
+    if (tab) tab.addEventListener("click", () => setOpen(!open));
     root.addEventListener("keydown", event => {
-      if (event.key === "Escape" && open) {
+      if (event.key === "Escape" && open && !card) {
         setOpen(false);
-        tab.focus();
+        if (tab) tab.focus();
       }
     });
 
@@ -425,9 +440,17 @@
 
   const selector = mount("selector");
   const documents = mount("documents");
-  const panel = selector?.root.dataset.initialPanel;
-  selector?.setOpen(panel === "pinned" || panel === "source");
-  documents?.setOpen(panel === "documents" || panel === "document_questions");
+  const panel = selector?.root.dataset.initialPanel || documents?.root.dataset.initialPanel;
+  const reveal = panel === "pinned" || panel === "source" || panel === "documents" || panel === "document_questions";
+  if (reveal) (selector || documents)?.setOpen(true);
+  const opener = document.getElementById("open-scope");
+  const card = document.getElementById("scope-card");
+  if (opener && card) opener.addEventListener("click", () => { if (!card.open) card.showModal(); });
+  const baseline = document.getElementById("scope-baseline");
+  if (baseline) baseline.addEventListener("click", () => {
+    for (const item of sources()) if (on(item)) item.setAttribute("aria-pressed", "false");
+    save();
+  });
   renderTiles();
   const nameOf = (key, fallback) => { const item = sources().find((i) => i.dataset.key === key); const label = item && item.querySelector(".src-label"); return label ? label.textContent : fallback !== undefined ? fallback : key; };
   window.MoabSelection = { keys, cap: () => Math.max(0, ...drawers.map((d) => d.cap)), nameOf, replaceGroup, renderTiles, drawer: (prefix) => drawers.find((d) => d.prefix === prefix) || null };

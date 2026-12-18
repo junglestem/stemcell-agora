@@ -1,10 +1,11 @@
 {% extends "canopy/base.html" %}
 {% block title %}{% if delete %}Delete gateway{% else %}Edit gateway{% endif %} · Canopy{% endblock %}
 {% block content %}
-<section class="registry-editor">
+<section id="registry-detail" class="registry-editor">
   <h1>{% if delete %}Delete gateway{% else %}Edit gateway{% endif %}</h1>
   {% if error %}<p role="alert">{{ error }}</p>{% endif %}
-  <form method="post">
+  {# shell.js posts form.action after this fragment moves into the list document. Canopy names the same URL with hx-post; this submit is not an HTMX swap. #}
+  <form method="post" action="{% if delete %}{% url 'observe_gateway_delete' gateway.pk %}{% else %}{% url 'observe_gateway_edit' gateway.pk %}{% endif %}">
     {% csrf_token %}
     {% if delete %}
       <p>Delete {{ gateway.name|default:gateway.identifier }}?</p>
@@ -21,7 +22,7 @@
       </label>
       <button type="submit">Save gateway</button>
     {% endif %}
-    <a href="{% url 'canopy_registry_detail' 'gateways' gateway.pk %}">Cancel</a>
+    <a href="{% url 'canopy_registry_detail' 'gateways' gateway.pk %}" data-shell-detail>Cancel</a>
   </form>
 </section>
 {% endblock %}

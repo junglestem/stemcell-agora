@@ -14,6 +14,16 @@
 .thread { flex:1; width:100%; max-width:56rem; margin:0 auto; padding:1rem 1.25rem 1.5rem; display:flex; flex-direction:column; gap:1.1rem; }
 /* the question box, anchored at the bottom */
 .dock { position:sticky; bottom:0; background:linear-gradient(to top, var(--bg) 70%, transparent); padding:0 1.25rem calc(.9rem + env(safe-area-inset-bottom)); }
+.ask-row { max-width:56rem; margin:0 auto; display:flex; align-items:center; gap:.6rem; }
+.ask-row .ask { flex:1 1 auto; max-width:none; margin:0; }
+#open-scope, #clear-board { flex:none; min-height:3.5rem; padding:0 .9rem; border:1px solid var(--line); border-radius:10px; background:var(--panel); color:var(--text); }
+#scope-card { overflow:auto; }
+#scope-card .scope-baseline { display:flex; align-items:center; width:100%; min-height:44px; margin:0 0 8px; padding:8px 12px; border:1px solid transparent; border-radius:8px; background:transparent; color:var(--text); font:inherit; font-weight:650; text-align:start; }
+#scope-card .scope-baseline[aria-current="true"] { background:var(--sel-bg); border-color:var(--focus-ring); }
+#scope-card .scope-baseline:hover { background:var(--bubble); }
+#scope-card .selector-grid, #scope-card .doc-grid, #scope-card .selector-views { display:flex; flex-direction:column; align-items:stretch; gap:2px; padding:0 0 12px; }
+#scope-card .src, #scope-card .selector-views .view { width:100%; max-width:none; flex-direction:row; justify-content:flex-start; align-items:center; gap:12px; min-height:44px; padding:8px 12px; border-radius:8px; text-align:start; cursor:pointer; }
+#scope-card .src img, #scope-card .src .mono, #scope-card .src .doc-icon { width:24px; height:24px; }
 .ctx-tile { --cat:var(--s0); position:relative; flex:none; box-sizing:border-box; max-width:100%; min-height:2.75rem; margin:0; padding:.4rem 2rem; display:flex; align-items:center; justify-content:center; text-align:center; border:1px solid var(--cat); border-radius:10px; background:color-mix(in srgb, var(--cat) 20%, var(--panel)); color:var(--text); font-size:.85rem; line-height:1.25; }
 .ctx-tile[data-cat="app"] { --cat:var(--s0); }
 .ctx-tile[data-cat="doc"] { --cat:var(--s4); }

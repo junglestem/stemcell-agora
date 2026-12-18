@@ -1,1 +1,1 @@
-"""Canopy module: twin registry, control drafts, and Grafana provisioning."""
+"""Canopy module: twin registry and control drafts."""

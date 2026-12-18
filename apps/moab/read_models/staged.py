@@ -112,7 +112,7 @@ def _value(payload, path, kind):
 
 
 def _readable(key, scope):
-    return key in scope.integration_keys and (scope.public_only or "moab_ro" in connections)
+    return key in scope.integration_keys and "moab_ro" in connections
 
 
 def _payload_rows(key, dataset, record, payload, now):
@@ -140,7 +140,7 @@ def _payload_rows(key, dataset, record, payload, now):
 
 
 def _read(key, entity, scope):
-    if scope.public_only or not _readable(key, scope) or entity not in SURFACES[key]:
+    if not _readable(key, scope) or entity not in SURFACES[key]:
         return integrations.EntityRead([], None)
     dataset, spec = SURFACES[key][entity]
     records = shared.moab_staged_facts(

@@ -322,15 +322,6 @@ a.app-tile:focus-visible, a.app-tile-off:focus-visible { outline:2px solid var(-
 .login-aside a + a { margin-left:1.25em; }
 .login .login-note { line-height:1.4; }
 
-/* Kiosk (#57): the eye button on the login screen, lower-left, only drawn while the global switch is on; (the kiosk board's exit is a row of its profile menu since #330). */
-.kiosk-slot { position:fixed; left:max(1rem, env(safe-area-inset-left)); bottom:max(1rem, env(safe-area-inset-bottom)); z-index:2; }
-.kiosk-slot form { margin:0; display:flex; flex-direction:column; align-items:center; }  /* #272: the hint and the eye share one centred axis; both render paths (server form, kiosk.js) draw this same form, so they align identically */
-.kiosk-enter { display:flex; align-items:center; justify-content:center; width:2.75rem; height:2.75rem; padding:0; border-radius:50%; background:var(--login-card); color:var(--muted); border:1px solid var(--line); box-shadow:0 4px 16px rgba(0,0,0,.45); cursor:pointer; }
-.kiosk-hint { display:block; margin:0 0 .35rem; color:var(--muted); font-size:.75rem; line-height:1.2; white-space:nowrap; text-shadow:0 0 2px var(--login-card), 0 0 4px var(--login-card), 0 0 8px var(--login-card); }  /* the page behind the login screen is a photograph: the halo keeps the quiet label legible on it */
-.kiosk-enter:hover { color:var(--text); }
-.kiosk-enter:focus-visible { outline:2px solid var(--focus-ring); outline-offset:3px; }
-.kiosk-enter svg { width:1.4rem; height:1.4rem; fill:none; stroke:currentColor; stroke-width:2; stroke-linecap:round; stroke-linejoin:round; }
-
 /* Data-source selector panel (#229; the owner-approved mockup is the reference; it replaced the #204 dropdown above the composer). An overlay anchored 2px under the header's bottom edge, centred,
    half the viewport wide (#292; never narrower than 340px, but yielding to a narrower viewport; on a narrow screen, the full width left after the shadow room), on a layer above the page content: absolutely positioned, so opening it never moves anything.
    Panel and tab are ONE rigid assembly, bottom-anchored inside a clipped window (.selector-clip) directly under the header. The window's height is the whole motion: closed it is the tab alone

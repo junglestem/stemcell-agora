@@ -24,7 +24,7 @@ FIXTURES = Path(__file__).parent / "fixtures"
 ALICE, BOB = "sub-alice", "sub-bob"
 ALICE_SCOPE = Scope("owner", frozenset({"devops", "finance", "prism", "canopy"}), owner_sub=ALICE)
 BOB_SCOPE = Scope("owner", frozenset({"devops", "finance", "prism", "canopy"}), owner_sub=BOB)
-PUBLIC = Scope("anonymous", frozenset({"devops"}), public_only=True)
+ANONYMOUS = Scope("anonymous", frozenset({"devops"}))
 
 CSV = b"Region,Units,Revenue,Day,Active\nNorth,120,1500.50,2026-01-15,true\nSouth,80,900,2026-02-01,false\nEast,,0.25,,true\n"
 MARKDOWN = b"# Plan\n\nWe will ship in spring.\n\n## Risks\n\nFrost is the main risk to the pear crop.\n"
@@ -453,81 +453,35 @@ class IsolationTests(TestCase):
 
     def test_listing_is_the_viewers_own(self):
         self.assertEqual([d["name"] for d in services.listing(ALICE_SCOPE)], ["alice.csv"])
+        self.assertTrue(services.listing(ALICE_SCOPE)[0]["editable"])
         self.assertEqual([d["name"] for d in services.listing(BOB_SCOPE)], ["bob.csv"])
         self.assertEqual(services.listing(Scope("anonymous", frozenset(), owner_sub="")), [], "nobody signed in has none")
-        self.assertEqual([d["name"] for d in services.listing(PUBLIC)], [], "the public scope lists no other owner's documents (#517)")
-        self.assertEqual([i.key for i in sources.PROVIDER.list(PUBLIC)], [])
+        self.assertEqual(services.listing(ANONYMOUS), [])
+        self.assertEqual([i.key for i in sources.PROVIDER.list(ANONYMOUS)], [])
 
     def test_the_source_is_readable_by_its_owner_and_nobody_else(self):
         mine, theirs = integrations.get(self.alice_key), integrations.get(self.bob_key)
         self.assertTrue(integrations.readable(mine, ALICE_SCOPE))
         self.assertFalse(integrations.readable(mine, BOB_SCOPE))
         self.assertFalse(integrations.readable(theirs, ALICE_SCOPE))
-        self.assertFalse(integrations.readable(mine, PUBLIC), "a public-only scope reads the demo identity's documents, not a signed-in person's (#517)")
+        self.assertFalse(integrations.readable(mine, ANONYMOUS))
         self.assertEqual(mine.read("passage", BOB_SCOPE).rows, [], "a read by anyone else returns nothing, even called directly")
-        self.assertEqual(mine.read("passage", PUBLIC).rows, [])
+        self.assertEqual(mine.read("passage", ANONYMOUS).rows, [])
+        self.assertEqual(len(mine.read("data", ALICE_SCOPE).rows), 3)
+        self.assertEqual([i.key for i in sources.PROVIDER.list(ALICE_SCOPE)], [self.alice_key])
+        self.assertEqual([i.key for i in sources.PROVIDER.list(BOB_SCOPE)], [self.bob_key])
 
     def test_another_persons_document_is_not_in_their_catalog(self):
         keys = [i.key for i in integrations.catalog(ALICE_SCOPE, dynamic=True)]
         self.assertIn(self.alice_key, keys)
         self.assertNotIn(self.bob_key, keys)
         self.assertNotIn(self.alice_key, [i.key for i in integrations.catalog(ALICE_SCOPE)], "the registered catalog (the selector, the help guide) never lists documents")
-
-    def test_the_owner_may_not_change_it_while_viewing_as_the_public_role(self):
-        as_public = Scope("anonymous", frozenset({"devops"}), public_only=True, owner_sub=ALICE)
-        self.assertFalse(integrations.readable(integrations.get(self.alice_key), as_public), "viewing as the public role sees the demo set, not their own file (#517)")
-        self.assertNotIn(self.alice_key, [d["key"] for d in services.listing(as_public)])
-        self.assertFalse(any(d["editable"] for d in services.listing(as_public)), "nobody viewing as the public role may change a document")
+        self.assertEqual(documents_in(integrations.catalog(ANONYMOUS, dynamic=True)), [])
 
     def test_there_is_no_public_switch(self):
-        """#395: no per-document public/private distinction: no switch, no column, no key on the tile; the public board's eligibility does not depend on one."""
+        """#395: no per-document public/private distinction: no switch, no column, no key on the tile."""
         self.assertFalse(hasattr(services, "set_public"))
+        self.assertFalse(hasattr(services, "DEMO_OWNER"))
         self.assertNotIn("public", [f.name for f in Document._meta.get_fields()])
         self.assertNotIn(self.alice_key, [d["key"] for d in services.listing(BOB_SCOPE)])
         self.assertNotIn("public", services.listing(ALICE_SCOPE)[0])
-
-
-class PublicBoardTests(TestCase):
-    """On a public-only scope only the demo identity's documents are eligible (#517). A signed-in person's file is absent from the listing, unreadable through the seam, and absent from Provider.list. Owner paths are unchanged."""
-
-    def setUp(self):
-        self.owned = services.upload(ALICE, "board.csv", CSV)
-        self.demo = services.upload(services.DEMO_OWNER, "demo.csv", CSV)
-        self.owned_key = services.key_of(self.owned.pk)
-        self.demo_key = services.key_of(self.demo.pk)
-
-    def test_another_owners_document_is_invisible_and_unreadable_on_the_public_scope(self):
-        self.assertNotIn(self.owned_key, [d["key"] for d in services.listing(PUBLIC)])
-        self.assertEqual(integrations.get(self.owned_key).read("data", PUBLIC).rows, [])
-        self.assertFalse(integrations.readable(integrations.get(self.owned_key), PUBLIC))
-        self.assertNotIn(self.owned_key, [i.key for i in sources.PROVIDER.list(PUBLIC)])
-        as_public = Scope("anonymous", frozenset({"devops"}), public_only=True, owner_sub=ALICE)
-        self.assertEqual([d["name"] for d in services.listing(as_public)], ["demo.csv"], "a signed-in person viewing as the public role sees the demo set")
-        self.assertFalse(integrations.readable(integrations.get(self.owned_key), as_public))
-        self.assertNotIn(self.owned_key, [i.key for i in sources.PROVIDER.list(as_public)])
-        self.assertFalse(any(d["editable"] for d in services.listing(as_public)))
-
-    def test_the_demo_identitys_documents_are_listed_and_readable_on_the_public_scope(self):
-        listed = services.listing(PUBLIC)
-        self.assertEqual([d["name"] for d in listed], ["demo.csv"])
-        self.assertFalse(listed[0]["editable"], "a public scope that is not a live kiosk session cannot delete")
-        self.assertNotIn("public", listed[0], "no per-document visibility state")
-        source = integrations.get(self.demo_key)
-        self.assertTrue(source.public)
-        self.assertTrue(integrations.readable(source, PUBLIC))
-        self.assertEqual(len(source.read("data", PUBLIC).rows), 3)
-        self.assertEqual([i.key for i in sources.PROVIDER.list(PUBLIC)], [self.demo_key])
-        self.assertEqual(documents_in(integrations.catalog(PUBLIC, dynamic=True)), [self.demo_key])
-
-    def test_owner_listing_and_read_paths_are_unchanged(self):
-        self.assertEqual([d["name"] for d in services.listing(ALICE_SCOPE)], ["board.csv"])
-        self.assertTrue(services.listing(ALICE_SCOPE)[0]["editable"])
-        self.assertEqual(services.listing(BOB_SCOPE), [])
-        self.assertEqual([d["name"] for d in services.listing(Scope("owner", frozenset({"devops", "finance", "prism", "canopy"}), owner_sub=services.DEMO_OWNER))], ["demo.csv"])
-        owned = integrations.get(self.owned_key)
-        self.assertTrue(integrations.readable(owned, ALICE_SCOPE))
-        self.assertEqual(len(owned.read("data", ALICE_SCOPE).rows), 3)
-        self.assertFalse(integrations.readable(owned, BOB_SCOPE))
-        self.assertFalse(integrations.readable(integrations.get(self.demo_key), ALICE_SCOPE))
-        self.assertEqual([i.key for i in sources.PROVIDER.list(ALICE_SCOPE)], [self.owned_key])
-        self.assertEqual([i.key for i in sources.PROVIDER.list(BOB_SCOPE)], [])

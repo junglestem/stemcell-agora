@@ -39,11 +39,5 @@
     </div>
 {% endblock %}
 {% block page_end %}
-    {# Kiosk mode (#57): the eye button, lower-left of the PAGE (#254: it lives outside .login-card, whose backdrop-filter would otherwise become the containing block of its position:fixed and anchor it to the card), only while the global switch is on (the slot stays so an open page can gain or drop the button without a reload). Entering is a POST; the board it opens is the public role, read-only. #}
-    <div id="kiosk-slot" class="kiosk-slot" data-state-url="{% url 'shell:kiosk_state' %}" data-enter-url="{% url 'shell:kiosk_enter' %}">
-      {% if kiosk_on %}<form method="post" action="{% url 'shell:kiosk_enter' %}" id="kiosk-enter-form">{% csrf_token %}<span id="kiosk-hint" class="kiosk-hint">See the demo.</span><button type="submit" id="kiosk-enter" class="kiosk-enter" aria-label="Enter kiosk mode: read-only public view, no sign-in" title="Kiosk mode: read-only public view, no sign-in"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg></button></form>{% endif %}
-    </div>
-    <script src="{% static 'shell/sound.js' %}"></script>{# Party Mode (#338): kiosk.js asks this browser's last choice when the eye is clicked #}
-    <script src="{% static 'shell/kiosk.js' %}"></script>
     <script src="{% static 'shell/login-reset.js' %}"></script>
 {% endblock %}

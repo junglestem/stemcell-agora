@@ -26,12 +26,6 @@ DOMAINS = {
         "proxmox", "render", "unifi_home", "websites",
     },
 }
-DEMO = {
-    "analytics", "github", "godaddy", "nodered", "plaid", "porkbun", "prism",
-    "quickbooks", "render", "unifi_home", "websites",
-}
-
-
 @override_settings(MOAB_HOST=HOST, ALLOWED_HOSTS=[HOST])
 class JungleSTEMPortTests(TestCase):
     @classmethod
@@ -68,9 +62,9 @@ class JungleSTEMPortTests(TestCase):
         call_command("reconcile_junglestem_moab", stdout=output)
         self.assertIn("Reconciled 0", output.getvalue())
         with connection.cursor() as cursor:
-            cursor.execute("SELECT integration_key, rbac_domain, demo_owner_sub FROM collector_integration")
+            cursor.execute("SELECT integration_key, rbac_domain FROM collector_integration")
             self.assertEqual(set(cursor.fetchall()), {
-                (key, domain, "moab-demo" if key in DEMO else None)
+                (key, domain)
                 for domain, keys in DOMAINS.items() for key in keys
             })
             cursor.execute("SELECT enabled, cadence_seconds FROM collector_integration WHERE integration_key = 'analytics'")
@@ -88,8 +82,9 @@ class JungleSTEMPortTests(TestCase):
         self.assertEqual(set(claims), {*DOMAINS, "human_resources", "customer_service"})
         self.assertTrue(all(set(verbs) == {"read"} and str(self.root.pk) in verbs["read"]
                             for verbs in claims.values()))
-        for control in ("theme-item", "display-item", "settings-item", "help-item", "privacy-item", "kiosk-item"):
+        for control in ("theme-item", "display-item", "settings-item", "help-item", "privacy-item"):
             self.assertContains(response, f'id="{control}"')
+        self.assertNotContains(response, 'id="kiosk-item"')
 
     def test_owner_can_select_and_read_every_source(self):
         self.client.force_login(self.owner)
@@ -285,31 +280,18 @@ class JungleSTEMPortTests(TestCase):
         response = self.client.get("/preferences", HTTP_HOST=HOST)
         self.assertEqual(response.json()["preferences"]["eraser_position"], position)
 
-    def test_kiosk_catalog_and_direct_reads_are_demo_only(self):
+    def test_unauthenticated_requests_stay_on_the_login_page(self):
         self.client.force_login(self.owner)
-        self.client.post("/kiosk", {"enabled": True}, HTTP_HOST=HOST, content_type="application/json")
         pin = Pin.objects.create(owner_sub=str(self.owner.pk), kind=Pin.INTEGRATION, title="Private pin")
         self.client.post("/logout", HTTP_HOST=HOST)
         for step in ("request", "validate", "complete"):
             self.assertRedirects(self.client.post(f"/settings/password/{step}", HTTP_HOST=HOST),
                                  "/login", fetch_redirect_response=False)
-        self.client.post("/kiosk/enter", HTTP_HOST=HOST)
-        for step in ("request", "validate", "complete"):
-            self.assertEqual(self.client.post(f"/settings/password/{step}", HTTP_HOST=HOST).status_code, 403)
         response = self.client.get("/", HTTP_HOST=HOST)
-        self.assertEqual(response.status_code, 200)
-        self.assertEqual({tile["key"] for tile in response.context["selector"]["integrations"]}, DEMO)
-        self.assertNotContains(response, 'id="settings-item"')
-        self.assertNotContains(response, 'id="kiosk-item"')
-        self.assertNotContains(response, "Private pin")
-        self.assertNotContains(response, 'id="selector-suite"')
-        self.assertEqual(self.client.get(f"/pins/{pin.pk}", HTTP_HOST=HOST).status_code, 404)
-
-        scope = document_views.scope_for(response.wsgi_request.user)
-        with patch.object(websites.shared, "moab_website_facts") as live:
-            self.assertEqual(websites.read("http_status", scope).rows, list(websites.SAMPLE["http_status"]))
-            live.assert_not_called()
-        with connection.cursor() as cursor:
-            cursor.execute("UPDATE collector_integration SET demo_owner_sub = 'somebody-else' WHERE integration_key = 'websites'")
-        scope = document_views.scope_for(response.wsgi_request.user)
-        self.assertFalse(integrations.readable(integrations.get("websites"), scope))
+        self.assertRedirects(response, "/login", fetch_redirect_response=False)
+        login = self.client.get("/login", HTTP_HOST=HOST)
+        self.assertNotContains(login, "See the demo.")
+        self.assertNotContains(login, 'id="kiosk-slot"')
+        self.assertEqual(self.client.post("/kiosk/enter", HTTP_HOST=HOST).status_code, 404)
+        self.assertEqual(self.client.get(f"/pins/{pin.pk}", HTTP_HOST=HOST).status_code, 302)
+        self.assertEqual(self.client.get(f"/pins/{pin.pk}", HTTP_HOST=HOST)["Location"], "/login")

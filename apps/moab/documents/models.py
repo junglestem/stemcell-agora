@@ -5,7 +5,7 @@ class Document(models.Model):
     """A file a person uploaded (#321): their own data source. Per user (`owner_sub`, the Agora `sub`) and nobody else's: every read and delete is keyed by it.
 
     `content` is the stored COPY of the upload (the person's original is never touched); the rows it was staged into are its `tables`. Deleting the document deletes both, permanently (the tables
-    cascade), so there is no half-deleted state. A document has no visibility state of its own (#395): it is its owner's source. On a public-only scope only the demo identity's documents are eligible (#517)."""
+    cascade), so there is no half-deleted state. A document has no visibility state of its own (#395): it is its owner's source."""
 
     owner_sub = models.CharField(max_length=64, db_index=True)
     name = models.CharField(max_length=200, help_text="the file's name as uploaded (display only, never a path)")

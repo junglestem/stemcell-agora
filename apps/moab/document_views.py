@@ -16,11 +16,10 @@ from .scope import Scope
 def scope_for(user):
     grants = shared.moab_read_grants(user)
     nodes = frozenset(node for domain, _, node in grants if domain == "operations")
-    keys = shared.moab_integration_keys(grants, demo_owner_sub=None if user.is_authenticated else documents.DEMO_OWNER)
+    keys = shared.moab_integration_keys(grants)
     return Scope(
         "owner" if user.is_authenticated else "anonymous",
-        frozenset({"devops"}) if nodes or not user.is_authenticated else frozenset(),
-        public_only=not user.is_authenticated,
+        frozenset({"devops"}) if nodes else frozenset(),
         operations_read_nodes=nodes,
         integration_keys=keys,
         fact_grants=grants,
@@ -29,13 +28,12 @@ def scope_for(user):
 
 
 def _owner(scope):
-    # These views run behind the Moab entry gate. Anonymous here means an active kiosk.
-    return documents.DEMO_OWNER if scope.public_only else scope.owner_sub
+    return scope.owner_sub
 
 
 def drawer_for(scope):
     return {
-        "documents": documents.listing(scope, kiosk=scope.public_only),
+        "documents": documents.listing(scope),
         "can_upload": True,
         "usage": documents.usage(_owner(scope)),
         "types": documents.accepted_types(),

@@ -5,9 +5,7 @@ appears when they upload it and is gone when they delete it, and its schema is w
 document's `Integration` on demand from the staged tables (`get`, `list`). Everything after that is the integration path unchanged: the model is given the schema (never a row), proposes read-only
 queries that are checked against it, and the rows are read through `read(entity, scope)`, here from the document's own staged tables.
 
-Readability is the document's own (`can_read`), not a domain scope: the owner reads their document. On a public-only scope the only eligible documents are the demo identity's
-(`DEMO_OWNER`, #406, #517). #395 removed the per-document public/private switch, so there is no flag to consult; nobody else reads a document, whatever their role. A signed-in person
-viewing as the public role sees that demo set."""
+Readability is the document's own (`can_read`), not a domain scope: the owner reads their document. #395 removed the per-document public/private switch, so there is no flag to consult; nobody else reads a document, whatever their role."""
 from __future__ import annotations
 
 import re
@@ -35,11 +33,7 @@ def id_of(key) -> int | None:
 
 
 def readable_by(document: Document, scope: Scope) -> bool:
-    """The owner, when they are not viewing through a public-only role. On a public-only scope, only a document whose `owner_sub` is the demo identity (`DEMO_OWNER`, #517). There is no per-document flag (#395)."""
-    if scope.public_only:
-        from .services import DEMO_OWNER
-
-        return document.owner_sub == DEMO_OWNER
+    """The owner. There is no per-document flag (#395)."""
     return bool(scope.owner_sub) and scope.owner_sub == document.owner_sub
 
 
@@ -81,7 +75,7 @@ def build(document: Document, tables: list[DocumentTable] | None = None) -> inte
 
     return integrations.Integration(
         key=key_of(document), display_name=document.name, domain=DOMAIN, description=f"An uploaded file ({document.extension.lstrip('.').upper()}).", schema=schema_for(document, tables), read=read,
-        public=True, kind=integrations.DOCUMENT, can_read=lambda scope: readable_by(document, scope),
+        kind=integrations.DOCUMENT, can_read=lambda scope: readable_by(document, scope),
     )
 
 
@@ -94,15 +88,8 @@ class Provider:
         return build(document) if document is not None else None
 
     def list(self, scope: Scope) -> list[integrations.Integration]:
-        from .services import DEMO_OWNER
-
         mine = Document.objects.defer("content").order_by("id")
-        if scope.public_only:
-            found = mine.filter(owner_sub=DEMO_OWNER)
-        elif scope.owner_sub:
-            found = mine.filter(owner_sub=scope.owner_sub)
-        else:
-            found = mine.none()
+        found = mine.filter(owner_sub=scope.owner_sub) if scope.owner_sub else mine.none()
         return [build(d) for d in found]
 
 

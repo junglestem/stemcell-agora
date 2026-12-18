@@ -92,8 +92,6 @@ def manifest_for(scope: Scope | None, surface: str = "composer") -> dict:
     components = [c for c in registry["components"] if surface in c.get("surfaces", ["composer"])]
     if scope is not None:
         components = [c for c in components if set(c["domains"]) & set(scope.read_domains)]
-        if scope.role == "anonymous":  # a control re-runs the saved view it sits in, and an anonymous viewer has no saved views (#229): it is never offered one
-            components = [c for c in components if not c.get("requires_saved_view")]
     return {"version": registry["version"], "structure": registry["structure"], "components": components}
 
 
@@ -178,7 +176,7 @@ def validate(
                 err(f"line {line}: `{key}` has an unknown domain")
             return
         info = endpoint(key)
-        visible = info is not None and scope is not None and scope.can_read(info.domain, info.public)
+        visible = info is not None and scope is not None and scope.can_read(info.domain)
         if not visible or not info.active and not info.is_family:
             err(f"line {line}: unknown fact endpoint `{key}` (not in the catalog, or outside this role's scope)")
             return

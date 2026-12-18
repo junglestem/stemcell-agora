@@ -131,12 +131,13 @@ def main():
             SELECT set_config('app.fact_grants', %s, true),
                    set_config('app.public_only', 'false', true)
         """, (json.dumps(grants),))
-        assert set(connection.execute("SELECT rbac_domain, org_node_id FROM v_shared_facts")) == {
+        granted = {
             ("operations", first_site), ("finance", other_node), ("human_resources", first_site),
             ("customer_service", first_site), ("sales_marketing", other_node),
         }
+        assert set(connection.execute("SELECT rbac_domain, org_node_id FROM v_shared_facts")) == granted
         connection.execute("SELECT set_config('app.public_only', 'true', true)")
-        assert connection.execute("SELECT count(*) FROM v_shared_facts").fetchone() == (1,)
+        assert set(connection.execute("SELECT rbac_domain, org_node_id FROM v_shared_facts")) == granted
         connection.commit()
         assert connection.execute("SELECT count(*) FROM v_shared_facts").fetchone() == (0,)
 

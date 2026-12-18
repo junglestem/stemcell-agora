@@ -21,7 +21,19 @@ from django.urls import NoReverseMatch, reverse
 from apps.canopy import credentials, services
 from apps.canopy.management.commands.reconcile_junglestem_canopy import reconcile
 from config.doors import shared_cookie_domain
-from apps.canopy.models import ControlCommand, Device, DeviceCredential, DeviceType, Gateway, NotificationRoute, Sensor, Twin
+from apps.canopy.models import (
+    ControlCommand,
+    ControlCommandAudit,
+    Device,
+    DeviceCredential,
+    DeviceType,
+    Gateway,
+    NotificationRoute,
+    NotificationTarget,
+    Sensor,
+    Twin,
+    WebhookSource,
+)
 from config.testkit import ADDRESS, PASSWORD, RealCommitTestCase, World, member
 
 HOST = "canopy.test"
@@ -794,6 +806,130 @@ class NotificationScopeTests(TestCase):
         routed = [route.target.address for route in services.list_routes(world.olive)]
         self.assertEqual(routed, ["ops@acme.example"])
         self.assertNotIn("pager@globex.example", routed)
+
+
+@override_settings(CANOPY_HOST=HOST, ALLOWED_HOSTS=[HOST, "localhost", "127.0.0.1"])
+class TenantLocalEditTests(TestCase):
+    """A person who can write two tenants still cannot carry one tenant's registry into the other."""
+
+    def test_a_multi_tenant_operator_keeps_edits_routes_and_credentials_in_the_owning_tenant(self):
+        world = World()
+        self.client.force_login(world.olive)
+        gateway, device, twin = _plant(world.olive, world.loc_north)
+        services.create_metric(world.olive, device_type_key="meter", key="temp", unit="C")
+        threshold = services.set_threshold(
+            world.olive, twin_id=twin.pk, metric_key="temp", lower=1, upper=9,
+        )
+        target = services.create_notification_target(
+            world.olive, tenant_id=world.acme.pk, address="ops@acme.example",
+        )
+        route = services.route_threshold(
+            world.olive, threshold_id=threshold.pk, target_id=target.pk,
+        )
+        services.issue_device_credential(world.olive, device.pk)
+        credential = DeviceCredential.objects.get(device=device).credential_digest
+        services.create_webhook_source(world.olive, device_id=device.pk, source_key="north-hook")
+        webhook = WebhookSource.objects.get(device=device).verification_digest
+        services.declare_endpoint(
+            world.olive, device_id=device.pk, endpoint_key="set-point",
+            parameter_schema={"fields": {}}, min_tier="tenant_admin",
+            ack_timeout_seconds=30, active=True,
+        )
+        command = services.draft_command(
+            world.olive, device_id=device.pk, endpoint_key="set-point", parameters={}, reason="hold",
+        )
+        audits = list(
+            ControlCommandAudit.objects.filter(command_id=command.pk).values_list("pk", flat=True)
+        )
+        self.assertTrue(audits)
+
+        from apps.access import services as access
+        from apps.locations import services as locations
+        globex, gina, groot = world.second_tenant()
+        access.invite_member(gina, globex, world.olive.email, world.olive.name)
+        access.grant_role(gina, world.olive, groot, "agora.tenant_admin")
+        site = locations.create_site(gina, globex, "production_site", name="Globex North", **ADDRESS)
+        other_gateway = services.create_gateway(world.olive, location_id=site.pk, identifier="gw-g")
+        other_twin = services.create_twin(world.olive, location_id=site.pk, label="Globex twin")
+        other_threshold = services.set_threshold(
+            world.olive, twin_id=other_twin.pk, metric_key="temp", lower=1, upper=9,
+        )
+        other_target = services.create_notification_target(
+            world.olive, tenant_id=globex.pk, address="pager@globex.example",
+        )
+        services.route_threshold(
+            world.olive, threshold_id=other_threshold.pk, target_id=other_target.pk,
+        )
+        bound = {loc.pk for loc in services.actor_locations(world.olive)}
+        self.assertIn(world.loc_south.pk, bound)
+        self.assertIn(site.pk, bound)
+
+        moved = services.update_twin(
+            world.olive, twin.pk, location_id=world.loc_south.pk, label="North twin",
+            code="tank-1", kind="tank", description="Glycol loop", active=True,
+        )
+        self.assertEqual(moved.location_id, world.loc_south.pk)
+        self.assertEqual(NotificationTarget.objects.get(pk=target.pk).tenant_id, world.acme.pk)
+        self.assertEqual(
+            {row.target.address for row in services.list_routes(world.olive)},
+            {"ops@acme.example", "pager@globex.example"},
+        )
+
+        refused_twin = self.client.post(
+            f"/registry/twins/{twin.pk}/edit",
+            {
+                "location_id": str(site.pk), "code": "stolen", "label": "Moved",
+                "kind": "tank", "description": "crossed", "active_present": "1", "active": "on",
+            },
+            HTTP_HOST=HOST,
+        )
+        self.assertContains(refused_twin, "tenant_mismatch", status_code=400)
+        twin.refresh_from_db()
+        self.assertEqual((twin.location_id, twin.code, twin.label), (world.loc_south.pk, "tank-1", "North twin"))
+        self.assertEqual(NotificationRoute.objects.get(pk=route.pk).target_id, target.pk)
+        self.assertEqual(NotificationTarget.objects.get(pk=target.pk).tenant_id, world.acme.pk)
+
+        south = services.create_gateway(world.olive, location_id=world.loc_south.pk, identifier="gw-south")
+        moved_device = services.update_device(
+            world.olive, device.pk, name="North meter", device_type_key="meter", gateway_id=south.pk,
+            transport="mqtt", offline_timeout_minutes=None, control_enabled=True, active=True,
+        )
+        self.assertEqual(moved_device.gateway_id, south.pk)
+        self.assertEqual(DeviceCredential.objects.get(device=device).credential_digest, credential)
+        self.assertEqual(WebhookSource.objects.get(device=device).verification_digest, webhook)
+        self.assertEqual(ControlCommand.objects.get(pk=command.pk).device_id, device.pk)
+
+        refused_device = self.client.post(
+            f"/registry/devices/{device.pk}/edit",
+            {
+                "name": "Stolen meter", "device_type": "meter", "gateway_id": other_gateway.pk,
+                "transport": "mqtt", "offline_timeout_minutes": "5",
+                "active_present": "1", "active": "on", "control_enabled_present": "1", "control_enabled": "on",
+            },
+            HTTP_HOST=HOST,
+        )
+        self.assertContains(refused_device, "tenant_mismatch", status_code=400)
+        device.refresh_from_db()
+        self.assertEqual(device.gateway_id, south.pk)
+        self.assertEqual(device.name, "North meter")
+        self.assertEqual(DeviceCredential.objects.get(device=device).credential_digest, credential)
+        self.assertEqual(WebhookSource.objects.get(device=device).verification_digest, webhook)
+        self.assertEqual(ControlCommand.objects.get(pk=command.pk).device_id, device.pk)
+        self.assertEqual(ControlCommand.objects.get(pk=command.pk).status, "draft")
+        self.assertEqual(
+            list(ControlCommandAudit.objects.filter(command_id=command.pk).values_list("pk", flat=True)),
+            audits,
+        )
+
+        # The row an older twin update left behind: the twin sits in the other tenant
+        # and the route still names the original target. Listing requires the match.
+        Twin.objects.filter(pk=twin.pk).update(location_id=site.pk)
+        self.assertEqual(NotificationTarget.objects.get(pk=target.pk).tenant_id, world.acme.pk)
+        self.assertEqual(NotificationRoute.objects.filter(pk=route.pk).count(), 1)
+        self.assertEqual(
+            {row.target.address for row in services.list_routes(world.olive)},
+            {"pager@globex.example"},
+        )
 
 
 class CanopyRoleScopeTests(TestCase):

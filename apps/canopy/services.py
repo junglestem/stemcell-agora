@@ -174,6 +174,16 @@ def _require_location(user, request, location_id, *, write: bool, permission="da
     return loc
 
 
+def _require_same_tenant(source, destination):
+    """An ordinary edit stays in the tenant that already owns the record.
+
+    Notification routes, device credentials, and command history are not
+    rewritten onto the destination. A location in another tenant is refused.
+    """
+    if source.tenant_id != destination.tenant_id:
+        raise Refused("tenant_mismatch")
+
+
 def _org_node_id(loc) -> str:
     if loc.node_id:
         return str(loc.node_id)
@@ -382,12 +392,19 @@ def list_thresholds(user, request=None):
 
 
 def list_routes(user, request=None):
+    """Routes whose target is owned by the twin's tenant.
+
+    The same check generate_grafana applied before it was retired: a foreign
+    address stays stored with its owner and is not listed.
+    """
     twin_ids = _twins(user, request).values_list("pk", flat=True)
-    return list(
-        NotificationRoute.objects.select_related("target", "threshold__metric", "threshold__twin")
-        .filter(threshold__twin_id__in=twin_ids)
-        .order_by("id")
-    )
+    routes = NotificationRoute.objects.select_related(
+        "target", "threshold__metric", "threshold__twin__location",
+    ).filter(threshold__twin_id__in=twin_ids).order_by("id")
+    return [
+        route for route in routes
+        if route.target.tenant_id == route.threshold.twin.location.tenant_id
+    ]
 
 
 def list_notification_targets(user, request=None):
@@ -546,11 +563,12 @@ def update_device(
     control_enabled, active, request=None,
 ):
     device = _device(user, request, device_id)
-    _require_location(user, request, device.gateway.location_id, write=True)
+    source = _require_location(user, request, device.gateway.location_id, write=True)
     gateway = _gateways(user, request).filter(pk=gateway_id).first()
     if gateway is None:
         raise Missing
-    _require_location(user, request, gateway.location_id, write=True)
+    destination = _require_location(user, request, gateway.location_id, write=True)
+    _require_same_tenant(source, destination)
     device_type = _device_type(device_type_key)
     if device_type.role == "gateway" and device.sensors.exists():
         raise Refused("role_mismatch")
@@ -594,14 +612,15 @@ def update_twin(
     user, twin_id, *, location_id, label, code="", kind="generic", description="", active=True, request=None,
 ):
     twin = _twin(user, request, twin_id)
-    _require_location(user, request, twin.location_id, write=True)
-    loc = _require_location(user, request, location_id, write=True)
-    if twin.location_id != loc.pk:
+    source = _require_location(user, request, twin.location_id, write=True)
+    destination = _require_location(user, request, location_id, write=True)
+    _require_same_tenant(source, destination)
+    if twin.location_id != destination.pk:
         for sensor in Sensor.objects.select_related("device__gateway").filter(twin=twin):
-            if sensor.device.gateway.location_id != loc.pk:
+            if sensor.device.gateway.location_id != destination.pk:
                 raise Refused("location_mismatch")
     label, code, kind, description = _twin_fields(label=label, code=code, kind=kind, description=description)
-    twin.location = loc
+    twin.location = destination
     twin.label = label
     twin.code = code
     twin.kind = kind

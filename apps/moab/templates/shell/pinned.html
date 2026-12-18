@@ -1,0 +1,17 @@
+{% extends "shell/base.html" %}
+{% load static %}
+{% block title %}Pinned views · Agora{% endblock %}
+{% block content %}
+<h1>Pinned views</h1>
+<div id="pinned-views" class="selector-views" data-pins="{% url 'shell:pin_create' %}" data-rerun="{% url 'shell:rerun' %}">
+  {% for v in pins %}{% include "shell/_view_card.html" %}{% endfor %}
+  <p id="views-empty"{% if pins %} hidden{% endif %}>No saved views</p>
+</div>
+<div id="status" role="status"></div>
+<section id="pinned-result" aria-live="polite" hidden></section>
+<script src="{% static 'shell/pins.js' %}" defer></script>
+<script src="{% static 'shell/selector.js' %}" defer></script>
+<script src="{% static 'shell/canvas.js' %}" defer></script>
+<script src="{% static 'shell/shell.js' %}" defer></script>
+<script src="{% static 'shell/chart-hover.js' %}" defer></script>
+{% endblock %}

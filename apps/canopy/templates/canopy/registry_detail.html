@@ -3,7 +3,7 @@
 {% block content %}
 <section id="registry-detail">
 <h1>{{ title }} details</h1>
-{% if section == "devices" or section == "device-types" or section == "gateways" or section == "sensors" %}
+{% if section == "devices" or section == "device-types" %}
 {% include "canopy/device_catalog.html" %}
 {% endif %}
 {% if error %}<p role="alert">{{ error }}</p>{% endif %}

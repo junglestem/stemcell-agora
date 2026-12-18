@@ -1,7 +1,9 @@
 """Signed-in shell route and interaction regression."""
+import json
 from importlib.util import find_spec
 from shutil import which
 from unittest import skipUnless
+from unittest.mock import patch
 
 from django.conf import settings
 from django.contrib.staticfiles.testing import StaticLiveServerTestCase
@@ -15,8 +17,11 @@ from config.testkit import PASSWORD, RealCommitTestCase, World
 @skipUnless(find_spec("playwright"), "Playwright is required for the browser regression")
 @override_settings(ALLOWED_HOSTS=["localhost"], SESSION_COOKIE_SECURE=False, CSRF_COOKIE_SECURE=False)
 class ShellBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
+    @override_settings(COMPOSER_API_KEY="test-key", COMPOSER_MODEL="test/model")
     def test_signed_in_navigation_search_and_documents(self):
         from playwright.sync_api import expect, sync_playwright
+
+        from apps.moab.composer_client import Completion
 
         fixture = World()
         call_command("seed_collector_config", org_node_id=fixture.acme_root.pk, verbosity=0)
@@ -47,7 +52,7 @@ class ShellBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
             expect(account.locator("#shell-search").get_by_role("link", name="Devices", exact=False)).to_be_visible()
             search.press("Enter")
             expect(account.locator("h1")).to_contain_text("Devices")
-            account.get_by_role("navigation", name="Device catalog").get_by_role("link", name="Gateways", exact=True).click()
+            account.locator(".shell-navigation").get_by_role("link", name="Gateways", exact=True).click()
             expect(account.locator("h1")).to_contain_text("Gateways")
             account.wait_for_load_state()
             account.get_by_role("link", name="View shell-gateway").click()
@@ -96,6 +101,39 @@ class ShellBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
             self.assertEqual(uploaded.status, 201)
             account.reload()
             expect(account.locator("#documents-files")).to_contain_text("private.csv")
+            account.goto(f"{self.live_server_url}/orient/boards/pinned/")
+            expect(account.locator("h1")).to_have_text("Pinned views")
+            expect(account.locator("#ask, #scope-card, #thread")).to_have_count(0)
+            expect(account.get_by_text("No saved views")).to_be_visible()
+
+            interaction = "browser-pin"
+            completion = Completion(json.dumps({
+                "interpretation": "Revenue by region.",
+                "queries": [{"id": "sales", "entity": "data", "select": ["region", "total"]}],
+                "lang": 'root = Stack([d])\nd = DataTable("Sales", "sales", ["region", "total"])',
+            }), "test/model", 0, 0, 0, None)
+            with patch("apps.moab.composer_client.complete", return_value=completion) as model:
+                answer = account.request.post(
+                    f"{self.live_server_url}/orient/ask/query", headers={"X-CSRFToken": csrf},
+                    data={"question": "Show revenue by region.", "interaction": interaction,
+                          "integration": uploaded.json()["uploaded"]["key"]},
+                )
+                self.assertEqual(answer.status, 200)
+                pin = account.request.post(
+                    f"{self.live_server_url}/orient/boards/pins", headers={"X-CSRFToken": csrf},
+                    data={"answer": answer.json()["feedback_token"], "interaction": interaction},
+                )
+                self.assertEqual(pin.status, 201)
+                account.reload()
+                account.get_by_role("button", name="Show revenue by region.", exact=True).click()
+                result = account.locator("#pinned-result")
+                expect(result.get_by_role("cell", name="North")).to_be_visible()
+                account.get_by_role("button", name="Remove saved view: Show revenue by region.").click()
+                expect(result).to_be_hidden()
+                expect(account.get_by_text("No saved views")).to_be_visible()
+                model.assert_called_once()
+
+
             guest = browser.new_page()
             for path in ("/", "/observe/registry/gateways/view", "/orient/boards/", "/settings/"):
                 guest.goto(f"{self.live_server_url}{path}")
@@ -131,6 +169,21 @@ class ShellBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
                 const faces = await document.fonts.load(`650 ${style.fontSize} Inter`, title.textContent);
                 return style.fontFamily.startsWith("Inter,") &&
                     faces.some(face => face.status === "loaded" && face.weight === "100 900");
+            }"""))
+
+            scope = account.locator("#scope-card")
+            account.get_by_role("button", name="Scope", exact=True).click()
+            baseline = scope.get_by_role("button", name="ABOS data")
+            expect(baseline).to_have_attribute("aria-current", "true")
+            expect(baseline.locator("svg, img")).to_have_count(0)
+            expect(scope.get_by_text("App Integrations")).to_be_visible()
+            expect(scope.get_by_text("Documents", exact=True)).to_be_visible()
+            expect(scope.get_by_text("Pinned views", exact=True)).to_have_count(0)
+            account.keyboard.press("Escape")
+            self.assertTrue(account.locator("#dock").evaluate("""dock => {
+                const page = dock.closest("main");
+                const bottom = innerHeight - parseFloat(getComputedStyle(page).paddingBottom);
+                return Math.abs(dock.getBoundingClientRect().bottom - bottom) < 1;
             }"""))
 
             question = account.locator("#dock .ask #question")

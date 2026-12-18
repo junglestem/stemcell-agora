@@ -2,7 +2,7 @@
 {% block title %}Manage {{ title }} · Canopy{% endblock %}
 {% block content %}
 <h1>Manage {{ title }}</h1>
-{% if section == "devices" or section == "device-types" or section == "gateways" or section == "sensors" %}
+{% if section == "devices" or section == "device-types" %}
 {% include "canopy/device_catalog.html" %}
 {% endif %}
 <div class="registry-toolbar">

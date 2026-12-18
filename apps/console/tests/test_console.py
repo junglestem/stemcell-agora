@@ -51,7 +51,7 @@ class ChromeTests(ConsoleBase):
         sidebar = body[body.index('aria-label="Primary"'):body.index("</aside>")]
         for marker in ('title="Observe"', 'title="Orient"', 'title="System"',
                        "Grafana", 'title="Sources"', 'title="Composer"', 'title="Tags"',
-                       'title="Departments"', 'title="Gateways"', 'title="Device types"',
+                       'title="Departments"', 'title="Device types"',
                        'title="Broker configuration"', 'title="MQTT credentials"'):
             self.assertNotIn(marker, sidebar)
         profile = body[body.index('class="shell-profile"'):body.index("</details>")]
@@ -74,9 +74,9 @@ class ChromeTests(ConsoleBase):
         self.assertIn("<h1>User guide</h1>", body)
         self.assertIn("shell-sidebar", body)
         self.assertIn("Privacy Policy", body)
-        self.assertIn("Schema and data dictionary", body)
+        self.assertIn("Data dictionary", body)
         schema = self.html(self.olive_c, "/help/schema/")
-        self.assertIn("<h1>Schema and data dictionary</h1>", schema)
+        self.assertIn("<h1>Data dictionary</h1>", schema)
         self.assertIn("tenancy.OrgNode", schema)
         main = schema[schema.index("<main"):]
         self.assertNotIn("Acme", main)
@@ -538,7 +538,10 @@ class CompanyAndSiteLinkTests(ConsoleBase):
         self.assertEqual(signed_in(self.wes.email).get("/sites-and-companies/").status_code, 404)
 
     def test_sidebar_places_home_then_the_v2_sections(self):
-        body = self.html(self.olive_c, "/")
+        response = self.olive_c.get("/")
+        self.assertEqual(response.status_code, 200)
+        body_context = response.context
+        body = response.content.decode()
         labels = (
             "Home", "Monitor &amp; Manage", "Health &amp; Events", "Configure",
             "Organizations", "Get Help", "Settings",
@@ -550,15 +553,20 @@ class CompanyAndSiteLinkTests(ConsoleBase):
         self.assertLess(sidebar.index('title="Pinned views"'), sidebar.index('title="Documents"'))
         self.assertLess(sidebar.index('title="Application logs"'), sidebar.index('title="Audit"'))
         self.assertLess(sidebar.index('title="Audit"'), sidebar.index('title="Telemetry"'))
-        self.assertLess(sidebar.index('title="Devices"'), sidebar.index('title="Conduits"'))
+        monitor = next(group for group in body_context["shell_primary"] if group["label"] == "Monitor & Manage")
+        self.assertEqual([child["label"] for child in monitor["children"]],
+                         ["Analytics", "Pinned views", "Documents", "Logs", "Telemetry"])
+        telemetry = monitor["children"][-1]
+        self.assertEqual([child["label"] for child in telemetry["children"]],
+                         ["Twins", "Metrics", "Gateways", "Sensors", "Devices"])
         self.assertLess(sidebar.index('title="MQTT"'), sidebar.index('title="Webhooks"'))
         self.assertLess(sidebar.index('title="Users"'), sidebar.index('title="Sites"'))
         self.assertLess(sidebar.index('title="Sites"'), sidebar.index('title="Companies"'))
-        self.assertLess(sidebar.index('title="User guide"'), sidebar.index('title="Schema and data dictionary"'))
-        self.assertLess(sidebar.index('title="Schema and data dictionary"'), sidebar.index('title="Runbooks"'))
+        self.assertLess(sidebar.index('title="User guide"'), sidebar.index('title="Data dictionary"'))
+        self.assertLess(sidebar.index('title="Data dictionary"'), sidebar.index('title="Runbooks"'))
         self.assertIn('title="Twins"', sidebar)
         self.assertIn('title="Metrics"', sidebar)
-        for absent in ('title="Tags"', 'title="Gateways"', 'title="Sensors"', 'title="Device types"',
+        for absent in ('title="Tags"', 'title="Device types"',
                        'title="Overview"', 'title="Canopy guide"', 'title="System overview"'):
             self.assertNotIn(absent, sidebar)
 
@@ -584,8 +592,8 @@ class CompanyAndSiteLinkTests(ConsoleBase):
         for title in (
             "Analytics", "Pinned views", "Documents", "Logs", "Application logs", "Audit", "Telemetry",
             "Twins", "Metrics", "Thresholds", "Business events", "Notifications", "Targets", "Routing",
-            "Devices", "Conduits", "MQTT", "Webhooks", "Users", "Sites", "Companies",
-            "User guide", "Schema and data dictionary", "Runbooks",
+            "Gateways", "Sensors", "Devices", "Conduits", "MQTT", "Webhooks", "Users", "Sites", "Companies",
+            "User guide", "Data dictionary", "Runbooks",
         ):
             self.assertFalse(opens_with_glyph(title), title)
 
@@ -640,9 +648,10 @@ class CompanyAndSiteLinkTests(ConsoleBase):
         devices = self.html(self.olive_c, "/observe/registry/devices/view")
         start = devices.index('aria-label="Device catalog"')
         catalog = devices[start:devices.index("</nav>", start)]
-        for label in ("Devices", "Device types", "Gateways", "Sensors"):
+        for label in ("Devices", "Device types"):
             self.assertIn(f">{label}<", catalog)
-        self.assertNotIn(">Tags<", catalog)
+        for label in ("Gateways", "Tags", "Sensors"):
+            self.assertNotIn(f">{label}<", catalog)
         mqtt = self.html(self.olive_c, "/observe/connections/mqtt/")
         self.assertIn("<h1>MQTT</h1>", mqtt)
         self.assertLess(mqtt.index("Broker configuration"), mqtt.index(">Credentials<"))

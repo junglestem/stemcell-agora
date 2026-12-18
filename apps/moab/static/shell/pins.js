@@ -1,13 +1,8 @@
-// Pinned views (#126, #280): the pin control on a response, and the shelf behind the data-source panel's saved views. Present only for a signed-in user (the script is not served otherwise).
-// A pin is a saved QUESTION, never a saved answer: choosing one asks the server to re-render it live under your own scope (selector.js opens it through shell.js, GET /pins/<id>), so
-// nothing here ever holds a value or a result: the shelf is titles, ids and whether each still resolves. There is no pin dropdown or count in the header: pinning happens here, at the answer.
-//   - the pin control (offer) pins or unpins the view an answer shows: a delivered answer is pinned by its signed handle (the server decides what the view is), a board by its id.
-//     It is on EACH response, in the row of its thumbs (#229): a view can hold several, so which one is pinned is the one whose control you pressed
-//   - the same pins are the saved views in the data-source panel (selector.js): it subscribes to every change of the shelf, and renames and removes through here
+// Pin controls on Analytics answers and saved-view management on Pinned views.
 (function () {
   const meta = document.querySelector('meta[name="csrf-token"]');
   if (!meta) return;  // a page that cannot post (no CSRF token) has no pins to make
-  const pinsUrl = document.getElementById("ask").dataset.pins;
+  const pinsUrl = (document.getElementById("ask") || document.getElementById("pinned-views")).dataset.pins;
   const csrf = meta.content;
   const controls = new Set();  // the pin controls on the board, so a pin removed from the panel reads as unpinned on the view that showed it
 
@@ -33,9 +28,9 @@
   }
   const PIN_PATH = "M12 17v5M9 3h6l-1 7 3 3v2H7v-2l3-3z", X_PATH = "M6 6l12 12M18 6 6 18";
 
-  const listeners = [];  // told of the shelf after every change (the data-source panel's saved views)
+  const listeners = [];
 
-  // Tell every subscriber the shelf as the server now has it: [{id, title, kind, state, note, sources}]; the data source panel's Pinned Views draws them all (#425).
+  // Publish the current shelf returned by the server.
   function render(pins) {
     for (const listener of listeners) listener(pins);
   }
@@ -64,9 +59,9 @@
     return true;
   }
 
-  // Mark one saved view in the panel as resolving or not, from what opening it just said.
+  // Reflect the result of reopening a saved view.
   function mark(id, state) {
-    const chip = document.querySelector(`.selector-views .view[data-key="${id}"]`);  // in the data source panel
+    const chip = document.querySelector(`#pinned-views .view[data-key="${id}"]`);
     if (chip) chip.dataset.state = state;
   }
 
@@ -103,7 +98,7 @@
           if (result.ok) {
             render(result.data.pins || []);
             state.id = result.data.pin.id;
-            say(result.data.created ? "Pinned to the data source panel. It reopens live, under your own scope." : "Already pinned in the data source panel.", "ok");  // one home for every pin (#425)
+            say(result.data.created ? "Saved to Pinned views. It reopens live, under your own scope." : "Already saved to Pinned views.", "ok");  // one home for every pin (#425)
           } else {
             say(result.data.error || "Could not pin that view.", "bad");
           }

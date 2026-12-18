@@ -1,10 +1,10 @@
-// Shell glue: the conversation (questions, answers, pins), the bottom question box, check-now.
-// Each answer is its own canvas island (canvas.js) in the message flow; the canvas itself is the OpenUI island. The pin control is pins.js (signed in only); a saved view in the data-source panel
-// (selector.js) opens a pin through window.MoabShell.openPin here.
+// Analytics conversation and the live renderer shared with Pinned views.
 (function () {
   const $ = (id) => document.getElementById(id);
   const csrf = document.querySelector('meta[name="csrf-token"]').content;
   const form = $("ask"), input = $("question"), thread = $("thread"), status = $("status");
+  const actions = form || $("pinned-views");
+  const pinnedResult = $("pinned-result");
   const welcome = $("welcome");
   // The data sources switched on in the selector panel (#229, selector.js): the viewer's set. None on is the question box as it always was (saved views, pins, boards, the composer);
   // one on is a question to that integration alone; more than one is a question answered across all of them (#285), and only them: the selection is never narrowed or widened by guess.
@@ -72,7 +72,7 @@
     return async (params, opts) => {
       const mine = epoch;
       const refresh = Boolean(opts && opts.refresh);  // the timer's re-run is not a choice: the server keeps no state from it
-      const { ok, status, data } = await post(form.dataset.rerun, { ...binding, ...(params == null ? {} : { params }), timezone: localZone(), ...(refresh ? { refresh: true } : {}) });  // no `params` is an open (Expand): the server draws the state it holds and writes nothing; `{}` is the viewer's clear
+      const { ok, status, data } = await post(actions.dataset.rerun, { ...binding, ...(params == null ? {} : { params }), timezone: localZone(), ...(refresh ? { refresh: true } : {}) });  // no `params` is an open (Expand): the server draws the state it holds and writes nothing; `{}` is the viewer's clear
       if (mine !== epoch) return { error: "" };
       return ok ? data : { error: data.error || "Could not re-run this view.", status };
     };
@@ -305,32 +305,45 @@
     else window.MoabCanvas.mount(canvas, payload, { checkNow, rerun: rerunFor(payload, options) });
   }
 
-  // A pinned view is a saved question, and a pin is a board (#362, WS11): opening one (the app drawer's Pinned Views) re-renders it live under your own scope (GET /pins/<id>, no model call) in the
-  // full-screen board view (board-view.js), not as one more message in the conversation, so closing it returns to the conversation exactly as it was. A pin that no longer resolves says so in the
-  // frame (410, with why). Without the board view (a page that did not load it) the pin opens in the conversation as it always did.
+  function closePin() {
+    epoch += 1;
+    const previous = pinnedResult.querySelector(".board-view");
+    if (previous) window.MoabCanvas.unmount(previous);
+    pinnedResult.replaceChildren();
+    pinnedResult.hidden = true;
+    delete pinnedResult.dataset.pin;
+  }
+
   async function openPin(id, title) {
+    closePin();
     const mine = epoch;
-    const frame = window.MoabBoardView ? window.MoabBoardView.open({ title: title.trim() }) : null;
-    let slot = null;
-    if (!frame) { question(title.trim(), true); slot = add(el("div", "msg pending", "Opening…")); }
-    const stop = (text) => { if (frame) frame.fail(text); else fail(slot, text); };
-    let response = null, payload = null;
+    const heading = el("h2", "", title.trim());
+    const canvas = el("div", "board-view");
+    pinnedResult.append(heading, canvas);
+    pinnedResult.dataset.pin = id;
+    pinnedResult.hidden = false;
+    canvas.textContent = "Opening…";
     try {
       const zone = encodeURIComponent(localZone());
-      response = await fetch(`${form.dataset.pins}/${id}${zone ? `?timezone=${zone}` : ""}`);
-      payload = await response.json();
-    } catch (e) { /* fetch rejected or the body was not JSON: payload stays null */ }
-    if (frame ? frame.closed : mine !== epoch) return;
-    if (response && !response.ok) {
-      if (response.status === 404) { stop("That pinned answer is not available to your role."); return; }
-      if (window.MoabPins && payload && payload.state && payload.state !== "unavailable") window.MoabPins.mark(id, payload.state);
-      stop((payload && payload.error) || "That pinned view could not be opened.");
-      return;
+      const response = await fetch(`${actions.dataset.pins}/${id}${zone ? `?timezone=${zone}` : ""}`);
+      if (mine !== epoch) return;
+      if (response.status === 404) {
+        canvas.textContent = "That pinned answer is not available to your role.";
+        return;
+      }
+      const payload = await response.json();
+      if (mine !== epoch) return;
+      if (!response.ok) {
+        if (payload.state && payload.state !== "unavailable") window.MoabPins.mark(id, payload.state);
+        canvas.textContent = payload.error || "That pinned view could not be opened.";
+        return;
+      }
+      window.MoabPins.mark(id, "ok");
+      canvas.textContent = "";
+      draw(canvas, payload);
+    } catch {
+      if (mine === epoch) canvas.textContent = "That pinned view could not be opened.";
     }
-    if (!payload) { stop("The request failed."); return; }
-    if (window.MoabPins) window.MoabPins.mark(id, "ok");
-    if (!frame) { answer(payload, slot); return; }
-    frame.show(payload, (canvas) => draw(canvas, payload), describe(payload) || "");
   }
 
   // Expand (#362, WS11): any answer opens in the full-screen board view. The answer is re-run through its signed handle with `board`, so a Stack the board library can draw comes back as a board, the
@@ -357,6 +370,9 @@
     say("");
     if (window.MoabTraining) window.MoabTraining.cleared();
   }
+
+  window.MoabShell = { openPin, closePin, say, interaction };
+  if (!form) return;
 
   input.addEventListener("input", () => { historyPosition = history.length; });
   input.addEventListener("keydown", (e) => {
@@ -388,5 +404,4 @@
   });
   $("clear-board").addEventListener("click", clear);
   document.querySelectorAll(".chip").forEach((c) => c.addEventListener("click", (e) => { e.preventDefault(); ask(c.dataset.q); }));
-  window.MoabShell = { openPin, say, interaction };
 })();

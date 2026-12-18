@@ -99,6 +99,11 @@ def guide_viewer(request, *, overview=False):
 @require_safe
 def index(request, panel="board", source=None):
     scope = document_views.scope_for(request.user)
+    if panel == "pinned":
+        pins = query_views.shelf(scope.owner_sub)
+        for pin in pins:
+            pin["marks"] = [integration_mark(key) for key in pin["sources"] if key in scope.integration_keys and key in INTEGRATION_NAMES]
+        return render(request, "shell/pinned.html", {"pins": pins})
     offered = {item["key"]: item for item in integrations.available(scope)}
     if source is not None and (source not in INTEGRATION_NAMES or source not in scope.integration_keys):
         raise Http404
@@ -111,17 +116,14 @@ def index(request, panel="board", source=None):
             **integration_mark(key), "default_name": name, "title": item["description"] if item else "Query reader unavailable",
             "state": "ready" if item else "unavailable", "selected": key == source,
         })
-    pins = query_views.shelf(scope.owner_sub)
-    for pin in pins:
-        pin["marks"] = [integration_mark(key) for key in pin["sources"] if key in scope.integration_keys and key in INTEGRATION_NAMES]
     titles = {
-        "board": "Analytics", "ask": "Analytics", "pinned": "Pinned views",
+        "board": "Analytics", "ask": "Analytics",
         "documents": "Documents", "document_questions": "Analytics",
     }
     return render(request, "shell/board.html", {
         "board_title": INTEGRATION_NAMES[source] if source else titles[panel],
         "board_panel": panel,
-        "selector": {"integrations": tiles, "saved_views": True, "views": pins},
+        "selector": {"integrations": tiles},
         "scope_baseline": not any(tile["selected"] for tile in tiles),
         "signed_in": True,
         "documents": document_views.drawer_for(scope),

@@ -61,17 +61,29 @@ def shell(request):
         logs.append(link("Application logs", "console:logs", icon="logs", active=ctx["nav_current"] == "logs"))
     if operator and ctx.get("can_see_audit"):
         logs.append(link("Audit", "console:tenant_audit", icon="audit", active=ctx["nav_current"] == "audit"))
+    if logs:
+        monitor.append(group("Logs", logs, "scroll"))
     if canopy_visible:
-        logs.append(group("Telemetry", [
+        devices_active = section in {"devices", "device-types"} or named in {
+            "create_device", "update_device", "legacy_create_device", "legacy_update_device",
+            "create_device_type", "update_device_type", "legacy_create_device_type", "legacy_update_device_type",
+        }
+        monitor.append(group("Telemetry", [
             link("Twins", "canopy_registry", "twins", icon="twins", active=section == "twins" or named in {
                 "create_twin", "update_twin", "legacy_create_twin", "legacy_update_twin",
             }),
             link("Metrics", "canopy_metrics", icon="chart", active=named in {
                 "canopy_metrics", "create_metric", "legacy_create_metric",
             }),
+            link("Gateways", "admin_gateways_view", icon="radio", active=section == "gateways" or named in {
+                "create_gateway", "legacy_create_gateway", "legacy_admin_gateways_view",
+                "observe_gateway_edit", "observe_gateway_delete",
+            }),
+            link("Sensors", "canopy_registry", "sensors", icon="cpu", active=section == "sensors" or named in {
+                "create_sensor", "rebind_sensor", "legacy_create_sensor", "legacy_rebind_sensor",
+            }),
+            link("Devices", "canopy_registry", "devices", icon="cpu", active=devices_active),
         ], "observe"))
-    if logs:
-        monitor.append(group("Logs", logs, "scroll"))
     if monitor:
         primary.append(group("Monitor & Manage", monitor, "monitor"))
 
@@ -95,15 +107,7 @@ def shell(request):
         primary.append(group("Health & Events", health, "health"))
 
     if canopy_visible:
-        devices_active = section in {"devices", "device-types", "gateways", "sensors"} or named in {
-            "create_device", "update_device", "legacy_create_device", "legacy_update_device",
-            "create_device_type", "update_device_type", "legacy_create_device_type", "legacy_update_device_type",
-            "create_gateway", "legacy_create_gateway", "admin_gateways_view", "legacy_admin_gateways_view",
-            "observe_gateway_edit", "observe_gateway_delete",
-            "create_sensor", "rebind_sensor", "legacy_create_sensor", "legacy_rebind_sensor",
-        }
         primary.append(group("Configure", [
-            link("Devices", "canopy_registry", "devices", icon="cpu", active=devices_active),
             group("Conduits", [
                 link("MQTT", "canopy_mqtt", icon="radio", active=named in {
                     "canopy_mqtt", "issue_credential", "legacy_issue_credential", "broker", "legacy_broker",
@@ -125,7 +129,7 @@ def shell(request):
 
     guides = [
         link("User guide", "core:app_help_view", icon="book"),
-        link("Schema and data dictionary", "core:schema_dictionary", icon="table"),
+        link("Data dictionary", "core:schema_dictionary", icon="table"),
         link("Runbooks", "console:runbooks", icon="checklist"),
     ]
     bottom.append(group("Get Help", guides, "ask"))

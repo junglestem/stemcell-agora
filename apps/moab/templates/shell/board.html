@@ -1,6 +1,7 @@
 {% extends "shell/base.html" %}
 {% load static %}
 {% block title %}{{ board_title }} · Agora{% endblock %}
+{% block pageclass %}analytics-page{% endblock %}
 {% block content %}
 <h1>{{ board_title }}</h1>
 
@@ -40,16 +41,6 @@
           <button type="button" class="src{% if i.state != 'ready' %} unavail{% endif %}" draggable="{% if i.state == 'ready' %}true{% else %}false{% endif %}" data-key="{{ i.key }}" data-state="{{ i.state }}"{% if i.state != "ready" %} aria-disabled="true"{% endif %} aria-pressed="{{ i.selected|yesno:'true,false' }}" data-hue="{{ i.hue }}"{% if i.demo %} data-demo="true"{% else %} data-default-name="{{ i.default_name }}"{% endif %} title="{{ i.title }}">{% if i.icon %}<img src="{% static i.icon %}" alt="" width="40" height="40"{% if i.on_dark %} class="on-dark"{% endif %} draggable="false">{% else %}<span class="mono" aria-hidden="true">{{ i.monogram }}</span>{% endif %}{% if i.demo %}<span class="demo-overlay" aria-hidden="true">Demo</span>{% endif %}<span class="src-label">{{ i.name }}</span></button>{% endfor %}
         </div>
         </section>
-        {% if selector.saved_views %}
-
-        <section class="selector-tray">
-        <p class="selector-label" id="selector-views-label">Pinned Views</p>
-        <div class="selector-views" id="selector-views" data-group="views" aria-labelledby="selector-views-label" role="group">{% for v in selector.views %}
-{% include "shell/_view_card.html" %}{% endfor %}
-          <p class="views-empty" id="views-empty"{% if selector.views %} hidden{% endif %}>No saved views</p>
-        </div>
-        </section>
-        {% endif %}
         </div>
       </div>
     </div>

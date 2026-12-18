@@ -170,8 +170,8 @@ class RightsComeFromTheEffectivePermissionTests(OptionAWorld):
 class StoredAppRolesTests(OptionAWorld):
     def test_a_stored_app_row_adds_no_node_and_entitles_nobody(self):
         w = self.w
-        legacy = member(w.olive, w.acme, "legacy@acme.example", (w.acme_root, "moab.owner"), (w.north, "canopy.admin"))
-        for audience, role in (("moab", "moab.owner"), ("canopy", "canopy.admin")):
+        legacy = member(w.olive, w.acme, "legacy@acme.example", (w.acme_root, "moab.operator"), (w.north, "canopy.admin"))
+        for audience, role in (("moab", "moab.operator"), ("canopy", "canopy.admin")):
             claims = self.claim(legacy, audience)
             self.assertIn(role, claims["grants"])  # still read, for a consumer that has not moved
             self.assertEqual((claims["tier"], claims["rights"]), ("", {}), audience)
@@ -184,7 +184,7 @@ class StoredAppRolesTests(OptionAWorld):
     def test_a_stored_row_does_not_widen_the_nodes_of_a_tier(self):
         w = self.w
         before = self.claim(self.cuser, "moab")["rights"]
-        testkit.stored_grant(self.cuser, w.acme_root, "moab.owner")
+        testkit.stored_grant(self.cuser, w.acme_root, "moab.operator")
         self.assertEqual(self.claim(self.cuser, "moab")["rights"], before)
         self.assertEqual(before, {"view": ids(self.dock.node)})
 

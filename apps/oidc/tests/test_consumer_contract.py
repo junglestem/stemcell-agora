@@ -27,7 +27,7 @@ ROOT = Path(settings.BASE_DIR)
 EXAMPLE = (ROOT / "deploy" / "oidc-clients.example.toml").read_text()
 CONTRACT = (ROOT / "docs" / "consumer-contract.md").read_text()
 SHIPPED = EXAMPLE.replace("<stack>", "acme")
-ROLES = {"canopy": ("canopy.manager", "canopy.viewer"), "moab": ("moab.owner", "moab.operator")}
+ROLES = {"canopy": ("canopy.manager", "canopy.viewer"), "moab": ("moab.viewer", "moab.operator")}
 
 
 class DeclarationTests(SimpleTestCase):
@@ -66,7 +66,7 @@ class ConsumerStoryTests(TestCase):
     def setUp(self):
         w = self.w
         self.secrets = {a.client_id: a.secret for a in clients.apply(clients.parse(SHIPPED))}
-        self.ann = member(w.olive, w.acme, "ann@acme.example", (w.acme_root, "agora.tenant_admin"), (w.acme_root, "canopy.manager"), (w.north, "canopy.viewer"), (w.acme_root, "moab.owner"), (w.south, "moab.operator"))
+        self.ann = member(w.olive, w.acme, "ann@acme.example", (w.acme_root, "agora.tenant_admin"), (w.acme_root, "canopy.manager"), (w.north, "canopy.viewer"), (w.acme_root, "moab.viewer"), (w.south, "moab.operator"))
 
     def sync_token(self, audience):
         response = support.client_credentials(self.client, f"{audience}-sync", self.secrets[f"{audience}-sync"], "sync:read sync:credentials")

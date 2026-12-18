@@ -102,7 +102,7 @@ The first platform administrator's account survives intact (same id and `sub`, s
 
 **B. The platform tenant is the only tenant** (a single-tenant stack bootstrapped with `bootstrap_platform`, where the client's own tenant carried the platform flag; jungleSTEM's own stack). The tenant is **converted**, not retired, because retiring the only tenant leaves no owner, no members and no way back in the app:
 
-- the tenant, its corporate node, every membership and every grant of a role that still exists stay exactly as they are (for example `moab.owner`);
+- the tenant, its corporate node, every membership and every grant of a role that still exists stay exactly as they are (for example `moab.operator`);
 - each `agora.platform_admin` grant is **replaced** by `agora.tenant_owner` at the corporate node, granted by no one, as `provision_tenant` does at bootstrap (a revoke and an add, both audited). Same person, same standing, minus a reach above the tenant that no longer exists; nobody else gains anything;
 - each `agora.platform_support` grant is revoked and replaced by nothing (the person keeps their membership);
 - the reserved slug `platform` becomes one derived from the tenant's name, or the tenant id when the name slugifies to nothing or to `platform` (the tenant id itself is unchanged), the platform flag is cleared, and one `tenant.convert` audit entry records it.

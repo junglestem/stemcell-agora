@@ -350,7 +350,12 @@ def _grants_ctx(request, user, membership, *, error="", note=""):
     is_self = request.user.pk == user.pk
     immutable = access.is_owner(user, request.tenant)  # the tenant owner's access is read-only from everyone's perspective
     grants = access.grants_of_user(request.user, user, request.tenant)
-    rows = [{"grant": g, "role_label": access.role_label(g.role), "can_revoke": (not is_self) and not immutable and auth.can_revoke(g.node, g.role)} for g in grants]
+    # A key the catalog no longer defines is not listed. The resolver already ignores it, so a removed role cannot linger here as a raw key.
+    catalog = access.cat.load()
+    rows = [
+        {"grant": g, "role_label": catalog.role(g.role).label, "can_revoke": (not is_self) and not immutable and auth.can_revoke(g.node, g.role)}
+        for g in grants if catalog.role(g.role) is not None
+    ]
     options = []
     if membership.is_active and user.is_active and not is_self and not immutable and request.tenant.is_active:
         for node in tenancy.nodes_of(request.tenant):

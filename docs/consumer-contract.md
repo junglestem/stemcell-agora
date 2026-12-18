@@ -108,7 +108,9 @@ The legacy role keys, fixed by the central catalog (`apps/access/catalog.toml`, 
 | Audience | Role keys | Basis |
 | --- | --- | --- |
 | `canopy` | `canopy.admin`, `canopy.manager`, `canopy.viewer` | Stored rows only (superseded by `tier` and `rights`; nothing grants them). Canopy's *corporate* flag was never a role: it is the node a grant sits on. |
-| `moab` | `moab.owner`, `moab.operator` (and `moab.viewer`) | Stored rows only (superseded by `tier` and `rights`; nothing grants them). Moab has no anonymous key; the public kiosk view is gone. |
+| `moab` | `moab.operator`, `moab.viewer` | Stored rows only (superseded by `tier` and `rights`; nothing grants them). Moab has no anonymous key; the public kiosk view is gone. |
+
+`moab.owner` was removed (stemcell-agora#145). It is not in the catalog, nothing grants it, and migration `access.0005` deletes grants of it. It does not appear in `grants`.
 
 A change to a role key is a change to the catalog first. Tenant-administration and locations roles (`agora.*`) never appear in any token or feed; their effect arrives as `tier` and `rights`.
 

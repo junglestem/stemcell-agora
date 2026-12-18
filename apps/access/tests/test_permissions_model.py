@@ -190,7 +190,7 @@ class ClientReadOnlyTests(ModelBase):
         w = self.w
         for role, node in (("agora.right_update", w.north), ("agora.right_create", w.north), ("agora.right_delete", w.north), ("agora.right_view", w.north),
                            ("agora.site_user", w.north), ("agora.site_manager", w.north), ("agora.tenant_admin", w.acme_root),
-                           ("moab.operator", self.dock.node), ("moab.owner", self.dock.node), ("canopy.admin", self.dock.node), ("canopy.manager", self.dock.node)):
+                           ("moab.operator", self.dock.node), ("canopy.admin", self.dock.node), ("canopy.manager", self.dock.node)):
             for granter in (w.olive, self.admin):
                 self.assertIn(codes(access.grant_role, granter, self.cuser, node, role), ("client_read_only", "placement", "ceiling"), (granter.email, role))
         self.assertEqual({g.role for g in Grant.objects.filter(user=self.cuser)}, {"agora.client_site_user"})

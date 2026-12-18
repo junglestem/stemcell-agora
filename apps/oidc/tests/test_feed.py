@@ -298,7 +298,7 @@ class FeedHonestyTests(FeedTestCase):
 
         cache = ReferenceCache()
         cache.pull(self.client, self.token)
-        cache.users["00000000-0000-0000-0000-00000000dead"] = {"sub": "ghost", "email": "ghost@acme.example", "name": "G", "is_active": True, "grants": {"moab.owner": []}, "password_hash": "x"}
+        cache.users["00000000-0000-0000-0000-00000000dead"] = {"sub": "ghost", "email": "ghost@acme.example", "name": "G", "is_active": True, "grants": {"moab.operator": []}, "password_hash": "x"}
         old_epoch = cache.epoch
         call_command("resync_feed", "--new-epoch", stdout=io.StringIO())
         cache.pull(self.client, self.token)

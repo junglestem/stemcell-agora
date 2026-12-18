@@ -52,10 +52,12 @@
 # feed carry the user's `tier` (the highest of the six held) and `rights` (view/update/create/delete -> node ids, inheritance expanded),
 # computed from the permissions above, and the apps enforce that model (apps/oidc/claims.py). Canopy's reach is the tenant owner and the
 # tenant administrator, view only; Moab's is every tier that can read, view only. So no role below can grant a `canopy.*` or `moab.*`
-# role (an invariant: catalog.invariant_problems). The keys stay defined only so rows stored before this change are still read, and
-# still appear in the legacy `grants` claim; they add no node to `rights` and entitle nobody. There is no migration of those rows.
+# role (an invariant: catalog.invariant_problems). `moab.owner` is not defined. It conferred nothing once the tenant owner was the
+# only top in-app authority and Moab reads came from domain grants (stemcell-agora#145). `access.0005` deletes stored grants of it.
+# The other client-app keys stay defined only so rows stored before Option A are still read, and still appear in the legacy `grants`
+# claim; they add no node to `rights` and entitle nobody. Those remaining rows are not migrated.
 #   canopy.*  were confirmed against Canopy's roles table (admin, manager, viewer); superseded as above.
-#   moab.*    owner and operator were Moab's real roles; moab.viewer was an S0 placeholder; superseded as above.
+#   moab.*    operator was one of Moab's roles; moab.viewer was an S0 placeholder; superseded as above. moab.owner is gone.
 #             There is no anonymous key. Moab's entry is a signed-in account; the public kiosk view is gone.
 
 version = 2
@@ -212,13 +214,6 @@ permissions = ["data.view"]
 can_grant = []
 
 # --- superseded client app roles (stored rows only; not grantable, see the header) --------------------------------------------
-[roles."moab.owner"]
-module = "moab"
-placement = "any"
-label = "Moab owner"
-permissions = []
-can_grant = []
-
 [roles."moab.operator"]
 module = "moab"
 placement = "any"

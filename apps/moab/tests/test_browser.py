@@ -3,6 +3,7 @@ from importlib.util import find_spec
 from shutil import which
 from unittest import skipUnless
 
+from django.conf import settings
 from django.contrib.staticfiles.testing import StaticLiveServerTestCase
 from django.core.management import call_command
 from django.test import override_settings
@@ -96,4 +97,64 @@ class ShellBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
                 expect(guest.locator('input[name="password"]')).to_be_visible()
                 expect(guest.locator(".shell-sidebar")).to_have_count(0)
             self.assertEqual(errors, [])
+            browser.close()
+
+    def test_plaid_metrics_preserve_moab_components(self):
+        from playwright.sync_api import expect, sync_playwright
+
+        self.client.force_login(World().olive)
+        session = self.client.cookies[settings.SESSION_COOKIE_NAME]
+        with sync_playwright() as playwright:
+            browser = playwright.chromium.launch(executable_path=which("google-chrome"), args=["--no-sandbox"])
+            account = browser.new_page()
+            account.context.add_cookies([
+                {"name": session.key, "value": session.value, "url": self.live_server_url},
+            ])
+            account.goto(f"{self.live_server_url}/orient/boards/")
+
+            account.get_by_role("button", name="Search", exact=True).click()
+            search = account.get_by_role("searchbox", name="Search navigation")
+            expect(search).to_have_css("min-height", "48px")
+            expect(search).to_have_css("border-top-left-radius", "6px")
+            expect(search).to_have_css("padding-left", "12px")
+            search.press("Escape")
+
+            title = account.locator("main.page h1")
+            expect(title).to_have_css("font-weight", "650")
+            self.assertTrue(title.evaluate("""async title => {
+                const style = getComputedStyle(title);
+                const faces = await document.fonts.load(`650 ${style.fontSize} Inter`, title.textContent);
+                return style.fontFamily.startsWith("Inter,") &&
+                    faces.some(face => face.status === "loaded" && face.weight === "100 900");
+            }"""))
+
+            question = account.locator("#dock .ask #question")
+            expect(question).to_have_css("background-color", "rgba(0, 0, 0, 0)")
+            expect(question).to_have_css("padding-top", "8px")
+            expect(question).to_have_css("padding-left", "0px")
+            expect(question).to_have_css("font-size", "16px")
+
+            # Render representative board markup under the real sibling stylesheet links.
+            account.locator("main.page").evaluate("""page => {
+                page.insertAdjacentHTML("beforeend", `
+                    <section id="board-cascade-fixture">
+                        <header class="moab-b-section-head"><h2>Board section</h2></header>
+                        <select class="moab-b-select"><option>All sites</option></select>
+                        <table class="moab-table"><thead><tr><th>Site</th></tr></thead></table>
+                        <details class="moab-chart-table" open>
+                            <summary>Figures</summary>
+                            <table><thead><tr><th>Site</th></tr></thead></table>
+                        </details>
+                    </section>
+                `);
+            }""")
+            board = account.locator("#board-cascade-fixture")
+            expect(board.locator(".moab-b-select")).to_have_css("border-top-left-radius", "999px")
+            expect(board.locator(".moab-b-select")).to_have_css("min-height", "0px")
+            expect(board.locator(".moab-table th")).to_have_css("font-feature-settings", '"tnum"')
+            expect(board.locator(".moab-table th")).to_have_css("padding-top", "4.8px")
+            expect(board.locator(".moab-table th")).to_have_css("text-transform", "capitalize")
+            expect(board.locator(".moab-chart-table table")).to_have_css("font-size", "14.4px")
+            expect(board.locator(".moab-chart-table th")).to_have_css("padding-top", "1.6px")
+            expect(board.locator("h2")).to_have_css("font-size", "19.2px")
             browser.close()

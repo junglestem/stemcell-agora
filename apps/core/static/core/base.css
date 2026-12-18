@@ -1,5 +1,22 @@
+/* Inter 4.1, distributed under the SIL Open Font License in fonts/inter/OFL.txt. */
+@font-face {
+  font-family: Inter;
+  src: url("fonts/inter/InterVariable.woff2") format("woff2");
+  font-style: normal;
+  font-weight: 100 900;
+  font-display: swap;
+}
+@font-face {
+  font-family: Inter;
+  src: url("fonts/inter/InterVariable-Italic.woff2") format("woff2");
+  font-style: italic;
+  font-weight: 100 900;
+  font-display: swap;
+}
+
 /* Color roles for the shared interface. */
 :root {
+  --font-ui: Inter, "Segoe UI", -apple-system, BlinkMacSystemFont, Roboto, "Helvetica Neue", Arial, sans-serif;
   color-scheme: light;
   --bg: oklch(99% .002 255);
   --panel: oklch(100% 0 0);
@@ -58,7 +75,7 @@
   --on-dark-ink: brightness(1);
 }
 * { box-sizing: border-box; }
-body { margin:0; background:var(--bg); color:var(--text); font:15px/1.5 "Segoe UI", -apple-system, BlinkMacSystemFont, Roboto, "Helvetica Neue", Arial, sans-serif; min-height:100dvh; display:flex; flex-direction:column; }
+body { margin:0; background:var(--bg); color:var(--text); font:15px/1.5 var(--font-ui); min-height:100dvh; display:flex; flex-direction:column; }
 a { color:var(--accent); }
 :focus-visible { outline:2px solid var(--accent); outline-offset:2px; }
 .muted { color:var(--muted); }
@@ -76,14 +93,17 @@ button.primary:hover { background:var(--accent-fill-hover); border-color:var(--a
 .brand-name { font-weight:600; }
 /* console components: tables, forms, flashes, badges. Out-of-scope controls are not rendered at all, so there is no disabled style. */
 h1 { font-size:clamp(2.25rem, 4vw, 3rem); line-height:1.1; letter-spacing:-.04em; margin:.25rem 0 1.5rem; } h2 { font-size:1.1rem; margin:1.4rem 0 .5rem; } h3 { font-size:1rem; margin:1rem 0 .4rem; }
-table { width:100%; border-collapse:collapse; font-size:.9rem; }
+table { width:100%; border-collapse:collapse; font-size:.9rem; font-feature-settings:"tnum"; }
 th, td { text-align:left; padding:.4rem .5rem; border-bottom:1px solid var(--line); vertical-align:top; }
 th { color:var(--muted); font-weight:500; font-size:.8rem; text-transform:uppercase; letter-spacing:.04em; }
 form.inline { display:inline; }
 .row { display:flex; flex-wrap:wrap; gap:.6rem; align-items:flex-end; margin:.5rem 0; }
 .row > label, .stack > label { display:flex; flex-direction:column; gap:.2rem; font-size:.8rem; color:var(--muted); }
 .stack { display:flex; flex-direction:column; gap:.7rem; max-width:26rem; }
-input:not([type]), input[type=text], input[type=email], input[type=password], input[type=number], select, textarea {
+input:not([type]):not(:where(.interp-fix input, .ask input)),
+input[type=text]:not(:where(.src-edit, .interp-fix input, .ask input)),
+input[type=email], input[type=password], input[type=number], select,
+textarea:not(:where(.feedback-form textarea)) {
   font:inherit; color:var(--text); background:var(--panel); border:1px solid var(--field-line); border-radius:9px; padding:.6rem .75rem; min-width:0; min-height:48px; max-width:100%; }
 input:focus-visible, select:focus-visible, textarea:focus-visible { border-color:var(--focus-ring); outline:1px solid var(--focus-ring); outline-offset:0; }
 .flash { padding:.5rem .75rem; border-radius:6px; background:var(--info-surface); color:var(--info-text); border:1px solid var(--line); border-inline-start:3px solid var(--accent); margin:.5rem 0; }

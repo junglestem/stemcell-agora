@@ -3,6 +3,7 @@ import io
 import json
 import re
 import sys
+import time
 import uuid
 import zipfile
 from importlib.util import find_spec
@@ -1240,3 +1241,86 @@ class CanopyHostBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
             expect(guest.locator('input[name="password"]')).to_be_visible()
             expect(guest.locator(".shell-sidebar")).to_have_count(0)
             browser.close()
+
+
+class ObserveGatewayTests(TestCase):
+    def test_edit_and_confirmed_delete_in_shell(self):
+        world = World()
+        gateway = services.create_gateway(world.olive, location_id=world.loc_north.pk, identifier="observe-gw")
+        detail = f"/observe/registry/gateways/{gateway.pk}/"
+        edit, delete = f"{detail}edit", f"{detail}delete"
+
+        for path in (edit, delete):
+            self.assertRedirects(self.client.get(path), f"/login/?next={path}", fetch_redirect_response=False)
+
+        self.client.force_login(world.olive)
+        self.assertContains(self.client.get(detail), "Edit gateway")
+        self.assertContains(self.client.get(edit), "observe-gw")
+        saved = self.client.post(edit, {"name": "Shipping gateway", "hostname": "gw.lab", "zone": "Shipping"})
+        self.assertRedirects(saved, detail)
+        self.assertContains(self.client.get(detail), "Shipping gateway")
+        self.assertContains(self.client.get(delete), "Delete Shipping gateway?")
+        self.assertContains(self.client.get(detail), "Shipping gateway")
+        self.assertRedirects(self.client.post(delete), "/observe/registry/gateways/view")
+        self.assertEqual(self.client.get(detail).status_code, 404)
+
+    def test_delete_refuses_a_gateway_with_a_device(self):
+        world = World()
+        gateway, _device, _twin = _plant(world.olive, world.loc_north)
+        self.client.force_login(world.olive)
+        response = self.client.post(f"/observe/registry/gateways/{gateway.pk}/delete")
+        self.assertContains(response, "This gateway has dependent records.", status_code=400)
+
+    def test_a_duplicate_hostname_is_refused_and_the_gateway_stays(self):
+        world = World()
+        self.client.force_login(world.olive)
+        services.create_gateway(
+            world.olive, location_id=world.loc_north.pk, identifier="alpha",
+            hostname="taken.lab", name="Alpha", zone="Warehouse",
+        )
+        gateway = services.create_gateway(
+            world.olive, location_id=world.loc_north.pk, identifier="taken.lab",
+            hostname="keep.lab", name="Keep", zone="Shipping",
+        )
+        edit = f"/observe/registry/gateways/{gateway.pk}/edit"
+        # A blank hostname is stored as the identifier, which collides with the other row.
+        blank = self.client.post(edit, {"name": "Renamed", "hostname": "", "zone": "Warehouse"})
+        self.assertContains(blank, "duplicate", status_code=400)
+        gateway.refresh_from_db()
+        self.assertEqual((gateway.name, gateway.hostname, gateway.zone), ("Keep", "keep.lab", "Shipping"))
+        direct = self.client.post(edit, {"name": "Renamed", "hostname": "taken.lab", "zone": "Warehouse"})
+        self.assertContains(direct, "duplicate", status_code=400)
+        gateway.refresh_from_db()
+        self.assertEqual((gateway.name, gateway.hostname, gateway.zone), ("Keep", "keep.lab", "Shipping"))
+
+    def test_a_tenant_administrator_gets_no_maintenance_links_and_cannot_post(self):
+        world = World()
+        admin = member(world.olive, world.acme, "ada@acme.example", (world.acme_root, "agora.tenant_admin"))
+        gateway = services.create_gateway(
+            world.olive, location_id=world.loc_north.pk, identifier="observe-gw",
+            hostname="gw.lab", name="North gateway", zone="Warehouse",
+        )
+        detail = f"/observe/registry/gateways/{gateway.pk}/"
+        edit, delete = f"{detail}edit", f"{detail}delete"
+        self.client.force_login(admin)
+        page = self.client.get(detail)
+        self.assertContains(page, "observe-gw")
+        self.assertNotContains(page, "Edit gateway")
+        self.assertNotContains(page, "Delete gateway")
+        self.assertEqual(self.client.get(edit).status_code, 404)
+        self.assertEqual(self.client.get(delete).status_code, 404)
+        edited = self.client.post(edit, {"name": "Stolen", "hostname": "stolen.lab", "zone": "Shipping"})
+        self.assertEqual(edited.status_code, 404)
+        self.assertEqual(self.client.post(delete).status_code, 404)
+        gateway.refresh_from_db()
+        self.assertEqual((gateway.name, gateway.hostname, gateway.zone), ("North gateway", "gw.lab", "Warehouse"))
+
+        session = self.client.session
+        session["breakglass"] = {"id": "bg", "at": int(time.time())}
+        session.save()
+        self.assertContains(self.client.get(detail), "Edit gateway")
+        self.assertContains(self.client.get(detail), "Delete gateway")
+        saved = self.client.post(edit, {"name": "Glass", "hostname": "glass.lab", "zone": "Shipping"})
+        self.assertRedirects(saved, detail)
+        gateway.refresh_from_db()
+        self.assertEqual((gateway.name, gateway.hostname, gateway.zone), ("Glass", "glass.lab", "Shipping"))

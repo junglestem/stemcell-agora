@@ -20,6 +20,13 @@
 {% endif %}
 </dl>
 
+{% if gateway_edit_url or gateway_delete_url %}
+<p>
+  {% if gateway_edit_url %}<a href="{{ gateway_edit_url }}">Edit gateway</a>{% endif %}
+  {% if gateway_delete_url %}<a href="{{ gateway_delete_url }}">Delete gateway</a>{% endif %}
+</p>
+{% endif %}
+
 {% if section == "device-types" %}
 <section class="registry-editor">
   <h2>Family</h2>

@@ -1,0 +1,163 @@
+(() => {
+  const frame = document.querySelector(".app-signed-in");
+  const trigger = document.getElementById("shell-search-trigger");
+  if (!frame || !trigger) return;
+  const palette = document.getElementById("shell-search");
+  const input = document.getElementById("shell-search-input");
+  const results = Array.from(palette.querySelectorAll("li"));
+  const empty = document.getElementById("shell-search-empty");
+  function filter() {
+    const terms = input.value.trim().toLowerCase().split(/\s+/);
+    const links = [];
+    for (const result of results) {
+      const text = result.textContent.toLowerCase();
+      result.hidden = !terms.every(term => text.includes(term));
+      if (!result.hidden) links.push(result.firstElementChild);
+    }
+    empty.hidden = links.length > 0;
+    return links;
+  }
+  function search() {
+    if (palette.open) return;
+    input.value = "";
+    filter();
+    palette.showModal();
+    input.focus();
+  }
+  trigger.addEventListener("click", search);
+  input.addEventListener("input", filter);
+  palette.addEventListener("click", event => {
+    if (event.target === palette) palette.close();
+  });
+  palette.addEventListener("keydown", event => {
+    if (!["Enter", "ArrowUp", "ArrowDown"].includes(event.key)) return;
+    const links = filter();
+    if (!links.length || (event.key === "Enter" && event.target !== input)) return;
+    event.preventDefault();
+    if (event.key === "Enter") {
+      links[0].click();
+    } else {
+      const current = links.indexOf(document.activeElement);
+      const next = event.key === "ArrowDown" ? current + 1 : current < 0 ? links.length - 1 : current - 1;
+      (links[next] || input).focus();
+    }
+  });
+
+  const account = document.querySelector(".shell-account");
+  document.addEventListener("click", event => {
+    if (!account.contains(event.target)) account.open = false;
+  });
+  document.addEventListener("keydown", event => {
+    if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "k") {
+      event.preventDefault();
+      search();
+    } else if (event.key === "Escape" && account.open && !palette.open) {
+      account.open = false;
+      account.querySelector("summary").focus();
+    }
+  });
+  const collapse = document.getElementById("shell-collapse");
+  function setCollapsed(collapsed) {
+    frame.toggleAttribute("data-collapsed", collapsed);
+    collapse.setAttribute("aria-expanded", String(!collapsed));
+    const label = collapsed ? "Expand navigation" : "Collapse navigation";
+    collapse.setAttribute("aria-label", label);
+    collapse.title = label;
+  }
+  let stored;
+  try { stored = localStorage.getItem("agora-sidebar-collapsed"); } catch {}
+  setCollapsed(stored === null || stored === undefined ? matchMedia("(max-width: 640px)").matches : stored === "true");
+  collapse.addEventListener("click", () => {
+    const collapsed = !frame.hasAttribute("data-collapsed");
+    setCollapsed(collapsed);
+    try { localStorage.setItem("agora-sidebar-collapsed", String(collapsed)); } catch {}
+  });
+  frame.querySelectorAll(".shell-navigation summary").forEach(summary => {
+    summary.addEventListener("click", event => {
+      if (!frame.hasAttribute("data-collapsed")) return;
+      event.preventDefault();
+      setCollapsed(false);
+      summary.parentElement.open = true;
+    });
+  });
+  const detail = document.getElementById("shell-detail");
+  if (detail) {
+    const content = detail.querySelector(".shell-detail-content");
+    let pending;
+    document.addEventListener("click", async event => {
+      const link = event.target.closest("a[data-shell-detail]");
+      if (!link || event.defaultPrevented || event.button || event.metaKey || event.ctrlKey ||
+          event.shiftKey || event.altKey || link.origin !== location.origin) return;
+      event.preventDefault();
+      pending?.abort();
+      const controller = new AbortController();
+      pending = controller;
+      try {
+        const response = await fetch(link.href, { signal: controller.signal });
+        if (!response.ok || response.redirected) {
+          location.assign(link.href);
+          return;
+        }
+        const page = new DOMParser().parseFromString(await response.text(), "text/html");
+        const section = page.getElementById("registry-detail");
+        if (!section) {
+          location.assign(link.href);
+          return;
+        }
+        const heading = section.querySelector("h1");
+        if (heading) {
+          const title = document.createElement("h2");
+          title.textContent = heading.textContent;
+          heading.replaceWith(title);
+        }
+        content.replaceChildren(section);
+        detail.showModal();
+        detail.addEventListener("close", () => {
+          content.replaceChildren();
+          if (link.isConnected) link.focus();
+        }, { once: true });
+      } catch (error) {
+        if (error.name !== "AbortError") location.assign(link.href);
+      }
+    });
+  }
+
+  const appearanceSettings = document.getElementById("appearance-settings");
+  if (!appearanceSettings) return;
+  const theme = window.AgoraTheme;
+  const fields = [
+    { name: "theme", control: document.getElementById("appearance"), read: theme.choice, apply: theme.set },
+    { name: "display_theme", control: document.getElementById("display-palette"), read: theme.palette, apply: theme.setPalette },
+  ];
+  const edited = new Set();
+  const url = appearanceSettings.dataset.url;
+  let writes = Promise.resolve();
+  for (const field of fields) {
+    field.control.value = field.read();
+    field.control.addEventListener("change", () => {
+      const value = field.control.value;
+      field.apply(value);
+      edited.add(field.name);
+      if (!url) return;
+      writes = writes.then(() => fetch(url, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "X-CSRFToken": document.querySelector("[name=csrfmiddlewaretoken]").value,
+        },
+        body: JSON.stringify({ values: { [field.name]: value } }),
+      })).catch(() => {});
+    });
+  }
+  if (url) {
+    fetch(url).then(response => response.ok ? response.json() : null).then(data => {
+      if (!data) return;
+      for (const field of fields) {
+        if (!edited.has(field.name)) {
+          field.apply(data.preferences[field.name]);
+          field.control.value = field.read();
+        }
+      }
+    }).catch(() => {});
+  }
+})();

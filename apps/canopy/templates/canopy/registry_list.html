@@ -1,7 +1,6 @@
 {% extends "canopy/base.html" %}
 {% block title %}Manage {{ title }} · Canopy{% endblock %}
 {% block content %}
-{% include "canopy/registry_nav.html" %}
 <h1>Manage {{ title }}</h1>
 <div class="registry-toolbar">
   {# HTMX appends hx-include after the fields below, so the partial's sort, dir, and per_page win. #}
@@ -27,4 +26,8 @@
 <div id="registry-results" aria-live="polite">
   {% include "canopy/registry_results.html" %}
 </div>
+<dialog class="shell-detail" id="shell-detail" aria-label="{{ title }} details">
+  <header><form method="dialog"><button type="submit" aria-label="Close detail">×</button></form></header>
+  <div class="shell-detail-content"></div>
+</dialog>
 {% endblock %}

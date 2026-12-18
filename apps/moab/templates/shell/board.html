@@ -1,0 +1,85 @@
+{% extends "shell/base.html" %}
+{% load static %}
+{% block title %}{{ board_title }} · Agora{% endblock %}
+{% block content %}
+<h1>{{ board_title }}</h1>
+
+{% if selector %}
+
+<div id="selector" class="selector" data-initial-panel="{{ board_panel }}" data-open="false"{% if selector.cap %} data-cap="{{ selector.cap }}"{% endif %}>
+  <div class="selector-clip" id="selector-clip">
+    <div class="selector-assembly">
+      <div id="selector-panel" class="selector-panel" role="group" aria-label="Data sources" inert hidden>
+        <div class="drawer-body">
+
+        <section class="selector-tray">
+        <p class="selector-label" id="selector-integrations-label">App Integrations</p>
+        <div class="selector-grid" id="selector-integrations" data-group="integrations" role="group" aria-labelledby="selector-integrations-label">{% for i in selector.integrations %}
+          <button type="button" class="src{% if i.state != 'ready' %} unavail{% endif %}" draggable="{% if i.state == 'ready' %}true{% else %}false{% endif %}" data-key="{{ i.key }}" data-state="{{ i.state }}"{% if i.state != "ready" %} aria-disabled="true"{% endif %} aria-pressed="{{ i.selected|yesno:'true,false' }}" data-hue="{{ i.hue }}"{% if i.demo %} data-demo="true"{% else %} data-default-name="{{ i.default_name }}"{% endif %} title="{{ i.title }}">{% if i.icon %}<img src="{% static i.icon %}" alt="" width="40" height="40"{% if i.on_dark %} class="on-dark"{% endif %} draggable="false">{% else %}<span class="mono" aria-hidden="true">{{ i.monogram }}</span>{% endif %}{% if i.demo %}<span class="demo-overlay" aria-hidden="true">Demo</span>{% endif %}<span class="src-label">{{ i.name }}</span></button>{% endfor %}
+        </div>
+        </section>
+        {% if selector.saved_views %}
+
+        <section class="selector-tray">
+        <p class="selector-label" id="selector-views-label">Pinned Views</p>
+        <div class="selector-views" id="selector-views" data-group="views" aria-labelledby="selector-views-label" role="group">{% for v in selector.views %}
+{% include "shell/_view_card.html" %}{% endfor %}
+          <p class="views-empty" id="views-empty"{% if selector.views %} hidden{% endif %}>No saved views</p>
+        </div>
+        </section>
+        {% endif %}
+        </div>
+      </div>
+      <div class="selector-tabrow">
+        <button type="button" id="selector-tab" class="selector-tab" aria-expanded="false" aria-controls="selector-panel" aria-label="Data sources">Data sources</button>
+      </div>
+    </div>
+  </div>
+</div>
+{% endif %}
+{% if documents %}{% include "shell/_documents.html" %}{% endif %}
+
+  <section id="thread" class="thread" aria-live="polite">
+  </section>
+
+  <div class="dock" id="dock">
+
+    {% if selector or documents %}
+
+    <ul id="context-tiles" class="ctx-stack" aria-label="Selected context" hidden></ul>
+    {% endif %}
+    <div id="status" class="status" role="status"></div>
+    <form id="ask" class="ask" autocomplete="off" data-url="{% url 'shell:ask' %}" data-rerun="{% url 'shell:rerun' %}" data-pins="{% url 'shell:pin_create' %}">
+
+      {% if documents.can_upload %}<button type="button" id="add-document" class="add" aria-haspopup="dialog" aria-label="Add documents" title="Add documents"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button>{% endif %}
+      <input id="question" name="question" maxlength="500" placeholder="Question" aria-label="Question">
+      <button type="submit" class="send" aria-label="Ask" title="Ask"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19V5M5 12l7-7 7 7"/></svg></button>
+    </form>
+  </div>
+
+  <div id="upload-dialog" class="upload-dialog help-viewer" hidden>
+    <section class="upload-panel help-panel" role="dialog" aria-modal="true" aria-labelledby="upload-title" tabindex="-1" data-url="{% url 'shell:document_upload' %}" data-accept="{{ documents.accept }}" data-refused="{{ documents.refused }}" data-file-limit="{{ documents.limits.file_bytes }}" data-quota-full="{{ documents.quota_full }}">
+      <header class="help-bar">
+        <h2 id="upload-title">Add documents</h2>
+        <button type="button" id="upload-close" class="help-close" aria-label="Close" title="Close (Esc)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg></button>
+      </header>
+      <div class="upload-body">
+        <div id="upload-drop" class="upload-drop" tabindex="0" role="button" aria-label="Drop files here, or press Enter to choose files">
+          <strong>Drop files here</strong><span>or</span><button type="button" id="upload-choose" class="primary">Choose files</button>
+          <input type="file" id="upload-input" multiple accept="{{ documents.accept }}" hidden>
+        </div>
+        <ul id="upload-results" class="upload-results" aria-live="polite"></ul>
+      </div>
+    </section>
+  </div>
+
+<button id="clear-board" type="button">Clear board</button>
+<script src="{% static 'shell/drawers.js' %}" defer></script>
+<script src="{% static 'shell/pins.js' %}" defer></script>
+<script src="{% static 'shell/selector.js' %}" defer></script>
+<script src="{% static 'shell/documents.js' %}" defer></script>
+<script src="{% static 'shell/canvas.js' %}" defer></script>
+<script src="{% static 'shell/board-view.js' %}" defer></script>
+<script src="{% static 'shell/shell.js' %}" defer></script>
+<script src="{% static 'shell/chart-hover.js' %}" defer></script>
+{% endblock %}

@@ -5,7 +5,7 @@
   const $ = (id) => document.getElementById(id);
   const csrf = document.querySelector('meta[name="csrf-token"]').content;
   const form = $("ask"), input = $("question"), thread = $("thread"), status = $("status");
-  const welcome = $("welcome"), report = $("report");
+  const welcome = $("welcome");
   // The data sources switched on in the selector panel (#229, selector.js): the viewer's set. None on is the question box as it always was (saved views, pins, boards, the composer);
   // one on is a question to that integration alone; more than one is a question answered across all of them (#285), and only them: the selection is never narrowed or widened by guess.
   // How many may be on at once is the server's selection cap (selector.js enforces it on the icons; integrations.services.SELECTION_CAP is the one place it is set).
@@ -14,13 +14,11 @@
   // The chat's help intent (#249): a message whose first word is "help" is a help request, never a data question. The server (apps/shell/helpintent.py) decides; this is the same first-word
   // test, here only so a help request is told apart from a data question (a help request is scoped by the whole selection, a data question is answered across it). apps/shell/test_help_chat.py holds the two patterns equal.
   const HELP = /^\s*help(?![\w'\u2019-])/i;
-  // The chat's erase command (#322), the same shape of rule: a message that is exactly "erase" is a command, never a data question. It clears the board (the only way to, now that the menu has no Clear entry, #343) and plays the chalk-erase clip.
-  // "erase the old readings" or "erase?" is a question like any other. The browser alone decides this: nothing is asked of the server, so there is nothing to mirror.
+  // Keep the typed clear command for the existing board interaction.
   const ERASE = /^\s*erase\s*$/i;
   const history = [];
   const historyLimit = 50;
   let historyPosition = 0, draft = "";
-  let audio;
   let epoch = 0;  // bumped when the board is cleared (erase), so a reply still in flight does not land in the emptied screen
 
   async function post(url, body) {
@@ -74,7 +72,7 @@
     return async (params, opts) => {
       const mine = epoch;
       const refresh = Boolean(opts && opts.refresh);  // the timer's re-run is not a choice: the server keeps no state from it
-      const { ok, status, data } = await post("/rerun", { ...binding, ...(params == null ? {} : { params }), timezone: localZone(), ...(refresh ? { refresh: true } : {}) });  // no `params` is an open (Expand): the server draws the state it holds and writes nothing; `{}` is the viewer's clear
+      const { ok, status, data } = await post(form.dataset.rerun, { ...binding, ...(params == null ? {} : { params }), timezone: localZone(), ...(refresh ? { refresh: true } : {}) });  // no `params` is an open (Expand): the server draws the state it holds and writes nothing; `{}` is the viewer's clear
       if (mine !== epoch) return { error: "" };
       return ok ? data : { error: data.error || "Could not re-run this view.", status };
     };
@@ -102,7 +100,6 @@
   function add(node) {
     if (welcome) welcome.remove();
     thread.appendChild(node);
-    if (report) report.disabled = false;
     if (node.classList.contains("q")) node.scrollIntoView({ block: "start", behavior: "smooth" });
     return node;
   }
@@ -294,10 +291,8 @@
     const help = helping ? { selection: picked(), recent: window.MoabTraining ? window.MoabTraining.recent() : [] } : {};  // what the help answer is drawn from: the sources on, and the board's recent answers (signed handles)
     const steer = !helping && onBoard && !Object.keys(correction).length ? { steer: onBoard.binding } : {};  // a board is on screen: these words may be an instruction to it
     let result = null;
-    startWriting();  // the chalk writes while the model thinks: until the reply starts to land (or the board is cleared)
-    try { result = await post("/ask", { question: text, timezone: localZone(), interaction: interaction(), ...scope, ...help, ...steer, ...(helping ? {} : correction) }); } catch (e) { /* fetch rejected: offline, aborted */ }
+    try { result = await post(form.dataset.url, { question: text, timezone: localZone(), interaction: interaction(), ...scope, ...help, ...steer, ...(helping ? {} : correction) }); } catch (e) { /* fetch rejected: offline, aborted */ }
     if (mine !== epoch) return;  // the board was erased: its chalk is already silenced
-    stopWriting();
     if (!result || !result.ok) { fail(slot, "The request failed."); return; }
     if (result.data.steer) { steered(result.data, slot); return; }
     answer(result.data, slot, text);
@@ -322,7 +317,7 @@
     let response = null, payload = null;
     try {
       const zone = encodeURIComponent(localZone());
-      response = await fetch(`/pins/${id}${zone ? `?timezone=${zone}` : ""}`);
+      response = await fetch(`${form.dataset.pins}/${id}${zone ? `?timezone=${zone}` : ""}`);
       payload = await response.json();
     } catch (e) { /* fetch rejected or the body was not JSON: payload stays null */ }
     if (frame ? frame.closed : mine !== epoch) return;
@@ -354,165 +349,13 @@
   // Erase (the typed command) empties the conversation stream and nothing else (staged facts and the pinned rail are untouched); it also closes the board's training interaction.
   function clear() {
     epoch += 1;
-    silenceWriting();  // a reply still in flight never lands, so nothing is left to end the chalk
     for (const canvas of Array.from(thread.querySelectorAll(".canvas"))) window.MoabCanvas.unmount(canvas);
     for (const message of Array.from(thread.querySelectorAll(".msg"))) message.remove();
     if (welcome && !welcome.parentNode) thread.appendChild(welcome);
-    if (report) report.disabled = true;
     onBoard = null;  // the board the words could steer is gone with the rest
     boardId = null;  // the next board is a new interaction: whatever the server held open for this one is no longer addressed
     say("");
     if (window.MoabTraining) window.MoabTraining.cleared();
-  }
-
-  // One shared AudioContext for every sound. Created and resumed from inside a user gesture's handler (browsers block it
-  // otherwise). Returns null when Party Mode is off (#338: every sound obeys it, read at play time through window.MoabSound.enabled()) or the browser has no WebAudio.
-  async function soundContext() {
-    if (window.MoabSound && !window.MoabSound.enabled()) return null;
-    const Context = window.AudioContext || window.webkitAudioContext;
-    if (!Context) return null;
-    audio ??= new Context();
-    if (audio.state !== "running") await audio.resume();
-    return audio;
-  }
-
-  // The chalk writing and the chalk erase are recorded samples (audio/chalk-writing.mp3, audio/chalk-erase.mp3), each shipped as supplied. A
-  // sample is fetched and decoded into the same shared AudioContext on first use, then reused. The source goes straight to
-  // the destination: no gain stage, so it plays at the recording's natural level. A sample that cannot load or decode leaves
-  // that sound silent, never an error.
-  const samples = new Map();
-  function loadSample(url, audio) {
-    if (!samples.has(url)) {
-      samples.set(url, fetch(url)
-        .then((response) => { if (!response.ok) throw new Error("sample unavailable"); return response.arrayBuffer(); })
-        .then((bytes) => audio.decodeAudioData(bytes))
-        .catch((e) => { samples.delete(url); throw e; }));
-    }
-    return samples.get(url);
-  }
-
-  async function playSample(url) {
-    const audio = await soundContext(); // inside the user gesture's handler: created and resumed before any await
-    if (!audio) return;
-    const buffer = await loadSample(url, audio);
-    if (window.MoabSound && !window.MoabSound.enabled()) return; // the party ended while the sample was loading: read again at play time
-    const source = audio.createBufferSource();
-    source.buffer = buffer;
-    source.connect(audio.destination);
-    source.start();
-  }
-
-  // Chalk writing (#322): the sound of the answer being written, from the moment a question is asked until the reply starts to land. The 6 s clip loops; when the reply arrives it fades out
-  // over FADE seconds and stops (no tail). `thinking` counts the questions in flight, so a second question asked while the first is still out keeps the chalk going until the last reply, and
-  // Erase drops them all (their replies are discarded, see `epoch`). Like every sound it is optional: muted, blocked, not loaded or not decodable leaves it silent, never an error.
-  // It is read again once the clip has loaded, so a reply that beat the download, or a mute in the meantime, starts nothing.
-  const FADE = 0.15;
-  let thinking = 0, writing = null;
-  function startWriting() {
-    thinking += 1;
-    if (writing) return;
-    const run = writing = { stopped: false, source: null, gain: null, audio: null };
-    (async () => {
-      try {
-        const audio = await soundContext();  // inside the submit gesture: created and resumed before any await
-        if (audio) await begin(run, audio);
-      } finally {
-        if (!run.source && writing === run) writing = null;  // it never sounded (muted, not loadable): a later question, with the sound back on, may try again
-      }
-    })().catch(() => {});
-  }
-  async function begin(run, audio) {
-    const buffer = await loadSample(form.dataset.chalk, audio);
-    if (run.stopped || (window.MoabSound && !window.MoabSound.enabled())) return;
-    const source = audio.createBufferSource(), gain = audio.createGain();
-    source.buffer = buffer;
-    source.loop = true;
-    source.connect(gain);
-    gain.connect(audio.destination);
-    source.start();
-    Object.assign(run, { source, gain, audio });
-  }
-  function stopWriting() {
-    thinking = Math.max(0, thinking - 1);
-    if (!thinking) silenceWriting();
-  }
-  function silenceWriting() {
-    thinking = 0;
-    const run = writing;
-    writing = null;
-    if (!run) return;
-    run.stopped = true;
-    if (!run.source) return;  // still loading (or never started): it will see `stopped`
-    try {
-      const at = run.audio.currentTime;
-      run.gain.gain.setValueAtTime(run.gain.gain.value, at);
-      run.gain.gain.linearRampToValueAtTime(0, at + FADE);
-      run.source.stop(at + FADE);
-    } catch { try { run.source.stop(); } catch { /* already stopped */ } }
-  }
-
-  // The clips are fetched into the browser's cache the first time the question box is focused, so the first chalk starts without waiting on the download (the decode still waits for a gesture). Only if one of them may play.
-  let warmed = false;
-  function warm() {
-    if (warmed) return;
-    warmed = true;
-    if (window.MoabSound && !window.MoabSound.enabled()) return;
-    for (const url of [form.dataset.chalk, form.dataset.erase]) {
-      try { if (url) Promise.resolve(fetch(url)).catch(() => {}); } catch { /* no fetch: the first play fetches */ }
-    }
-  }
-  input.addEventListener("focus", warm);
-
-  // Erase, the one act behind both the typed command and the board's eraser (#472, eraser.js): clear the view and play the chalk erase once. The eraser's click calls this and nothing else,
-  // so the two can never differ. Called from inside a gesture (the submit, the click), which the sound's context needs.
-  function erase() {
-    clear();
-    playSample(form.dataset.erase).catch(() => {}); // Sound is optional, including when the browser blocks playback.
-  }
-
-  function reportMessages() {
-    // Read the rendered cards so the report reflects live rechecks and the chart's displayed precision.
-    const copy = thread.cloneNode(true);
-    copy.className = "report-copy";
-    copy.removeAttribute("id");
-    copy.removeAttribute("aria-live");
-    copy.setAttribute("aria-hidden", "true");
-    copy.querySelectorAll("button, svg, summary, .meta, .feedback, .feedback-form").forEach((node) => node.remove());
-    copy.querySelectorAll(".moab-chart-table").forEach((node) => { node.open = true; });
-    document.body.appendChild(copy);
-    try {
-      return Array.from(copy.querySelectorAll(".msg.q, .msg.a"), (node) => ({
-        question: node.classList.contains("q"),
-        text: node.innerText.trim(),
-      })).filter((message) => message.text);
-    } finally {
-      copy.remove();
-    }
-  }
-
-  async function downloadReport() {
-    const mine = epoch;
-    try {
-      const response = await fetch(report.dataset.url, {
-        method: "POST", headers: { "Content-Type": "application/json", "X-CSRFToken": csrf },
-        body: JSON.stringify({ messages: reportMessages() }),
-      });
-      if (!response.ok) throw new Error("Report request failed");
-      const pdf = await response.blob();
-      if (mine !== epoch) return;
-      const link = document.createElement("a");
-      link.download = /filename="([^"]+)"/.exec(response.headers.get("Content-Disposition"))[1];
-      link.href = URL.createObjectURL(pdf);
-      document.body.appendChild(link);
-      try {
-        link.click();
-      } finally {
-        link.remove();
-        setTimeout(() => URL.revokeObjectURL(link.href), 1000);
-      }
-    } catch {
-      if (mine === epoch) say("Could not download the PDF report.", "bad");
-    }
   }
 
   input.addEventListener("input", () => { historyPosition = history.length; });
@@ -536,38 +379,14 @@
     historyPosition = history.length;
     input.value = "";
     say("");
-    if (ERASE.test(text)) {  // a command, not a question (#322): clear the board, play the chalk erase once, and ask the server nothing
+    if (ERASE.test(text)) {
       remember(text);
-      erase();
+      clear();
       return;
     }
     ask(text);
   });
-  // The modem (#309, #338): the server puts data-modem on the form only on the landing of a fresh credential login (every login now, not just the day's first) and on the public board's landing
-  // after the eye button was clicked, so this runs once there and never on a restored session. It obeys Party Mode like every sound, except that the eye button's click was judged on the sign-in
-  // page (data-modem-entry: the public board itself starts straight-laced, so its own Party Mode says nothing about a click made before it existed). Modest volume, no control. One attempt, never
-  // retried: a browser that blocks playback (or Party Mode off) leaves it silent, never an error.
-  if (form.dataset.modem && (form.dataset.modemEntry === "true" || !(window.MoabSound && !window.MoabSound.enabled()))) {
-    try {
-      const modem = new Audio(form.dataset.modem);
-      modem.volume = 0.4;
-      const started = Promise.resolve(modem.play());
-      started.catch(() => {});
-      // The dial-up overlay (#368, dialup.js) rides the same branch: it is shown when, and only when, the modem plays, its bar is the clip's clock, and it ends with the clip.
-      if (window.MoabDialup) window.MoabDialup.show(modem, started);
-    } catch { /* no audio available: silent */ }
-  }
-  // Party Mode's own words (#338): the empty-state prompt is "Your data, but fun." while it is on. The server draws the right one for the first paint; this keeps it right when the mode changes.
-  const prompt = document.querySelector(".welcome-prompt[data-party-text]");
-  // Init does not notify listeners, so the prompt is set once from the current mode when the listener is attached (a local "on" with no server key must not leave the default words).
-  if (prompt && window.MoabParty) {
-    const words = (on) => { prompt.textContent = on ? prompt.dataset.partyText : prompt.dataset.plainText; };
-    words(window.MoabParty.on());
-    window.MoabParty.onChange(words);
-  }
-  // Party Mode off means every sound is muted, the looping chalk included: it fades out and stops when the mode goes off, not only when the reply lands.
-  if (window.MoabParty) window.MoabParty.onChange((on) => { if (!on) silenceWriting(); });
-  if (report) report.addEventListener("click", downloadReport);
+  $("clear-board").addEventListener("click", clear);
   document.querySelectorAll(".chip").forEach((c) => c.addEventListener("click", (e) => { e.preventDefault(); ask(c.dataset.q); }));
-  window.MoabShell = { openPin, say, interaction, erase };
+  window.MoabShell = { openPin, say, interaction };
 })();

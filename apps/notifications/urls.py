@@ -5,6 +5,6 @@ from . import views
 app_name = "notifications"
 
 urlpatterns = [
-    path("events/panel/", views.events_panel, name="events_panel"),
+    path("observe/health/business-events/", views.events, name="events"),
     path("account/subscriptions/", views.save_subscriptions, name="save_subscriptions"),
 ]

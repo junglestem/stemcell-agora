@@ -7,6 +7,7 @@
 (function () {
   const meta = document.querySelector('meta[name="csrf-token"]');
   if (!meta) return;  // a page that cannot post (no CSRF token) has no pins to make
+  const pinsUrl = document.getElementById("ask").dataset.pins;
   const csrf = meta.content;
   const controls = new Set();  // the pin controls on the board, so a pin removed from the panel reads as unpinned on the view that showed it
 
@@ -46,7 +47,7 @@
 
   async function remove(id) {
     let result = null;
-    try { result = await send(`/pins/${id}/remove`); } catch (e) { /* offline */ }
+    try { result = await send(`${pinsUrl}/${id}/remove`); } catch (e) { /* offline */ }
     if (!result || !result.ok) { say((result && result.data.error) || "Could not remove that pin.", "bad"); return false; }
     render(result.data.pins || []);
     for (const control of controls) if (String(control.id) === String(id)) control.set(null);
@@ -57,7 +58,7 @@
   // Rename a saved view: the user's own title for it, kept on the server; the shelf as it now stands redraws everywhere it shows.
   async function rename(id, title) {
     let result = null;
-    try { result = await send(`/pins/${id}/rename`, { title }); } catch (e) { /* offline */ }
+    try { result = await send(`${pinsUrl}/${id}/rename`, { title }); } catch (e) { /* offline */ }
     if (!result || !result.ok) { say((result && result.data.error) || "Could not rename that view.", "bad"); return false; }
     render(result.data.pins || []);
     return true;
@@ -98,7 +99,7 @@
         if (state.id != null) {
           await remove(state.id);  // on success `remove` unpins every control showing this pin, this one included
         } else {
-          const result = await send("/pins", board ? { board } : { answer, interaction: at });
+          const result = await send(pinsUrl, board ? { board } : { answer, interaction: at });
           if (result.ok) {
             render(result.data.pins || []);
             state.id = result.data.pin.id;

@@ -110,10 +110,24 @@ def home(request):
     return render(request, "console/home.html", base_context(request))
 
 
+LEGACY_SECTIONS = {
+    "sites": "sites-and-companies/sites",
+    "companies": "sites-and-companies",
+    "people": "users-and-access",
+    "audit": "system/audit",
+    "logs": "system/logs",
+}
+
+
 def legacy_tenant_prefix(request, slug, rest):
-    """`/t/<slug>/<rest>` -> `/<rest>`, query string kept. 301 for reads; 308 for writes, so a stale form post is not turned into a GET.
-    The slug is ignored (the deployment names the tenant). Leading slashes are stripped so the target can never be protocol-relative."""
-    target = "/" + rest.lstrip("/\\")
+    """Keep old bookmarks and stale form submissions working across the route move."""
+    return legacy_section(request, rest)
+
+
+def legacy_section(request, rest):
+    clean = rest.lstrip("/\\")
+    section, separator, tail = clean.partition("/")
+    target = "/" + LEGACY_SECTIONS.get(section, section) + separator + tail
     if request.META.get("QUERY_STRING"):
         target += "?" + request.META["QUERY_STRING"]
     if not url_has_allowed_host_and_scheme(target, allowed_hosts={request.get_host()}, require_https=request.is_secure()):

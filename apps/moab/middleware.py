@@ -8,5 +8,5 @@ class MoabHostMiddleware:
 
     def __call__(self, request):
         if settings.MOAB_HOST and request.get_host().split(":", 1)[0].lower().rstrip(".") == settings.MOAB_HOST:
-            request.urlconf = "apps.moab.door"
+            request.urlconf = "apps.moab.host_urls"
         return self.get_response(request)

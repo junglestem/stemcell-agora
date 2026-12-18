@@ -1,2 +1,0 @@
-/* LittleJS centres its own canvas (absolute, inside the iframe). The shared game page's flex row would put that canvas and the menu layer in one flex line. */
-body { display: block; }

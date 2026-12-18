@@ -1,4 +1,4 @@
-"""Keep module connections confined to their host door."""
+"""Keep module connections confined to the routes that use them."""
 from contextlib import ExitStack
 
 from django.core.exceptions import ImproperlyConfigured
@@ -19,9 +19,10 @@ class AgoraDatabaseBoundary:
     def __call__(self, request):
         with ExitStack() as stack:
             allowed = {"agora_app"}
-            if getattr(request, "urlconf", None) == "apps.moab.door":
+            door = getattr(request, "urlconf", None)
+            if request.path_info.startswith(("/orient/", "/help/moab/", "/settings/moab/")) or (door == "apps.moab.host_urls" and request.path_info == "/"):
                 allowed.update({"moab_app", "moab_ro"})
-            elif getattr(request, "urlconf", None) == "apps.canopy.door":
+            if request.path_info.startswith("/observe/") or door == "apps.canopy.host_urls":
                 allowed.add("canopy_app")
             for alias in WEB_ROLES.keys() - allowed:
                 if alias in connections:

@@ -8,6 +8,10 @@ import { RANGE_PRESETS, seriesName, toggleHidden } from "./controls.js";
 
 export const FactsContext = createContext({ facts: {}, families: {}, series: {}, logs: {}, checkNow: null, busy: {} });
 
+export function chartDatum(label, value) {
+  return { "data-chart-label": label, "data-chart-value": value };
+}
+
 export function formatAge(seconds) {
   const s = Math.max(0, Math.round(seconds));
   if (s < 5) return "just now";
@@ -368,8 +372,8 @@ function SeriesPlot({ label, series, window }) {
         <polyline key={i} className="moab-chart-line" points={r.map((d) => `${d.x.toFixed(1)},${d.y.toFixed(1)}`).join(" ")} />
       ))}
       {g.dots.map((d) => (
-        <g key={d.observed_at}>
-          <title>{d.value == null ? `no reading (${d.state})` : `${fmt(d.value)}${unit ? ` ${unit}` : ""}`} at {stamp(d.t, series, window)} · {d.state} · {d.mode}{d.partial ? " · partial bucket" : ""}</title>
+        <g key={d.observed_at} {...chartDatum(stamp(d.t, series, window),
+          d.value == null ? `No reading (${d.state})` : `${fmt(d.value)}${unit ? ` ${unit}` : ""} · ${d.state} · ${d.mode}${d.partial ? " · partial bucket" : ""}`)}>
           {d.y == null ? (
             <line className="moab-chart-miss" x1={d.x} x2={d.x} y1={g.baseline - 10} y2={g.baseline} />
           ) : (
@@ -754,7 +758,7 @@ function ScatterPanel({ panel, xName, yName, title }) {
         <text className="moab-chart-text" x={(left + w - right) / 2} y={h - 4} textAnchor="middle">{xName.replace(/_/g, " ")}</text>
         <text className="moab-chart-text" x={12} y={(top + h - bottom) / 2} textAnchor="middle" transform={`rotate(-90 12 ${(top + h - bottom) / 2})`}>{yName.replace(/_/g, " ")}</text>
         {g.dots.map((d, i) => (
-          <circle key={i} className="moab-scatter-dot" cx={d.cx} cy={d.cy} r="4"><title>{xName.replace(/_/g, " ")} {d.xText}, {yName.replace(/_/g, " ")} {d.yText}</title></circle>
+          <circle key={i} className="moab-scatter-dot" cx={d.cx} cy={d.cy} r="4" {...chartDatum(xName.replace(/_/g, " "), `${d.xText} · ${yName.replace(/_/g, " ")} ${d.yText}`)} />
         ))}
       </svg>
       {panel.skipped ? <div className="moab-muted">{panel.skipped} {panel.skipped === 1 ? "row" : "rows"} without both values left out</div> : null}
@@ -944,9 +948,9 @@ export const renderers = {
                   <svg className="moab-chart-svg moab-pie-svg" viewBox="0 0 160 160" role="img" aria-label={`${props.title}: ${panel.slices.map((x) => `${x.label} ${(x.share * 100).toFixed(1)}%`).join(", ")}`}>
                     {panel.slices.map((x, i) => (
                       geo[i].full ? (
-                        donut ? <circle key={x.label} className={`moab-slice ${swatch(i)}`} cx="80" cy="80" r="56" style={{ fill: "none", strokeWidth: 28 }}><title>{x.label}: {x.value}</title></circle>
-                          : <circle key={x.label} className={`moab-slice ${swatch(i)}`} cx="80" cy="80" r="70"><title>{x.label}: {x.value}</title></circle>
-                      ) : <path key={x.label} className={`moab-slice ${swatch(i)}`} d={geo[i].d}><title>{x.label}: {x.value} ({(x.share * 100).toFixed(1)}%)</title></path>
+                        donut ? <circle key={x.label} className={`moab-slice ${swatch(i)}`} cx="80" cy="80" r="56" style={{ fill: "none", strokeWidth: 28 }} {...chartDatum(x.label, x.value)} />
+                          : <circle key={x.label} className={`moab-slice ${swatch(i)}`} cx="80" cy="80" r="70" {...chartDatum(x.label, x.value)} />
+                      ) : <path key={x.label} className={`moab-slice ${swatch(i)}`} d={geo[i].d} {...chartDatum(x.label, `${x.value} (${(x.share * 100).toFixed(1)}%)`)} />
                     ))}
                   </svg>
                   <ul className="moab-legend moab-pie-legend">
@@ -1188,9 +1192,8 @@ export const renderers = {
               <g key={l.ref + l.i} className={swatch(l.i)}>
                 {geos[k].runs.filter((r) => r.length > 1).map((r, j) => <polyline key={j} className="moab-chart-line moab-multi-line" points={r.map((d) => `${d.x.toFixed(1)},${d.y.toFixed(1)}`).join(" ")} />)}
                 {geos[k].dots.filter((d) => d.y != null).map((d) => (
-                  <circle key={d.observed_at} className="moab-multi-dot" cx={d.x} cy={d.y} r={geos[k].dots.length > 60 ? 1.5 : 3}>
-                    <title>{l.name}: {quantity(d.value, l.series.unit)} at {stamp(d.t, l.series, window)} · {d.state} · {d.mode}</title>
-                  </circle>
+                  <circle key={d.observed_at} className="moab-multi-dot" cx={d.x} cy={d.y} r={geos[k].dots.length > 60 ? 1.5 : 3}
+                    {...chartDatum(l.name, `${quantity(d.value, l.series.unit)} · ${stamp(d.t, l.series, window)} · ${d.state} · ${d.mode}`)} />
                 ))}
               </g>
             ))}

@@ -125,8 +125,8 @@ class SplitConnectionHomeTests(RealCommitTestCase):
 class DoorTests(TestCase):
     def test_each_host_serves_only_its_own_door(self):
         self.assertEqual(self.client.get("/healthz", HTTP_HOST=HOST).status_code, 200)
-        self.assertEqual(self.client.get("/sites/", HTTP_HOST=HOST).status_code, 404)
-        self.assertEqual(self.client.get("/people/", HTTP_HOST=HOST).status_code, 404)
+        self.assertEqual(self.client.get("/sites/", HTTP_HOST=HOST).status_code, 301)
+        self.assertEqual(self.client.get("/users-and-access/", HTTP_HOST=HOST).status_code, 302)
         self.assertEqual(self.client.get("/.well-known/openid-configuration", HTTP_HOST=HOST).status_code, 404)
         self.assertEqual(self.client.get("/local-access/", HTTP_HOST=HOST).status_code, 404)
         self.assertEqual(self.client.get("/registry/gateways/", HTTP_HOST="localhost").status_code, 404)
@@ -144,7 +144,7 @@ class DoorTests(TestCase):
         home = self.client.get("/", HTTP_HOST=HOST)
         self.assertContains(home, "Canopy")
         agora = self.client.get("/", HTTP_HOST="localhost")
-        self.assertContains(agora, "People")
+        self.assertContains(agora, "Users &amp; Access")
         self.assertNotContains(agora, "Add gateway")
 
     def test_reconciled_registry_renders_in_canopy(self):
@@ -161,15 +161,14 @@ class DoorTests(TestCase):
         self.assertEqual(reconcile("default", world.acme, inventory, False), (2, 1, 2, 1, 1))
         self.client.force_login(world.olive)
         home = self.client.get("/", HTTP_HOST=HOST)
-        self.assertContains(home, "profile-menu")
+        self.assertContains(home, "shell-profile")
         for section, label in (("devices", "old-sensor"), ("twins", "cold-room"), ("sensors", "old-sensor")):
             self.assertContains(self.client.get(f"/registry/{section}/view", HTTP_HOST=HOST), label)
-        self.assertContains(home, 'data-app-id="canopy" aria-current="true"')
-        self.assertContains(home, 'href="/application/help/view"')
+        self.assertNotContains(home, 'data-app-id="canopy"')
+        self.assertContains(home, 'href="/help/"')
         help_page = self.client.get("/application/help/view", HTTP_HOST=HOST)
         self.assertContains(help_page, "Help · Canopy")
-        registry = self.client.get("/.well-known/stemcell-suite.json", HTTP_HOST=HOST).json()
-        self.assertIn({"id": "canopy", "name": "Canopy", "path": "/"}, registry["apps"])
+        self.assertEqual(self.client.get("/.well-known/stemcell-suite.json", HTTP_HOST=HOST).status_code, 404)
         gateways = self.client.get("/administration/gateways/view", HTTP_HOST=HOST)
         self.assertContains(gateways, world.loc_north.name)
         self.assertContains(gateways, "old-gateway")
@@ -865,7 +864,7 @@ class SharedSessionTests(TestCase):
         from_canopy = Browser()
         self.assertEqual(from_canopy.sign_in(world.olive.email, STACK_CANOPY).status_code, 302)
         agora = from_canopy.get("/", STACK_AGORA)
-        self.assertContains(agora, "People")
+        self.assertContains(agora, "Users &amp; Access")
         self.assertNotContains(agora, "Add gateway")
         self.assertEqual(from_canopy.post(
             "/logout/", {"csrfmiddlewaretoken": _csrf(agora)}, STACK_AGORA,

@@ -108,34 +108,30 @@ class SignInTests(TestCase):
         self.post()
         other = self.client_class()
         other.post("/login/", {"email": "sam@example.com", "password": testkit.PASSWORD})
-        bad = self.client.post("/account/password/", {"current": "wrong", "password": "another long passphrase 7", "confirm": "another long passphrase 7"})
+        bad = self.client.post("/settings/security/", {"current": "wrong", "password": "another long passphrase 7", "confirm": "another long passphrase 7"})
         self.assertContains(bad, "not your current password")
-        ok = self.client.post("/account/password/", {"current": testkit.PASSWORD, "password": "another long passphrase 7", "confirm": "another long passphrase 7"})
+        ok = self.client.post("/settings/security/", {"current": testkit.PASSWORD, "password": "another long passphrase 7", "confirm": "another long passphrase 7"})
         self.assertContains(ok, "Password changed")
-        self.assertEqual(self.client.get("/account/password/").status_code, 200)  # this session survives
-        self.assertEqual(other.get("/account/password/").status_code, 302)  # the other does not
+        self.assertEqual(self.client.get("/settings/security/").status_code, 200)  # this session survives
+        self.assertEqual(other.get("/settings/security/").status_code, 302)  # the other does not
 
 
     def test_my_settings_holds_the_password_form_and_the_old_route_still_works(self):
         self.post()
-        settings_page = self.client.get("/account/profile")
+        settings_page = self.client.get("/settings/")
         self.assertContains(settings_page, "<h1>My Settings</h1>")
-        self.assertContains(settings_page, 'action="/account/password/"')
+        self.assertContains(settings_page, 'action="/settings/security/"')
         self.assertContains(settings_page, "Current password")
-        self.assertContains(self.client.get("/account/password/"), "<h1>My Settings</h1>")
-        self.assertEqual(Client().get("/account/profile")["Location"].split("?")[0], "/login/")
+        self.assertContains(self.client.get("/settings/security/"), "<h1>Security</h1>")
+        self.assertEqual(Client().get("/settings/")["Location"].split("?")[0], "/login/")
 
-    def test_the_profile_menu_has_my_settings_and_no_change_password_item(self):
+    def test_the_profile_disclosure_links_to_account_and_security(self):
         self.post()
-        body = self.client.get("/account/profile").content.decode()
-        menu = body[body.index('id="profile-menu"'):body.index("</header>")]
-        main = menu[:menu.index('id="theme-menu"')]
-        self.assertIn('href="/account/profile" role="menuitem">', main)
-        self.assertIn("My Settings</a>", main)
-        self.assertNotIn("Change password", main)
-        self.assertNotIn("/account/password/", main)
-        self.assertLess(main.index("Theme"), main.index("My Settings"))
-        self.assertLess(main.index("My Settings"), main.rindex('role="separator"'))
+        body = self.client.get("/settings/").content.decode()
+        profile = body[body.index('class="shell-profile"'):body.index('id="shell-search-trigger"')]
+        self.assertIn('href="/settings/">Account</a>', profile)
+        self.assertIn('href="/settings/security/">Security</a>', profile)
+        self.assertIn("Log out", profile)
 
 
 @override_settings(EMAIL_BACKEND="django.core.mail.backends.locmem.EmailBackend")

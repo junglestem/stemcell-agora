@@ -17,7 +17,20 @@
   apply();
   system.addEventListener("change", () => { if (choice === "system") apply(); });
 
+  const palettes = ["standard", "showcase", "editorial", "compact"];
+  let palette;
+  try { palette = localStorage.getItem("agora-palette"); } catch {}
+  if (!palettes.includes(palette)) palette = "standard";
+  root.dataset.palette = palette;
+
   window.AgoraTheme = {
+    palette: () => palette,
+    setPalette(next) {
+      if (!palettes.includes(next)) return;
+      palette = next;
+      root.dataset.palette = next;
+      try { localStorage.setItem("agora-palette", next); } catch {}
+    },
     choice: () => choice,
     set(next) {
       if (!CHOICES.includes(next)) return;

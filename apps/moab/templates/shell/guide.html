@@ -1,0 +1,6 @@
+{% extends "shell/base.html" %}
+{% block title %}{% if overview %}System overview{% else %}User guide{% endif %} · Agora{% endblock %}
+{% block content %}
+<h1>{% if overview %}System overview{% else %}User guide{% endif %}</h1>
+{% include "shell/guide_fragment.html" %}
+{% endblock %}

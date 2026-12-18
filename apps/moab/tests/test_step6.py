@@ -235,7 +235,7 @@ class JungleSTEMPortTests(TestCase):
         self.client.force_login(self.world.olive)
         response = self.client.get("/orient/boards/", HTTP_HOST=HOST)
         self.assertContains(response, "shell-sidebar")
-        self.assertContains(response, "Main board")
+        self.assertContains(response, "Analytics")
         self.assertNotContains(response, 'class="topbar"')
         self.assertNotContains(response, 'id="eraser"')
         self.assertNotContains(response, "Party Mode")

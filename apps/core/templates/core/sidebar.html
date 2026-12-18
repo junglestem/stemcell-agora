@@ -11,10 +11,10 @@
           <span class="shell-avatar" aria-hidden="true">{{ chrome_user.name|slice:":1"|upper }}</span>
           <div><strong>{{ chrome_user.name }}</strong><small>{{ chrome_user.email }}</small></div>
         </div>
-        <a href="{% url 'accounts:account_profile_view' %}">Account</a>
-        <a href="{% url 'accounts:change_password' %}">Security</a>
-        {% if shell_teams %}<a href="{{ shell_teams }}">Teams</a>{% elif can_see_people %}<a href="{% url 'console:people' %}">Teams</a>{% endif %}
-        <form method="post" action="{% url 'accounts:logout' %}">{% csrf_token %}<button type="submit">Log out</button></form>
+        <a href="{% url 'accounts:account_profile_view' %}">{% include "core/icon.html" with icon="account" only %}<span>Account</span></a>
+        <a href="{% url 'accounts:change_password' %}">{% include "core/icon.html" with icon="lock" only %}<span>Security</span></a>
+        {% if shell_teams %}<a href="{{ shell_teams }}">{% include "core/icon.html" with icon="users" only %}<span>Teams</span></a>{% elif can_see_people %}<a href="{% url 'console:people' %}">{% include "core/icon.html" with icon="users" only %}<span>Teams</span></a>{% endif %}
+        <form method="post" action="{% url 'accounts:logout' %}">{% csrf_token %}<button type="submit">{% include "core/icon.html" with icon="logout" only %}<span>Log out</span></button></form>
       </div>
     </details>
     <button id="shell-search-trigger" class="shell-icon-button" type="button" aria-label="Search" title="Search (Ctrl or ⌘ K)">{% include "core/icon.html" with icon="search" only %}</button>

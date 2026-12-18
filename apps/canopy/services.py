@@ -19,7 +19,7 @@ from apps.breakglass import services as breakglass
 from apps.locations import services as locations
 from apps.tenancy import services as tenancy
 
-from . import credentials, grafana
+from . import credentials
 from .models import (
     ControlCommand,
     ControlCommandAudit,
@@ -28,7 +28,6 @@ from .models import (
     DeviceCredential,
     DeviceType,
     Gateway,
-    GeneratedDashboard,
     Metric,
     NotificationRoute,
     NotificationTarget,
@@ -848,52 +847,6 @@ def broker_files(user, request=None) -> dict:
             acl.append(f"topic read canopy/cmd/{device.identifier}/#")
             acl.append("")
     return {"passwd": "\n".join(passwd) + ("\n" if passwd else ""), "acl": "\n".join(acl)}
-
-
-def generate_grafana(user, request=None) -> dict:
-    if _location_ids(user, request) == set():
-        raise Missing
-    twins = list(_twins(user, request))
-    thresholds = TwinThreshold.objects.select_related("metric", "twin__location").filter(
-        twin_id__in=[twin.pk for twin in twins]
-    )
-    routes = NotificationRoute.objects.select_related("target", "threshold__twin__location").filter(
-        threshold__in=thresholds
-    )
-    scope = _location_ids(user, request)
-    previous_rows = GeneratedDashboard.objects.all() if scope is None else GeneratedDashboard.objects.filter(location_id__in=scope)
-    previous = {row.twin_id: row.uid for row in previous_rows}
-    rendered = grafana.bundle(
-        twins=[{"id": twin.pk, "label": twin.label} for twin in twins],
-        thresholds=[{
-            "id": row.pk, "twin_id": row.twin_id, "twin_label": row.twin.label,
-            "metric": row.metric.key, "lower": row.lower_bound, "upper": row.upper_bound,
-        } for row in thresholds],
-        contacts=[
-            {"threshold_id": route.threshold_id, "address": route.target.address}
-            for route in routes
-            if route.target.tenant_id == route.threshold.twin.location.tenant_id
-        ],
-        previous_uids=previous,
-        database=_database_name(),
-    )
-    places = {twin.pk: twin.location_id for twin in twins}
-    with _atomic(GeneratedDashboard):
-        GeneratedDashboard.objects.filter(uid__in=rendered["removed"]).delete()
-        for twin_id, uid in rendered["live"].items():
-            GeneratedDashboard.objects.update_or_create(
-                twin_id=twin_id, defaults={"uid": uid, "location_id": places[twin_id]},
-            )
-    return rendered["files"]
-
-
-def _database_name() -> str:
-    from django.conf import settings
-    for alias in ("agora_app", "default"):
-        name = settings.DATABASES.get(alias, {}).get("NAME")
-        if name:
-            return str(name)
-    return "agora"
 
 
 def _transition(user, command_id, request, *, published: bool) -> ControlCommand:

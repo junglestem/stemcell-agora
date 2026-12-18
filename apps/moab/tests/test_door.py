@@ -38,7 +38,7 @@ class DoorTests(TestCase):
 
     def test_signing_in_uses_one_instance_session_and_both_mounts_show_the_board(self):
         self.assertEqual(self.sign_in()["Location"], "/")
-        self.assertContains(self.get("/"), "Main board")
+        self.assertContains(self.get("/"), "Analytics")
         self.assertContains(self.get("/orient/boards/", host=AGORA), "shell-sidebar")
 
     def test_signed_in_user_without_access_cannot_enter(self):

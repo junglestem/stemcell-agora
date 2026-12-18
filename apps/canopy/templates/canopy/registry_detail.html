@@ -22,8 +22,8 @@
 
 {% if gateway_edit_url or gateway_delete_url %}
 <p>
-  {% if gateway_edit_url %}<a href="{{ gateway_edit_url }}">Edit gateway</a>{% endif %}
-  {% if gateway_delete_url %}<a href="{{ gateway_delete_url }}">Delete gateway</a>{% endif %}
+  {% if gateway_edit_url %}<a href="{{ gateway_edit_url }}" data-shell-detail>Edit gateway</a>{% endif %}
+  {% if gateway_delete_url %}<a href="{{ gateway_delete_url }}" data-shell-detail>Delete gateway</a>{% endif %}
 </p>
 {% endif %}
 
@@ -158,7 +158,7 @@
   <h2>Bound sensors</h2>
   <ul>
   {% for sensor, url in sensors %}
-    <li><a href="{{ url }}">{{ sensor.device.identifier }} · {{ sensor.key }}</a></li>
+    <li><a href="{{ url }}" data-shell-detail>{{ sensor.device.identifier }} · {{ sensor.key }}</a></li>
   {% empty %}
     <li>No bound sensors.</li>
   {% endfor %}

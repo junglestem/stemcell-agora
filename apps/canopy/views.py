@@ -1,10 +1,7 @@
 """Server-rendered Canopy door. Every change goes through apps.canopy.services."""
-import io
 import json
-import zipfile
 
 from django.contrib.auth.decorators import login_required
-from django.http import HttpResponse
 from django.shortcuts import redirect, render
 from django.views.decorators.cache import never_cache
 from django.views.decorators.http import require_http_methods, require_POST
@@ -80,6 +77,8 @@ def home(request, panel=None, legacy_commands=False):
     closed_page = _closed(request)
     if closed_page:
         return closed_page
+    if panel == "grafana":
+        return redirect("canopy_metrics")
     return _page(request, panel=panel, legacy_commands=legacy_commands)
 
 
@@ -381,22 +380,13 @@ def cancel_command(request):
 
 
 @login_required
-@require_POST
+@require_http_methods(["GET", "POST"])
 def grafana(request):
+    """Retired with the Canopy dashboard bundle. The old URL redirects to metrics."""
     closed_page = _closed(request)
     if closed_page:
         return closed_page
-    try:
-        files = services.generate_grafana(request.user, request)
-    except services.Missing:
-        return closed(request)
-    buffer = io.BytesIO()
-    with zipfile.ZipFile(buffer, "w") as archive:
-        for name in sorted(files):
-            archive.writestr(name, files[name])
-    response = HttpResponse(buffer.getvalue(), content_type="application/zip")
-    response["Content-Disposition"] = 'attachment; filename="canopy-grafana.zip"'
-    return response
+    return redirect("canopy_metrics")
 
 
 @login_required

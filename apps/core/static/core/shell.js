@@ -84,6 +84,47 @@
   if (detail) {
     const content = detail.querySelector(".shell-detail-content");
     let pending;
+    let returnFocus = null;
+
+    function mount(section) {
+      const heading = section.querySelector("h1");
+      if (heading) {
+        const title = document.createElement("h2");
+        title.textContent = heading.textContent;
+        heading.replaceWith(title);
+      }
+      content.replaceChildren(section);
+      if (!detail.open) {
+        detail.addEventListener("close", () => {
+          content.replaceChildren();
+          if (returnFocus && returnFocus.isConnected) returnFocus.focus();
+        }, { once: true });
+        detail.showModal();
+      }
+    }
+
+    async function refreshList() {
+      const results = document.getElementById("registry-results");
+      if (!results) return;
+      const listed = await fetch(location.href, { headers: { "HX-Request": "true" }, credentials: "same-origin" });
+      if (listed.ok) results.innerHTML = await listed.text();
+    }
+
+    async function openDetail(url, signal) {
+      const response = await fetch(url, { signal, credentials: "same-origin" });
+      if (!response.ok) {
+        location.assign(url);
+        return;
+      }
+      const page = new DOMParser().parseFromString(await response.text(), "text/html");
+      const section = page.getElementById("registry-detail");
+      if (!section) {
+        location.assign(url);
+        return;
+      }
+      mount(section);
+    }
+
     document.addEventListener("click", async event => {
       const link = event.target.closest("a[data-shell-detail]");
       if (!link || event.defaultPrevented || event.button || event.metaKey || event.ctrlKey ||
@@ -92,32 +133,38 @@
       pending?.abort();
       const controller = new AbortController();
       pending = controller;
+      returnFocus = link;
       try {
-        const response = await fetch(link.href, { signal: controller.signal });
-        if (!response.ok || response.redirected) {
-          location.assign(link.href);
-          return;
-        }
-        const page = new DOMParser().parseFromString(await response.text(), "text/html");
-        const section = page.getElementById("registry-detail");
-        if (!section) {
-          location.assign(link.href);
-          return;
-        }
-        const heading = section.querySelector("h1");
-        if (heading) {
-          const title = document.createElement("h2");
-          title.textContent = heading.textContent;
-          heading.replaceWith(title);
-        }
-        content.replaceChildren(section);
-        detail.showModal();
-        detail.addEventListener("close", () => {
-          content.replaceChildren();
-          if (link.isConnected) link.focus();
-        }, { once: true });
+        await openDetail(link.href, controller.signal);
       } catch (error) {
         if (error.name !== "AbortError") location.assign(link.href);
+      }
+    });
+
+    detail.addEventListener("submit", async event => {
+      const form = event.target;
+      if (!(form instanceof HTMLFormElement)) return;
+      event.preventDefault();
+      const body = event.submitter ? new FormData(form, event.submitter) : new FormData(form);
+      try {
+        const response = await fetch(form.action, { method: "POST", body, credentials: "same-origin" });
+        const page = new DOMParser().parseFromString(await response.text(), "text/html");
+        const section = page.getElementById("registry-detail");
+        if (section && (response.ok || response.status === 400)) {
+          mount(section);
+          refreshList().catch(() => {});
+          return;
+        }
+        const results = document.getElementById("registry-results");
+        const next = page.getElementById("registry-results");
+        if (results && next && response.ok) {
+          results.replaceWith(next);
+          detail.close();
+          return;
+        }
+        location.assign(response.url || form.action);
+      } catch {
+        form.submit();
       }
     });
   }

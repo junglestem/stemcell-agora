@@ -58,7 +58,7 @@ _NAV_SECTION = {
     "home": "home",
     "people": "people", "invite": "people", "person": "people", "roles_for": "people",
     "grant_add": "people", "grant_revoke": "people", "member_remove": "people", "account_state": "people",
-    "sites": "sites", "site_create": "sites", "customer_site_create": "sites", "site_retire": "sites",
+    "sites": "sites", "observe_sites": "sites", "site_create": "sites", "customer_site_create": "sites", "site_retire": "sites",
     "companies": "companies", "company_create": "companies", "company_retire": "companies",
     "units": "units", "unit_create": "units", "unit_edit": "units", "unit_active": "units", "units_seed": "units",
     "container_create": "units", "container_edit": "units", "container_active": "units", "pattern_edit": "units", "pattern_delete": "units",

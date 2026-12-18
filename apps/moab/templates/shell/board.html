@@ -4,12 +4,34 @@
 {% block content %}
 <h1>{{ board_title }}</h1>
 
-{% if selector %}
+  <section id="thread" class="thread" aria-live="polite">
+  </section>
 
-<div id="selector" class="selector" data-initial-panel="{{ board_panel }}" data-open="false"{% if selector.cap %} data-cap="{{ selector.cap }}"{% endif %}>
+  <div class="dock" id="dock">
+
+    <div id="status" class="status" role="status"></div>
+    <div class="ask-row">
+    {% if selector or documents %}<button type="button" id="open-scope" aria-haspopup="dialog" aria-controls="scope-card">Scope</button>{% endif %}
+    <form id="ask" class="ask" autocomplete="off" data-url="{% url 'shell:ask' %}" data-rerun="{% url 'shell:rerun' %}" data-pins="{% url 'shell:pin_create' %}">
+
+      {% if documents.can_upload %}<button type="button" id="add-document" class="add" aria-haspopup="dialog" aria-label="Add documents" title="Add documents"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button>{% endif %}
+      <input id="question" name="question" maxlength="500" placeholder="Question" aria-label="Question">
+      <button type="submit" class="send" aria-label="Ask" title="Ask"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19V5M5 12l7-7 7 7"/></svg></button>
+    </form>
+    <button id="clear-board" type="button">Clear board</button>
+    </div>
+  </div>
+
+{% if selector or documents %}
+<dialog id="scope-card" class="shell-detail" aria-labelledby="scope-card-title">
+  <header><form method="dialog"><button type="submit" aria-label="Close scope">×</button></form></header>
+  <h2 id="scope-card-title">Scope</h2>
+  <button type="button" id="scope-baseline" class="scope-baseline"{% if scope_baseline %} aria-current="true"{% endif %}>ABOS data</button>
+{% if selector %}
+<div id="selector" class="selector" data-initial-panel="{{ board_panel }}" data-open="true"{% if selector.cap %} data-cap="{{ selector.cap }}"{% endif %}>
   <div class="selector-clip" id="selector-clip">
     <div class="selector-assembly">
-      <div id="selector-panel" class="selector-panel" role="group" aria-label="Data sources" inert hidden>
+      <div id="selector-panel" class="selector-panel" role="group" aria-label="Data sources">
         <div class="drawer-body">
 
         <section class="selector-tray">
@@ -30,32 +52,13 @@
         {% endif %}
         </div>
       </div>
-      <div class="selector-tabrow">
-        <button type="button" id="selector-tab" class="selector-tab" aria-expanded="false" aria-controls="selector-panel" aria-label="Data sources">Data sources</button>
-      </div>
     </div>
   </div>
 </div>
 {% endif %}
 {% if documents %}{% include "shell/_documents.html" %}{% endif %}
-
-  <section id="thread" class="thread" aria-live="polite">
-  </section>
-
-  <div class="dock" id="dock">
-
-    {% if selector or documents %}
-
-    <ul id="context-tiles" class="ctx-stack" aria-label="Selected context" hidden></ul>
-    {% endif %}
-    <div id="status" class="status" role="status"></div>
-    <form id="ask" class="ask" autocomplete="off" data-url="{% url 'shell:ask' %}" data-rerun="{% url 'shell:rerun' %}" data-pins="{% url 'shell:pin_create' %}">
-
-      {% if documents.can_upload %}<button type="button" id="add-document" class="add" aria-haspopup="dialog" aria-label="Add documents" title="Add documents"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button>{% endif %}
-      <input id="question" name="question" maxlength="500" placeholder="Question" aria-label="Question">
-      <button type="submit" class="send" aria-label="Ask" title="Ask"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19V5M5 12l7-7 7 7"/></svg></button>
-    </form>
-  </div>
+</dialog>
+{% endif %}
 
   <div id="upload-dialog" class="upload-dialog help-viewer" hidden>
     <section class="upload-panel help-panel" role="dialog" aria-modal="true" aria-labelledby="upload-title" tabindex="-1" data-url="{% url 'shell:document_upload' %}" data-accept="{{ documents.accept }}" data-refused="{{ documents.refused }}" data-file-limit="{{ documents.limits.file_bytes }}" data-quota-full="{{ documents.quota_full }}">
@@ -73,7 +76,6 @@
     </section>
   </div>
 
-<button id="clear-board" type="button">Clear board</button>
 <script src="{% static 'shell/drawers.js' %}" defer></script>
 <script src="{% static 'shell/pins.js' %}" defer></script>
 <script src="{% static 'shell/selector.js' %}" defer></script>

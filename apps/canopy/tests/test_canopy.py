@@ -1,11 +1,9 @@
 """Canopy door, registry, and control. The collector is not asked to publish."""
-import io
 import json
 import re
 import sys
 import time
 import uuid
-import zipfile
 from importlib.util import find_spec
 from shutil import which
 from unittest import skipUnless
@@ -19,7 +17,7 @@ from django.urls import NoReverseMatch, reverse
 from apps.canopy import credentials, services
 from apps.canopy.management.commands.reconcile_junglestem_canopy import reconcile
 from config.doors import shared_cookie_domain
-from apps.canopy.models import ControlCommand, DeviceCredential, GeneratedDashboard, NotificationRoute, Twin
+from apps.canopy.models import ControlCommand, DeviceCredential, NotificationRoute, Twin
 from config.testkit import ADDRESS, PASSWORD, RealCommitTestCase, World, member
 
 HOST = "canopy.test"
@@ -150,7 +148,7 @@ class DoorTests(TestCase):
         home = self.client.get("/", HTTP_HOST=HOST)
         self.assertContains(home, "Canopy")
         agora = self.client.get("/", HTTP_HOST="localhost")
-        self.assertContains(agora, "Users &amp; Access")
+        self.assertContains(agora, 'title="Users"')
         self.assertNotContains(agora, "Add gateway")
 
     def test_reconciled_registry_renders_in_canopy(self):
@@ -296,10 +294,8 @@ class DoorTests(TestCase):
         self.assertContains(detail, "door-dev · temp")
         self.assertContains(home, "ops@acme.example")
         bundle = self.client.post("/grafana/", HTTP_HOST=HOST)
-        self.assertEqual(bundle["Content-Type"], "application/zip")
-        archive = zipfile.ZipFile(io.BytesIO(bundle.content))
-        self.assertIn("ops@acme.example", archive.read("provisioning/alerting/canopy.yaml").decode())
-        self.assertIn("grafana_ro", archive.read("provisioning/datasources/canopy.yaml").decode())
+        self.assertRedirects(bundle, "/observe/telemetry/metrics/", fetch_redirect_response=False)
+        self.assertNotIn("grafana", bundle.get("Content-Type", ""))
         issued = self.client.post("/registry/credentials/", {"device_id": device.pk}, HTTP_HOST=HOST)
         self.assertIn("no-store", issued["Cache-Control"])
         secret = re.search(r'id="issued-secret">([^<]+)', issued.content.decode()).group(1)
@@ -559,20 +555,19 @@ class ControlTests(TestCase):
         self.assertEqual(stepped.exception.error_class, "step_up_required")
 
 
-class GrafanaTests(TestCase):
-    def test_the_bundle_uses_grafana_ro_and_tombstones_a_removed_twin(self):
+@override_settings(CANOPY_HOST=HOST, ALLOWED_HOSTS=[HOST, "localhost", "127.0.0.1"])
+class GrafanaRemovalTests(TestCase):
+    def test_retired_grafana_urls_redirect_to_metrics(self):
         world = World()
-        _gateway, _device, twin = _plant(world.olive, world.loc_north)
-        files = services.generate_grafana(world.olive)
-        rendered = "\n".join(files.values())
-        self.assertIn("grafana_ro", rendered)
-        self.assertNotIn("financial", rendered)
-        self.assertNotIn("people", rendered)
-        self.assertEqual(GeneratedDashboard.objects.count(), 1)
-        Twin.objects.filter(pk=twin.pk).delete()
-        again = services.generate_grafana(world.olive)
-        self.assertIn('"delete": true', again["dashboards/tombstones.json"])
-        self.assertEqual(GeneratedDashboard.objects.count(), 0)
+        self.client.force_login(world.olive)
+        self.assertFalse(hasattr(services, "generate_grafana"))
+        for path in ("/observe/telemetry/grafana/", "/observe/telemetry/grafana/download/", "/grafana/"):
+            with self.subTest(path=path):
+                response = self.client.get(path, HTTP_HOST=HOST)
+                self.assertRedirects(response, "/observe/telemetry/metrics/", fetch_redirect_response=False)
+        posted = self.client.post("/observe/telemetry/grafana/download/", HTTP_HOST=HOST)
+        self.assertRedirects(posted, "/observe/telemetry/metrics/", fetch_redirect_response=False)
+        self.assertNotContains(self.client.get("/observe/telemetry/metrics/", HTTP_HOST=HOST), "Download dashboards")
 
 
 def _measure(sensor_id, twin_id, metric, value, *, age="0 seconds"):
@@ -671,16 +666,13 @@ class NotificationScopeTests(TestCase):
                 world.olive, tenant_id=globex.pk, address="olive@acme.example",
             )
         self.assertEqual(NotificationRoute.objects.count(), 0)
-        NotificationRoute.objects.create(threshold=threshold, target=foreign)
-        leaked = "\n".join(services.generate_grafana(world.olive).values())
-        self.assertNotIn("pager@globex.example", leaked)
         own = services.create_notification_target(
             world.olive, tenant_id=world.acme.pk, address="ops@acme.example",
         )
         services.route_threshold(world.olive, threshold_id=threshold.pk, target_id=own.pk)
-        rendered = "\n".join(services.generate_grafana(world.olive).values())
-        self.assertIn("ops@acme.example", rendered)
-        self.assertNotIn("pager@globex.example", rendered)
+        routed = [route.target.address for route in services.list_routes(world.olive)]
+        self.assertEqual(routed, ["ops@acme.example"])
+        self.assertNotIn("pager@globex.example", routed)
 
 
 class CanopyRoleScopeTests(TestCase):
@@ -759,11 +751,12 @@ class CanopyRoleScopeTests(TestCase):
         self.assertIn("dev-1~1", files["passwd"])
         self.assertNotIn("dev-g~1", files["passwd"])
         self.assertNotIn("dev-g", files["acl"])
-        bundle = "\n".join(services.generate_grafana(world.olive).values())
-        self.assertIn("North twin", bundle)
-        self.assertIn("ops@acme.example", bundle)
-        self.assertNotIn("Globex twin", bundle)
-        self.assertNotIn("pager@globex.example", bundle)
+        labels = {row.label for row in services.list_twins(world.olive)}
+        self.assertIn("North twin", labels)
+        self.assertNotIn("Globex twin", labels)
+        addresses = {row.address for row in services.list_notification_targets(world.olive)}
+        self.assertIn("ops@acme.example", addresses)
+        self.assertNotIn("pager@globex.example", addresses)
 
         with self.assertRaises(services.Missing):
             services.create_gateway(world.olive, location_id=site.pk, identifier="gw-olive")
@@ -902,7 +895,7 @@ class SharedSessionTests(TestCase):
         from_canopy = Browser()
         self.assertEqual(from_canopy.sign_in(world.olive.email, STACK_CANOPY).status_code, 302)
         agora = from_canopy.get("/", STACK_AGORA)
-        self.assertContains(agora, "Users &amp; Access")
+        self.assertContains(agora, 'title="Users"')
         self.assertNotContains(agora, "Add gateway")
         self.assertEqual(from_canopy.post(
             "/logout/", {"csrfmiddlewaretoken": _csrf(agora)}, STACK_AGORA,
@@ -1254,7 +1247,10 @@ class ObserveGatewayTests(TestCase):
             self.assertRedirects(self.client.get(path), f"/login/?next={path}", fetch_redirect_response=False)
 
         self.client.force_login(world.olive)
-        self.assertContains(self.client.get(detail), "Edit gateway")
+        detail_page = self.client.get(detail)
+        self.assertContains(detail_page, "Edit gateway")
+        self.assertContains(detail_page, "data-shell-detail")
+        self.assertContains(self.client.get(edit), 'id="registry-detail"')
         self.assertContains(self.client.get(edit), "observe-gw")
         saved = self.client.post(edit, {"name": "Shipping gateway", "hostname": "gw.lab", "zone": "Shipping"})
         self.assertRedirects(saved, detail)

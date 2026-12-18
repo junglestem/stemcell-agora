@@ -119,10 +119,8 @@ class NotificationOwnerMigrationTests(TestCase):
             _migrate(leaves)
             addresses = [row.address for row in services.list_notification_targets(world.olive)]
             self.assertEqual(addresses, ["ops@acme.example"])
-            rendered = "\n".join(services.generate_grafana(world.olive).values())
-            self.assertIn("ops@acme.example", rendered)
-            self.assertNotIn("shared@both.example", rendered)
-            self.assertNotIn("orphan@example", rendered)
-            self.assertNotIn("pager@globex.example", rendered)
+            self.assertNotIn("pager@globex.example", addresses)
+            self.assertNotIn("shared@both.example", addresses)
+            self.assertNotIn("orphan@example", addresses)
         finally:
             _migrate(leaves)

@@ -36,85 +36,122 @@ def shell(request):
         home = {**home, "url": settings.AGORA_ISSUER + "/", "active": False}
     primary = [home]
     bottom = []
-    sites = link("Sites", "console:sites", active=ctx["nav_current"] == "sites")
-    observe_sites = link("Sites", "console:observe_sites")
     canopy_visible = canopy.reachable(user, request)
-    if canopy_visible:
-        registry = [
-            link("Gateways", "admin_gateways_view", active=(match.kwargs.get("section") == "gateways" or match.url_name in {
-                "observe_gateway_edit", "observe_gateway_delete",
-            })),
-            group("Tags & Devices", [
-                link("Devices", "canopy_registry", "devices", active=match.kwargs.get("section") == "devices"),
-                link("Sensors", "canopy_registry", "sensors", active=match.kwargs.get("section") == "sensors"),
-            ]),
-            link("Device types", "canopy_registry", "device-types", active=match.kwargs.get("section") == "device-types"),
-        ]
-        if ctx.get("can_see_sites"):
-            registry.append(observe_sites)
-        primary.append(group("Observe", [
-            group("Registry", registry),
-            group("Telemetry", [
-                link("Twins", "canopy_registry", "twins", active=match.kwargs.get("section") == "twins"),
-                link("Metrics", "canopy_metrics"),
-                link("Grafana dashboards", "canopy_grafana"),
-            ]),
-            group("Health & Events", [link("Thresholds", "canopy_thresholds"), link("Business events", "notifications:events")]),
-            group("Notifications", [
-                link("Targets", "canopy_targets"),
-                link("Routing", "canopy_routing"),
-            ]),
-            group("Connections", [
-                link("Broker configuration", "broker"),
-                link("MQTT credentials", "canopy_mqtt"),
-                link("Webhooks", "canopy_webhooks"),
-            ]),
-        ], "observe"))
-
-    if not canopy_visible and ctx.get("can_see_sites"):
-        primary.append(group("Observe", [
-            group("Registry", [observe_sites]),
-            group("Health & Events", [link("Business events", "notifications:events")]),
-        ], "observe"))
-
     moab_visible = moab.entitled(user)
-    if moab_visible:
-        sources = [link(label, "shell:source", key) for key, label in moab.source_links(user)]
-        sources.append(link("Documents", "shell:documents"))
-        primary.append(group("Orient", [
-            group("Boards", [link("Main board", "shell:index"), link("Pinned views", "shell:pinned")]),
-            group("Ask", [
-                link("Composer", "shell:composer"),
-                link("Document questions", "shell:document_questions"),
-            ], "ask"),
-            group("Sources", sources),
-        ], "explore"))
+    operator = tier in {"tenant_owner", "tenant_admin"}
+    on_shell = (match.view_name or "").startswith("shell:")
+    named = match.url_name
 
-    if ctx.get("can_see_sites"):
-        bottom.append(group("Sites & Companies", [
-            sites, link("Companies", "console:companies", active=ctx["nav_current"] == "companies"),
-        ], "company"))
-    if ctx.get("can_see_people"):
-        bottom.append(link("Users & Access", "console:people", active=ctx["nav_current"] == "people", icon="users"))
-    bottom.append(link("Settings", "accounts:account_profile_view", active=match.url_name == "change_password", icon="settings"))
-    guides = [link("Overview", "core:app_help_view")]
+    monitor = []
+    if moab_visible:
+        monitor.extend([
+            link("Analytics", "shell:index", icon="explore", active=on_shell and named in {
+                "index", "composer", "document_questions", "source", "ask", "rerun",
+            }),
+            link("Pinned views", "shell:pinned", icon="file", active=on_shell and named in {
+                "pinned", "pin", "pin_create", "pin_rename", "pin_remove",
+            }),
+            link("Documents", "shell:documents", icon="file", active=on_shell and named in {
+                "documents", "document_upload", "document_remove",
+            }),
+        ])
+    logs = []
     if canopy_visible:
-        guides.append(link("Canopy guide", "canopy_help"))
+        logs.append(group("Telemetry", [
+            link("Twins", "canopy_registry", "twins", active=match.kwargs.get("section") == "twins" or named in {
+                "create_twin", "update_twin", "legacy_create_twin", "legacy_update_twin",
+            }),
+            link("Metrics", "canopy_metrics", active=named in {
+                "canopy_metrics", "create_metric", "legacy_create_metric",
+            }),
+        ], "observe"))
+    if operator and ctx.get("can_see_logs"):
+        logs.append(link("Application logs", "console:logs", icon="system", active=ctx["nav_current"] == "logs"))
+    if logs:
+        monitor.append(group("Logs", logs, "system"))
+    if monitor:
+        primary.append(group("Monitor & Manage", monitor, "monitor"))
+
+    health = []
+    if canopy_visible:
+        health.append(link("Thresholds", "canopy_thresholds", icon="health", active=named in {
+            "canopy_thresholds", "set_threshold", "legacy_set_threshold",
+        }))
+    if canopy_visible or ctx.get("can_see_sites"):
+        health.append(link("Business events", "notifications:events", icon="health"))
+    if canopy_visible:
+        health.append(group("Notifications", [
+            link("Targets", "canopy_targets", active=named in {
+                "canopy_targets", "create_notification_target", "legacy_create_notification_target",
+            }),
+            link("Routing", "canopy_routing", active=named in {
+                "canopy_routing", "route_threshold", "legacy_route_threshold",
+            }),
+        ], "bell"))
+    if operator and ctx.get("can_see_audit"):
+        health.append(link("Audit", "console:tenant_audit", icon="system", active=ctx["nav_current"] == "audit"))
+    if health:
+        primary.append(group("Health & Events", health, "health"))
+
+    if canopy_visible:
+        primary.append(group("Configure", [
+            group("Telemetry", [
+                link("Gateways", "admin_gateways_view", active=(
+                    match.kwargs.get("section") == "gateways" or named in {
+                        "observe_gateway_edit", "observe_gateway_delete", "admin_gateways_view",
+                        "create_gateway", "legacy_create_gateway", "legacy_admin_gateways_view",
+                    }
+                )),
+                link("Devices", "canopy_registry", "devices", active=(
+                    match.kwargs.get("section") == "devices" or named in {
+                        "create_device", "update_device", "legacy_create_device", "legacy_update_device",
+                    }
+                )),
+                link("Sensors", "canopy_registry", "sensors", active=(
+                    match.kwargs.get("section") == "sensors" or named in {
+                        "create_sensor", "rebind_sensor", "legacy_create_sensor", "legacy_rebind_sensor",
+                    }
+                )),
+                link("Device types", "canopy_registry", "device-types", active=(
+                    match.kwargs.get("section") == "device-types" or named in {
+                        "create_device_type", "update_device_type",
+                        "legacy_create_device_type", "legacy_update_device_type",
+                    }
+                )),
+                group("MQTT broker", [
+                    link("Broker configuration", "broker", active=named in {"broker", "legacy_broker"}),
+                    link("MQTT credentials", "canopy_mqtt", active=named in {
+                        "canopy_mqtt", "issue_credential", "legacy_issue_credential",
+                    }),
+                ]),
+                link("Webhooks", "canopy_webhooks", active=named in {
+                    "canopy_webhooks", "create_webhook", "legacy_create_webhook",
+                }),
+            ], "observe"),
+        ], "configure"))
+
+    organizations = []
+    if ctx.get("can_see_sites"):
+        organizations.append(link("Sites", "console:sites", icon="company", active=ctx["nav_current"] == "sites"))
+        organizations.append(link("Companies", "console:companies", icon="company", active=ctx["nav_current"] == "companies"))
+    if ctx.get("can_see_people"):
+        organizations.append(link("Users", "console:people", icon="users", active=ctx["nav_current"] == "people"))
+    if organizations:
+        primary.append(group("Organizations", organizations, "company"))
+
+    guides = [link("Overview", "core:app_help_view", icon="ask")]
+    if canopy_visible:
+        guides.append(link("Canopy guide", "canopy_help", icon="ask"))
     if moab_visible:
         guides.extend([
-            link("User guide", "moab_help:user_guide_viewer"),
-            link("System overview", "moab_help:guide_viewer"),
+            link("User guide", "moab_help:user_guide_viewer", icon="ask"),
+            link("System overview", "moab_help:guide_viewer", icon="ask"),
         ])
-    bottom.append(group("Help", guides, "ask") if len(guides) > 1 else link("Help", "core:app_help_view", icon="ask"))
-
-    system = []
-    if tier in {"tenant_owner", "tenant_admin"}:
-        if ctx.get("can_see_logs"):
-            system.append(link("Application logs", "console:logs"))
-        if ctx.get("can_see_audit"):
-            system.append(link("Audit", "console:tenant_audit"))
-    if system:
-        bottom.append(group("System", system, "system"))
+    bottom.append(group("Get Help", guides, "ask") if len(guides) > 1 else link("Get Help", "core:app_help_view", icon="ask"))
+    bottom.append(link(
+        "Settings", "accounts:account_profile_view", icon="settings",
+        active=named in {"account_profile_view", "change_password"},
+    ))
 
     paths = {}
 

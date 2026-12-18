@@ -1,0 +1,23 @@
+{% extends "core/base.html" %}
+{% block title %}Runbooks · Agora{% endblock %}
+{% block content %}
+<h1>Runbooks</h1>
+<p>Each runbook is a published process automation. The steps are read from that definition when you open this page.</p>
+{% for book in books %}
+<section>
+  <h2>{{ book.key }}</h2>
+  <p>Version {{ book.version }} · process <code>{{ book.process_id }}</code></p>
+  {% if book.steps %}
+  <ol>
+    {% for step in book.steps %}
+    <li><strong>{{ step.kind }}.</strong> {{ step.name }}</li>
+    {% endfor %}
+  </ol>
+  {% else %}
+  <p>This definition has no readable steps.</p>
+  {% endif %}
+</section>
+{% empty %}
+<p>No published process automations yet.</p>
+{% endfor %}
+{% endblock %}

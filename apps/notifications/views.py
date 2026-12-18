@@ -1,14 +1,12 @@
 from django.contrib.auth.decorators import login_required
+from django.http import HttpResponse
 from django.shortcuts import redirect, render
-from django.urls import reverse
 from django.views.decorators.cache import never_cache
 from django.views.decorators.http import require_POST, require_safe
 
 from apps.tenancy import services as tenancy
 
 from . import services
-
-SESSION_ERROR = "subscriptions_error"  # read back (and cleared) by the subscriptions_section tag
 
 
 @never_cache
@@ -26,8 +24,8 @@ def events(request):
 @login_required
 @require_POST
 def save_subscriptions(request):
-    """The My Settings subscription form's endpoint: set the signed-in person's own per-site subscriptions, then go back to My Settings.
-    Like the password form's endpoint it is POST-only; the controls themselves are drawn by the `subscriptions_section` tag."""
+    """POST-only opt-in for the signed-in person. The hard-coded settings grid no longer calls this.
+    Existing rows still decide which business events the panel shows."""
     tenant = tenancy.deployment_tenant()
     if tenant:
         sites = services.subscribable_sites(request.user, tenant)
@@ -40,5 +38,5 @@ def save_subscriptions(request):
                     if wanted != current.get((node.pk, key), False):
                         services.set_subscription(request.user, node, key, enabled=wanted)
         except services.SubscriptionError as exc:
-            request.session[SESSION_ERROR] = str(exc)
-    return redirect(reverse("accounts:account_profile_view") + "#subscriptions")
+            return HttpResponse(str(exc), status=400)
+    return redirect("accounts:account_profile_view")

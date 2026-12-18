@@ -1,7 +1,7 @@
 {% extends "canopy/base.html" %}
 {% block title %}Canopy{% endblock %}
 {% block content %}
-<h1>{% if panel == "mqtt" %}MQTT credentials{% elif panel == "targets" %}Notification targets{% elif panel == "routing" %}Notification routing{% elif panel %}{{ panel|capfirst }}{% else %}{% if legacy_commands %}Canopy registry{% else %}Registry{% endif %}{% endif %}</h1>
+<h1>{% if panel == "mqtt" %}MQTT{% elif panel == "targets" %}Notification targets{% elif panel == "routing" %}Notification routing{% elif panel %}{{ panel|capfirst }}{% else %}{% if legacy_commands %}Canopy registry{% else %}Registry{% endif %}{% endif %}</h1>
 {% if error %}<p role="alert">{{ error }}</p>{% endif %}
 {% if issued_secret %}<p>Issued once. It is not stored. <code id="issued-secret">{{ issued_secret }}</code></p>{% endif %}
 
@@ -56,7 +56,14 @@
 
 {% endif %}
 {% if panel == "mqtt" or legacy_commands %}
-{% if legacy_commands %}<h2>MQTT credentials</h2>{% endif %}
+{% if panel == "mqtt" %}
+<h2>Broker configuration</h2>
+<h3>passwd</h3>
+<pre id="mqtt-passwd">{{ passwd }}</pre>
+<h3>acl</h3>
+<pre id="mqtt-acl">{{ acl }}</pre>
+<h2>Credentials</h2>
+{% elif legacy_commands %}<h2>MQTT credentials</h2>{% endif %}
 
 <form method="post" action="{% url 'issue_credential' %}">
   {% csrf_token %}

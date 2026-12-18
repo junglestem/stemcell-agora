@@ -34,17 +34,20 @@ class ShellBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
             expect(account.locator(".shell-sidebar")).to_be_visible()
 
             account.locator(".shell-account summary").click()
-            for label in ("Account", "Security", "Teams"):
+            for label in ("Account", "Security"):
                 expect(account.locator(".shell-profile").get_by_role("link", name=label)).to_be_visible()
             expect(account.locator(".shell-profile").get_by_role("button", name="Log out")).to_be_visible()
+            expect(account.locator(".shell-profile").get_by_text("Teams", exact=True)).to_have_count(0)
             account.keyboard.press("Escape")
             expect(account.locator(".shell-profile")).not_to_be_visible()
 
             account.get_by_role("button", name="Search", exact=True).click()
             search = account.get_by_role("searchbox", name="Search navigation")
-            search.fill("Gateways")
-            expect(account.locator("#shell-search").get_by_role("link", name="Gateways", exact=False)).to_be_visible()
+            search.fill("Devices")
+            expect(account.locator("#shell-search").get_by_role("link", name="Devices", exact=False)).to_be_visible()
             search.press("Enter")
+            expect(account.locator("h1")).to_contain_text("Devices")
+            account.get_by_role("navigation", name="Device catalog").get_by_role("link", name="Gateways", exact=True).click()
             expect(account.locator("h1")).to_contain_text("Gateways")
             account.wait_for_load_state()
             account.get_by_role("link", name="View shell-gateway").click()
@@ -62,10 +65,12 @@ class ShellBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
             links = set(account.locator(".shell-sidebar a[href], #shell-search a[href]").evaluate_all(
                 "(links) => links.map(link => link.getAttribute('href'))"
             ))
-            self.assertIn("/orient/sources/websites/", links)
             self.assertIn("/system/audit/", links)
-            self.assertIn("/observe/connections/broker/", links)
-            self.assertGreaterEqual(len(links), 30)
+            self.assertIn("/observe/connections/mqtt/", links)
+            self.assertIn("/help/schema/", links)
+            self.assertIn("/help/runbooks/", links)
+            self.assertNotIn("/observe/connections/broker/", links)
+            self.assertGreaterEqual(len(links), 18)
             for path in sorted(links):
                 if not path.startswith("/"):
                     continue

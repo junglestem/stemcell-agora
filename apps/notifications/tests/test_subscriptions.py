@@ -130,20 +130,17 @@ class PanelTests(Base):
 class MySettingsSubscriptionTests(Base):
     """The subscription controls live in My Settings, below the password section; the standalone page is gone (#91)."""
 
-    def test_my_settings_draws_the_matrix_below_the_password_section_and_saves_for_the_signed_in_person_only(self):
+    def test_my_settings_does_not_draw_the_hard_coded_matrix_and_the_endpoint_still_saves_for_the_signed_in_person(self):
         w = self.w
         c = signed_in("ann@acme.example")
         body = c.get(SETTINGS).content.decode()
-        for text in ("North", "South", "Order shipped", "Low inventory", "Eagle Dock", 'id="subscriptions"', "Save subscriptions"):
-            self.assertIn(text, body)
-        self.assertLess(body.index("Change password</h2>"), body.index('id="subscriptions"'))  # below the password reset section
-        for gone in ("Bell", "bell", "Silence all", "Turn notifications back on"):
-            self.assertNotIn(gone, body)  # no master switch anywhere
-        self.assertNotIn(">Acme<", body.split("<table")[1])  # sites only: the tenant company is not a row
+        for gone in ('id="subscriptions"', "Save subscriptions", "Order shipped", "Low inventory",
+                     "Silence all", "Turn notifications back on"):
+            self.assertNotIn(gone, body)
         saved = c.post(SAVE, {"sub": [f"{w.north.pk}:order_shipped", f"{self.dock.pk}:low_inventory"]})
-        self.assertEqual((saved.status_code, saved["Location"]), (302, SETTINGS + "#subscriptions"))
+        self.assertEqual((saved.status_code, saved["Location"]), (302, SETTINGS))
         self.assertEqual(set(Opt.objects.filter(user=self.ann, enabled=True).values_list("node__name", "event_type")), {("North", "order_shipped"), ("Eagle Dock", "low_inventory")})
-        self.assertIn('value="%s:order_shipped" aria-label="North: Order shipped" checked' % w.north.pk, c.get(SETTINGS).content.decode())
+        self.assertNotIn('id="subscriptions"', c.get(SETTINGS).content.decode())
         c.post(SAVE, {"sub": [f"{w.north.pk}:order_shipped"]})  # unticking switches off, it does not delete
         self.assertEqual(Opt.objects.filter(user=self.ann).count(), 2)
         self.assertEqual(Opt.objects.filter(user=self.ann, enabled=True).count(), 1)
@@ -151,17 +148,16 @@ class MySettingsSubscriptionTests(Base):
         self.assertEqual(len(services.events_for(self.ann, w.acme).events), 0)  # nothing raised yet; and it is not "silenced", just empty
         self.assertEqual(Opt.objects.filter(user__in=[self.cy, self.wes]).count(), 0)  # nobody else's set moved
 
-    def test_a_client_sees_only_their_own_site_and_cannot_post_another(self):
+    def test_a_client_cannot_post_a_site_outside_their_access(self):
         c = signed_in("cy@eagle.example")
-        body = c.get(SETTINGS).content.decode()
-        self.assertIn("Eagle Dock", body)
-        for absent in ("North", "South", "Eagle Yard"):
-            self.assertNotIn(f">{absent}<", body)
+        self.assertNotIn('id="subscriptions"', c.get(SETTINGS).content.decode())
         c.post(SAVE, {"sub": [f"{self.yard.pk}:order_shipped", f"{self.w.north.pk}:order_shipped"]})
         self.assertEqual(Opt.objects.filter(user=self.cy).count(), 0)  # a site outside their access is simply not a choice
 
-    def test_a_person_with_no_site_sees_the_empty_note(self):
-        self.assertIn("You do not have access to any site yet.", signed_in("wes@acme.example").get(SETTINGS).content.decode())
+    def test_a_person_with_no_site_has_no_subscription_grid(self):
+        body = signed_in("wes@acme.example").get(SETTINGS).content.decode()
+        self.assertNotIn('id="subscriptions"', body)
+        self.assertNotIn("Save subscriptions", body)
 
     def test_the_save_endpoint_is_post_only_and_signed_in_only(self):
         self.assertEqual(Client().post(SAVE, {"sub": []}).status_code, 302)
@@ -180,7 +176,7 @@ class MySettingsSubscriptionTests(Base):
         with self.assertRaises(NoReverseMatch):
             reverse("notifications:profile")
 
-    def test_nothing_links_to_the_old_page_and_the_empty_panel_points_at_the_new_section(self):
+    def test_nothing_links_to_the_old_page_and_the_empty_panel_does_not_point_at_settings(self):
         for root in (Path(__file__).resolve().parents[2], Path(__file__).resolve().parents[3] / "config"):
             for path in root.rglob("*"):
                 if path.suffix in {".html", ".py", ".js"} and path != Path(__file__).resolve():
@@ -188,4 +184,6 @@ class MySettingsSubscriptionTests(Base):
                     self.assertNotIn("account/notifications", text, path)
                     self.assertNotIn("notifications:profile", text, path)
         panel = signed_in("ann@acme.example").get(PANEL).content.decode()
-        self.assertIn(f'href="{SETTINGS}#subscriptions"', panel)
+        self.assertIn("No site subscriptions.", panel)
+        self.assertNotIn("#subscriptions", panel)
+        self.assertNotIn("Notification settings", panel)

@@ -203,6 +203,12 @@ details[open] > summary > .shell-chevron svg { transform: rotate(180deg); }
 .shell-navigation .shell-bottom { padding-top: 12px; }
 .shell-bottom::before { content: ""; display: block; border-top: 1px solid var(--line); margin-bottom: 6px; }
 .shell-link { width: 100%; border: 0; font-weight: 500; }
+.shell-link > span:not(.shell-chevron) {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 .shell-link:hover, .shell-profile a:hover, .shell-profile button:hover, .shell-icon-button:hover, .shell-account summary:hover { background: var(--bubble); }
 .shell-sidebar .shell-link[aria-current="page"], .shell-navigation details[data-active] > summary {
   background: var(--sel-bg);

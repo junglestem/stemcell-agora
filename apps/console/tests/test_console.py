@@ -550,12 +550,11 @@ class CompanyAndSiteLinkTests(ConsoleBase):
         offsets = [sidebar.index(f'title="{label}"') for label in labels]
         self.assertEqual(offsets, sorted(offsets))
         self.assertLess(sidebar.index('title="Analytics"'), sidebar.index('title="Pinned views"'))
-        self.assertLess(sidebar.index('title="Pinned views"'), sidebar.index('title="Documents"'))
         self.assertLess(sidebar.index('title="Application logs"'), sidebar.index('title="Audit"'))
         self.assertLess(sidebar.index('title="Audit"'), sidebar.index('title="Telemetry"'))
         monitor = next(group for group in body_context["shell_primary"] if group["label"] == "Monitor & Manage")
         self.assertEqual([child["label"] for child in monitor["children"]],
-                         ["Analytics", "Pinned views", "Documents", "Logs", "Telemetry"])
+                         ["Analytics", "Pinned views", "Logs", "Telemetry"])
         telemetry = monitor["children"][-1]
         self.assertEqual([child["label"] for child in telemetry["children"]],
                          ["Twins", "Metrics", "Gateways", "Sensors", "Devices"])
@@ -590,7 +589,7 @@ class CompanyAndSiteLinkTests(ConsoleBase):
             glyphs.append(re.sub(r"\s+", "", svg))
         self.assertEqual(len(glyphs), len(set(glyphs)), glyphs)
         for title in (
-            "Analytics", "Pinned views", "Documents", "Logs", "Application logs", "Audit", "Telemetry",
+            "Analytics", "Pinned views", "Logs", "Application logs", "Audit", "Telemetry",
             "Twins", "Metrics", "Thresholds", "Business events", "Notifications", "Targets", "Routing",
             "Gateways", "Sensors", "Devices", "Conduits", "MQTT", "Webhooks", "Users", "Sites", "Companies",
             "User guide", "Data dictionary", "Runbooks",

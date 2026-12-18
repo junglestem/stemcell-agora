@@ -98,7 +98,7 @@ def guide_viewer(request, *, overview=False):
 @require_entry
 @require_safe
 def index(request, panel="board", source=None):
-    scope = document_views.scope_for(request.user)
+    scope = document_views.scope_for(request.user, enabled_integrations_only=panel != "pinned")
     if panel == "pinned":
         pins = query_views.shelf(scope.owner_sub)
         for pin in pins:
@@ -116,12 +116,8 @@ def index(request, panel="board", source=None):
             **integration_mark(key), "default_name": name, "title": item["description"] if item else "Query reader unavailable",
             "state": "ready" if item else "unavailable", "selected": key == source,
         })
-    titles = {
-        "board": "Analytics", "ask": "Analytics",
-        "documents": "Documents", "document_questions": "Analytics",
-    }
     return render(request, "shell/board.html", {
-        "board_title": INTEGRATION_NAMES[source] if source else titles[panel],
+        "board_title": INTEGRATION_NAMES[source] if source else "Analytics",
         "board_panel": panel,
         "selector": {"integrations": tiles},
         "scope_baseline": not any(tile["selected"] for tile in tiles),

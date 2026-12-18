@@ -8,6 +8,7 @@ from unittest.mock import patch
 from django.conf import settings
 from django.contrib.staticfiles.testing import StaticLiveServerTestCase
 from django.core.management import call_command
+from django.db import connections
 from django.test import override_settings
 
 from apps.canopy import services as canopy
@@ -25,6 +26,8 @@ class ShellBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
 
         fixture = World()
         call_command("seed_collector_config", org_node_id=fixture.acme_root.pk, verbosity=0)
+        with connections[settings.AGORA_DB_ALIAS].cursor() as cursor:
+            cursor.execute("UPDATE public.collector_integration SET enabled = true WHERE integration_key = %s", ["websites"])
         canopy.create_gateway(fixture.olive, location_id=fixture.loc_north.pk, identifier="shell-gateway", name="shell-gateway")
         with sync_playwright() as playwright:
             browser = playwright.chromium.launch(executable_path=which("google-chrome"), args=["--no-sandbox"])
@@ -75,6 +78,7 @@ class ShellBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
             self.assertIn("/help/schema/", links)
             self.assertIn("/help/runbooks/", links)
             self.assertNotIn("/observe/connections/broker/", links)
+            self.assertNotIn("/orient/sources/documents/", links)
             self.assertGreaterEqual(len(links), 18)
             for path in sorted(links):
                 if not path.startswith("/"):
@@ -91,7 +95,17 @@ class ShellBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
             self.assertEqual(saved.value.status, 200)
             expect(account.locator("html")).to_have_attribute("data-theme", "dark")
 
-            account.goto(f"{self.live_server_url}/orient/sources/documents/")
+            for path in ("/orient/sources/documents/", "/orient/ask/documents/"):
+                self.assertEqual(account.goto(f"{self.live_server_url}{path}").status, 404)
+            account.goto(f"{self.live_server_url}/orient/boards/")
+            account.get_by_role("button", name="Scope", exact=True).click()
+            scope = account.get_by_role("dialog", name="Scope")
+            expect(scope.locator("#selector-integrations [data-key]")).to_have_count(1)
+            expect(scope.locator('#selector-integrations [data-key="websites"]')).to_be_visible()
+            expect(scope.locator("#selector-integrations button")).to_have_count(1)
+            self.assertTrue(scope.locator("#selector").evaluate(
+                "integrations => integrations.nextElementSibling.id === 'documents'"
+            ))
             csrf = account.locator('meta[name="csrf-token"]').get_attribute("content")
             account.get_by_role("button", name="Add document", exact=True).click()
             upload_dialog = account.get_by_role("dialog", name="Add documents")
@@ -144,6 +158,13 @@ class ShellBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
                 expect(account.get_by_text("No saved views")).to_be_visible()
                 model.assert_called_once()
 
+
+            account.goto(f"{self.live_server_url}/orient/boards/")
+            account.get_by_role("button", name="Scope", exact=True).click()
+            with account.expect_response(lambda response: response.url.endswith("/remove")) as removal:
+                scope.get_by_role("button", name="Delete document: private.csv", exact=True).click()
+            self.assertEqual(removal.value.status, 200)
+            expect(scope.get_by_text("private.csv")).to_have_count(0)
 
             guest = browser.new_page()
             for path in ("/", "/observe/registry/gateways/view", "/orient/boards/", "/settings/"):

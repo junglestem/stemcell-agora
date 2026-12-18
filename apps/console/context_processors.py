@@ -47,13 +47,10 @@ def shell(request):
     if moab_visible:
         monitor.extend([
             link("Analytics", "shell:index", icon="explore", active=on_shell and named in {
-                "index", "composer", "document_questions", "source", "ask", "rerun",
+                "index", "composer", "source", "ask", "rerun",
             }),
             link("Pinned views", "shell:pinned", icon="dashboard", active=on_shell and named in {
                 "pinned", "pin", "pin_create", "pin_rename", "pin_remove",
-            }),
-            link("Documents", "shell:documents", icon="file", active=on_shell and named in {
-                "documents", "document_upload", "document_remove",
             }),
         ])
     logs = []

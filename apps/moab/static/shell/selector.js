@@ -408,8 +408,7 @@
   const selector = mount("selector");
   const documents = mount("documents");
   const panel = selector?.root.dataset.initialPanel || documents?.root.dataset.initialPanel;
-  const reveal = panel === "source" || panel === "documents" || panel === "document_questions";
-  if (reveal) (selector || documents)?.setOpen(true);
+  if (panel === "source") (selector || documents)?.setOpen(true);
   const opener = document.getElementById("open-scope");
   const card = document.getElementById("scope-card");
   if (opener && card) opener.addEventListener("click", () => { if (!card.open) card.showModal(); });

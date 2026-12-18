@@ -112,7 +112,7 @@ def moab_read_grants(actor):
                      if verb == "read" and node in nodes)
 
 
-def moab_integration_keys(grants):
+def moab_integration_keys(grants, *, enabled_only=False):
     """Read only catalog metadata, filtered by the viewer's D6 read units."""
     tenant = tenancy.deployment_tenant()
     if not tenant or not tenant.is_active:
@@ -121,8 +121,9 @@ def moab_integration_keys(grants):
     with connections[settings.AGORA_DB_ALIAS].cursor() as cursor:
         cursor.execute("""
             SELECT integration_key, org_node_id, public.fact_domain_key(rbac_domain)
-            FROM public.collector_integration WHERE org_node_id = ANY(%s::uuid[])
-        """, (list(nodes),))
+            FROM public.collector_integration
+            WHERE org_node_id = ANY(%s::uuid[]) AND (enabled OR NOT %s)
+        """, (list(nodes), enabled_only))
         return frozenset(
             key for key, node, domain in cursor.fetchall()
             if (domain, "read", node) in grants

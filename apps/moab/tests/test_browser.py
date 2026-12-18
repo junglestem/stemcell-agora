@@ -27,11 +27,20 @@ class ShellBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
         fixture = World()
         call_command("seed_collector_config", org_node_id=fixture.acme_root.pk, verbosity=0)
         with connections[settings.AGORA_DB_ALIAS].cursor() as cursor:
-            cursor.execute("UPDATE public.collector_integration SET enabled = true WHERE integration_key = %s", ["websites"])
+            cursor.execute(
+                "UPDATE public.collector_integration SET enabled = true WHERE integration_key = ANY(%s)",
+                [["websites", "github", "godaddy", "plaid"]],
+            )
         canopy.create_gateway(fixture.olive, location_id=fixture.loc_north.pk, identifier="shell-gateway", name="shell-gateway")
         with sync_playwright() as playwright:
             browser = playwright.chromium.launch(executable_path=which("google-chrome"), args=["--no-sandbox"])
             account = browser.new_page()
+            def plain_glyph(button):
+                button.hover()
+                expect(button).to_have_css("border-top-width", "0px")
+                expect(button).to_have_css("background-color", "rgba(0, 0, 0, 0)")
+                expect(button).to_have_css("box-shadow", "none")
+
             errors = []
             account.on("pageerror", lambda error: errors.append(str(error)))
             account.goto(self.live_server_url)
@@ -73,7 +82,9 @@ class ShellBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
             expect(detail).to_be_visible()
             expect(detail).to_contain_text("shell-gateway")
             expect(account.locator(".registry-table")).to_be_visible()
-            detail.get_by_role("button", name="Close detail").click()
+            close_detail = detail.get_by_role("button", name="Close detail")
+            plain_glyph(close_detail)
+            close_detail.click()
             expect(detail).not_to_be_visible()
             account.keyboard.press("Control+k")
             expect(search).to_be_focused()
@@ -98,6 +109,16 @@ class ShellBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
                     expect(account.locator(".shell-sidebar")).to_be_visible()
                     expect(account.locator(".topbar, .app-switcher, .rightbar, #eraser")).to_have_count(0)
 
+            metrics_url = f"{self.live_server_url}/configure/telemetry/metrics/"
+            for old in ("/monitor/telemetry/metrics/", "/observe/telemetry/metrics/"):
+                account.goto(f"{self.live_server_url}{old}")
+                expect(account).to_have_url(metrics_url)
+                expect(account.get_by_role("navigation", name="Breadcrumb")).to_have_text(
+                    "Home / Configure / Telemetry / Metrics"
+                )
+            rail = account.locator(".shell-navigation")
+            expect(rail.get_by_role("link", name="Metrics", exact=True)).to_have_attribute("aria-current", "page")
+
             account.goto(f"{self.live_server_url}/settings/")
             with account.expect_response(lambda response: response.url.endswith("/settings/moab/preferences")
                                          and response.request.method == "POST") as saved:
@@ -110,9 +131,31 @@ class ShellBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
             account.goto(f"{self.live_server_url}/monitor/analytics/")
             account.get_by_role("button", name="Scope", exact=True).click()
             scope = account.get_by_role("dialog", name="Scope")
-            expect(scope.locator("#selector-integrations [data-key]")).to_have_count(1)
-            expect(scope.locator('#selector-integrations [data-key="websites"]')).to_be_visible()
-            expect(scope.locator("#selector-integrations button")).to_have_count(1)
+            integrations = scope.locator("#selector-integrations")
+            expect(integrations.get_by_role("button")).to_have_count(4)
+            websites = integrations.locator('[data-key="websites"]')
+            expect(websites.locator("img")).to_have_css("filter", "none")
+            expect(websites).to_have_css("opacity", "0.45")
+            account.evaluate("document.documentElement.dataset.theme = 'light'")
+            for key in ("github", "godaddy", "plaid"):
+                row = integrations.locator(f'[data-key="{key}"]')
+                expect(row).to_have_attribute("aria-pressed", "false")
+                expect(row.locator("img")).to_have_css("filter", "brightness(0.3)")
+            for key in ("github", "godaddy", "plaid"):
+                account.goto(f"{self.live_server_url}/monitor/analytics/sources/{key}/")
+                expect(scope).to_be_visible()
+                account.evaluate("document.documentElement.dataset.theme = 'light'")
+                row = integrations.locator(f'[data-key="{key}"]')
+                expect(row).to_have_attribute("aria-pressed", "true")
+                expect(row.locator("img")).to_have_css("filter", "brightness(0.3)")
+            account.goto(f"{self.live_server_url}/monitor/analytics/")
+            account.get_by_role("button", name="Scope", exact=True).click()
+            expect(integrations.locator('[data-key="github"] img')).to_have_css("filter", "none")
+            close_scope = scope.get_by_role("button", name="Close scope")
+            plain_glyph(close_scope)
+            close_scope.click()
+            expect(scope).not_to_be_visible()
+            account.get_by_role("button", name="Scope", exact=True).click()
             self.assertTrue(scope.locator("#selector").evaluate(
                 "integrations => integrations.nextElementSibling.id === 'documents'"
             ))
@@ -140,7 +183,9 @@ class ShellBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
             uploaded = upload.value
             self.assertEqual(uploaded.status, 201)
             document_key = uploaded.json()["uploaded"]["key"]
-            upload_dialog.get_by_role("button", name="Close", exact=True).click()
+            close_upload = upload_dialog.get_by_role("button", name="Close", exact=True)
+            plain_glyph(close_upload)
+            close_upload.click()
             expect(account.locator("#documents-files")).to_contain_text("private.csv")
             expect(account.get_by_role("meter", name="Free storage space")).to_be_visible()
 
@@ -151,6 +196,7 @@ class ShellBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
             shelf = account.get_by_role("dialog", name="Pinned views")
             expect(shelf.get_by_text("No saved views")).to_be_visible()
             expect(shelf.get_by_text("ABOS data")).to_have_count(0)
+            plain_glyph(shelf.get_by_role("button", name="Close scope"))
 
             interaction = "browser-pin"
             completion = Completion(json.dumps({
@@ -176,7 +222,9 @@ class ShellBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
                 result = account.locator("#pinned-result")
                 expect(result.get_by_role("cell", name="North")).to_be_visible()
                 account.get_by_role("button", name="Scope", exact=True).click()
-                shelf.get_by_role("button", name="Remove saved view: Show revenue by region.").click()
+                remove_pin = shelf.get_by_role("button", name="Remove saved view: Show revenue by region.")
+                plain_glyph(remove_pin)
+                remove_pin.click()
                 expect(result).to_be_hidden()
                 expect(account.get_by_text("No saved views")).to_be_visible()
                 model.assert_called_once()

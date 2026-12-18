@@ -216,7 +216,7 @@ class DoorTests(TestCase):
     def test_shared_names_reverse_to_observe_and_legacy_paths_still_open(self):
         self.assertEqual(reverse("admin_gateways_view", urlconf="apps.canopy.host_urls"), "/monitor/telemetry/gateways/")
         self.assertEqual(reverse("legacy_admin_gateways_view", urlconf="apps.canopy.host_urls"), "/administration/gateways/view")
-        self.assertEqual(reverse("create_metric", urlconf="apps.canopy.host_urls"), "/observe/telemetry/metrics/add/")
+        self.assertEqual(reverse("create_metric", urlconf="apps.canopy.host_urls"), "/configure/telemetry/metrics/add/")
         self.assertEqual(reverse("legacy_create_metric", urlconf="apps.canopy.host_urls"), "/registry/metrics/")
         self.assertEqual(reverse("broker", urlconf="apps.canopy.host_urls"), "/observe/connections/broker/")
         self.assertEqual(reverse("legacy_broker", urlconf="apps.canopy.host_urls"), "/broker/")
@@ -240,7 +240,7 @@ class DoorTests(TestCase):
             "/monitor/telemetry/gateways/",
             "/monitor/telemetry/devices/",
             "/observe/connections/broker/",
-            "/monitor/telemetry/metrics/",
+            "/configure/telemetry/metrics/",
         ):
             with self.subTest(path=path):
                 self.assertEqual(self.client.get(path, HTTP_HOST=HOST).status_code, 200)
@@ -326,7 +326,7 @@ class DoorTests(TestCase):
         self.assertContains(detail, "door-dev · temp")
         self.assertContains(home, "ops@acme.example")
         bundle = self.client.post("/grafana/", HTTP_HOST=HOST)
-        self.assertRedirects(bundle, "/monitor/telemetry/metrics/", fetch_redirect_response=False)
+        self.assertRedirects(bundle, "/configure/telemetry/metrics/", fetch_redirect_response=False)
         self.assertNotIn("grafana", bundle.get("Content-Type", ""))
         issued = self.client.post("/registry/credentials/", {"device_id": device.pk}, HTTP_HOST=HOST)
         self.assertIn("no-store", issued["Cache-Control"])
@@ -697,10 +697,10 @@ class GrafanaRemovalTests(TestCase):
         for path in ("/observe/telemetry/grafana/", "/observe/telemetry/grafana/download/", "/grafana/"):
             with self.subTest(path=path):
                 response = self.client.get(path, HTTP_HOST=HOST)
-                self.assertRedirects(response, "/monitor/telemetry/metrics/", fetch_redirect_response=False)
+                self.assertRedirects(response, "/configure/telemetry/metrics/", fetch_redirect_response=False)
         posted = self.client.post("/observe/telemetry/grafana/download/", HTTP_HOST=HOST)
-        self.assertRedirects(posted, "/monitor/telemetry/metrics/", fetch_redirect_response=False)
-        self.assertNotContains(self.client.get("/monitor/telemetry/metrics/", HTTP_HOST=HOST), "Download dashboards")
+        self.assertRedirects(posted, "/configure/telemetry/metrics/", fetch_redirect_response=False)
+        self.assertNotContains(self.client.get("/configure/telemetry/metrics/", HTTP_HOST=HOST), "Download dashboards")
 
 
 def _measure(sensor_id, twin_id, metric, value, *, age="0 seconds"):
@@ -1658,9 +1658,10 @@ class ObserveGatewaySlideOverTests(StaticLiveServerTestCase, RealCommitTestCase)
         page.get_by_role("button", name="Sign in", exact=True).click()
         sidebar = page.locator(".shell-sidebar")
         expect(sidebar).to_be_visible()
-        sidebar.locator('summary[title="Monitor & Manage"]').click()
-        sidebar.locator('summary[title="Telemetry"]').click()
-        sidebar.locator(f'a[href="{list_path}"]').click()
+        monitor = sidebar.locator('details:has(> summary[title="Monitor & Manage"])')
+        monitor.locator(':scope > summary').click()
+        monitor.locator('summary[title="Telemetry"]').click()
+        monitor.locator(f'a[href="{list_path}"]').click()
         expect(page.locator("h1")).to_contain_text("Gateways")
         # The heading arrives with the HTML. The search form's HTMX listeners arrive with the defer script.
         page.wait_for_function(

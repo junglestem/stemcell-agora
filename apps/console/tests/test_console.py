@@ -116,6 +116,8 @@ class ChromeTests(ConsoleBase):
             "/orient/boards/": "/monitor/analytics/",
             "/orient/boards/pinned/": "/monitor/pinned-views/",
             "/orient/boards/pins/42": "/monitor/pinned-views/pins/42",
+            "/monitor/telemetry/metrics/": "/configure/telemetry/metrics/",
+            "/observe/telemetry/metrics/": "/configure/telemetry/metrics/",
             "/observe/registry/gateways/view": "/monitor/telemetry/gateways/",
             "/observe/registry/devices/42/": "/monitor/telemetry/devices/42/",
             "/observe/health/business-events/": "/health/business-events/",
@@ -628,7 +630,10 @@ class CompanyAndSiteLinkTests(ConsoleBase):
                          ["Analytics", "Pinned views", "Programs", "Tasks", "Reports", "Logs", "Telemetry"])
         telemetry = monitor["children"][-1]
         self.assertEqual([child["label"] for child in telemetry["children"]],
-                         ["Twins", "Metrics", "Gateways", "Tags", "Sensors", "Devices"])
+                         ["Twins", "Gateways", "Tags", "Sensors", "Devices"])
+        configure = next(group for group in body_context["shell_primary"] if group["label"] == "Configure")
+        configure_telemetry = next(child for child in configure["children"] if child["label"] == "Telemetry")
+        self.assertEqual([child["label"] for child in configure_telemetry["children"]], ["Metrics"])
         self.assertLess(sidebar.index('title="MQTT"'), sidebar.index('title="Webhooks"'))
         self.assertLess(sidebar.index('title="Users"'), sidebar.index('title="Departments"'))
         self.assertLess(sidebar.index('title="Departments"'), sidebar.index('title="Sites"'))

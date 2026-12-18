@@ -358,6 +358,22 @@ details[open] > summary > .shell-chevron svg { transform: rotate(180deg); }
 .shell-detail[open] { animation: shell-detail-enter 180ms ease-out; }
 .shell-detail::backdrop { background: color-mix(in oklch, var(--backdrop) 35%, transparent); }
 .shell-detail > header { display: flex; justify-content: flex-end; }
+.shell-dismiss {
+  display: inline-grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+  color: var(--text);
+  font-size: 20px;
+  line-height: 1;
+}
+.shell-dismiss:hover { color: var(--accent); }
+.shell-dismiss svg { width: 18px; height: 18px; }
 .shell-detail h2 { font-size: 24px; }
 @keyframes shell-detail-enter { from { transform: translateX(100%); } }
 @media (prefers-reduced-motion: reduce) { .shell-detail[open] { animation: none; } }

@@ -74,9 +74,6 @@ def shell(request):
             link("Twins", "canopy_registry", "twins", icon="twins", active=section == "twins" or named in {
                 "create_twin", "update_twin", "legacy_create_twin", "legacy_update_twin",
             }),
-            link("Metrics", "canopy_metrics", icon="chart", active=named in {
-                "canopy_metrics", "create_metric", "legacy_create_metric",
-            }),
             link("Gateways", "admin_gateways_view", icon="radio", active=section == "gateways" or named in {
                 "create_gateway", "legacy_create_gateway", "legacy_admin_gateways_view",
                 "observe_gateway_edit", "observe_gateway_delete",
@@ -115,6 +112,9 @@ def shell(request):
 
     configure = []
     if canopy_visible:
+        configure.append(group("Telemetry", [
+            link("Metrics", "canopy_metrics", active=named in {"create_metric", "legacy_create_metric"}),
+        ]))
         configure.append(
             group("Conduits", [
                 link("MQTT", "canopy_mqtt", icon="radio", active=named in {

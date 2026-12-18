@@ -50,7 +50,9 @@ legacy_routes = [
 
 shell_routes = [
     path("monitor/telemetry/gateways/", registry.browse, {"section": "gateways"}, name="admin_gateways_view"),
-    path("monitor/telemetry/metrics/", views.home, {"panel": "metrics"}, name="canopy_metrics"),
+    path("configure/telemetry/metrics/", views.home, {"panel": "metrics"}, name="canopy_metrics"),
+    path("configure/telemetry/metrics/add/", views.create_metric, name="create_metric"),
+    legacy_path("monitor/telemetry/metrics/", "canopy_metrics"),
     path("health/thresholds/", views.home, {"panel": "thresholds"}, name="canopy_thresholds"),
     path("health/notifications/targets/", views.home, {"panel": "targets"}, name="canopy_targets"),
     path("health/notifications/routing/", views.home, {"panel": "routing"}, name="canopy_routing"),
@@ -67,7 +69,7 @@ observe_routes = [
     path("registry/gateways/<int:pk>/delete", views.observe_gateway_delete, name="observe_gateway_delete"),
     *registry_routes,
     legacy_path("telemetry/metrics/", "canopy_metrics"),
-    path("telemetry/metrics/add/", views.create_metric, name="create_metric"),
+    legacy_path("telemetry/metrics/add/", "create_metric"),
     path("telemetry/grafana/", views.home, {"panel": "grafana"}, name="canopy_grafana"),
     path("telemetry/grafana/download/", views.grafana, name="grafana"),
     legacy_path("health/thresholds/", "canopy_thresholds"),

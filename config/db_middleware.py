@@ -28,7 +28,7 @@ class AgoraDatabaseBoundary:
                 allowed.update({"moab_app", "moab_ro"})
             canopy_path = path.startswith((
                 "/observe/", "/monitor/telemetry/", "/health/thresholds/", "/health/notifications/",
-                "/configure/conduits/",
+                "/configure/conduits/", "/configure/telemetry/metrics/",
             ))
             if canopy_path or door == "apps.canopy.host_urls":
                 allowed.add("canopy_app")

@@ -114,12 +114,16 @@
         },
       });
 
+      // Select-only combobox: role supports aria-activedescendant while the
+      // clipped native <select> stays the submitted control (APG pattern).
       const trigger = document.createElement("button");
       trigger.type = "button";
       trigger.className = "abos-dropdown-trigger";
+      trigger.setAttribute("role", "combobox");
       trigger.setAttribute("aria-haspopup", "listbox");
       trigger.setAttribute("aria-expanded", "false");
       trigger.setAttribute("aria-controls", this.listId);
+      trigger.setAttribute("aria-autocomplete", "none");
       const value = document.createElement("span");
       value.className = "abos-dropdown-value";
       trigger.append(value, chevron());
@@ -162,9 +166,16 @@
       });
       listen(trigger, "keydown", (event) => {
         if (this.isOpen) return;
-        if (!["ArrowDown", "ArrowUp", "Enter", " "].includes(event.key)) return;
-        event.preventDefault();
-        this.show(event.key === "ArrowUp" ? "last" : "selected");
+        if (["ArrowDown", "ArrowUp", "Enter", " "].includes(event.key)) {
+          event.preventDefault();
+          this.show(event.key === "ArrowUp" ? "last" : "selected");
+          return;
+        }
+        // Native closed <select> typeahead: typing selects without opening.
+        if (event.key.length === 1 && !event.altKey && !event.ctrlKey && !event.metaKey) {
+          event.preventDefault();
+          this.typeahead(event.key);
+        }
       });
       listen(close, "click", () => this.close(true));
       listen(reset, "click", () => {
@@ -440,7 +451,13 @@
       for (let step = 0; step < count; step += 1) {
         const item = this.enabled[(this.highlight + 1 + step) % count];
         if (item.label.toLowerCase().startsWith(this.typed)) {
-          this.setHighlight(this.enabled.indexOf(item));
+          const index = this.enabled.indexOf(item);
+          if (this.isOpen) {
+            this.setHighlight(index);
+          } else {
+            this.highlight = index;
+            this.commit(item.value);
+          }
           return;
         }
       }

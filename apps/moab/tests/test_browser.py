@@ -520,6 +520,16 @@ class ShellBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
             trigger = palette.locator(".abos-dropdown-trigger")
             expect(trigger).to_be_visible()
             expect(palette.locator("select")).to_have_css("opacity", "0")
+            expect(palette.locator("select")).to_have_attribute("aria-hidden", "true")
+            # Select-only combobox focus model: field name, value, and (when open) active option.
+            expect(trigger).to_have_attribute("role", "combobox")
+            expect(trigger).to_have_attribute("aria-autocomplete", "none")
+            expect(trigger).to_have_attribute("aria-haspopup", "listbox")
+            expect(trigger).to_have_attribute("aria-expanded", "false")
+            self.assertTrue(trigger.get_attribute("aria-controls"))
+            name = trigger.get_attribute("aria-label") or ""
+            self.assertIn("Color palette", name)
+            self.assertIn("Blue", name)
             light = styles(trigger)
             self.assertEqual(light["borderTopWidth"], "2px")
             self.assertEqual(light["borderTopColor"], "rgb(27, 36, 45)")
@@ -527,10 +537,27 @@ class ShellBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
             self.assertEqual(light["background"], "rgb(247, 250, 253)")
             self.assertEqual(light["color"], "rgb(79, 92, 105)")
             self.assertIn("Inter", light["font"])
+            # Closed-control typeahead: native select typing selects without opening.
+            trigger.focus()
+            self.assertEqual(account.locator("#display-palette").input_value(), "standard")
+            account.keyboard.type("t")
+            self.assertEqual(account.locator("#display-palette").input_value(), "compact")
+            expect(trigger).to_contain_text("Teal")
+            expect(palette.locator(".abos-dropdown-menu")).to_be_hidden()
+            teal_name = trigger.get_attribute("aria-label") or ""
+            self.assertIn("Color palette", teal_name)
+            self.assertIn("Teal", teal_name)
+            account.evaluate("""() => {
+                window.AgoraTheme.setPalette("standard");
+                document.getElementById("display-palette").value = "standard";
+            }""")
+            expect(trigger).to_contain_text("Blue")
             trigger.focus()
             account.keyboard.press("ArrowDown")
             menu = account.locator(".abos-dropdown-menu:not([hidden])")
             expect(menu).to_be_visible()
+            expect(trigger).to_have_attribute("aria-expanded", "true")
+            expect(menu.locator('[role="listbox"]')).to_be_visible()
             expect(menu.locator(".abos-dropdown-check")).to_have_count(0)
             expect(menu.locator(".abos-dropdown-head")).to_be_hidden()
             open_trigger = styles(palette.locator(".abos-dropdown-chevron"))
@@ -542,9 +569,20 @@ class ShellBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
             self.assertEqual(menu_style["borderTopColor"], "rgb(235, 240, 244)")
             highlighted = menu.locator(".abos-dropdown-option.is-highlight")
             expect(highlighted).to_have_css("background-color", "rgb(229, 239, 254)")
+            active = trigger.get_attribute("aria-activedescendant")
+            self.assertTrue(active)
+            expect(highlighted).to_have_id(active)
+            expect(highlighted).to_have_attribute("role", "option")
+            account.keyboard.press("ArrowDown")
+            next_active = trigger.get_attribute("aria-activedescendant")
+            self.assertTrue(next_active)
+            self.assertNotEqual(next_active, active)
+            expect(menu.locator(".abos-dropdown-option.is-highlight")).to_have_id(next_active)
             account.keyboard.press("Escape")
             expect(menu).to_be_hidden()
             expect(trigger).to_be_focused()
+            expect(trigger).to_have_attribute("aria-expanded", "false")
+            expect(trigger).not_to_have_attribute("aria-activedescendant")
 
             account.evaluate("""() => {
                 const host = document.createElement("abos-dropdown");

@@ -6,7 +6,7 @@ from apps.moab import door as moab
 
 urlpatterns = [
     path("observe/", include(canopy.observe_routes)),
-    path("orient/", include((moab.orient_routes, "shell"))),
+    path("", include((moab.monitor_routes, "shell"))),
     path("help/canopy/", canopy_help, name="canopy_help"),
     path("help/moab/", include((moab.help_routes, "moab_help"))),
     path("settings/moab/", include((moab.settings_routes, "moab_settings"))),
@@ -14,4 +14,5 @@ urlpatterns = [
     path("", include("apps.core.urls")),
     path("", include("apps.console.urls")),
     path("", include("apps.notifications.urls")),
+    *canopy.shell_routes,
 ]

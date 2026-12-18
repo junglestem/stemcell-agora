@@ -26,13 +26,14 @@
 #scope-card .scope-baseline:hover { background:var(--bubble); }
 #scope-card .selector-grid { display:flex; flex-flow:column nowrap; align-items:stretch; gap:2px; padding:0 0 12px; }
 #scope-card .src { width:100%; max-width:none; flex-direction:row; justify-content:flex-start; align-items:center; gap:12px; min-height:44px; padding:8px 12px; border-radius:8px; text-align:start; cursor:pointer; }
+:root:not([data-theme="dark"]) #selector-integrations .src img.on-dark { filter:var(--on-dark-ink); }
 #scope-card .src img, #scope-card .src .mono, #scope-card .src .doc-icon { width:24px; height:24px; }
 .ctx-tile { --cat:var(--s0); position:relative; flex:none; box-sizing:border-box; max-width:100%; min-height:2.75rem; margin:0; padding:.4rem 2rem; display:flex; align-items:center; justify-content:center; text-align:center; border:1px solid var(--cat); border-radius:10px; background:color-mix(in srgb, var(--cat) 20%, var(--panel)); color:var(--text); font-size:.85rem; line-height:1.25; }
 .ctx-tile[data-cat="app"] { --cat:var(--s0); }
 .ctx-tile[data-cat="doc"] { --cat:var(--s4); }
 .ctx-label { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }  /* a long name is cut with an ellipsis; the tile's title carries the whole of it */
-.ctx-x { position:absolute; top:50%; right:.35rem; width:1.4rem; height:1.4rem; margin-top:-.7rem; padding:0; border:0; border-radius:50%; display:flex; align-items:center; justify-content:center; background:transparent; color:var(--text); opacity:.7; }
-.ctx-x:hover { border:0; opacity:1; background:color-mix(in srgb, var(--cat) 35%, transparent); }
+.ctx-x { position:absolute; top:50%; right:.35rem; width:1.4rem; height:1.4rem; margin-top:-.7rem; padding:0; border:0; box-shadow:none; display:flex; align-items:center; justify-content:center; background:transparent; color:var(--text); opacity:.7; }
+.ctx-x:hover { opacity:1; }
 .ctx-x svg { width:.8rem; height:.8rem; fill:none; stroke:currentColor; stroke-width:2.2; stroke-linecap:round; }
 .ctx-x:focus-visible { outline:2px solid var(--cat); outline-offset:1px; opacity:1; }
 .status { max-width:56rem; margin:0 auto .9rem; min-height:1.2rem; padding:0 .4rem; font-size:.82rem; color:var(--muted); }  /* #293: .9rem (14.4px, the dock's own bottom padding) of air between the status line and the top of the composer box, for every status message and in every display theme and width; spacing only */
@@ -122,8 +123,8 @@
 .view.dragging { opacity:.35; }
 .view.dropmark { border-color:var(--accent); }
 .selector-views .view.dropmark { border-color:var(--text); }
-.view-x { flex:none; width:16px; height:16px; padding:0; border:0; border-radius:50%; background:color-mix(in srgb, var(--text) 10%, transparent); color:var(--muted); display:flex; align-items:center; justify-content:center; cursor:pointer; }
-.view-x:hover { background:color-mix(in srgb, var(--text) 22%, transparent); color:var(--text); }
+.view-x { flex:none; width:16px; height:16px; padding:0; border:0; box-shadow:none; background:transparent; color:var(--muted); display:flex; align-items:center; justify-content:center; cursor:pointer; }
+.view-x:hover { color:var(--text); }
 .view-x svg { width:9px; height:9px; stroke-width:2.4; }
 .views-empty { margin:0; padding:2px 2px; color:var(--muted); font-size:12.5px; line-height:1.4; }
 .views-empty[hidden] { display:none; }
@@ -374,9 +375,6 @@ body.board-open { overflow:hidden; }
 .help-panel { display:flex; flex-direction:column; width:100%; max-width:62rem; max-height:calc(100dvh - 2rem); background:var(--panel); border:1px solid var(--line); border-radius:12px; box-shadow:0 18px 50px rgba(0,0,0,.28); outline:none; }
 .help-bar { display:flex; align-items:center; gap:.9rem; padding:.6rem .9rem; border-bottom:1px solid var(--line); }
 .help-bar h2 { flex:1; margin:0; font-size:1rem; }
-.help-close { display:inline-flex; align-items:center; justify-content:center; width:2rem; height:2rem; padding:0; border:0; border-radius:6px; color:var(--text); }
-.help-close:hover { background:var(--bubble); }
-.help-close svg { width:1.15rem; height:1.15rem; fill:none; }
 .help-body { overflow:auto; padding:.4rem 1.25rem 1.5rem; }
 body.help-open { overflow:hidden; }
 .help-doc { line-height:1.5; }

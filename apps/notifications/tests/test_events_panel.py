@@ -11,7 +11,7 @@ from config import testkit
 from config.testkit import member
 
 PW = testkit.PASSWORD
-PANEL = "/observe/health/business-events/"
+PANEL = "/health/business-events/"
 
 
 def signed_in(email):

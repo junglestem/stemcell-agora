@@ -53,6 +53,11 @@ def shell(request):
                 "pinned", "pin", "pin_create", "pin_rename", "pin_remove",
             }),
         ])
+    monitor.extend([
+        link("Programs", "console:programs"),
+        link("Tasks", "console:tasks"),
+        link("Reports", "console:reports"),
+    ])
     logs = []
     if operator and ctx.get("can_see_logs"):
         logs.append(link("Application logs", "console:logs", icon="logs", active=ctx["nav_current"] == "logs"))
@@ -69,20 +74,17 @@ def shell(request):
             link("Twins", "canopy_registry", "twins", icon="twins", active=section == "twins" or named in {
                 "create_twin", "update_twin", "legacy_create_twin", "legacy_update_twin",
             }),
-            link("Metrics", "canopy_metrics", icon="chart", active=named in {
-                "canopy_metrics", "create_metric", "legacy_create_metric",
-            }),
             link("Gateways", "admin_gateways_view", icon="radio", active=section == "gateways" or named in {
                 "create_gateway", "legacy_create_gateway", "legacy_admin_gateways_view",
                 "observe_gateway_edit", "observe_gateway_delete",
             }),
+            link("Tags", "console:tags"),
             link("Sensors", "canopy_registry", "sensors", icon="cpu", active=section == "sensors" or named in {
                 "create_sensor", "rebind_sensor", "legacy_create_sensor", "legacy_rebind_sensor",
             }),
             link("Devices", "canopy_registry", "devices", icon="cpu", active=devices_active),
         ], "observe"))
-    if monitor:
-        primary.append(group("Monitor & Manage", monitor, "monitor"))
+    primary.append(group("Monitor & Manage", monitor, "monitor"))
 
     health = []
     if canopy_visible:
@@ -100,11 +102,20 @@ def shell(request):
                 "canopy_routing", "route_threshold", "legacy_route_threshold",
             }),
         ], "bell"))
+    if operator:
+        health.extend([
+            link("Integration health", "console:integration_health"),
+            link("Collector state", "console:collector_state"),
+        ])
     if health:
         primary.append(group("Health & Events", health, "health"))
 
+    configure = []
     if canopy_visible:
-        primary.append(group("Configure", [
+        configure.append(group("Telemetry", [
+            link("Metrics", "canopy_metrics", active=named in {"create_metric", "legacy_create_metric"}),
+        ]))
+        configure.append(
             group("Conduits", [
                 link("MQTT", "canopy_mqtt", icon="radio", active=named in {
                     "canopy_mqtt", "issue_credential", "legacy_issue_credential", "broker", "legacy_broker",
@@ -113,11 +124,26 @@ def shell(request):
                     "canopy_webhooks", "create_webhook", "legacy_create_webhook",
                 }),
             ], "conduit"),
-        ], "configure"))
+        )
+    automations = []
+    if operator:
+        automations.extend([
+            link("Workflows", "console:workflows"),
+            link("Rules", "console:rules"),
+        ])
+    if ctx.get("can_see_units"):
+        automations.append(link("Units & Measures", "console:units", active=ctx["nav_current"] == "units"))
+    if automations:
+        configure.append(group("Automations", automations))
+    if tier == "tenant_owner":
+        configure.append(link("Partner integrations", "console:partner_integrations"))
+    if configure:
+        primary.append(group("Configure", configure, "configure"))
 
     organizations = []
     if ctx.get("can_see_people"):
         organizations.append(link("Users", "console:people", icon="users", active=ctx["nav_current"] == "people"))
+        organizations.append(link("Departments", "console:departments", icon="departments"))
     if ctx.get("can_see_sites"):
         organizations.append(link("Sites", "console:sites", icon="factory", active=ctx["nav_current"] == "sites"))
         organizations.append(link("Companies", "console:companies", icon="store", active=ctx["nav_current"] == "companies"))

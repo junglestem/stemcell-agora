@@ -27,7 +27,7 @@ class DoorTests(TestCase):
         return self.post("/login/", {"email": self.world.olive.email, "password": PASSWORD})
 
     def test_guest_uses_the_single_login_and_retired_routes_are_absent(self):
-        for path in ("/", "/orient/boards/", "/settings/", "/settings/moab/preferences"):
+        for path in ("/", "/monitor/analytics/", "/settings/", "/settings/moab/preferences"):
             response = self.get(path)
             self.assertEqual((response.status_code, response["Location"].split("?")[0]), (302, "/login/"))
         self.assertContains(self.get("/login/"), "Sign in")
@@ -39,12 +39,12 @@ class DoorTests(TestCase):
     def test_signing_in_uses_one_instance_session_and_both_mounts_show_the_board(self):
         self.assertEqual(self.sign_in()["Location"], "/")
         self.assertContains(self.get("/"), "Analytics")
-        self.assertContains(self.get("/orient/boards/", host=AGORA), "shell-sidebar")
+        self.assertContains(self.get("/monitor/analytics/", host=AGORA), "shell-sidebar")
 
     def test_signed_in_user_without_access_cannot_enter(self):
         self.client.force_login(self.guest)
         self.assertEqual(self.get("/").status_code, 403)
-        self.assertEqual(self.get("/orient/boards/", host=AGORA).status_code, 403)
+        self.assertEqual(self.get("/monitor/analytics/", host=AGORA).status_code, 403)
 
     @override_settings(COMPOSER_API_KEY="test-key", COMPOSER_MODEL="test/model")
     def test_document_board_reopens_without_a_second_provider_call(self):
@@ -54,7 +54,7 @@ class DoorTests(TestCase):
         from apps.moab.composer_client import Completion
 
         self.sign_in()
-        uploaded = self.post("/orient/sources/documents/upload", {"file": SimpleUploadedFile("numbers.csv", b"region,total\nNorth,10\n")})
+        uploaded = self.post("/monitor/analytics/sources/documents/upload", {"file": SimpleUploadedFile("numbers.csv", b"region,total\nNorth,10\n")})
         key = uploaded.json()["uploaded"]["key"]
         interaction = "test-board"
         reply = {
@@ -64,17 +64,17 @@ class DoorTests(TestCase):
         }
         with patch("apps.moab.composer_client.complete", return_value=Completion(
                 json.dumps(reply), "test/model", 0, 0, 0, None)) as model:
-            answer = self.post("/orient/ask/query", {"question": "Show revenue by region.", "integration": key,
+            answer = self.post("/monitor/analytics/ask/query", {"question": "Show revenue by region.", "integration": key,
                                        "interaction": interaction}, content_type="application/json")
             self.assertEqual(answer.status_code, 200)
             payload = answer.json()
             self.assertIn("sales", payload["datasets"], payload)
             self.assertEqual(payload["datasets"]["sales"]["rows"], [{"region": "North", "total": 10}])
             token = payload["feedback_token"]
-            pinned = self.post("/orient/boards/pins", {"answer": token, "interaction": interaction}, content_type="application/json")
+            pinned = self.post("/monitor/pinned-views/pins", {"answer": token, "interaction": interaction}, content_type="application/json")
             self.assertEqual(pinned.status_code, 201)
             pin_id = pinned.json()["pin"]["id"]
-            self.assertEqual(self.get(f"/orient/boards/pins/{pin_id}").json()["datasets"]["sales"]["rows"],
+            self.assertEqual(self.get(f"/monitor/pinned-views/pins/{pin_id}").json()["datasets"]["sales"]["rows"],
                              [{"region": "North", "total": 10}])
             model.assert_called_once()
 
@@ -108,7 +108,7 @@ class DoorTests(TestCase):
             patch("apps.moab.composer_client.complete", return_value=Completion(
                 json.dumps(reply), "test/model", 0, 0, 0, None)),
         ):
-            response = self.post("/orient/ask/query", {"question": "Which websites are up?", "integration": "websites"},
+            response = self.post("/monitor/analytics/ask/query", {"question": "Which websites are up?", "integration": "websites"},
                                  content_type="application/json")
         payload = response.json()
         self.assertEqual(payload["datasets"]["status"]["rows"], [{"site": "junglestem.com", "state": "up"}])
@@ -135,7 +135,7 @@ class DoorTests(TestCase):
             patch("apps.commondata.services.connections", {"default": connections["default"], "moab_ro": connection}),
             patch("apps.moab.composer_client.complete") as complete,
         ):
-            response = self.post("/orient/ask/query", {"question": "Which websites are up?", "integration": "websites"},
+            response = self.post("/monitor/analytics/ask/query", {"question": "Which websites are up?", "integration": "websites"},
                                  content_type="application/json")
         self.assertEqual(response.json()["datasets"], {})
         self.assertTrue(response.json()["refusal_text"])

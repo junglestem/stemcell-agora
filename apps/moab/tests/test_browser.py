@@ -27,11 +27,20 @@ class ShellBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
         fixture = World()
         call_command("seed_collector_config", org_node_id=fixture.acme_root.pk, verbosity=0)
         with connections[settings.AGORA_DB_ALIAS].cursor() as cursor:
-            cursor.execute("UPDATE public.collector_integration SET enabled = true WHERE integration_key = %s", ["websites"])
+            cursor.execute(
+                "UPDATE public.collector_integration SET enabled = true WHERE integration_key = ANY(%s)",
+                [["websites", "github", "godaddy", "plaid"]],
+            )
         canopy.create_gateway(fixture.olive, location_id=fixture.loc_north.pk, identifier="shell-gateway", name="shell-gateway")
         with sync_playwright() as playwright:
             browser = playwright.chromium.launch(executable_path=which("google-chrome"), args=["--no-sandbox"])
             account = browser.new_page()
+            def plain_glyph(button):
+                button.hover()
+                expect(button).to_have_css("border-top-width", "0px")
+                expect(button).to_have_css("background-color", "rgba(0, 0, 0, 0)")
+                expect(button).to_have_css("box-shadow", "none")
+
             errors = []
             account.on("pageerror", lambda error: errors.append(str(error)))
             account.goto(self.live_server_url)
@@ -73,7 +82,9 @@ class ShellBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
             expect(detail).to_be_visible()
             expect(detail).to_contain_text("shell-gateway")
             expect(account.locator(".registry-table")).to_be_visible()
-            detail.get_by_role("button", name="Close detail").click()
+            close_detail = detail.get_by_role("button", name="Close detail")
+            plain_glyph(close_detail)
+            close_detail.click()
             expect(detail).not_to_be_visible()
             account.keyboard.press("Control+k")
             expect(search).to_be_focused()
@@ -83,9 +94,9 @@ class ShellBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
             links = set(account.locator(".shell-sidebar a[href], #shell-search a[href]").evaluate_all(
                 "(links) => links.map(link => link.getAttribute('href'))"
             ))
-            self.assertIn("/system/audit/", links)
-            self.assertIn("/observe/connections/mqtt/", links)
-            self.assertIn("/help/schema/", links)
+            self.assertIn("/monitor/logs/audit/", links)
+            self.assertIn("/configure/conduits/mqtt/", links)
+            self.assertIn("/help/data-dictionary/", links)
             self.assertIn("/help/runbooks/", links)
             self.assertNotIn("/observe/connections/broker/", links)
             self.assertNotIn("/orient/sources/documents/", links)
@@ -98,6 +109,16 @@ class ShellBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
                     expect(account.locator(".shell-sidebar")).to_be_visible()
                     expect(account.locator(".topbar, .app-switcher, .rightbar, #eraser")).to_have_count(0)
 
+            metrics_url = f"{self.live_server_url}/configure/telemetry/metrics/"
+            for old in ("/monitor/telemetry/metrics/", "/observe/telemetry/metrics/"):
+                account.goto(f"{self.live_server_url}{old}")
+                expect(account).to_have_url(metrics_url)
+                expect(account.get_by_role("navigation", name="Breadcrumb")).to_have_text(
+                    "Home / Configure / Telemetry / Metrics"
+                )
+            rail = account.locator(".shell-navigation")
+            expect(rail.get_by_role("link", name="Metrics", exact=True)).to_have_attribute("aria-current", "page")
+
             account.goto(f"{self.live_server_url}/settings/")
             with account.expect_response(lambda response: response.url.endswith("/settings/moab/preferences")
                                          and response.request.method == "POST") as saved:
@@ -107,12 +128,34 @@ class ShellBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
 
             for path in ("/orient/sources/documents/", "/orient/ask/documents/"):
                 self.assertEqual(account.goto(f"{self.live_server_url}{path}").status, 404)
-            account.goto(f"{self.live_server_url}/orient/boards/")
+            account.goto(f"{self.live_server_url}/monitor/analytics/")
             account.get_by_role("button", name="Scope", exact=True).click()
             scope = account.get_by_role("dialog", name="Scope")
-            expect(scope.locator("#selector-integrations [data-key]")).to_have_count(1)
-            expect(scope.locator('#selector-integrations [data-key="websites"]')).to_be_visible()
-            expect(scope.locator("#selector-integrations button")).to_have_count(1)
+            integrations = scope.locator("#selector-integrations")
+            expect(integrations.get_by_role("button")).to_have_count(4)
+            websites = integrations.locator('[data-key="websites"]')
+            expect(websites.locator("img")).to_have_css("filter", "none")
+            expect(websites).to_have_css("opacity", "0.45")
+            account.evaluate("document.documentElement.dataset.theme = 'light'")
+            for key in ("github", "godaddy", "plaid"):
+                row = integrations.locator(f'[data-key="{key}"]')
+                expect(row).to_have_attribute("aria-pressed", "false")
+                expect(row.locator("img")).to_have_css("filter", "brightness(0.3)")
+            for key in ("github", "godaddy", "plaid"):
+                account.goto(f"{self.live_server_url}/monitor/analytics/sources/{key}/")
+                expect(scope).to_be_visible()
+                account.evaluate("document.documentElement.dataset.theme = 'light'")
+                row = integrations.locator(f'[data-key="{key}"]')
+                expect(row).to_have_attribute("aria-pressed", "true")
+                expect(row.locator("img")).to_have_css("filter", "brightness(0.3)")
+            account.goto(f"{self.live_server_url}/monitor/analytics/")
+            account.get_by_role("button", name="Scope", exact=True).click()
+            expect(integrations.locator('[data-key="github"] img')).to_have_css("filter", "none")
+            close_scope = scope.get_by_role("button", name="Close scope")
+            plain_glyph(close_scope)
+            close_scope.click()
+            expect(scope).not_to_be_visible()
+            account.get_by_role("button", name="Scope", exact=True).click()
             self.assertTrue(scope.locator("#selector").evaluate(
                 "integrations => integrations.nextElementSibling.id === 'documents'"
             ))
@@ -140,17 +183,20 @@ class ShellBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
             uploaded = upload.value
             self.assertEqual(uploaded.status, 201)
             document_key = uploaded.json()["uploaded"]["key"]
-            upload_dialog.get_by_role("button", name="Close", exact=True).click()
+            close_upload = upload_dialog.get_by_role("button", name="Close", exact=True)
+            plain_glyph(close_upload)
+            close_upload.click()
             expect(account.locator("#documents-files")).to_contain_text("private.csv")
             expect(account.get_by_role("meter", name="Free storage space")).to_be_visible()
 
-            account.goto(f"{self.live_server_url}/orient/boards/pinned/")
+            account.goto(f"{self.live_server_url}/monitor/pinned-views/")
             expect(account.locator("h1")).to_have_text("Pinned views")
             expect(account.locator("#ask, #thread")).to_have_count(0)
             account.get_by_role("button", name="Scope", exact=True).click()
             shelf = account.get_by_role("dialog", name="Pinned views")
             expect(shelf.get_by_text("No saved views")).to_be_visible()
             expect(shelf.get_by_text("ABOS data")).to_have_count(0)
+            plain_glyph(shelf.get_by_role("button", name="Close scope"))
 
             interaction = "browser-pin"
             completion = Completion(json.dumps({
@@ -160,13 +206,13 @@ class ShellBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
             }), "test/model", 0, 0, 0, None)
             with patch("apps.moab.composer_client.complete", return_value=completion) as model:
                 answer = account.request.post(
-                    f"{self.live_server_url}/orient/ask/query", headers={"X-CSRFToken": csrf},
+                    f"{self.live_server_url}/monitor/analytics/ask/query", headers={"X-CSRFToken": csrf},
                     data={"question": "Show revenue by region.", "interaction": interaction,
                           "integration": document_key},
                 )
                 self.assertEqual(answer.status, 200)
                 pin = account.request.post(
-                    f"{self.live_server_url}/orient/boards/pins", headers={"X-CSRFToken": csrf},
+                    f"{self.live_server_url}/monitor/pinned-views/pins", headers={"X-CSRFToken": csrf},
                     data={"answer": answer.json()["feedback_token"], "interaction": interaction},
                 )
                 self.assertEqual(pin.status, 201)
@@ -176,13 +222,15 @@ class ShellBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
                 result = account.locator("#pinned-result")
                 expect(result.get_by_role("cell", name="North")).to_be_visible()
                 account.get_by_role("button", name="Scope", exact=True).click()
-                shelf.get_by_role("button", name="Remove saved view: Show revenue by region.").click()
+                remove_pin = shelf.get_by_role("button", name="Remove saved view: Show revenue by region.")
+                plain_glyph(remove_pin)
+                remove_pin.click()
                 expect(result).to_be_hidden()
                 expect(account.get_by_text("No saved views")).to_be_visible()
                 model.assert_called_once()
 
 
-            account.goto(f"{self.live_server_url}/orient/boards/")
+            account.goto(f"{self.live_server_url}/monitor/analytics/")
             account.get_by_role("button", name="Scope", exact=True).click()
             with account.expect_response(lambda response: response.url.endswith("/remove")) as removal:
                 remove = scope.get_by_role("button", name="Delete document: private.csv", exact=True)
@@ -195,7 +243,7 @@ class ShellBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
             expect(scope.get_by_text("private.csv")).to_have_count(0)
 
             guest = browser.new_page()
-            for path in ("/", "/observe/registry/gateways/view", "/orient/boards/", "/settings/"):
+            for path in ("/", "/monitor/telemetry/gateways/", "/monitor/analytics/", "/settings/"):
                 guest.goto(f"{self.live_server_url}{path}")
                 expect(guest.locator('input[name="password"]')).to_be_visible()
                 expect(guest.locator(".shell-sidebar")).to_have_count(0)
@@ -213,7 +261,7 @@ class ShellBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
             account.context.add_cookies([
                 {"name": session.key, "value": session.value, "url": self.live_server_url},
             ])
-            account.goto(f"{self.live_server_url}/orient/boards/")
+            account.goto(f"{self.live_server_url}/monitor/analytics/")
 
             account.get_by_role("button", name="Search", exact=True).click()
             search = account.get_by_role("searchbox", name="Search navigation")
@@ -300,7 +348,7 @@ class ShellBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
             expect(board.locator("h2")).to_have_css("font-size", "19.2px")
             browser.close()
 
-    def test_the_selected_band_is_one_full_width_leaf_and_children_are_text(self):
+    def test_nav_weights_glyphs_and_full_width_bands(self):
         from playwright.sync_api import sync_playwright
 
         self.client.force_login(World().olive)
@@ -360,15 +408,15 @@ class ShellBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
             self.assertEqual(home["current"], "Home")
             self.assertEqual([row["title"] for row in home["opaque"]], ["Home"])
             full_width(home["opaque"][0], home)
-            self.assertEqual(home["opaque"][0]["weight"], "650")
+            self.assertEqual(home["opaque"][0]["weight"], "700")
             self.assertAlmostEqual(home["ruleWidth"], home["sideWidth"], delta=1)
             parents = [row for row in home["rows"] if row["top"]]
             child_rows = [row for row in home["rows"] if not row["top"]]
             self.assertTrue(all(row["glyphs"] == 1 for row in parents), parents)
             self.assertTrue(child_rows)
-            self.assertTrue(all(row["glyphs"] == 0 for row in child_rows), child_rows)
+            self.assertEqual([row["title"] for row in child_rows if row["glyphs"]], ["Departments"])
 
-            account.goto(f"{self.live_server_url}/observe/health/business-events/")
+            account.goto(f"{self.live_server_url}/health/business-events/")
             events = measure()
             self.assertEqual(events["current"], "Business events")
             self.assertEqual([row["title"] for row in events["opaque"]], ["Business events"])
@@ -377,7 +425,7 @@ class ShellBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
             idle = next(row for row in events["rows"] if row["title"] == "Configure")
             self.assertEqual(health["bg"], "rgba(0, 0, 0, 0)")
             self.assertEqual(health["color"], idle["color"])
-            self.assertEqual(health["weight"], "500")
+            self.assertEqual(health["weight"], "400")
             self.assertEqual(health["glyphs"], 1)
             self.assertEqual(next(row["glyphs"] for row in events["rows"] if row["title"] == "Business events"), 0)
             self.assertEqual(next(row["glyphs"] for row in events["rows"] if row["title"] == "Notifications"), 0)
@@ -387,7 +435,7 @@ class ShellBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
             configure = next(row for row in hovered["opaque"] if row["title"] == "Configure")
             selected = next(row for row in hovered["opaque"] if row["title"] == "Business events")
             full_width(configure, hovered)
-            self.assertEqual(configure["weight"], "500")
+            self.assertEqual(configure["weight"], "400")
             self.assertEqual(configure["color"], idle["color"])
             self.assertNotEqual(configure["bg"], selected["bg"])
             self.assertEqual(selected["color"], events["opaque"][0]["color"])

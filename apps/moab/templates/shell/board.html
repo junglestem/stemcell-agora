@@ -28,7 +28,7 @@
 
 {% if selector or documents %}
 <dialog id="scope-card" class="shell-detail" aria-labelledby="scope-card-title">
-  <header><form method="dialog"><button type="submit" aria-label="Close scope">×</button></form></header>
+  <header><form method="dialog"><button type="submit" class="shell-dismiss" aria-label="Close scope">×</button></form></header>
   <h2 id="scope-card-title">Scope</h2>
   <button type="button" id="scope-baseline" class="scope-baseline"{% if scope_baseline %} aria-current="true"{% endif %}>ABOS data</button>
 {% if selector %}
@@ -58,7 +58,7 @@
     <section class="upload-panel help-panel" data-url="{% url 'shell:document_upload' %}" data-accept="{{ documents.accept }}" data-refused="{{ documents.refused }}" data-file-limit="{{ documents.limits.file_bytes }}" data-quota-full="{{ documents.quota_full }}">
       <header class="help-bar">
         <h2 id="upload-title">Add documents</h2>
-        <button type="button" id="upload-close" class="help-close" aria-label="Close" title="Close (Esc)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg></button>
+        <button type="button" id="upload-close" class="shell-dismiss" aria-label="Close" title="Close (Esc)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg></button>
       </header>
       <div class="upload-body">
         <div id="upload-drop" class="upload-drop" tabindex="0" role="button" aria-label="Drop files here, or press Enter to choose files">

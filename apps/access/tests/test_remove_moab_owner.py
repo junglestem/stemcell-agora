@@ -112,18 +112,18 @@ class RemoveMoabOwnerTests(TestCase):
         testkit.stored_grant(person, w.acme_root, "moab.owner")
         client = Client()
         self.assertEqual(client.post("/login/", {"email": "olive@acme.example", "password": testkit.PASSWORD}).status_code, 302)
-        body = client.get(f"/users-and-access/{person.pk}/").content.decode()
+        body = client.get(f"/organizations/users/{person.pk}/").content.decode()
         self.assertIn("Moab operator", body)
         self.assertNotIn("Moab owner", body)
         self.assertNotIn("moab.owner", body)
         refused = client.post(
-            f"/users-and-access/{person.pk}/grants/add/",
+            f"/organizations/users/{person.pk}/grants/add/",
             {"node": str(w.north.pk), "role": "moab.owner"}, **HX,
         )
         self.assertIn("not in the catalog", refused.content.decode())
         self.assertFalse(Grant.objects.filter(user=person, node=w.north, role="moab.owner").exists())
         migration.remove_moab_owner(django_apps, None)
-        after = client.get(f"/users-and-access/{person.pk}/").content.decode()
+        after = client.get(f"/organizations/users/{person.pk}/").content.decode()
         self.assertIn("Moab operator", after)
         self.assertNotIn("Moab owner", after)
         self.assertNotIn("moab.owner", after)

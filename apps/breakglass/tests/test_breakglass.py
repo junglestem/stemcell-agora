@@ -160,7 +160,7 @@ class ScopeTests(TestCase):
             self.assertEqual(self.client.get(f"{HOME}{path}").status_code, 404, path)
 
     def test_it_cannot_reach_the_management_console(self):
-        for path in ("/", "/users-and-access/", "/system/audit/"):
+        for path in ("/", "/organizations/users/", "/monitor/logs/audit/"):
             self.assertIn(self.client.get(path).status_code, (302, 404))
 
     def test_the_app_imports_nothing_from_identity_or_rbac(self):

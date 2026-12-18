@@ -92,16 +92,16 @@ class ReadAccessTests(LogBase):
             self.assertFalse(services.can_view(actor, self.w.acme))
 
     def test_the_console_view_follows_and_is_read_only(self):
-        self.assertIn("north line", signed_in("mia@acme.example").get("/system/logs/").content.decode())
-        body = signed_in("adam@acme.example").get("/system/logs/").content.decode()
+        self.assertIn("north line", signed_in("mia@acme.example").get("/monitor/logs/application-logs/").content.decode())
+        body = signed_in("adam@acme.example").get("/monitor/logs/application-logs/").content.decode()
         for text in ("north line", "south line", "tenant-wide line", "last 48 hours", "12 months"):
             self.assertIn(text, body)
-        self.assertNotIn("south line", signed_in("mia@acme.example").get("/system/logs/").content.decode())
+        self.assertNotIn("south line", signed_in("mia@acme.example").get("/monitor/logs/application-logs/").content.decode())
         for email in ("uma@acme.example", "cy@eagle.example"):
-            self.assertEqual(signed_in(email).get("/system/logs/").status_code, 404, email)
+            self.assertEqual(signed_in(email).get("/monitor/logs/application-logs/").status_code, 404, email)
         admin = signed_in("adam@acme.example")
         for method in ("post", "put", "patch", "delete"):
-            self.assertEqual(getattr(admin, method)("/system/logs/").status_code, 405, method)
+            self.assertEqual(getattr(admin, method)("/monitor/logs/application-logs/").status_code, 405, method)
         self.assertNotIn("<form", body.split("<table")[1])  # nothing to edit or delete in the table
 
     def test_the_nav_offers_logs_only_to_those_who_can_open_them(self):
@@ -111,6 +111,6 @@ class ReadAccessTests(LogBase):
     def test_only_one_route_serves_logs_and_it_is_a_read(self):
         from django.urls import resolve
 
-        self.assertEqual(resolve("/system/logs/").view_name, "console:logs")
+        self.assertEqual(resolve("/monitor/logs/application-logs/").view_name, "console:logs")
         legacy = signed_in("adam@acme.example").get("/logs/")
-        self.assertEqual((legacy.status_code, legacy["Location"]), (301, "/system/logs/"))
+        self.assertEqual((legacy.status_code, legacy["Location"]), (301, "/monitor/logs/application-logs/"))

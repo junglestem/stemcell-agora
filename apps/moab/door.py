@@ -1,21 +1,35 @@
 """ABOS mounts for the existing Moab read surfaces and personal artifacts."""
 from django.urls import path
 
+from config.route_compat import legacy_path
+
 from . import document_views, entry, query_views
 
-orient_routes = [
-    path("boards/", entry.index, name="index"),
-    path("boards/pinned/", entry.index, {"panel": "pinned"}, name="pinned"),
-    path("ask/", entry.index, {"panel": "ask"}, name="composer"),
-    path("sources/<slug:source>/", entry.index, {"panel": "source"}, name="source"),
-    path("ask/query", entry.require_entry(query_views.ask), name="ask"),
-    path("boards/rerun", entry.require_entry(query_views.rerun), name="rerun"),
-    path("boards/pins", entry.require_entry(query_views.pin_create), name="pin_create"),
-    path("boards/pins/<int:pk>", entry.require_entry(query_views.pin), name="pin"),
-    path("boards/pins/<int:pk>/rename", entry.require_entry(query_views.pin_rename), name="pin_rename"),
-    path("boards/pins/<int:pk>/remove", entry.require_entry(query_views.pin_remove), name="pin_remove"),
-    path("sources/documents/upload", entry.require_entry(document_views.upload), name="document_upload"),
-    path("sources/documents/<int:pk>/remove", entry.require_entry(document_views.remove), name="document_remove"),
+monitor_routes = [
+    path("monitor/analytics/", entry.index, name="index"),
+    legacy_path("orient/boards/", "shell:index"),
+    path("monitor/pinned-views/", entry.index, {"panel": "pinned"}, name="pinned"),
+    legacy_path("orient/boards/pinned/", "shell:pinned"),
+    path("monitor/analytics/ask/", entry.index, {"panel": "ask"}, name="composer"),
+    legacy_path("orient/ask/", "shell:composer"),
+    path("monitor/analytics/sources/<slug:source>/", entry.index, {"panel": "source"}, name="source"),
+    legacy_path("orient/sources/<slug:source>/", "shell:source"),
+    path("monitor/analytics/ask/query", entry.require_entry(query_views.ask), name="ask"),
+    legacy_path("orient/ask/query", "shell:ask"),
+    path("monitor/analytics/rerun", entry.require_entry(query_views.rerun), name="rerun"),
+    legacy_path("orient/boards/rerun", "shell:rerun"),
+    path("monitor/pinned-views/pins", entry.require_entry(query_views.pin_create), name="pin_create"),
+    legacy_path("orient/boards/pins", "shell:pin_create"),
+    path("monitor/pinned-views/pins/<int:pk>", entry.require_entry(query_views.pin), name="pin"),
+    legacy_path("orient/boards/pins/<int:pk>", "shell:pin"),
+    path("monitor/pinned-views/pins/<int:pk>/rename", entry.require_entry(query_views.pin_rename), name="pin_rename"),
+    legacy_path("orient/boards/pins/<int:pk>/rename", "shell:pin_rename"),
+    path("monitor/pinned-views/pins/<int:pk>/remove", entry.require_entry(query_views.pin_remove), name="pin_remove"),
+    legacy_path("orient/boards/pins/<int:pk>/remove", "shell:pin_remove"),
+    path("monitor/analytics/sources/documents/upload", entry.require_entry(document_views.upload), name="document_upload"),
+    legacy_path("orient/sources/documents/upload", "shell:document_upload"),
+    path("monitor/analytics/sources/documents/<int:pk>/remove", entry.require_entry(document_views.remove), name="document_remove"),
+    legacy_path("orient/sources/documents/<int:pk>/remove", "shell:document_remove"),
 ]
 
 help_routes = [

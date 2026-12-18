@@ -20,9 +20,17 @@ class AgoraDatabaseBoundary:
         with ExitStack() as stack:
             allowed = {"agora_app"}
             door = getattr(request, "urlconf", None)
-            if request.path_info.startswith(("/orient/", "/help/moab/", "/settings/moab/")) or (door == "apps.moab.host_urls" and request.path_info == "/"):
+            path = request.path_info
+            moab_path = path.startswith((
+                "/orient/", "/monitor/analytics/", "/monitor/pinned-views/", "/help/moab/", "/settings/moab/",
+            ))
+            if moab_path or (door == "apps.moab.host_urls" and path == "/"):
                 allowed.update({"moab_app", "moab_ro"})
-            if request.path_info.startswith("/observe/") or door == "apps.canopy.host_urls":
+            canopy_path = path.startswith((
+                "/observe/", "/monitor/telemetry/", "/health/thresholds/", "/health/notifications/",
+                "/configure/conduits/", "/configure/telemetry/metrics/",
+            ))
+            if canopy_path or door == "apps.canopy.host_urls":
                 allowed.add("canopy_app")
             for alias in WEB_ROLES.keys() - allowed:
                 if alias in connections:

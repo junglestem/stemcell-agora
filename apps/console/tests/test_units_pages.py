@@ -34,16 +34,17 @@ class UnitsPageTests(TestCase):
         self.assertIn('action="/units/new-unit/"', body)
         self.assertIn('action="/units/new-container/"', body)
         self.assertIn("Retire", body)
-        self.assertIn('aria-label="Units"', body)
+        self.assertNotIn('title="Units"', body)
 
     def test_a_tenant_administrator_sees_every_row_and_no_control(self):
         body = self.admin.get("/units/").content.decode()
         for text in ("Gallon", "Drum", "nnnnnn.d"):
             self.assertIn(text, body)
         self.assertIn("Read-only", body)
+        content = body.split('<main id="main"', 1)[1].split("</main>", 1)[0]
         for absent in ("<form", "/units/new-unit/", "Retire", "Add a unit", "Save pattern"):
-            self.assertNotIn(absent, body.replace('<form method="post" action="/logout/"', ""), absent)
-        self.assertIn('aria-label="Units"', body)  # the section is in their rail
+            self.assertNotIn(absent, content, absent)
+        self.assertNotIn('title="Units"', body)  # Units has no approved sidebar slot
         for path in ("/units/unit/gal/", "/units/container/drum/", "/units/pattern/?context=default&unit=gal&container="):
             page = self.admin.get(path)
             self.assertEqual(page.status_code, 200, path)
@@ -75,7 +76,7 @@ class UnitsPageTests(TestCase):
                 self.assertEqual(client.get(path).status_code, 404, (email, path))
             self.assertEqual(client.post("/units/new-unit/", UNIT_POST).status_code, 404, email)
         body = signed_in("sid@acme.example").get("/").content.decode()
-        self.assertNotIn('aria-label="Units"', body)
+        self.assertNotIn('title="Units"', body)
 
     def test_anonymous_is_sent_to_sign_in(self):
         from django.test import Client

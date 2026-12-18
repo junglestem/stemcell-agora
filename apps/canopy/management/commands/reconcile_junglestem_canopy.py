@@ -20,6 +20,10 @@ def source_registry(dsn):
             # The rollback snapshot identifies the operator by company. Agora
             # supplies its corporate node independently of Canopy's cached link.
             operators = source.execute("SELECT id FROM clients WHERE is_operator <> 0").fetchall()
+            # Zero operator companies means the legacy registry was never filled.
+            # That snapshot is finished work. Two or more stay ambiguous.
+            if not operators:
+                return None
             if len(operators) != 1:
                 raise CommandError("Expected exactly one operator company in the rollback database.")
             operator_id, = operators[0]
@@ -164,7 +168,11 @@ class Command(BaseCommand):
         dsn = os.environ.get("LEGACY_CANOPY_DATABASE_URL")
         if not dsn:
             raise CommandError("Set LEGACY_CANOPY_DATABASE_URL to the rollback database's read-only login.")
-        operator_id, inventory = source_registry(dsn)
+        loaded = source_registry(dsn)
+        if loaded is None:
+            self.stdout.write("The legacy Canopy registry is empty; there is nothing to reconcile.")
+            return
+        operator_id, inventory = loaded
         try:
             counts = reconcile(settings.AGORA_DB_ALIAS, tenant, inventory, verify)
         except (DataError, IntegrityError, DeviceType.DoesNotExist, Gateway.DoesNotExist, Device.DoesNotExist,

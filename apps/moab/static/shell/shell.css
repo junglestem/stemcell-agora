@@ -189,7 +189,7 @@
 .moab-seg .moab-btn[aria-pressed="true"] { color:var(--text); border-color:var(--dt-accent); background:var(--dt-rail); }
 .moab-seg .moab-btn:disabled, .moab-control select:disabled, .moab-control input:disabled { opacity:.55; cursor:not-allowed; }
 .moab-checks { display:flex; flex-wrap:wrap; gap:.4rem 1rem; } .moab-check { display:inline-flex; align-items:center; gap:.35rem; font-size:.85rem; }
-.moab-control select, .moab-control input[type="text"] { font:inherit; font-size:.85rem; padding:.2rem .5rem; color:var(--dt-ink); background:var(--dt-surface); border:1px solid var(--dt-edge); border-radius:var(--dt-chip-rad); }
+.moab-control select, .moab-control input[type="text"] { min-height:0; font:inherit; font-size:.85rem; padding:.2rem .5rem; color:var(--dt-ink); background:var(--dt-surface); border:1px solid var(--dt-edge); border-radius:var(--dt-chip-rad); }
 .moab-errors { color:var(--dt-bad); font-size:.8rem; }
 .moab-b-layout { margin:.4rem 0 0; color:var(--dt-mut); font-size:.8rem; }  /* a board whose layout the conversation changed says so, and how to put it back (#362, WS10) */
 .moab-stale { margin:.4rem 0 0; color:var(--dt-mut); font-size:.75rem; }
@@ -202,7 +202,7 @@
 .moab-b-picker-label { font-size:.78rem; text-transform:var(--dt-th-case); letter-spacing:var(--dt-th-track); }
 /* the board's controls and cross-filtering (#362, WS9): a date range and a dimension picker beside the period picker, the chips of what is filtering the board, and a widget's pickable values. Tokens only. */
 .moab-b-range, .moab-b-range-end { display:inline-flex; align-items:center; gap:.35rem; }
-.moab-b-select, .moab-b-date { font:inherit; font-size:.85rem; color:var(--dt-ink); background:var(--dt-surface); border:1px solid var(--dt-edge); border-radius:var(--dt-chip-rad); padding:.2rem .4rem; }
+.moab-b-select, .moab-b-date { min-height:0; font:inherit; font-size:.85rem; color:var(--dt-ink); background:var(--dt-surface); border:1px solid var(--dt-edge); border-radius:var(--dt-chip-rad); padding:.2rem .4rem; }
 .moab-b-select:disabled, .moab-b-date:disabled { opacity:.55; cursor:not-allowed; }
 .moab-b-active { display:flex; flex-wrap:wrap; align-items:center; gap:.4rem .6rem; padding:.3rem .2rem; font-size:.85rem; }
 .moab-b-chip { font:inherit; font-size:.8rem; color:var(--dt-ink); background:var(--dt-rail); border:1px solid var(--dt-accent); border-radius:999px; padding:.1rem .6rem; cursor:pointer; }

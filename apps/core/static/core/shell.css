@@ -1,3 +1,122 @@
+/* Signed-in light surfaces and semantic pairs from the Plaid token extract. */
+:root:not([data-theme="dark"]) .app-signed-in {
+  --bg: #fdffff;
+  --panel: #fff;
+  --bubble: #ebf0f4;
+  --elevation-0: #f7fafd;
+  --line: #ebf0f4;
+  --field-line: #dde3e9;
+  --text: #08131e;
+  --muted: #4f5c69;
+  --accent-fill: #08131e;
+  --accent-fill-hover: rgba(8, 19, 30, .84);
+  --focus-ring: #1b242d;
+  --info-surface: #e6e6ff;
+  --info-text: #4444a7;
+  --ok: #05565c;
+  --success-surface: #d8fef3;
+  --danger: #a32929;
+  --danger-surface: #ffd9d9;
+  --warn: #944a00;
+  --warning-surface: #fff0e0;
+  --shadow-ink: rgba(8, 19, 30, .08);
+  --button-shadow-ink: rgba(8, 19, 30, .04);
+}
+:root:not([data-theme="dark"]):is(:not([data-palette]), [data-palette="standard"]) .app-signed-in {
+  --accent: #156ef5;
+  --accent-hover: #0a54c4;
+  --sel-bg: #e5effe;
+}
+.app-signed-in {
+  background: var(--bg);
+  color: var(--text);
+  font-size: 16px;
+  line-height: 24px;
+  --card-shadow: 0 1px 2px var(--shadow-ink);
+  --button-shadow: inset 0 1px 1px rgba(255, 255, 255, .24), 0 1px 2px var(--button-shadow-ink, var(--shadow-ink));
+}
+.app-signed-in .page a:hover { color: var(--accent-hover, var(--accent)); }
+.app-signed-in :focus-visible { outline-color: var(--focus-ring); }
+.app-signed-in h1 { font-size: 48px; line-height: 56px; font-weight: 650; letter-spacing: 0; }
+.app-signed-in h2 { font-size: 24px; line-height: 32px; font-weight: 600; }
+.app-signed-in h3 { font-size: 20px; line-height: 28px; font-weight: 600; }
+.app-signed-in .crumbs, .app-signed-in :is(.row, .stack) > label {
+  font-size: 14px;
+  line-height: 20px;
+}
+.app-signed-in .crumbs a { color: inherit; }
+.app-signed-in .page table { font-size: 14px; line-height: 20px; }
+.app-signed-in .page th {
+  color: var(--text);
+  font-size: inherit;
+  font-weight: 600;
+  letter-spacing: 0;
+  text-transform: none;
+}
+.app-signed-in .page :is(th, td) { padding-block: 12px; }
+.app-signed-in :is(.panel, .registry-editor, .registry-table, .event-card) {
+  border-radius: 12px;
+  box-shadow: var(--card-shadow);
+}
+.app-signed-in :is(.page, .shell-detail, .shell-search) :is(
+  input:not([type]), input[type="text"], input[type="search"], input[type="email"],
+  input[type="password"], input[type="number"], select, textarea
+) {
+  border: 1px solid var(--field-line);
+  border-radius: 6px;
+  background: var(--panel);
+  color: var(--text);
+  font: inherit;
+  min-height: 48px;
+  max-width: 100%;
+  padding: 8px 12px;
+}
+.app-signed-in :is(.page, .shell-detail, .shell-search) :is(
+  input:not([type]), input[type="text"], input[type="search"], input[type="email"],
+  input[type="password"], input[type="number"], select, textarea
+):focus {
+  border-color: var(--focus-ring);
+  outline: 1px solid var(--focus-ring);
+  outline-offset: 0;
+}
+.app-signed-in .page .registry-toolbar input[type="search"] { min-height: 40px; }
+.app-signed-in :is(.page, .shell-detail, .shell-search) button:where(
+  .primary, :not([class])
+) {
+  min-height: 32px;
+  padding: 4px 12px;
+  border-radius: 6px;
+  font-size: 14px;
+  line-height: 20px;
+  font-weight: 600;
+}
+.app-signed-in :is(.page, .shell-detail, .shell-search) button:where(:not([class])) {
+  background: var(--panel);
+  border-color: var(--field-line);
+  box-shadow: var(--button-shadow);
+}
+.app-signed-in :is(.page, .shell-detail, .shell-search) button:where(:not([class])):hover {
+  background: var(--elevation-0, var(--bubble));
+}
+.app-signed-in :is(.page, .shell-detail) button.primary {
+  min-height: 40px;
+  padding: 8px 16px;
+  border-radius: 8px;
+}
+.app-signed-in button.primary:focus-visible { box-shadow: 0 0 0 4px var(--sel-bg); }
+.app-signed-in .badge {
+  padding: 2px 8px;
+  background: var(--bubble);
+  border: 0;
+  font-size: 12px;
+  line-height: 16px;
+  font-weight: 600;
+}
+.app-signed-in td .badge:is(.ok, .off) { text-transform: uppercase; }
+.app-signed-in .badge.ok { background: var(--success-surface); }
+.app-signed-in .badge.off, .app-signed-in .flash.error { background: var(--danger-surface); }
+.app-signed-in .flash { padding: 12px 16px; border-radius: 8px; }
+
 .app-frame { min-height: 100dvh; }
 .app-signed-in { display: grid; grid-template-columns: 260px minmax(0, 1fr); }
 .app-signed-in > .page {
@@ -13,7 +132,7 @@
   display: flex;
   flex-direction: column;
   gap: 12px;
-  padding: 12px 10px;
+  padding: 12px;
   background: var(--panel);
   border-inline-end: 1px solid var(--line);
   z-index: 10;
@@ -23,9 +142,9 @@
 .shell-account summary, .shell-link {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 12px;
   min-height: 48px;
-  padding: 6px 9px;
+  padding: 6px 12px;
   border-radius: 8px;
   text-decoration: none;
   color: var(--text);
@@ -66,7 +185,7 @@ details[open] > summary > .shell-chevron svg { transform: rotate(180deg); }
 .shell-profile a, .shell-profile button {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 12px;
   min-height: 48px;
   padding: 0 12px;
   width: 100%;
@@ -76,14 +195,20 @@ details[open] > summary > .shell-chevron svg { transform: rotate(180deg); }
   text-decoration: none;
 }
 .shell-profile form { border-top: 1px solid var(--line); }
-.shell-navigation { overflow: auto; flex: 1; display: flex; flex-direction: column; }
+.shell-navigation { overflow: auto; overflow-anchor: none; flex: 1; display: flex; flex-direction: column; }
 .shell-navigation ul, .shell-search ul { list-style: none; margin: 0; padding: 0; }
-.shell-navigation details > ul { padding-inline-start: 12px; }
+.shell-navigation > ul { flex-shrink: 0; }
+.shell-navigation details > ul { padding-inline-start: 16px; }
+.shell-sidebar :focus-visible { outline-offset: -2px; }
 .shell-navigation .shell-bottom { margin-top: auto; padding-top: 12px; }
 .shell-bottom::before { content: ""; display: block; border-top: 1px solid var(--line); margin-bottom: 6px; }
 .shell-link { width: 100%; border: 0; font-weight: 500; }
 .shell-link:hover, .shell-profile a:hover, .shell-profile button:hover, .shell-icon-button:hover, .shell-account summary:hover { background: var(--bubble); }
-.shell-link[aria-current="page"], details[data-active] > summary { background: var(--sel-bg); color: var(--accent); }
+.shell-sidebar .shell-link[aria-current="page"], .shell-navigation details[data-active] > summary {
+  background: var(--sel-bg);
+  color: var(--accent-hover, var(--accent));
+}
+.shell-link[aria-current="page"] svg, .shell-navigation details[data-active] > summary svg { color: var(--accent); }
 .shell-crumbs { margin: 0 0 12px; }
 .shell-crumbs + .crumbs { display: none; }
 .shell-search {
@@ -99,7 +224,7 @@ details[open] > summary > .shell-chevron svg { transform: rotate(180deg); }
 }
 .shell-search::backdrop { background: var(--backdrop); }
 .shell-search-field { display: flex; align-items: center; gap: 12px; padding: 16px; border-bottom: 1px solid var(--line); }
-.shell-search-field input { flex: 1; min-width: 0; min-height: 48px; border: 1px solid var(--field-line); border-radius: 9px; padding: 0 12px; background: var(--panel); color: var(--text); font: inherit; }
+.shell-search-field input { flex: 1; min-width: 0; }
 .shell-search ul { max-height: 48dvh; overflow: auto; padding: 8px; }
 .shell-search li a { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 44px; padding: 8px; color: var(--text); text-decoration: none; border-radius: 8px; }
 .shell-search li a:hover, .shell-search li a:focus-visible { background: var(--sel-bg); }
@@ -108,31 +233,33 @@ details[open] > summary > .shell-chevron svg { transform: rotate(180deg); }
 .shell-search footer { border-top: 1px solid var(--line); }
 .shell-search kbd { margin-inline-start: 8px; font-weight: 600; }
 .app-frame[data-collapsed] { grid-template-columns: 76px minmax(0, 1fr); }
-[data-collapsed] .shell-heading { flex-direction: column; }
+/* Keep the header height constant when a rail group opens the full sidebar. */
+[data-collapsed] .shell-heading { margin-inline: -8px; gap: 0; }
+[data-collapsed] .shell-account summary { padding-inline: 0; justify-content: center; }
+[data-collapsed] .shell-icon-button { padding: 6px; }
 [data-collapsed] .shell-account strong, [data-collapsed] .shell-chevron,
 [data-collapsed] .shell-link > span, [data-collapsed] .shell-navigation details > ul { display: none; }
 [data-collapsed] .shell-identity strong { display: inline; }
 [data-collapsed] .shell-link { justify-content: center; }
 [data-collapsed] #shell-collapse svg { transform: rotate(180deg); }
-.app-frame button.primary { min-height: 42px; }
-.app-frame button.primary:focus-visible { box-shadow: 0 0 0 4px var(--sel-bg); }
 .app-frame code, .app-frame kbd { font-family: ui-monospace, monospace; }
 .registry-table { border-color: var(--line); border-radius: 10px; background: var(--panel); }
-.registry-table th { background: var(--bubble); color: var(--text); }
+.registry-table th { background: var(--elevation-0, var(--bubble)); color: var(--text); }
 .registry-table tbody tr + tr { border-color: var(--line); }
 .moab-b-period [aria-pressed="true"], .src[aria-pressed="true"] {
-  color: var(--text); background: var(--panel); border-color: var(--focus-ring);
+  color: var(--text); background: var(--panel); border-color: var(--focus-ring); box-shadow: var(--card-shadow);
 }
 @media (max-width: 640px) {
   .app-signed-in:not([data-collapsed]) { grid-template-columns: min(220px, 55vw) minmax(0, 1fr); }
   .app-signed-in > .page { padding: 16px; }
+  .app-signed-in h1 { font-size: 24px; line-height: 32px; }
 }
 .event-cards { display: grid; gap: 16px; }
 .event-card { padding: 20px; border: 1px solid var(--line); border-radius: 10px; background: var(--panel); }
 .event-card header { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; }
 .event-type, .event-foot, .event-sub, .event-note { color: var(--muted); }
-.event-title { font-size: 18px; font-weight: 650; }
-.event-foot, .event-type { font-size: 13px; }
+.event-title { font-size: 18px; line-height: 24px; font-weight: 650; }
+.event-foot, .event-type { font-size: 12px; line-height: 16px; }
 .shell-detail {
   inset: 0 0 0 auto;
   margin: 0;

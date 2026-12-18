@@ -128,6 +128,12 @@ class ShellBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
                     faces.some(face => face.status === "loaded" && face.weight === "100 900");
             }"""))
 
+            question = account.locator("#dock .ask #question")
+            expect(question).to_have_css("background-color", "rgba(0, 0, 0, 0)")
+            expect(question).to_have_css("padding-top", "8px")
+            expect(question).to_have_css("padding-left", "0px")
+            expect(question).to_have_css("font-size", "16px")
+
             # Render representative board markup under the real sibling stylesheet links.
             account.locator("main.page").evaluate("""page => {
                 page.insertAdjacentHTML("beforeend", `

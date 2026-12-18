@@ -100,7 +100,10 @@ form.inline { display:inline; }
 .row { display:flex; flex-wrap:wrap; gap:.6rem; align-items:flex-end; margin:.5rem 0; }
 .row > label, .stack > label { display:flex; flex-direction:column; gap:.2rem; font-size:.8rem; color:var(--muted); }
 .stack { display:flex; flex-direction:column; gap:.7rem; max-width:26rem; }
-input:not([type]), input[type=text], input[type=email], input[type=password], input[type=number], select, textarea {
+input:not([type]):not(:where(.interp-fix input, .ask input)),
+input[type=text]:not(:where(.src-edit, .interp-fix input, .ask input)),
+input[type=email], input[type=password], input[type=number], select,
+textarea:not(:where(.feedback-form textarea)) {
   font:inherit; color:var(--text); background:var(--panel); border:1px solid var(--field-line); border-radius:9px; padding:.6rem .75rem; min-width:0; min-height:48px; max-width:100%; }
 input:focus-visible, select:focus-visible, textarea:focus-visible { border-color:var(--focus-ring); outline:1px solid var(--focus-ring); outline-offset:0; }
 .flash { padding:.5rem .75rem; border-radius:6px; background:var(--info-surface); color:var(--info-text); border:1px solid var(--line); border-inline-start:3px solid var(--accent); margin:.5rem 0; }

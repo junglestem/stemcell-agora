@@ -159,7 +159,7 @@ def _location_ids(user, request) -> set | None:
     return found
 
 
-def _require_location(user, request, location_id, *, write: bool):
+def _require_location(user, request, location_id, *, write: bool, permission="data.update"):
     if _breakglass(request):
         loc = locations.location_row(location_id)
         if loc is None or (write and loc.archived_at is not None):
@@ -170,7 +170,7 @@ def _require_location(user, request, location_id, *, write: bool):
         raise Missing
     if write and loc.archived_at is not None:
         raise Missing
-    if write and not access.can(user, loc.tenant, "data.update", loc.node):
+    if write and not access.can(user, loc.tenant, permission, loc.node):
         raise Missing
     return loc
 
@@ -483,11 +483,10 @@ def gateway_for_write(user, pk, request=None, *, lock=False, delete=False):
     row = gateways.filter(pk=pk).first()
     if row is None:
         raise Missing
-    loc = _require_location(user, request, row.location_id, write=not delete)
-    if delete and (loc.archived_at is not None or (
-        not _breakglass(request) and not access.can(user, loc.tenant, "data.delete", loc.node)
-    )):
-        raise Missing
+    _require_location(
+        user, request, row.location_id, write=True,
+        permission="data.delete" if delete else "data.update",
+    )
     return row
 
 

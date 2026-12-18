@@ -1,15 +1,19 @@
 """Canopy door, registry, and control. The collector is not asked to publish."""
 import json
+import os
 import re
 import sys
 import time
 import uuid
 from importlib.util import find_spec
+from io import StringIO
 from shutil import which
 from unittest import skipUnless
 from unittest.mock import patch
 
 from django.contrib.staticfiles.testing import StaticLiveServerTestCase
+from django.core.management import call_command
+from django.core.management.base import CommandError
 from django.db import connection, connections
 from django.test import Client, TestCase, SimpleTestCase, override_settings
 from django.urls import NoReverseMatch, reverse
@@ -17,7 +21,7 @@ from django.urls import NoReverseMatch, reverse
 from apps.canopy import credentials, services
 from apps.canopy.management.commands.reconcile_junglestem_canopy import reconcile
 from config.doors import shared_cookie_domain
-from apps.canopy.models import ControlCommand, DeviceCredential, NotificationRoute, Twin
+from apps.canopy.models import ControlCommand, Device, DeviceCredential, DeviceType, Gateway, NotificationRoute, Sensor, Twin
 from config.testkit import ADDRESS, PASSWORD, RealCommitTestCase, World, member
 
 HOST = "canopy.test"
@@ -356,6 +360,107 @@ class DoorTests(TestCase):
         )
         self.assertEqual(drafted.status_code, 302)
         self.assertEqual(ControlCommand.objects.get().parameters, {"setpoint": 4})
+
+
+class _RollbackSource:
+    """The statements source_registry sends, answered without a second database."""
+
+    def __init__(self, answers):
+        self.answers = answers
+        self.calls = []
+        self._rows = []
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, exc_type, exc, tb):
+        return False
+
+    def execute(self, sql, params=None):
+        compact = " ".join(sql.split())
+        self.calls.append(compact)
+        self._rows = []
+        for needle, rows in self.answers:
+            if needle in compact:
+                self._rows = rows
+                break
+        return self
+
+    def fetchall(self):
+        return self._rows
+
+
+class RollbackRegistryCommandTests(TestCase):
+    def setUp(self):
+        self.world = World()
+        self.world.acme.slug = "junglestem"
+        self.world.acme.save(update_fields=["slug"])
+
+    def _registry_counts(self):
+        return (
+            DeviceType.objects.count(),
+            Gateway.objects.count(),
+            Device.objects.count(),
+            Twin.objects.count(),
+            Sensor.objects.count(),
+        )
+
+    def _call(self, source):
+        output = StringIO()
+        with (
+            patch.dict(os.environ, {"LEGACY_CANOPY_DATABASE_URL": "postgresql://rollback/readonly"}),
+            patch(
+                "apps.canopy.management.commands.reconcile_junglestem_canopy.psycopg.connect",
+                return_value=source,
+            ) as connect,
+        ):
+            call_command("reconcile_junglestem_canopy", stdout=output)
+        connect.assert_called_once_with("postgresql://rollback/readonly")
+        return output.getvalue()
+
+    def test_an_empty_legacy_registry_exits_clean_without_writes(self):
+        source = _RollbackSource([("FROM clients", [])])
+        before = self._registry_counts()
+        message = self._call(source)
+        self.assertEqual(message, "The legacy Canopy registry is empty; there is nothing to reconcile.\n")
+        self.assertEqual(self._registry_counts(), before)
+        self.assertEqual(source.calls, [
+            "SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY",
+            "SELECT id FROM clients WHERE is_operator <> 0",
+        ])
+
+    def test_one_operator_company_still_reconciles(self):
+        node_id = str(self.world.north.pk)
+        source = _RollbackSource([
+            ("FROM clients", [(7,)]),
+            ("FROM locations", [(10, node_id)]),
+            ("FROM registry_gateway", [(20, 10, "old-gateway")]),
+            ("FROM registry_twin", [(30, 10, "cold-room", "Cold room")]),
+            ("FROM registry_sensor", [(40, 20, 30)]),
+            ("FROM registry_device_type", [("gateway", "Gateway"), ("sensor", "Sensor")]),
+            ("FROM registry_device d", [(20, "old-gateway", "gateway"), (40, "old-sensor", "sensor")]),
+        ])
+        message = self._call(source)
+        self.assertIn("Rollback operator company 7 ->", message)
+        self.assertIn("Verified jungleSTEM registry: device types=2, gateways=1, devices=2, twins=1, sensors=1", message)
+        self.assertNotIn("nothing to reconcile", message)
+        self.assertEqual(self._registry_counts(), (2, 1, 2, 1, 1))
+        self.assertTrue(any("FROM registry_device d" in sql for sql in source.calls))
+
+    def test_several_operator_companies_stay_an_error(self):
+        source = _RollbackSource([("FROM clients", [(7,), (8,)])])
+        before = self._registry_counts()
+        with (
+            patch.dict(os.environ, {"LEGACY_CANOPY_DATABASE_URL": "postgresql://rollback/readonly"}),
+            patch(
+                "apps.canopy.management.commands.reconcile_junglestem_canopy.psycopg.connect",
+                return_value=source,
+            ),
+            self.assertRaisesMessage(CommandError, "Expected exactly one operator company in the rollback database."),
+        ):
+            call_command("reconcile_junglestem_canopy", stdout=StringIO())
+        self.assertEqual(self._registry_counts(), before)
+        self.assertFalse(any("registry_" in sql for sql in source.calls))
 
 
 class RegistryTests(TestCase):

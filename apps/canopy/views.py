@@ -27,6 +27,12 @@ def _closed(request):
     return None
 
 
+def _action_name(request):
+    """Legacy paths keep these names with a prefix. The view still keys off the Observe name."""
+    name = request.resolver_match.url_name or ""
+    return name.removeprefix("legacy_")
+
+
 def _page(request, **extra):
     user = request.user
     panels = {
@@ -35,7 +41,7 @@ def _page(request, **extra):
         "issue_credential": "mqtt", "create_webhook": "webhooks",
     }
     if "panel" not in extra:
-        extra["panel"] = panels.get(request.resolver_match.url_name)
+        extra["panel"] = panels.get(_action_name(request))
     extra.setdefault("legacy_commands", request.path_info.startswith("/control/"))
     response = render(request, "canopy/home.html", {
         "canopy_navigation": True,
@@ -120,7 +126,7 @@ def _act(request, fn, *, section=None):
         destination = {
             "create_metric": "canopy_metrics", "set_threshold": "canopy_thresholds",
             "create_notification_target": "canopy_targets", "route_threshold": "canopy_routing",
-        }.get(request.resolver_match.url_name, "home")
+        }.get(_action_name(request), "home")
         return redirect(registry.list_url(section) if registry_page else destination)
     if detail_pk is not None:
         return registry.page(request, section, detail_pk, error=error)

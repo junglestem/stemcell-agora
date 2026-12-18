@@ -6,7 +6,7 @@
   --dt-accent:var(--accent); --dt-accent-2:var(--accent); --dt-series:var(--accent); --dt-warn:var(--warn); --dt-bad:var(--danger); --dt-ok:var(--ok);
   --dt-bar-fill:var(--accent); --dt-num-fill:none; --dt-num-ink:currentColor;
   --dt-rad:12px; --dt-pad:.75rem 1rem; --dt-tile-pad:.75rem 1rem; --dt-gap:.6rem; --dt-card-font:1em; --dt-shadow:none;
-  --dt-title-size:1.2rem; --dt-title-weight:600; --dt-title-track:normal; --dt-sub-style:normal; --dt-display:system-ui, sans-serif;
+  --dt-title-size:1.2rem; --dt-title-weight:600; --dt-title-track:normal; --dt-sub-style:normal; --dt-display:var(--font-ui);
   --dt-num-size:1.8rem; --dt-num-weight:600;
   --dt-bar-h:.9rem; --dt-bar-gap:.3rem; --dt-tbl-size:.85rem; --dt-cell-pad:.3rem .5rem;
   --dt-th-case:capitalize; --dt-th-track:normal; --dt-th-size:1em;

@@ -147,15 +147,15 @@
 .moab-table th { text-align:left; font-weight:600; color:var(--dt-mut); text-transform:var(--dt-th-case); letter-spacing:var(--dt-th-track); font-size:var(--dt-th-size); border-bottom:1px solid var(--dt-row); padding:var(--dt-cell-pad); white-space:nowrap; }
 .moab-table td { padding:var(--dt-cell-pad); border-bottom:1px solid var(--dt-row); }
 .moab-table tr:last-child td { border-bottom:0; }
-.moab-num { text-align:right; font-variant-numeric:tabular-nums; }
+.moab-num { text-align:right; font-feature-settings:"tnum"; }
 .moab-figures { display:flex; gap:1.25rem; flex-wrap:wrap; margin-top:.3rem; }
-.moab-big { font-size:1.6rem; font-weight:600; font-variant-numeric:tabular-nums; }  /* sized and inked by the display theme tokens: the later .moab-big rule below */
+.moab-big { font-size:1.6rem; font-weight:600; font-feature-settings:"tnum"; }  /* sized and inked by the display theme tokens: the later .moab-big rule below */
 .moab-dbar-list { list-style:none; margin:.4rem 0 0; padding:0; display:flex; flex-direction:column; gap:var(--dt-bar-gap); }
 .moab-dbar-row { display:grid; grid-template-columns:minmax(5rem, 9rem) 1fr 6.5rem; gap:.6rem; align-items:center; font-size:var(--dt-tbl-size); }
 .moab-dbar-label { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 .moab-dbar-track { display:block; background:var(--dt-track); border-radius:4px; height:var(--dt-bar-h); overflow:hidden; }
 .moab-dbar-fill { display:block; height:100%; background:var(--dt-bar-fill); border-radius:4px; }
-.moab-dbar-value { font-variant-numeric:tabular-nums; text-align:right; }
+.moab-dbar-value { font-feature-settings:"tnum"; text-align:right; }
 .moab-dbar-panel + .moab-dbar-panel { margin-top:.6rem; }
 .moab-dbar-currency { font-size:.78rem; margin-top:.4rem; }
 
@@ -251,11 +251,11 @@
 .moab-b-colbars { flex:1; display:flex; align-items:flex-end; justify-content:center; gap:3px; min-height:0; }
 .moab-b-colbar { position:relative; flex:1; max-width:2.6rem; background:var(--dt-bar-fill); border-radius:4px 4px 0 0; min-height:1px; }
 .moab-b-multi .moab-b-colbar { background:var(--c); }
-.moab-b-colvalue { position:absolute; bottom:100%; left:50%; transform:translateX(-50%); font-size:.72rem; white-space:nowrap; color:var(--dt-mut); font-variant-numeric:tabular-nums; }
+.moab-b-colvalue { position:absolute; bottom:100%; left:50%; transform:translateX(-50%); font-size:.72rem; white-space:nowrap; color:var(--dt-mut); font-feature-settings:"tnum"; }
 .moab-b-collabel { font-size:.78rem; color:var(--dt-mut); text-align:center; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 .moab-b-rank { list-style:none; margin:.4rem 0 0; padding:0; display:flex; flex-direction:column; gap:var(--dt-bar-gap); }
 .moab-b-rank-row { display:grid; grid-template-columns:1.4rem minmax(5rem, 10rem) 1fr 6.5rem; gap:.6rem; align-items:center; font-size:var(--dt-tbl-size); }
-.moab-b-rank-n { color:var(--dt-mut); font-variant-numeric:tabular-nums; text-align:right; }
+.moab-b-rank-n { color:var(--dt-mut); font-feature-settings:"tnum"; text-align:right; }
 .moab-b-donut-total { fill:var(--dt-ink); font-size:20px; font-weight:var(--dt-num-weight); font-family:var(--dt-display); }
 
 @media (max-width:600px) {
@@ -326,7 +326,7 @@
 .moab-swatch { display:inline-block; width:.75rem; height:.75rem; border-radius:3px; background:var(--c); flex:none; }
 .moab-legend { list-style:none; margin:.4rem 0 0; padding:0; display:flex; flex-direction:column; gap:.2rem; font-size:.85rem; }
 .moab-legend-item { display:flex; flex-wrap:wrap; align-items:center; gap:.2rem .6rem; }
-.moab-legend-latest { font-variant-numeric:tabular-nums; }
+.moab-legend-latest { font-feature-settings:"tnum"; }
 .moab-multi-line { stroke:var(--c); }
 .moab-multi-dot { fill:var(--c); stroke:var(--panel); stroke-width:1.5; }
 .moab-area .moab-chart-area { opacity: 1; }
@@ -340,7 +340,7 @@
 .moab-gauge-within { stroke:var(--ok); }
 .moab-gauge-over, .moab-gauge-under { stroke:var(--danger); }
 .moab-gauge-target { stroke:var(--text); stroke-width:2.5; }
-.moab-gauge-text { fill:var(--text); font-size:20px; font-weight:600; font-variant-numeric:tabular-nums; }
+.moab-gauge-text { fill:var(--text); font-size:20px; font-weight:600; font-feature-settings:"tnum"; }
 .moab-gauge-bound { font-size:.8rem; }
 .moab-pie-body { display:flex; align-items:center; gap:1.25rem; flex-wrap:wrap; margin-top:.4rem; }
 .moab-pie-body .moab-pie-svg { width:10rem; margin-top:0; flex:none; }
@@ -419,7 +419,7 @@ body.help-open { overflow:hidden; }
 .doc-paper { fill:var(--panel); stroke:var(--field-line); stroke-width:1; }
 .doc-fold { fill:var(--bubble); stroke:var(--field-line); stroke-width:1; stroke-linejoin:round; }
 .doc-band { fill:var(--doc-hue); }
-.doc-type { fill:var(--panel); font:700 7.4px/1 ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif; letter-spacing:.03em; }
+.doc-type { fill:var(--panel); font:700 7.4px/1 var(--font-ui); letter-spacing:.03em; }
 .doc-x { position:absolute; top:4px; width:18px; height:18px; padding:0; border:0; border-radius:50%; display:flex; align-items:center; justify-content:center; cursor:pointer; background:color-mix(in srgb, var(--text) 12%, transparent); color:var(--muted); }
 .doc-x { right:3px; }
 .doc-x:hover { background:color-mix(in srgb, var(--text) 24%, transparent); color:var(--text); border:0; }
@@ -443,7 +443,7 @@ body.help-open { overflow:hidden; }
 .upload-bar { height:1.8rem; border:1px solid var(--dt-edge); border-radius:2px; background:var(--dt-track); overflow:hidden; }
 .upload-bar-fill { height:100%; background:var(--dt-accent); }
 .upload-gauge[data-low] .upload-bar-fill { background:var(--dt-bad); }
-.upload-free { font-size:.85rem; color:var(--dt-mut); font-variant-numeric:tabular-nums; }
+.upload-free { font-size:.85rem; color:var(--dt-mut); font-feature-settings:"tnum"; }
 .upload-results { list-style:none; margin:0; padding:0; display:flex; flex-direction:column; gap:.3rem; font-size:.85rem; }
 .upload-results .upload-ok { color:var(--dt-accent); }
 .upload-results .upload-error { color:var(--danger); }

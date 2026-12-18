@@ -119,6 +119,15 @@ class ShellBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
             expect(search).to_have_css("padding-left", "12px")
             search.press("Escape")
 
+            title = account.locator("main.page h1")
+            expect(title).to_have_css("font-weight", "650")
+            self.assertTrue(title.evaluate("""async title => {
+                const style = getComputedStyle(title);
+                const faces = await document.fonts.load(`650 ${style.fontSize} Inter`, title.textContent);
+                return style.fontFamily.startsWith("Inter,") &&
+                    faces.some(face => face.status === "loaded" && face.weight === "100 900");
+            }"""))
+
             # Render representative board markup under the real sibling stylesheet links.
             account.locator("main.page").evaluate("""page => {
                 page.insertAdjacentHTML("beforeend", `
@@ -136,6 +145,7 @@ class ShellBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
             board = account.locator("#board-cascade-fixture")
             expect(board.locator(".moab-b-select")).to_have_css("border-top-left-radius", "999px")
             expect(board.locator(".moab-b-select")).to_have_css("min-height", "0px")
+            expect(board.locator(".moab-table th")).to_have_css("font-feature-settings", '"tnum"')
             expect(board.locator(".moab-table th")).to_have_css("padding-top", "4.8px")
             expect(board.locator(".moab-table th")).to_have_css("text-transform", "capitalize")
             expect(board.locator(".moab-chart-table table")).to_have_css("font-size", "14.4px")

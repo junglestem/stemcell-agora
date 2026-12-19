@@ -16,9 +16,12 @@
   const HELP = /^\s*help(?![\w'\u2019-])/i;
   // Keep the typed clear command for the existing board interaction.
   const ERASE = /^\s*erase\s*$/i;
-  const history = [];
-  const historyLimit = 50;
-  let historyPosition = 0, draft = "";
+  const histories = new Map(Object.entries(JSON.parse($("query-history")?.textContent || "{}")));
+  const baseline = form?.dataset.historyBaseline;
+  const historyLimit = Number(form?.dataset.historyLimit);
+  const activeSource = () => picked().at(-1) || baseline;
+  let historySource = activeSource();
+  let historyPosition = null, draft = "";
   let epoch = 0;  // bumped when the board is cleared (erase), so a reply still in flight does not land in the emptied screen
 
   async function post(url, body) {
@@ -270,21 +273,27 @@
     try { return Intl.DateTimeFormat().resolvedOptions().timeZone || ""; } catch (e) { return ""; }
   }
 
-  function remember(text) {
-    history.push(text);
-    if (history.length > historyLimit) history.shift();
-    historyPosition = history.length;
+  function resetRecall() {
+    if (historyPosition !== null) input.value = draft;
+    historyPosition = null;
+  }
+
+  function remember(text, sources) {
+    resetRecall();
+    for (const source of new Set(sources.length ? sources : [baseline])) {
+      const questions = histories.get(source) || [];
+      histories.set(source, [...questions, text].slice(-historyLimit));
+    }
   }
 
   // Network and parse failures take the same path as an HTTP error: the pending bubble is replaced, never left spinning.
   async function ask(text, correction = {}) {
-    if (historyPosition < history.length) input.value = draft;  // a chip or correction can submit while the input is browsing
     const helping = HELP.test(text);
-    remember(text);
     const mine = epoch;
     // The sources a question is asked across: everything switched on (one is the single-integration path, several are answered together, #285), or the ones a correction re-asks against.
     // A help request is scoped by the whole selection, below. Nothing on is the question box as it always was.
     const sources = helping ? [] : correction.integrations || (correction.integration ? [correction.integration] : picked());
+    remember(text, helping ? picked() : sources);
     const scope = sources.length > 1 ? { integrations: sources } : sources.length ? { integration: sources[0] } : {};
     question(text, false, sources.map(nameOf).join(" + "));
     const slot = add(el("div", "msg pending", helping ? "Finding help…" : sources.length ? "Generating…" : "Composing…"));
@@ -378,29 +387,41 @@
   window.MoabShell = { openPin, closePin, say, interaction };
   if (!form) return;
 
-  input.addEventListener("input", () => { historyPosition = history.length; });
+  $("context-tiles")?.addEventListener("contextchange", () => {
+    const source = activeSource();
+    if (source !== historySource) resetRecall();
+    historySource = source;
+  });
+  input.addEventListener("input", () => { historyPosition = null; });
   input.addEventListener("keydown", (e) => {
     if (e.isComposing || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
+    if (e.key === "ArrowLeft" || e.key === "ArrowRight") {
+      e.preventDefault();
+      window.MoabSelection.cycle(e.key === "ArrowRight" ? 1 : -1);
+      return;
+    }
+    const history = histories.get(historySource) || [];
     if (e.key === "ArrowUp" && history.length) {
-      if (historyPosition === history.length) draft = input.value;
-      historyPosition = Math.max(0, historyPosition - 1);
-    } else if (e.key === "ArrowDown" && historyPosition < history.length) {
+      if (historyPosition === null) draft = input.value;
+      historyPosition = Math.max(0, (historyPosition ?? history.length) - 1);
+      input.value = history[historyPosition];
+    } else if (e.key === "ArrowDown" && historyPosition !== null) {
       historyPosition += 1;
+      if (historyPosition === history.length) resetRecall();
+      else input.value = history[historyPosition];
     } else {
       return;
     }
     e.preventDefault();
-    input.value = historyPosition === history.length ? draft : history[historyPosition];
   });
   form.addEventListener("submit", (e) => {
     e.preventDefault();
     const text = input.value.trim();
     if (!text) return;
-    historyPosition = history.length;
+    historyPosition = null;
     input.value = "";
     say("");
     if (ERASE.test(text)) {
-      remember(text);
       clear();
       return;
     }

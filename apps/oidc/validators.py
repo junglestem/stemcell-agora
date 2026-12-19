@@ -48,7 +48,7 @@ class AgoraValidator(OAuth2Validator):
         return True
 
     def validate_scopes(self, client_id, scopes, client, request, *args, **kwargs):
-        """A client may only ever ask for the scopes its declaration allows (a web app can never ask for the identity feed)."""
+        """A client may only ever ask for the scopes its declaration allows."""
         profile = profile_of(client)
         if profile is None or not set(scopes) <= set(profile.scopes.split()):
             return False

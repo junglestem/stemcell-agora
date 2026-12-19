@@ -33,7 +33,6 @@ jobs:
       PROVISION_DATABASE: ${{ inputs.provision_database || false }}
       RENDER_MIGRATION_BASE_ID: ${{ vars.RENDER_MIGRATION_BASE_ID }}
       RENDER_WEB_ID: ${{ vars.RENDER_WEB_ID }}
-      RENDER_PUSH_ID: ${{ vars.RENDER_PUSH_ID }}
       RENDER_OUTBOX_ID: ${{ vars.RENDER_OUTBOX_ID }}
     steps:
       - uses: actions/checkout@v7.0.1

@@ -2,7 +2,7 @@
 
 This is deliberately NOT a User and not a role: it has its own table, its own password, its own login path and its own session
 marker, and this app imports nothing from accounts, access or tenancy (an import contract enforces it). So it cannot mint
-users or change RBAC, and it never appears in the identity feed. Its whole reach is local triage and repair of Agora's own OIDC
+users or change RBAC. Its whole reach is local triage and repair of Agora's own OIDC
 configuration. There is exactly one, created from the command line, never through a UI.
 """
 from django.db import models

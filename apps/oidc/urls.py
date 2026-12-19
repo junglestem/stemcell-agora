@@ -5,7 +5,7 @@ from . import views
 
 # Only DOT's protocol endpoints are mounted, at the root (so `iss` is the bare FQDN and discovery sits at the spec path). DOT's own
 # management UI (applications/, authorized_tokens/) is a second identity-adjacent write path and is deliberately NOT mounted; neither
-# are the device-flow and introspection endpoints, which no K1 client uses (machine consumers use the sync feed).
+# are the device-flow and introspection endpoints, which no K1 client uses.
 protocol = [
     path("authorize/", views.AuthorizeView.as_view(), name="authorize"),
     path("token/", dot_views.TokenView.as_view(), name="token"),
@@ -17,7 +17,6 @@ protocol = [
 
 urlpatterns = [
     path("", include((protocol, "oauth2_provider"), namespace="oauth2_provider")),
-    path("sync/v1/feed", views.sync_feed, name="sync_feed"),
     path("sync/v1/reference/units", views.sync_reference, name="sync_reference_units"),
     # The consumer-facing half of "Forgot password?" on an app's own login screen: server to server, registered login clients only.
     path("backchannel/password-reset/request/", views.reset_request, name="backchannel_reset_request"),

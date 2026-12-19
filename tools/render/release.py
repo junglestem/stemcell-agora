@@ -59,7 +59,7 @@ def main():
     print(f"Render migration job {job_id}", flush=True)
     wait(f"{path}/{job_id}", "succeeded", {"pending", "running"})
 
-    for variable in ("RENDER_WEB_ID", "RENDER_PUSH_ID", "RENDER_OUTBOX_ID"):
+    for variable in ("RENDER_WEB_ID", "RENDER_OUTBOX_ID"):
         if service := os.environ.get(variable):
             # Cron's API cannot pin a commit. Its command checks the schema before draining.
             payload = {} if variable == "RENDER_OUTBOX_ID" else {"commitId": commit}

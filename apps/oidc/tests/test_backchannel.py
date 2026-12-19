@@ -89,24 +89,6 @@ class BackchannelTests(TestCase):
         self.assertEqual(response.status_code, 302)
         self.assertEqual(urlparse(response["Location"]).path, "/login/")
 
-    def test_backchannel_success_resumes_cache_aging_while_sync_fails(self):
-        cache = support.ReferenceCache()
-        token = support.client_credentials(self.client, "moab-sync", self.secrets["moab-sync"], "sync:read sync:credentials").json()["access_token"]
-        now = timezone.now()
-        cache.apply(self.client.get("/sync/v1/feed", **support.bearer(token)).json(), now)
-        cache.unreachable(now + timedelta(hours=7))
-        recovered = now + timedelta(days=2)
-
-        self.assertEqual(self.client.get("/sync/v1/feed", **support.bearer("invalid")).status_code, 401)
-        self.assertEqual(self.check().status_code, 200)
-        cache.contact(recovered)
-
-        self.assertIsNone(cache.outage_since)
-        self.assertEqual(cache.last_synced_at, now)
-        self.assertEqual(cache.age(recovered), 7 * 3600)
-        self.assertIsNotNone(cache.login(self.ann.email, testkit.PASSWORD, now=recovered))
-        self.assertIsNone(cache.login(self.ann.email, testkit.PASSWORD, now=recovered + timedelta(hours=1, seconds=1)))
-
     def test_the_credentials_are_never_stored_by_the_token_endpoint(self):
         self.check()
         self.assertEqual(AccessToken.objects.filter(user=self.ann).count(), 1)
@@ -161,7 +143,7 @@ class BackchannelTests(TestCase):
         """The grant is on in DOT's settings, so the registration is the whole restriction: a web client (code flow) and a sync client
         (client credentials) are refused it (before any password is checked, so they are no password oracle either), and a login client is
         refused the other flows."""
-        for client_id in ("canopy", "moab", "canopy-sync", "moab-sync"):
+        for client_id in ("canopy", "moab", "canopy-reference", "moab-reference"):
             response = self.check(client_id=client_id)
             self.assertEqual((response.status_code, response.json()["error"]), (400, "invalid_grant"), client_id)
         self.assertFalse(AccessToken.objects.exists())
@@ -171,8 +153,7 @@ class BackchannelTests(TestCase):
             self.assertEqual(response.status_code, 400, grant)
             self.assertEqual(response.json()["error"], "unauthorized_client", grant)
 
-    def test_a_login_client_cannot_ask_for_the_feed_scopes(self):
-        self.assertEqual(self.check(scope="sync:read sync:credentials").json()["error"], "invalid_scope")
+    def test_a_login_client_cannot_ask_for_reference_scopes(self):
         self.assertEqual(self.check(scope="openid sync:read").json()["error"], "invalid_scope")
 
     def test_a_login_client_cannot_start_the_browser_flow(self):
@@ -247,7 +228,6 @@ class DeclarationTests(TestCase):
         for label, text in {
             "redirects": base + 'redirect_uris = ["https://a.example/cb"]\n',
             "feed scope": base + 'scopes = ["sync:read"]\n',
-            "push url": base + 'push_url = "https://canopy.acme.jstem.io/sync/push/"\n',
             "kernel audience": base.replace("canopy", "agora"),
         }.items():
             with self.assertRaises(clients.ClientConfigError, msg=label):

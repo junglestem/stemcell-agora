@@ -1,17 +1,13 @@
-"""The OIDC issuer's seam: client administration (for the break-glass repair console and the deploy commands), token revocation, the
-feed's position and epoch, and a triage report. Identity data is never written here."""
-import uuid
-
+"""The OIDC issuer's seam: client administration (for the break-glass repair console and the deploy commands), token revocation, and a triage report. Identity data is never written here."""
 from django.conf import settings
 from django.core.exceptions import ValidationError
 from django.db import connections, transaction
-from django.db.models import Max
 from django.utils import timezone
 from oauth2_provider.models import AccessToken, Grant, RefreshToken, get_application_model
 
 from . import clients as clients_mod
 from .clients import ClientConfigError  # noqa: F401  (re-exported)
-from .models import ClientProfile, FeedChange, FeedState
+from .models import ClientProfile
 
 
 # --- token revocation (called on user deactivation) ----------------------------------------------------------------------------
@@ -21,35 +17,6 @@ def revoke_user_tokens(user_id) -> None:
         rt.revoke()
     AccessToken.objects.filter(user_id=user_id).delete()
     Grant.objects.filter(user_id=user_id).delete()
-
-
-# --- the feed -------------------------------------------------------------------------------------------------------------------
-def feed_head() -> int:
-    return FeedChange.objects.aggregate(m=Max("seq"))["m"] or 0
-
-
-def feed_epoch():
-    return FeedState.objects.get_or_create(pk=1)[0].epoch
-
-
-def new_feed_epoch():
-    """Start a new feed history: every client cache discards what it holds and re-pulls from zero on its next pull."""
-    state = FeedState.objects.get_or_create(pk=1)[0]
-    state.epoch = uuid.uuid4()
-    state.save(update_fields=["epoch"])
-    return state.epoch
-
-
-def resync_feed() -> int:
-    """Re-announce every user, tenant and node (a new position each). Safe any time; use after a bulk repair. After a RESTORE from
-    backup, also start a new epoch (`resync_feed --new-epoch`): a cache can hold rows the restored database never had."""
-    with connections[settings.AGORA_DB_ALIAS].cursor() as cur:
-        cur.execute(
-            "SELECT count(*) FROM (SELECT agora_feed_touch('tenant', id) FROM tenancy_tenant "
-            "UNION ALL SELECT agora_feed_touch('node', id) FROM tenancy_orgnode "
-            "UNION ALL SELECT agora_feed_touch('user', id) FROM accounts_user) t"
-        )
-        return cur.fetchone()[0]
 
 
 # --- clients --------------------------------------------------------------------------------------------------------------------
@@ -128,5 +95,5 @@ def triage() -> dict:
         "signing_key_valid": key_ok, "inactive_key_published": bool(settings.OIDC_RSA_PRIVATE_KEY_INACTIVE),
         "token_seconds": settings.OIDC_TOKEN_SECONDS, "clients_registered": len(registered),
         "clients_declared_missing": sorted(declared_ids - registered), "clients_undeclared": sorted(registered - declared_ids),
-        "declaration_error": declaration_error, "feed_head": feed_head(),
+        "declaration_error": declaration_error,
     }

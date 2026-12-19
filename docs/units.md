@@ -43,7 +43,7 @@ The #48 permissions model dropped the old catalog invariant "an identity-class r
 
 ## The read path for consumer stacks (Canopy, Moab)
 
-**A pull endpoint on the same sync credential as the identity feed.** `GET {issuer}/sync/v1/reference/units`, authenticated with a registered sync client's `client_credentials` token carrying `sync:read` (exactly the credential and scope Canopy already uses for `/sync/v1/feed`; no new client, no new scope). A user's token, a web client's, or a token without `sync:read` gets 401/403. The endpoint is read-only (405 for any write method).
+**A pull endpoint for reference data.** `GET {issuer}/sync/v1/reference/units`, authenticated with a registered sync client's `client_credentials` token carrying `sync:read`. A user's token, a web client's, or a token without `sync:read` gets 401/403. The endpoint is read-only (405 for any write method).
 
 - It returns the **whole document** for the stack's tenant, current at call time, in a stable order. It is small (dozens of rows), so there is no cursor and nothing to replay.
 - The three sets (units, containers, patterns) are read from one database snapshot (REPEATABLE READ, read only), so the document is always internally consistent: every pattern names a unit and container that is in the same document, however writes interleave with the read.
@@ -52,9 +52,8 @@ The #48 permissions model dropped the old catalog invariant "an identity-class r
 - **Consumers apply the override rule themselves** from the `patterns` list (the rule above); the document carries the rows, not their resolution.
 - Decimals are plain strings, never floats or exponent notation.
 
-How a consumer should use it: fetch on boot and on a schedule (revalidating with `If-None-Match` is cheap), keep the last good copy, and keep serving it when Agora is unreachable, the same posture as the identity cache. Canopy binds to unit and container **codes**; it never writes them. Inside Agora, modules call `apps.units.services` (`resolve_pattern`, `reference_snapshot`) directly.
+How a consumer should use it: fetch on boot and on a schedule (revalidating with `If-None-Match` is cheap), keep the last good copy, and keep serving it when Agora is unreachable. Canopy binds to unit and container **codes**; it never writes them. Inside Agora, modules call `apps.units.services` (`resolve_pattern`, `reference_snapshot`) directly.
 
-Not built, by design for now: **push-on-change** for reference data (identity changes are pushed; unit changes are rare configuration edits, and revalidation is one conditional GET). If Canopy needs it, the existing push worker and its NOTIFY wake-up are the place to extend; file it on this issue.
 
 ```json
 {

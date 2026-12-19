@@ -368,9 +368,7 @@ class SiteKindTests(ModelBase):
         with self.assertRaises(DatabaseError), transaction.atomic():  # a location cannot change kind
             Location.objects.filter(pk=self.dock.pk).update(kind="facility")
 
-    def test_the_feed_carries_company_nodes_like_any_other_node(self):
-        from apps.oidc import feedpage  # noqa: F401  (imported to prove the module still loads with the new kind)
-
+    def test_a_stored_company_grant_reaches_its_client_sites(self):
         grants = access.grant_resolver("canopy")
         testkit.stored_grant(self.nobody, self.eagle, "canopy.viewer")  # a stored legacy row: nothing can grant it now
         self.assertEqual(sorted(grants.__class__(["canopy.viewer"]).grants_for(self.nobody.pk)["canopy.viewer"]),

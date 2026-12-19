@@ -1,5 +1,4 @@
-"""Claims v1: ONE builder for the ID token, /userinfo and the sync feed, so what a token says and what a client cache holds
-cannot disagree about who may do what.
+"""Claims v1: ONE builder for the ID token and /userinfo.
 
     {"sub": <stable id>, "email": ..., "name": ..., "grants": {"<role key>": ["<node id>", ...]},
      "tier": "<tier>" | "", "rights": {"view": ["<node id>", ...]}}
@@ -28,7 +27,7 @@ REACH = {
 }
 
 
-NO_TIER = ""  # not null: a JWT library (jwcrypto) rejects a null claim value, and the token, /userinfo and the feed row must carry one shape
+NO_TIER = ""  # not null: a JWT library (jwcrypto) rejects a null claim value, and the token and /userinfo must carry one shape
 
 
 class ClaimsBuilder:
@@ -61,6 +60,5 @@ def claims_for(user, audience: str) -> dict:
 
 
 def entitled(claims: dict) -> bool:
-    """Is this user in the audience's reach? The one entitlement test: the password grant, the reset endpoints and the feed's
-    `password_hash` all use it, so an app never holds a credential for someone it would turn away. An empty `grants` does not decide it."""
+    """Is this user in the audience's reach? The one entitlement test: the password grant, the reset endpoints use it. An empty `grants` does not decide it."""
     return claims["tier"] != NO_TIER

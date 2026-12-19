@@ -19,8 +19,8 @@
     <button id="shell-search-trigger" class="shell-icon-button" type="button" aria-label="Search" title="Search (Ctrl or ⌘ K)">{% include "core/icon.html" with icon="search" only %}</button>
   </div>
   <nav class="shell-navigation" aria-label="Primary">
-    <ul>{% for item in shell_primary %}{% include "core/nav_item.html" with item=item show_glyph=True only %}{% endfor %}</ul>
-    <ul class="shell-bottom">{% for item in shell_bottom %}{% include "core/nav_item.html" with item=item show_glyph=True only %}{% endfor %}</ul>
+    <ul>{% for item in shell_primary %}{% include "core/nav_item.html" with item=item only %}{% endfor %}</ul>
+    <ul class="shell-bottom">{% for item in shell_bottom %}{% include "core/nav_item.html" with item=item only %}{% endfor %}</ul>
   </nav>
   <button id="shell-collapse" class="shell-link" type="button" aria-expanded="true" aria-label="Collapse" title="Collapse">{% include "core/icon.html" with icon="collapse" only %}<span>Collapse</span></button>
 </aside>

@@ -27,13 +27,13 @@ class SmartBoardTests(TestCase):
 
     def test_toggle_defaults_on_and_persists_for_each_viewer(self):
         self.client.force_login(self.viewer)
-        self.assertContains(self.client.get(ANALYTICS), 'id="smart-board" aria-pressed="true"')
+        self.assertContains(self.client.get(ANALYTICS), 'role="switch"\n          aria-labelledby="smart-board-label" aria-checked="true"')
         self.post_json(PREFERENCES, {"values": {"smart_board": False}})
-        self.assertContains(self.client.get(ANALYTICS), 'id="smart-board" aria-pressed="false"')
+        self.assertContains(self.client.get(ANALYTICS), 'role="switch"\n          aria-labelledby="smart-board-label" aria-checked="false"')
         self.client.force_login(self.admin)
-        self.assertContains(self.client.get(ANALYTICS), 'id="smart-board" aria-pressed="true"')
+        self.assertContains(self.client.get(ANALYTICS), 'role="switch"\n          aria-labelledby="smart-board-label" aria-checked="true"')
         self.client.force_login(self.viewer)
-        self.assertContains(self.client.get(ANALYTICS), 'id="smart-board" aria-pressed="false"')
+        self.assertContains(self.client.get(ANALYTICS), 'role="switch"\n          aria-labelledby="smart-board-label" aria-checked="false"')
 
     def test_admin_and_owner_can_save_and_restore_prior_versions(self):
         self.client.force_login(self.admin)

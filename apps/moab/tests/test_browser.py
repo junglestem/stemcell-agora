@@ -42,6 +42,19 @@ class ShellBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
             account.goto(f"{self.live_server_url}/monitor/analytics/")
             account.get_by_role("button", name="Scope", exact=True).click()
             scope = account.get_by_role("dialog", name="Scope")
+            switch = scope.get_by_role("switch", name="Smart Board")
+            track = switch.locator(".shell-switch-track")
+            expect(scope.locator(".moab-seg")).to_have_count(0)
+            expect(track).to_have_css("width", "40px")
+            expect(track).to_have_css("height", "24px")
+            expect(switch).to_have_attribute("aria-checked", "true")
+            expect(track).to_have_css("background-color", "rgb(23, 79, 124)")
+            switch.press("Space")
+            expect(switch).to_have_attribute("aria-checked", "false")
+            expect(track).to_have_css("background-color", "rgb(199, 212, 223)")
+            account.reload()
+            account.get_by_role("button", name="Scope", exact=True).click()
+            expect(switch).to_have_attribute("aria-checked", "false")
             edit = scope.get_by_role("button", name="Edit policy")
             edit.click()
             editor = scope.get_by_role("region", name="Smart Board policy")
@@ -539,6 +552,7 @@ class ShellBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
             expect(account.locator("#documents-files")).to_contain_text("private.csv")
             expect(account.get_by_role("meter", name="Free storage space")).to_be_visible()
             document = account.locator("#documents-files .src.doc")
+            expect(document).to_have_attribute("title", re.compile(r"uploaded [A-Z][a-z]{2} \d"))
             document.locator(".src-label").click()
             expect(document).to_have_attribute("aria-pressed", "true")
             expect(baseline).to_have_attribute("aria-pressed", "false")
@@ -662,12 +676,14 @@ class ShellBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
             }"""))
 
             scope = account.locator("#scope-card")
+            title_before_scope = title.bounding_box()
             account.locator("#open-scope").click()
-            width, previous_width = scope.evaluate("""card => [
+            self.assertEqual(title.bounding_box(), title_before_scope)
+            width, shared_width = scope.evaluate("""card => [
                 card.getBoundingClientRect().width,
                 Math.min(innerWidth, Math.max(30 * parseFloat(getComputedStyle(document.documentElement).fontSize), innerWidth * 0.42)),
             ]""")
-            self.assertAlmostEqual(width, previous_width / 2, delta=1)
+            self.assertAlmostEqual(width, shared_width, delta=1)
             baseline = scope.get_by_role("button", name="ABOS data")
             expect(baseline).to_have_attribute("aria-current", "true")
             expect(baseline).to_have_attribute("aria-pressed", "true")
@@ -696,6 +712,8 @@ class ShellBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
             self.assertAlmostEqual(gauge["before"], gauge["after"], delta=1)
             self.assertGreaterEqual(gauge["gaugeTop"], gauge["listBottom"])
             account.keyboard.press("Escape")
+            expect(scope).not_to_be_visible()
+            self.assertEqual(title.bounding_box(), title_before_scope)
             self.assertTrue(account.locator("#dock").evaluate("""dock => {
                 const page = dock.closest("main");
                 const bottom = innerHeight - parseFloat(getComputedStyle(page).paddingBottom);

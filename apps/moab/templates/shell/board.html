@@ -8,7 +8,7 @@
 {% block pageclass %}analytics-page{% endblock %}
 {% block content %}
 <h1>{{ board_title }}</h1>
-{% if selector or documents %}<button type="button" class="moab-btn" id="open-scope" aria-haspopup="dialog" aria-controls="scope-card">{% include "core/icon.html" with icon="scope" only %}Scope</button>{% endif %}
+{% if selector or documents %}<button type="button" class="shell-ghost" id="open-scope" aria-haspopup="dialog" aria-controls="scope-card">Scope</button>{% endif %}
 
   <section id="thread" class="thread" aria-live="polite">
   </section>
@@ -33,15 +33,13 @@
   <h2 id="scope-card-title">Scope</h2>
   <div id="scope-options">
   <button type="button" id="scope-baseline" class="src scope-baseline"{% if scope_baseline %} aria-current="true" aria-pressed="true"{% else %} aria-pressed="false"{% endif %}><img src="{% static 'core/img/suite-agora.png' %}" alt="" class="on-dark" width="24" height="24" draggable="false"><span class="src-label">ABOS data</span></button>
-  <div class="moab-seg">
-    <button type="button" class="moab-btn" id="smart-board" aria-pressed="{{ smart_board_enabled|yesno:'true,false' }}"
-            data-url="{% url 'moab_settings:preferences' %}">Smart Board</button>
-    {% if can_edit_smart_board %}
-    <button type="button" class="moab-btn" id="edit-smart-board" aria-controls="smart-board-policy"
-            hx-get="{% url 'shell:smart_board_policy' %}" hx-target="#smart-board-policy"
-            hx-sync="#smart-board-policy:drop">Edit policy</button>
-    {% endif %}
-  </div>
+  {% url 'moab_settings:preferences' as preferences_url %}
+  {% include "core/switch.html" with id="smart-board" label="Smart Board" checked=smart_board_enabled url=preferences_url only %}
+  {% if can_edit_smart_board %}
+  <button type="button" class="shell-ghost" id="edit-smart-board" aria-controls="smart-board-policy"
+          hx-get="{% url 'shell:smart_board_policy' %}" hx-target="#smart-board-policy"
+          hx-sync="#smart-board-policy:drop">Edit policy</button>
+  {% endif %}
   <p id="smart-board-status" role="status" hidden></p>
 {% if selector %}
 <div id="selector" class="selector" data-initial-panel="{{ board_panel }}" data-open="true"{% if selector.cap %} data-cap="{{ selector.cap }}"{% endif %}>

@@ -251,6 +251,7 @@
       if (!grid) continue;
       const pressed = new Set(Array.from(grid.querySelectorAll(SRC)).filter(on).map((item) => item.dataset.key));
       grid.innerHTML = html;
+      window.ABOSLocalTime?.localize(grid);
       const kept = new Set();
       for (const item of grid.querySelectorAll(SRC)) if (pressed.has(item.dataset.key)) { item.setAttribute("aria-pressed", "true"); kept.add(item.dataset.key); }
       renderTiles();

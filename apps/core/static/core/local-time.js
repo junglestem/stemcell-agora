@@ -13,14 +13,17 @@
   }
 
   function localize(root) {
-    const selector = "time[data-local], option[data-local]";
+    const selector = "time[data-local], option[data-local], [data-local-title]";
     const elements = [...root.querySelectorAll(selector)];
     if (root.matches?.(selector)) elements.unshift(root);
     for (const el of elements) {
-      const value = el.getAttribute("datetime") ?? el.dataset.local;
+      const value = el.getAttribute("datetime") ?? el.dataset.local ?? el.dataset.localTitle;
       const text = format(value);
       if (text === value) continue;
-      if (el.tagName === "OPTION") el.textContent = el.textContent.replace(el.dataset.localFallback, text);
+      if (el.hasAttribute("data-local-title")) {
+        el.title += " · " + el.dataset.localTitleLabel + " " + text;
+        el.removeAttribute("data-local-title");
+      } else if (el.tagName === "OPTION") el.textContent = el.textContent.replace(el.dataset.localFallback, text);
       else el.textContent = text;
       el.removeAttribute("data-local");
       el.setAttribute("data-localized", "");

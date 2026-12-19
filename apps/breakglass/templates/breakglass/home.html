@@ -20,7 +20,7 @@
 <p><a href="{% url 'breakglass:clients' %}">OIDC clients: rotate a secret or repair redirect URIs</a></p>
 <h2>Recent break-glass events</h2>
 <div class="list-card"><div class="list-table">
-<table><tr><th>When (UTC)</th><th>Event</th><th>From</th></tr>
+<table><tr><th>When</th><th>Event</th><th>From</th></tr>
 {% for e in events %}<tr><td>{% utc_time e.at %}</td><td>{{ e.kind }}</td><td>{{ e.ip }}</td></tr>{% endfor %}
 </table>
 </div></div>

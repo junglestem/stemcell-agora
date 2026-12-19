@@ -3,7 +3,7 @@
 import React, { createContext, useContext, useEffect, useId, useState } from "react";
 import { useRenderNode } from "@openuidev/react-lang";
 import { displayAge } from "./facts-state.js";
-import { aggregate, bars, cell, points, rowTrend, slices, stacks, trend } from "./datasets.js";
+import { aggregate, bars, cellText, displayDate, points, rowTrend, slices, stacks, trend } from "./datasets.js";
 import { RANGE_PRESETS, seriesName, toggleHidden } from "./controls.js";
 
 export const FactsContext = createContext({ facts: {}, families: {}, series: {}, logs: {}, checkNow: null, busy: {} });
@@ -386,7 +386,7 @@ function SeriesPlot({ label, series, window }) {
   );
 }
 
-function SeriesTable({ series, window }) {
+function SeriesTable({ series }) {
   const unit = series.unit || "";
   return (
     <details className="moab-chart-table">
@@ -396,7 +396,7 @@ function SeriesTable({ series, window }) {
         <tbody>
           {series.points.map((p) => (
             <tr key={p.observed_at}>
-              <td>{stamp(Date.parse(p.observed_at), series, window)}</td>
+              <td>{displayDate(p.observed_at)}</td>
               <td>{p.value == null ? "no reading" : `${fmt(p.value)}${unit ? ` ${unit}` : ""}`}</td>
               <td>{p.state}</td><td>{p.mode}</td>
             </tr>
@@ -438,7 +438,7 @@ function SeriesCard({ props, area = false }) {
           </div>
           {latest && latest.partial ? <div className="moab-muted">latest bucket is partial</div> : null}
           {series.truncated ? <div className="moab-muted">earlier readings in this window were left out</div> : null}
-          <SeriesTable series={series} window={window} />
+          <SeriesTable series={series} />
         </>
       )}
       {beginsLater ? <div className="moab-muted">history begins {new Date(series.covered_from).toLocaleString()}</div> : null}
@@ -859,7 +859,7 @@ export const renderers = {
               <thead><tr>{fields.map((x) => <th key={x.name} scope="col" title={x.description} className={x.type === "decimal" || x.type === "integer" ? "moab-num" : ""}>{x.name.replace(/_/g, " ")}</th>)}{spark.length > 1 ? <th scope="col" title={`across ${spark.join(", ")}`}>trend</th> : null}</tr></thead>
               <tbody>
                 {dataset.rows.map((row, i) => (
-                  <tr key={i}>{fields.map((x) => <td key={x.name} className={x.type === "decimal" || x.type === "integer" ? "moab-num" : ""}>{cell(row[x.name], x, row, dataset.currency_field)}</td>)}{spark.length > 1 ? <td><Spark values={rowTrend(row, spark)} label={`trend across ${spark.join(", ")}`} width={72} height={20} className="moab-spark-row" /></td> : null}</tr>
+                  <tr key={i}>{fields.map((x) => <td key={x.name} className={x.type === "decimal" || x.type === "integer" ? "moab-num" : ""}>{cellText(row[x.name], x, row, dataset.currency_field)}</td>)}{spark.length > 1 ? <td><Spark values={rowTrend(row, spark)} label={`trend across ${spark.join(", ")}`} width={72} height={20} className="moab-spark-row" /></td> : null}</tr>
                 ))}
               </tbody>
             </table>
@@ -1009,7 +1009,7 @@ export const renderers = {
                 <summary>figures</summary>
                 <table>
                   <thead><tr><th>{props.category.replace(/_/g, " ")}</th>{panel.keys.map((k) => <th key={k}>{k}</th>)}<th>total</th></tr></thead>
-                  <tbody>{panel.rows.map((r) => <tr key={r.label}><td>{r.label}</td>{panel.keys.map((k) => <td key={k}>{(r.segments.find((x) => x.key === k) || {}).value || "—"}</td>)}<td>{r.total}</td></tr>)}</tbody>
+                  <tbody>{panel.rows.map((r) => <tr key={r.label}><td>{displayDate(r.label)}</td>{panel.keys.map((k) => <td key={k}>{(r.segments.find((x) => x.key === k) || {}).value || "—"}</td>)}<td>{r.total}</td></tr>)}</tbody>
                 </table>
               </details>
               {panel.omitted ? <div className="moab-muted">{panel.omitted} {panel.omitted === 1 ? "row" : "rows"} with nothing above zero cannot be stacked and were left out</div> : null}

@@ -5,7 +5,7 @@
 import React, { Component, useState } from "react";
 import { useRenderNode } from "@openuidev/react-lang";
 import { Coverage, Provenance, Spark, chartDatum, fmt, niceCeil, pieGeometry, renderers as base, swatch, useControls, useDataset } from "./components.jsx";
-import { aggregate, cellText, choices, figure, grouped, ranking, slices, sortRows, TABLE_PAGE, timeSeries, totals, trend } from "./datasets.js";
+import { aggregate, cellText, choices, displayDate, figure, grouped, ranking, slices, sortRows, TABLE_PAGE, timeSeries, totals, trend } from "./datasets.js";
 import { activeCount, clearPatch, picks } from "./controls.js";
 
 const nodes = (list) => (Array.isArray(list) ? list : []).filter((n) => n && n.props);
@@ -393,7 +393,7 @@ function TimeSeries({ props }) {
             {panel.dates.length >= 2 ? (
               <details className="moab-chart-table"><summary>figures</summary>
                 <table><thead><tr><th>{words(props.by)}</th>{panel.series.map((s) => <th key={s.name}>{s.name}</th>)}</tr></thead>
-                  <tbody>{panel.dates.map((d, i) => <tr key={d}><td>{d}</td>{panel.series.map((s) => <td key={s.name}>{s.texts[i] ?? "—"}</td>)}</tr>)}</tbody></table>
+                  <tbody>{panel.dates.map((d, i) => <tr key={d}><td>{displayDate(d)}</td>{panel.series.map((s) => <td key={s.name}>{s.texts[i] ?? "—"}</td>)}</tr>)}</tbody></table>
               </details>
             ) : null}
           </div>

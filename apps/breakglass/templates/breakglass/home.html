@@ -1,4 +1,5 @@
 {% extends "core/base.html" %}
+{% load core_tags %}
 {% block title %}Break-glass triage · Agora{% endblock %}
 {% block content %}
 <form method="post" action="{% url 'breakglass:logout' %}">{% csrf_token %}<button type="submit" class="link">End break-glass session</button></form>
@@ -20,7 +21,7 @@
 <h2>Recent break-glass events</h2>
 <div class="list-card"><div class="list-table">
 <table><tr><th>When (UTC)</th><th>Event</th><th>From</th></tr>
-{% for e in events %}<tr><td>{{ e.at|date:"Y-m-d H:i:s" }}</td><td>{{ e.kind }}</td><td>{{ e.ip }}</td></tr>{% endfor %}
+{% for e in events %}<tr><td>{% utc_time e.at %}</td><td>{{ e.kind }}</td><td>{{ e.ip }}</td></tr>{% endfor %}
 </table>
 </div></div>
 {% endblock %}

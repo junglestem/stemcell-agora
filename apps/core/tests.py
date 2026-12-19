@@ -1,6 +1,6 @@
 """Smoke tests: the app boots, /healthz answers, the base layout renders, and the shell helpers behave."""
 import re
-from datetime import datetime, timedelta, timezone as dt_timezone
+from datetime import date, datetime, timedelta, timezone as dt_timezone
 
 from django.apps import apps
 from django.conf import settings
@@ -119,7 +119,8 @@ class SkeletonBootTests(TestCase):
         self.assertNotIn("16rem", collapsed_identity)
         self.assertNotIn("16rem", collapsed_label)
         detail = re.search(r"\.shell-detail \{([^}]*)\}", css, re.S).group(1)
-        self.assertIn("transform 280ms ease-out", detail)
+        self.assertIn("transform var(--side-card-motion)", detail)
+        self.assertIn("display var(--side-card-motion) allow-discrete", detail)
         items = re.search(r"\.shell-profile a, \.shell-profile button \{([^}]*)\}", css).group(1)
         self.assertIn("border-radius: 0", items)
         band = re.search(r"\.shell-heading:has\(\.shell-account\[open\]\) \{([^}]*)\}", css).group(1)
@@ -174,7 +175,11 @@ class TimeStandardTests(TestCase):
         eastern = dt_timezone(timedelta(hours=-5))
         value = datetime(2026, 12, 7, 14, 30, tzinfo=eastern)
         html = Template("{% load core_tags %}{% utc_time value %}").render(Context({"value": value}))
-        self.assertEqual(html, '<time datetime="2026-12-07T19:30:00Z" data-local>2026-12-07 19:30 UTC</time>')
+        self.assertEqual(html, '<time datetime="2026-12-07T19:30:00Z" data-local>Dec 7, 2026, 7:30 PM UTC</time>')
+
+    def test_utc_time_tag_preserves_a_calendar_date(self):
+        html = Template("{% load core_tags %}{% utc_time value %}").render(Context({"value": date(2027, 3, 7)}))
+        self.assertEqual(html, '<time datetime="2027-03-07" data-local>Mar 7, 2027</time>')
 
     def test_utc_time_tag_refuses_naive_datetimes(self):
         with self.assertRaises(ValueError):

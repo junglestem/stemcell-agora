@@ -437,10 +437,11 @@ details[open] > summary > .shell-chevron svg { transform: rotate(180deg); }
   padding: 16px 24px 24px;
   box-shadow: -12px 0 32px var(--shadow-ink);
   transform: translateX(100%);
+  --side-card-motion: 420ms cubic-bezier(.33, .67, .67, 1);
   transition:
-    transform 280ms ease-out,
-    overlay 280ms ease-out allow-discrete,
-    display 280ms ease-out allow-discrete;
+    transform var(--side-card-motion),
+    overlay var(--side-card-motion) allow-discrete,
+    display var(--side-card-motion) allow-discrete;
 }
 .shell-detail[open] { transform: translateX(0); }
 @starting-style {
@@ -448,11 +449,14 @@ details[open] > summary > .shell-chevron svg { transform: rotate(180deg); }
 }
 .shell-detail::backdrop { background: color-mix(in oklch, var(--backdrop) 35%, transparent); }
 .shell-detail > header { display: flex; justify-content: flex-end; }
-.shell-dismiss {
+.app-frame .shell-dismiss,
+.app-signed-in .abos-dropdown-close {
   display: inline-grid;
   place-items: center;
   width: 32px;
   height: 32px;
+  min-height: 0;
+  margin: 0;
   padding: 0;
   border: 0;
   border-radius: 0;
@@ -462,7 +466,9 @@ details[open] > summary > .shell-chevron svg { transform: rotate(180deg); }
   font-size: 20px;
   line-height: 1;
 }
-.shell-dismiss:hover { color: var(--accent); }
+.app-frame .shell-dismiss:hover,
+.app-signed-in .abos-dropdown-close:hover,
+.app-signed-in .abos-dropdown-close:focus-visible { color: var(--accent); }
 .shell-dismiss svg { width: 18px; height: 18px; }
 .shell-detail h2 { font-size: 24px; }
 @media (prefers-reduced-motion: reduce) { .shell-detail { transition: none; } }
@@ -557,29 +563,6 @@ details[open] > summary > .shell-chevron svg { transform: rotate(180deg); }
   font-size: 16px;
   line-height: 24px;
   font-weight: 700;
-}
-.app-signed-in .abos-dropdown-close {
-  display: inline-grid;
-  place-items: center;
-  width: 32px;
-  height: 32px;
-  min-height: 0;
-  margin: 0;
-  padding: 0;
-  border: 0;
-  border-radius: 0;
-  background: transparent;
-  box-shadow: none;
-  color: var(--text);
-  font-size: 20px;
-  line-height: 1;
-}
-.app-signed-in .abos-dropdown-close:hover,
-.app-signed-in .abos-dropdown-close:focus-visible {
-  border: 0;
-  background: transparent;
-  box-shadow: none;
-  color: var(--accent);
 }
 .app-signed-in .abos-dropdown-options {
   overflow: auto;

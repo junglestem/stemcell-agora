@@ -1,9 +1,10 @@
+{% load core_tags %}
 <form method="get" hx-get="{% url 'shell:smart_board_policy' %}" hx-target="#smart-board-policy"
       hx-trigger="change" hx-sync="#smart-board-policy:drop" hx-disabled-elt="find select">
   <label for="smart-board-version">Policy version</label>
   <select id="smart-board-version" name="version">
     {% for item in versions %}
-    <option value="{{ item.version }}"{% if item.version == selected %} selected{% endif %}>{{ item.version }}{% if item.version == current %} (current){% endif %} · {{ item.created_at|date:"SHORT_DATETIME_FORMAT" }}</option>
+    <option {% utc_time item.created_at option=True %} value="{{ item.version }}"{% if item.version == selected %} selected{% endif %}>{{ item.version }}{% if item.version == current %} (current){% endif %} · {{ item.created_at|calendar_fallback }}</option>
     {% endfor %}
   </select>
 </form>

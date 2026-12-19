@@ -1,21 +1,33 @@
-// Viewer-local display of UTC instants. The server stores and emits UTC only: `{% utc_time value %}` renders
-// <time datetime="2026-12-07T14:30:00Z" data-local>2026-12-07 14:30 UTC</time>. This rewrites each such element's text
-// into the viewer's own zone (the browser's), keeps the UTC instant in datetime=, and puts the UTC reading in the title.
-// Runs on load and after every HTMX swap, so fragments swapped in later are converted too.
+// Shared viewer-local formatting for server markup and client-rendered values.
 (function () {
-  const format = new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short" });
+  const calendar = new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeZone: "UTC" });
+  const clock = new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short" });
+  const dateOnly = /^\d{4}-\d{2}-\d{2}$/;
+  const timestamp = /^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})?$/;
 
-  function localize(root) {
-    root.querySelectorAll("time[data-local]").forEach(function (el) {
-      const instant = new Date(el.getAttribute("datetime"));
-      if (Number.isNaN(instant.getTime())) return; // leave the UTC fallback text in place
-      if (!el.title) el.title = el.textContent; // the UTC reading, on hover
-      el.textContent = format.format(instant);
-      el.removeAttribute("data-local");
-      el.setAttribute("data-localized", "");
-    });
+  function format(value) {
+    const isDate = dateOnly.test(value);
+    if (!isDate && !timestamp.test(value)) return value;
+    const instant = new Date(value.replace(" ", "T"));
+    return Number.isNaN(instant.getTime()) ? value : (isDate ? calendar : clock).format(instant);
   }
 
-  document.addEventListener("DOMContentLoaded", function () { localize(document); });
-  document.addEventListener("htmx:afterSwap", function (event) { localize(event.target); });
+  function localize(root) {
+    const selector = "time[data-local], option[data-local]";
+    const elements = [...root.querySelectorAll(selector)];
+    if (root.matches?.(selector)) elements.unshift(root);
+    for (const el of elements) {
+      const value = el.getAttribute("datetime") ?? el.dataset.local;
+      const text = format(value);
+      if (text === value) continue;
+      if (el.tagName === "OPTION") el.textContent = el.textContent.replace(el.dataset.localFallback, text);
+      else el.textContent = text;
+      el.removeAttribute("data-local");
+      el.setAttribute("data-localized", "");
+    }
+  }
+
+  window.ABOSLocalTime = { format, localize };
+  document.addEventListener("DOMContentLoaded", () => localize(document));
+  document.addEventListener("htmx:afterSwap", event => localize(event.target));
 })();

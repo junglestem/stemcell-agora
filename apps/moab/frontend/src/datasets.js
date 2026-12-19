@@ -37,6 +37,10 @@ export function cell(value, field, row, currencyField) {
   return String(value);
 }
 
+export function displayDate(value) {
+  return globalThis.ABOSLocalTime?.format(value) ?? value;
+}
+
 // [{ currency, value (text), rows }] for a count / sum / max / min over a dataset. A dataset with a currency field yields one entry per currency present; otherwise one entry with
 // currency "". Count has no currency split (a count of rows is a count of rows).
 export function aggregate(dataset, kind, fieldName) {
@@ -272,9 +276,9 @@ export function figure(field, kind, scaled, format = "number") {
 
 // One column's cell, with the column's own format (a compact figure keeps its row's currency code).
 export function cellText(value, field, row, currencyField, format = "number") {
-  if (format !== "compact" || !numeric(field.type) || value === null || value === undefined || value === "") return cell(value, field, row, currencyField);
+  if (format !== "compact" || !numeric(field.type) || value === null || value === undefined || value === "") return displayDate(cell(value, field, row, currencyField));
   const scaled = toScaled(value);
-  if (scaled === null) return cell(value, field, row, currencyField);
+  if (scaled === null) return displayDate(cell(value, field, row, currencyField));
   const code = field.type === "decimal" && currencyField && row[currencyField];
   return code ? `${COMPACT.format(Number(scaled) / Number(TEN))} ${code}` : COMPACT.format(Number(scaled) / Number(TEN));
 }

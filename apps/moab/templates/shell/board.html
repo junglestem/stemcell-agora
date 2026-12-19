@@ -8,7 +8,7 @@
 {% block pageclass %}analytics-page{% endblock %}
 {% block content %}
 <h1>{{ board_title }}</h1>
-{% if selector or documents %}<div class="moab-seg" id="scope-select" role="group" aria-label="Scope"><button type="button" class="moab-btn" id="open-scope" data-scope-key="" aria-pressed="{% if scope_baseline %}true{% else %}false{% endif %}" aria-haspopup="dialog" aria-controls="scope-card">ABOS data</button>{% if selector %}{% for i in selector.integrations %}<button type="button" class="moab-btn" data-scope-key="{{ i.key }}" aria-pressed="{{ i.selected|yesno:'true,false' }}" aria-haspopup="dialog" aria-controls="scope-card"{% if i.state != "ready" %} disabled{% endif %}>{{ i.name }}</button>{% endfor %}{% endif %}</div>{% endif %}
+{% if selector or documents %}<button type="button" class="moab-btn" id="open-scope" aria-haspopup="dialog" aria-controls="scope-card">{% include "core/icon.html" with icon="scope" only %}Scope</button>{% endif %}
 
   <section id="thread" class="thread" aria-live="polite">
   </section>
@@ -17,6 +17,7 @@
 
     <div id="status" class="status" role="status"></div>
     <div class="ask-row">
+    {% if selector or documents %}<ul id="context-tiles" class="ctx-stack" aria-label="Selected context" hidden></ul>{% endif %}
     <form id="ask" class="ask" autocomplete="off" data-url="{% url 'shell:ask' %}" data-rerun="{% url 'shell:rerun' %}" data-pins="{% url 'shell:pin_create' %}">
       {% if documents.can_upload %}<button type="button" class="add" id="add-document" aria-label="Upload documents" title="Upload documents"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button>{% endif %}
       <input id="question" name="question" maxlength="500" placeholder="Question" aria-label="Question">

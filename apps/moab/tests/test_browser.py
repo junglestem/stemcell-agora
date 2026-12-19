@@ -1,5 +1,6 @@
 """Signed-in shell route and interaction regression."""
 import json
+import re
 from importlib.util import find_spec
 from shutil import which
 from unittest import skipUnless
@@ -31,10 +32,15 @@ class ShellBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
                 "UPDATE public.collector_integration SET enabled = true WHERE integration_key = ANY(%s)",
                 [["websites", "github", "godaddy", "plaid"]],
             )
+        # The isolated browser fixture has no live collectors. Supply three pickable rows
+        # while leaving Websites enabled but unavailable.
+        self.enterContext(patch("apps.moab.entry.integrations.available", return_value=[
+            {"key": key, "description": "Test integration"} for key in ("github", "godaddy", "plaid")
+        ]))
         canopy.create_gateway(fixture.olive, location_id=fixture.loc_north.pk, identifier="shell-gateway", name="shell-gateway")
         with sync_playwright() as playwright:
             browser = playwright.chromium.launch(executable_path=which("google-chrome"), args=["--no-sandbox"])
-            account = browser.new_page()
+            account = browser.new_page(locale="en-US", timezone_id="America/Los_Angeles")
             def plain_glyph(button):
                 button.hover()
                 expect(button).to_have_css("border-top-width", "0px")
@@ -396,21 +402,20 @@ class ShellBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
                 self.assertEqual(styles["pressed"]["radius"], "999px")
                 self.assertNotEqual(styles["pressed"]["shadow"], "none")
 
-            scope_select = account.locator("#scope-select")
-            abos = scope_select.locator('[data-scope-key=""]')
-            github = scope_select.locator('[data-scope-key="github"]')
-            expect(abos).to_have_attribute("aria-pressed", "true")
-            expect(github).to_have_attribute("aria-pressed", "false")
-            self.assertIsNone(account.locator("#clear-board").evaluate("el => el.closest('.moab-seg')"))
-            expect(account.locator("#clear-board")).to_have_css("border-top-left-radius", "10px")
+            expect(account.locator("#scope-select")).to_have_count(0)
+            tags = account.locator("#context-tiles")
+            expect(tags.locator('[data-cat="suite"]')).to_have_text("ABOS data")
+            self.assertLess(
+                tags.bounding_box()["x"], account.locator("#ask").bounding_box()["x"]
+            )
             baseline = account.locator("#scope-baseline")
-            self.assertIn("src", baseline.get_attribute("class").split())
-            self.assertTrue(baseline.locator("img").get_attribute("src").endswith("suite-agora.png"))
-            resting = segment_styles()
-            assert_shared_segment(resting)
-            self.assertNotEqual(resting["idle"]["border"], resting["ring"])
-            self.assertNotEqual(resting["idle"]["background"], resting["panel"])
-            self.assertEqual(resting["idle"]["shadow"], "none")
+            expect(baseline).to_have_attribute("aria-pressed", "true")
+            formats = account.evaluate("""() => [
+                ABOSLocalTime.format("2027-03-07"),
+                ABOSLocalTime.format("2027-03-07T02:18:36.000Z"),
+            ]""")
+            self.assertEqual(formats[0], "Mar 7, 2027")
+            self.assertRegex(formats[1], r"^Mar 6, 2027, 6:18\sPM$")
 
             account.locator("#open-scope").click()
             scope = account.get_by_role("dialog", name="Scope")
@@ -431,22 +436,9 @@ class ShellBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
                 row = integrations.locator(f'[data-key="{key}"]')
                 expect(row).to_have_attribute("aria-pressed", "true")
                 expect(row.locator("img")).to_have_css("filter", "brightness(0.3)")
-                pill = account.locator(f'#scope-select [data-scope-key="{key}"]')
-                expect(pill).to_have_attribute("aria-pressed", "true")
-                chosen = pill.evaluate("""el => {
-                    const probe = document.createElement("div");
-                    probe.style.background = "var(--focus-ring)";
-                    el.append(probe);
-                    const ring = getComputedStyle(probe).backgroundColor;
-                    probe.style.background = "var(--panel)";
-                    const panel = getComputedStyle(probe).backgroundColor;
-                    probe.remove();
-                    const style = getComputedStyle(el);
-                    return {border: style.borderTopColor, background: style.backgroundColor, shadow: style.boxShadow, ring, panel};
-                }""")
-                self.assertEqual(chosen["border"], chosen["ring"])
-                self.assertEqual(chosen["background"], chosen["panel"])
-                self.assertNotEqual(chosen["shadow"], "none")
+                expect(tags.locator('[data-cat="app"] .ctx-label')).to_have_text(
+                    row.locator(".src-label").inner_text()
+                )
             account.goto(f"{self.live_server_url}/monitor/analytics/")
             account.locator("#open-scope").click()
             expect(integrations.locator('[data-key="github"] img')).to_have_css("filter", "none")
@@ -476,7 +468,7 @@ class ShellBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
             expect(upload_dialog).to_be_visible()
             with account.expect_response(lambda response: response.url.endswith("/sources/documents/upload")) as upload:
                 upload_dialog.locator("#upload-input").set_input_files(
-                    {"name": "private.csv", "mimeType": "text/csv", "buffer": b"region,total\nNorth,10\n"}
+                    {"name": "private.csv", "mimeType": "text/csv", "buffer": b"region,total,expires\nNorth,10,2027-03-07T02:18:36.000Z\nSouth,20,2027-03-07\n"}
                 )
             uploaded = upload.value
             self.assertEqual(uploaded.status, 201)
@@ -490,34 +482,26 @@ class ShellBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
             document = account.locator("#documents-files .src.doc")
             document.locator(".src-label").click()
             expect(document).to_have_attribute("aria-pressed", "true")
-            expect(abos).to_have_attribute("aria-pressed", "false")
-            cleared = abos.evaluate("""el => {
-                const probe = document.createElement("div");
-                probe.style.background = "var(--focus-ring)";
-                el.append(probe);
-                const ring = getComputedStyle(probe).backgroundColor;
-                probe.remove();
-                return {border: getComputedStyle(el).borderTopColor, shadow: getComputedStyle(el).boxShadow, ring};
-            }""")
-            self.assertNotEqual(cleared["border"], cleared["ring"])
-            self.assertEqual(cleared["shadow"], "none")
-            account.keyboard.press("Escape")
-            expect(account.locator("#scope-card")).not_to_be_visible()
-            expect(github).to_have_attribute("aria-pressed", "false")
-            abos.click()
-            expect(account.locator("#scope-card")).to_be_visible()
-            expect(document).to_have_attribute("aria-pressed", "true")
-            expect(document).to_be_visible()
-            expect(abos).to_have_attribute("aria-pressed", "false")
             expect(baseline).to_have_attribute("aria-pressed", "false")
-            expect(account.locator("#documents-files")).to_be_visible()
-            baseline.click()
-            expect(abos).to_have_attribute("aria-pressed", "true")
-            expect(baseline).to_have_attribute("aria-pressed", "true")
-            expect(document).to_have_attribute("aria-pressed", "false")
-            assert_shared_segment(segment_styles())
+            integrations.locator('[data-key="github"]').click()
+            expect(tags.locator('[data-cat="app"]')).to_have_count(1)
+            expect(tags.locator('[data-cat="doc"] .ctx-label')).to_have_text("private.csv")
             account.keyboard.press("Escape")
-            expect(account.locator("#scope-card")).not_to_be_visible()
+            expect(scope).not_to_be_visible()
+            remove_doc = tags.get_by_role("button", name="Remove private.csv from the selection")
+            plain_glyph(remove_doc)
+            remove_doc.click()
+            expect(tags.locator('[data-cat="doc"]')).to_have_count(0)
+            tags.locator('[data-cat="app"] button').click()
+            expect(tags.locator('[data-cat="suite"]')).to_have_text("ABOS data")
+            self.assertEqual(account.evaluate("MoabSelection.keys()"), [])
+            expect(account.locator("#question")).to_be_focused()
+            account.locator("#open-scope").click()
+            expect(scope).to_be_visible()
+            expect(document).to_have_attribute("aria-pressed", "false")
+            expect(baseline).to_have_attribute("aria-pressed", "true")
+            account.keyboard.press("Escape")
+            expect(scope).not_to_be_visible()
 
             account.goto(f"{self.live_server_url}/monitor/pinned-views/")
             expect(account.locator("h1")).to_have_text("Pinned views")
@@ -538,8 +522,8 @@ class ShellBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
             interaction = "browser-pin"
             completion = Completion(json.dumps({
                 "interpretation": "Revenue by region.",
-                "queries": [{"id": "sales", "entity": "data", "select": ["region", "total"]}],
-                "lang": 'root = Stack([d])\nd = DataTable("Sales", "sales", ["region", "total"])',
+                "queries": [{"id": "sales", "entity": "data", "select": ["region", "total", "expires"]}],
+                "lang": 'root = Stack([d])\nd = DataTable("Sales", "sales", ["region", "total", "expires"])',
             }), "test/model", 0, 0, 0, None)
             with patch("apps.moab.composer_client.complete", return_value=completion) as model:
                 answer = account.request.post(
@@ -558,6 +542,8 @@ class ShellBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
                 shelf.get_by_role("button", name="Show revenue by region.", exact=True).click()
                 result = account.locator("#pinned-result")
                 expect(result.get_by_role("cell", name="North")).to_be_visible()
+                expect(result.get_by_role("cell", name=re.compile(r"^Mar 6, 2027, 6:18\sPM$"))).to_be_visible()
+                expect(result.get_by_role("cell", name="Mar 7, 2027", exact=True)).to_be_visible()
                 account.locator("#open-scope").click()
                 remove_pin = shelf.get_by_role("button", name="Remove saved view: Show revenue by region.")
                 plain_glyph(remove_pin)

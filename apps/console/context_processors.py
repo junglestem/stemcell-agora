@@ -27,11 +27,11 @@ def shell(request):
         return {"label": label, "url": url, "icon": icon,
                 "active": current == url or (active is not None and active)}
 
-    def group(label, children, icon="folder"):
+    def group(label, children, icon):
         return {"label": label, "children": children, "icon": icon,
                 "active": any(child["active"] for child in children)}
 
-    home = link("Home", "console:home", icon="home")
+    home = link("Home", "console:home")
     if getattr(request, "urlconf", None):
         home = {**home, "url": settings.AGORA_ISSUER + "/", "active": False}
     primary = [home]
@@ -114,7 +114,7 @@ def shell(request):
     if canopy_visible:
         configure.append(group("Telemetry", [
             link("Metrics", "canopy_metrics", active=named in {"create_metric", "legacy_create_metric"}),
-        ]))
+        ], "chart"))
         configure.append(
             group("Conduits", [
                 link("MQTT", "canopy_mqtt", icon="radio", active=named in {
@@ -134,7 +134,7 @@ def shell(request):
     if ctx.get("can_see_units"):
         automations.append(link("Units & Measures", "console:units", active=ctx["nav_current"] == "units"))
     if automations:
-        configure.append(group("Automations", automations))
+        configure.append(group("Automations", automations, "route"))
     if tier == "tenant_owner":
         configure.append(link("Partner integrations", "console:partner_integrations"))
     if configure:
@@ -157,7 +157,7 @@ def shell(request):
     ]
     bottom.append(group("Get Help", guides, "ask"))
     bottom.append(link(
-        "Settings", "accounts:account_profile_view", icon="settings",
+        "Settings", "accounts:account_profile_view",
         active=named in {"account_profile_view", "change_password"},
     ))
 

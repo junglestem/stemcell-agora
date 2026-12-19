@@ -16,17 +16,18 @@
 
 /* Color roles for the shared interface. */
 :root {
+  --primary-button-radius: 6px;
   --font-ui: Inter, "Segoe UI", -apple-system, BlinkMacSystemFont, Roboto, "Helvetica Neue", Arial, sans-serif;
   color-scheme: light;
   --bg: oklch(99% .002 255);
   --panel: oklch(100% 0 0);
   --bubble: oklch(96% .006 255);
   --line: oklch(92% .008 255);
-  --field-line: oklch(78% .012 255);
+  --field-line: #dde3e9;
   --text: oklch(20% .027 263);
   --muted: oklch(46% .025 258);
-  --accent: oklch(51% .215 261);
-  --sel-bg: oklch(96% .023 261);
+  --accent: #156ef5;
+  --sel-bg: #e5effe;
   --accent-fill: oklch(21% .029 263);
   --accent-fill-hover: oklch(31% .028 263);
   --on-accent: oklch(100% 0 0);
@@ -34,8 +35,8 @@
   --info-surface: var(--sel-bg);
   --info-text: var(--accent);
   --blue-ink: #0a54c4;
-  --ok: oklch(40% .113 150);
-  --success-surface: oklch(95% .05 150);
+  --ok: #05565c;
+  --success-surface: #d8fef3;
   --danger: oklch(45% .17 25);
   --danger-surface: oklch(95% .035 25);
   --warn: oklch(44% .105 77);
@@ -85,7 +86,7 @@ a { color:var(--accent); }
 
 button { background:transparent; color:var(--text); border:1px solid var(--line); border-radius:8px; padding:.35rem .75rem; cursor:pointer; font:inherit; }
 button:hover { border-color:var(--accent); }
-button.primary { background:var(--accent-fill); color:var(--on-accent); border-color:var(--accent-fill); }
+button.primary { border-radius:var(--primary-button-radius); background:var(--accent-fill); color:var(--on-accent); border-color:var(--accent-fill); }
 button.primary:hover { background:var(--accent-fill-hover); border-color:var(--accent-fill-hover); }
 
 .logo-dark { display:none; }
@@ -136,9 +137,9 @@ input:focus-visible, select:focus-visible, textarea:focus-visible { border-color
 .login { display:flex; flex-direction:column; gap:.75em; }
 .login input { min-width:0; padding:.6em .8em; background:var(--login-card); border:1px solid var(--field-line); border-radius:8px; color:var(--text); font:inherit; }
 .login input::placeholder { color:var(--muted); opacity:1; }
-.login input:focus-visible { outline:2px solid var(--focus-ring); outline-offset:3px; } /* the border keeps its 3:1 colour */
-.login button, .login .button { padding:.6em; border-radius:8px; }
-.login .button { display:block; text-align:center; text-decoration:none; background:var(--accent-fill); color:var(--on-accent); border:1px solid var(--accent-fill); }
+.login input:focus-visible { outline:2px solid var(--focus-ring); outline-offset:3px; }
+.login button, .login .button { padding:.6em; }
+.login .button { border-radius:var(--primary-button-radius); display:block; text-align:center; text-decoration:none; background:var(--accent-fill); color:var(--on-accent); border:1px solid var(--accent-fill); }
 .login .button:hover { background:var(--accent-fill-hover); border-color:var(--accent-fill-hover); }
 .login-note { margin:0; color:var(--muted); font-size:.9em; }
 .login-error { margin:0; color:var(--danger); font-size:.875em; }

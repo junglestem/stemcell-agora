@@ -5,7 +5,6 @@
   --bubble: #ebf0f4;
   --elevation-0: #f7fafd;
   --line: #ebf0f4;
-  --field-line: #dde3e9;
   --text: #08131e;
   --muted: #4f5c69;
   --accent-fill: #08131e;
@@ -13,8 +12,6 @@
   --focus-ring: #1b242d;
   --info-surface: #e6e6ff;
   --info-text: #4444a7;
-  --ok: #05565c;
-  --success-surface: #d8fef3;
   --danger: #a32929;
   --danger-surface: #ffd9d9;
   --warn: #944a00;
@@ -23,9 +20,7 @@
   --button-shadow-ink: rgba(8, 19, 30, .04);
 }
 :root:not([data-theme="dark"]):is(:not([data-palette]), [data-palette="standard"]) .app-signed-in {
-  --accent: #156ef5;
   --accent-hover: #0a54c4;
-  --sel-bg: #e5effe;
 }
 .app-signed-in {
   background: var(--bg);
@@ -103,12 +98,12 @@
 ) {
   min-height: 32px;
   padding: 4px 12px;
-  border-radius: 6px;
   font-size: 14px;
   line-height: 20px;
   font-weight: 600;
 }
 .app-signed-in :is(.page, .shell-detail, .shell-search) button:where(:not([class])) {
+  border-radius: 6px;
   background: var(--panel);
   border-color: var(--field-line);
   box-shadow: var(--button-shadow);
@@ -119,7 +114,6 @@
 .app-signed-in :is(.page, .shell-detail) button.primary {
   min-height: 40px;
   padding: 8px 16px;
-  border-radius: 8px;
 }
 .app-signed-in button.primary:focus-visible { box-shadow: 0 0 0 4px var(--sel-bg); }
 .app-signed-in .badge {
@@ -256,19 +250,19 @@ details[open] > summary > .shell-chevron svg { transform: rotate(180deg); }
 }
 #shell-collapse { padding-inline: 24px; }
 .shell-navigation .shell-link {
-  padding-inline: 14px;
-  min-height: 36px;
+  padding-inline: 28px;
+  min-height: 48px;
   padding-block: 8px;
-  font-size: 14px;
-  line-height: 20px;
+  font-size: 16px;
+  line-height: 24px;
   font-weight: 400;
 }
 .shell-navigation li li > .shell-link,
-.shell-navigation li li > details > .shell-link { padding-inline-start: 62px; }
+.shell-navigation li li > details > .shell-link { padding-inline-start: 48px; }
 .shell-navigation li li li > .shell-link,
-.shell-navigation li li li > details > .shell-link { padding-inline-start: 78px; }
+.shell-navigation li li li > details > .shell-link { padding-inline-start: 68px; }
 .shell-navigation li li li li > .shell-link,
-.shell-navigation li li li li > details > .shell-link { padding-inline-start: 94px; }
+.shell-navigation li li li li > details > .shell-link { padding-inline-start: 88px; }
 .shell-profile a:hover, .shell-profile button:hover, .shell-icon-button:hover { background: var(--bubble); }
 .shell-profile a:focus-visible, .shell-profile button:focus-visible {
   outline: none;
@@ -352,9 +346,9 @@ details[open] > summary > .shell-chevron svg { transform: rotate(180deg); }
 [data-collapsed] .shell-account summary { padding-inline: 0; justify-content: center; }
 [data-collapsed] .shell-icon-button { padding: 6px; }
 [data-collapsed] .shell-account strong, [data-collapsed] .shell-chevron,
-[data-collapsed] .shell-link > span, [data-collapsed] .shell-navigation details > ul { display: none; }
+[data-collapsed] :is(summary.shell-link, #shell-collapse) > span, [data-collapsed] .shell-navigation details > ul { display: none; }
 [data-collapsed] .shell-identity strong { display: inline; }
-[data-collapsed] .shell-link { justify-content: center; }
+[data-collapsed] .shell-link { justify-content: center; padding-inline: 4px; }
 [data-collapsed] #shell-collapse svg { transform: rotate(180deg); }
 /* The open card keeps the 8px inset, so a 76px rail leaves about 59px. Stack the identity and the action labels in that width; the expanded row would clip. */
 [data-collapsed] .shell-identity {
@@ -701,7 +695,7 @@ details[open] > summary > .shell-chevron svg { transform: rotate(180deg); }
   min-height: 40px;
   padding: 8px 16px;
   border: 1px solid var(--accent-fill);
-  border-radius: 8px;
+  border-radius: var(--primary-button-radius);
   background: var(--accent-fill);
   color: var(--on-accent);
   cursor: pointer;
@@ -752,20 +746,22 @@ details.list-create > summary::-webkit-details-marker { display: none; }
   display: inline-flex;
   flex-wrap: wrap;
   gap: 4px;
-  padding: 4px;
+  padding: 3px;
   margin-block: 8px;
-  border-radius: 24px;
+  border-radius: 9px;
   background: var(--bubble);
 }
 .list-tabs a {
   padding: 4px 12px;
-  border-radius: 20px;
+  border: 1px solid transparent;
+  border-radius: 6px;
   color: var(--text);
   text-decoration: none;
 }
 .list-tabs [aria-current="page"] {
   background: var(--panel);
-  box-shadow: var(--card-shadow);
+  border-color: var(--focus-ring);
+  box-shadow: 0 2px 4px var(--shadow-ink);
   font-weight: 600;
 }
 

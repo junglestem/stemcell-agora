@@ -31,10 +31,10 @@
 #scope-card .src[aria-pressed="true"] .src-label { color:var(--text); }
 #scope-card .src[aria-pressed="false"]:hover:not(.unavail) { background:var(--bubble); }
 #scope-card .src img, #scope-card .src .mono, #scope-card .src .doc-icon { width:24px; height:24px; }
-.ctx-tile { position:relative; flex:none; box-sizing:border-box; max-width:100%; min-height:2.75rem; margin:0; padding:.4rem 2rem; display:flex; align-items:center; justify-content:center; text-align:center; border:1px solid var(--cat); border-radius:999px; background:var(--panel); color:var(--cat); font-size:.85rem; line-height:1.25; }
-.ctx-tile[data-cat="suite"] { --cat:var(--ok); padding-inline:.65rem; }
-.ctx-tile[data-cat="app"] { --cat:var(--warn); }
-.ctx-tile[data-cat="doc"] { --cat:var(--blue-ink); }
+.ctx-tile { position:relative; flex:none; box-sizing:border-box; width:10rem; max-width:100%; min-height:2.75rem; margin:0; padding:.4rem 2rem; display:flex; align-items:center; justify-content:center; text-align:center; border-radius:10px; background:var(--ctx-fill); color:var(--ctx-ink); font-size:.85rem; line-height:1.25; }
+.ctx-tile[data-cat="suite"] { --ctx-fill:var(--success-surface); --ctx-ink:var(--ok); padding-inline:.65rem; }
+.ctx-tile[data-cat="app"] { --ctx-fill:var(--warning-surface); --ctx-ink:var(--warn); }
+.ctx-tile[data-cat="doc"] { --ctx-fill:var(--sel-bg); --ctx-ink:var(--blue-ink); }
 .ctx-label { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }  /* a long name is cut with an ellipsis; the tile's title carries the whole of it */
 #context-tiles .ctx-x { position:absolute; top:50%; right:.35rem; width:1.4rem; height:1.4rem; translate:0 -50%; }
 .status { max-width:56rem; margin:0 auto .9rem; min-height:1.2rem; padding:0 .4rem; font-size:.82rem; color:var(--muted); }  /* #293: .9rem (14.4px, the dock's own bottom padding) of air between the status line and the top of the composer box, for every status message and in every display theme and width; spacing only */

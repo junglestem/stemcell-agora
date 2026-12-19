@@ -13,7 +13,7 @@ from django.views.decorators.http import require_http_methods, require_safe
 from apps.access import services as access
 from apps.tenancy import services as tenancy
 
-from . import composer_client, document_views, integrations, query_views, smart_board
+from . import composer_client, document_views, integrations, query_history, query_views, smart_board
 from .boards.models import UserPreference
 from .services import INTEGRATION_NAMES, entitled
 
@@ -121,6 +121,9 @@ def index(request, panel="board", source=None):
             **integration_mark(key), "default_name": name, "title": item["description"] if item else "Query reader unavailable",
             "state": "ready" if item else "unavailable", "selected": key == source,
         })
+    documents = document_views.drawer_for(scope)
+    history_sources = [query_history.BASELINE, *(tile["key"] for tile in tiles if tile["state"] == "ready"),
+                       *(document["key"] for document in documents["documents"])]
     return render(request, "shell/board.html", {
         "board_title": INTEGRATION_NAMES[source] if source else "Analytics",
         "board_panel": panel,
@@ -129,6 +132,9 @@ def index(request, panel="board", source=None):
         "signed_in": True,
         "smart_board_enabled": smart_board.enabled(request.user),
         "can_edit_smart_board": access.is_tenant_operator(request.user, tenancy.deployment_tenant()),
-        "documents": document_views.drawer_for(scope),
+        "documents": documents,
+        "query_history": query_history.read(scope.owner_sub, history_sources),
+        "history_baseline": query_history.BASELINE,
+        "history_limit": query_history.LIMIT,
         "composer": {"configured": composer_client.configured()},
     })

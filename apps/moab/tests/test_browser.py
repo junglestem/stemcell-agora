@@ -19,6 +19,87 @@ from config.testkit import PASSWORD, RealCommitTestCase, World
 @skipUnless(find_spec("playwright"), "Playwright is required for the browser regression")
 @override_settings(ALLOWED_HOSTS=["localhost"], SESSION_COOKIE_SECURE=False, CSRF_COOKIE_SECURE=False)
 class ShellBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
+    def test_analytics_arrows_follow_scope_and_recall_submitted_questions(self):
+        from playwright.sync_api import expect, sync_playwright
+
+        from apps.moab.documents.services import upload
+
+        world = World()
+        call_command("seed_collector_config", org_node_id=world.acme_root.pk, verbosity=0)
+        with connections[settings.AGORA_DB_ALIAS].cursor() as cursor:
+            cursor.execute("UPDATE collector_integration SET enabled = true WHERE integration_key IN ('github', 'godaddy')")
+        self.enterContext(patch("apps.moab.entry.integrations.available", return_value=[
+            {"key": key, "description": "Test integration"} for key in ("github", "godaddy")
+        ]))
+        upload(str(world.olive.pk), "history.csv", b"name,total\nAlice,2\n")
+        self.client.force_login(world.olive)
+        session = self.client.cookies[settings.SESSION_COOKIE_NAME]
+
+        with sync_playwright() as playwright:
+            browser = playwright.chromium.launch(executable_path=which("google-chrome"), args=["--no-sandbox"])
+            page = browser.new_page()
+            page.context.add_cookies([{"name": session.key, "value": session.value, "url": self.live_server_url}])
+            page.goto(f"{self.live_server_url}/monitor/analytics/")
+            question = page.locator("#question")
+            tile = page.locator("#context-tiles .ctx-tile")
+            tag = tile.locator(".ctx-label")
+            page.locator("#clear-board").focus()
+            page.keyboard.press("ArrowRight")
+            expect(tag).to_have_text("ABOS data")
+            tile_width = tile.evaluate("(tile) => tile.getBoundingClientRect().width")
+            question.press("ArrowLeft")
+            expect(tag).to_have_text("history.csv")
+            self.assertEqual(tile.evaluate("(tile) => tile.getBoundingClientRect().width"), tile_width)
+            question.press("ArrowRight")
+            expect(tag).to_have_text("ABOS data")
+
+            def submit(text):
+                question.fill(text)
+                with page.expect_response(lambda response: response.url.endswith("/ask/query")):
+                    question.press("Enter")
+
+            submit("ABOS history")
+            expect(question).to_have_value("")
+            question.press("ArrowRight")
+            expect(tag).to_have_text("GitHub")
+            self.assertEqual(tile.evaluate("(tile) => tile.getBoundingClientRect().width"), tile_width)
+            with patch("apps.moab.integrations.generate", side_effect=RuntimeError("reader failed")), patch(
+                "apps.moab.query_views.logger.exception",
+            ):
+                submit("Integration history")
+
+            page.reload()
+            question.fill("draft")
+            question.press("ArrowUp")
+            expect(question).to_have_value("ABOS history")
+            question.press("Home")
+            question.press("ArrowRight")
+            self.assertEqual(question.evaluate("(input) => input.selectionStart"), 1)
+            expect(tag).to_have_text("ABOS data")
+            question.press("ArrowDown")
+            expect(question).to_have_value("draft")
+            question.press("End")
+            question.press("ArrowLeft")
+            self.assertEqual(question.evaluate("(input) => input.selectionStart"), 4)
+            expect(tag).to_have_text("ABOS data")
+            question.fill("")
+            question.press("ArrowRight")
+            expect(tag).to_have_text("GitHub")
+            question.fill("integration draft")
+            question.press("ArrowUp")
+            expect(question).to_have_value("Integration history")
+            question.press("ArrowDown")
+            expect(question).to_have_value("integration draft")
+            question.fill("")
+            question.press("ArrowRight")
+            expect(tag).to_have_text("GoDaddy")
+            question.press("ArrowRight")
+            expect(tag).to_have_text("history.csv")
+            question.press("ArrowRight")
+            expect(tag).to_have_text("ABOS data")
+            expect(question).to_be_focused()
+            browser.close()
+
     def test_smart_board_editor_back_and_shared_version_dropdown(self):
         from playwright.sync_api import expect, sync_playwright
 

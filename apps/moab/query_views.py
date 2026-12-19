@@ -7,7 +7,7 @@ from django.core import signing
 from django.http import Http404, JsonResponse
 from django.views.decorators.http import require_POST, require_safe
 
-from . import integrations, smart_board
+from . import integrations, query_history, smart_board
 from .boards import services as boards
 from .boards.models import Pin
 from .document_views import scope_for
@@ -49,11 +49,20 @@ def ask(request):
     if not isinstance(question, str) or not question.strip() or len(question) > 500:
         return JsonResponse({"error": "Enter a question of up to 500 characters."}, status=400)
     keys = body.get("integrations", body.get("integration"))
-    if not (isinstance(keys, str) or isinstance(keys, list) and 0 < len(keys) <= 40
-            and all(isinstance(key, str) for key in keys)):
+    has_source = "integrations" in body or "integration" in body
+    # Help submissions carry the current scope in selection instead.
+    selected = keys if has_source else body.get("selection", [])
+    if isinstance(selected, str):
+        selected = [selected]
+    if not (isinstance(selected, list) and len(selected) <= 40
+            and (selected or not has_source)
+            and all(isinstance(key, str) and key for key in selected)):
         return JsonResponse({"error": "Choose a data source to ask about."}, status=400)
     try:
         scope = scope_for(request.user)
+        query_history.record(scope, selected, question)
+        if not has_source:
+            return JsonResponse({"error": "Choose a data source to ask about."}, status=400)
         binding = body.get("steer")
         if isinstance(binding, dict) and scope.owner_sub:
             changed = _steer(scope, question, binding)

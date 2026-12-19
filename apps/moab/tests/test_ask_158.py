@@ -16,6 +16,7 @@ from apps.commondata.collector.stage import Record, stage_records
 from apps.moab import document_views, integrations
 from apps.moab.composer_client import Completion
 from apps.moab.integrations.generation import Generation, payload
+from apps.moab.documents.services import upload
 from apps.moab.query_views import SALT
 from apps.moab.read_models import staged
 from apps.moab.scope import Scope
@@ -243,6 +244,55 @@ class AskReadTests(TestCase):
         answered = payload(generated, Scope("owner", frozenset({"devops"})))
         self.assertEqual(answered["outcome"], "matched")
         self.assertNotIn("error", answered)
+
+    def test_query_history_keeps_failed_submissions_per_source_and_viewer(self):
+        with connection.cursor() as cursor:
+            cursor.execute("UPDATE collector_integration SET enabled = true WHERE integration_key = 'github'")
+        self.enterContext(patch("apps.moab.entry.integrations.available", return_value=[
+            {"key": "github", "description": "Test integration"},
+        ]))
+        owner_sub = str(self.owner.pk)
+        first = upload(owner_sub, "first.csv", b"name,total\nAlice,2\n")
+        second = upload(owner_sub, "second.csv", b"name,total\nBob,4\n")
+        first_key, second_key = f"doc-{first.pk}", f"doc-{second.pk}"
+        ask_url = "/monitor/analytics/ask/query"
+
+        def submit(question, **sources):
+            return self.client.post(
+                ask_url, {"question": question, **sources}, content_type="application/json", HTTP_HOST=HOST,
+            )
+
+        def history(path="/monitor/analytics/"):
+            response = self.client.get(path, HTTP_HOST=HOST)
+            self.assertEqual(response.status_code, 200)
+            self.assertIn("no-store", response["Cache-Control"])
+            return response.context["query_history"]
+
+        other = member(self.owner, self.world.acme, "history-viewer@example.test", (self.world.north, "agora.site_user"))
+        with patch("apps.moab.integrations.generate", side_effect=RuntimeError("reader failed")), patch(
+            "apps.moab.query_views.logger.exception",
+        ):
+            for index in range(26):
+                self.assertEqual(submit(f"GitHub {index}", integration="github").json()["outcome"], "unavailable")
+            submit("Across sources", integrations=["github", first_key, first_key])
+            submit("Second document", integration=second_key)
+            self.assertEqual(submit("ABOS question").status_code, 400)
+            self.assertEqual(submit("   ", integration="github").status_code, 400)
+            self.client.logout()
+            self.client.force_login(other)
+            submit("Attempt to use another viewer's document", integration=first_key)
+            self.assertEqual(history(), {})
+
+        self.client.logout()
+        self.client.force_login(self.owner)
+        expected = {
+            "abos": ["ABOS question"],
+            "github": [f"GitHub {index}" for index in range(2, 26)] + ["Across sources"],
+            first_key: ["Across sources"],
+            second_key: ["Second document"],
+        }
+        self.assertEqual(history(), expected)
+        self.assertEqual(history("/monitor/analytics/ask/"), expected)
 
     def test_votes_are_recorded_changed_and_read_back_per_user(self):
         token = signing.dumps({

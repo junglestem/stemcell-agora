@@ -414,7 +414,7 @@ class ShellBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
             child_rows = [row for row in home["rows"] if not row["top"]]
             self.assertTrue(all(row["glyphs"] == 1 for row in parents), parents)
             self.assertTrue(child_rows)
-            self.assertEqual([row["title"] for row in child_rows if row["glyphs"]], ["Departments"])
+            self.assertEqual([row["title"] for row in child_rows if row["glyphs"]], [])
 
             account.goto(f"{self.live_server_url}/health/business-events/")
             events = measure()

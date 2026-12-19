@@ -2,13 +2,13 @@
   <div class="shell-heading">
     <details class="shell-account">
       <summary title="Account menu" aria-label="Account menu">
-        <span class="shell-avatar" aria-hidden="true">{{ shell_tenant|default:instance_name|slice:":1"|upper }}</span>
+        <span class="shell-avatar shell-avatar-tenant" aria-hidden="true">{{ shell_tenant|default:instance_name|slice:":1"|upper }}</span>
         <strong>{{ shell_tenant|default:instance_name }}</strong>
         <span class="shell-chevron">{% include "core/icon.html" with icon="chevron" only %}</span>
       </summary>
       <div class="shell-profile">
         <div class="shell-identity">
-          <span class="shell-avatar" aria-hidden="true">{{ chrome_user.name|slice:":1"|upper }}</span>
+          <span class="shell-avatar shell-avatar-user" aria-hidden="true">{{ chrome_user.initials }}</span>
           <div><strong>{{ chrome_user.name }}</strong><small>{{ chrome_user.email }}</small></div>
         </div>
         <a href="{% url 'accounts:account_profile_view' %}">{% include "core/icon.html" with icon="account" only %}<span>Account</span></a>

@@ -66,6 +66,9 @@ class ChromeTests(ConsoleBase):
                        'title="Broker configuration"', 'title="MQTT credentials"'):
             self.assertNotIn(marker, sidebar)
         profile = body[body.index('class="shell-profile"'):body.index("</details>")]
+        self.assertIn("shell-avatar-tenant", body[body.index("shell-account"):body.index("shell-profile")])
+        self.assertIn("shell-avatar-user", profile)
+        self.assertIn(">OO<", profile)
         for label in ("Account", "Security", "Log out"):
             start = profile.index(f">{label}<")
             begin = max(profile.rfind("<a ", 0, start), profile.rfind("<button", 0, start))
@@ -647,7 +650,7 @@ class CompanyAndSiteLinkTests(ConsoleBase):
                        'title="Overview"', 'title="Canopy guide"', 'title="System overview"'):
             self.assertNotIn(absent, sidebar)
 
-    def test_top_level_nav_glyphs_are_unique_and_departments_has_its_own_glyph(self):
+    def test_top_level_nav_glyphs_are_unique_and_leaves_are_text_only(self):
         body = self.html(self.olive_c, "/")
         nav = body[body.index('aria-label="Primary"'):body.index("</nav>")]
 
@@ -666,12 +669,11 @@ class CompanyAndSiteLinkTests(ConsoleBase):
             svg = re.search(r"<svg.*?</svg>", nav[start:], re.S).group(0)
             glyphs.append(re.sub(r"\s+", "", svg))
         self.assertEqual(len(glyphs), len(set(glyphs)), glyphs)
-        self.assertTrue(opens_with_glyph("Departments"))
         for title in (
             "Analytics", "Pinned views", "Logs", "Application logs", "Audit", "Telemetry",
             "Twins", "Metrics", "Thresholds", "Business events", "Notifications", "Targets", "Routing",
-            "Gateways", "Sensors", "Devices", "Conduits", "MQTT", "Webhooks", "Users", "Sites", "Companies",
-            "User guide", "Data dictionary", "Runbooks",
+            "Gateways", "Sensors", "Devices", "Conduits", "MQTT", "Webhooks", "Users", "Departments",
+            "Sites", "Companies", "User guide", "Data dictionary", "Runbooks",
         ):
             self.assertFalse(opens_with_glyph(title), title)
 

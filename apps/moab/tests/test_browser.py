@@ -218,18 +218,70 @@ class ShellBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
             expect(account.locator(".app-frame")).to_have_attribute("data-collapsed", "")
             account.locator(".shell-account summary").click()
             expect(account.locator(".shell-profile")).to_be_visible()
+            for label in ("Account", "Security"):
+                expect(account.locator(".shell-profile").get_by_role("link", name=label)).to_be_visible()
+            expect(account.locator(".shell-profile").get_by_role("button", name="Log out")).to_be_visible()
+            expect(account.locator(".shell-identity strong")).to_be_visible()
+            expect(account.locator(".shell-identity small")).to_be_visible()
             collapsed_menu = account.evaluate("""() => {
                 const side = document.querySelector(".shell-sidebar").getBoundingClientRect();
-                const card = document.querySelector(".shell-profile").getBoundingClientRect();
+                const cardEl = document.querySelector(".shell-profile");
+                const card = cardEl.getBoundingClientRect();
+                const boxOf = (el) => {
+                    const box = el.getBoundingClientRect();
+                    const style = getComputedStyle(el);
+                    return {
+                        text: el.textContent.trim(),
+                        left: box.left, right: box.right, top: box.top, bottom: box.bottom,
+                        width: box.width, height: box.height,
+                        clientWidth: el.clientWidth, scrollWidth: el.scrollWidth,
+                        lineHeight: parseFloat(style.lineHeight) || 0,
+                    };
+                };
+                const identity = cardEl.querySelector(".shell-identity");
                 return {
                     sideLeft: side.left, sideRight: side.right, sideWidth: side.width,
-                    cardLeft: card.left, cardRight: card.right, cardWidth: card.width,
+                    cardLeft: card.left, cardRight: card.right, cardTop: card.top, cardBottom: card.bottom,
+                    cardWidth: card.width,
+                    name: boxOf(identity.querySelector("strong")),
+                    email: boxOf(identity.querySelector("small")),
+                    actions: [...cardEl.querySelectorAll("a span, button span")].map(boxOf),
                 };
             }""")
             self.assertGreater(collapsed_menu["cardLeft"], collapsed_menu["sideLeft"])
             self.assertLess(collapsed_menu["cardRight"], collapsed_menu["sideRight"])
             self.assertGreater(collapsed_menu["sideWidth"] - collapsed_menu["cardWidth"], 8)
             self.assertLess(collapsed_menu["cardWidth"], 76)
+
+            def inside_card(row):
+                self.assertGreaterEqual(row["left"], collapsed_menu["cardLeft"] - 0.5, row["text"])
+                self.assertLessEqual(row["right"], collapsed_menu["cardRight"] + 0.5, row["text"])
+                self.assertGreaterEqual(row["top"], collapsed_menu["cardTop"] - 0.5, row["text"])
+                self.assertLessEqual(row["bottom"], collapsed_menu["cardBottom"] + 0.5, row["text"])
+
+            inside_card(collapsed_menu["name"])
+            inside_card(collapsed_menu["email"])
+            self.assertGreaterEqual(collapsed_menu["name"]["width"], 32, collapsed_menu["name"])
+            self.assertGreater(collapsed_menu["name"]["lineHeight"], 0)
+            self.assertLessEqual(
+                collapsed_menu["name"]["height"],
+                collapsed_menu["name"]["lineHeight"] * 2.2,
+                collapsed_menu["name"],
+            )
+            self.assertGreaterEqual(collapsed_menu["email"]["width"], 32, collapsed_menu["email"])
+            self.assertLessEqual(
+                collapsed_menu["email"]["height"],
+                collapsed_menu["email"]["lineHeight"] * 1.4,
+                collapsed_menu["email"],
+            )
+            self.assertEqual(
+                [row["text"] for row in collapsed_menu["actions"]],
+                ["Account", "Security", "Log out"],
+            )
+            for row in collapsed_menu["actions"]:
+                inside_card(row)
+                self.assertLessEqual(row["scrollWidth"], row["clientWidth"] + 1, row)
+                self.assertGreater(row["width"], 24, row)
             account.keyboard.press("Escape")
             expect(account.locator(".shell-profile")).not_to_be_visible()
             account.get_by_role("button", name="Expand", exact=True).click()
@@ -451,8 +503,17 @@ class ShellBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
             self.assertEqual(cleared["shadow"], "none")
             account.keyboard.press("Escape")
             expect(account.locator("#scope-card")).not_to_be_visible()
+            expect(github).to_have_attribute("aria-pressed", "false")
             abos.click()
+            expect(account.locator("#scope-card")).to_be_visible()
+            expect(document).to_have_attribute("aria-pressed", "true")
+            expect(document).to_be_visible()
+            expect(abos).to_have_attribute("aria-pressed", "false")
+            expect(baseline).to_have_attribute("aria-pressed", "false")
+            expect(account.locator("#documents-files")).to_be_visible()
+            baseline.click()
             expect(abos).to_have_attribute("aria-pressed", "true")
+            expect(baseline).to_have_attribute("aria-pressed", "true")
             expect(document).to_have_attribute("aria-pressed", "false")
             assert_shared_segment(segment_styles())
             account.keyboard.press("Escape")

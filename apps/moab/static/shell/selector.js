@@ -435,7 +435,9 @@
       if (key) {
         const item = sources().find((source) => source.dataset.key === key && ready(source));
         if (item) item.click();
-      } else {
+      } else if (scopeSelect.querySelector('[data-scope-key]:not([data-scope-key=""])[aria-pressed="true"]')) {
+        // A pressed integration segment is a segment change, so ABOS data resets to the baseline.
+        // A document-only selection presses no segment: this pill only reopens the card. The in-card ABOS data row is the explicit reset.
         const baseline = document.getElementById("scope-baseline");
         if (baseline) baseline.click();
       }

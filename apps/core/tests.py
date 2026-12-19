@@ -107,6 +107,17 @@ class SkeletonBootTests(TestCase):
         self.assertNotIn("328px", card)
         self.assertIsNone(re.search(r"\[data-collapsed\] \.shell-profile \{", css))
         self.assertNotIn("16rem", card)
+        collapsed_identity = re.search(r"\[data-collapsed\] \.shell-identity \{([^}]*)\}", css).group(1)
+        self.assertIn("flex-direction: column", collapsed_identity)
+        self.assertIn("overflow-wrap: break-word", collapsed_identity)
+        collapsed_label = re.search(
+            r"\[data-collapsed\] \.shell-profile a span,\s*\[data-collapsed\] \.shell-profile button span \{([^}]*)\}",
+            css,
+        ).group(1)
+        self.assertIn("white-space: nowrap", collapsed_label)
+        self.assertIn("text-overflow: ellipsis", collapsed_label)
+        self.assertNotIn("16rem", collapsed_identity)
+        self.assertNotIn("16rem", collapsed_label)
         detail = re.search(r"\.shell-detail \{([^}]*)\}", css, re.S).group(1)
         self.assertIn("transform 280ms ease-out", detail)
         items = re.search(r"\.shell-profile a, \.shell-profile button \{([^}]*)\}", css).group(1)

@@ -1213,7 +1213,7 @@ export const renderers = {
               <li key={l.ref + i} className="moab-legend-item">
                 <span className={`moab-swatch ${swatch(i)}`} aria-hidden="true" />
                 <span className="moab-legend-name" title={l.ref}>{names[i]}</span>
-                {!l.series ? noData : l.series.empty ? <EmptyState icon="chart" heading="No points in this window yet" body="Readings in this time range will appear here." /> : (
+                {!l.series ? <span className="moab-muted">no data yet</span> : l.series.empty ? <span className="moab-muted">no points in this window yet</span> : (
                   <>
                     {latest ? <span className="moab-legend-latest">latest {quantity(latest.value, l.series.unit)}</span> : null}
                     <Provenance f={l} />
@@ -1434,7 +1434,7 @@ export const renderers = {
               ) : (
                 f.fact ? <span className="moab-muted">no longer open</span> : noData
               )}
-              <Provenance f={f} />
+              {f.fact ? <Provenance f={f} /> : null}
             </section>
           );
         })}

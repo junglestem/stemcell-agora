@@ -176,6 +176,17 @@
           this.show(event.key === "ArrowUp" ? "last" : "selected");
           return;
         }
+        // Native closed <select>: Home and End choose the first and last option
+        // without opening, and fire the same change path as a click.
+        if ((event.key === "Home" || event.key === "End") && !event.altKey && !event.ctrlKey && !event.metaKey) {
+          event.preventDefault();
+          if (!this.enabled.length) return;
+          const index = event.key === "Home" ? 0 : this.enabled.length - 1;
+          const item = this.enabled[index];
+          this.highlight = index;
+          this.commit(item.value);
+          return;
+        }
         // Native closed <select> typeahead: typing selects without opening.
         if (event.key.length === 1 && !event.altKey && !event.ctrlKey && !event.metaKey) {
           event.preventDefault();

@@ -552,6 +552,23 @@ class ShellBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
                 document.getElementById("display-palette").value = "standard";
             }""")
             expect(trigger).to_contain_text("Blue")
+            # Closed Home and End choose the last and first palette options
+            # and run the existing preference change handler. The menu stays closed.
+            trigger.focus()
+            self.assertEqual(account.locator("#display-palette").input_value(), "standard")
+            expect(account.locator("html")).to_have_attribute("data-palette", "standard")
+            account.keyboard.press("End")
+            self.assertEqual(account.locator("#display-palette").input_value(), "compact")
+            expect(trigger).to_contain_text("Teal")
+            expect(account.locator("html")).to_have_attribute("data-palette", "compact")
+            expect(palette.locator(".abos-dropdown-menu")).to_be_hidden()
+            expect(trigger).to_have_attribute("aria-expanded", "false")
+            account.keyboard.press("Home")
+            self.assertEqual(account.locator("#display-palette").input_value(), "standard")
+            expect(trigger).to_contain_text("Blue")
+            expect(account.locator("html")).to_have_attribute("data-palette", "standard")
+            expect(palette.locator(".abos-dropdown-menu")).to_be_hidden()
+            expect(trigger).to_have_attribute("aria-expanded", "false")
             trigger.focus()
             account.keyboard.press("ArrowDown")
             menu = account.locator(".abos-dropdown-menu:not([hidden])")

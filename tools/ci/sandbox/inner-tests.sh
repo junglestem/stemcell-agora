@@ -21,5 +21,5 @@ OIDC_RSA_PRIVATE_KEY="$(python manage.py generate_oidc_key)" python manage.py ch
 # Connect as the actual deployment logins on the sandbox's primary database.
 python tools/ci/verify_phase_a.py
 
-# Test suite (RBAC semantics, sync feed, issuer, break-glass, console, locations, outbox).
+# Test suite (RBAC semantics, issuer, break-glass, console, locations, outbox).
 python manage.py test --noinput

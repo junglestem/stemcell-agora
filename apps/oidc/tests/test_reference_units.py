@@ -1,4 +1,4 @@
-"""The read path for consumer stacks (issue #52; docs/units.md): `GET /sync/v1/reference/units`, authenticated like the identity feed."""
+"""The read path for consumer stacks (issue #52; docs/units.md): `GET /sync/v1/reference/units`."""
 import json
 import re
 from pathlib import Path
@@ -27,7 +27,7 @@ class ReferenceUnitsEndpointTests(TestCase):
         units.create_container(self.w.olive, self.w.acme, code="drum", name="Drum", unit="gal", default_amount="55")
         units.save_pattern(self.w.olive, self.w.acme, context="fill", unit="gal", container="drum", int_digits=3, scale=0, step="1", min_value="1", max_value="60")
 
-    def token(self, client_id="canopy-sync", scope="sync:read"):
+    def token(self, client_id="canopy-reference", scope="sync:read"):
         response = support.client_credentials(self.client, client_id, self.secrets[client_id], scope)
         self.assertEqual(response.status_code, 200, response.content)
         return response.json()["access_token"]
@@ -45,8 +45,8 @@ class ReferenceUnitsEndpointTests(TestCase):
         self.assertEqual(response["Cache-Control"], "private, no-cache")
 
     def test_every_sync_client_reads_the_same_document_whatever_its_audience(self):
-        moab = self.client.get(URL, **bearer(self.token("moab-sync"))).json()
-        canopy = self.client.get(URL, **bearer(self.token("canopy-sync"))).json()
+        moab = self.client.get(URL, **bearer(self.token("moab-reference"))).json()
+        canopy = self.client.get(URL, **bearer(self.token("canopy-reference"))).json()
         self.assertEqual(moab, canopy)
 
     def test_a_current_etag_gets_a_304_and_a_change_gets_the_new_document(self):
@@ -61,11 +61,9 @@ class ReferenceUnitsEndpointTests(TestCase):
         self.assertEqual(changed.json()["units"][0]["name"], "US gallon")
         self.assertNotEqual(changed["ETag"], first["ETag"])
 
-    def test_no_token_a_bad_token_or_the_wrong_scope_is_refused(self):
+    def test_no_token_a_bad_token_is_refused(self):
         self.assertEqual(self.client.get(URL).status_code, 401)
         self.assertEqual(self.client.get(URL, **bearer("garbage")).status_code, 401)
-        credentials_only = self.token("moab-sync", "sync:credentials")
-        self.assertEqual(self.client.get(URL, **bearer(credentials_only)).status_code, 401)
 
     def test_a_signed_in_users_token_is_not_a_credential_for_it(self):
         support.sign_in(self.client, "olive@acme.example")

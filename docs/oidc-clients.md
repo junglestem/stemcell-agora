@@ -11,9 +11,9 @@ Agora is the OIDC issuer and the **sole credential authority** for its own stack
 | `/userinfo/`, `/revoke_token/` | the identity of the user whose credentials were just validated (`sub`, `email`, `name`, `grants`, `tier`, `rights`); the app revokes the token once it has read it |
 | `/authorize/` | the superseded redirect flow: authorization code with **PKCE S256 only**; supports `prompt=login`, `prompt=none` and `max_age`. Still mounted for `web` clients; no app signs a user in through it |
 | `/backchannel/password-reset/request/`, `…/validate/`, `…/complete/` | **forgot password for an app's own login screen** (issue #40): a registered `login` client's server issues, checks and completes a reset; generic answers, code by email through the outbox. Contract: [consumer-contract.md](consumer-contract.md) section 9 |
-| `/sync/v1/feed` | the identity feed (initial sync and recovery), see [sync-feed.md](sync-feed.md). Changes are **pushed** to a sync client's `push_url`: [sync-push.md](sync-push.md) |
+| `/sync/v1/reference/units` | read-only units, containers and quantity patterns for a sync client with `sync:read`. See [units.md](units.md). |
 
-Deliberately **not** mounted: DOT's own management UI (a second identity write path), the device flow, introspection and RP-initiated logout (nothing in K1 uses them; machine consumers use the feed). Every RFC 9700 hardening gate in DOT is on, including hashed token storage at rest, **except the password-grant gate**, which is off by the owner's ruling (RFC 9700 §2.4 says the password grant must not be used). The exception is narrow: DOT lets only a client **registered** with that grant use it, and only `login` clients are (below); `oauth2_provider.W002` and DOT's per-request log line about it are silenced for that reason and nothing else is.
+Deliberately **not** mounted: DOT's own management UI (a second identity write path), the device flow, introspection and RP-initiated logout (nothing in K1 uses them). Every RFC 9700 hardening gate in DOT is on, including hashed token storage at rest, **except the password-grant gate**, which is off by the owner's ruling (RFC 9700 §2.4 says the password grant must not be used). The exception is narrow: DOT lets only a client **registered** with that grant use it, and only `login` clients are (below); `oauth2_provider.W002` and DOT's per-request log line about it are silenced for that reason and nothing else is.
 
 Discovery advertises exactly what is supported (RS256 only, response type `code`, PKCE `S256`, the claims below), so a relying party that trusts it cannot be led to an algorithm or flow Agora does not run.
 
@@ -23,9 +23,9 @@ A deactivated user is refused at the back-channel check and at refresh, and has 
 
 ## Declaring clients
 
-Moab's and Canopy's declarations (a login client, a web client and a sync client each) are ready to copy from [`deploy/oidc-clients.example.toml`](../deploy/oidc-clients.example.toml): replace `<stack>`; an unreplaced placeholder is refused. What those clients may rely on is pinned in [consumer-contract.md](consumer-contract.md).
+Moab's and Canopy's declarations (a login client and a web client each) are ready to copy from [`deploy/oidc-clients.example.toml`](../deploy/oidc-clients.example.toml): replace `<stack>`; an unreplaced placeholder is refused. What those clients may rely on is pinned in [consumer-contract.md](consumer-contract.md).
 
-A stack's clients are a TOML file, `OIDC_CLIENTS_FILE`, applied by `manage.py sync_oidc_clients` on every deploy. The file holds **no secret**.
+The retired `moab-sync` and `canopy-sync` entries are skipped if they still appear in the deployed file. A stack's clients are declared in a TOML file, `OIDC_CLIENTS_FILE`, applied by `manage.py sync_oidc_clients` on every deploy. The file holds **no secret**.
 
 ```toml
 [[clients]]
@@ -42,20 +42,19 @@ audience = "moab"                # a catalog module with audience = true; the to
 redirect_uris = ["https://moab.acme.jstem.io/oidc/callback/"]      # a plain origin and path (no placeholders); https only outside DEBUG; exact match
 
 [[clients]]
-id = "moab-sync"
-name = "Moab identity cache"
-kind = "sync"                    # a machine client: client credentials, for the identity feed
+id = "example-reference"
+name = "Units reference reader"
+kind = "sync"                    # a machine client: client credentials, for reference data
 audience = "moab"
-scopes = ["sync:read", "sync:credentials"]   # default for sync; omit sync:credentials for a client with no cached login
+scopes = ["sync:read"]   # default for sync
 ```
 
-A `sync` client may also declare `push_url = "https://canopy.acme.jstem.io/sync/push/"` to subscribe to pushed identity changes ([sync-push.md](sync-push.md)): https, a DNS name under `.jstem.io`, a plain path (no address, query or credentials), on a client that holds `sync:read`. The URL is the only way to subscribe and holds no secret (pushes are signed with the issuer key, so nothing is shared). Dropping it switches the subscription off; changing it keeps the consumer's cursor.
 
-A `login` client takes no `redirect_uris` and no `push_url`; its grant (`password`) is fixed by its kind, as a `web` client's is the code flow and a `sync` client's is client credentials, so each kind can use only its own grant. A `web` or `login` client's scopes are within `openid profile email` (default all three); a `sync` client's within `sync:read sync:credentials`. A bad declaration fails the whole apply, naming the client; nothing is half-applied.
+A `login` client takes no `redirect_uris`; its grant (`password`) is fixed by its kind, as a `web` client's is the code flow and a `sync` client's is client credentials, so each kind can use only its own grant. A `web` or `login` client's scopes are within `openid profile email` (default all three); a `sync` client's limited to `sync:read`. A bad declaration fails the whole apply, naming the client; nothing is half-applied.
 
 ## Secrets
 
-- A new client's secret is **generated once and printed once** by `sync_oidc_clients`, to be placed in the vault, **or** supplied up front through `OIDC_CLIENT_SECRET_<ID>` (the id upper-cased, `-` becomes `_`, for example `OIDC_CLIENT_SECRET_MOAB_SYNC`).
+- A new client's secret is **generated once and printed once** by `sync_oidc_clients`, to be placed in the vault, **or** supplied up front through `OIDC_CLIENT_SECRET_<ID>` (the id upper-cased, `-` becomes `_`, for example `OIDC_CLIENT_SECRET_EXAMPLE_REFERENCE`).
 - Re-running the sync never changes an existing secret. Rotation is explicit: `sync_oidc_clients --rotate <id>` (prints the new secret once) or the break-glass console ([breakglass.md](breakglass.md)). The old secret stops working at once; roll the new one into the client first if downtime matters.
 - **Deploy hooks use `--vault-only`**: a new client without its `OIDC_CLIENT_SECRET_<ID>` is refused instead of generated, so a secret is never printed into a retained log. The Render pre-deploy command does this.
 - Secrets are stored hashed in the database. They exist in plaintext only in the vault and in the client's own environment.
@@ -81,19 +80,19 @@ Same client authentication as `/token/` (DOT's own check of the stored secret ha
 
 - **Request** looks the account up by email, and only for an **active** account **in the client's audience reach** (the same entitlement as the credential check) creates a `ResetCode` and **commits one outbox row** carrying the code. The answer is `202 accepted` in every case, throttled or not. Nothing is sent from the request; the outbox's drain sends it.
 - A code is eight characters from a 32-letter alphabet, kept only as an HMAC-SHA256 of (user, audience, code) under the secret key, single use, **30 minutes** (`AGORA_RESET_CODE_MINUTES`), bound to the audience of the client that asked, dead after **5 wrong guesses**, and voided by a newer code or by a completed reset. Wrong guesses also count against the account's throttle (`reset-code-guess`, per account only, the project's usual 8 in 15 minutes); requests count in `reset-code-request`. A blocked account gets the ordinary refusal even for the right code.
-- **Complete** verifies, runs Django's password validators (a refusal does not spend the code), sets the password through `apps.accounts.services`, voids the account's other codes, and clears its failed-sign-in counts. The password change reaches consumers' caches through the feed trigger like any other.
+- **Complete** verifies, runs Django's password validators (a refusal does not spend the code), sets the password through `apps.accounts.services`, voids the account's other codes, and clears its failed-sign-in counts.
 
 ## Relying-party notes (for Moab and Canopy)
 
-- One issuer URL: the public FQDN is what `iss` must equal, where the browser is sent, **and** where back-channel calls to `/token/`, `/userinfo/`, the JWKS and the feed go. A stack-internal address is not an option: the allowed hosts are the issuer's, so any other `Host` is refused with `400`.
-- The relying party creates no users on first login: it identifies a `sub`, takes `tier` and `rights` from `/userinfo/` for the sign-in itself, and reads the rest from its feed cache ([sync-feed.md](sync-feed.md)). Authorization is `node_id in rights[verb]`.
+- One issuer URL: the public FQDN is what `iss` must equal, where the browser is sent, **and** where back-channel calls to `/token/`, `/userinfo/`, the JWKS go. A stack-internal address is not an option: the allowed hosts are the issuer's, so any other `Host` is refused with `400`.
+- The relying party creates no users on first login: it identifies a `sub`, takes `tier` and `rights` from `/userinfo/` for the sign-in itself,. Authorization is `node_id in rights[verb]`.
 
 ## Bringing Moab and Canopy up on a stack (owner steps)
 
 These need the Render workspace and the vault, so they are the owner's, not a script's. They follow the first deployment (issue #7) and use only what [deploy.md](deploy.md) already sets up.
 
-1. **Declaration file.** Copy [`deploy/oidc-clients.example.toml`](../deploy/oidc-clients.example.toml), replace `<stack>`, and add it to `agora-web` as a Render secret file. Set `OIDC_CLIENTS_FILE` to its path (Render mounts secret files under `/etc/secrets/`). Not ready for Moab yet (it is paused)? Delete the `moab-login`, `moab` and `moab-sync` blocks from your copy and add them back at the Moab cutover; nothing else changes.
-2. **Secrets.** The pre-deploy hook runs `sync_oidc_clients --vault-only`, which refuses a new client whose secret is not supplied. Generate one per declared client (`python -c "import secrets; print(secrets.token_urlsafe(48))"`), vault each, and set them on `agora-web`: `OIDC_CLIENT_SECRET_CANOPY_LOGIN`, `OIDC_CLIENT_SECRET_CANOPY`, `OIDC_CLIENT_SECRET_CANOPY_SYNC` (and `OIDC_CLIENT_SECRET_MOAB_LOGIN`, `OIDC_CLIENT_SECRET_MOAB`, `OIDC_CLIENT_SECRET_MOAB_SYNC`). The same value goes into the matching app's own environment: the login client's secret for the app server's back-channel sign-in check, the sync client's for the feed worker (the web client's secret is for the superseded redirect flow and is not needed by an app that has dropped it).
+1. **Declaration file.** Copy [`deploy/oidc-clients.example.toml`](../deploy/oidc-clients.example.toml), replace `<stack>`, and add it to `agora-web` as a Render secret file. Set `OIDC_CLIENTS_FILE` to its path (Render mounts secret files under `/etc/secrets/`). Not ready for Moab yet (it is paused)? Delete the `moab-login` and `moab` blocks from your copy and add them back at the Moab cutover; nothing else changes.
+2. **Secrets.** The pre-deploy hook runs `sync_oidc_clients --vault-only`, which refuses a new client whose secret is not supplied. Generate one per declared client (`python -c "import secrets; print(secrets.token_urlsafe(48))"`), vault each, and set them on `agora-web`: `OIDC_CLIENT_SECRET_CANOPY_LOGIN`, `OIDC_CLIENT_SECRET_CANOPY` (and `OIDC_CLIENT_SECRET_MOAB_LOGIN`, `OIDC_CLIENT_SECRET_MOAB`). The same value goes into the matching app's own environment: the login client's secret for the app server's back-channel sign-in check (the web client's secret is for the superseded redirect flow and is not needed by an app that has dropped it).
 3. **Deploy**, then check the result from the Render shell: `manage.py shell -c "from apps.oidc import services; print([(c['client_id'], c['kind'], c['audience'], c['redirect_uris']) for c in services.list_clients()])"` lists the six clients (and the callbacks of the two `web` ones).
 4. **Prove it** with a throwaway test user holding one role in the audience (created in the console), from anywhere that reaches the issuer:
 
@@ -104,5 +103,4 @@ These need the Render workspace and the vault, so they are the owner's, not a sc
    ```
 
    All checks must pass; it writes nothing in Agora. Deactivate the test user afterwards.
-5. **Push** (after the app has deployed its receiver; [sync-push.md](sync-push.md)): uncomment the app's `push_url` line in the declaration copy and replace `<stack>`, deploy, then check from the Render shell: `manage.py push_status` shows the consumer's reported cursor against the head, and `last ok` advances at least every 60 s (the heartbeat). A subscription to a receiver that is not there yet only produces failed deliveries (retried at most every minute, harmless). The push worker (`agora-push`) must be running; the cached-login freshness limit is `CACHED_LOGIN_MAX_AGE_SECONDS` (default 28800, eight hours) in the Blueprint's shared env group.
-6. A **client secret rotation** later is `sync_oidc_clients --rotate <id>` (or the break-glass console); roll the new value into the app first if downtime matters (section above).
+5. A **client secret rotation** later is `sync_oidc_clients --rotate <id>` (or the break-glass console); roll the new value into the app first if downtime matters (section above).

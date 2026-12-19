@@ -16,7 +16,6 @@ from apps.accounts import services as accounts
 from apps.tenancy import services as tenancy
 from apps.units import services as units
 
-from . import feedpage
 from .claims import claims_for
 from .claims import entitled as in_reach
 from .models import ClientProfile
@@ -101,38 +100,9 @@ def _unauthorized(error="invalid_token", status=401):
 
 
 @require_safe
-def sync_feed(request):
-    """The ruling-5 identity feed: one-directional, authenticated, pull-based. Agora is the only writer; a client app consumes this into a
-    read-only local cache (contract: docs/sync-feed.md).
-
-    Auth: an OAuth client-credentials token. `sync:read` carries identity and effective grants for the caller's audience;
-    `sync:credentials` additionally releases password hashes (ruling 5a), and only for active users who hold access in that audience.
-    Paging is by change position: `after` (exclusive cursor) in, `next_cursor` out. Each response carries the CURRENT state of every
-    entity that changed in the page, so replaying any page is harmless."""
-    valid, r = get_oauthlib_core().verify_request(request, scopes=["sync:read"])
-    if not valid:
-        return _unauthorized()
-    profile = ClientProfile.objects.filter(application_id=r.client.pk).first()
-    if profile is None or profile.kind != ClientProfile.SYNC:
-        return _unauthorized("insufficient_scope", 403)
-    try:
-        after = int(request.GET.get("after", 0))
-        limit = int(request.GET.get("limit", feedpage.FEED_PAGE_MAX))
-        if after < 0:
-            raise ValueError
-    except ValueError:
-        return _unauthorized("invalid_request", 400)
-    with_hashes = "sync:credentials" in r.scopes
-
-    response = JsonResponse(feedpage.build_page(profile, after, limit, with_hashes=with_hashes))
-    response["Cache-Control"] = "no-store"
-    return response
-
-
-@require_safe
 def sync_reference(request):
     """Agora-provided reference data for a consumer stack: units, containers and quantity patterns (issue #52; contract: docs/units.md).
-    Read-only, whole-document, pull. Same client authentication as the identity feed: a registered sync client with `sync:read`. The body is
+    Read-only, whole-document, pull. Requires a registered sync client with `sync:read`. The body is
     the deployment's tenant's current data; its `etag` (also the ETag header) changes exactly when the data does, so a consumer revalidates
     with If-None-Match and takes a 304 when nothing changed. A consumer never writes these; they are authored in Agora."""
     valid, r = get_oauthlib_core().verify_request(request, scopes=["sync:read"])

@@ -1,6 +1,6 @@
-"""Option A (owner ruling, Dec 9, 2026; docs/schema/claims-v1.md): the effective tier and rights ride the claims and the feed.
+"""Option A (owner ruling, Dec 9, 2026; docs/schema/claims-v1.md): the effective tier and rights ride the claims.
 
-One builder (`apps.oidc.claims.ClaimsBuilder`) feeds the ID token, /userinfo and the feed row, so these tests check the builder against the
+One builder (`apps.oidc.claims.ClaimsBuilder`) feeds the ID token and /userinfo, so these tests check the builder against the
 permission model and then check that every carrier says the same thing and that entitlement follows the audience's reach."""
 from django.test import TestCase
 
@@ -13,18 +13,8 @@ from config import testkit
 from config.testkit import ADDRESS, member
 
 from . import support
-from .support import ReferenceCache, with_issuer_key
+from .support import with_issuer_key
 from .test_backchannel import LOGIN_CLIENTS, validate
-
-
-CANOPY_WITH_CREDENTIALS = """
-[[clients]]
-id = "canopy-creds"
-name = "Canopy identity cache with login data"
-kind = "sync"
-audience = "canopy"
-scopes = ["sync:read", "sync:credentials"]
-"""
 
 
 def ids(*nodes):
@@ -53,17 +43,10 @@ class OptionAWorld(TestCase):
         self.secrets = support.register_clients()
         from apps.oidc import clients
 
-        self.secrets.update({a.client_id: a.secret for a in clients.apply(clients.parse(LOGIN_CLIENTS + CANOPY_WITH_CREDENTIALS))})
+        self.secrets.update({a.client_id: a.secret for a in clients.apply(clients.parse(LOGIN_CLIENTS))})
 
     def claim(self, user, audience):
         return claims_for(user, audience)
-
-    def sync_token_for(self, client_id):
-        scope = "sync:read sync:credentials" if client_id != "canopy-sync" else "sync:read"  # the shared fixture's Canopy cache holds no credentials
-        response = support.client_credentials(self.client, client_id, self.secrets[client_id], scope)
-        self.assertEqual(response.status_code, 200, response.content)
-        return response.json()["access_token"]
-
 
 class TierAndRightsByAudienceTests(OptionAWorld):
     def test_the_tenant_owner_and_the_tenant_administrator_are_in_both_audiences_view_only(self):
@@ -175,10 +158,6 @@ class StoredAppRolesTests(OptionAWorld):
             claims = self.claim(legacy, audience)
             self.assertIn(role, claims["grants"])  # still read, for a consumer that has not moved
             self.assertEqual((claims["tier"], claims["rights"]), ("", {}), audience)
-        cache = ReferenceCache()
-        cache.pull(self.client, self.sync_token("moab-sync"))
-        self.assertIsNone(cache.users[str(legacy.pk)]["password_hash"])
-        self.assertIsNone(cache.login("legacy@acme.example", testkit.PASSWORD))
         self.assertEqual(validate(self.client, "moab-login", self.secrets["moab-login"], "legacy@acme.example", testkit.PASSWORD).status_code, 400)
 
     def test_a_stored_row_does_not_widen_the_nodes_of_a_tier(self):
@@ -188,40 +167,24 @@ class StoredAppRolesTests(OptionAWorld):
         self.assertEqual(self.claim(self.cuser, "moab")["rights"], before)
         self.assertEqual(before, {"view": ids(self.dock.node)})
 
-    def sync_token(self, client_id):
-        return self.sync_token_for(client_id)
-
-
 class EveryCarrierSaysTheSameTests(OptionAWorld):
-    def sync_token(self, client_id):
-        response = support.client_credentials(self.client, client_id, self.secrets[client_id], "sync:read")
-        self.assertEqual(response.status_code, 200, response.content)
-        return response.json()["access_token"]
-
-    def test_the_id_token_userinfo_and_the_feed_row_carry_the_same_tier_and_rights(self):
+    def test_the_id_token_and_userinfo_carry_the_same_tier_and_rights(self):
         for email, audience in (("olive@acme.example", "canopy"), ("olive@acme.example", "moab"), ("mia@acme.example", "moab"), ("cy@eagle.example", "moab")):
             self.client.logout()
             support.sign_in(self.client, email)
             token = support.login_and_tokens(self.client, email, audience, self.secrets)
             claims = support.verified_claims(self.client, token["id_token"])
             info = self.client.get("/userinfo/", **support.bearer(token["access_token"])).json()
-            cache = ReferenceCache()
-            cache.pull(self.client, self.sync_token(f"{audience}-sync"))
-            row = cache.claims(claims["sub"])
             self.assertTrue(claims["tier"], email)
             for key in ("tier", "rights", "grants"):
-                self.assertEqual((info[key], row[key]), (claims[key], claims[key]), (email, audience, key))
+                self.assertEqual(info[key], claims[key], (email, audience, key))
 
-    def test_a_user_outside_the_audiences_reach_carries_an_empty_tier_and_empty_rights_in_every_carrier(self):
+    def test_a_user_outside_the_audiences_reach_carries_an_empty_tier_and_empty_rights_in_the_id_token(self):
         support.sign_in(self.client, "mia@acme.example")
         # a site manager is not a Canopy user: the web client would sign them in (the session is Agora's), the claims say nothing about reach
         token = support.login_and_tokens(self.client, "mia@acme.example", "canopy", self.secrets)
         claims = support.verified_claims(self.client, token["id_token"])
         self.assertEqual((claims["tier"], claims["rights"], claims["grants"]), ("", {}, {}))
-        cache = ReferenceCache()
-        cache.pull(self.client, self.sync_token("canopy-sync"))
-        row = cache.users[str(self.mgr.pk)]
-        self.assertEqual((row["tier"], row["rights"], row["password_hash"]), ("", {}, None))
 
     def test_discovery_advertises_the_new_claims(self):
         supported = self.client.get("/.well-known/openid-configuration").json()["claims_supported"]
@@ -238,15 +201,6 @@ class EntitlementFollowsReachTests(OptionAWorld):
             for audience in ("canopy", "moab"):
                 status = validate(self.client, f"{audience}-login", self.secrets[f"{audience}-login"], email, testkit.PASSWORD).status_code
                 self.assertEqual(status, 200 if (email, audience) in accepted else 400, (email, audience))
-
-    def test_the_credential_in_the_feed_follows_reach_and_an_empty_grants_map_does_not_withhold_it(self):
-        for audience, hashed in (("canopy", {"olive@acme.example", "adam@acme.example"}),
-                                 ("moab", {"olive@acme.example", "adam@acme.example", "mia@acme.example", "uma@acme.example", "cam@eagle.example", "cy@eagle.example"})):
-            cache = ReferenceCache()
-            cache.pull(self.client, self.sync_token_for(f"{audience}-sync" if audience == "moab" else "canopy-creds"))
-            with_hash = {u["email"] for u in cache.users.values() if u["password_hash"]}
-            self.assertEqual(with_hash & {u.email for u in (self.w.olive, self.admin, self.mgr, self.user, self.cmgr, self.cuser, self.nobody)}, hashed, audience)
-            self.assertEqual(cache.users[str(self.w.olive.pk)]["grants"], {})  # no grants, and still entitled
 
     def test_the_reset_endpoint_follows_reach(self):
         from apps.outbox.models import OutboxMessage

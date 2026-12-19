@@ -31,11 +31,11 @@ KERNEL = """
     oauth2_provider_idtoken oauth2_provider_refreshtoken oauth2_provider_devicegrant breakglass_breakglassaccount
     core_loginattempt locations_location logs_logentry
     notifications_notificationevent notifications_notificationoptin
-    oidc_clientprofile oidc_feedstate oidc_pushendpoint outbox_outboxmessage
+    oidc_clientprofile outbox_outboxmessage
     rules_decisiondefinition tenancy_orgnode tenancy_tenant units_container units_pattern units_unit
     workflow_processdefinition workflow_processinstance
 """.split()
-AUDIT = "access_auditentry breakglass_breakglassevent oidc_feedchange workflow_advancereceipt".split()
+AUDIT = "access_auditentry breakglass_breakglassevent workflow_advancereceipt".split()
 REGISTRY = """
     registry_metric registry_device_type registry_device registry_gateway registry_sensor
     registry_twin registry_twin_threshold
@@ -179,8 +179,6 @@ def apply_grants(connection):
         # Keep ownership for DDL while stripping the owner's ordinary secret-read privileges.
         cursor.execute("REVOKE ALL ON TABLE collector_secret.oauth_token FROM agora_migrate")
         cursor.execute("REVOKE ALL ON SCHEMA collector_secret FROM agora_migrate")
-        cursor.execute("REVOKE EXECUTE ON FUNCTION public.agora_feed_touch(text, uuid) FROM PUBLIC")
-        cursor.execute("GRANT EXECUTE ON FUNCTION public.agora_feed_touch(text, uuid) TO agora_app")
 
 
 def require(condition, message):

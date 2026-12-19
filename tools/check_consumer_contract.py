@@ -1,5 +1,5 @@
 """Check a live Agora against the consumer contract (docs/consumer-contract.md) the way a client app uses it. HTTP only: no database
-access and no Agora code, so it runs from a client's side too. It writes nothing in Agora (it signs a user in and pulls the feed).
+access and no Agora code, so it runs from a client's side too. It writes nothing in Agora (it signs a user in).
 
     python tools/check_consumer_contract.py --base-url https://agora.<stack>.jstem.io --audience canopy \
         --redirect-uri https://canopy.<stack>.jstem.io/oidc/callback/
@@ -8,7 +8,6 @@ access and no Agora code, so it runs from a client's side too. It writes nothing
 Secrets come from the environment only, never arguments:
     CONTRACT_LOGIN_SECRET   the audience's login client secret (`canopy-login` / `moab-login`): the back-channel credential check
     CONTRACT_WEB_SECRET     the audience's web client secret (`canopy` / `moab`; the superseded redirect flow)
-    CONTRACT_SYNC_SECRET    its sync client secret (`canopy-sync` / `moab-sync`), declared with sync:credentials
     CONTRACT_USER_EMAIL, CONTRACT_USER_PASSWORD   an ACTIVE user this audience reaches (Option A: the tenant owner, or for Moab any tier with read access)
 Exit status 1 when any check fails.
 """
@@ -17,7 +16,6 @@ import base64
 import hashlib
 import json
 import os
-import re
 import secrets
 import sys
 from http.cookies import SimpleCookie
@@ -33,15 +31,6 @@ def check(name, ok, evidence=""):
     RESULTS.append(bool(ok))
     print(f"[{'PASS' if ok else 'FAIL'}] {name}" + (f"  ({evidence})" if evidence else ""), flush=True)
     return bool(ok)
-
-
-def pbkdf2_ok(password: str, encoded: str) -> bool:
-    """Django's `pbkdf2_sha256$iterations$salt$b64hash`, verified with the standard library (the only algorithm Agora issues)."""
-    algo, iterations, salt, digest = encoded.split("$")
-    if algo != "pbkdf2_sha256":
-        return False
-    raw = hashlib.pbkdf2_hmac("sha256", password.encode(), salt.encode(), int(iterations))
-    return secrets.compare_digest(base64.b64encode(raw).decode(), digest)
 
 
 class Agora:
@@ -78,7 +67,7 @@ def main() -> int:
     ap.add_argument("--audience", required=True, choices=["canopy", "moab"])
     ap.add_argument("--redirect-uri", required=True, help="the redirect URI registered for the web client")
     args = ap.parse_args()
-    env = {k: os.environ.get(k, "") for k in ("CONTRACT_LOGIN_SECRET", "CONTRACT_WEB_SECRET", "CONTRACT_SYNC_SECRET", "CONTRACT_USER_EMAIL", "CONTRACT_USER_PASSWORD")}
+    env = {k: os.environ.get(k, "") for k in ("CONTRACT_LOGIN_SECRET", "CONTRACT_WEB_SECRET", "CONTRACT_USER_EMAIL", "CONTRACT_USER_PASSWORD")}
     missing = [k for k, v in env.items() if not v]
     if missing:
         print("missing environment: " + ", ".join(missing), file=sys.stderr)
@@ -149,38 +138,6 @@ def main() -> int:
     check("refresh: replaying the old token is refused (invalid_grant)", replay.status_code == 400 and replay.json().get("error") == "invalid_grant")
     bad = agora.call("POST", path(doc["token_endpoint"]), {"grant_type": "authorization_code", "code": "x", "client_id": aud, "client_secret": "not-the-secret"})
     check("token: a wrong client secret is invalid_client (401)", bad.status_code == 401 and bad.json().get("error") == "invalid_client")
-
-    # 3. the feed: client credentials, a full pull, the same grants as the token, a cached login that needs no Agora
-    s = agora.call("POST", path(doc["token_endpoint"]), {"grant_type": "client_credentials", "client_id": f"{aud}-sync", "client_secret": env["CONTRACT_SYNC_SECRET"], "scope": "sync:read sync:credentials"})
-    check("feed: client-credentials token for the sync client", s.status_code == 200, s.status_code)
-    auth, cursor, pages, users, epoch = {"Authorization": f"Bearer {s.json()['access_token']}"}, 0, 0, {}, None
-    while True:
-        page = agora.call("GET", "/sync/v1/feed", params={"after": cursor, "limit": 500}, headers=auth).json()
-        pages += 1
-        if pages == 1:
-            check("feed: version 1, issuer and audience echoed", (page["version"], page["issuer"], page["audience"]) == (1, issuer, aud), (page["version"], page["audience"]))
-            check("feed: the page names the position it follows (`after`), which the apply rule and the push rely on", page.get("after") == 0, page.get("after"))
-            policy = page.get("policy", {})
-            check("feed: `policy.cached_login_max_age_seconds` is a positive integer (the provisioned cached-login limit)",
-                  isinstance(policy.get("cached_login_max_age_seconds"), int) and policy["cached_login_max_age_seconds"] > 0, policy)
-        epoch = page["epoch"]
-        users.update({u["sub"]: u for u in page["users"]})
-        done = not page["has_more"] or page["next_cursor"] == cursor
-        cursor = page["next_cursor"]  # the cursor is where the last page ended, also when it was the last
-        if done:
-            break
-    me = users.get(claims["sub"], {})
-    check("feed: the user's grants equal the ID token's (one builder)", me.get("grants") == claims["grants"])
-    check("feed: only this audience's roles, never agora.*", all(r.startswith(aud + ".") for u in users.values() for r in u["grants"]))
-    check("feed: the user's tier and rights equal the ID token's (one builder)", (me.get("tier"), me.get("rights")) == (claims.get("tier"), claims.get("rights")))
-    check("feed: a cached login works from the cache alone (PBKDF2-SHA256)", bool(me.get("password_hash")) and pbkdf2_ok(env["CONTRACT_USER_PASSWORD"], me["password_hash"]))
-    check("feed: a wrong password does not", not pbkdf2_ok("not the password", me.get("password_hash", "pbkdf2_sha256$1$x$y")))
-    check("feed: only entitled active users carry a hash", all(u["password_hash"] is None for u in users.values() if not (u["is_active"] and u["tier"] is not None)))
-    check("feed: stable epoch and head >= cursor", bool(epoch) and page["head"] >= cursor)
-    follow = agora.call("GET", "/sync/v1/feed", params={"after": cursor, "limit": 500}, headers=auth).json()
-    check("feed: a page after the cursor is empty and follows it (after == next_cursor == the cursor)", (follow["after"], follow["next_cursor"], follow["users"]) == (cursor, cursor, []), (follow["after"], follow["next_cursor"]))
-    check("feed: a user's access token is not a feed credential", agora.call("GET", "/sync/v1/feed", headers={"Authorization": f"Bearer {token['access_token']}"}).status_code == 401)
-    check("feed: no token is 401", agora.call("GET", "/sync/v1/feed").status_code == 401)
 
     failed = RESULTS.count(False)
     print(f"\n{len(RESULTS) - failed}/{len(RESULTS)} checks passed")

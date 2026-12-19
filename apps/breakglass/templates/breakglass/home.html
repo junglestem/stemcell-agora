@@ -11,7 +11,6 @@
   <tr><th>Token lifetime</th><td>{{ triage.token_seconds }} s</td></tr>
   <tr><th>Clients registered</th><td>{{ triage.clients_registered }}{% if triage.clients_declared_missing %}; declared but missing: {{ triage.clients_declared_missing|join:", " }}{% endif %}{% if triage.clients_undeclared %}; registered but not declared: {{ triage.clients_undeclared|join:", " }}{% endif %}</td></tr>
   {% if triage.declaration_error %}<tr><th>Declaration file</th><td><strong>{{ triage.declaration_error }}</strong></td></tr>{% endif %}
-  <tr><th>Identity feed head</th><td>{{ triage.feed_head }}</td></tr>
   <tr><th>Email outbox</th><td>{{ outbox_pending }} waiting, {{ outbox_dead }} abandoned</td></tr>
   <tr><th>Break-glass password</th><td>{% if status.rotation_required %}<strong>awaiting rotation</strong> (manage.py rotate_breakglass){% else %}current{% endif %}</td></tr>
 </table>

@@ -92,7 +92,7 @@ class ResetCoordinationTests(TestCase):
 
     # --- who may call -----------------------------------------------------------------------------------------------------------
     def test_only_a_registered_login_client_may_call(self):
-        for client_id in ("canopy", "canopy-sync", "nobody"):  # web, sync, unregistered
+        for client_id in ("canopy", "canopy-reference", "nobody"):  # web, sync, unregistered
             for path in (REQUEST, VALIDATE, COMPLETE):
                 response = self.call(path, client_id=client_id, email="ann@acme.example", code="ABCD-EFGH", new_password=NEW_PASSWORD)
                 self.assertEqual((response.status_code, response.json()), (401, {"error": "invalid_client"}), (client_id, path))

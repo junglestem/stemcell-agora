@@ -34,7 +34,7 @@ One JSON object per line on the `relay.submissions` logger (stdout, in Render's 
 
 ## Environment surface
 
-Everything the relay reads. `GRAPH_EMAIL_*` is declared on this service only: not on `agora-web`, `agora-push` or `agora-outbox`, and in no env group (`config/test_render_blueprint.py` enforces it, and `config/test_relay_boundary.py` keeps Graph code and names out of `apps/` and `config/`).
+Everything the relay reads. `GRAPH_EMAIL_*` is declared on this service only: not on `agora-web` or `agora-outbox`, and in no env group (`config/test_render_blueprint.py` enforces it, and `config/test_relay_boundary.py` keeps Graph code and names out of `apps/` and `config/`).
 
 | Name | Required | |
 | --- | --- | --- |

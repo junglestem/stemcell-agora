@@ -18,9 +18,25 @@ from .support import CLIENTS_TOML, with_issuer_key
 class ParseTests(SimpleTestCase):
     def test_a_valid_declaration_parses(self):
         declared = clients.parse(CLIENTS_TOML)
-        self.assertEqual([d.id for d in declared], ["moab", "canopy", "moab-sync", "canopy-sync"])
+        self.assertEqual([d.id for d in declared], ["moab", "canopy", "moab-reference", "canopy-reference"])
         self.assertEqual(declared[3].scopes, ("sync:read",))
         self.assertEqual(declared[0].scopes, ("openid", "profile", "email"))
+
+    def test_a_deployed_file_with_old_identity_subscriptions_still_parses(self):
+        legacy = """
+[[clients]]
+id = "moab-sync"
+kind = "sync"
+audience = "moab"
+scopes = ["sync:read", "sync:credentials"]
+push_url = "https://moab.acme.jstem.io/sync/push/"
+
+[[clients]]
+id = "canopy-sync"
+kind = "sync"
+audience = "canopy"
+"""
+        self.assertEqual(clients.parse(CLIENTS_TOML + legacy), clients.parse(CLIENTS_TOML))
 
     def test_bad_declarations_are_refused(self):
         bad = {
@@ -44,7 +60,7 @@ class ApplyTests(TestCase):
         applied = clients.apply(clients.parse(CLIENTS_TOML))
         self.assertTrue(all(a.created and a.secret for a in applied))
         self.assertEqual(len({a.secret for a in applied}), 4)  # unique per client
-        profile = ClientProfile.objects.get(application__client_id="moab-sync")
+        profile = ClientProfile.objects.get(application__client_id="moab-reference")
         self.assertEqual((profile.kind, profile.audience, profile.application.authorization_grant_type), ("sync", "moab", "client-credentials"))
         self.assertTrue(profile.application.skip_authorization)
         self.assertEqual(profile.application.algorithm, "RS256")
@@ -58,12 +74,12 @@ class ApplyTests(TestCase):
         self.assertTrue(check_password(first["moab"], Application.objects.get(client_id="moab").client_secret))
 
     def test_a_deployment_may_supply_the_secret_through_the_environment(self):
-        with mock.patch.dict(os.environ, {"OIDC_CLIENT_SECRET_MOAB_SYNC": "vault-supplied-secret-value-0123456789"}):
+        with mock.patch.dict(os.environ, {"OIDC_CLIENT_SECRET_MOAB_REFERENCE": "vault-supplied-secret-value-0123456789"}):
             applied = {a.client_id: a for a in clients.apply(clients.parse(CLIENTS_TOML))}
-        self.assertIsNone(applied["moab-sync"].secret)  # the vault already has it; it is not echoed
+        self.assertIsNone(applied["moab-reference"].secret)  # the vault already has it; it is not echoed
         from oauth2_provider.models import Application
 
-        self.assertTrue(check_password("vault-supplied-secret-value-0123456789", Application.objects.get(client_id="moab-sync").client_secret))
+        self.assertTrue(check_password("vault-supplied-secret-value-0123456789", Application.objects.get(client_id="moab-reference").client_secret))
 
     def test_changing_the_declaration_updates_redirects_but_not_the_secret(self):
         clients.apply(clients.parse(CLIENTS_TOML))
@@ -93,7 +109,7 @@ class ApplyTests(TestCase):
             with self.assertRaises(clients.ClientConfigError, msg=str(bad)):
                 services.set_redirect_uris("moab", bad)
         with self.assertRaises(clients.ClientConfigError):
-            services.set_redirect_uris("moab-sync", ["https://x.example/cb"])  # sync clients take none
+            services.set_redirect_uris("moab-reference", ["https://x.example/cb"])  # sync clients take none
 
     def test_the_sync_command_applies_the_declaration_file_and_prints_secrets_once(self):
         import tempfile

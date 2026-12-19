@@ -4,9 +4,9 @@ The suite standard: Django local authentication stays enabled in every app, and 
 
 ## What it is, and is not
 
-- A row in `breakglass_breakglassaccount`, **not** a user: no tenant membership, no grants, no entry in the identity feed, and the app's `breakglass` module imports nothing of users, access, tenancy or locations (an import-linter contract).
+- A row in `breakglass_breakglassaccount`, **not** a user: no tenant membership, no grants, and the app's `breakglass` module imports nothing of users, access, tenancy or locations (an import-linter contract).
 - Its path is `BREAKGLASS_LOGIN_PATH` (default `local-access`, so `/local-access/login/`), configured, linked from nowhere, absent from every page and from robots. Set a different value per deployment; it is obscurity on top of, not instead of, the controls below.
-- Scope: a **triage page** (is the signing key valid, are declared clients registered, is the database up, the feed head: counts and booleans, no identity data) and **repair of this app's own OIDC configuration**: rotate a client's secret and set a client's redirect URIs. It cannot read or change users, grants, tenants or locations.
+- Scope: a **triage page** (is the signing key valid, are declared clients registered, is the database up: counts and booleans, no identity data) and **repair of this app's own OIDC configuration**: rotate a client's secret and set a client's redirect URIs. It cannot read or change users, grants, tenants or locations.
 
 ## Provisioning and rotation (command line only)
 

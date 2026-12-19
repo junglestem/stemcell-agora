@@ -1,6 +1,6 @@
 # Claims v1
 
-The claim set carried by the OIDC ID token and `/userinfo`, and by every user row of the identity feed (`apps/oidc/claims.py`: one builder, so the three cannot disagree). A change to this shape is a new version, announced in [../sync-feed.md](../sync-feed.md) and [../oidc-clients.md](../oidc-clients.md) first.
+The OIDC ID token and `/userinfo` share this claim set, built by `apps/oidc/claims.py`.
 
 ```json
 {
@@ -25,10 +25,10 @@ The claim set carried by the OIDC ID token and `/userinfo`, and by every user ro
 
 Rules:
 
-- **One policy path, one builder.** `tier` and `rights` are the output of the same permission model the Agora console uses (`apps/access`), expanded once by `apps/oidc/claims.py`, and carried identically in the ID token, `/userinfo` and the `users[]` rows of the feed and the push. Authorization in a consumer is a string match: `node_id in rights[verb]`. A consumer never walks the tree and never expands inheritance.
+- **One policy path, one builder.** `tier` and `rights` are the output of the same permission model the Agora console uses (`apps/access`), expanded once by `apps/oidc/claims.py`, and carried identically in the ID token and `/userinfo`. Authorization in a consumer is a string match: `node_id in rights[verb]`. A consumer never walks the tree and never expands inheritance.
 - **Audience projection** (Option A, owner ruling Dec 9, 2026). Canopy's reach is the **tenant owner and the tenant administrator**, and the rights it is shown are **`view` only**: the nodes they can read (every node of the tenant, client companies and sites included). Site managers, site users and client users are **absent from Canopy**: `tier` `""`, `rights` `{}`, no entitlement. Moab's reach is **every tier with at least read access**, the client tiers included (a client manager sees their company's sites, a client site user their assigned sites), restricted to the nodes the user can read, **`view` only**: no write verb ever appears in either audience's `rights`. The tenant owner is in both: the seat holds every permission, bootstrap grants it nothing else, and nobody may grant it anything later. A stored `moab.*` or `canopy.*` row adds no node.
-- **Entitlement follows reach.** A user is entitled to an audience exactly when `tier` is not empty there. The password grant, the reset endpoints and the feed's `password_hash` all use that test; an empty `grants` map never withholds it.
-- **Per-audience filtering of `grants`.** `grants` holds only the audience's own roles (`moab.*` for Moab, `canopy.*` for Canopy). The kernel module (`agora.*`) is never an audience: its role keys never appear in any token or feed. `tier` and `rights` carry the effect of those roles, not their keys.
+- **Entitlement follows reach.** A user is entitled to an audience exactly when `tier` is not empty there. The password grant and the reset endpoints use that test; an empty `grants` map never withholds it.
+- **Per-audience filtering of `grants`.** `grants` holds only the audience's own roles (`moab.*` for Moab, `canopy.*` for Canopy). The kernel module (`agora.*`) is never an audience: its role keys never appear in any token. `tier` and `rights` carry the effect of those roles, not their keys.
 - **Inactive means empty.** A deactivated user, a user whose membership in the node's tenant ended, and grants on a retired node or tenant all yield no entry (`tier` `""`, `rights` `{}`). A newly created site appears in the next token of a corporate-level holder with no re-grant; revocation shows in the next token.
 - **Size.** `rights` is O(verbs shown × sites): about 4 KB per verb at 100 sites (UUID node ids), and both audiences are shown one verb. Fine for tens of sites; plan a size alarm before hundreds.
 - **Role keys** are `<module>.<role>` from the central catalog (`apps/access/catalog.toml`), a repo file changed by pull request. The `canopy.*` and `moab.*` keys stay defined only so rows stored before Option A are still read into `grants`; no role may grant them and they are not migrated. See [../consumer-contract.md](../consumer-contract.md).

@@ -129,7 +129,7 @@ class IssuerTests(TestCase):
         response = self.client.get("/authorize/", {"response_type": "code", "client_id": "moab", "redirect_uri": "https://evil.example/cb", "scope": "openid", "code_challenge": challenge, "code_challenge_method": "S256"})
         self.assertNotEqual(response.status_code, 302)  # an error page: never a redirect to an unregistered URI
 
-    def test_a_web_client_cannot_ask_for_the_identity_feed_scopes(self):
+    def test_a_web_client_cannot_ask_for_the_reference_scope(self):
         support.sign_in(self.client, "ann@acme.example")
         _v, challenge = support.pkce_pair()
         response = support.authorize(self.client, "moab", challenge=challenge, scope="openid sync:read")

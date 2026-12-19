@@ -165,22 +165,28 @@ def moab_staged_facts(*, integration, dataset, domain, grants):
     if tenant is None or not tenant.is_active:
         return []
     nodes = {node for node, _, owner in tenancy.active_graph() if owner == tenant.pk}
-    anchors = sorted(nodes.intersection(node for key, verb, node in grants
-                                        if (key, verb) == (domain, "read")))
-    if not anchors:
+    claims = {}
+    for key, verb, node in grants:
+        if verb == "read" and node in nodes:
+            claims.setdefault(key, {"read": []})["read"].append(node)
+    if not claims:
         return []
     with transaction.atomic(using="moab_ro"), connections["moab_ro"].cursor() as cursor:
-        bind_fact_grants(cursor, {domain: {"read": anchors}})
+        bind_fact_grants(cursor, claims)
         cursor.execute("""
             SELECT DISTINCT ON (endpoint_id, source_record)
-                   source_record, observed_at, staged_at, payload
+                   source_record, observed_at, staged_at, payload, rbac_domain
             FROM public.v_shared_facts
-            WHERE integration_key = %s AND dataset = %s AND rbac_domain = %s
+            WHERE integration_key = %s AND dataset = %s
               AND org_node_id = ANY(%s::uuid[])
             ORDER BY endpoint_id, source_record, observed_at DESC, id DESC
-        """, (integration, dataset, domain, anchors))
-        return [(record, observed, staged, json.loads(payload) if isinstance(payload, str) else payload)
-                for record, observed, staged, payload in cursor.fetchall()]
+        """, (integration, dataset, sorted(nodes)))
+        by_domain = {}
+        for record, observed, staged, payload, stored_domain in cursor.fetchall():
+            by_domain.setdefault(stored_domain, []).append(
+                (record, observed, staged, json.loads(payload) if isinstance(payload, str) else payload)
+            )
+        return by_domain.get(domain) or next(iter(by_domain.values()), [])
 
 
 def _scope_document(raw):
@@ -254,39 +260,4 @@ def moab_has_settled_facts(integration, dataset=None):
             )
         """, (integration, dataset, dataset))
         return bool(cursor.fetchone()[0])
-
-
-def moab_fact_domains(integration, dataset, grants):
-    """Domains of settled rows for this dataset that this viewer's grants can read.
-
-    Used when the integration's usual domain returns nothing, so a stored domain the view maps
-    differently can still be read. Domains the viewer cannot read are not returned.
-    """
-    alias = settings.AGORA_DB_ALIAS
-    if alias not in connections:
-        return []
-    with connections[alias].cursor() as cursor:
-        cursor.execute("""
-            SELECT DISTINCT public.fact_domain_key(endpoint.rbac_domain), endpoint.org_node_id
-            FROM public.facts_endpoint AS endpoint
-            WHERE endpoint.integration_key = %s AND endpoint.dataset = %s
-              AND EXISTS (
-                  SELECT 1 FROM public.facts_fact AS fact
-                  WHERE fact.endpoint_id = endpoint.id
-                    AND fact.state = 'settled' AND fact.payload IS NOT NULL
-              )
-        """, (integration, dataset))
-        stored = cursor.fetchall()
-    domains = []
-    seen = set()
-    for domain, node in stored:
-        try:
-            node_id = node if isinstance(node, UUID) else UUID(str(node))
-        except (TypeError, ValueError):
-            continue
-        if (domain, "read", node_id) not in grants or domain in seen:
-            continue
-        seen.add(domain)
-        domains.append(domain)
-    return domains
 

@@ -11,6 +11,7 @@ from . import integrations, smart_board
 from .boards import services as boards
 from .boards.models import Pin
 from .document_views import scope_for
+from .services import INTEGRATION_NAMES
 from .models import AnswerVote
 
 logger = logging.getLogger(__name__)
@@ -47,17 +48,17 @@ def ask(request):
     question = body.get("question")
     if not isinstance(question, str) or not question.strip() or len(question) > 500:
         return JsonResponse({"error": "Enter a question of up to 500 characters."}, status=400)
-    scope = scope_for(request.user)
-    binding = body.get("steer")
-    if isinstance(binding, dict) and scope.owner_sub:
-        changed = _steer(scope, question, binding)
-        if changed is not None:
-            return changed
     keys = body.get("integrations", body.get("integration"))
     if not (isinstance(keys, str) or isinstance(keys, list) and 0 < len(keys) <= 40
             and all(isinstance(key, str) for key in keys)):
         return JsonResponse({"error": "Choose a data source to ask about."}, status=400)
     try:
+        scope = scope_for(request.user)
+        binding = body.get("steer")
+        if isinstance(binding, dict) and scope.owner_sub:
+            changed = _steer(scope, question, binding)
+            if changed is not None:
+                return changed
         generated = integrations.generate(
             question, keys, scope, policy=smart_board.generation_policy(request.user),
             correction=body.get("amendment", "") if isinstance(body.get("amendment"), str) else "",
@@ -80,7 +81,9 @@ def ask(request):
             payload["pin"] = _offer(scope.owner_sub, _board_identity(spec))
     except Exception as exc:
         logger.exception("ask failed")
-        text = f"The source could not be read ({type(exc).__name__})."
+        selected = [keys] if isinstance(keys, str) else keys
+        names = ", ".join(dict.fromkeys(INTEGRATION_NAMES[key] for key in selected if key in INTEGRATION_NAMES))
+        text = f"{names or 'The selected source'} could not be read ({type(exc).__name__})."
         return JsonResponse({
             "outcome": "unavailable", "error": text, "refusal_text": text, "datasets": {}, "title": "",
             "source": "integration",

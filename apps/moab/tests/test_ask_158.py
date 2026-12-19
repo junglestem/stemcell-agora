@@ -114,6 +114,30 @@ class AskReadTests(TestCase):
         self.assertEqual(proxmox.rows[0]["name"], "pve")
         self.assertEqual(proxmox.source["outcome"], "matched")
 
+    def test_home_assistant_ask_reads_staged_entity_states(self):
+        _stage("homeassistant", [Record("state", "binary_sensor.hall", {
+            "entity_id": "binary_sensor.hall", "state": "on",
+            "attributes": {"friendly_name": "Hall motion"},
+        })])
+        response = self._ask("Please show home assistant data", "homeassistant", {
+            "interpretation": "Home Assistant entity states.",
+            "queries": [{"id": "states", "entity": "state", "select": ["name", "state"]}],
+            "lang": 'root = Stack([d])\nd = DataTable("States", "states", ["name", "state"])',
+        })
+        self.assertEqual(response.status_code, 200)
+        dataset = response.json()["datasets"]["states"]
+        self.assertEqual(dataset["source"]["ref"], "homeassistant.state")
+        self.assertEqual(dataset["source"]["outcome"], "matched")
+
+    def test_scope_read_failure_names_each_selected_integration(self):
+        for key, name in (("homeassistant", "Home Assistant"), ("unifi_home", "UniFi Home"),
+                          ("github", "GitHub")):
+            with self.subTest(key=key), patch("apps.moab.query_views.scope_for", side_effect=RuntimeError):
+                response = self._ask("Show online devices", key, {})
+                self.assertEqual(response.status_code, 200)
+                self.assertEqual(response.json()["outcome"], "unavailable")
+                self.assertIn(name, response.json()["error"])
+
     def test_a_stored_domain_the_usual_label_misses_is_still_read(self):
         with connection.cursor() as cursor:
             cursor.execute("""

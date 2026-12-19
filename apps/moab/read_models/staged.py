@@ -146,20 +146,9 @@ def _payload_rows(key, dataset, record, payload, now):
 def _stored(key, dataset, scope):
     """Latest rows on the integration's domain, then on any other domain this viewer can read."""
     primary = DOMAINS.get(key, "operations")
-    records = shared.moab_staged_facts(
+    return shared.moab_staged_facts(
         integration=key, dataset=dataset, domain=primary, grants=scope.fact_grants,
     )
-    if records:
-        return records
-    for domain in shared.moab_fact_domains(key, dataset, scope.fact_grants):
-        if domain == primary:
-            continue
-        records = shared.moab_staged_facts(
-            integration=key, dataset=dataset, domain=domain, grants=scope.fact_grants,
-        )
-        if records:
-            return records
-    return []
 
 
 def _read(key, entity, scope):

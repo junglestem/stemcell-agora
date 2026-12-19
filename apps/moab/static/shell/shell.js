@@ -396,6 +396,7 @@
   input.addEventListener("keydown", (e) => {
     if (e.isComposing || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
     if (e.key === "ArrowLeft" || e.key === "ArrowRight") {
+      if (input.value !== "") return;
       e.preventDefault();
       window.MoabSelection.cycle(e.key === "ArrowRight" ? 1 : -1);
       return;

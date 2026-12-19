@@ -40,7 +40,11 @@ class ShellBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
             account.locator('input[name="password"]').fill(PASSWORD)
             account.get_by_role("button", name="Sign in", exact=True).click()
             account.goto(f"{self.live_server_url}/monitor/analytics/")
-            account.get_by_role("button", name="Scope", exact=True).click()
+            scope_button = account.get_by_role("button", name="Scope", exact=True)
+            expect(scope_button).to_have_text("")
+            expect(scope_button.locator("svg")).to_have_count(1)
+            expect(scope_button).to_have_css("border-radius", "50%")
+            scope_button.click()
             scope = account.get_by_role("dialog", name="Scope")
             switch = scope.get_by_role("switch", name="Smart Board")
             track = switch.locator(".shell-switch-track")
@@ -48,7 +52,21 @@ class ShellBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
             expect(track).to_have_css("width", "40px")
             expect(track).to_have_css("height", "24px")
             expect(switch).to_have_attribute("aria-checked", "true")
-            expect(track).to_have_css("background-color", "rgb(23, 79, 124)")
+            expect(switch).to_have_text("")
+            accents = []
+            for palette in ("editorial", "showcase"):
+                accent = account.evaluate("""palette => {
+                    document.documentElement.dataset.palette = palette;
+                    const sample = document.createElement("span");
+                    sample.style.backgroundColor = "var(--accent)";
+                    document.body.append(sample);
+                    const color = getComputedStyle(sample).backgroundColor;
+                    sample.remove();
+                    return color;
+                }""", palette)
+                expect(track).to_have_css("background-color", accent)
+                accents.append(accent)
+            self.assertNotEqual(*accents)
             switch.press("Space")
             expect(switch).to_have_attribute("aria-checked", "false")
             expect(track).to_have_css("background-color", "rgb(199, 212, 223)")
@@ -476,7 +494,18 @@ class ShellBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
 
             expect(account.locator("#scope-select")).to_have_count(0)
             tags = account.locator("#context-tiles")
+            def assert_tag_ink(kind, token):
+                self.assertTrue(tags.locator(f'[data-cat="{kind}"]').evaluate("""(tag, token) => {
+                    const sample = document.createElement("span");
+                    sample.style.color = `var(${token})`;
+                    tag.append(sample);
+                    const matches = getComputedStyle(tag).color === getComputedStyle(sample).color;
+                    sample.remove();
+                    return matches;
+                }""", token))
+
             expect(tags.locator('[data-cat="suite"]')).to_have_text("ABOS data")
+            assert_tag_ink("suite", "--ok")
             self.assertLess(
                 tags.bounding_box()["x"], account.locator("#ask").bounding_box()["x"]
             )
@@ -559,6 +588,8 @@ class ShellBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
             integrations.locator('[data-key="github"]').click()
             expect(tags.locator('[data-cat="app"]')).to_have_count(1)
             expect(tags.locator('[data-cat="doc"] .ctx-label')).to_have_text("private.csv")
+            assert_tag_ink("app", "--warn")
+            assert_tag_ink("doc", "--blue-ink")
             account.keyboard.press("Escape")
             expect(scope).not_to_be_visible()
             remove_doc = tags.get_by_role("button", name="Remove private.csv from the selection")

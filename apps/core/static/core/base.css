@@ -33,6 +33,7 @@
   --focus-ring: var(--text);
   --info-surface: var(--sel-bg);
   --info-text: var(--accent);
+  --blue-ink: #0a54c4;
   --ok: oklch(40% .113 150);
   --success-surface: oklch(95% .05 150);
   --danger: oklch(45% .17 25);
@@ -62,6 +63,7 @@
   --text: oklch(96% .008 255);
   --muted: oklch(74% .025 255);
   --accent: oklch(77% .125 257);
+  --blue-ink: #8bbaff;
   --sel-bg: oklch(29% .055 260);
   --accent-fill: oklch(13% .012 263);
   --accent-fill-hover: oklch(28% .025 263);

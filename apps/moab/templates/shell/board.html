@@ -8,7 +8,7 @@
 {% block pageclass %}analytics-page{% endblock %}
 {% block content %}
 <h1>{{ board_title }}</h1>
-{% if selector or documents %}<button type="button" class="shell-ghost" id="open-scope" aria-haspopup="dialog" aria-controls="scope-card">Scope</button>{% endif %}
+{% if selector or documents %}<button type="button" class="list-icon-button" id="open-scope" aria-label="Scope" aria-haspopup="dialog" aria-controls="scope-card">{% include "core/icon.html" with icon="scope" only %}</button>{% endif %}
 
   <section id="thread" class="thread" aria-live="polite">
   </section>

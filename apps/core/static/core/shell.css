@@ -794,13 +794,10 @@ details.list-create > summary::-webkit-details-marker { display: none; }
 }
 .shell-switch {
   --switch-off: #c7d4df;
-  --switch-on: #174f7c;
   --switch-knob: #fff;
-  --switch-status: #8ba7bd;
   --switch-motion: .35s cubic-bezier(.23, 1.2, .32, 1);
   display: inline-flex;
   align-items: center;
-  gap: 8px;
   padding: 0;
   border: 0;
   background: transparent;
@@ -828,28 +825,11 @@ details.list-create > summary::-webkit-details-marker { display: none; }
   transition: transform var(--switch-motion);
 }
 .shell-switch[aria-checked="true"] .shell-switch-track {
-  border-color: var(--switch-on);
-  background: var(--switch-on);
-  box-shadow: inset 0 0 2px #033156;
+  border-color: var(--accent);
+  background: var(--accent);
+  box-shadow: inset 0 0 2px color-mix(in oklch, var(--accent) 80%, black);
 }
 .shell-switch[aria-checked="true"] .shell-switch-track::after { transform: translateX(16px); }
-.shell-switch-status {
-  display: inline-grid;
-  color: var(--switch-status);
-  text-align: start;
-  text-transform: uppercase;
-  letter-spacing: .1rem;
-  font-weight: 700;
-}
-.shell-switch-status > span {
-  grid-area: 1 / 1;
-  transition: opacity var(--switch-motion), transform var(--switch-motion);
-}
-.shell-switch[aria-checked="true"] .shell-switch-status > :first-child,
-.shell-switch[aria-checked="false"] .shell-switch-status > :last-child {
-  opacity: 0;
-  transform: translateY(3px);
-}
 @media (prefers-reduced-motion: reduce) {
-  .shell-switch-track, .shell-switch-track::after, .shell-switch-status > span { transition: none; }
+  .shell-switch-track, .shell-switch-track::after { transition: none; }
 }

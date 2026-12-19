@@ -774,7 +774,7 @@ class CompanyAndSiteLinkTests(ConsoleBase):
         body = self.html(self.olive_c, "/monitor/analytics/")
         self.assertLess(body.index('id="thread"'), body.index('class="ask-row"'))
         self.assertNotIn('id="scope-select"', body)
-        self.assertIn('class="shell-ghost" id="open-scope"', body)
+        self.assertIn('class="list-icon-button" id="open-scope" aria-label="Scope"', body)
         self.assertLess(body.index('id="open-scope"'), body.index('id="thread"'))
         row = body[body.index('class="ask-row"'):body.index('id="clear-board"')]
         self.assertIn('id="ask"', row)

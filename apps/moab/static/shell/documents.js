@@ -85,7 +85,7 @@
   // ---- the dialog --------------------------------------------------------------------------------------------------------------------------------------------------------
   function open() { dialog.showModal(); }
   function close() { dialog.close(); }
-  add.addEventListener("click", open);
+  if (add) add.addEventListener("click", open);
   closeButton.addEventListener("click", close);
   dialog.addEventListener("click", (event) => { if (event.target === dialog) close(); });
   choose.addEventListener("click", () => input.click());

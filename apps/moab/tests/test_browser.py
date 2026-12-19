@@ -55,6 +55,22 @@ class ShellBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
                 expect(account.locator(".shell-profile").get_by_role("link", name=label)).to_be_visible()
             expect(account.locator(".shell-profile").get_by_role("button", name="Log out")).to_be_visible()
             expect(account.locator(".shell-profile").get_by_text("Teams", exact=True)).to_have_count(0)
+            menu_box = account.evaluate("""() => {
+                const side = document.querySelector(".shell-sidebar").getBoundingClientRect();
+                const head = document.querySelector(".shell-heading").getBoundingClientRect();
+                const cardEl = document.querySelector(".shell-profile");
+                const card = cardEl.getBoundingClientRect();
+                return {
+                    left: card.left - side.left, right: side.right - card.right,
+                    narrower: head.width - card.width,
+                    radius: getComputedStyle(cardEl).borderTopLeftRadius,
+                    avatar: getComputedStyle(document.querySelector(".shell-avatar-user")).backgroundImage,
+                };
+            }""")
+            self.assertGreater(menu_box["left"], 4)
+            self.assertGreater(menu_box["right"], 4)
+            self.assertGreater(menu_box["narrower"], 8)
+            self.assertEqual(menu_box["radius"], "12px")
             summary = account.locator(".shell-account summary")
             menu_actions = [
                 account.locator(".shell-profile").get_by_role("link", name="Account"),
@@ -180,6 +196,9 @@ class ShellBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
                 document.documentElement.dataset.palette = "editorial";
             }""")
             self.assertNotEqual(menu_focus()["triggerFocus"], light_trigger)
+            editorial_avatar = account.evaluate("""() => getComputedStyle(document.querySelector(".shell-avatar-user")).backgroundImage""")
+            self.assertNotEqual(editorial_avatar, menu_box["avatar"])
+            self.assertIn("gradient", editorial_avatar)
             assert_trigger_focused()
             for action, name in zip(menu_actions, ("Account", "Security", "Log out"), strict=True):
                 account.keyboard.press("Tab")
@@ -195,6 +214,79 @@ class ShellBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
             account.keyboard.press("Escape")
             expect(account.locator(".shell-profile")).not_to_be_visible()
 
+            account.get_by_role("button", name="Collapse", exact=True).click()
+            expect(account.locator(".app-frame")).to_have_attribute("data-collapsed", "")
+            account.locator(".shell-account summary").click()
+            expect(account.locator(".shell-profile")).to_be_visible()
+            for label in ("Account", "Security"):
+                expect(account.locator(".shell-profile").get_by_role("link", name=label)).to_be_visible()
+            expect(account.locator(".shell-profile").get_by_role("button", name="Log out")).to_be_visible()
+            expect(account.locator(".shell-identity strong")).to_be_visible()
+            expect(account.locator(".shell-identity small")).to_be_visible()
+            collapsed_menu = account.evaluate("""() => {
+                const side = document.querySelector(".shell-sidebar").getBoundingClientRect();
+                const cardEl = document.querySelector(".shell-profile");
+                const card = cardEl.getBoundingClientRect();
+                const boxOf = (el) => {
+                    const box = el.getBoundingClientRect();
+                    const style = getComputedStyle(el);
+                    return {
+                        text: el.textContent.trim(),
+                        left: box.left, right: box.right, top: box.top, bottom: box.bottom,
+                        width: box.width, height: box.height,
+                        clientWidth: el.clientWidth, scrollWidth: el.scrollWidth,
+                        lineHeight: parseFloat(style.lineHeight) || 0,
+                    };
+                };
+                const identity = cardEl.querySelector(".shell-identity");
+                return {
+                    sideLeft: side.left, sideRight: side.right, sideWidth: side.width,
+                    cardLeft: card.left, cardRight: card.right, cardTop: card.top, cardBottom: card.bottom,
+                    cardWidth: card.width,
+                    name: boxOf(identity.querySelector("strong")),
+                    email: boxOf(identity.querySelector("small")),
+                    actions: [...cardEl.querySelectorAll("a span, button span")].map(boxOf),
+                };
+            }""")
+            self.assertGreater(collapsed_menu["cardLeft"], collapsed_menu["sideLeft"])
+            self.assertLess(collapsed_menu["cardRight"], collapsed_menu["sideRight"])
+            self.assertGreater(collapsed_menu["sideWidth"] - collapsed_menu["cardWidth"], 8)
+            self.assertLess(collapsed_menu["cardWidth"], 76)
+
+            def inside_card(row):
+                self.assertGreaterEqual(row["left"], collapsed_menu["cardLeft"] - 0.5, row["text"])
+                self.assertLessEqual(row["right"], collapsed_menu["cardRight"] + 0.5, row["text"])
+                self.assertGreaterEqual(row["top"], collapsed_menu["cardTop"] - 0.5, row["text"])
+                self.assertLessEqual(row["bottom"], collapsed_menu["cardBottom"] + 0.5, row["text"])
+
+            inside_card(collapsed_menu["name"])
+            inside_card(collapsed_menu["email"])
+            self.assertGreaterEqual(collapsed_menu["name"]["width"], 32, collapsed_menu["name"])
+            self.assertGreater(collapsed_menu["name"]["lineHeight"], 0)
+            self.assertLessEqual(
+                collapsed_menu["name"]["height"],
+                collapsed_menu["name"]["lineHeight"] * 2.2,
+                collapsed_menu["name"],
+            )
+            self.assertGreaterEqual(collapsed_menu["email"]["width"], 32, collapsed_menu["email"])
+            self.assertLessEqual(
+                collapsed_menu["email"]["height"],
+                collapsed_menu["email"]["lineHeight"] * 1.4,
+                collapsed_menu["email"],
+            )
+            self.assertEqual(
+                [row["text"] for row in collapsed_menu["actions"]],
+                ["Account", "Security", "Log out"],
+            )
+            for row in collapsed_menu["actions"]:
+                inside_card(row)
+                self.assertLessEqual(row["scrollWidth"], row["clientWidth"] + 1, row)
+                self.assertGreater(row["width"], 24, row)
+            account.keyboard.press("Escape")
+            expect(account.locator(".shell-profile")).not_to_be_visible()
+            account.get_by_role("button", name="Expand", exact=True).click()
+            expect(account.locator(".app-frame")).not_to_have_attribute("data-collapsed", "")
+
             account.get_by_role("button", name="Search", exact=True).click()
             search = account.get_by_role("searchbox", name="Search navigation")
             search.fill("Devices")
@@ -203,14 +295,8 @@ class ShellBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
             expect(account.locator("h1")).to_contain_text("Devices")
             device_add = account.locator("main .list-create > summary.list-add")
             expect(device_add).to_have_text("Add device")
-            device_style = device_add.evaluate("""el => {
-                const style = getComputedStyle(el);
-                return {
-                    fontWeight: style.fontWeight, cursor: style.cursor,
-                    backgroundColor: style.backgroundColor, borderTopWidth: style.borderTopWidth,
-                    paddingTop: style.paddingTop, paddingLeft: style.paddingLeft, fontSize: style.fontSize,
-                };
-            }""")
+            device_style = device_add.evaluate("""el => getComputedStyle(el).backgroundColor""")
+            self.assertNotEqual(device_style, "rgba(0, 0, 0, 0)")
             account.locator(".shell-navigation").get_by_role("link", name="Gateways", exact=True).click()
             expect(account.locator("h1")).to_contain_text("Gateways")
             account.wait_for_load_state()
@@ -251,7 +337,7 @@ class ShellBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
                 account.goto(f"{self.live_server_url}{old}")
                 expect(account).to_have_url(metrics_url)
                 expect(account.get_by_role("navigation", name="Breadcrumb")).to_have_text(
-                    "Home / Configure / Telemetry / Metrics"
+                    "/ Configure / Telemetry / Metrics"
                 )
             rail = account.locator(".shell-navigation")
             expect(rail.get_by_role("link", name="Metrics", exact=True)).to_have_attribute("aria-current", "page")
@@ -266,7 +352,67 @@ class ShellBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
             for path in ("/orient/sources/documents/", "/orient/ask/documents/"):
                 self.assertEqual(account.goto(f"{self.live_server_url}{path}").status, 404)
             account.goto(f"{self.live_server_url}/monitor/analytics/")
-            account.get_by_role("button", name="Scope", exact=True).click()
+            account.evaluate("document.documentElement.dataset.theme = 'light'")
+
+            def segment_styles():
+                return account.locator("#scope-select").evaluate("""select => {
+                    const swatch = (color) => {
+                        const probe = document.createElement("div");
+                        probe.style.background = color;
+                        select.append(probe);
+                        const value = getComputedStyle(probe).backgroundColor;
+                        probe.remove();
+                        return value;
+                    };
+                    const paint = (el) => {
+                        if (!el) return null;
+                        const style = getComputedStyle(el);
+                        return {
+                            background: style.backgroundColor,
+                            border: style.borderTopColor,
+                            width: style.borderTopWidth,
+                            shadow: style.boxShadow,
+                            radius: style.borderTopLeftRadius,
+                        };
+                    };
+                    const box = getComputedStyle(select);
+                    return {
+                        container: box.backgroundColor,
+                        radius: box.borderTopLeftRadius,
+                        pale: swatch("var(--bubble)"),
+                        panel: swatch("var(--panel)"),
+                        ring: swatch("var(--focus-ring)"),
+                        pressed: paint(select.querySelector('.moab-btn[aria-pressed="true"]')),
+                        idle: paint(select.querySelector('.moab-btn[aria-pressed="false"]')),
+                    };
+                }""")
+
+            def assert_shared_segment(styles):
+                self.assertEqual(styles["container"], styles["pale"])
+                self.assertEqual(styles["radius"], "9px")
+                self.assertEqual(styles["pressed"]["background"], styles["panel"])
+                self.assertEqual(styles["pressed"]["border"], styles["ring"])
+                self.assertEqual(styles["pressed"]["width"], "1px")
+                self.assertEqual(styles["pressed"]["radius"], "999px")
+                self.assertNotEqual(styles["pressed"]["shadow"], "none")
+
+            scope_select = account.locator("#scope-select")
+            abos = scope_select.locator('[data-scope-key=""]')
+            github = scope_select.locator('[data-scope-key="github"]')
+            expect(abos).to_have_attribute("aria-pressed", "true")
+            expect(github).to_have_attribute("aria-pressed", "false")
+            self.assertIsNone(account.locator("#clear-board").evaluate("el => el.closest('.moab-seg')"))
+            expect(account.locator("#clear-board")).to_have_css("border-top-left-radius", "10px")
+            baseline = account.locator("#scope-baseline")
+            self.assertIn("src", baseline.get_attribute("class").split())
+            self.assertTrue(baseline.locator("img").get_attribute("src").endswith("suite-agora.png"))
+            resting = segment_styles()
+            assert_shared_segment(resting)
+            self.assertNotEqual(resting["idle"]["border"], resting["ring"])
+            self.assertNotEqual(resting["idle"]["background"], resting["panel"])
+            self.assertEqual(resting["idle"]["shadow"], "none")
+
+            account.locator("#open-scope").click()
             scope = account.get_by_role("dialog", name="Scope")
             integrations = scope.locator("#selector-integrations")
             expect(integrations.get_by_role("button")).to_have_count(4)
@@ -285,35 +431,47 @@ class ShellBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
                 row = integrations.locator(f'[data-key="{key}"]')
                 expect(row).to_have_attribute("aria-pressed", "true")
                 expect(row.locator("img")).to_have_css("filter", "brightness(0.3)")
+                pill = account.locator(f'#scope-select [data-scope-key="{key}"]')
+                expect(pill).to_have_attribute("aria-pressed", "true")
+                chosen = pill.evaluate("""el => {
+                    const probe = document.createElement("div");
+                    probe.style.background = "var(--focus-ring)";
+                    el.append(probe);
+                    const ring = getComputedStyle(probe).backgroundColor;
+                    probe.style.background = "var(--panel)";
+                    const panel = getComputedStyle(probe).backgroundColor;
+                    probe.remove();
+                    const style = getComputedStyle(el);
+                    return {border: style.borderTopColor, background: style.backgroundColor, shadow: style.boxShadow, ring, panel};
+                }""")
+                self.assertEqual(chosen["border"], chosen["ring"])
+                self.assertEqual(chosen["background"], chosen["panel"])
+                self.assertNotEqual(chosen["shadow"], "none")
             account.goto(f"{self.live_server_url}/monitor/analytics/")
-            account.get_by_role("button", name="Scope", exact=True).click()
+            account.locator("#open-scope").click()
             expect(integrations.locator('[data-key="github"] img')).to_have_css("filter", "none")
             close_scope = scope.get_by_role("button", name="Close scope")
             plain_glyph(close_scope)
             close_scope.click()
             expect(scope).not_to_be_visible()
-            account.get_by_role("button", name="Scope", exact=True).click()
+            account.locator("#open-scope").click()
             self.assertTrue(scope.locator("#selector").evaluate(
                 "integrations => integrations.nextElementSibling.id === 'documents'"
             ))
             csrf = account.locator('meta[name="csrf-token"]').get_attribute("content")
-            add_document = account.get_by_role("button", name="Add document", exact=True)
-            document_style = add_document.evaluate("""el => {
+            upload_documents = account.locator("#ask").get_by_role("button", name="Upload documents", exact=True)
+            upload_style = upload_documents.evaluate("""el => {
                 const style = getComputedStyle(el);
-                return {
-                    fontWeight: style.fontWeight, cursor: style.cursor,
-                    backgroundColor: style.backgroundColor, borderTopWidth: style.borderTopWidth,
-                    paddingTop: style.paddingTop, paddingLeft: style.paddingLeft, fontSize: style.fontSize,
-                    tag: el.tagName, className: el.className,
-                };
+                return {tag: el.tagName, className: el.className, borderTopWidth: style.borderTopWidth,
+                    backgroundColor: style.backgroundColor};
             }""")
-            self.assertEqual(document_style.pop("tag"), "BUTTON")
-            self.assertIn("list-add", document_style.pop("className"))
-            # Each door resolves its own appearance preference.
-            for add_style in (document_style, device_style):
-                self.assertNotEqual(add_style.pop("backgroundColor"), "rgba(0, 0, 0, 0)")
-            self.assertEqual(document_style, device_style)
-            add_document.click()
+            self.assertEqual(upload_style["tag"], "BUTTON")
+            self.assertIn("add", upload_style["className"].split())
+            self.assertEqual(upload_style["borderTopWidth"], "0px")
+            self.assertEqual(upload_style["backgroundColor"], "rgba(0, 0, 0, 0)")
+            account.mouse.click(80, 220)
+            expect(scope).not_to_be_visible()
+            upload_documents.click()
             upload_dialog = account.get_by_role("dialog", name="Add documents")
             expect(upload_dialog).to_be_visible()
             with account.expect_response(lambda response: response.url.endswith("/sources/documents/upload")) as upload:
@@ -326,13 +484,52 @@ class ShellBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
             close_upload = upload_dialog.get_by_role("button", name="Close", exact=True)
             plain_glyph(close_upload)
             close_upload.click()
+            account.locator("#open-scope").click()
             expect(account.locator("#documents-files")).to_contain_text("private.csv")
             expect(account.get_by_role("meter", name="Free storage space")).to_be_visible()
+            document = account.locator("#documents-files .src.doc")
+            document.locator(".src-label").click()
+            expect(document).to_have_attribute("aria-pressed", "true")
+            expect(abos).to_have_attribute("aria-pressed", "false")
+            cleared = abos.evaluate("""el => {
+                const probe = document.createElement("div");
+                probe.style.background = "var(--focus-ring)";
+                el.append(probe);
+                const ring = getComputedStyle(probe).backgroundColor;
+                probe.remove();
+                return {border: getComputedStyle(el).borderTopColor, shadow: getComputedStyle(el).boxShadow, ring};
+            }""")
+            self.assertNotEqual(cleared["border"], cleared["ring"])
+            self.assertEqual(cleared["shadow"], "none")
+            account.keyboard.press("Escape")
+            expect(account.locator("#scope-card")).not_to_be_visible()
+            expect(github).to_have_attribute("aria-pressed", "false")
+            abos.click()
+            expect(account.locator("#scope-card")).to_be_visible()
+            expect(document).to_have_attribute("aria-pressed", "true")
+            expect(document).to_be_visible()
+            expect(abos).to_have_attribute("aria-pressed", "false")
+            expect(baseline).to_have_attribute("aria-pressed", "false")
+            expect(account.locator("#documents-files")).to_be_visible()
+            baseline.click()
+            expect(abos).to_have_attribute("aria-pressed", "true")
+            expect(baseline).to_have_attribute("aria-pressed", "true")
+            expect(document).to_have_attribute("aria-pressed", "false")
+            assert_shared_segment(segment_styles())
+            account.keyboard.press("Escape")
+            expect(account.locator("#scope-card")).not_to_be_visible()
 
             account.goto(f"{self.live_server_url}/monitor/pinned-views/")
             expect(account.locator("h1")).to_have_text("Pinned views")
             expect(account.locator("#ask, #thread")).to_have_count(0)
-            account.get_by_role("button", name="Scope", exact=True).click()
+            account.evaluate("document.documentElement.dataset.theme = 'light'")
+            pinned_select = account.locator("#scope-select")
+            expect(pinned_select.locator(".moab-btn")).to_have_count(1)
+            expect(pinned_select.locator("#open-scope")).to_have_text("Pinned views")
+            expect(pinned_select.locator("#open-scope")).to_have_attribute("aria-pressed", "true")
+            expect(pinned_select.get_by_text("ABOS data")).to_have_count(0)
+            assert_shared_segment(segment_styles())
+            account.locator("#open-scope").click()
             shelf = account.get_by_role("dialog", name="Pinned views")
             expect(shelf.get_by_text("No saved views")).to_be_visible()
             expect(shelf.get_by_text("ABOS data")).to_have_count(0)
@@ -357,11 +554,11 @@ class ShellBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
                 )
                 self.assertEqual(pin.status, 201)
                 account.reload()
-                account.get_by_role("button", name="Scope", exact=True).click()
+                account.locator("#open-scope").click()
                 shelf.get_by_role("button", name="Show revenue by region.", exact=True).click()
                 result = account.locator("#pinned-result")
                 expect(result.get_by_role("cell", name="North")).to_be_visible()
-                account.get_by_role("button", name="Scope", exact=True).click()
+                account.locator("#open-scope").click()
                 remove_pin = shelf.get_by_role("button", name="Remove saved view: Show revenue by region.")
                 plain_glyph(remove_pin)
                 remove_pin.click()
@@ -371,7 +568,7 @@ class ShellBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
 
 
             account.goto(f"{self.live_server_url}/monitor/analytics/")
-            account.get_by_role("button", name="Scope", exact=True).click()
+            account.locator("#open-scope").click()
             with account.expect_response(lambda response: response.url.endswith("/remove")) as removal:
                 remove = scope.get_by_role("button", name="Delete document: private.csv", exact=True)
                 remove.hover()
@@ -420,7 +617,7 @@ class ShellBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
             }"""))
 
             scope = account.locator("#scope-card")
-            account.get_by_role("button", name="Scope", exact=True).click()
+            account.locator("#open-scope").click()
             width, previous_width = scope.evaluate("""card => [
                 card.getBoundingClientRect().width,
                 Math.min(innerWidth, Math.max(30 * parseFloat(getComputedStyle(document.documentElement).fontSize), innerWidth * 0.42)),
@@ -428,11 +625,14 @@ class ShellBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
             self.assertAlmostEqual(width, previous_width / 2, delta=1)
             baseline = scope.get_by_role("button", name="ABOS data")
             expect(baseline).to_have_attribute("aria-current", "true")
-            expect(baseline.locator("svg, img")).to_have_count(0)
+            expect(baseline).to_have_attribute("aria-pressed", "true")
+            self.assertTrue(baseline.locator("img").get_attribute("src").endswith("suite-agora.png"))
+            expect(baseline).to_have_css("opacity", "1")
             expect(scope.get_by_text("App Integrations")).to_be_visible()
             expect(scope.get_by_text("Documents", exact=True)).to_be_visible()
             expect(scope.get_by_text("Pinned views", exact=True)).to_have_count(0)
-            expect(scope.get_by_role("button", name="Add document", exact=True)).to_be_visible()
+            expect(scope.get_by_role("button", name="Add document", exact=True)).to_have_count(0)
+            expect(scope.get_by_role("button", name="Upload documents", exact=True)).to_have_count(0)
             gauge = scope.evaluate("""card => {
                 const list = card.querySelector("#documents-files");
                 const gauge = card.querySelector("#upload-gauge");

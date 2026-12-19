@@ -47,6 +47,16 @@
   document.addEventListener("click", event => {
     if (!account.contains(event.target)) account.open = false;
   });
+  // One dismissal for every side card: a click off the card's box, in addition to Escape and the plain ×.
+  document.querySelectorAll("dialog.shell-detail").forEach(card => {
+    card.addEventListener("click", event => {
+      if (event.target !== card) return;
+      const box = card.getBoundingClientRect();
+      const onCard = event.clientX >= box.left && event.clientX <= box.right
+        && event.clientY >= box.top && event.clientY <= box.bottom;
+      if (!onCard) card.close();
+    });
+  });
   document.addEventListener("keydown", event => {
     if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "k") {
       event.preventDefault();

@@ -185,6 +185,15 @@ def is_owner(user, tenant: Tenant) -> bool:
     return Grant.objects.filter(user=user, node=tenancy.root_of(tenant), role=cat.TENANT_OWNER).exists()
 
 
+def is_tenant_operator(user, tenant: Tenant) -> bool:
+    """Whether the user holds an active tenant owner or administrator seat here."""
+    return Grant.objects.filter(
+        user=user, node__tenant=tenant, node__tenant__is_active=True,
+        node__is_active=True, node__parent__isnull=True,
+        role__in=(cat.TENANT_OWNER, "agora.tenant_admin"),
+    ).exists()
+
+
 def _owner_guard(target, tenant: Tenant):
     """The tenant owner is immutable: nobody changes their grants, membership or account state (self-change is refused on its own)."""
     if is_owner(target, tenant):

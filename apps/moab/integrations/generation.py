@@ -162,7 +162,7 @@ def _execute(queries: list[query.Query], integration, scope: Scope, reads: dict 
     return datasets
 
 
-def generate(question: str, key, scope: Scope, *, correction: str = "", previous: str = "") -> Generation:
+def generate(question: str, key, scope: Scope, *, correction: str = "", previous: str = "", policy: str | None = None) -> Generation:
     """`key` is the one integration's key, or the list of keys the viewer has selected (#285). One key is the single-integration path exactly as it always was; two or more answer across
     all of them, each query naming the integration it reads."""
     selected = _selected(key, scope)
@@ -187,7 +187,7 @@ def generate(question: str, key, scope: Scope, *, correction: str = "", previous
     else:
         system = prompt.system(integration.display_name, integration.schema, manifest, today=utcnow().date(), sample=integration.sample)
     messages = [
-        {"role": "system", "content": system},
+        {"role": "system", "content": f"{system}\n\n## Generation policy\n{policy if policy is not None else prompt.LITERAL_POLICY}"},
         {"role": "user", "content": prompt.user(question, correction=correction.strip()[:MAX_CORRECTION], previous=previous.strip()[:MAX_CORRECTION])},
     ]
     usage = {"calls": 0, "tokens_in": 0, "tokens_out": 0, "model": None}

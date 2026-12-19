@@ -101,8 +101,7 @@ BOARD_RULE_SET = (
     Rule(
         "board-widgets-earn-their-place", "Each widget earns its place",
         "Each widget tells the reader something the others on the board do not: the Kpis give the totals, a chart the shape, a table the records. A Donut only for the parts of a whole and only "
-        "when there are few ({pie_parts} or fewer), a TimeSeries only over a date field with several dates, Bars for a comparison across categories, a Leaderboard for a ranking. Prefer the "
-        "simplest board that answers the question; a question one widget answers is a Stack, not a board.",
+        "when there are few ({pie_parts} or fewer), a TimeSeries only over a date field with several dates, Bars for a comparison across categories, and a Leaderboard for a ranking.",
         "prompt",
     ),
 )
@@ -146,7 +145,7 @@ def board_prompt_block() -> str:
     """The board rules for the integration prompt (the composer's facts surface composes no boards, so its prompt does not carry them)."""
     return (
         f"## Board rules (version {BOARD_VERSION})\n"
-        "A board answers a data question with several parts: it is one Dashboard, a grid of widgets that all read the queries of this answer. The system rejects a board that breaks the first two "
+        "A board is one Dashboard, a grid of widgets that read the queries of this answer. The system rejects a board that breaks the first two "
         "and asks you to write it again; the others are yours to keep.\n"
         f"{board_rules_text()}"
     )

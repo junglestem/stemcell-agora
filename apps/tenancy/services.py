@@ -5,7 +5,11 @@ from django.db import IntegrityError, transaction
 from django.db.models import F
 from django.utils.text import slugify
 
-from .models import OrgNode, Tenant
+from .models import OrgNode, Tenant, TenantSettingVersion
+from .setting_seeds import SMART_BOARD_POLICY_V1
+
+
+SMART_BOARD_POLICY = "smart-board-policy"
 
 
 # Model classes are part of the seam (other apps annotate with them); they are re-exported here so no app imports tenancy.models.
@@ -119,6 +123,7 @@ def create_tenant(name: str, slug: str = "") -> tuple[Tenant, OrgNode]:
     except IntegrityError as exc:
         raise TenancyError("A tenant with that slug exists.") from exc
     root = OrgNode.objects.create(tenant=tenant, parent=None, kind=OrgNode.CORPORATE, name=name)
+    TenantSettingVersion.objects.create(tenant=tenant, key=SMART_BOARD_POLICY, version=1, text=SMART_BOARD_POLICY_V1)
     return tenant, root
 
 
@@ -207,3 +212,16 @@ def tenants_by_ids(ids) -> dict:
 
 def nodes_by_ids(ids) -> dict:
     return {n.pk: n for n in OrgNode.objects.filter(pk__in=list(ids))}
+
+
+def setting_versions(tenant, key):
+    return TenantSettingVersion.objects.filter(tenant=tenant, key=key)
+
+
+@transaction.atomic(using=settings.AGORA_DB_ALIAS)
+def save_setting(tenant, key, text, *, actor_id):
+    lock_tenant(tenant.pk)
+    current = setting_versions(tenant, key).first()
+    return TenantSettingVersion.objects.create(
+        tenant=tenant, key=key, version=current.version + 1 if current else 1, text=text, edited_by=actor_id,
+    )

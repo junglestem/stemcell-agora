@@ -795,7 +795,8 @@ class CompanyAndSiteLinkTests(ConsoleBase):
         self.assertNotIn(">Add document<", body)
         crumb = re.search(r'aria-label="Breadcrumb">(.*?)</nav>', body).group(1)
         self.assertNotRegex(crumb, r">Home<")
-        self.assertIn(">/</a> Monitor &amp; Manage / Analytics", crumb)
+        self.assertNotIn("<a", crumb)
+        self.assertEqual(crumb, "/ Monitor &amp; Manage / Analytics")
 
     def test_a_clients_grant_row_names_the_company_its_site_sits_under(self):
         w = self.w

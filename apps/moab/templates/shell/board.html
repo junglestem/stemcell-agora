@@ -8,6 +8,7 @@
 {% block pageclass %}analytics-page{% endblock %}
 {% block content %}
 <h1>{{ board_title }}</h1>
+{% if selector or documents %}<button type="button" id="open-scope" aria-haspopup="dialog" aria-controls="scope-card">Scope</button>{% endif %}
 
   <section id="thread" class="thread" aria-live="polite">
   </section>
@@ -16,9 +17,8 @@
 
     <div id="status" class="status" role="status"></div>
     <div class="ask-row">
-    {% if selector or documents %}<button type="button" id="open-scope" aria-haspopup="dialog" aria-controls="scope-card">Scope</button>{% endif %}
     <form id="ask" class="ask" autocomplete="off" data-url="{% url 'shell:ask' %}" data-rerun="{% url 'shell:rerun' %}" data-pins="{% url 'shell:pin_create' %}">
-
+      {% if documents.can_upload %}<button type="button" class="add" id="add-document" aria-label="Upload documents" title="Upload documents"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button>{% endif %}
       <input id="question" name="question" maxlength="500" placeholder="Question" aria-label="Question">
       <button type="submit" class="send" aria-label="Ask" title="Ask"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19V5M5 12l7-7 7 7"/></svg></button>
     </form>
@@ -30,7 +30,7 @@
 <dialog id="scope-card" class="shell-detail" aria-labelledby="scope-card-title">
   <header><form method="dialog"><button type="submit" class="shell-dismiss" aria-label="Close scope">×</button></form></header>
   <h2 id="scope-card-title">Scope</h2>
-  <button type="button" id="scope-baseline" class="scope-baseline"{% if scope_baseline %} aria-current="true"{% endif %}>ABOS data</button>
+  <button type="button" id="scope-baseline" class="src scope-baseline"{% if scope_baseline %} aria-current="true" aria-pressed="true"{% else %} aria-pressed="false"{% endif %}><img src="{% static 'core/img/suite-agora.png' %}" alt="" class="on-dark" width="24" height="24" draggable="false"><span class="src-label">ABOS data</span></button>
 {% if selector %}
 <div id="selector" class="selector" data-initial-panel="{{ board_panel }}" data-open="true"{% if selector.cap %} data-cap="{{ selector.cap }}"{% endif %}>
   <div class="selector-clip" id="selector-clip">

@@ -34,19 +34,16 @@
   line-height: 24px;
   --card-shadow: 0 1px 2px var(--shadow-ink);
   --button-shadow: inset 0 1px 1px rgba(255, 255, 255, .24), 0 1px 2px var(--button-shadow-ink, var(--shadow-ink));
-  /* Person tile stays pale in every theme. Tenant tile follows the theme accent. */
+  /* Person tile stays pale in every theme. Its hue is the active accent; the tenant tile keeps the accent fill. */
   --tenant-tile: var(--accent);
   --tenant-initial: var(--on-accent);
-  --user-tile-start: #ddd8ff;
-  --user-tile-end: #f8f7ff;
-  --user-initial: #2b2760;
+  --user-tile-start: color-mix(in oklch, var(--accent) 34%, oklch(from var(--accent) 97% .02 h));
+  --user-tile-end: color-mix(in oklch, var(--accent) 10%, oklch(from var(--accent) 99% .008 h));
+  --user-initial: oklch(from var(--accent) 32% c h);
 }
 :root[data-theme="dark"] .app-signed-in {
   /* Dark --accent is a light text color. Keep its hue and chroma, drop lightness, so the white initial holds. */
   --tenant-tile: oklch(from var(--accent) 46% c h);
-  --user-tile-start: #d4ceff;
-  --user-tile-end: #f4f2ff;
-  --user-initial: #241f4d;
 }
 .app-signed-in .page a:hover { color: var(--accent-hover, var(--accent)); }
 .app-signed-in :focus-visible { outline-color: var(--focus-ring); }
@@ -157,8 +154,8 @@
   border-inline-end: 1px solid var(--line);
   z-index: 10;
 }
-.shell-heading { display: flex; gap: 4px; align-items: center; padding-inline: 12px; }
-.shell-account { flex: 1; min-width: 0; position: relative; }
+.shell-heading { display: flex; gap: 4px; align-items: center; padding-inline: 12px; position: relative; }
+.shell-account { flex: 1; min-width: 0; }
 .shell-account summary, .shell-link {
   display: flex;
   align-items: center;
@@ -212,16 +209,20 @@ details[open] > summary > .shell-chevron svg { transform: rotate(180deg); }
 .shell-icon-button { border: 0; padding: 8px; }
 .shell-profile {
   position: absolute;
-  top: 100%;
-  inset-inline-start: 0;
-  width: min(328px, calc(100vw - 8px));
+  top: calc(100% + 4px);
+  inset-inline: 8px;
+  width: auto;
   padding: 4px 0;
   z-index: 1;
   overflow: hidden;
   border: 1px solid var(--line);
-  border-radius: 4px;
+  border-radius: 12px;
   background: var(--panel);
-  box-shadow: 0 8px 28px var(--shadow-ink);
+  box-shadow: 0 1px 2px var(--button-shadow-ink, var(--shadow-ink)), 0 8px 24px var(--shadow-ink);
+}
+[data-collapsed] .shell-profile {
+  inset-inline: 4px auto;
+  width: min(16rem, calc(100vw - 16px));
 }
 .shell-identity { display: flex; align-items: center; gap: 12px; padding: 12px; border-bottom: 1px solid var(--line); overflow-wrap: anywhere; }
 .shell-identity strong { font-weight: 700; }
@@ -387,8 +388,16 @@ details[open] > summary > .shell-chevron svg { transform: rotate(180deg); }
   border-inline-start: 1px solid var(--line);
   padding: 16px 24px 24px;
   box-shadow: -12px 0 32px var(--shadow-ink);
+  transform: translateX(100%);
+  transition:
+    transform 280ms ease-out,
+    overlay 280ms ease-out allow-discrete,
+    display 280ms ease-out allow-discrete;
 }
-.shell-detail[open] { animation: shell-detail-enter 180ms ease-out; }
+.shell-detail[open] { transform: translateX(0); }
+@starting-style {
+  .shell-detail[open] { transform: translateX(100%); }
+}
 .shell-detail::backdrop { background: color-mix(in oklch, var(--backdrop) 35%, transparent); }
 .shell-detail > header { display: flex; justify-content: flex-end; }
 .shell-dismiss {
@@ -408,8 +417,7 @@ details[open] > summary > .shell-chevron svg { transform: rotate(180deg); }
 .shell-dismiss:hover { color: var(--accent); }
 .shell-dismiss svg { width: 18px; height: 18px; }
 .shell-detail h2 { font-size: 24px; }
-@keyframes shell-detail-enter { from { transform: translateX(100%); } }
-@media (prefers-reduced-motion: reduce) { .shell-detail[open] { animation: none; } }
+@media (prefers-reduced-motion: reduce) { .shell-detail { transition: none; } }
 #appearance-settings { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; }
 
 /* One dropdown. Tokens only: resting border is the theme's interactive border, surfaces follow the theme. */

@@ -18,6 +18,7 @@
     const baseline = document.getElementById("scope-baseline");
     if (!baseline) return;
     const any = sources().some((item) => ready(item) && on(item));
+    baseline.setAttribute("aria-pressed", any ? "false" : "true");
     if (any) baseline.removeAttribute("aria-current");
     else baseline.setAttribute("aria-current", "true");
   }

@@ -773,19 +773,26 @@ class CompanyAndSiteLinkTests(ConsoleBase):
     def test_analytics_keeps_the_question_box_at_the_bottom_with_clear_beside_it(self):
         body = self.html(self.olive_c, "/monitor/analytics/")
         self.assertLess(body.index('id="thread"'), body.index('class="ask-row"'))
+        self.assertLess(body.index('id="open-scope"'), body.index('id="thread"'))
         row = body[body.index('class="ask-row"'):body.index('id="clear-board"')]
         self.assertIn('id="ask"', row)
-        self.assertIn('id="open-scope"', row)
+        self.assertIn('id="add-document"', row)
+        self.assertNotIn('id="open-scope"', row)
         self.assertIn("Clear board", body[body.index('id="clear-board"'):body.index('id="clear-board"') + 80])
         self.assertIn('id="scope-card"', body)
         baseline = re.search(r'<button type="button" id="scope-baseline"[^>]*>', body)
         self.assertIsNotNone(baseline)
         self.assertIn('aria-current="true"', baseline.group(0))
+        self.assertIn('aria-pressed="true"', baseline.group(0))
+        self.assertIn('src="/static/core/img/suite-agora.png"', body)
         self.assertIn(">ABOS data<", body)
         self.assertNotIn('id="context-tiles"', body)
         self.assertIn("canopy/registry.css", body)
-        self.assertRegex(body, r'<button type="button" class="list-add" id="add-document" aria-haspopup="dialog" aria-controls="upload-dialog">Add document</button>')
-        self.assertNotIn("primary", body[body.index('id="add-document"') - 80:body.index('id="add-document"') + 40])
+        self.assertRegex(body, r'<button type="button" class="add" id="add-document" aria-label="Upload documents"')
+        self.assertNotIn(">Add document<", body)
+        crumb = re.search(r'aria-label="Breadcrumb">(.*?)</nav>', body).group(1)
+        self.assertNotRegex(crumb, r">Home<")
+        self.assertIn(">/</a> Monitor &amp; Manage / Analytics", crumb)
 
     def test_a_clients_grant_row_names_the_company_its_site_sits_under(self):
         w = self.w

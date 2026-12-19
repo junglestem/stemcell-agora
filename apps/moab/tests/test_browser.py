@@ -55,6 +55,22 @@ class ShellBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
                 expect(account.locator(".shell-profile").get_by_role("link", name=label)).to_be_visible()
             expect(account.locator(".shell-profile").get_by_role("button", name="Log out")).to_be_visible()
             expect(account.locator(".shell-profile").get_by_text("Teams", exact=True)).to_have_count(0)
+            menu_box = account.evaluate("""() => {
+                const side = document.querySelector(".shell-sidebar").getBoundingClientRect();
+                const head = document.querySelector(".shell-heading").getBoundingClientRect();
+                const cardEl = document.querySelector(".shell-profile");
+                const card = cardEl.getBoundingClientRect();
+                return {
+                    left: card.left - side.left, right: side.right - card.right,
+                    narrower: head.width - card.width,
+                    radius: getComputedStyle(cardEl).borderTopLeftRadius,
+                    avatar: getComputedStyle(document.querySelector(".shell-avatar-user")).backgroundImage,
+                };
+            }""")
+            self.assertGreater(menu_box["left"], 4)
+            self.assertGreater(menu_box["right"], 4)
+            self.assertGreater(menu_box["narrower"], 8)
+            self.assertEqual(menu_box["radius"], "12px")
             summary = account.locator(".shell-account summary")
             menu_actions = [
                 account.locator(".shell-profile").get_by_role("link", name="Account"),
@@ -180,6 +196,9 @@ class ShellBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
                 document.documentElement.dataset.palette = "editorial";
             }""")
             self.assertNotEqual(menu_focus()["triggerFocus"], light_trigger)
+            editorial_avatar = account.evaluate("""() => getComputedStyle(document.querySelector(".shell-avatar-user")).backgroundImage""")
+            self.assertNotEqual(editorial_avatar, menu_box["avatar"])
+            self.assertIn("gradient", editorial_avatar)
             assert_trigger_focused()
             for action, name in zip(menu_actions, ("Account", "Security", "Log out"), strict=True):
                 account.keyboard.press("Tab")
@@ -203,14 +222,8 @@ class ShellBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
             expect(account.locator("h1")).to_contain_text("Devices")
             device_add = account.locator("main .list-create > summary.list-add")
             expect(device_add).to_have_text("Add device")
-            device_style = device_add.evaluate("""el => {
-                const style = getComputedStyle(el);
-                return {
-                    fontWeight: style.fontWeight, cursor: style.cursor,
-                    backgroundColor: style.backgroundColor, borderTopWidth: style.borderTopWidth,
-                    paddingTop: style.paddingTop, paddingLeft: style.paddingLeft, fontSize: style.fontSize,
-                };
-            }""")
+            device_style = device_add.evaluate("""el => getComputedStyle(el).backgroundColor""")
+            self.assertNotEqual(device_style, "rgba(0, 0, 0, 0)")
             account.locator(".shell-navigation").get_by_role("link", name="Gateways", exact=True).click()
             expect(account.locator("h1")).to_contain_text("Gateways")
             account.wait_for_load_state()
@@ -251,7 +264,7 @@ class ShellBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
                 account.goto(f"{self.live_server_url}{old}")
                 expect(account).to_have_url(metrics_url)
                 expect(account.get_by_role("navigation", name="Breadcrumb")).to_have_text(
-                    "Home / Configure / Telemetry / Metrics"
+                    "/ Configure / Telemetry / Metrics"
                 )
             rail = account.locator(".shell-navigation")
             expect(rail.get_by_role("link", name="Metrics", exact=True)).to_have_attribute("aria-current", "page")
@@ -297,23 +310,19 @@ class ShellBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
                 "integrations => integrations.nextElementSibling.id === 'documents'"
             ))
             csrf = account.locator('meta[name="csrf-token"]').get_attribute("content")
-            add_document = account.get_by_role("button", name="Add document", exact=True)
-            document_style = add_document.evaluate("""el => {
+            upload_documents = account.locator("#ask").get_by_role("button", name="Upload documents", exact=True)
+            upload_style = upload_documents.evaluate("""el => {
                 const style = getComputedStyle(el);
-                return {
-                    fontWeight: style.fontWeight, cursor: style.cursor,
-                    backgroundColor: style.backgroundColor, borderTopWidth: style.borderTopWidth,
-                    paddingTop: style.paddingTop, paddingLeft: style.paddingLeft, fontSize: style.fontSize,
-                    tag: el.tagName, className: el.className,
-                };
+                return {tag: el.tagName, className: el.className, borderTopWidth: style.borderTopWidth,
+                    backgroundColor: style.backgroundColor};
             }""")
-            self.assertEqual(document_style.pop("tag"), "BUTTON")
-            self.assertIn("list-add", document_style.pop("className"))
-            # Each door resolves its own appearance preference.
-            for add_style in (document_style, device_style):
-                self.assertNotEqual(add_style.pop("backgroundColor"), "rgba(0, 0, 0, 0)")
-            self.assertEqual(document_style, device_style)
-            add_document.click()
+            self.assertEqual(upload_style["tag"], "BUTTON")
+            self.assertIn("add", upload_style["className"].split())
+            self.assertEqual(upload_style["borderTopWidth"], "0px")
+            self.assertEqual(upload_style["backgroundColor"], "rgba(0, 0, 0, 0)")
+            account.mouse.click(80, 220)
+            expect(scope).not_to_be_visible()
+            upload_documents.click()
             upload_dialog = account.get_by_role("dialog", name="Add documents")
             expect(upload_dialog).to_be_visible()
             with account.expect_response(lambda response: response.url.endswith("/sources/documents/upload")) as upload:
@@ -326,6 +335,7 @@ class ShellBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
             close_upload = upload_dialog.get_by_role("button", name="Close", exact=True)
             plain_glyph(close_upload)
             close_upload.click()
+            account.get_by_role("button", name="Scope", exact=True).click()
             expect(account.locator("#documents-files")).to_contain_text("private.csv")
             expect(account.get_by_role("meter", name="Free storage space")).to_be_visible()
 
@@ -428,11 +438,14 @@ class ShellBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
             self.assertAlmostEqual(width, previous_width / 2, delta=1)
             baseline = scope.get_by_role("button", name="ABOS data")
             expect(baseline).to_have_attribute("aria-current", "true")
-            expect(baseline.locator("svg, img")).to_have_count(0)
+            expect(baseline).to_have_attribute("aria-pressed", "true")
+            self.assertTrue(baseline.locator("img").get_attribute("src").endswith("suite-agora.png"))
+            expect(baseline).to_have_css("opacity", "1")
             expect(scope.get_by_text("App Integrations")).to_be_visible()
             expect(scope.get_by_text("Documents", exact=True)).to_be_visible()
             expect(scope.get_by_text("Pinned views", exact=True)).to_have_count(0)
-            expect(scope.get_by_role("button", name="Add document", exact=True)).to_be_visible()
+            expect(scope.get_by_role("button", name="Add document", exact=True)).to_have_count(0)
+            expect(scope.get_by_role("button", name="Upload documents", exact=True)).to_have_count(0)
             gauge = scope.evaluate("""card => {
                 const list = card.querySelector("#documents-files");
                 const gauge = card.querySelector("#upload-gauge");

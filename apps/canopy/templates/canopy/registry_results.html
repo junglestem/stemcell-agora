@@ -10,16 +10,16 @@
 {# Outside #registry-table-state so a sort link does not send the current page. #}
 <input type="hidden" id="registry-table-page" name="page" value="{{ results.number }}">
 {% endif %}
-<div class="registry-table">
+<div class="list-table registry-table">
   <table>
     <thead>
       <tr>
         <th scope="col">Actions</th>
         {% for header in headers %}
-          <th scope="col">
+          <th scope="col"{% if header.active %} aria-sort="{% if header.direction == "asc" %}ascending{% else %}descending{% endif %}"{% endif %}>
             {% if header.query %}
-              <a href="{{ list_url }}{{ header.query }}" hx-get="{{ list_url }}{{ header.query }}" hx-target="#registry-results" hx-include="#registry-table-state">
-                {{ header.label }}{% if header.active %} {% if header.direction == "asc" %}↑{% else %}↓{% endif %}{% endif %}
+              <a class="list-sort" href="{{ list_url }}{{ header.query }}" hx-get="{{ list_url }}{{ header.query }}" hx-target="#registry-results" hx-include="#registry-table-state">
+                {{ header.label }} {% include "core/icon.html" with icon="sort" only %}
               </a>
             {% else %}{{ header.label }}{% endif %}
           </th>
@@ -28,7 +28,7 @@
     </thead>
     <tbody>
     {% for url, cells in results %}
-      <tr><td><a href="{{ url }}" data-shell-detail aria-label="View {{ cells.0 }}">View</a></td>{% for value in cells %}<td>{{ value }}</td>{% endfor %}</tr>
+      <tr><td><a href="{{ url }}" data-shell-detail aria-label="View {{ cells.0.0 }}">View</a></td>{% for value, chip in cells %}<td>{% if chip %}<span class="badge{% if chip != "role" %} {{ chip }}{% endif %}">{{ value }}</span>{% else %}{{ value }}{% endif %}</td>{% endfor %}</tr>
     {% empty %}
       <tr><td colspan="{{ columns|length|add:1 }}">No {{ title|lower }} found.</td></tr>
     {% endfor %}
@@ -36,27 +36,14 @@
   </table>
 </div>
 {% if page_sizes or results.has_other_pages %}
-<nav class="registry-nav" aria-label="Results pages">
-  {% if page_sizes %}
-    <form method="get" action="{{ list_url }}" hx-get="{{ list_url }}" hx-target="#registry-results" hx-disinherit="hx-include">
-      <input type="hidden" name="q" value="{{ query }}">
-      <input type="hidden" name="sort" value="{{ sort }}">
-      <input type="hidden" name="dir" value="{{ direction }}">
-      <label>Rows per page
-        <select name="per_page" onchange="this.form.requestSubmit()">
-          {% for size in page_sizes %}
-            <option value="{{ size }}"{% if per_page == size %} selected{% endif %}>{{ size }}</option>
-          {% endfor %}
-        </select>
-      </label>
-    </form>
-  {% endif %}
+<nav class="list-footer" aria-label="Results pages">
   {% if results.has_previous %}
     <a href="{{ list_url }}?q={{ query|urlencode }}&amp;sort={{ sort }}&amp;dir={{ direction }}&amp;per_page={{ per_page }}&amp;page={{ results.previous_page_number }}"
        hx-get="{{ list_url }}?q={{ query|urlencode }}&amp;sort={{ sort }}&amp;dir={{ direction }}&amp;per_page={{ per_page }}&amp;page={{ results.previous_page_number }}"
        hx-target="#registry-results" hx-disinherit="hx-include">Previous</a>
   {% endif %}
   <span>{{ results.start_index }}–{{ results.end_index }} of {{ results.paginator.count }}</span>
+  <span class="list-page-current" aria-current="page" aria-label="Page {{ results.number }}">{{ results.number }}</span>
   {% if results.has_next %}
     <a href="{{ list_url }}?q={{ query|urlencode }}&amp;sort={{ sort }}&amp;dir={{ direction }}&amp;per_page={{ per_page }}&amp;page={{ results.next_page_number }}"
        hx-get="{{ list_url }}?q={{ query|urlencode }}&amp;sort={{ sort }}&amp;dir={{ direction }}&amp;per_page={{ per_page }}&amp;page={{ results.next_page_number }}"

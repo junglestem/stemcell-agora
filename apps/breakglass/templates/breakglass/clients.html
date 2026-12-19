@@ -5,7 +5,7 @@
 <p class="crumbs"><a href="{% url 'breakglass:home' %}">Triage</a></p>
 <h1>OIDC clients</h1>
 <p class="muted">Emergency repair only. The declaration file is re-applied on the next deploy, so make the durable fix there too.</p>
-{% if error %}<p class="flash error" role="alert">{{ error_client }}: {{ error }}</p>{% endif %}
+{% if error %}{% include "core/callout.html" with tone="negative" headline=error_client body=error live="alert" only %}{% endif %}
 {% for c in clients %}
 <div class="panel">
   <h3>{{ c.name }} <span class="badge">{{ c.kind }}</span> <span class="badge">audience {{ c.audience }}</span></h3>

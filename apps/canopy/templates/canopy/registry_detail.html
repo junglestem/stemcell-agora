@@ -6,7 +6,7 @@
 {% if section == "devices" or section == "device-types" %}
 {% include "canopy/device_catalog.html" %}
 {% endif %}
-{% if error %}<p role="alert">{{ error }}</p>{% endif %}
+{% if error %}{% include "core/callout.html" with tone="negative" headline="Error" body=error live="alert" only %}{% endif %}
 <dl class="registry-fields">
 {% for label, value in fields %}
   <dt>{{ label }}</dt><dd>{{ value }}</dd>

@@ -1,8 +1,13 @@
 {% extends "console/base.html" %}
 {% block title %}Sites · {{ tenant.name }}{% endblock %}
 {% block content %}
+<div class="list-heading">
 <h1>Sites</h1>
-{% if error %}<p class="flash error" role="alert">{{ error }}</p>{% endif %}
+<div class="list-actions">{% if can_add_site %}<a class="list-add" href="#add-site">Add site</a>{% endif %}
+{% if can_add_customer_site %}<a class="list-add" href="#add-customer-site">Add customer site</a>{% endif %}</div>
+</div>
+{% if error %}{% include "core/callout.html" with tone="negative" headline="Error" body=error live="alert" only %}{% endif %}
+<div class="list-card"><div class="list-table">
 <table>
   <tr><th>Name</th><th>Company</th><th>Side</th><th>Type</th><th>State</th><th></th></tr>
   {% for r in rows %}<tr>
@@ -15,8 +20,9 @@
       {% endif %}{% endif %}</td>
   </tr>{% endfor %}
 </table>
+</div></div>
 {% if can_add_site %}
-<h2>Add a site</h2>
+<h2 id="add-site">Add a site</h2>
 <p class="muted">A site belongs to a company, chosen from the <a href="{% url 'console:companies' %}">Company list</a>. The tenant company's sites are the tenant's own: they produce and hold inventory and do not receive shipments. A client company's sites only receive shipments. A site and its location are created together.</p>
 <form method="post" action="{% url 'console:site_create' %}" class="stack">{% csrf_token %}
   {% include "console/_location_fields.html" %}
@@ -24,9 +30,9 @@
 </form>
 {% endif %}
 {% if can_add_customer_site %}
-<h2>Add a customer site</h2>
+<h2 id="add-customer-site">Add a customer site</h2>
 <p class="muted">A customer site is a ship-to address: a name and an address. It has no company and no org node, and nobody signs in to it.</p>
-{% if customer_error %}<p class="flash error" role="alert">{{ customer_error }}</p>{% endif %}
+{% if customer_error %}{% include "core/callout.html" with tone="negative" headline="Customer site error" body=customer_error live="alert" only %}{% endif %}
 <form method="post" action="{% url 'console:customer_site_create' %}" class="stack">{% csrf_token %}
   {% with form=customer_form %}{% include "console/_location_fields.html" %}{% endwith %}
   <button class="primary" type="submit">Add customer site</button>

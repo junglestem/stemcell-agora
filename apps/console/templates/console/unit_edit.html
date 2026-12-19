@@ -6,8 +6,10 @@
 {% if can_edit %}
 <form method="post" class="stack">{% csrf_token %}{% include "console/_fields.html" %}<button class="primary" type="submit">Save</button></form>
 {% else %}
+<div class="list-card"><div class="list-table">
 <table>
   <tr><th>Name</th><td>{{ unit.name }}</td></tr><tr><th>Plural</th><td>{{ unit.name_plural }}</td></tr><tr><th>Symbol</th><td>{{ unit.symbol }}</td></tr>
 </table>
+</div></div>
 {% endif %}
 {% endblock %}

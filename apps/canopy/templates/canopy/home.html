@@ -2,16 +2,24 @@
 {% block title %}Canopy{% endblock %}
 {% block content %}
 <h1>{% if panel == "mqtt" %}MQTT{% elif panel == "targets" %}Notification targets{% elif panel == "routing" %}Notification routing{% elif panel %}{{ panel|capfirst }}{% else %}{% if legacy_commands %}Canopy registry{% else %}Registry{% endif %}{% endif %}</h1>
-{% if error %}<p role="alert">{{ error }}</p>{% endif %}
+{% if error %}{% include "core/callout.html" with tone="negative" headline="Error" body=error live="alert" only %}{% endif %}
 {% if issued_secret %}<p>Issued once. It is not stored. <code id="issued-secret">{{ issued_secret }}</code></p>{% endif %}
 
 {% if not panel %}{% include "canopy/registry_nav.html" %}{% endif %}
 
 {% if panel == "metrics" or legacy_commands %}
-{% if legacy_commands %}<h2>Metrics</h2>{% endif %}
+<div class="list-heading">
+  {% if legacy_commands and not panel %}<h2>Metrics</h2>{% endif %}
+  <div class="list-actions"><a class="list-add" href="#add-metric">Add metric</a></div>
+</div>
 
-<ul>{% for row in metrics %}<li>{{ row.device_type.key }} {{ row.key }} {{ row.unit }}</li>{% empty %}<li>None yet.</li>{% endfor %}</ul>
-<form method="post" action="{% url 'create_metric' %}">
+<div class="list-card"><div class="list-table">
+<table>
+  <tr><th scope="col">Device type</th><th scope="col">Key</th><th scope="col">Unit</th></tr>
+  {% for row in metrics %}<tr><td>{{ row.device_type.key }}</td><td>{{ row.key }}</td><td>{{ row.unit }}</td></tr>{% empty %}<tr><td colspan="3">None yet.</td></tr>{% endfor %}
+</table>
+</div></div>
+<form id="add-metric" method="post" action="{% url 'create_metric' %}">
   {% csrf_token %}
   <label>Type <select name="device_type">{% for row in device_types %}<option value="{{ row.key }}">{{ row.label }}</option>{% endfor %}</select></label>
   <label>Key <input name="key" required></label>
@@ -21,10 +29,18 @@
 
 {% endif %}
 {% if panel == "thresholds" or legacy_commands %}
-{% if legacy_commands %}<h2>Thresholds</h2>{% endif %}
+<div class="list-heading">
+  {% if legacy_commands and not panel %}<h2>Thresholds</h2>{% endif %}
+  <div class="list-actions"><a class="list-add" href="#set-threshold">Set threshold</a></div>
+</div>
 
-<ul>{% for row in thresholds %}<li>{{ row.twin.label }} {{ row.metric.key }} {{ row.lower_bound }}–{{ row.upper_bound }}</li>{% empty %}<li>None yet.</li>{% endfor %}</ul>
-<form method="post" action="{% url 'set_threshold' %}">
+<div class="list-card"><div class="list-table">
+<table>
+  <tr><th scope="col">Twin</th><th scope="col">Metric</th><th scope="col">Lower</th><th scope="col">Upper</th></tr>
+  {% for row in thresholds %}<tr><td>{{ row.twin.label }}</td><td>{{ row.metric.key }}</td><td>{{ row.lower_bound }}</td><td>{{ row.upper_bound }}</td></tr>{% empty %}<tr><td colspan="4">None yet.</td></tr>{% endfor %}
+</table>
+</div></div>
+<form id="set-threshold" method="post" action="{% url 'set_threshold' %}">
   {% csrf_token %}
   <label>Twin <select name="twin_id">{% for row in twins %}<option value="{{ row.pk }}">{{ row.label }}</option>{% endfor %}</select></label>
   <label>Metric key <input name="metric_key" required></label>
@@ -35,10 +51,18 @@
 
 {% endif %}
 {% if panel == "targets" or legacy_commands %}
-{% if legacy_commands %}<h2>Notification targets</h2>{% endif %}
+<div class="list-heading">
+  {% if legacy_commands and not panel %}<h2>Notification targets</h2>{% endif %}
+  <div class="list-actions"><a class="list-add" href="#add-target">Add target</a></div>
+</div>
 
-<ul>{% for row in targets %}<li>{{ row.address }}</li>{% empty %}<li>None yet.</li>{% endfor %}</ul>
-<form method="post" action="{% url 'create_notification_target' %}">
+<div class="list-card"><div class="list-table">
+<table>
+  <tr><th scope="col">Address</th></tr>
+  {% for row in targets %}<tr><td>{{ row.address }}</td></tr>{% empty %}<tr><td>None yet.</td></tr>{% endfor %}
+</table>
+</div></div>
+<form id="add-target" method="post" action="{% url 'create_notification_target' %}">
   {% csrf_token %}
   <label>Tenant <select name="tenant_id">{% for row in tenants %}<option value="{{ row.pk }}">{{ row.name }}</option>{% endfor %}</select></label>
   <label>Address <input name="address" required></label>
@@ -94,16 +118,26 @@
   <button type="submit">Declare endpoint</button>
 </form>
 
-<h2>Commands</h2>
-<ul>
+<div class="list-heading">
+  <h2>Commands</h2>
+  <div class="list-actions"><a class="list-add" href="#draft-command">Draft command</a></div>
+</div>
+<div class="list-card"><div class="list-table">
+<table>
+  <tr><th scope="col">Endpoint</th><th scope="col">Status</th><th scope="col">Actions</th></tr>
   {% for row in commands %}
-  <li>{{ row.endpoint_key }} {{ row.status }}
-    <form method="post" action="{% url 'publish_command' %}">{% csrf_token %}<input type="hidden" name="command_id" value="{{ row.pk }}"><button type="submit">Publish</button></form>
-    <form method="post" action="{% url 'cancel_command' %}">{% csrf_token %}<input type="hidden" name="command_id" value="{{ row.pk }}"><button type="submit">Cancel</button></form>
-  </li>
-  {% empty %}<li>No drafts.</li>{% endfor %}
-</ul>
-<form method="post" action="{% url 'draft_command' %}">
+  <tr>
+    <td>{{ row.endpoint_key }}</td>
+    <td><span class="badge">{{ row.status }}</span></td>
+    <td>
+      <form method="post" class="inline" action="{% url 'publish_command' %}">{% csrf_token %}<input type="hidden" name="command_id" value="{{ row.pk }}"><button type="submit">Publish</button></form>
+      <form method="post" class="inline" action="{% url 'cancel_command' %}">{% csrf_token %}<input type="hidden" name="command_id" value="{{ row.pk }}"><button type="submit">Cancel</button></form>
+    </td>
+  </tr>
+  {% empty %}<tr><td colspan="3">No drafts.</td></tr>{% endfor %}
+</table>
+</div></div>
+<form id="draft-command" method="post" action="{% url 'draft_command' %}">
   {% csrf_token %}
   <label>Device <select name="device_id">{% for row in devices %}<option value="{{ row.pk }}">{{ row.identifier }}</option>{% endfor %}</select></label>
   <label>Endpoint <input name="endpoint_key" required></label>

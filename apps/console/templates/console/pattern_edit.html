@@ -12,10 +12,12 @@
 </form>
 {% endif %}
 {% elif pattern %}
+<div class="list-card"><div class="list-table">
 <table>
   <tr><th>Format</th><td><code>{{ pattern.mask }}</code></td></tr><tr><th>Step</th><td>{{ pattern.step|floatformat:"-6" }}</td></tr>
   <tr><th>Minimum</th><td>{{ pattern.min_value|floatformat:"-6" }}</td></tr><tr><th>Maximum</th><td>{% if pattern.max_value is not None %}{{ pattern.max_value|floatformat:"-6" }}{% else %}as much as the width allows{% endif %}</td></tr>
   <tr><th>Grouping</th><td>{{ pattern.grouping|yesno:"yes,no" }}</td></tr>
 </table>
+</div></div>
 {% endif %}
 {% endblock %}

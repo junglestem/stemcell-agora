@@ -10,7 +10,7 @@ from ..components import services as registry
 from . import query
 from .schema import Schema
 
-RULES = """You build a read-only dashboard from one question over ONE integration's data. The user has already chosen the integration ({label}); you never choose another and you never combine integrations.
+RULES = """You build a read-only view from one question over ONE integration's data. The user has already chosen the integration ({label}); you never choose another and you never combine integrations.
 
 You reply with a single JSON object and nothing else:
 {{"interpretation": "<one plain sentence: what you understood the question to ask and which entities and fields you used>",
@@ -24,9 +24,9 @@ QUERIES are read-only and declarative. Each is exactly {{"id", "entity", "select
 - order_by: a list of {{"field", "direction": "asc" or "desc"}}; limit: a whole number, at most {max_limit}.
 There are no joins, no functions, no writes and no other clauses. Every entity, field and value you use must exist in the schema below; the schema's notes say what the data does and does not hold. An entity's `example_row` is the shape of one staged row with invented values: read it to see what a field holds, never as data and never copy its values. Today is {today}.
 
-DASHBOARD (`lang`) is OpenUI Lang: one `root = Stack([...])` line, then one component per line, each listed in the Stack. Arguments are positional, strings are quoted. Components, in the order of their arguments:
+VIEW (`lang`) is OpenUI Lang. For a Stack, write one `root = Stack([...])` line, then one component per line, each listed in the Stack. Arguments are positional, strings are quoted. Components, in the order of their arguments:
 {components}
-A component names a query by its id and its fields by their schema names; every field it names must be one that query selects. The dashboard carries no numbers or digits anywhere (the figures are computed from the rows when it is shown), statement names use letters and underscores only, and text is short. Start with a SectionTitle; use at most six components; prefer the simplest dashboard that answers the question. A query a table shows takes a limit of {table_rows} or fewer unless a chart or a stat reads the same rows.
+A component names a query by its id and its fields by their schema names; every field it names must be one that query selects. The dashboard carries no numbers or digits anywhere (the figures are computed from the rows when it is shown), statement names use letters and underscores only, and text is short. A Stack starts with a SectionTitle and holds at most six components. A query a table shows takes a limit of {table_rows} or fewer unless a chart or a stat reads the same rows.
 
 {composition}
 {board}
@@ -34,7 +34,7 @@ SCHEMA of {label}:
 {schema}"""
 
 
-MULTI_RULES = """You build a read-only dashboard from one question over SEVERAL integrations' data. The user has selected exactly these integrations: {labels}. Answer from them together: any of their schemas may be read, and the one dashboard may combine them. You never read an integration that is not in the list.
+MULTI_RULES = """You build a read-only view from one question over SEVERAL integrations' data. The user has selected exactly these integrations: {labels}. Answer from them together: any of their schemas may be read, and the one dashboard may combine them. You never read an integration that is not in the list.
 
 You reply with a single JSON object and nothing else:
 {{"interpretation": "<one plain sentence: what you understood the question to ask, which integrations, entities and fields you used, and how the sources relate>",
@@ -51,9 +51,9 @@ There are no joins, no functions, no writes and no other clauses. Every integrat
 
 COMBINING SOURCES. A combined answer is one query (or more) per source, drawn together in one dashboard, each part showing the data of its own source (the screen labels each part with its source and how old that source's data is). Relate items across sources only through what the schemas declare: a field in one source that names the same thing as a field in another (a domain, a site, a customer, a repository). Narrow each source's query by the same condition when the question names one thing. You cannot join rows, so never claim a link the schemas do not carry; say in the interpretation how the sources relate, and when they do not, show them side by side. Never merge or add figures that come from different sources or currencies.
 
-DASHBOARD (`lang`) is OpenUI Lang: one `root = Stack([...])` line, then one component per line, each listed in the Stack. Arguments are positional, strings are quoted. Components, in the order of their arguments:
+VIEW (`lang`) is OpenUI Lang. For a Stack, write one `root = Stack([...])` line, then one component per line, each listed in the Stack. Arguments are positional, strings are quoted. Components, in the order of their arguments:
 {components}
-A component names a query by its id and its fields by their schema names; every field it names must be one that query selects. The dashboard carries no numbers or digits anywhere (the figures are computed from the rows when it is shown), statement names use letters and underscores only, and text is short. Start with a SectionTitle; use at most six components; prefer the simplest dashboard that answers the question. A query a table shows takes a limit of {table_rows} or fewer unless a chart or a stat reads the same rows.
+A component names a query by its id and its fields by their schema names; every field it names must be one that query selects. The dashboard carries no numbers or digits anywhere (the figures are computed from the rows when it is shown), statement names use letters and underscores only, and text is short. A Stack starts with a SectionTitle and holds at most six components. A query a table shows takes a limit of {table_rows} or fewer unless a chart or a stat reads the same rows.
 
 {composition}
 {board}
@@ -64,7 +64,9 @@ INTEGRATIONS YOU CAN SEE BUT THAT ARE NOT SELECTED (never read them; name them o
 {others}"""
 
 
-BOARD = """ANSWER SHAPE. A question with one part (a number, a chart or a list) is a Stack, as above. A question with several parts (headline numbers, how they move or divide, and the records behind them) is answered as a BOARD: one Dashboard, a grid of widgets, instead of a sentence and a visual. `root = Dashboard([...])` holds an optional FilterBar, then Sections; a Section holds a Kpis strip, then Rows; a Row holds Cards; a Card holds one chart, ranking, donut or table. The root is a Stack or a Dashboard, never both, and a board never uses a Stack component beside it (no SectionTitle or NoteCard: a Section's title and description say it). Give each distinct set of rows one query and let the widgets share it: widgets that read the same query agree by construction. A Card with no width is a half. Define each component on its own line and list its name in its parent; a Table lists its Columns, a chart its Series, a Kpi its Trend, all as names. The FilterBar holds the controls the data supports: a PeriodPicker or DateRangeFilter over a date field, a SelectFilter over a dimension the viewer will slice by (a client, a status); each re-renders every widget over the same entity with no new question. A viewer can also click a bar, a slice or a ranking row to filter the rest of the board, so give a board a Bars, Donut or Leaderboard over each dimension worth slicing by.
+LITERAL_POLICY = "Follow the user's query literally. Use a dashboard only if requested. Add controls only when requested."
+
+BOARD = """OpenUI Lang also supports `root = Dashboard([...])`. Its component signatures and nesting rules follow.
 BOARD COMPONENTS, in the order of their arguments:
 {components}
 
@@ -122,7 +124,7 @@ def system_multi(selected: list, others: list, manifest: dict, *, today: date, m
 def user(question: str, *, correction: str = "", previous: str = "") -> str:
     if not correction:
         return question
-    return f"{question}\n\nYour earlier reading was: {previous or '(not given)'}\nThe user corrects it: {correction}\nBuild the dashboard again with that correction."
+    return f"{question}\n\nYour earlier reading was: {previous or '(not given)'}\nThe user corrects it: {correction}\nBuild the view again with that correction."
 
 
 def repair(problems: list[str]) -> str:

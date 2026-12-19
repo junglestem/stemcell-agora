@@ -6,7 +6,7 @@ from django.core import signing
 from django.http import Http404, JsonResponse
 from django.views.decorators.http import require_POST, require_safe
 
-from . import integrations
+from . import integrations, smart_board
 from .boards import services as boards
 from .boards.models import Pin
 from .document_views import scope_for
@@ -54,7 +54,7 @@ def ask(request):
             and all(isinstance(key, str) for key in keys)):
         return JsonResponse({"error": "Choose a data source to ask about."}, status=400)
     generated = integrations.generate(
-        question, keys, scope,
+        question, keys, scope, policy=smart_board.generation_policy(request.user),
         correction=body.get("amendment", "") if isinstance(body.get("amendment"), str) else "",
         previous=body.get("previous", "") if isinstance(body.get("previous"), str) else "",
     )

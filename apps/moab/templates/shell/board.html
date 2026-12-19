@@ -31,6 +31,16 @@
   <header><form method="dialog"><button type="submit" class="shell-dismiss" aria-label="Close scope">×</button></form></header>
   <h2 id="scope-card-title">Scope</h2>
   <button type="button" id="scope-baseline" class="src scope-baseline"{% if scope_baseline %} aria-current="true" aria-pressed="true"{% else %} aria-pressed="false"{% endif %}><img src="{% static 'core/img/suite-agora.png' %}" alt="" class="on-dark" width="24" height="24" draggable="false"><span class="src-label">ABOS data</span></button>
+  <div class="moab-seg">
+    <button type="button" class="moab-btn" id="smart-board" aria-pressed="{{ smart_board_enabled|yesno:'true,false' }}"
+            data-url="{% url 'moab_settings:preferences' %}">Smart Board</button>
+    {% if can_edit_smart_board %}
+    <button type="button" class="moab-btn" aria-controls="smart-board-policy"
+            hx-get="{% url 'shell:smart_board_policy' %}" hx-target="#smart-board-policy">Edit policy</button>
+    {% endif %}
+  </div>
+  <div id="smart-board-policy"></div>
+  <p id="smart-board-status" role="status" hidden></p>
 {% if selector %}
 <div id="selector" class="selector" data-initial-panel="{{ board_panel }}" data-open="true"{% if selector.cap %} data-cap="{{ selector.cap }}"{% endif %}>
   <div class="selector-clip" id="selector-clip">
@@ -71,6 +81,7 @@
   </dialog>
 
 <script src="{% static 'shell/drawers.js' %}" defer></script>
+<script src="{% static 'shell/smart-board.js' %}" defer></script>
 <script src="{% static 'shell/pins.js' %}" defer></script>
 <script src="{% static 'shell/selector.js' %}" defer></script>
 <script src="{% static 'shell/documents.js' %}" defer></script>

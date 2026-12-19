@@ -35,7 +35,7 @@ KERNEL = """
     rules_decisiondefinition tenancy_orgnode tenancy_tenant units_container units_pattern units_unit
     workflow_processdefinition workflow_processinstance
 """.split()
-AUDIT = "access_auditentry breakglass_breakglassevent workflow_advancereceipt".split()
+AUDIT = "access_auditentry breakglass_breakglassevent workflow_advancereceipt tenancy_tenantsettingversion".split()
 REGISTRY = """
     registry_metric registry_device_type registry_device registry_gateway registry_sensor
     registry_twin registry_twin_threshold

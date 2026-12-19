@@ -1,0 +1,95 @@
+import json
+from unittest.mock import patch
+
+from django.core.files.uploadedfile import SimpleUploadedFile
+from django.test import TestCase, override_settings
+
+from apps.moab.composer_client import Completion
+from apps.tenancy import services as tenancy
+from config.testkit import World, member
+
+ANALYTICS = "/monitor/analytics/"
+POLICY = f"{ANALYTICS}smart-board-policy"
+PREFERENCES = "/settings/moab/preferences"
+SEED_OPENING = "You are building a data view in ABOS Analytics"
+
+
+class SmartBoardTests(TestCase):
+    @classmethod
+    def setUpTestData(cls):
+        cls.world = World()
+        w = cls.world
+        cls.admin = member(w.olive, w.acme, "admin@example.test", (w.acme_root, "agora.tenant_admin"))
+        cls.viewer = member(w.olive, w.acme, "viewer@example.test", (w.north, "agora.site_user"))
+
+    def post_json(self, url, body):
+        return self.client.post(url, body, content_type="application/json")
+
+    def test_toggle_defaults_on_and_persists_for_each_viewer(self):
+        self.client.force_login(self.viewer)
+        self.assertContains(self.client.get(ANALYTICS), 'id="smart-board" aria-pressed="true"')
+        self.post_json(PREFERENCES, {"values": {"smart_board": False}})
+        self.assertContains(self.client.get(ANALYTICS), 'id="smart-board" aria-pressed="false"')
+        self.client.force_login(self.admin)
+        self.assertContains(self.client.get(ANALYTICS), 'id="smart-board" aria-pressed="true"')
+        self.client.force_login(self.viewer)
+        self.assertContains(self.client.get(ANALYTICS), 'id="smart-board" aria-pressed="false"')
+
+    def test_admin_and_owner_can_save_and_restore_prior_versions(self):
+        self.client.force_login(self.admin)
+        self.assertContains(self.client.get(POLICY), SEED_OPENING)
+        self.assertContains(self.client.post(POLICY, {"text": "Use a short summary."}), "Saved version 2.")
+        self.assertContains(self.client.get(f"{POLICY}?version=1"), SEED_OPENING)
+        versions = tenancy.setting_versions(self.world.acme, tenancy.SMART_BOARD_POLICY)
+        seed = versions.get(version=1).text
+
+        self.client.force_login(self.world.olive)
+        self.assertContains(self.client.post(POLICY, {"text": seed}), "Saved version 3.")
+        self.assertEqual(list(versions.values_list("version", "text", "edited_by")), [
+            (3, seed, self.world.olive.pk), (2, "Use a short summary.", self.admin.pk), (1, seed, None),
+        ])
+
+    def test_viewer_cannot_open_or_save_policy(self):
+        self.client.force_login(self.viewer)
+        self.assertNotContains(self.client.get(ANALYTICS), "Edit policy")
+        self.assertEqual(self.client.get(POLICY).status_code, 403)
+        self.assertEqual(self.client.post(POLICY, {"text": "Unauthorized edit"}).status_code, 403)
+        self.assertEqual(tenancy.setting_versions(self.world.acme, tenancy.SMART_BOARD_POLICY).count(), 1)
+
+    @override_settings(COMPOSER_API_KEY="test-key", COMPOSER_MODEL="test/model")
+    def test_generation_uses_current_policy_when_enabled_and_literal_query_when_disabled(self):
+        self.client.force_login(self.world.olive)
+        uploaded = self.client.post(f"{ANALYTICS}sources/documents/upload", {
+            "file": SimpleUploadedFile("numbers.csv", b"region,total\nNorth,10\n"),
+        })
+        source = uploaded.json()["uploaded"]["key"]
+        question = {"question": "Show the regions and totals as a table.", "integration": source}
+        reply = {
+            "interpretation": "Regions and totals.",
+            "queries": [{"id": "sales", "entity": "data", "select": ["region", "total"]}],
+            "lang": 'root = Stack([t, d])\nt = SectionTitle("Regional totals")\nd = DataTable("Sales", "sales", ["region", "total"])',
+        }
+        with patch("apps.moab.composer_client.complete", return_value=Completion(
+            json.dumps(reply), "test/model", 0, 0, 0, None,
+        )) as model:
+            self.post_json(f"{ANALYTICS}ask/query", question)
+            self.assertIn(SEED_OPENING, model.call_args.args[0][0]["content"])
+
+            revised = "Prefer a chart of the results when the query leaves the view open."
+            self.client.post(POLICY, {"text": revised})
+            self.post_json(f"{ANALYTICS}ask/query", question)
+            system = model.call_args.args[0][0]["content"]
+            self.assertIn(revised, system)
+            self.assertNotIn(SEED_OPENING, system)
+
+            self.post_json(PREFERENCES, {"values": {"smart_board": False}})
+            answer = self.post_json(f"{ANALYTICS}ask/query", question).json()
+            system, user = model.call_args.args[0]
+            self.assertIn("Follow the user's query literally", system["content"])
+            self.assertIn("Add controls only when requested", system["content"])
+            self.assertNotIn(revised, system["content"])
+            self.assertNotIn(SEED_OPENING, system["content"])
+            self.assertEqual(user["content"], question["question"])
+            self.assertEqual(answer["shape"], "stack")
+            self.assertNotIn("controls", answer)
+            self.assertEqual(answer["datasets"]["sales"]["rows"], [{"region": "North", "total": 10}])

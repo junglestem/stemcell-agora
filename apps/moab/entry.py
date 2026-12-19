@@ -10,7 +10,10 @@ from django.shortcuts import render
 from django.views.decorators.cache import never_cache
 from django.views.decorators.http import require_http_methods, require_safe
 
-from . import composer_client, document_views, integrations, query_views
+from apps.access import services as access
+from apps.tenancy import services as tenancy
+
+from . import composer_client, document_views, integrations, query_views, smart_board
 from .boards.models import UserPreference
 from .services import INTEGRATION_NAMES, entitled
 
@@ -34,7 +37,7 @@ def _invalid(message):
 
 def _preferences(user):
     values = UserPreference.objects.filter(user_sub=str(user.pk)).values_list("values", flat=True).first() or {}
-    return {key: values[key] for key in ("theme", "display_theme") if key in values}
+    return {key: values[key] for key in ("theme", "display_theme", "smart_board") if key in values}
 
 
 @never_cache
@@ -56,6 +59,8 @@ def preferences(request):
         allowed["theme"] = values["theme"]
     if isinstance(values.get("display_theme"), str) and values["display_theme"] in DISPLAY_THEMES:
         allowed["display_theme"] = values["display_theme"]
+    if isinstance(values.get("smart_board"), bool):
+        allowed["smart_board"] = values["smart_board"]
     alias = router.db_for_write(UserPreference)
     with transaction.atomic(using=alias):
         row, _ = UserPreference.objects.select_for_update().get_or_create(user_sub=str(request.user.pk))
@@ -122,6 +127,8 @@ def index(request, panel="board", source=None):
         "selector": {"integrations": tiles},
         "scope_baseline": not any(tile["selected"] for tile in tiles),
         "signed_in": True,
+        "smart_board_enabled": smart_board.enabled(request.user),
+        "can_edit_smart_board": access.is_tenant_operator(request.user, tenancy.deployment_tenant()),
         "documents": document_views.drawer_for(scope),
         "composer": {"configured": composer_client.configured()},
     })

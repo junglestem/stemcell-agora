@@ -541,3 +541,7 @@ body.help-open { overflow:hidden; }
 #documents-files > .doc { flex:none; }
 #upload-dialog { width:100%; height:100%; max-width:none; max-height:none; margin:0; border:0; }
 #upload-dialog:not([open]) { display:none; }
+
+#smart-board-policy:not(:empty) { flex: none; margin-block: .75rem; }
+#smart-board-policy form { display: grid; gap: .4rem; margin-block-end: .6rem; }
+#smart-board-policy textarea { width: 100%; resize: vertical; }

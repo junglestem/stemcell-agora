@@ -63,3 +63,18 @@ class OrgNode(models.Model):
 
     def delete(self, *args, **kwargs):
         raise models.ProtectedError("Org nodes are retired, never deleted.", {self})
+
+
+class TenantSettingVersion(models.Model):
+    tenant = models.ForeignKey(Tenant, on_delete=models.PROTECT)
+    key = models.SlugField(max_length=64)
+    version = models.PositiveIntegerField()
+    text = models.TextField()
+    edited_by = models.UUIDField(null=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["-version"]
+        constraints = [
+            models.UniqueConstraint(fields=["tenant", "key", "version"], name="tenancy_setting_version_unique"),
+        ]

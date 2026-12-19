@@ -6,6 +6,8 @@ from django.shortcuts import redirect, render
 from django.views.decorators.cache import never_cache
 from django.views.decorators.http import require_http_methods, require_POST
 
+from apps.core.stat_table import count_label, sort_state
+
 from . import registry, services
 from .validators import DEFAULT_OFFLINE_TIMEOUT_MINUTES, DEFAULT_TOPIC_TEMPLATE
 
@@ -30,6 +32,66 @@ def _action_name(request):
     return name.removeprefix("legacy_")
 
 
+def _ordered(rows, key, direction, value):
+    return sorted(rows, key=value, reverse=direction == "desc")
+
+
+def _target_table(request, targets):
+    columns, key, direction = sort_state(
+        request, (("address", "Address", "asc"),), default="address", default_dir="asc", param="target_sort",
+    )
+    ordered = _ordered(targets, key, direction, lambda row: row.address.lower())
+    empty = None if ordered else {
+        "icon": "target",
+        "heading": "No targets yet",
+        "body": "Add an address and an alert can be sent there.",
+    }
+    return ordered, {
+        "section_title": "Targets",
+        "section_info": "Targets are the addresses an alert is sent to.",
+        "stats": [{"icon": "target", "label": "Targets", "value": len(ordered)}],
+        "count_label": count_label(len(ordered), "Target"),
+        "columns": columns,
+        "rows_template": "canopy/_target_rows.html",
+        "empty": empty,
+    }
+
+
+def _route_table(request, routes, targets, thresholds):
+    columns, key, direction = sort_state(
+        request,
+        (("twin", "Twin", "asc"), ("metric", "Metric", "asc"), ("address", "Target", "asc")),
+        default="twin", default_dir="asc", param="route_sort",
+    )
+
+    def value(route):
+        if key == "metric":
+            return route.threshold.metric.key.lower()
+        if key == "address":
+            return route.target.address.lower()
+        return route.threshold.twin.label.lower()
+
+    ordered = _ordered(routes, key, direction, value)
+    empty = None if ordered else {
+        "icon": "route",
+        "heading": "No routes",
+        "body": "Bind a threshold to a target to send an alert.",
+    }
+    return ordered, {
+        "section_title": "Routes",
+        "section_info": "Routing binds a threshold to a target.",
+        "stats": [
+            {"icon": "route", "label": "Routes", "value": len(ordered)},
+            {"icon": "target", "label": "Targets", "value": len(targets)},
+            {"icon": "slider", "label": "Thresholds", "value": len(thresholds)},
+        ],
+        "count_label": count_label(len(ordered), "Route"),
+        "columns": columns,
+        "rows_template": "canopy/_route_rows.html",
+        "empty": empty,
+    }
+
+
 def _page(request, **extra):
     user = request.user
     panels = {
@@ -42,6 +104,12 @@ def _page(request, **extra):
     extra.setdefault("legacy_commands", request.path_info.startswith("/control/"))
     if extra.get("panel") == "mqtt":
         extra.update(services.broker_files(user, request))
+    thresholds = services.list_thresholds(user, request)
+    targets, target_table = _target_table(request, services.list_notification_targets(user, request))
+    # Routes are listed only where the table card is rendered. Other panels do not query them.
+    routes, route_table = (), None
+    if extra.get("panel") == "routing" or extra.get("legacy_commands"):
+        routes, route_table = _route_table(request, services.list_routes(user, request), targets, thresholds)
     response = render(request, "canopy/home.html", {
         "canopy_navigation": True,
         "registry_navigation": registry.navigation(),
@@ -51,8 +119,11 @@ def _page(request, **extra):
         "sensors": services.list_sensors(user, request),
         "metrics": services.list_metrics(user, request),
         "twins": services.list_twins(user, request),
-        "thresholds": services.list_thresholds(user, request),
-        "targets": services.list_notification_targets(user, request),
+        "thresholds": thresholds,
+        "targets": targets,
+        "routes": routes,
+        "target_table": target_table,
+        "route_table": route_table,
         "tenants": services.actor_tenants(user, request),
         "commands": services.list_commands(user, request) if extra["legacy_commands"] else (),
         "locations": services.actor_locations(user, request),

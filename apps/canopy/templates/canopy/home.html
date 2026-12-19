@@ -130,7 +130,12 @@
       <form method="post" class="inline" action="{% url 'cancel_command' %}">{% csrf_token %}<input type="hidden" name="command_id" value="{{ row.pk }}"><button type="submit">Cancel</button></form>
     </td>
   </tr>
-  {% empty %}<tr><td class="empty-state-cell" colspan="3">{% include "core/empty_state.html" with icon="file" heading="No action drafts" body="Draft gateway actions appear here." only %}</td></tr>{% endfor %}
+  {% empty %}
+  <tr><td class="empty-state-cell" colspan="3">
+    {% if devices %}{% firstof "#draft-command" as draft_action %}{% endif %}
+    {% include "core/empty_state.html" with icon="file" heading="No action drafts" body="Draft gateway actions appear here." action_url=draft_action action_label="Draft command" only %}
+  </td></tr>
+  {% endfor %}
 </table>
 </div></div>
 <form id="draft-command" method="post" action="{% url 'draft_command' %}">

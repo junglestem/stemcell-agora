@@ -1,9 +1,14 @@
 {% extends "console/base.html" %}
 {% block title %}Companies · {{ tenant.name }}{% endblock %}
 {% block content %}
+<div class="list-heading">
 <h1>Companies</h1>
-<p class="muted">The Company list. A site is linked to one of these companies when it is created, on the <a href="{% url 'console:sites' %}">Sites</a> page, and a person is linked to a site.</p>
-{% if error %}<p class="flash error" role="alert">{{ error }}</p>{% endif %}
+<div class="list-actions">{% if can_manage_clients %}<a class="list-add" href="#add-company">Add client company</a>{% endif %}</div>
+</div>
+{% url 'console:sites' as sites_url %}
+{% include "core/callout.html" with headline="The Company list" body="A site is linked to one of these companies when it is created, and a person is linked to a site." action_url=sites_url action_label="Sites" only %}
+{% if error %}{% include "core/callout.html" with tone="negative" headline="Error" body=error live="alert" only %}{% endif %}
+<div class="list-card"><div class="list-table">
 <table>
   <tr><th>Name</th><th>Level</th><th>Active sites</th><th>State</th><th></th></tr>
   {% for r in rows %}<tr>
@@ -12,8 +17,9 @@
     <td>{% if r.can_retire %}<form method="post" class="inline" action="{% url 'console:company_retire' r.node.pk %}">{% csrf_token %}<button type="submit">Retire</button></form>{% endif %}</td>
   </tr>{% endfor %}
 </table>
+</div></div>
 {% if can_manage_clients %}
-<h2>Add a client company</h2>
+<h2 id="add-company">Add a client company</h2>
 <form method="post" action="{% url 'console:company_create' %}" class="row">{% csrf_token %}
   <label>Name {{ company_form.name }}</label>
   <button class="primary" type="submit">Create company</button>

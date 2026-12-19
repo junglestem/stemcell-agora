@@ -1,33 +1,52 @@
 {% extends "canopy/base.html" %}
 {% block title %}Manage {{ title }} · Canopy{% endblock %}
 {% block content %}
+<div class="list-heading">
 <h1>Manage {{ title }}</h1>
+<details class="list-create"{% if error %} open{% endif %}>
+  <summary class="list-add">Add {{ title|lower|slice:":-1" }}</summary>
+  {% if error %}{% include "core/callout.html" with tone="negative" headline="Error" body=error live="alert" only %}{% endif %}
+  {% include add_template %}
+</details>
+</div>
 {% if section == "devices" or section == "device-types" %}
 {% include "canopy/device_catalog.html" %}
 {% endif %}
-<div class="registry-toolbar">
-  {# HTMX appends hx-include after the fields below, so the partial's sort, dir, and per_page win. #}
-  <form method="get" action="{{ list_url }}" hx-get="{{ list_url }}" hx-target="#registry-results"
-        hx-trigger="input changed delay:500ms from:#registry-search, search from:#registry-search, submit"
-        hx-sync="this:replace"
-        {% if section == "gateways" %}hx-include="#registry-table-sort, #registry-table-state input[name=per_page]"{% endif %}>
-    <label for="registry-search">Search</label>
-    <input type="search" name="q" id="registry-search" value="{{ query }}">
-    {% if sort %}
-      <input type="hidden" name="sort" value="{{ sort }}">
-      <input type="hidden" name="dir" value="{{ direction }}">
-      <input type="hidden" name="per_page" value="{{ per_page }}">
-    {% endif %}
-    <button type="submit">Search</button>
-  </form>
-</div>
-<details class="registry-add"{% if error %} open{% endif %}>
-  <summary>Add {{ title|lower|slice:":-1" }}</summary>
-  {% if error %}<p role="alert">{{ error }}</p>{% endif %}
-  {% include add_template %}
-</details>
-<div id="registry-results" aria-live="polite">
-  {% include "canopy/registry_results.html" %}
+<div class="list-card">
+  <div class="list-toolbar">
+    {# HTMX appends hx-include after the fields below, so the partial's sort, dir, and per_page win. #}
+    <form class="list-search" id="registry-search-form" role="search" method="get" action="{{ list_url }}" hx-get="{{ list_url }}" hx-target="#registry-results"
+          hx-trigger="input changed delay:500ms from:#registry-search, search from:#registry-search, submit"
+          hx-sync="this:replace"
+          {% if section == "gateways" %}hx-include="#registry-table-sort, #registry-table-state input[name=per_page]"{% endif %}>
+      <label class="sr-only" for="registry-search">Search {{ title|lower }}</label>
+      <input type="search" name="q" id="registry-search" placeholder="Search" value="{{ query }}">
+      {% if sort %}
+        <input type="hidden" name="sort" value="{{ sort }}">
+        <input type="hidden" name="dir" value="{{ direction }}">
+        <input type="hidden" name="per_page" value="{{ per_page }}">
+      {% endif %}
+    </form>
+    <div class="list-toolbar-actions">
+      {% if page_sizes %}
+      <form method="get" action="{{ list_url }}" hx-get="{{ list_url }}" hx-target="#registry-results"
+            hx-include="#registry-table-state input[name=q], #registry-table-sort">
+        <input type="hidden" name="q" value="{{ query }}">
+        <input type="hidden" name="sort" value="{{ sort }}">
+        <input type="hidden" name="dir" value="{{ direction }}">
+        <select name="per_page" aria-label="Rows per page" data-variant="filter" onchange="this.form.requestSubmit()">
+          {% for size in page_sizes %}
+            <option value="{{ size }}"{% if per_page == size %} selected{% endif %}>{{ size }} rows</option>
+          {% endfor %}
+        </select>
+      </form>
+      {% endif %}
+      <button type="submit" form="registry-search-form" class="list-icon-button" aria-label="Search {{ title|lower }}">{% include "core/icon.html" with icon="search" only %}</button>
+    </div>
+  </div>
+  <div id="registry-results" aria-live="polite">
+    {% include "canopy/registry_results.html" %}
+  </div>
 </div>
 <dialog class="shell-detail" id="shell-detail" aria-label="{{ title }} details">
   <header><form method="dialog"><button type="submit" class="shell-dismiss" aria-label="Close detail">×</button></form></header>

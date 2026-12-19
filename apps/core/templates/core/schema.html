@@ -7,7 +7,8 @@
 <section>
   <h2>{{ entry.name }}</h2>
   <p><code>{{ entry.label }}</code> · <code>{{ entry.table }}</code></p>
-  <table>
+  <div class="list-card"><div class="list-table">
+<table>
     <tr><th>Field</th><th>Type</th><th>Refers to</th><th>Null</th></tr>
     {% for field in entry.fields %}
     <tr>
@@ -18,6 +19,7 @@
     </tr>
     {% endfor %}
   </table>
+</div></div>
 </section>
 {% empty %}
 <p>No product models are installed.</p>

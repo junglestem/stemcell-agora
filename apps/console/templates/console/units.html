@@ -2,11 +2,15 @@
 {% block title %}Units · {{ tenant.name }}{% endblock %}
 {% block content %}
 <h1>Operations / Units, Containers &amp; Patterns</h1>
-{% if not can_author %}<p class="muted">Read-only. Units and measures are application configuration, authored by the tenant owner.</p>{% endif %}
-{% if error %}<p class="flash error" role="alert">{{ error }}</p>{% endif %}
+{% if not can_author %}{% include "core/callout.html" with headline="Read-only" body="Units and measures are application configuration, authored by the tenant owner." only %}{% endif %}
+{% if error %}{% include "core/callout.html" with tone="negative" headline="Error" body=error live="alert" only %}{% endif %}
 
+<div class="list-heading">
 <h2>Units</h2>
+<div class="list-actions">{% if can_author %}<a class="list-add" href="#add-unit">Add unit</a>{% endif %}</div>
+</div>
 <p class="muted">What a quantity is measured in. The code is the stable key and never changes.</p>
+<div class="list-card"><div class="list-table">
 <table>
   <tr><th>Code</th><th>Name</th><th>Plural</th><th>Symbol</th><th>State</th>{% if can_author %}<th></th>{% endif %}</tr>
   {% for u in units %}<tr>
@@ -15,6 +19,7 @@
     {% if can_author %}<td><form method="post" class="inline" action="{% url 'console:unit_active' u.code %}">{% csrf_token %}<input type="hidden" name="active" value="{% if u.active %}0{% else %}1{% endif %}"><button type="submit">{% if u.active %}Retire{% else %}Restore{% endif %}</button></form></td>{% endif %}
   </tr>{% empty %}<tr><td colspan="6" class="muted">No units.</td></tr>{% endfor %}
 </table>
+</div></div>
 {% if can_author and not units %}
 <form method="post" action="{% url 'console:units_seed' %}">{% csrf_token %}
   <p class="muted">Start from the generic set (gallons, with drum and bucket containers and their patterns). They become ordinary rows you can adjust.</p>
@@ -22,13 +27,17 @@
 </form>
 {% endif %}
 {% if can_author %}
-<h3>Add a unit</h3>
+<h3 id="add-unit">Add a unit</h3>
 <p class="muted">A unit is created with its default pattern.</p>
 <form method="post" action="{% url 'console:unit_create' %}" class="stack">{% csrf_token %}{% with form=unit_form %}{% include "console/_fields.html" %}{% endwith %}<button class="primary" type="submit">Add unit</button></form>
 {% endif %}
 
+<div class="list-heading">
 <h2>Containers</h2>
+<div class="list-actions">{% if can_author %}<a class="list-add" href="#add-container">Add container</a>{% endif %}</div>
+</div>
 <p class="muted">A container holds a default amount of one unit.</p>
+<div class="list-card"><div class="list-table">
 <table>
   <tr><th>Code</th><th>Name</th><th>Unit</th><th>Default amount</th><th>State</th>{% if can_author %}<th></th>{% endif %}</tr>
   {% for b in containers %}<tr>
@@ -37,13 +46,18 @@
     {% if can_author %}<td><form method="post" class="inline" action="{% url 'console:container_active' b.code %}">{% csrf_token %}<input type="hidden" name="active" value="{% if b.active %}0{% else %}1{% endif %}"><button type="submit">{% if b.active %}Retire{% else %}Restore{% endif %}</button></form></td>{% endif %}
   </tr>{% empty %}<tr><td colspan="6" class="muted">No containers.</td></tr>{% endfor %}
 </table>
+</div></div>
 {% if can_author %}
-<h3>Add a container</h3>
+<h3 id="add-container">Add a container</h3>
 <form method="post" action="{% url 'console:container_create' %}" class="stack">{% csrf_token %}{% with form=container_form %}{% include "console/_fields.html" %}{% endwith %}<button class="primary" type="submit">Add container</button></form>
 {% endif %}
 
+<div class="list-heading">
 <h2>Patterns</h2>
+<div class="list-actions">{% if can_author %}<a class="list-add" href="#add-pattern">Add or replace a pattern</a>{% endif %}</div>
+</div>
 <p class="muted">How a quantity is formatted and validated, for one context and unit. A container's pattern for a context overrides its unit's pattern for that context; with neither, the unit's default pattern applies.</p>
+<div class="list-card"><div class="list-table">
 <table>
   <tr><th>Context</th><th>Unit</th><th>Container</th><th>Format</th><th>Step</th><th>Minimum</th><th>Maximum</th><th>Grouping</th></tr>
   {% for p in patterns %}<tr>
@@ -52,8 +66,9 @@
     <td><code>{{ p.mask }}</code></td><td>{{ p.step|floatformat:"-6" }}</td><td>{{ p.min_value|floatformat:"-6" }}</td><td>{% if p.max_value is not None %}{{ p.max_value|floatformat:"-6" }}{% else %}<span class="muted">width</span>{% endif %}</td><td>{{ p.grouping|yesno:"yes,no" }}</td>
   </tr>{% empty %}<tr><td colspan="8" class="muted">No patterns.</td></tr>{% endfor %}
 </table>
+</div></div>
 {% if can_author %}
-<h3>Add or replace a pattern</h3>
+<h3 id="add-pattern">Add or replace a pattern</h3>
 <p class="muted">Saving a context, unit and container that already has a pattern replaces it.</p>
 <form method="post" action="{% url 'console:pattern_edit' %}" class="stack">{% csrf_token %}{% with form=pattern_form %}{% include "console/_fields.html" %}{% endwith %}<button class="primary" type="submit">Save pattern</button></form>
 {% endif %}

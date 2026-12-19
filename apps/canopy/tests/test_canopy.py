@@ -1394,7 +1394,7 @@ class ParityEditorTests(TestCase):
             'hx-include="#registry-table-sort, #registry-table-state input[name=per_page]"', page,
         )
         self.assertIn('hx-include="#registry-table-state"', page)
-        self.assertIn('hx-disinherit="hx-include"', page)
+        self.assertIn('hx-include="#registry-table-state input[name=q], #registry-table-sort"', page)
         self.assertIn('name="sort" value="name"', page)
         self.assertLess(page.find(">Alpha<"), page.find(">Beta<"))
         others = self.client.get("/registry/device-types/view", HTTP_HOST=HOST)
@@ -1407,8 +1407,8 @@ class ParityEditorTests(TestCase):
         )
         host_body = by_host.content.decode()
         self.assertLess(host_body.find(">Beta<"), host_body.find(">Alpha<"))
-        self.assertIn("Hostname ↑", host_body)
-        self.assertNotIn("Name ↑", host_body)
+        self.assertRegex(host_body, r'aria-sort="ascending">\s*<a[^>]+>\s*Hostname')
+        self.assertEqual(host_body.count("aria-sort="), 1)
 
         sized = self.client.get(
             "/administration/gateways/view",
@@ -1418,7 +1418,12 @@ class ParityEditorTests(TestCase):
         sized_body = sized.content.decode()
         state = _registry_state(sized_body)
         self.assertEqual(state, {"q": "", "per_page": "50", "sort": "hostname", "dir": "asc"})
-        self.assertIn('value="50" selected', sized_body)
+        self.assertNotIn('name="per_page" aria-label', sized_body)
+        full_page = self.client.get(
+            "/administration/gateways/view", {"per_page": "50"}, HTTP_HOST=HOST,
+        )
+        self.assertContains(full_page, 'value="50" selected')
+        self.assertContains(full_page, 'data-variant="filter"')
         self.assertNotIn("registry-search", sized_body)
         self.assertLess(sized_body.find(">Beta<"), sized_body.find(">Alpha<"))
 
@@ -1433,13 +1438,12 @@ class ParityEditorTests(TestCase):
         self.assertGreaterEqual(beta, 0)
         self.assertLess(beta, alpha)
         self.assertNotContains(found, ">Gamma<")
-        self.assertIn("Hostname ↑", found_body)
-        self.assertNotIn("Name ↑", found_body)
+        self.assertRegex(found_body, r'aria-sort="ascending">\s*<a[^>]+>\s*Hostname')
+        self.assertEqual(found_body.count("aria-sort="), 1)
         self.assertEqual(
             _registry_state(found_body),
             {"q": ".lab", "per_page": "50", "sort": "hostname", "dir": "asc"},
         )
-        self.assertIn('value="50" selected', found_body)
 
     def test_a_gateway_page_past_the_end_falls_back_and_keeps_the_filter(self):
         world = World()
@@ -1729,10 +1733,12 @@ class ObserveGatewaySlideOverTests(StaticLiveServerTestCase, RealCommitTestCase)
             controls_ready(page)
             with page.expect_response(lambda response: kept(response.request, q="lab", dir="desc")):
                 page.locator("#registry-results thead").get_by_role("link", name=re.compile(r"Name")).click()
-            expect(page.locator("#registry-results thead").get_by_role("link", name=re.compile(r"Name"))).to_contain_text("↓")
+            expect(page.locator("#registry-results thead th[aria-sort]")).to_have_attribute("aria-sort", "descending")
             controls_ready(page)
+            toolbar = page.locator(".list-toolbar")
+            toolbar.get_by_role("combobox", name=re.compile("Rows per page")).click()
             with page.expect_response(lambda response: kept(response.request, q="lab", dir="desc", per_page="50")):
-                page.locator("#registry-results select[name=per_page]").select_option("50")
+                page.get_by_role("option", name="50 rows", exact=True).click()
             expect(page.locator("#registry-results tbody tr").first).to_contain_text("Slide")
             controls_ready(page)
 
@@ -1749,8 +1755,8 @@ class ObserveGatewaySlideOverTests(StaticLiveServerTestCase, RealCommitTestCase)
                 content.get_by_role("button", name="Save gateway").click()
             expect(content).to_contain_text("Renamed")
             expect(search).to_have_value("lab")
-            expect(page.locator("#registry-results select[name=per_page]")).to_have_value("50")
-            expect(page.locator("#registry-results thead").get_by_role("link", name=re.compile(r"Name"))).to_contain_text("↓")
+            expect(page.locator(".list-toolbar select[name=per_page]")).to_have_value("50")
+            expect(page.locator("#registry-results thead th[aria-sort]")).to_have_attribute("aria-sort", "descending")
             expect(page.locator("#registry-results tbody tr").first).to_contain_text("Renamed")
             expect(page.locator(".registry-table")).to_contain_text("Alpha")
             expect(page.locator(".registry-table")).not_to_contain_text("Other")
@@ -1764,7 +1770,7 @@ class ObserveGatewaySlideOverTests(StaticLiveServerTestCase, RealCommitTestCase)
                 page.locator("#registry-results thead").get_by_role("link", name=re.compile(r"Name")).click()
             controls_ready(page)
             with page.expect_response(lambda response: kept(response.request, q="lab", dir="asc", per_page="100")):
-                page.locator("#registry-results select[name=per_page]").select_option("100")
+                page.locator(".list-toolbar select[name=per_page]").select_option("100")
             expect(page.locator("#registry-results tbody tr").first).to_contain_text("Alpha")
             controls_ready(page)
             page.get_by_role("link", name="View Renamed").click()
@@ -1779,14 +1785,14 @@ class ObserveGatewaySlideOverTests(StaticLiveServerTestCase, RealCommitTestCase)
                 content.get_by_role("button", name="Delete gateway").click()
             expect(detail).not_to_be_visible()
             expect(search).to_have_value("lab")
-            expect(page.locator("#registry-results select[name=per_page]")).to_have_value("100")
-            expect(page.locator("#registry-results thead").get_by_role("link", name=re.compile(r"Name"))).to_contain_text("↑")
+            expect(page.locator(".list-toolbar select[name=per_page]")).to_have_value("100")
+            expect(page.locator("#registry-results thead th[aria-sort]")).to_have_attribute("aria-sort", "ascending")
             expect(page.locator(".registry-table")).to_contain_text("Alpha")
             expect(page.locator(".registry-table")).not_to_contain_text("Renamed")
             expect(page.locator(".registry-table")).not_to_contain_text("Other")
             self.assertNotIn("q=", page.url)
             with page.expect_request(lambda request: kept(request, q="lab", per_page="50")):
-                page.locator("#registry-results select[name=per_page]").select_option("50")
+                page.locator(".list-toolbar select[name=per_page]").select_option("50")
             expect(page.locator(".registry-table")).to_contain_text("Alpha")
             self.assertNotIn("per_page=", page.url)
             browser.close()

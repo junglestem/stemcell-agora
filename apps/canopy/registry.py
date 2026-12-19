@@ -198,7 +198,15 @@ def page(request, section, pk=None, *, error=None):
         cells = _cells(record, columns, section=section)
         haystack = cells if section != "gateways" else [*cells, record.identifier]
         if not query or any(query.casefold() in str(cell).casefold() for cell in haystack):
-            rows.append((reverse("canopy_registry_detail", args=[section, record.pk]), cells))
+            status_chips = {
+                accessor: "ok" if getattr(record, accessor) else "off"
+                for _, accessor in columns if accessor in {"active", "control_enabled"}
+            }
+            display_cells = [
+                (value, "role" if accessor == "role" else status_chips.get(accessor, ""))
+                for (_, accessor), value in zip(columns, cells, strict=True)
+            ]
+            rows.append((reverse("canopy_registry_detail", args=[section, record.pk]), display_cells))
     headers = []
     for label, accessor in columns:
         key = accessor.split(".")[0]

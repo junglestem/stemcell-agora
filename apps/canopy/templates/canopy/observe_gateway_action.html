@@ -3,7 +3,7 @@
 {% block content %}
 <section id="registry-detail" class="registry-editor">
   <h1>{% if delete %}Delete gateway{% else %}Edit gateway{% endif %}</h1>
-  {% if error %}<p role="alert">{{ error }}</p>{% endif %}
+  {% if error %}{% include "core/callout.html" with tone="negative" headline="Error" body=error live="alert" only %}{% endif %}
   {# shell.js posts form.action after this fragment moves into the list document. Canopy names the same URL with hx-post; this submit is not an HTMX swap. #}
   <form method="post" action="{% if delete %}{% url 'observe_gateway_delete' gateway.pk %}{% else %}{% url 'observe_gateway_edit' gateway.pk %}{% endif %}">
     {% csrf_token %}

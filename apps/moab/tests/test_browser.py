@@ -201,7 +201,7 @@ class ShellBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
             expect(account.locator("#shell-search").get_by_role("link", name="Devices", exact=False)).to_be_visible()
             search.press("Enter")
             expect(account.locator("h1")).to_contain_text("Devices")
-            device_add = account.locator("main .registry-add > summary")
+            device_add = account.locator("main .list-create > summary.list-add")
             expect(device_add).to_have_text("Add device")
             device_style = device_add.evaluate("""el => {
                 const style = getComputedStyle(el);
@@ -308,7 +308,7 @@ class ShellBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
                 };
             }""")
             self.assertEqual(document_style.pop("tag"), "BUTTON")
-            self.assertIn("registry-add", document_style.pop("className"))
+            self.assertIn("list-add", document_style.pop("className"))
             self.assertEqual(document_style, device_style)
             add_document.click()
             upload_dialog = account.get_by_role("dialog", name="Add documents")
@@ -898,7 +898,7 @@ class ShellBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
             expect(open_zone).to_be_hidden()
 
             account.goto(f"{self.live_server_url}/monitor/telemetry/devices/")
-            account.locator("main .registry-add > summary").click()
+            account.locator("main .list-create > summary.list-add").click()
             device_type = account.locator("abos-dropdown:has(select[name='device_type'])")
             expect(device_type).to_be_visible()
             expect(device_type.locator("select")).to_have_css("opacity", "0")

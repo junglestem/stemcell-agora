@@ -1,9 +1,11 @@
 {% extends "console/base.html" %}
-{% load core_tags %}
+{% load core_tags i18n %}
 {% block title %}Logs · {{ tenant.name }}{% endblock %}
 {% block content %}
 <h1>Logs</h1>
-<p class="muted">Status changes, notifications, sign-offs and other system events, for troubleshooting and for auditing the business process. Read-only; this view shows the last {{ hours }} hours, and the system keeps 12 months.</p>
+{% blocktranslate asvar log_window %}Status changes, notifications, sign-offs and other system events, for troubleshooting and for auditing the business process. This view shows the last {{ hours }} hours, and the system keeps 12 months.{% endblocktranslate %}
+{% include "core/callout.html" with headline="Read-only" body=log_window only %}
+<div class="list-card"><div class="list-table">
 <table>
   <tr><th>When</th><th>Kind</th><th>Where</th><th>What</th><th>Who</th></tr>
   {% for e in entries %}<tr>
@@ -12,4 +14,5 @@
     <td>{% if e.actor_email %}{{ e.actor_email }}{% else %}<span class="muted">system</span>{% endif %}</td>
   </tr>{% empty %}<tr><td colspan="5" class="muted">Nothing in the last {{ hours }} hours.</td></tr>{% endfor %}
 </table>
+</div></div>
 {% endblock %}

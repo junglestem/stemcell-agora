@@ -329,7 +329,7 @@ class PeopleAndGrantsTests(ConsoleBase):
     def test_a_refused_grant_comes_back_as_a_message_in_the_same_panel(self):
         w = self.w
         body = self.grant(self.sid_c, self.wes, w.south, "agora.right_view").content.decode()  # sid administers North only
-        self.assertIn("flash error", body)
+        self.assertIn('class="callout callout--negative" role="alert"', body)
         self.assertIn("may not assign", body)
         self.assertEqual(access.grants_of_user(w.olive, self.wes, w.acme), [])
 
@@ -780,7 +780,7 @@ class CompanyAndSiteLinkTests(ConsoleBase):
         self.assertIn(">ABOS data<", body)
         self.assertNotIn('id="context-tiles"', body)
         self.assertIn("canopy/registry.css", body)
-        self.assertRegex(body, r'<button type="button" class="registry-add" id="add-document" aria-haspopup="dialog" aria-controls="upload-dialog">Add document</button>')
+        self.assertRegex(body, r'<button type="button" class="list-add" id="add-document" aria-haspopup="dialog" aria-controls="upload-dialog">Add document</button>')
         self.assertNotIn("primary", body[body.index('id="add-document"') - 80:body.index('id="add-document"') + 40])
 
     def test_a_clients_grant_row_names_the_company_its_site_sits_under(self):

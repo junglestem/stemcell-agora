@@ -1,6 +1,9 @@
 {% extends "console/base.html" %}
 {% block title %}People · {{ tenant.name }}{% endblock %}
 {% block content %}
+<div class="list-heading">
 <h1>People</h1>
+<div class="list-actions">{% if can_invite %}<a class="list-add" href="#invite-person">Invite someone</a>{% endif %}</div>
+</div>
 <div id="people-body">{% include "console/_people_body.html" %}</div>
 {% endblock %}

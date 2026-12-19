@@ -22,7 +22,7 @@
 </div>
 {% endif %}
 <h2>Change password</h2>
-{% if done %}<p class="flash">Password changed. Your other sessions have been signed out.</p>{% endif %}
+{% if done %}{% include "core/callout.html" with tone="positive" headline="Password changed." body="Your other sessions have been signed out." live="status" only %}{% endif %}
 <form method="post" action="{% url 'accounts:change_password' %}" class="stack">{% csrf_token %}
   <label>{{ form.current.label }} {{ form.current }}</label>{{ form.current.errors }}
   <label>{{ form.password.label }} {{ form.password }}</label>{{ form.password.errors }}

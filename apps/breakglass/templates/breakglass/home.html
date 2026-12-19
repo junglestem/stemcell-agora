@@ -2,8 +2,9 @@
 {% block title %}Break-glass triage · Agora{% endblock %}
 {% block content %}
 <form method="post" action="{% url 'breakglass:logout' %}">{% csrf_token %}<button type="submit" class="link">End break-glass session</button></form>
-<p class="flash error">Break-glass session. Every action here is logged and alerted. This account can triage and repair Agora's own OIDC configuration; it cannot create users or change access.</p>
+{% include "core/callout.html" with tone="warning" headline="Break-glass session." body="Every action here is logged and alerted. This account can triage and repair Agora’s own OIDC configuration. It cannot create users or change access." only %}
 <h1>Local triage</h1>
+<div class="list-card"><div class="list-table">
 <table>
   <tr><th>Issuer</th><td>{{ triage.issuer }}</td></tr>
   <tr><th>Database</th><td>{{ triage.database }}</td></tr>
@@ -14,9 +15,12 @@
   <tr><th>Email outbox</th><td>{{ outbox_pending }} waiting, {{ outbox_dead }} abandoned</td></tr>
   <tr><th>Break-glass password</th><td>{% if status.rotation_required %}<strong>awaiting rotation</strong> (manage.py rotate_breakglass){% else %}current{% endif %}</td></tr>
 </table>
+</div></div>
 <p><a href="{% url 'breakglass:clients' %}">OIDC clients: rotate a secret or repair redirect URIs</a></p>
 <h2>Recent break-glass events</h2>
+<div class="list-card"><div class="list-table">
 <table><tr><th>When (UTC)</th><th>Event</th><th>From</th></tr>
 {% for e in events %}<tr><td>{{ e.at|date:"Y-m-d H:i:s" }}</td><td>{{ e.kind }}</td><td>{{ e.ip }}</td></tr>{% endfor %}
 </table>
+</div></div>
 {% endblock %}

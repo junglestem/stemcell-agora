@@ -309,6 +309,9 @@ class ShellBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
             }""")
             self.assertEqual(document_style.pop("tag"), "BUTTON")
             self.assertIn("list-add", document_style.pop("className"))
+            # Each door resolves its own appearance preference.
+            for add_style in (document_style, device_style):
+                self.assertNotEqual(add_style.pop("backgroundColor"), "rgba(0, 0, 0, 0)")
             self.assertEqual(document_style, device_style)
             add_document.click()
             upload_dialog = account.get_by_role("dialog", name="Add documents")

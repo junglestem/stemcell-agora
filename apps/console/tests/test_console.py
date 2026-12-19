@@ -396,8 +396,12 @@ class PeopleAndGrantsTests(ConsoleBase):
         globex, gina, _ = w.second_tenant()
         known = self.olive_c.post("/organizations/users/invite/", {"name": "Gina", "email": gina.email}, **HX).content.decode()
         fresh = self.olive_c.post("/organizations/users/invite/", {"name": "New Person", "email": "newp@acme.example"}, **HX).content.decode()
-        message = lambda b: re.search(r'role="status">(.*?)</p>', b).group(1)  # noqa: E731
-        self.assertEqual(message(known), message(fresh))
+        status_headline = r'role="status">[\s\S]*?<strong>([^<]+)</strong>'
+        known_message = re.search(status_headline, known)
+        fresh_message = re.search(status_headline, fresh)
+        self.assertIsNotNone(known_message)
+        self.assertIsNotNone(fresh_message)
+        self.assertEqual(known_message.group(1), fresh_message.group(1))
         self.assertNotIn("<html", fresh)
         self.assertIn("newp@acme.example", fresh)
 

@@ -15,7 +15,7 @@ class RenderBlueprintStubTests(SimpleTestCase):
         self.assertIn("*** STUB ***", TEXT)
 
     def test_the_expected_resources_exist(self):
-        self.assertEqual(re.findall(r"^  - type: (\w+)", CODE, re.M), ["web", "worker", "worker", "keyvalue", "pserv", "cron", "cron"])
+        self.assertEqual(re.findall(r"^  - type: (\w+)", CODE, re.M), ["web", "worker", "keyvalue", "pserv", "cron", "cron"])
         self.assertEqual(re.findall(r"^  - name: (agora-\S+)", CODE, re.M), ["agora-shared", "agora-db"])
         self.assertIn('postgresMajorVersion: "16"', CODE)  # the version CI runs against
         self.assertIn("ipAllowList: []", CODE)  # private network only

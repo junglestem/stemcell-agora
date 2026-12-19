@@ -162,10 +162,12 @@ function SelectFilter({ props }) {
   const label = props.label || words(props.field);
   return (
     <PickerFrame label={label}>
-      <select className="moab-b-select" aria-label={label} value={current} disabled={!change || pending} onChange={(e) => change({ filters: { [props.dataset]: { [props.field]: e.target.value } } })}>
-        <option value="">All</option>
-        {values.map((v) => <option key={v} value={v}>{v}</option>)}
-      </select>
+      <abos-dropdown variant="filter" data-variant="filter">
+        <select className="moab-b-select" aria-label={label} value={current} disabled={!change || pending} onChange={(e) => change({ filters: { [props.dataset]: { [props.field]: e.target.value } } })}>
+          <option value="">All</option>
+          {values.map((v) => <option key={v} value={v}>{v}</option>)}
+        </select>
+      </abos-dropdown>
     </PickerFrame>
   );
 }

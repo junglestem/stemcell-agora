@@ -812,10 +812,12 @@ export const renderers = {
     return (
       <ControlFrame label={props.label} kind="filter">
         {options ? (
-          <select aria-label={props.label} value={current} disabled={!change || pending} onChange={(e) => choose(e.target.value)}>
-            <option value="">All</option>
-            {options.map((v) => <option key={v} value={v}>{v.replace(/_/g, " ")}</option>)}
-          </select>
+          <abos-dropdown variant="filter" data-variant="filter">
+            <select aria-label={props.label} value={current} disabled={!change || pending} onChange={(e) => choose(e.target.value)}>
+              <option value="">All</option>
+              {options.map((v) => <option key={v} value={v}>{v.replace(/_/g, " ")}</option>)}
+            </select>
+          </abos-dropdown>
         ) : (
           <form className="moab-row" onSubmit={(e) => { e.preventDefault(); choose(draft.trim()); }}>
             <input type="text" aria-label={props.label} value={draft} maxLength={200} disabled={!change || pending} onChange={(e) => setDraft(e.target.value)} placeholder={`${props.field.replace(/_/g, " ")} is…`} />

@@ -58,6 +58,7 @@ class ChromeTests(ConsoleBase):
         self.assertNotIn("Collapse navigation", script)
         self.assertNotIn("Expand navigation", script)
         self.assertIn('collapsed ? "Expand" : "Collapse"', script)
+        self.assertIn("core/dropdown.js", body)
         self.assertNotIn(">Teams<", body)
         sidebar = body[body.index('aria-label="Primary"'):body.index("</aside>")]
         for marker in ('title="Observe"', 'title="Orient"', 'title="System"',

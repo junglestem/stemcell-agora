@@ -122,7 +122,7 @@ class ShellBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
             account.goto(f"{self.live_server_url}/settings/")
             with account.expect_response(lambda response: response.url.endswith("/settings/moab/preferences")
                                          and response.request.method == "POST") as saved:
-                account.get_by_label("Appearance").select_option("dark")
+                account.locator("#appearance").select_option("dark")
             self.assertEqual(saved.value.status, 200)
             expect(account.locator("html")).to_have_attribute("data-theme", "dark")
 
@@ -473,4 +473,297 @@ class ShellBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
                 return hit === row;
             }""")
             self.assertTrue(covered)
+            browser.close()
+
+    def test_the_shared_dropdown_replaces_native_selects(self):
+        from playwright.sync_api import expect, sync_playwright
+
+        from config.testkit import member
+
+        fixture = World()
+        wes = member(fixture.olive, fixture.acme, "wes-dropdown@acme.example")
+        with sync_playwright() as playwright:
+            browser = playwright.chromium.launch(executable_path=which("google-chrome"), args=["--no-sandbox"])
+            account = browser.new_page()
+            errors = []
+            account.on("pageerror", lambda error: errors.append(str(error)))
+            account.goto(self.live_server_url)
+            account.get_by_role("textbox", name="Email").fill(fixture.olive.email)
+            account.locator('input[name="password"]').fill(PASSWORD)
+            account.get_by_role("button", name="Sign in", exact=True).click()
+            expect(account.locator(".shell-sidebar")).to_be_visible()
+
+            def styles(locator):
+                return locator.evaluate("""el => {
+                    const style = getComputedStyle(el);
+                    return {
+                        borderTopWidth: style.borderTopWidth,
+                        borderTopColor: style.borderTopColor,
+                        radius: style.borderTopLeftRadius,
+                        background: style.backgroundColor,
+                        color: style.color,
+                        shadow: style.boxShadow,
+                        font: style.fontFamily,
+                        transform: style.transform,
+                        minHeight: style.minHeight,
+                    };
+                }""")
+
+            account.goto(f"{self.live_server_url}/settings/")
+            account.evaluate("""() => {
+                window.AgoraTheme.set("light");
+                window.AgoraTheme.setPalette("standard");
+                document.getElementById("appearance").value = "light";
+                document.getElementById("display-palette").value = "standard";
+            }""")
+            palette = account.locator("abos-dropdown:has(#display-palette)")
+            trigger = palette.locator(".abos-dropdown-trigger")
+            expect(trigger).to_be_visible()
+            expect(palette.locator("select")).to_have_css("opacity", "0")
+            expect(palette.locator("select")).to_have_attribute("aria-hidden", "true")
+            # Select-only combobox focus model: field name, value, and (when open) active option.
+            expect(trigger).to_have_attribute("role", "combobox")
+            expect(trigger).to_have_attribute("aria-autocomplete", "none")
+            expect(trigger).to_have_attribute("aria-haspopup", "listbox")
+            expect(trigger).to_have_attribute("aria-expanded", "false")
+            self.assertTrue(trigger.get_attribute("aria-controls"))
+            name = trigger.get_attribute("aria-label") or ""
+            self.assertIn("Color palette", name)
+            self.assertIn("Blue", name)
+            light = styles(trigger)
+            self.assertEqual(light["borderTopWidth"], "2px")
+            self.assertEqual(light["borderTopColor"], "rgb(27, 36, 45)")
+            self.assertEqual(light["radius"], "12px")
+            self.assertEqual(light["background"], "rgb(247, 250, 253)")
+            self.assertEqual(light["color"], "rgb(79, 92, 105)")
+            self.assertIn("Inter", light["font"])
+            # Closed-control typeahead: native select typing selects without opening.
+            trigger.focus()
+            self.assertEqual(account.locator("#display-palette").input_value(), "standard")
+            account.keyboard.type("t")
+            self.assertEqual(account.locator("#display-palette").input_value(), "compact")
+            expect(trigger).to_contain_text("Teal")
+            expect(palette.locator(".abos-dropdown-menu")).to_be_hidden()
+            teal_name = trigger.get_attribute("aria-label") or ""
+            self.assertIn("Color palette", teal_name)
+            self.assertIn("Teal", teal_name)
+            account.evaluate("""() => {
+                window.AgoraTheme.setPalette("standard");
+                document.getElementById("display-palette").value = "standard";
+            }""")
+            expect(trigger).to_contain_text("Blue")
+            # Closed Home and End choose the last and first palette options
+            # and run the existing preference change handler. The menu stays closed.
+            trigger.focus()
+            self.assertEqual(account.locator("#display-palette").input_value(), "standard")
+            expect(account.locator("html")).to_have_attribute("data-palette", "standard")
+            account.keyboard.press("End")
+            self.assertEqual(account.locator("#display-palette").input_value(), "compact")
+            expect(trigger).to_contain_text("Teal")
+            expect(account.locator("html")).to_have_attribute("data-palette", "compact")
+            expect(palette.locator(".abos-dropdown-menu")).to_be_hidden()
+            expect(trigger).to_have_attribute("aria-expanded", "false")
+            account.keyboard.press("Home")
+            self.assertEqual(account.locator("#display-palette").input_value(), "standard")
+            expect(trigger).to_contain_text("Blue")
+            expect(account.locator("html")).to_have_attribute("data-palette", "standard")
+            expect(palette.locator(".abos-dropdown-menu")).to_be_hidden()
+            expect(trigger).to_have_attribute("aria-expanded", "false")
+            trigger.focus()
+            account.keyboard.press("ArrowDown")
+            menu = account.locator(".abos-dropdown-menu:not([hidden])")
+            expect(menu).to_be_visible()
+            expect(trigger).to_have_attribute("aria-expanded", "true")
+            expect(menu.locator('[role="listbox"]')).to_be_visible()
+            expect(menu.locator(".abos-dropdown-check")).to_have_count(0)
+            expect(menu.locator(".abos-dropdown-head")).to_be_hidden()
+            open_trigger = styles(palette.locator(".abos-dropdown-chevron"))
+            self.assertNotEqual(open_trigger["transform"], "none")
+            menu_style = styles(menu)
+            self.assertEqual(menu_style["radius"], "16px")
+            self.assertEqual(menu_style["background"], "rgb(255, 255, 255)")
+            self.assertEqual(menu_style["borderTopWidth"], "1px")
+            self.assertEqual(menu_style["borderTopColor"], "rgb(235, 240, 244)")
+            highlighted = menu.locator(".abos-dropdown-option.is-highlight")
+            expect(highlighted).to_have_css("background-color", "rgb(229, 239, 254)")
+            active = trigger.get_attribute("aria-activedescendant")
+            self.assertTrue(active)
+            expect(highlighted).to_have_id(active)
+            expect(highlighted).to_have_attribute("role", "option")
+            account.keyboard.press("ArrowDown")
+            next_active = trigger.get_attribute("aria-activedescendant")
+            self.assertTrue(next_active)
+            self.assertNotEqual(next_active, active)
+            expect(menu.locator(".abos-dropdown-option.is-highlight")).to_have_id(next_active)
+            account.keyboard.press("Escape")
+            expect(menu).to_be_hidden()
+            expect(trigger).to_be_focused()
+            expect(trigger).to_have_attribute("aria-expanded", "false")
+            expect(trigger).not_to_have_attribute("aria-activedescendant")
+
+            account.evaluate("""() => {
+                const host = document.createElement("abos-dropdown");
+                host.setAttribute("variant", "filter");
+                host.setAttribute("data-variant", "filter");
+                host.innerHTML = '<select aria-label="Status"><option value="">All</option><option value="open" selected>Open</option></select>';
+                document.querySelector("main").append(host);
+            }""")
+            filters = account.locator("abos-dropdown[data-variant='filter']")
+            expect(filters.locator(".abos-dropdown-trigger")).to_contain_text("Open")
+            filters.locator(".abos-dropdown-trigger").click()
+            filter_menu = account.locator(".abos-dropdown-menu[data-variant='filter']:not([hidden])")
+            expect(filter_menu.locator(".abos-dropdown-title")).to_have_text("Status")
+            close = filter_menu.locator(".abos-dropdown-close")
+            close_style = styles(close)
+            self.assertEqual(close_style["borderTopWidth"], "0px")
+            self.assertEqual(close_style["background"], "rgba(0, 0, 0, 0)")
+            self.assertEqual(close_style["shadow"], "none")
+            reset = filter_menu.locator(".abos-dropdown-reset")
+            reset_style = styles(reset)
+            self.assertEqual(reset_style["borderTopWidth"], "0px")
+            self.assertEqual(reset_style["background"], "rgba(0, 0, 0, 0)")
+            self.assertEqual(reset_style["shadow"], "none")
+            chosen = filter_menu.locator('[role="option"][aria-selected="true"]')
+            expect(chosen.locator(".abos-dropdown-check")).to_have_count(1)
+            expect(chosen).to_have_css("background-color", "rgb(229, 239, 254)")
+            reset.click()
+            self.assertEqual(filters.locator("select").input_value(), "")
+            close.click()
+            expect(filter_menu).to_be_hidden()
+            expect(filters.locator(".abos-dropdown-trigger")).to_be_focused()
+
+            trigger.focus()
+            account.keyboard.press("ArrowDown")
+            account.keyboard.press("ArrowDown")
+            account.keyboard.press("Enter")
+            expect(menu).to_be_hidden()
+            self.assertEqual(account.locator("#display-palette").input_value(), "showcase")
+            expect(account.locator("html")).to_have_attribute("data-palette", "showcase")
+
+            appearance = account.locator("abos-dropdown:has(#appearance) .abos-dropdown-trigger")
+            appearance.focus()
+            account.keyboard.press("ArrowDown")
+            account.keyboard.press("ArrowDown")
+            account.keyboard.press("Enter")
+            expect(account.locator("html")).to_have_attribute("data-theme", "dark")
+            dark = styles(account.locator("abos-dropdown:has(#display-palette) .abos-dropdown-trigger"))
+            self.assertEqual(dark["borderTopWidth"], "2px")
+            self.assertEqual(dark["radius"], "12px")
+            self.assertNotEqual(dark["borderTopColor"], "rgb(27, 36, 45)")
+            self.assertNotEqual(dark["background"], "rgb(247, 250, 253)")
+            filters.locator(".abos-dropdown-trigger").click()
+            dark_menu = styles(account.locator(".abos-dropdown-menu[data-variant='filter']:not([hidden])"))
+            self.assertEqual(dark_menu["radius"], "16px")
+            self.assertEqual(dark_menu["borderTopWidth"], "1px")
+            self.assertNotEqual(dark_menu["background"], "rgb(255, 255, 255)")
+            account.keyboard.press("Escape")
+
+            account.goto(f"{self.live_server_url}/organizations/users/{wes.pk}/")
+            grants = account.locator("abos-dropdown:has(select[name='role'])")
+            expect(grants).to_be_visible()
+            expect(account.locator("abos-dropdown:has(select[name='node'])")).to_be_visible()
+            def assert_role_groups(menu):
+                native = account.locator("#role-select").evaluate("""select => [...select.children]
+                    .filter(node => node.tagName === "OPTGROUP")
+                    .map(group => ({
+                        name: group.label,
+                        options: [...group.children]
+                            .filter(node => node.tagName === "OPTION")
+                            .map(option => (option.label || option.textContent || "").trim()),
+                    }))""")
+                exposed = menu.locator("[role='listbox']").evaluate("""listbox => [...listbox.querySelectorAll(':scope > [role="group"]')].map(group => {
+                    const label = document.getElementById(group.getAttribute("aria-labelledby") || "");
+                    const options = [...group.querySelectorAll(':scope > [role="option"]')];
+                    return {
+                        name: label ? label.textContent.trim() : "",
+                        labelRole: label ? label.getAttribute("role") : "",
+                        options: options.map(option => option.textContent.trim()),
+                        contained: options.every(option => option.parentElement === group),
+                    };
+                })""")
+                self.assertEqual(exposed, [
+                    {
+                        "name": group["name"],
+                        "labelRole": "presentation",
+                        "options": group["options"],
+                        "contained": True,
+                    }
+                    for group in native
+                ])
+                self.assertEqual(menu.locator("[role='listbox'] > [role='option']").count(), 0)
+                for group in native:
+                    named = menu.locator("[role='listbox']").get_by_role("group", name=group["name"], exact=True)
+                    expect(named).to_have_count(1)
+                    expect(named.get_by_role("option")).to_have_count(len(group["options"]))
+                return [group["name"] for group in native]
+
+            grants.locator(".abos-dropdown-trigger").click()
+            role_menu = account.locator(".abos-dropdown-menu:not([hidden])")
+            expect(role_menu.locator(".abos-dropdown-group").first).to_be_visible()
+            expect(role_menu.locator(".abos-dropdown-check")).to_have_count(0)
+            self.assertEqual(assert_role_groups(role_menu), [
+                "Roles",
+                "Rights override (adds to the role, at this place)",
+            ])
+            account.keyboard.press("Escape")
+            before = account.locator("#role-select").inner_html()
+            node = account.locator("abos-dropdown:has(select[name='node'])")
+            node.locator(".abos-dropdown-trigger").click()
+            picked = node.locator("select").evaluate("el => el.selectedIndex ? 0 : 1")
+            account.locator(".abos-dropdown-menu:not([hidden]) [role='option']").nth(picked).click()
+            account.wait_for_function(
+                """previous => document.querySelector('#role-select').innerHTML !== previous""",
+                arg=before,
+            )
+            grants.locator(".abos-dropdown-trigger").click()
+            swapped = account.locator(".abos-dropdown-menu:not([hidden])")
+            self.assertEqual(assert_role_groups(swapped), [
+                "Roles",
+                "Rights override (adds to the role, at this place)",
+            ])
+            account.keyboard.press("Escape")
+
+            account.goto(f"{self.live_server_url}/organizations/sites/")
+            zone = account.locator("form[action$='/organizations/sites/create/'] abos-dropdown:has(select[name='timezone'])")
+            expect(zone).to_be_visible()
+            expect(account.locator("abos-dropdown:has(select[name='company'])")).to_be_visible()
+            zone.locator(".abos-dropdown-trigger").click()
+            account.keyboard.type("ame")
+            account.keyboard.press("Enter")
+            self.assertTrue(account.locator("select[name='timezone']").input_value().startswith("America"))
+
+            # Fresh control: the prefix session above must not leak into the repeat cycle.
+            account.goto(f"{self.live_server_url}/organizations/sites/")
+            zone = account.locator("form[action$='/organizations/sites/create/'] abos-dropdown:has(select[name='timezone'])")
+            zone_select = account.locator("form[action$='/organizations/sites/create/'] select[name='timezone']")
+            zone_trigger = zone.locator(".abos-dropdown-trigger")
+            expect(zone_trigger).to_be_visible()
+            self.assertEqual(zone_select.input_value(), "UTC")
+            zone_trigger.focus()
+            account.keyboard.press("a")
+            self.assertEqual(zone_select.input_value(), "Africa/Abidjan")
+            expect(zone.locator(".abos-dropdown-menu")).to_be_hidden()
+            account.keyboard.press("a")
+            self.assertEqual(zone_select.input_value(), "Africa/Accra")
+            expect(zone.locator(".abos-dropdown-menu")).to_be_hidden()
+            zone_select.evaluate("el => { el.value = 'UTC'; }")
+            expect(zone_trigger).to_contain_text("UTC")
+            zone_trigger.focus()
+            account.keyboard.press("ArrowDown")
+            open_zone = account.locator(".abos-dropdown-menu:not([hidden])")
+            expect(open_zone).to_be_visible()
+            account.keyboard.press("a")
+            account.keyboard.press("a")
+            self.assertEqual(zone_select.input_value(), "UTC")
+            expect(open_zone.locator(".abos-dropdown-option.is-highlight")).to_contain_text("Africa/Accra")
+            account.keyboard.press("Enter")
+            self.assertEqual(zone_select.input_value(), "Africa/Accra")
+            expect(open_zone).to_be_hidden()
+
+            account.goto(f"{self.live_server_url}/monitor/telemetry/devices/")
+            account.locator("main .registry-add > summary").click()
+            device_type = account.locator("abos-dropdown:has(select[name='device_type'])")
+            expect(device_type).to_be_visible()
+            expect(device_type.locator("select")).to_have_css("opacity", "0")
+            self.assertEqual(errors, [])
             browser.close()

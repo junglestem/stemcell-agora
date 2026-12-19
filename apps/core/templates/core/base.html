@@ -21,7 +21,7 @@
     {% block main %}
     <main id="main" class="page {% block pageclass %}{% endblock %}">
       {% if shell_current and shell_current.label != "Home" %}
-      <nav class="shell-crumbs crumbs" aria-label="Breadcrumb"><a href="{{ shell_home }}" aria-label="Home">/</a> {{ shell_current.trail }}</nav>
+      <nav class="shell-crumbs crumbs" aria-label="Breadcrumb">/ {{ shell_current.trail }}</nav>
       {% endif %}
       {% block content %}{% endblock %}
     </main>

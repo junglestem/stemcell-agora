@@ -498,7 +498,7 @@ details[open] > summary > .shell-chevron svg { transform: rotate(180deg); }
   margin: 0;
   padding: 0;
 }
-.app-signed-in .abos-dropdown-group {
+.app-signed-in .abos-dropdown-group-label {
   padding: 10px 14px 4px;
   color: var(--muted);
   font-size: 12px;

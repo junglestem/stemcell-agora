@@ -98,6 +98,7 @@
       this.highlight = 0;
       this.typed = "";
       this.typedAt = 0;
+      this.repeatingChar = "";
       this.enabled = [];
 
       select.tabIndex = -1;
@@ -110,7 +111,11 @@
         set: (next) => {
           const prev = valueDesc.get.call(select);
           valueDesc.set.call(select, next);
-          if (valueDesc.get.call(select) !== prev) this.paint();
+          const current = valueDesc.get.call(select);
+          if (current === prev) return;
+          const index = this.indexOf(current);
+          if (index >= 0) this.highlight = index;
+          this.paint();
         },
       });
 
@@ -259,12 +264,24 @@
       const items = readItems(this.select);
       this.enabled = [];
       this.optionsEl.replaceChildren();
+      let groupEl = null;
+      let groupCount = 0;
       items.forEach((item) => {
         if (item.type === "group") {
-          const group = document.createElement("div");
-          group.className = "abos-dropdown-group";
-          group.textContent = item.label;
-          this.optionsEl.append(group);
+          // APG grouped listbox: the category is a named group that owns its options.
+          // The visible heading is presentation so assistive tech does not announce it as loose text.
+          groupEl = document.createElement("div");
+          groupEl.className = "abos-dropdown-group";
+          groupEl.setAttribute("role", "group");
+          const label = document.createElement("div");
+          label.className = "abos-dropdown-group-label";
+          label.id = `${this.listId}-group-${groupCount}`;
+          label.setAttribute("role", "presentation");
+          label.textContent = item.label;
+          groupEl.setAttribute("aria-labelledby", label.id);
+          groupEl.append(label);
+          this.optionsEl.append(groupEl);
+          groupCount += 1;
           return;
         }
         const index = this.enabled.length;
@@ -290,7 +307,7 @@
           row.addEventListener("pointermove", () => this.setHighlight(index));
           row.addEventListener("click", () => this.choose(item.value));
         }
-        this.optionsEl.append(row);
+        (groupEl || this.optionsEl).append(row);
       });
       const selected = this.indexOf(this.select.value);
       this.highlight = selected >= 0 ? selected : 0;
@@ -442,24 +459,38 @@
     }
 
     typeahead(char) {
+      // Native select typeahead (Chromium TypeAhead, 1s window): the same letter
+      // again cycles matches of that letter. A different letter extends the prefix
+      // and the search includes the current row so the prefix can stay on it.
       const now = Date.now();
-      if (now - this.typedAt > 700) this.typed = "";
-      this.typed += char.toLowerCase();
+      if (this.typedAt && now - this.typedAt > 1000) this.typed = "";
       this.typedAt = now;
+      const letter = char.toLowerCase();
+      this.typed += letter;
       const count = this.enabled.length;
       if (!count) return;
+      let prefix = this.typed;
+      let offset = 1;
+      if (this.repeatingChar && letter === this.repeatingChar) {
+        prefix = letter;
+      } else if (this.typed.length > 1) {
+        this.repeatingChar = "";
+        offset = 0;
+      } else {
+        this.repeatingChar = letter;
+      }
+      const start = this.highlight >= 0 ? this.highlight : 0;
       for (let step = 0; step < count; step += 1) {
-        const item = this.enabled[(this.highlight + 1 + step) % count];
-        if (item.label.toLowerCase().startsWith(this.typed)) {
-          const index = this.enabled.indexOf(item);
-          if (this.isOpen) {
-            this.setHighlight(index);
-          } else {
-            this.highlight = index;
-            this.commit(item.value);
-          }
-          return;
+        const index = (start + offset + step) % count;
+        const item = this.enabled[index];
+        const label = item.label.replace(/^[\s\u00a0]+/, "").toLowerCase();
+        if (!label.startsWith(prefix)) continue;
+        if (this.isOpen) this.setHighlight(index);
+        else {
+          this.highlight = index;
+          this.commit(item.value);
         }
+        return;
       }
     }
 

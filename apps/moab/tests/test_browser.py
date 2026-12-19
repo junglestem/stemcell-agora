@@ -645,10 +645,49 @@ class ShellBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
             grants = account.locator("abos-dropdown:has(select[name='role'])")
             expect(grants).to_be_visible()
             expect(account.locator("abos-dropdown:has(select[name='node'])")).to_be_visible()
+            def assert_role_groups(menu):
+                native = account.locator("#role-select").evaluate("""select => [...select.children]
+                    .filter(node => node.tagName === "OPTGROUP")
+                    .map(group => ({
+                        name: group.label,
+                        options: [...group.children]
+                            .filter(node => node.tagName === "OPTION")
+                            .map(option => (option.label || option.textContent || "").trim()),
+                    }))""")
+                exposed = menu.locator("[role='listbox']").evaluate("""listbox => [...listbox.querySelectorAll(':scope > [role="group"]')].map(group => {
+                    const label = document.getElementById(group.getAttribute("aria-labelledby") || "");
+                    const options = [...group.querySelectorAll(':scope > [role="option"]')];
+                    return {
+                        name: label ? label.textContent.trim() : "",
+                        labelRole: label ? label.getAttribute("role") : "",
+                        options: options.map(option => option.textContent.trim()),
+                        contained: options.every(option => option.parentElement === group),
+                    };
+                })""")
+                self.assertEqual(exposed, [
+                    {
+                        "name": group["name"],
+                        "labelRole": "presentation",
+                        "options": group["options"],
+                        "contained": True,
+                    }
+                    for group in native
+                ])
+                self.assertEqual(menu.locator("[role='listbox'] > [role='option']").count(), 0)
+                for group in native:
+                    named = menu.locator("[role='listbox']").get_by_role("group", name=group["name"], exact=True)
+                    expect(named).to_have_count(1)
+                    expect(named.get_by_role("option")).to_have_count(len(group["options"]))
+                return [group["name"] for group in native]
+
             grants.locator(".abos-dropdown-trigger").click()
             role_menu = account.locator(".abos-dropdown-menu:not([hidden])")
             expect(role_menu.locator(".abos-dropdown-group").first).to_be_visible()
             expect(role_menu.locator(".abos-dropdown-check")).to_have_count(0)
+            self.assertEqual(assert_role_groups(role_menu), [
+                "Roles",
+                "Rights override (adds to the role, at this place)",
+            ])
             account.keyboard.press("Escape")
             before = account.locator("#role-select").inner_html()
             node = account.locator("abos-dropdown:has(select[name='node'])")
@@ -659,6 +698,13 @@ class ShellBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
                 """previous => document.querySelector('#role-select').innerHTML !== previous""",
                 arg=before,
             )
+            grants.locator(".abos-dropdown-trigger").click()
+            swapped = account.locator(".abos-dropdown-menu:not([hidden])")
+            self.assertEqual(assert_role_groups(swapped), [
+                "Roles",
+                "Rights override (adds to the role, at this place)",
+            ])
+            account.keyboard.press("Escape")
 
             account.goto(f"{self.live_server_url}/organizations/sites/")
             zone = account.locator("form[action$='/organizations/sites/create/'] abos-dropdown:has(select[name='timezone'])")
@@ -668,6 +714,34 @@ class ShellBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
             account.keyboard.type("ame")
             account.keyboard.press("Enter")
             self.assertTrue(account.locator("select[name='timezone']").input_value().startswith("America"))
+
+            # Fresh control: the prefix session above must not leak into the repeat cycle.
+            account.goto(f"{self.live_server_url}/organizations/sites/")
+            zone = account.locator("form[action$='/organizations/sites/create/'] abos-dropdown:has(select[name='timezone'])")
+            zone_select = account.locator("form[action$='/organizations/sites/create/'] select[name='timezone']")
+            zone_trigger = zone.locator(".abos-dropdown-trigger")
+            expect(zone_trigger).to_be_visible()
+            self.assertEqual(zone_select.input_value(), "UTC")
+            zone_trigger.focus()
+            account.keyboard.press("a")
+            self.assertEqual(zone_select.input_value(), "Africa/Abidjan")
+            expect(zone.locator(".abos-dropdown-menu")).to_be_hidden()
+            account.keyboard.press("a")
+            self.assertEqual(zone_select.input_value(), "Africa/Accra")
+            expect(zone.locator(".abos-dropdown-menu")).to_be_hidden()
+            zone_select.evaluate("el => { el.value = 'UTC'; }")
+            expect(zone_trigger).to_contain_text("UTC")
+            zone_trigger.focus()
+            account.keyboard.press("ArrowDown")
+            open_zone = account.locator(".abos-dropdown-menu:not([hidden])")
+            expect(open_zone).to_be_visible()
+            account.keyboard.press("a")
+            account.keyboard.press("a")
+            self.assertEqual(zone_select.input_value(), "UTC")
+            expect(open_zone.locator(".abos-dropdown-option.is-highlight")).to_contain_text("Africa/Accra")
+            account.keyboard.press("Enter")
+            self.assertEqual(zone_select.input_value(), "Africa/Accra")
+            expect(open_zone).to_be_hidden()
 
             account.goto(f"{self.live_server_url}/monitor/telemetry/devices/")
             account.locator("main .registry-add > summary").click()

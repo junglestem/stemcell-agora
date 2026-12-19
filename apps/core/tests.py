@@ -5,9 +5,20 @@ from datetime import datetime, timedelta, timezone as dt_timezone
 from django.apps import apps
 from django.conf import settings
 from django.template import Context, Template
-from django.test import TestCase, override_settings
+from django.test import SimpleTestCase, TestCase, override_settings
 
 from apps.core import services
+
+
+class PersonInitialTests(SimpleTestCase):
+    def test_a_person_tile_uses_two_initials_and_a_single_name_uses_one(self):
+        from apps.core.context_processors import person_initials
+
+        self.assertEqual(person_initials("Olive Owner"), "OO")
+        self.assertEqual(person_initials("Mary Jane Watson"), "MW")
+        self.assertEqual(person_initials("Ada"), "A")
+        self.assertEqual(person_initials("olive@acme.example"), "O")
+        self.assertEqual(person_initials(""), "?")
 
 
 class GuideBuildTests(TestCase):
@@ -69,6 +80,50 @@ class SkeletonBootTests(TestCase):
         self.assertIsNotNone(path)
         self.assertEqual(hashlib.sha256(open(path, "rb").read()).hexdigest(), "2c1938fef7bdf60ce637236e22a17e411c825e7d06ac1f749bab6fe549595af8")
         self.assertIn('url("img/agora-login-wallpaper-hallstatt.jpg")', open(finders.find("core/base.css")).read())
+
+    def test_profile_tiles_use_theme_tokens_and_the_menu_band_is_square(self):
+        from django.contrib.staticfiles import finders
+
+        css = open(finders.find("core/shell.css")).read()
+        self.assertIn("--tenant-tile: var(--accent)", css)
+        self.assertIn("--tenant-initial: var(--on-accent)", css)
+        self.assertIn("--tenant-tile: oklch(from var(--accent) 46% c h)", css)
+        self.assertIn("--user-tile-start:", css)
+        self.assertIn("--user-tile-end:", css)
+        self.assertIn("--user-initial:", css)
+        tenant = re.search(r"\.shell-avatar-tenant \{([^}]*)\}", css).group(1)
+        self.assertIn("background: var(--tenant-tile)", tenant)
+        self.assertIn("color: var(--tenant-initial)", tenant)
+        user = re.search(r"\.shell-avatar-user \{([^}]*)\}", css).group(1)
+        self.assertIn("linear-gradient(155deg, var(--user-tile-start), var(--user-tile-end))", user)
+        self.assertIn("color: var(--user-initial)", user)
+        self.assertNotIn("#", user)
+        card = re.search(r"\.shell-profile \{([^}]*)\}", css).group(1)
+        self.assertIn("border-radius: 4px", card)
+        self.assertIn("padding: 4px 0", card)
+        self.assertIn("min(328px, calc(100vw - 8px))", card)
+        items = re.search(r"\.shell-profile a, \.shell-profile button \{([^}]*)\}", css).group(1)
+        self.assertIn("border-radius: 0", items)
+        band = re.search(r"\.shell-heading:has\(\.shell-account\[open\]\) \{([^}]*)\}", css).group(1)
+        self.assertIn("background: var(--sel-bg)", band)
+        self.assertNotIn("outline", band)
+        self.assertNotIn("border", band)
+        summary = re.search(r"\.shell-account summary \{([^}]*)\}", css).group(1)
+        self.assertIn("border-radius: 0", summary)
+        self.assertIn("border: 0", summary)
+        self.assertIn("outline: none", re.search(r"\.shell-account summary:focus-visible \{([^}]*)\}", css).group(1))
+        focused = re.search(
+            r"\.shell-profile a:focus-visible, \.shell-profile button:focus-visible \{([^}]*)\}",
+            css,
+        ).group(1)
+        self.assertIn("outline: none", focused)
+        self.assertIn("background: var(--sel-bg)", focused)
+        trigger = re.search(
+            r"\.shell-heading:has\(\.shell-account\[open\] > summary:focus-visible\) \{([^}]*)\}",
+            css,
+        ).group(1)
+        self.assertIn("color-mix(in srgb, var(--accent) 20%, var(--sel-bg))", trigger)
+        self.assertNotIn("outline", trigger)
 
     def test_the_stack_instance_name_sits_under_the_product_name_and_is_optional(self):
         with self.settings(AGORA_INSTANCE_NAME="jungleSTEM"):

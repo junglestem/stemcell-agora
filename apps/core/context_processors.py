@@ -12,8 +12,20 @@ def favicon(request):
     }}
 
 
+def person_initials(name):
+    """Two letters when the person has more than one name part; otherwise the first letter."""
+    parts = [part for part in (name or "").split() if any(character.isalnum() for character in part)]
+    if not parts:
+        return "?"
+    if len(parts) == 1:
+        token = parts[0].split("@", 1)[0]
+        return (token[:1] or "?").upper()
+    return (parts[0][:1] + parts[-1][:1]).upper()
+
+
 def chrome(request):
     user = getattr(request, "user", None)
     if user is None or not user.is_authenticated:
         return {}
-    return {"chrome_user": {"name": user.get_full_name() or user.email, "email": user.email}}
+    name = user.get_full_name() or user.email
+    return {"chrome_user": {"name": name, "email": user.email, "initials": person_initials(name)}}

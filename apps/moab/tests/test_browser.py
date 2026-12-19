@@ -55,6 +55,143 @@ class ShellBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
                 expect(account.locator(".shell-profile").get_by_role("link", name=label)).to_be_visible()
             expect(account.locator(".shell-profile").get_by_role("button", name="Log out")).to_be_visible()
             expect(account.locator(".shell-profile").get_by_text("Teams", exact=True)).to_have_count(0)
+            summary = account.locator(".shell-account summary")
+            menu_actions = [
+                account.locator(".shell-profile").get_by_role("link", name="Account"),
+                account.locator(".shell-profile").get_by_role("link", name="Security"),
+                account.locator(".shell-profile").get_by_role("button", name="Log out"),
+            ]
+            theme_before = account.evaluate("""() => ({
+                theme: document.documentElement.dataset.theme || "",
+                palette: document.documentElement.dataset.palette || "",
+            })""")
+            account.evaluate("""() => {
+                document.documentElement.dataset.theme = "light";
+                document.documentElement.dataset.palette = "standard";
+            }""")
+
+            def menu_focus():
+                return account.evaluate("""() => {
+                    const host = document.querySelector(".app-signed-in");
+                    const swatch = (color) => {
+                        const probe = document.createElement("div");
+                        probe.style.background = color;
+                        host.append(probe);
+                        const value = getComputedStyle(probe).backgroundColor;
+                        probe.remove();
+                        return value;
+                    };
+                    const sidebar = document.querySelector(".shell-sidebar");
+                    const side = sidebar.getBoundingClientRect();
+                    const innerRight = side.right - parseFloat(getComputedStyle(sidebar).borderRightWidth);
+                    const heading = document.querySelector(".shell-heading");
+                    const summaryEl = document.querySelector(".shell-account summary");
+                    const card = document.querySelector(".shell-profile");
+                    const cardBox = card.getBoundingClientRect();
+                    const border = parseFloat(getComputedStyle(card).borderLeftWidth);
+                    const paint = (el) => {
+                        const style = getComputedStyle(el);
+                        const box = el.getBoundingClientRect();
+                        return {
+                            background: style.backgroundColor,
+                            outline: style.outlineStyle,
+                            radius: style.borderTopLeftRadius,
+                            left: box.left,
+                            right: box.right,
+                        };
+                    };
+                    const head = paint(heading);
+                    return {
+                        active: document.activeElement === summaryEl
+                            ? "trigger"
+                            : (document.activeElement.querySelector("span") || document.activeElement).textContent.trim(),
+                        selection: swatch("var(--sel-bg)"),
+                        triggerFocus: swatch("color-mix(in srgb, var(--accent) 20%, var(--sel-bg))"),
+                        heading: head,
+                        headingFull: Math.abs(head.left - side.left) < 1 && Math.abs(head.right - innerRight) < 1,
+                        summaryOutline: getComputedStyle(summaryEl).outlineStyle,
+                        summaryRadius: getComputedStyle(summaryEl).borderTopLeftRadius,
+                        actions: [...card.querySelectorAll("a, button")].map(el => {
+                            const box = el.getBoundingClientRect();
+                            return {
+                                name: (el.querySelector("span") || el).textContent.trim(),
+                                focused: el === document.activeElement,
+                                ...paint(el),
+                                full: Math.abs(box.left - (cardBox.left + border)) < 1
+                                    && Math.abs(box.right - (cardBox.right - border)) < 1,
+                            };
+                        }),
+                    };
+                }""")
+
+            def assert_trigger_focused():
+                snap = menu_focus()
+                self.assertEqual(snap["active"], "trigger")
+                self.assertNotEqual(snap["selection"], snap["triggerFocus"])
+                self.assertEqual(snap["heading"]["background"], snap["triggerFocus"])
+                self.assertEqual(snap["heading"]["radius"], "0px")
+                self.assertTrue(snap["headingFull"])
+                self.assertEqual(snap["summaryOutline"], "none")
+                self.assertEqual(snap["summaryRadius"], "0px")
+                for row in snap["actions"]:
+                    self.assertEqual(row["background"], "rgba(0, 0, 0, 0)", row["name"])
+                    self.assertFalse(row["focused"])
+
+            def assert_action_focused(name):
+                snap = menu_focus()
+                self.assertEqual(snap["active"], name)
+                self.assertEqual(snap["heading"]["background"], snap["selection"])
+                self.assertNotEqual(snap["heading"]["background"], snap["triggerFocus"])
+                self.assertEqual(snap["heading"]["radius"], "0px")
+                self.assertTrue(snap["headingFull"])
+                self.assertEqual(snap["summaryOutline"], "none")
+                self.assertEqual(snap["summaryRadius"], "0px")
+                matched = [row for row in snap["actions"] if row["name"] == name]
+                self.assertEqual(len(matched), 1)
+                row = matched[0]
+                self.assertTrue(row["focused"])
+                self.assertEqual(row["background"], snap["selection"])
+                self.assertEqual(row["outline"], "none")
+                self.assertEqual(row["radius"], "0px")
+                self.assertTrue(row["full"], name)
+                for other in snap["actions"]:
+                    if other["name"] == name:
+                        continue
+                    self.assertEqual(other["background"], "rgba(0, 0, 0, 0)", other["name"])
+                    self.assertFalse(other["focused"])
+
+            expect(summary).to_be_focused()
+            account.keyboard.press("Tab")
+            expect(menu_actions[0]).to_be_focused()
+            account.keyboard.press("Shift+Tab")
+            expect(summary).to_be_focused()
+            assert_trigger_focused()
+            for action, name in zip(menu_actions, ("Account", "Security", "Log out"), strict=True):
+                account.keyboard.press("Tab")
+                expect(action).to_be_focused()
+                assert_action_focused(name)
+            light_trigger = menu_focus()["triggerFocus"]
+            account.keyboard.press("Shift+Tab")
+            account.keyboard.press("Shift+Tab")
+            account.keyboard.press("Shift+Tab")
+            expect(summary).to_be_focused()
+            account.evaluate("""() => {
+                document.documentElement.dataset.theme = "dark";
+                document.documentElement.dataset.palette = "editorial";
+            }""")
+            self.assertNotEqual(menu_focus()["triggerFocus"], light_trigger)
+            assert_trigger_focused()
+            for action, name in zip(menu_actions, ("Account", "Security", "Log out"), strict=True):
+                account.keyboard.press("Tab")
+                expect(action).to_be_focused()
+                assert_action_focused(name)
+            account.evaluate("""previous => {
+                const root = document.documentElement;
+                if (previous.theme) root.dataset.theme = previous.theme;
+                else delete root.dataset.theme;
+                if (previous.palette) root.dataset.palette = previous.palette;
+                else delete root.dataset.palette;
+            }""", theme_before)
             account.keyboard.press("Escape")
             expect(account.locator(".shell-profile")).not_to_be_visible()
 
@@ -414,7 +551,7 @@ class ShellBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
             child_rows = [row for row in home["rows"] if not row["top"]]
             self.assertTrue(all(row["glyphs"] == 1 for row in parents), parents)
             self.assertTrue(child_rows)
-            self.assertEqual([row["title"] for row in child_rows if row["glyphs"]], ["Departments"])
+            self.assertEqual([row["title"] for row in child_rows if row["glyphs"]], [])
 
             account.goto(f"{self.live_server_url}/health/business-events/")
             events = measure()

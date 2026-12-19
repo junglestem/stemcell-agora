@@ -59,6 +59,9 @@ export function useDataset(alias) {
   if (!dataset) return { dataset: null, f: { ref: alias, fact: null } };
   const source = dataset.source;
   const label = dataset.integration ? dataset.integration.display_name : "";  // an answer over several selected integrations (#285): each dataset says whose data it is, so its freshness never reads as another source's
+  if (source && source.outcome === "unavailable") {
+    return { dataset, f: { ref: source.ref || alias, fact: null, label, unavailable: source.error || "This source is unavailable." } };
+  }
   if (!source) return { dataset, f: { ref: alias, fact: null, label } }; // nothing staged for this entity yet
   const now = Date.now();
   const age = displayAge(source.age_seconds, dataset._receivedAt, now);
@@ -769,6 +772,13 @@ function ScatterPanel({ panel, xName, yName, title }) {
 const noRows = <span className="moab-muted">no matching rows</span>;
 const noData = <span className="moab-muted">no data yet</span>;
 
+// An unavailable source names its cause and does not also say the table is empty.
+function datasetGap(dataset, f) {
+  if (f && f.unavailable) return <span className="moab-muted">{f.unavailable}</span>;
+  if (!dataset || !f.fact) return noData;
+  return null;
+}
+
 export const renderers = {
   // The interactive controls (#238). Each sends a parameter change to the server (`ControlsContext.change`); the charts and tables they govern are re-drawn from the fresh answer.
   RangeSelector({ props }) {
@@ -846,13 +856,12 @@ export const renderers = {
     const { dataset, f } = useDataset(props.dataset);
     const fields = (props.columns || []).map((name) => (dataset?.fields || []).find((x) => x.name === name)).filter(Boolean);
     const spark = (props.trend || []).filter((name) => (dataset?.fields || []).some((x) => x.name === name && (x.type === "decimal" || x.type === "integer")));
+    const gap = datasetGap(dataset, f);
     return (
       <section className="moab-card moab-dataset">
-        <div className="moab-row"><strong>{props.title}</strong>{dataset ? <span className="moab-muted">{dataset.total.toLocaleString("en-US")} {dataset.total === 1 ? "row" : "rows"}</span> : null}</div>
-        {!dataset || !f.fact ? (
-          <span className="moab-muted">no data yet</span>
-        ) : dataset.rows.length === 0 ? (
-          <span className="moab-muted">no matching rows</span>
+        <div className="moab-row"><strong>{props.title}</strong>{dataset && !f.unavailable ? <span className="moab-muted">{dataset.total.toLocaleString("en-US")} {dataset.total === 1 ? "row" : "rows"}</span> : null}</div>
+        {gap || (dataset.rows.length === 0 ? (
+          noRows
         ) : (
           <div className="moab-table-wrap">
             <table className="moab-table">
@@ -864,9 +873,9 @@ export const renderers = {
               </tbody>
             </table>
           </div>
-        )}
-        <Coverage dataset={dataset} />
-        <Provenance f={f} />
+        ))}
+        {f.unavailable ? null : <Coverage dataset={dataset} />}
+        {f.unavailable ? null : <Provenance f={f} />}
       </section>
     );
   },
@@ -875,12 +884,11 @@ export const renderers = {
     const figures = dataset && f.fact ? aggregate(dataset, props.aggregate, props.field) : [];
     const runs = dataset && f.fact && props.trend ? trend(dataset, props.aggregate, props.field, props.trend) : [];
     const verb = { count: "rows", sum: "total", max: "largest", min: "smallest" }[props.aggregate];
+    const gap = datasetGap(dataset, f);
     return (
       <section className="moab-card moab-stat">
         <div className="moab-row"><strong>{props.label}</strong><span className="moab-muted">{verb}{props.field ? ` of ${props.field.replace(/_/g, " ")}` : ""}</span></div>
-        {!dataset || !f.fact ? (
-          <span className="moab-muted">no data yet</span>
-        ) : figures.length === 0 ? (
+        {gap || (figures.length === 0 ? (
           <span className="moab-muted">{props.aggregate === "count" ? "0" : "no values"}</span>
         ) : (
           <div className="moab-figures">{figures.map((g) => {
@@ -892,21 +900,20 @@ export const renderers = {
               </div>
             );
           })}</div>
-        )}
-        <Coverage dataset={dataset} />
-        <Provenance f={f} />
+        ))}
+        {f.unavailable ? null : <Coverage dataset={dataset} />}
+        {f.unavailable ? null : <Provenance f={f} />}
       </section>
     );
   },
   BarChart({ props }) {
     const { dataset, f } = useDataset(props.dataset);
     const panels = dataset && f.fact ? bars(dataset, props.category, props.aggregate, props.value) : [];
+    const gap = datasetGap(dataset, f);
     return (
       <section className="moab-card moab-dbars">
         <div className="moab-row"><strong>{props.title}</strong><span className="moab-muted">by {props.category.replace(/_/g, " ")}{props.value ? `, ${props.aggregate} of ${props.value.replace(/_/g, " ")}` : ", count"}</span></div>
-        {!dataset || !f.fact ? (
-          <span className="moab-muted">no data yet</span>
-        ) : panels.length === 0 ? (
+        {gap || (panels.length === 0 ? (
           <span className="moab-muted">no matching rows</span>
         ) : (
           panels.map((panel) => (
@@ -923,9 +930,9 @@ export const renderers = {
               </ul>
             </div>
           ))
-        )}
-        <Coverage dataset={dataset} />
-        <Provenance f={f} />
+        ))}
+        {f.unavailable ? null : <Coverage dataset={dataset} />}
+        {f.unavailable ? null : <Provenance f={f} />}
       </section>
     );
   },
@@ -933,12 +940,11 @@ export const renderers = {
     const { dataset, f } = useDataset(props.dataset);
     const panels = dataset && f.fact ? slices(dataset, props.category, props.aggregate, props.value) : [];
     const donut = props.style === "donut";
+    const gap = datasetGap(dataset, f);
     return (
       <section className="moab-card moab-pie">
         <div className="moab-row"><strong>{props.title}</strong><span className="moab-muted">by {props.category.replace(/_/g, " ")}{props.value ? `, ${props.aggregate} of ${props.value.replace(/_/g, " ")}` : ", count"}</span></div>
-        {!dataset || !f.fact ? (
-          noData
-        ) : panels.length === 0 ? (
+        {gap || (panels.length === 0 ? (
           noRows
         ) : (
           panels.map((panel) => {
@@ -971,21 +977,20 @@ export const renderers = {
               </div>
             );
           })
-        )}
-        <Coverage dataset={dataset} />
-        <Provenance f={f} />
+        ))}
+        {f.unavailable ? null : <Coverage dataset={dataset} />}
+        {f.unavailable ? null : <Provenance f={f} />}
       </section>
     );
   },
   StackedBarChart({ props }) {
     const { dataset, f } = useDataset(props.dataset);
     const panels = dataset && f.fact ? stacks(dataset, props.category, props.stack, props.aggregate, props.value) : [];
+    const gap = datasetGap(dataset, f);
     return (
       <section className="moab-card moab-dbars moab-stacked">
         <div className="moab-row"><strong>{props.title}</strong><span className="moab-muted">by {props.category.replace(/_/g, " ")}, split by {props.stack.replace(/_/g, " ")}{props.value ? `, ${props.aggregate} of ${props.value.replace(/_/g, " ")}` : ", count"}</span></div>
-        {!dataset || !f.fact ? (
-          noData
-        ) : panels.length === 0 ? (
+        {gap || (panels.length === 0 ? (
           noRows
         ) : (
           panels.map((panel) => (
@@ -1015,29 +1020,28 @@ export const renderers = {
               {panel.omitted ? <div className="moab-muted">{panel.omitted} {panel.omitted === 1 ? "row" : "rows"} with nothing above zero cannot be stacked and were left out</div> : null}
             </div>
           ))
-        )}
-        <Coverage dataset={dataset} />
-        <Provenance f={f} />
+        ))}
+        {f.unavailable ? null : <Coverage dataset={dataset} />}
+        {f.unavailable ? null : <Provenance f={f} />}
       </section>
     );
   },
   ScatterPlot({ props }) {
     const { dataset, f } = useDataset(props.dataset);
     const panels = dataset && f.fact ? points(dataset, props.x, props.y).filter((p) => p.points.length > 0 || p.skipped > 0) : [];
+    const gap = datasetGap(dataset, f);
     return (
       <section className="moab-card moab-scatter">
         <div className="moab-row"><strong>{props.title}</strong><span className="moab-muted">{props.y.replace(/_/g, " ")} against {props.x.replace(/_/g, " ")}</span></div>
-        {!dataset || !f.fact ? (
-          noData
-        ) : panels.length === 0 ? (
+        {gap || (panels.length === 0 ? (
           noRows
         ) : (
           panels.map((panel) => (panel.points.length === 0
             ? <div key={panel.currency} className="moab-muted">{panel.skipped} {panel.skipped === 1 ? "row" : "rows"} without both values left out</div>
             : <ScatterPanel key={panel.currency} panel={panel} xName={props.x} yName={props.y} title={props.title} />))
-        )}
-        <Coverage dataset={dataset} />
-        <Provenance f={f} />
+        ))}
+        {f.unavailable ? null : <Coverage dataset={dataset} />}
+        {f.unavailable ? null : <Provenance f={f} />}
       </section>
     );
   },

@@ -68,7 +68,8 @@ class SeedTests(TestCase):
             cursor.execute("SELECT integration_key, target_scope FROM collector_integration")
             scopes = {key: json.loads(raw) if isinstance(raw, str) else raw for key, raw in cursor.fetchall()}
             self.assertEqual(scopes["prism"], {"project": ["stemcell-moab-prism"]})
-            self.assertTrue(all(value == {} for key, value in scopes.items() if key != "prism"))
+            self.assertEqual(scopes["github"], {"account": ["junglestem"]})
+            self.assertTrue(all(value == {} for key, value in scopes.items() if key not in {"prism", "github"}))
 
             call_command("seed_collector_config", "--org-node-id", node_id, stdout=output)
             cursor.execute("""

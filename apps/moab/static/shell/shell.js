@@ -293,7 +293,11 @@
     let result = null;
     try { result = await post(form.dataset.url, { question: text, timezone: localZone(), interaction: interaction(), ...scope, ...help, ...steer, ...(helping ? {} : correction) }); } catch (e) { /* fetch rejected: offline, aborted */ }
     if (mine !== epoch) return;  // the board was erased: its chalk is already silenced
-    if (!result || !result.ok) { fail(slot, "The request failed."); return; }
+    if (!result || !result.ok) {
+      const cause = result && result.data && (result.data.error || result.data.refusal_text);
+      fail(slot, cause || "The request failed.");
+      return;
+    }
     if (result.data.steer) { steered(result.data, slot); return; }
     answer(result.data, slot, text);
   }

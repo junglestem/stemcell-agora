@@ -1,6 +1,7 @@
 """The frozen integration query and board renderer on Moab's local sources."""
 import hashlib
 import json
+import logging
 
 from django.core import signing
 from django.http import Http404, JsonResponse
@@ -10,6 +11,9 @@ from . import integrations, smart_board
 from .boards import services as boards
 from .boards.models import Pin
 from .document_views import scope_for
+from .models import AnswerVote
+
+logger = logging.getLogger(__name__)
 
 SALT = "moab.integration-answer"
 
@@ -53,26 +57,35 @@ def ask(request):
     if not (isinstance(keys, str) or isinstance(keys, list) and 0 < len(keys) <= 40
             and all(isinstance(key, str) for key in keys)):
         return JsonResponse({"error": "Choose a data source to ask about."}, status=400)
-    generated = integrations.generate(
-        question, keys, scope, policy=smart_board.generation_policy(request.user),
-        correction=body.get("amendment", "") if isinstance(body.get("amendment"), str) else "",
-        previous=body.get("previous", "") if isinstance(body.get("previous"), str) else "",
-    )
-    payload = integrations.payload(generated, scope)
-    if generated.ok and scope.owner_sub:
-        spec = {
-            "keys": keys, "queries": [query.describe() for query in generated.queries],
-            "lang": generated.lang, "summary": generated.summary,
-        }
-        saved, layout = boards.board_state(scope.owner_sub, _board_identity(spec))
-        if payload.get("shape") == "board" and (saved or layout):
-            drawn, state, _ = _render(spec, scope, params=saved, layout=layout)
-            if drawn.ok:
-                payload = {**state, "usage": payload.get("usage", {})}
-        payload["feedback_token"] = signing.dumps({
-            "sub": scope.owner_sub, "interaction": body.get("interaction"), "spec": spec, "question": question,
-        }, salt=SALT, compress=True)
-        payload["pin"] = _offer(scope.owner_sub, _board_identity(spec))
+    try:
+        generated = integrations.generate(
+            question, keys, scope, policy=smart_board.generation_policy(request.user),
+            correction=body.get("amendment", "") if isinstance(body.get("amendment"), str) else "",
+            previous=body.get("previous", "") if isinstance(body.get("previous"), str) else "",
+        )
+        payload = integrations.payload(generated, scope)
+        if generated.ok and scope.owner_sub:
+            spec = {
+                "keys": keys, "queries": [query.describe() for query in generated.queries],
+                "lang": generated.lang, "summary": generated.summary,
+            }
+            saved, layout = boards.board_state(scope.owner_sub, _board_identity(spec))
+            if payload.get("shape") == "board" and (saved or layout):
+                drawn, state, _ = _render(spec, scope, params=saved, layout=layout)
+                if drawn.ok:
+                    payload = {**state, "usage": payload.get("usage", {})}
+            payload["feedback_token"] = signing.dumps({
+                "sub": scope.owner_sub, "interaction": body.get("interaction"), "spec": spec, "question": question,
+            }, salt=SALT, compress=True)
+            payload["pin"] = _offer(scope.owner_sub, _board_identity(spec))
+    except Exception as exc:
+        logger.exception("ask failed")
+        text = f"The source could not be read ({type(exc).__name__})."
+        return JsonResponse({
+            "outcome": "unavailable", "error": text, "refusal_text": text, "datasets": {}, "title": "",
+            "source": "integration",
+            "lang": 'root = Stack([n])\nn = NoteCard("' + text.replace("\\", " ").replace('"', "'") + '", "refusal")\n',
+        })
     return JsonResponse(payload)
 
 
@@ -96,6 +109,37 @@ def rerun(request):
         boards.save_board_state(scope.owner_sub, key, accepted, layout)
     return JsonResponse(payload)
 
+
+
+def _answer_key(token):
+    material = {"interaction": token.get("interaction"), "spec": token.get("spec"), "question": token.get("question")}
+    return hashlib.sha256(json.dumps(material, sort_keys=True).encode()).hexdigest()
+
+
+@require_POST
+def vote(request):
+    """Record, change, withdraw, or read back this viewer's vote on one answer."""
+    scope = scope_for(request.user)
+    if not scope.owner_sub:
+        return JsonResponse({"error": "Sign in to vote on an answer."}, status=403)
+    body = _body(request)
+    token = _answer(body, scope.owner_sub)
+    key = _answer_key(token)
+    stored_qs = AnswerVote.objects.filter(owner_sub=scope.owner_sub, answer_key=key)
+    if "vote" not in body:
+        return JsonResponse({"vote": stored_qs.values_list("vote", flat=True).first() or ""})
+    choice = body.get("vote")
+    if choice in ("up", "down"):
+        AnswerVote.objects.update_or_create(
+            owner_sub=scope.owner_sub, answer_key=key, defaults={"vote": choice},
+        )
+        stored = choice
+    elif choice == "":
+        stored_qs.delete()
+        stored = ""
+    else:
+        return JsonResponse({"error": "A vote is up, down, or withdrawn."}, status=400)
+    return JsonResponse({"vote": stored})
 
 
 def _answer(body, sub):

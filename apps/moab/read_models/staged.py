@@ -1,4 +1,5 @@
 """Query schemas for the deployment's staged integration records."""
+import logging
 from functools import partial
 from math import isfinite
 
@@ -10,6 +11,9 @@ from apps.core.services import utcnow
 from .. import integrations
 from ..entry import INTEGRATION_NAMES
 from . import cpanel
+from .outcomes import empty_read, settled_source, unavailable
+
+logger = logging.getLogger(__name__)
 
 # Entity -> (collector dataset, allowlisted scalar projections).
 # A projection names a public query field, its type and the path in the staged payload.
@@ -139,15 +143,44 @@ def _payload_rows(key, dataset, record, payload, now):
     )
 
 
-def _read(key, entity, scope):
-    if not _readable(key, scope) or entity not in SURFACES[key]:
-        return integrations.EntityRead([], None)
-    dataset, spec = SURFACES[key][entity]
+def _stored(key, dataset, scope):
+    """Latest rows on the integration's domain, then on any other domain this viewer can read."""
+    primary = DOMAINS.get(key, "operations")
     records = shared.moab_staged_facts(
-        integration=key, dataset=dataset, domain=DOMAINS.get(key, "operations"), grants=scope.fact_grants,
+        integration=key, dataset=dataset, domain=primary, grants=scope.fact_grants,
     )
+    if records:
+        return records
+    for domain in shared.moab_fact_domains(key, dataset, scope.fact_grants):
+        if domain == primary:
+            continue
+        records = shared.moab_staged_facts(
+            integration=key, dataset=dataset, domain=domain, grants=scope.fact_grants,
+        )
+        if records:
+            return records
+    return []
+
+
+def _read(key, entity, scope):
+    name = INTEGRATION_NAMES.get(key, key)
+    dataset = SURFACES[key][entity][0] if entity in SURFACES[key] else entity
+    if not _readable(key, scope) or entity not in SURFACES[key]:
+        return integrations.EntityRead([], unavailable(key, dataset, f"{name} is not available."))
+    try:
+        return _project(key, entity, scope, name, dataset)
+    except Exception as exc:
+        logger.exception("staged read failed for %s.%s", key, dataset)
+        return integrations.EntityRead([], unavailable(
+            key, dataset, f"{name} could not be read ({type(exc).__name__}).",
+        ))
+
+
+def _project(key, entity, scope, name, dataset):
+    dataset, spec = SURFACES[key][entity]
+    records = _stored(key, dataset, scope)
     if not records:
-        return integrations.EntityRead([], None)
+        return empty_read(key, dataset, name)
     now = utcnow()
     fields = tuple(_fields(spec))
     rows = [
@@ -155,11 +188,12 @@ def _read(key, entity, scope):
         for record, _, _, payload in records for row in _payload_rows(key, dataset, record, payload, now)
     ]
     _, oldest, staged, _ = min(records, key=lambda record: record[1])
-    return integrations.EntityRead(rows, {
-        "ref": f"{key}.{dataset}", "system": key, "mode": "polled", "state": "settled",
-        "observed_at": oldest.isoformat(), "staged_at": staged.isoformat(),
-        "age_seconds": max(0, int((now - oldest).total_seconds())),
-    })
+    publication = shared.moab_publication(key)
+    return integrations.EntityRead(rows, settled_source(
+        key, dataset, outcome="matched", observed_at=oldest.isoformat(), staged_at=staged.isoformat(),
+        age_seconds=max(0, int((now - oldest).total_seconds())),
+        cadence_seconds=publication["cadence_seconds"],
+    ))
 
 
 def register():

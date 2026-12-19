@@ -48,4 +48,18 @@ class Command(BaseCommand):
                     WHERE integration_key = %s AND org_node_id = %s
                       AND rbac_domain <> %s
                 """, (domain, domain, key, node.pk, domain))
+            # The GitHub poller only emits the junglestem account. Fill an empty scope so the next
+            # poll can store rows. Do not overwrite an account an operator already set, and do not
+            # count this fill in the domain total above.
+            cursor.execute("""
+                UPDATE public.collector_integration
+                SET target_scope = '{"account": ["junglestem"]}'::jsonb
+                WHERE integration_key = 'github'
+                  AND (
+                    target_scope = '{}'::jsonb
+                    OR target_scope->'account' IS NULL
+                    OR target_scope->'account' = 'null'::jsonb
+                    OR target_scope->'account' = '[]'::jsonb
+                  )
+            """)
         self.stdout.write(f"Reconciled {changed} jungleSTEM integration rows")

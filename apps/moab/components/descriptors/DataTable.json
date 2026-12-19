@@ -61,7 +61,7 @@
     "age",
     "mode"
   ],
-  "empty_behavior": "A query that matched nothing renders 'no matching rows'; one with nothing staged yet renders 'no data yet'.",
+  "empty_behavior": "A query that matched nothing renders 'no matching rows'; one with nothing staged yet renders 'no data yet'. A source that could not be read renders that cause instead of an empty result.",
   "stale_behavior": "A dataset whose staged facts are older than twice their cadence renders as stale, with its age.",
   "examples": [
     "root = Stack([t])\nt = DataTable(\"Overdue invoices\", \"overdue\", [\"number\", \"client_name\", \"balance\", \"due_date\"])",

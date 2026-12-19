@@ -1,4 +1,5 @@
 """Published Website facts projected into the frozen query schema."""
+import logging
 from datetime import timedelta
 from django.db import connections
 
@@ -7,8 +8,11 @@ from apps.core.services import utcnow
 
 from .. import integrations
 from . import sites as site_table
+from .outcomes import empty_read, unavailable
 from .sites import CADENCE_SECONDS, LEVELS
 from .website_sample import SAMPLE
+
+logger = logging.getLogger(__name__)
 
 KEY = "websites"
 STATES = ("up", "responding", "down")
@@ -99,10 +103,20 @@ def readable(scope):
 
 
 def read(entity, scope):
-    if not readable(scope):
-        return integrations.EntityRead(rows=[], source=None)
-    now = utcnow()
     dataset = "verdict" if entity == "verdict" else "http"
+    if not readable(scope):
+        return integrations.EntityRead([], unavailable("websites", dataset, "Websites is not available."))
+    try:
+        return _project(entity, scope, dataset)
+    except Exception as exc:
+        logger.exception("websites read failed for %s", entity)
+        return integrations.EntityRead([], unavailable(
+            "websites", dataset, f"Websites could not be read ({type(exc).__name__}).",
+        ))
+
+
+def _project(entity, scope, dataset):
+    now = utcnow()
     records = shared.moab_website_facts(
         dataset=dataset, since=now - timedelta(days=HISTORY_DAYS),
         read_nodes=scope.operations_read_nodes,
@@ -120,7 +134,7 @@ def read(entity, scope):
         if entity != "http_latency" or payload.get("latency_ms") is not None:
             latest[slug] = observed, staged, payload
     if not latest:
-        return integrations.EntityRead(rows=[], source=None)
+        return empty_read("websites", dataset, "Websites")
     if entity != "http_latency_history":
         for site in site_table.SITES:
             if site.slug in latest:
@@ -134,8 +148,9 @@ def read(entity, scope):
     age = max(0, int((now - oldest).total_seconds()))
     return integrations.EntityRead(rows=rows, source={
         "ref": f"devops.websites.{entity}", "system": "websites", "mode": "polled", "state": "settled",
+        "outcome": "matched", "error": "",
         "observed_at": oldest.isoformat(), "staged_at": staged.isoformat(), "age_seconds": age,
-        "cadence_seconds": CADENCE_SECONDS, "stale": age > 2 * CADENCE_SECONDS,
+        "cadence_seconds": CADENCE_SECONDS, "stale": bool(CADENCE_SECONDS) and age > 2 * CADENCE_SECONDS,
     })
 
 

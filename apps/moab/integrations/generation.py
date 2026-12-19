@@ -49,9 +49,11 @@ class Generation:
     layout_note: str = ""  # why the viewer's saved layout could not be applied (the board is then drawn as it was saved), in words
     usage: dict = field(default_factory=dict)
     graduated: bool = False  # the dashboard is the BOARD form of the Stack the view was saved as (#362, WS11): the saved Lang is untouched, the board is derived when it is opened
+    outcome: str = ""  # unsupported or unavailable on a refusal; a successful read's outcome is derived in payload
 
 
 def refuse(integration, text: str, **more) -> Generation:
+    more.setdefault("outcome", "unsupported")
     return Generation(integration=integration, refusal=text, **more)
 
 
@@ -129,9 +131,33 @@ def _check(reply: dict, integration, scope: Scope, *, compose: bool = True) -> t
     return queries, lang.strip() + "\n", [f"dashboard: {e}" for e in result.errors]
 
 
+def _fields_of(entity: Entity, names) -> list[dict]:
+    return [
+        {"name": n, "type": entity.field(n).type, "description": entity.field(n).description, **({"values": list(entity.field(n).values)} if entity.field(n).values else {})}
+        for n in names
+    ]
+
+
+def _failed_dataset(q: query.Query, owner: services.Integration, entity: Entity, cause: str) -> dict:
+    """One dataset whose read or filter raised. The other datasets of the answer still run."""
+    return {
+        **({"integration": _ref(owner)} if q.integration else {}),
+        "entity": q.entity,
+        "fields": _fields_of(entity, q.select),
+        "currency_field": "",
+        "rows": [], "total": 0, "truncated": False,
+        "source": {
+            "ref": f"{owner.key}.{q.entity}", "system": owner.key, "mode": "polled",
+            "state": "unavailable", "outcome": "unavailable", "error": cause, "stale": False,
+        },
+    }
+
+
 def _execute(queries: list[query.Query], integration, scope: Scope, reads: dict | None = None) -> dict:
     """The queries run over the adapter's staged rows. `reads` is the snapshot: an entity is read once however many queries use it, and a caller that runs more queries for the same answer
-    (a re-run's variants, #362 WS9) passes the same dict, so every number on the board comes from one read."""
+    (a re-run's variants, #362 WS9) passes the same dict, so every number on the board comes from one read.
+
+    A read or a filter that raises is that dataset unavailable, with the exception's class and not its message. ShapeDrift still refuses the whole answer: the declared shape is wrong."""
     reads = {} if reads is None else reads
     datasets = {}
     by_key = {i.key: i for i in _many(integration)}
@@ -139,8 +165,20 @@ def _execute(queries: list[query.Query], integration, scope: Scope, reads: dict 
         entity: Entity = _entity(integration, q)
         owner = by_key[q.integration] if q.integration else _many(integration)[0]
         if (owner.key, q.entity) not in reads:
-            reads[owner.key, q.entity] = owner.read(q.entity, scope)
+            try:
+                reads[owner.key, q.entity] = owner.read(q.entity, scope)
+            except contract.ShapeDrift:
+                raise
+            except Exception as exc:
+                logger.exception("integrations: read failed for %s.%s", owner.key, q.entity)
+                cause = f"{owner.display_name} could not be read ({type(exc).__name__})."
+                reads[owner.key, q.entity] = exc
+                datasets[q.id] = _failed_dataset(q, owner, entity, cause)
+                continue
         read = reads[owner.key, q.entity]
+        if isinstance(read, Exception):
+            datasets[q.id] = _failed_dataset(q, owner, entity, f"{owner.display_name} could not be read ({type(read).__name__}).")
+            continue
         # An amount means nothing without its currency: when the query selects a decimal field of an entity that names a currency field, that field travels with the rows
         # (it is a schema field, so nothing undeclared is read) and the canvas never adds amounts of different currencies together.
         currency = entity.currency_field if any(entity.field(n).type == "decimal" for n in q.select) else ""
@@ -148,14 +186,18 @@ def _execute(queries: list[query.Query], integration, scope: Scope, reads: dict 
         bad = contract.bound_problems(entity, read.rows, carried.select)  # the replay on real data: what is staged must be what the visual binds
         if bad:
             raise contract.ShapeDrift([f"{owner.display_name}: {p}" for p in bad])
-        rows, total = query.run(carried, entity, read.rows)
+        try:
+            rows, total = query.run(carried, entity, read.rows)
+        except contract.ShapeDrift:
+            raise
+        except Exception as exc:
+            logger.exception("integrations: query failed for %s.%s", owner.key, q.entity)
+            datasets[q.id] = _failed_dataset(q, owner, entity, f"{owner.display_name} could not be read ({type(exc).__name__}).")
+            continue
         datasets[q.id] = {
             **({"integration": _ref(owner)} if q.integration else {}),  # a question over several sources: each part says whose data it is
             "entity": q.entity,
-            "fields": [
-                {"name": n, "type": entity.field(n).type, "description": entity.field(n).description, **({"values": list(entity.field(n).values)} if entity.field(n).values else {})}
-                for n in q.select
-            ],
+            "fields": _fields_of(entity, q.select),
             "currency_field": currency,
             "rows": rows, "total": total, "truncated": total > len(rows), "source": read.source,
         }
@@ -164,11 +206,19 @@ def _execute(queries: list[query.Query], integration, scope: Scope, reads: dict 
 
 def generate(question: str, key, scope: Scope, *, correction: str = "", previous: str = "", policy: str | None = None) -> Generation:
     """`key` is the one integration's key, or the list of keys the viewer has selected (#285). One key is the single-integration path exactly as it always was; two or more answer across
-    all of them, each query naming the integration it reads."""
+    all of them, each query naming the integration it reads. A failure while reading is a source-unavailable answer, not an uncaught error."""
+    try:
+        return _generate(question, key, scope, correction=correction, previous=previous, policy=policy)
+    except Exception as exc:
+        logger.exception("integrations: ask failed")
+        return refuse(None, f"The source could not be read ({type(exc).__name__}).", outcome="unavailable")
+
+
+def _generate(question: str, key, scope: Scope, *, correction: str = "", previous: str = "", policy: str | None = None) -> Generation:
     selected = _selected(key, scope)
     if selected is None:
         # The same answer whether it does not exist or is not the viewer's: a viewer cannot learn what is registered outside their scope.
-        return refuse(None, "That integration is not available to you.")
+        return refuse(None, "That integration is not available to you.", outcome="unavailable")
     if _over_cap(selected):
         cap = services.selection_cap()
         return refuse(selected[0], f"At most {cap} data source{'s' if cap != 1 else ''} can be selected for a question; turn the others off in the data source panel.", integrations=selected)
@@ -179,7 +229,7 @@ def generate(question: str, key, scope: Scope, *, correction: str = "", previous
     if not question:
         return refuse(integration, "Ask a question about " + ("these integrations' data." if many else "this integration's data."), integrations=selected)
     if not composer.configured():
-        return refuse(integration, "The composer is not configured on this deployment, so a dashboard cannot be generated.", integrations=selected)
+        return refuse(integration, "The composer is not configured on this deployment, so a dashboard cannot be generated.", integrations=selected, outcome="unavailable")
     manifest = registry.manifest_for(scope, surface="integration")
     if many:
         others = [i for i in services.catalog(scope, dynamic=True) if i.key not in {s.key for s in selected}]
@@ -197,7 +247,7 @@ def generate(question: str, key, scope: Scope, *, correction: str = "", previous
             completion = composer.complete(messages)  # no tools are offered: the model can only answer in text
         except composer.ProviderError as exc:
             logger.warning("integrations: the model provider did not answer (%s, %s)", exc.detail, exc.cause)
-            return refuse(integration, "The model did not answer. Try again shortly.", usage=usage, integrations=selected)
+            return refuse(integration, "The model did not answer. Try again shortly.", usage=usage, integrations=selected, outcome="unavailable")
         usage.update(calls=usage["calls"] + 1, tokens_in=usage["tokens_in"] + completion.tokens_in, tokens_out=usage["tokens_out"] + completion.tokens_out, model=completion.model)
         reply = _object(completion.text)
         if reply is None:
@@ -229,7 +279,7 @@ def _drifted(exc: contract.ShapeDrift, integration, selected: list[services.Inte
     logger.error("integrations: staged rows do not match the declared shape of %s: %s", [i.key for i in selected], exc.problems[:5])
     names = _names([i.display_name for i in selected])
     return refuse(integration, f"The staged {names} data is not in the shape it declares, so I will not draw it from a visual that could be wrong. This is a problem with the data, not your question; it has been logged.",
-                  usage=usage or {}, integrations=selected)
+                  usage=usage or {}, integrations=selected, outcome="unavailable")
 
 
 def _needs_selection(raw: list, selected: list[services.Integration], scope: Scope, usage: dict) -> Generation:
@@ -276,7 +326,7 @@ def reopen(key, raw_queries, lang: str, summary: str, scope: Scope, *, execute: 
     saved from a question over several (#285), the list of them: the viewer must still be allowed to read every one."""
     selected = _selected(key, scope)
     if selected is None:
-        return refuse(None, "That integration is not available to you.")
+        return refuse(None, "That integration is not available to you.", outcome="unavailable")
     if _over_cap(selected):
         return refuse(selected[0], "This saved view spans more data sources than a question may be asked across now.", integrations=selected)
     target = selected if len(selected) > 1 else selected[0]
@@ -323,7 +373,7 @@ def rerun(key, raw_queries, lang: str, summary: str, params, scope: Scope, *, la
     with `layout_note` saying so (a saved layout must never keep a board from opening)."""
     selected = _selected(key, scope)
     if selected is None:
-        return refuse(None, "That integration is not available to you."), {}
+        return refuse(None, "That integration is not available to you.", outcome="unavailable"), {}
     if _over_cap(selected):
         return refuse(selected[0], "This saved view spans more data sources than a question may be asked across now."), {}
     target = selected if len(selected) > 1 else selected[0]
@@ -462,8 +512,12 @@ def payload(g: Generation, scope: Scope) -> dict:
         "server_now": utcnow().isoformat(), "can_check_now": False, "source": "integration", "usage": {}, "shape": "stack",
     }
     if not g.ok:
-        return {**base, "lang": _note(g.refusal), "title": "", "datasets": {}, "refusal_text": g.refusal,
-                **({"needs_selection": [{"key": i.key, "display_name": i.display_name} for i in g.needs_selection]} if g.needs_selection else {})}
+        outcome = g.outcome or "unsupported"
+        refused = {**base, "lang": _note(g.refusal), "title": "", "datasets": {}, "refusal_text": g.refusal, "outcome": outcome,
+                   **({"needs_selection": [{"key": i.key, "display_name": i.display_name} for i in g.needs_selection]} if g.needs_selection else {})}
+        if outcome == "unavailable":
+            refused["error"] = g.refusal
+        return refused
     many = len(g.integrations) > 1
     entities = sorted({q.entity for q in g.queries})
     schema = {}
@@ -472,8 +526,18 @@ def payload(g: Generation, scope: Scope) -> dict:
         schema[f"{q.integration}.{q.entity}" if many else q.entity] = [f.name for f in owner.schema.entity(q.entity).fields]
     options = g.options or _first_options(g)
     state = {"board_state": {"layout": g.layout_words, "note": g.layout_note}} if g.layout or g.layout_note else {}
+    any_rows = any(dataset.get("rows") for dataset in g.datasets.values())
+    any_unavailable = any((dataset.get("source") or {}).get("outcome") == "unavailable" for dataset in g.datasets.values())
+    if any_rows:
+        outcome = "matched"  # a partial answer stands: covered rows are not hidden by a sibling that failed
+    elif any_unavailable:
+        outcome = "unavailable"
+    elif g.datasets:
+        outcome = "zero"
+    else:
+        outcome = "matched"
     return {
-        **base, **state, "lang": g.lang, "shape": registry.shape_of(g.lang), **({"graduated": True} if g.graduated else {}), **({"controls": {"options": options}} if options else {}), "title": " + ".join(i.display_name for i in g.integrations) if many else g.integration.display_name, "datasets": g.datasets,
+        **base, **state, "outcome": outcome, "lang": g.lang, "shape": registry.shape_of(g.lang), **({"graduated": True} if g.graduated else {}), **({"controls": {"options": options}} if options else {}), "title": " + ".join(i.display_name for i in g.integrations) if many else g.integration.display_name, "datasets": g.datasets,
         "interpretation": {
             "integration": _ref(g.integration), "summary": g.summary, "entities": entities,
             **({"integrations": [_ref(i) for i in g.integrations]} if many else {}),  # a question over several selected integrations (#285)

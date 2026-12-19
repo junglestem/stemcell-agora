@@ -817,7 +817,7 @@ class ShellBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
                             chevron: !!el.querySelector(".shell-chevron"),
                         };
                     };
-                    const rows = links.map(el => ({...paint(el), top: !el.closest("li").parentElement.closest("li")}));
+                    const rows = links.map(paint);
                     const opaque = rows.filter(row => row.bg !== "rgba(0, 0, 0, 0)");
                     const current = document.querySelector('.shell-navigation a[aria-current="page"]');
                     const rule = document.querySelector(".shell-bottom").getBoundingClientRect();
@@ -844,11 +844,8 @@ class ShellBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
             full_width(home["opaque"][0], home)
             self.assertEqual(home["opaque"][0]["weight"], "700")
             self.assertAlmostEqual(home["ruleWidth"], home["sideWidth"], delta=1)
-            parents = [row for row in home["rows"] if row["top"]]
-            child_rows = [row for row in home["rows"] if not row["top"]]
-            self.assertTrue(all(row["glyphs"] == 1 for row in parents), parents)
-            self.assertTrue(child_rows)
-            self.assertEqual([row["title"] for row in child_rows if row["glyphs"]], [])
+            for row in home["rows"]:
+                self.assertEqual(row["glyphs"], int(row["tag"] == "SUMMARY"), row["title"])
 
             account.goto(f"{self.live_server_url}/health/business-events/")
             events = measure()
@@ -862,7 +859,7 @@ class ShellBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
             self.assertEqual(health["weight"], "400")
             self.assertEqual(health["glyphs"], 1)
             self.assertEqual(next(row["glyphs"] for row in events["rows"] if row["title"] == "Business events"), 0)
-            self.assertEqual(next(row["glyphs"] for row in events["rows"] if row["title"] == "Notifications"), 0)
+            self.assertEqual(next(row["glyphs"] for row in events["rows"] if row["title"] == "Notifications"), 1)
 
             account.locator('.shell-navigation summary[title="Configure"]').hover()
             hovered = measure()
@@ -892,7 +889,7 @@ class ShellBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
             settings_page = measure()
             self.assertEqual([row["title"] for row in settings_page["opaque"]], ["Settings"])
             full_width(settings_page["opaque"][0], settings_page)
-            self.assertEqual(settings_page["opaque"][0]["glyphs"], 1)
+            self.assertEqual(settings_page["opaque"][0]["glyphs"], 0)
             help_row = next(row for row in settings_page["rows"] if row["title"] == "Get Help")
             self.assertEqual(help_row["bg"], "rgba(0, 0, 0, 0)")
             self.assertEqual(help_row["glyphs"], 1)

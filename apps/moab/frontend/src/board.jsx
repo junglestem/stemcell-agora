@@ -5,7 +5,7 @@
 import React, { Component, useState } from "react";
 import { useRenderNode } from "@openuidev/react-lang";
 import { Coverage, Provenance, Spark, chartDatum, fmt, niceCeil, pieGeometry, renderers as base, swatch, useControls, useDataset } from "./components.jsx";
-import { aggregate, cellText, choices, figure, grouped, ranking, slices, sortRows, TABLE_PAGE, timeSeries, totals, trend } from "./datasets.js";
+import { aggregate, cellText, choices, displayDate, figure, grouped, ranking, slices, sortRows, TABLE_PAGE, timeSeries, totals, trend } from "./datasets.js";
 import { activeCount, clearPatch, picks } from "./controls.js";
 
 const nodes = (list) => (Array.isArray(list) ? list : []).filter((n) => n && n.props);
@@ -165,7 +165,7 @@ function SelectFilter({ props }) {
       <abos-dropdown variant="filter" data-variant="filter">
         <select className="moab-b-select" aria-label={label} value={current} disabled={!change || pending} onChange={(e) => change({ filters: { [props.dataset]: { [props.field]: e.target.value } } })}>
           <option value="">All</option>
-          {values.map((v) => <option key={v} value={v}>{v}</option>)}
+          {values.map((v) => <option key={v} value={v}>{displayDate(v)}</option>)}
         </select>
       </abos-dropdown>
     </PickerFrame>
@@ -181,7 +181,7 @@ function ActiveChoices() {
     <div className="moab-b-active" role="status" aria-label="Active filters" aria-busy={pending || undefined}>
       <span className="moab-muted">{activeCount(params)} {activeCount(params) === 1 ? "filter" : "filters"} on</span>
       {chosen.map(({ alias, field, value }) => (
-        <button key={`${alias}.${field}`} type="button" className="moab-b-chip" disabled={pending} title="Remove this filter" onClick={() => change({ select: { [alias]: { [field]: "" } } })}>{words(field)}: {value} <span aria-hidden="true">×</span></button>
+        <button key={`${alias}.${field}`} type="button" className="moab-b-chip" disabled={pending} title="Remove this filter" onClick={() => change({ select: { [alias]: { [field]: "" } } })}>{words(field)}: {displayDate(value)} <span aria-hidden="true">×</span></button>
       ))}
       <button type="button" className="moab-btn" disabled={pending} onClick={() => change(clearPatch(params))}>Clear all</button>
     </div>
@@ -207,9 +207,10 @@ function usePick(props) {
 
 
 // A category's name in a widget: a button when a viewer can pick it, plain text when not.
-function Name({ label, shown, className, text, title }) {
-  if (!shown.pickable(label)) return <span className={className} title={title}>{text ?? label}</span>;
-  return <button type="button" className={`moab-b-pick ${className}`} aria-pressed={shown.chosen === label} title={shown.chosen === label ? `Show all again` : `Filter the board to ${label}`} onClick={() => shown.pick(label)}>{text ?? label}</button>;
+function Name({ label, shown, className, title }) {
+  const text = displayDate(label);
+  if (!shown.pickable(label)) return <span className={className} title={title && displayDate(title)}>{text}</span>;
+  return <button type="button" className={`moab-b-pick ${className}`} aria-pressed={shown.chosen === label} title={shown.chosen === label ? `Show all again` : `Filter the board to ${text}`} onClick={() => shown.pick(label)}>{text}</button>;
 }
 
 // --- metrics ------------------------------------------------------------------------------------------------------------------------------------
@@ -367,14 +368,14 @@ function TimeSeries({ props }) {
             {panel.currency ? <div className="moab-muted moab-dbar-currency">{panel.currency}</div> : null}
             {several ? <ul className="moab-legend moab-b-legend">{specs.map((s, i) => <li key={s.name} className="moab-legend-item"><span className={`moab-swatch ${swatch(i)}`} aria-hidden="true" /><span className="moab-legend-name">{s.name}</span></li>)}</ul> : null}
             {panel.dates.length < 2 ? (
-              <ul className="moab-legend">{panel.series.map((s) => <li key={s.name} className="moab-legend-item"><span className="moab-legend-name">{s.name}</span><span className="moab-legend-latest">{s.texts[0] ?? "—"}</span><span className="moab-muted">{panel.dates[0]}</span></li>)}</ul>
+              <ul className="moab-legend">{panel.series.map((s) => <li key={s.name} className="moab-legend-item"><span className="moab-legend-name">{s.name}</span><span className="moab-legend-latest">{s.texts[0] ?? "—"}</span><span className="moab-muted">{displayDate(panel.dates[0])}</span></li>)}</ul>
             ) : (
               <svg className="moab-chart-svg moab-b-ts-svg" viewBox={`0 0 ${TS.w} ${TS.h}`} role="img" aria-label={label}>
                 {g.ticks.map((t) => (
                   <g key={t.v}><line className="moab-chart-grid" x1={TS.left} x2={TS.w - TS.right} y1={t.y} y2={t.y} /><text className="moab-chart-text" x={TS.left - 6} y={t.y + 4} textAnchor="end">{AXIS.format(t.v)}</text></g>
                 ))}
-                <text className="moab-chart-text" x={TS.left} y={TS.h - 8} textAnchor="start">{panel.dates[0]}</text>
-                <text className="moab-chart-text" x={TS.w - TS.right} y={TS.h - 8} textAnchor="end">{panel.dates[panel.dates.length - 1]}</text>
+                <text className="moab-chart-text" x={TS.left} y={TS.h - 8} textAnchor="start">{displayDate(panel.dates[0])}</text>
+                <text className="moab-chart-text" x={TS.w - TS.right} y={TS.h - 8} textAnchor="end">{displayDate(panel.dates[panel.dates.length - 1])}</text>
                 {type === "bar" ? panel.series.map((s, si) => s.values.map((v, i) => {
                   if (v === null) return null;
                   const bw = Math.max(2, (g.band * 0.7) / panel.series.length);
@@ -393,7 +394,7 @@ function TimeSeries({ props }) {
             {panel.dates.length >= 2 ? (
               <details className="moab-chart-table"><summary>figures</summary>
                 <table><thead><tr><th>{words(props.by)}</th>{panel.series.map((s) => <th key={s.name}>{s.name}</th>)}</tr></thead>
-                  <tbody>{panel.dates.map((d, i) => <tr key={d}><td>{d}</td>{panel.series.map((s) => <td key={s.name}>{s.texts[i] ?? "—"}</td>)}</tr>)}</tbody></table>
+                  <tbody>{panel.dates.map((d, i) => <tr key={d}><td>{displayDate(d)}</td>{panel.series.map((s) => <td key={s.name}>{s.texts[i] ?? "—"}</td>)}</tr>)}</tbody></table>
               </details>
             ) : null}
           </div>
@@ -426,7 +427,7 @@ function Bars({ props }) {
                   <div className="moab-b-colbars">{g.bars.map((b, i) => (
                     <span key={b.name} className={`moab-b-colbar ${several ? swatch(i) : ""}`} style={{ height: `${Math.max(b.share * 100, b.scaled !== null && b.scaled > 0n ? 1.5 : 0)}%` }} {...chartDatum(b.name, b.value)}><span className="moab-b-colvalue">{compact(b, specs[i])}</span></span>
                   ))}</div>
-                  <Name label={g.label} shown={shown} className="moab-b-collabel" title={g.label} text={/^\d{4}-\d{2}-\d{2}$/.test(g.label) ? g.label.slice(5) : g.label} />
+                  <Name label={g.label} shown={shown} className="moab-b-collabel" title={g.label} />
                 </div>
               ))}
             </div>

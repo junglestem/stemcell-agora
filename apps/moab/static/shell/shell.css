@@ -12,7 +12,8 @@
 .board-embed { width:100%; height:min(34rem, 70vh); border:1px solid var(--line); border-radius:10px; background:var(--panel); }
 /* the conversation */
 .analytics-page { display:flex; flex-direction:column; }
-.analytics-page > #scope-select { align-self:flex-start; }
+.analytics-page > #open-scope { align-self:flex-start; }
+#edit-smart-board { align-self:flex-start; }
 .analytics-page .ask-row { flex-wrap:wrap; }
 .analytics-page .ask { min-width:min(100%, 13rem); }
 .thread { flex:1; width:100%; max-width:56rem; margin:0 auto; padding:1rem 1.25rem 1.5rem; display:flex; flex-direction:column; gap:1.1rem; }
@@ -21,20 +22,21 @@
 .ask-row { max-width:56rem; margin:0 auto; display:flex; align-items:center; gap:.6rem; }
 .ask-row .ask { flex:1 1 auto; max-width:none; margin:0; }
 #clear-board { flex:none; min-height:3.5rem; padding:0 .9rem; border:1px solid var(--line); border-radius:10px; background:var(--panel); color:var(--text); }
-#scope-card { width:min(100vw, max(15rem, 21vw)); overflow:auto; }
+#scope-card { overflow:auto; scrollbar-gutter:stable; }
 #scope-card .scope-baseline { margin-bottom:8px; cursor:pointer; }
 #scope-card .selector-grid { display:flex; flex-flow:column nowrap; align-items:stretch; gap:2px; padding:0 0 12px; }
 #scope-card .src { width:100%; max-width:none; flex-direction:row; justify-content:flex-start; align-items:center; gap:12px; min-height:44px; padding:8px 12px; border-radius:8px; text-align:start; cursor:pointer; }
 :root:not([data-theme="dark"]) :is(#selector-integrations .src, #scope-card .scope-baseline) img.on-dark { filter:var(--on-dark-ink); }
+#scope-card .src[aria-pressed] { border-color:var(--line); background:var(--panel); box-shadow:none; }
+#scope-card .src[aria-pressed="true"] .src-label { color:var(--text); }
+#scope-card .src[aria-pressed="false"]:hover:not(.unavail) { background:var(--bubble); }
 #scope-card .src img, #scope-card .src .mono, #scope-card .src .doc-icon { width:24px; height:24px; }
-.ctx-tile { --cat:var(--s0); position:relative; flex:none; box-sizing:border-box; max-width:100%; min-height:2.75rem; margin:0; padding:.4rem 2rem; display:flex; align-items:center; justify-content:center; text-align:center; border:1px solid var(--cat); border-radius:10px; background:color-mix(in srgb, var(--cat) 20%, var(--panel)); color:var(--text); font-size:.85rem; line-height:1.25; }
-.ctx-tile[data-cat="app"] { --cat:var(--s0); }
-.ctx-tile[data-cat="doc"] { --cat:var(--s4); }
+.ctx-tile { position:relative; flex:none; box-sizing:border-box; max-width:100%; min-height:2.75rem; margin:0; padding:.4rem 2rem; display:flex; align-items:center; justify-content:center; text-align:center; border:1px solid var(--cat); border-radius:999px; background:var(--panel); color:var(--cat); font-size:.85rem; line-height:1.25; }
+.ctx-tile[data-cat="suite"] { --cat:var(--ok); padding-inline:.65rem; }
+.ctx-tile[data-cat="app"] { --cat:var(--warn); }
+.ctx-tile[data-cat="doc"] { --cat:var(--blue-ink); }
 .ctx-label { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }  /* a long name is cut with an ellipsis; the tile's title carries the whole of it */
-.ctx-x { position:absolute; top:50%; right:.35rem; width:1.4rem; height:1.4rem; margin-top:-.7rem; padding:0; border:0; box-shadow:none; display:flex; align-items:center; justify-content:center; background:transparent; color:var(--text); opacity:.7; }
-.ctx-x:hover { opacity:1; }
-.ctx-x svg { width:.8rem; height:.8rem; fill:none; stroke:currentColor; stroke-width:2.2; stroke-linecap:round; }
-.ctx-x:focus-visible { outline:2px solid var(--cat); outline-offset:1px; opacity:1; }
+#context-tiles .ctx-x { position:absolute; top:50%; right:.35rem; width:1.4rem; height:1.4rem; translate:0 -50%; }
 .status { max-width:56rem; margin:0 auto .9rem; min-height:1.2rem; padding:0 .4rem; font-size:.82rem; color:var(--muted); }  /* #293: .9rem (14.4px, the dock's own bottom padding) of air between the status line and the top of the composer box, for every status message and in every display theme and width; spacing only */
 .status.ok { color:var(--dt-accent); }  /* #279: a confirmation ("Thanks, recorded.", "Pin removed.") is the theme's accent, not the semantic --ok green; warn and bad keep their suite tokens (they say something is wrong) */
 .status.warn { color:var(--warn); } .status.bad { color:var(--danger); }
@@ -122,7 +124,7 @@
 .view.dragging { opacity:.35; }
 .view.dropmark { border-color:var(--accent); }
 .selector-views .view.dropmark { border-color:var(--text); }
-.view-x { flex:none; width:16px; height:16px; padding:0; border:0; box-shadow:none; background:transparent; color:var(--muted); display:flex; align-items:center; justify-content:center; cursor:pointer; }
+.view-x { flex:none; width:16px; height:16px; padding:0; border:0; border-radius:0; box-shadow:none; background:transparent; color:var(--muted); display:flex; align-items:center; justify-content:center; cursor:pointer; }
 .view-x:hover { color:var(--text); }
 .view-x svg { width:9px; height:9px; stroke-width:2.4; }
 .views-empty { margin:0; padding:2px 2px; color:var(--muted); font-size:12.5px; line-height:1.4; }
@@ -416,7 +418,7 @@ body.help-open { overflow:hidden; }
 .doc-fold { fill:var(--bubble); stroke:var(--field-line); stroke-width:1; stroke-linejoin:round; }
 .doc-band { fill:var(--doc-hue); }
 .doc-type { fill:var(--panel); font:700 7.4px/1 var(--font-ui); letter-spacing:.03em; }
-.doc-x { flex:none; width:24px; height:24px; margin-inline-start:auto; padding:0; border:0; box-shadow:none; display:flex; align-items:center; justify-content:center; cursor:pointer; background:transparent; color:var(--text); }
+.doc-x { flex:none; width:24px; height:24px; margin-inline-start:auto; padding:0; border:0; border-radius:0; box-shadow:none; display:flex; align-items:center; justify-content:center; cursor:pointer; background:transparent; color:var(--text); }
 .doc-x:hover { color:var(--accent); }
 .doc-x:focus-visible { outline:2px solid var(--accent); outline-offset:1px; }
 /* a pinned view's card marks a document source with its paper icon where an integration shows a logo */
@@ -490,7 +492,7 @@ body.help-open { overflow:hidden; }
   box-shadow: none;
 }
 #dock.dock { margin-top:auto; background:var(--bg); z-index:2; }
-#dock .ctx-stack { display: flex; flex-wrap: wrap; gap: 8px; list-style: none; padding: 0; }
+#dock .ctx-stack { display:flex; flex-direction:column; gap:.35rem; list-style:none; padding:0; margin:0; min-width:0; max-width:min(12rem, 35%); max-height:30dvh; overflow:auto; }
 #dock .ctx-stack[hidden] { display: none; }
 #dock .ask { border-radius: 10px; box-shadow: none; margin: 0; }
 #dock .ask:focus-within { outline: 1px solid var(--focus-ring); }
@@ -531,8 +533,10 @@ body.help-open { overflow:hidden; }
 .chart-hover > strong { margin-inline-start: auto; }
 
 #scope-card[open]:has(#documents) { display:flex; flex-direction:column; }
-#scope-card:has(#documents) > :is(header, h2, .scope-baseline) { flex:none; }
-#scope-card:has(#documents) > #selector { flex:0 1 auto; max-height:40%; overflow:auto; }
+#scope-card:has(#documents) > :is(header, h2),
+#scope-card:has(#documents) .scope-baseline { flex:none; }
+#scope-options:not([hidden]) { display:contents; }
+#scope-card:has(#documents) #selector { flex:0 1 auto; max-height:40%; overflow:auto; }
 #documents { flex:1; min-height:10rem; display:flex; flex-direction:column; }
 #documents-panel { flex:1; min-height:0; display:flex; flex-direction:column; gap:8px; }
 #documents-panel > :is(h3, .registry-add, .upload-gauge) { flex:none; }
@@ -542,6 +546,8 @@ body.help-open { overflow:hidden; }
 #upload-dialog { width:100%; height:100%; max-width:none; max-height:none; margin:0; border:0; }
 #upload-dialog:not([open]) { display:none; }
 
-#smart-board-policy:not(:empty) { flex: none; margin-block: .75rem; }
-#smart-board-policy form { display: grid; gap: .4rem; margin-block-end: .6rem; }
+#smart-board-policy { flex:none; margin-block:.75rem; min-width:0; }
+.smart-board-editor-header { display:flex; justify-content:space-between; align-items:center; gap:.5rem; }
+#smart-board-policy button.primary { justify-self:start; }
+#smart-board-policy form { display:grid; grid-template-columns:minmax(0, 1fr); gap:.4rem; margin-block-end:.6rem; }
 #smart-board-policy textarea { width: 100%; resize: vertical; }

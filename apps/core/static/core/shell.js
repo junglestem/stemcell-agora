@@ -104,6 +104,7 @@
         heading.replaceWith(title);
       }
       content.replaceChildren(section);
+      window.ABOSLocalTime?.localize(section);
       if (!detail.open) {
         detail.addEventListener("close", () => {
           content.replaceChildren();
@@ -115,7 +116,9 @@
 
     // innerHTML and replaceWith skip HTMX init. process() is htmx 2's hook for markup inserted outside a request.
     function activateInserted(root) {
-      if (root && window.htmx) window.htmx.process(root);
+      if (!root) return;
+      window.htmx?.process(root);
+      window.ABOSLocalTime?.localize(root);
     }
 
     // The HTMX controls update #registry-results and leave the address bare, so the

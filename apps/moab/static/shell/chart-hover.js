@@ -15,8 +15,9 @@
       tooltip.hidden = true;
       return;
     }
-    label.textContent = mark.dataset.chartLabel;
-    value.textContent = mark.dataset.chartValue;
+    const format = window.ABOSLocalTime?.format;
+    label.textContent = format?.(mark.dataset.chartLabel) ?? mark.dataset.chartLabel;
+    value.textContent = (mark.dataset.chartValue || "").split(" · ").map(part => format?.(part) ?? part).join(" · ");
     const style = getComputedStyle(event.target);
     const colors = mark instanceof SVGElement ? [style.fill, style.stroke] : [style.backgroundColor];
     const paint = colors.find(color => color && !["none", "rgba(0, 0, 0, 0)"].includes(color));

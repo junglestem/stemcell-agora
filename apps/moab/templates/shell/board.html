@@ -8,7 +8,7 @@
 {% block pageclass %}analytics-page{% endblock %}
 {% block content %}
 <h1>{{ board_title }}</h1>
-{% if selector or documents %}<div class="moab-seg" id="scope-select" role="group" aria-label="Scope"><button type="button" class="moab-btn" id="open-scope" data-scope-key="" aria-pressed="{% if scope_baseline %}true{% else %}false{% endif %}" aria-haspopup="dialog" aria-controls="scope-card">ABOS data</button>{% if selector %}{% for i in selector.integrations %}<button type="button" class="moab-btn" data-scope-key="{{ i.key }}" aria-pressed="{{ i.selected|yesno:'true,false' }}" aria-haspopup="dialog" aria-controls="scope-card"{% if i.state != "ready" %} disabled{% endif %}>{{ i.name }}</button>{% endfor %}{% endif %}</div>{% endif %}
+{% if selector or documents %}<button type="button" class="list-icon-button" id="open-scope" aria-label="Scope" aria-haspopup="dialog" aria-controls="scope-card">{% include "core/icon.html" with icon="scope" only %}</button>{% endif %}
 
   <section id="thread" class="thread" aria-live="polite">
   </section>
@@ -17,6 +17,7 @@
 
     <div id="status" class="status" role="status"></div>
     <div class="ask-row">
+    {% if selector or documents %}<ul id="context-tiles" class="ctx-stack" aria-label="Selected context" hidden></ul>{% endif %}
     <form id="ask" class="ask" autocomplete="off" data-url="{% url 'shell:ask' %}" data-rerun="{% url 'shell:rerun' %}" data-pins="{% url 'shell:pin_create' %}">
       {% if documents.can_upload %}<button type="button" class="add" id="add-document" aria-label="Upload documents" title="Upload documents"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button>{% endif %}
       <input id="question" name="question" maxlength="500" placeholder="Question" aria-label="Question">
@@ -30,16 +31,15 @@
 <dialog id="scope-card" class="shell-detail" aria-labelledby="scope-card-title">
   <header><form method="dialog"><button type="submit" class="shell-dismiss" aria-label="Close scope">×</button></form></header>
   <h2 id="scope-card-title">Scope</h2>
+  <div id="scope-options">
   <button type="button" id="scope-baseline" class="src scope-baseline"{% if scope_baseline %} aria-current="true" aria-pressed="true"{% else %} aria-pressed="false"{% endif %}><img src="{% static 'core/img/suite-agora.png' %}" alt="" class="on-dark" width="24" height="24" draggable="false"><span class="src-label">ABOS data</span></button>
-  <div class="moab-seg">
-    <button type="button" class="moab-btn" id="smart-board" aria-pressed="{{ smart_board_enabled|yesno:'true,false' }}"
-            data-url="{% url 'moab_settings:preferences' %}">Smart Board</button>
-    {% if can_edit_smart_board %}
-    <button type="button" class="moab-btn" aria-controls="smart-board-policy"
-            hx-get="{% url 'shell:smart_board_policy' %}" hx-target="#smart-board-policy">Edit policy</button>
-    {% endif %}
-  </div>
-  <div id="smart-board-policy"></div>
+  {% url 'moab_settings:preferences' as preferences_url %}
+  {% include "core/switch.html" with id="smart-board" label="Smart Board" checked=smart_board_enabled url=preferences_url only %}
+  {% if can_edit_smart_board %}
+  <button type="button" class="shell-ghost" id="edit-smart-board" aria-controls="smart-board-policy"
+          hx-get="{% url 'shell:smart_board_policy' %}" hx-target="#smart-board-policy"
+          hx-sync="#smart-board-policy:drop">Edit policy</button>
+  {% endif %}
   <p id="smart-board-status" role="status" hidden></p>
 {% if selector %}
 <div id="selector" class="selector" data-initial-panel="{{ board_panel }}" data-open="true"{% if selector.cap %} data-cap="{{ selector.cap }}"{% endif %}>
@@ -61,6 +61,8 @@
 </div>
 {% endif %}
 {% if documents %}{% include "shell/_documents.html" %}{% endif %}
+  </div>
+  <section id="smart-board-policy" aria-labelledby="smart-board-policy-title" hidden></section>
 </dialog>
 {% endif %}
 

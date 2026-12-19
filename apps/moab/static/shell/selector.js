@@ -14,51 +14,45 @@
   const stack = document.getElementById("context-tiles");
   const categoryOf = (item) => (item.classList.contains("doc") ? "doc" : item.parentElement && item.parentElement.dataset.group === "suite" ? "suite" : "app");
   const labelOf = (item) => { const label = item.querySelector(".src-label"); return label ? label.textContent : item.dataset.key; };
-  function syncScopeSelect() {
-    const select = document.getElementById("scope-select");
-    if (!select) return;
-    const baseline = document.getElementById("scope-baseline");
-    for (const pill of select.querySelectorAll("[data-scope-key]")) {
-      const key = pill.dataset.scopeKey;
-      const active = key
-        ? sources().some((item) => item.dataset.key === key && on(item))
-        : Boolean(baseline && baseline.getAttribute("aria-pressed") === "true");
-      pill.setAttribute("aria-pressed", active ? "true" : "false");
-    }
-  }
-  function markBaseline() {
-    const baseline = document.getElementById("scope-baseline");
-    if (baseline) {
-      const any = sources().some((item) => ready(item) && on(item));
-      baseline.setAttribute("aria-pressed", any ? "false" : "true");
-      if (any) baseline.removeAttribute("aria-current");
-      else baseline.setAttribute("aria-current", "true");
-    }
-    syncScopeSelect();
-  }
   function renderTiles() {
-    markBaseline();
     if (!stack) return;
-    const picked = sources().filter((item) => ready(item) && on(item)).reverse();  // the column is laid out top to bottom, and the first selected sits lowest
+    const picked = sources().filter((item) => ready(item) && on(item)).reverse();
+    const baseline = document.getElementById("scope-baseline");
+    const isDefault = picked.length === 0;
+    if (baseline) {
+      baseline.setAttribute("aria-pressed", String(isDefault));
+      if (isDefault) {
+        baseline.setAttribute("aria-current", "true");
+        picked.push(baseline);
+      } else {
+        baseline.removeAttribute("aria-current");
+      }
+    }
+    const tagKey = (item) => item.dataset.key || "";
     const have = new Map(Array.from(stack.children).map((li) => [li.dataset.key, li]));
-    const wanted = new Set(picked.map((item) => item.dataset.key));
+    const wanted = new Set(picked.map(tagKey));
     for (const [key, li] of have) if (!wanted.has(key)) { li.remove(); have.delete(key); }
     picked.forEach((item, at) => {
-      const key = item.dataset.key, name = labelOf(item);
+      const isBaseline = item === baseline, key = tagKey(item), name = labelOf(item);
       let li = have.get(key);
       if (!li) {
         li = document.createElement("li");
-        const text = document.createElement("span"), x = document.createElement("button");
+        const text = document.createElement("span");
         li.className = "ctx-tile"; li.dataset.key = key;
         text.className = "ctx-label";
-        x.type = "button"; x.className = "ctx-x"; x.setAttribute("title", "Remove from the selection");
-        x.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg>';
-        li.append(text, x);
+        li.append(text);
+        if (!isBaseline) {
+          const x = document.createElement("button");
+          x.type = "button";
+          x.className = "shell-dismiss ctx-x";
+          x.textContent = "×";
+          li.append(x);
+        }
       }
-      li.dataset.cat = categoryOf(item);
+      li.dataset.cat = isBaseline ? "suite" : categoryOf(item);
       li.setAttribute("title", name);
       li.firstChild.textContent = name;
-      li.lastChild.setAttribute("aria-label", "Remove " + name + " from the selection");
+      if (!isBaseline) li.lastChild.setAttribute("aria-label", "Remove " + name + " from the selection");
       if (stack.children[at] !== li) stack.insertBefore(li, stack.children[at] || null);
     });
     stack.hidden = picked.length === 0;
@@ -69,7 +63,7 @@
     const item = sources().find((source) => source.dataset.key === li.dataset.key);
     const at = Array.from(stack.children).indexOf(li);
     if (item) { item.setAttribute("aria-pressed", "false"); save(); }
-    const next = stack.children[Math.min(at, stack.children.length - 1)], where = next ? next.querySelector(".ctx-x") : document.getElementById("question");
+    const next = stack.children[Math.min(at, stack.children.length - 1)], where = next?.querySelector(".ctx-x") || document.getElementById("question");
     if (where && where.focus) where.focus();  // the keyboard stays in the stack, or goes back to the question box when it is empty
   });
 
@@ -257,6 +251,7 @@
       if (!grid) continue;
       const pressed = new Set(Array.from(grid.querySelectorAll(SRC)).filter(on).map((item) => item.dataset.key));
       grid.innerHTML = html;
+      window.ABOSLocalTime?.localize(grid);
       const kept = new Set();
       for (const item of grid.querySelectorAll(SRC)) if (pressed.has(item.dataset.key)) { item.setAttribute("aria-pressed", "true"); kept.add(item.dataset.key); }
       renderTiles();
@@ -426,25 +421,7 @@
   if (panel === "source") (selector || documents)?.setOpen(true);
   const opener = document.getElementById("open-scope");
   const card = document.getElementById("scope-card");
-  const scopeSelect = document.getElementById("scope-select");
-  if (scopeSelect && card) scopeSelect.addEventListener("click", (event) => {
-    const pill = event.target.closest("button");
-    if (!pill || !scopeSelect.contains(pill) || pill.disabled) return;
-    if (pill.hasAttribute("data-scope-key") && pill.getAttribute("aria-pressed") !== "true") {
-      const key = pill.dataset.scopeKey;
-      if (key) {
-        const item = sources().find((source) => source.dataset.key === key && ready(source));
-        if (item) item.click();
-      } else if (scopeSelect.querySelector('[data-scope-key]:not([data-scope-key=""])[aria-pressed="true"]')) {
-        // A pressed integration segment is a segment change, so ABOS data resets to the baseline.
-        // A document-only selection presses no segment: this pill only reopens the card. The in-card ABOS data row is the explicit reset.
-        const baseline = document.getElementById("scope-baseline");
-        if (baseline) baseline.click();
-      }
-    }
-    if (!card.open) card.showModal();
-  });
-  else if (opener && card) opener.addEventListener("click", () => { if (!card.open) card.showModal(); });
+  if (opener && card) opener.addEventListener("click", () => { if (!card.open) card.showModal(); });
   const baseline = document.getElementById("scope-baseline");
   if (baseline) baseline.addEventListener("click", () => {
     for (const item of sources()) if (on(item)) item.setAttribute("aria-pressed", "false");

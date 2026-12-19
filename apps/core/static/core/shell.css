@@ -257,12 +257,13 @@ details[open] > summary > .shell-chevron svg { transform: rotate(180deg); }
   line-height: 24px;
   font-weight: 400;
 }
+/* Each child starts 16px past its parent label (20px glyph + 12px gap). */
 .shell-navigation li li > .shell-link,
-.shell-navigation li li > details > .shell-link { padding-inline-start: 48px; }
+.shell-navigation li li > details > .shell-link { padding-inline-start: 76px; }
 .shell-navigation li li li > .shell-link,
-.shell-navigation li li li > details > .shell-link { padding-inline-start: 68px; }
+.shell-navigation li li li > details > .shell-link { padding-inline-start: 124px; }
 .shell-navigation li li li li > .shell-link,
-.shell-navigation li li li li > details > .shell-link { padding-inline-start: 88px; }
+.shell-navigation li li li li > details > .shell-link { padding-inline-start: 172px; }
 .shell-profile a:hover, .shell-profile button:hover, .shell-icon-button:hover { background: var(--bubble); }
 .shell-profile a:focus-visible, .shell-profile button:focus-visible {
   outline: none;

@@ -690,6 +690,14 @@ class CompanyAndSiteLinkTests(ConsoleBase):
         self.assertIn("min-height: 48px", square)
         self.assertIn("font-weight: 400", square)
 
+        for depth, padding in enumerate((76, 124, 172), start=2):
+            selector = ".shell-navigation " + " ".join(["li"] * depth)
+            self.assertIn(
+                f"{selector} > .shell-link,\n"
+                f"{selector} > details > .shell-link {{ padding-inline-start: {padding}px; }}",
+                css,
+            )
+
         def rail(path):
             body = self.html(self.olive_c, path)
             return body[body.index('<aside class="shell-sidebar"'):body.index("</aside>")]

@@ -861,6 +861,19 @@ class ShellBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
             self.assertEqual(next(row["glyphs"] for row in events["rows"] if row["title"] == "Business events"), 0)
             self.assertEqual(next(row["glyphs"] for row in events["rows"] if row["title"] == "Notifications"), 1)
 
+            nav = account.locator(".shell-navigation")
+            notifications = nav.locator('summary[title="Notifications"]')
+            notifications.click()
+            for child, parent in (
+                ('a[title="Business events"] > span', 'summary[title="Health & Events"]'),
+                ('summary[title="Notifications"] > svg', 'summary[title="Health & Events"]'),
+                ('a[title="Targets"] > span', 'summary[title="Notifications"]'),
+            ):
+                child_box = nav.locator(child).bounding_box()
+                parent_label = nav.locator(f"{parent} > span:not(.shell-chevron)").bounding_box()
+                self.assertAlmostEqual(child_box["x"] - parent_label["x"], 16, delta=1, msg=child)
+            notifications.click()
+
             account.locator('.shell-navigation summary[title="Configure"]').hover()
             hovered = measure()
             configure = next(row for row in hovered["opaque"] if row["title"] == "Configure")

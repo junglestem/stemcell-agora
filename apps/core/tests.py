@@ -10,6 +10,88 @@ from django.test import SimpleTestCase, TestCase, override_settings
 from apps.core import services
 
 
+class StatTableTests(SimpleTestCase):
+    def test_the_shared_component_is_one_strip_over_one_card(self):
+        from datetime import datetime, timezone as dt_timezone
+        from types import SimpleNamespace
+
+        raised = datetime(2026, 12, 18, 15, 0, tzinfo=dt_timezone.utc)
+        event = SimpleNamespace(
+            get_event_type_display=lambda: "Order shipped",
+            title="Order SO-1 shipped",
+            subtitle="Eagle",
+            description="Packed",
+            detail_lines=["2 pallets"],
+            status_label="Open",
+            status_class="badge-danger",
+            is_cleared=False,
+            raised_at=raised,
+            cleared_at=None,
+        )
+        html = Template('{% include "core/stat_table.html" with table=table %}').render(Context({
+            "events": [event],
+            "table": {
+                "section_title": "Events",
+                "section_info": "Order and inventory events Agora has raised for sites you can read.",
+                "view_all_url": "/health/business-events/",
+                "view_all_label": "View All",
+                "stats": [
+                    {"icon": "flag", "label": "Events", "value": 1},
+                    {"icon": "warning", "label": "Open", "value": 1},
+                ],
+                "count_label": "1 Event",
+                "columns": [
+                    {"label": "Event", "href": "?sort=title&dir=asc", "aria_sort": ""},
+                    {"label": "Raised", "href": "?sort=raised&dir=asc", "aria_sort": "descending"},
+                ],
+                "rows_template": "notifications/_event_rows.html",
+                "empty": None,
+                "ranges": [{"value": "all", "label": "All"}, {"value": "today", "label": "Today"}],
+                "range_value": "today",
+                "preserve": [{"name": "sort", "value": "raised"}],
+                "pagination": {"previous": "", "next": "?page=2", "pages": [{"n": 1, "current": True}]},
+            },
+        }))
+        self.assertEqual(html.count('class="stat-strip"'), 1)
+        self.assertEqual(html.count("stat-table-card"), 1)
+        self.assertIn("View All", html)
+        self.assertIn("1 Event", html)
+        self.assertIn("Order SO-1 shipped", html)
+        self.assertIn(">Open</span>", html)
+        self.assertIn('aria-sort="descending"', html)
+        self.assertNotIn("stat-empty", html)
+        self.assertIn('class="stat-table-page"', html)
+        self.assertIn("selected", html)
+        self.assertIn(">Today<", html)
+
+        empty = Template('{% include "core/stat_table.html" with table=table %}').render(Context({
+            "table": {
+                "section_title": "Events",
+                "stats": [{"icon": "flag", "label": "Events", "value": 0}],
+                "count_label": "0 Events",
+                "columns": [{"label": "Event", "href": "", "aria_sort": ""}],
+                "empty": {"icon": "flag", "heading": "No recent events", "body": "Subscribed events from this date range show up here."},
+            },
+        }))
+        self.assertIn("No recent events", empty)
+        self.assertIn("stat-empty-badge", empty)
+        self.assertIn("<th", empty)
+        self.assertNotIn("event-card", empty)
+
+    def test_stat_strip_geometry_follows_the_measured_scale(self):
+        from pathlib import Path
+
+        css = Path(settings.BASE_DIR, "apps/core/static/core/shell.css").read_text()
+        block = css[css.index("/* E15/E16:"):]
+        self.assertIn("font-size: 48px", block)
+        self.assertIn("line-height: 56px", block)
+        self.assertIn("border-radius: 12px", block)
+        self.assertIn("background: var(--bubble)", block)
+        self.assertIn("border-inline: 0", block)
+        self.assertIn("border-radius: 0", block[block.index(".stat-table-page"):])
+        self.assertNotIn("nth-child(even)", block)
+
+
 class PersonInitialTests(SimpleTestCase):
     def test_a_person_tile_uses_two_initials_and_a_single_name_uses_one(self):
         from apps.core.context_processors import person_initials

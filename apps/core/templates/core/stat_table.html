@@ -1,0 +1,74 @@
+<section class="stat-table">
+  {% if table.section_title %}
+  <header class="stat-section-head">
+    <h2 class="stat-section-title">{{ table.section_title }}{% if table.section_info %} <span class="stat-section-info" title="{{ table.section_info }}">{% include "core/icon.html" with icon="info" only %}<span class="sr-only">{{ table.section_info }}</span></span>{% endif %}</h2>
+    {% if table.view_all_url %}<a class="shell-ghost" href="{{ table.view_all_url }}">{{ table.view_all_label|default:"View All" }}</a>{% endif %}
+  </header>
+  {% endif %}
+  <div class="stat-strip">
+    {% if table.ranges %}
+    <form class="stat-range" method="get">
+      {% for field in table.preserve %}<input type="hidden" name="{{ field.name }}" value="{{ field.value }}">{% endfor %}
+      <label class="sr-only" for="{{ table.range_id|default:'stat-range' }}">Dates</label>
+      <select id="{{ table.range_id|default:'stat-range' }}" name="range" aria-label="Dates" onchange="this.form.requestSubmit()">
+        {% for item in table.ranges %}
+        <option value="{{ item.value }}"{% if item.value == table.range_value %} selected{% endif %}>{{ item.label }}</option>
+        {% endfor %}
+      </select>
+    </form>
+    {% endif %}
+    <div class="stat-cols" style="--stat-cols: {{ table.stats|length }}">
+      {% for stat in table.stats %}
+      <div class="stat-col">
+        <div class="stat-col-label">{% include "core/icon.html" with icon=stat.icon only %}<span>{{ stat.label }}</span></div>
+        <p class="stat-col-value">{{ stat.value }}</p>
+      </div>
+      {% endfor %}
+    </div>
+  </div>
+  <div class="list-card stat-table-card">
+    <div class="stat-table-count">{{ table.count_label }}</div>
+    <div class="list-table">
+      <table>
+        <thead>
+          <tr>
+            {% for col in table.columns %}
+            <th scope="col"{% if col.aria_sort %} aria-sort="{{ col.aria_sort }}"{% endif %}>{% if col.href %}<a class="list-sort" href="{{ col.href }}">{{ col.label }}{% include "core/icon.html" with icon="sort" only %}</a>{% else %}{{ col.label }}{% endif %}</th>
+            {% endfor %}
+          </tr>
+        </thead>
+        <tbody>
+          {% if table.empty %}
+          <tr>
+            <td class="stat-table-empty" colspan="{{ table.columns|length }}">
+              <div class="stat-empty">
+                <div class="stat-empty-badge">{% include "core/icon.html" with icon=table.empty.icon only %}</div>
+                <h3>{{ table.empty.heading }}</h3>
+                <p>{{ table.empty.body }}</p>
+                {% if table.empty.action_url %}
+                  {% if table.empty.action == "link" %}
+                  <a class="stat-empty-link" href="{{ table.empty.action_url }}">{{ table.empty.action_label }}</a>
+                  {% else %}
+                  <a class="primary" href="{{ table.empty.action_url }}">{{ table.empty.action_label }}</a>
+                  {% endif %}
+                {% endif %}
+              </div>
+            </td>
+          </tr>
+          {% else %}
+          {% include table.rows_template %}
+          {% endif %}
+        </tbody>
+      </table>
+    </div>
+    {% if table.pagination %}
+    <nav class="list-footer" aria-label="Pages">
+      {% if table.pagination.previous %}<a href="{{ table.pagination.previous }}">Previous</a>{% else %}<span class="muted">Previous</span>{% endif %}
+      {% for page in table.pagination.pages %}
+        {% if page.current %}<span class="stat-table-page" aria-current="page">{{ page.n }}</span>{% else %}<a href="{{ page.href }}">{{ page.n }}</a>{% endif %}
+      {% endfor %}
+      {% if table.pagination.next %}<a href="{{ table.pagination.next }}">Next</a>{% else %}<span class="muted">Next</span>{% endif %}
+    </nav>
+    {% endif %}
+  </div>
+</section>

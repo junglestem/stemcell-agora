@@ -1,0 +1,15 @@
+{% load core_tags %}
+{% for event in events %}
+<tr>
+  <td>{{ event.get_event_type_display }}</td>
+  <td>
+    <div class="stat-table-title">{{ event.title }}</div>
+    {% if event.subtitle %}<div class="muted">{{ event.subtitle }}</div>{% endif %}
+    {% if event.description %}<div>{{ event.description }}</div>{% endif %}
+    {% if event.detail_lines %}{% for line in event.detail_lines %}<div class="muted">{{ line }}</div>{% endfor %}{% endif %}
+  </td>
+  <td>{% if event.status_label %}<span class="badge {{ event.status_class }}">{{ event.status_label }}</span>{% endif %}</td>
+  <td>{% utc_time event.raised_at %}</td>
+  <td>{% if event.is_cleared %}{% utc_time event.cleared_at %}{% endif %}</td>
+</tr>
+{% endfor %}

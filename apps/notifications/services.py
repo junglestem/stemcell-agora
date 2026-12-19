@@ -59,8 +59,10 @@ class Panel(NamedTuple):
     events: list
 
 
-def events_for(actor, tenant, *, limit=PANEL_LIMIT) -> Panel:
-    """The viewer's events panel: newest events of the sites and types they subscribed to, while they can still read the site."""
+def events_for(actor, tenant, *, limit=PANEL_LIMIT, since=None) -> Panel:
+    """The viewer's events panel: newest events of the sites and types they subscribed to, while they can still read the site.
+
+    ``since`` narrows that window (the stat strip's date selector). Absent, the panel is the recent events, as before."""
     readable = {n.pk for n in access.readable_nodes(actor, tenant)}
     if not readable:
         return Panel(False, False, [])
@@ -70,7 +72,10 @@ def events_for(actor, tenant, *, limit=PANEL_LIMIT) -> Panel:
     wanted = Q()
     for node_id, kind in pairs:
         wanted |= Q(node_id=node_id, event_type=kind)
-    return Panel(True, True, list(NotificationEvent.objects.filter(wanted, tenant=tenant)[:limit]))
+    found = NotificationEvent.objects.filter(wanted, tenant=tenant)
+    if since is not None:
+        found = found.filter(raised_at__gte=since)
+    return Panel(True, True, list(found[:limit]))
 
 
 def _enabled(user):

@@ -22,6 +22,6 @@
 </div></div>
 </section>
 {% empty %}
-<p>No product models are installed.</p>
+{% include "core/empty_state.html" with icon="table" heading="No product models installed" body="Tables from installed product modules appear here." only %}
 {% endfor %}
 {% endblock %}

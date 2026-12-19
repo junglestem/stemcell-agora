@@ -14,10 +14,10 @@
     {% endfor %}
   </ol>
   {% else %}
-  <p>This definition has no readable steps.</p>
+  {% include "core/empty_state.html" with icon="checklist" heading="No readable steps" body="This runbook has no steps that can be displayed." only %}
   {% endif %}
 </section>
 {% empty %}
-<p>No published process automations yet.</p>
+{% include "core/empty_state.html" with icon="book" heading="No published process automations yet" body="Published runbooks appear here." only %}
 {% endfor %}
 {% endblock %}

@@ -18,5 +18,5 @@
   {% endif %}
   <form method="post" action="{% url 'breakglass:rotate_secret' c.client_id %}">{% csrf_token %}<button type="submit">Rotate client secret</button></form>
 </div>
-{% empty %}<p>No clients are registered.</p>{% endfor %}
+{% empty %}{% include "core/empty_state.html" with icon="lock" heading="No clients are registered" body="Registered sign-in clients appear here." only %}{% endfor %}
 {% endblock %}

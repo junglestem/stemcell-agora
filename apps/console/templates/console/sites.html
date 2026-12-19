@@ -18,7 +18,11 @@
     <td>{% if r.can_retire %}{% if r.loc %}
       <form method="post" class="inline" action="{% url 'console:site_retire' r.loc.pk %}">{% csrf_token %}<button type="submit">Retire</button></form>
       {% endif %}{% endif %}</td>
-  </tr>{% endfor %}
+  </tr>{% empty %}
+  <tr><td class="empty-state-cell" colspan="6">
+    {% if can_add_site %}{% firstof "#add-site" as empty_action %}{% firstof "Add site" as empty_label %}{% elif can_add_customer_site %}{% firstof "#add-customer-site" as empty_action %}{% firstof "Add customer site" as empty_label %}{% endif %}
+    {% include "core/empty_state.html" with icon="store" heading="No sites" body="Sites registered for this tenant appear here." action_url=empty_action action_label=empty_label only %}
+  </td></tr>{% endfor %}
 </table>
 </div></div>
 {% if can_add_site %}

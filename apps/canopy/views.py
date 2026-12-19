@@ -45,6 +45,8 @@ def _target_table(request, targets):
         "icon": "target",
         "heading": "No targets yet",
         "body": "Add an address and an alert can be sent there.",
+        "action_url": "#add-target",
+        "action_label": "Add target",
     }
     return ordered, {
         "section_title": "Targets",
@@ -76,6 +78,8 @@ def _route_table(request, routes, targets, thresholds):
         "icon": "route",
         "heading": "No routes",
         "body": "Bind a threshold to a target to send an alert.",
+        "action_url": "#route-threshold" if targets and thresholds else "",
+        "action_label": "Route threshold",
     }
     return ordered, {
         "section_title": "Routes",

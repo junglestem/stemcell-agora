@@ -6,13 +6,12 @@ import React, { Component, useState } from "react";
 import { useRenderNode } from "@openuidev/react-lang";
 import { Coverage, Provenance, Spark, chartDatum, fmt, niceCeil, pieGeometry, renderers as base, swatch, useControls, useDataset } from "./components.jsx";
 import { aggregate, cellText, choices, displayDate, figure, grouped, ranking, slices, sortRows, TABLE_PAGE, timeSeries, totals, trend } from "./datasets.js";
+import { EmptyState, noData, noRows } from "./empty-state.jsx";
 import { activeCount, clearPatch, picks } from "./controls.js";
 
 const nodes = (list) => (Array.isArray(list) ? list : []).filter((n) => n && n.props);
 const propsOf = (list) => nodes(list).map((n) => n.props);
 const words = (name) => String(name).replace(/_/g, " ");
-const noRows = <span className="moab-muted moab-b-empty">no matching rows</span>;
-const noData = <span className="moab-muted moab-b-empty">no data yet</span>;
 const AXIS = new Intl.NumberFormat("en-US", { notation: "compact", maximumFractionDigits: 1 });
 const SPANS = { quarter: 3, third: 4, half: 6, "two-thirds": 8, "three-quarters": 9, full: 12 }; // the twelve-column grid (apps/registry/composition.py holds the same table)
 const numeric = (field) => field && (field.type === "decimal" || field.type === "integer");
@@ -26,7 +25,7 @@ class Guard extends Component {
 }
 
 // The widget's own header line: what it measures, in the dataset's words.
-const Footer = ({ dataset, f }) => (<><Coverage dataset={dataset} /><Provenance f={f} /></>);
+const Footer = ({ dataset, f }) => (<><Coverage dataset={dataset} />{f.fact ? <Provenance f={f} /> : null}</>);
 
 // A widget's three honest states: nothing staged yet, nothing matching, or the figures.
 function Widget({ dataset, f, empty, children, className = "" }) {
@@ -231,7 +230,7 @@ function Kpi({ props }) {
   return (
     <section className="moab-card moab-b-kpi">
       <div className="moab-b-kpi-label"><strong>{props.label}</strong><span className="moab-muted">{verb}{props.field ? ` of ${words(props.field)}` : ""}</span></div>
-      {!dataset || !f.fact ? noData : figures.length === 0 ? <span className="moab-muted">{props.aggregate === "count" ? "0" : "no values"}</span> : (
+      {!dataset || !f.fact ? noData : figures.length === 0 ? (props.aggregate === "count" ? <span className="moab-muted">0</span> : noRows) : (
         <div className="moab-b-kpi-figures">{figures.map((g) => {
           const run = runs.find((r) => r.currency === g.currency);
           const text = props.format === "compact" ? figure(field, props.aggregate, g.scaled ?? BigInt(g.rows) * 1000000n, "compact") : g.value;
@@ -266,38 +265,43 @@ function Table({ props }) {
   for (const c of columns) if (c.kind === "bar" && numeric(c.spec)) maxes[c.field] = rows.reduce((m, r) => { const v = Number(r[c.field]); return Number.isFinite(v) && v > m ? v : m; }, 0);
   const sortBy = (name) => { setSort((s) => (s.name === name ? { name, direction: s.direction === "asc" ? "desc" : "asc" } : { name, direction: "asc" })); setPage(0); };
   const kindOf = (c) => c.kind || (numeric(c.spec) ? "number" : "text");
+  const gap = !dataset || !f.fact ? noData : !columns.length || !rows.length
+    ? <EmptyState icon="table" heading="No matching rows" body="No records match the current selection." />
+    : null;
   return (
-    <Widget dataset={dataset} f={f} empty={rows.length === 0 || columns.length === 0} className="moab-b-table">
-      <div className="moab-table-wrap">
-        <table className="moab-table">
-          <thead><tr>{columns.map((c) => (
-            <th key={c.field} scope="col" title={c.spec.description} className={kindOf(c) === "number" || kindOf(c) === "bar" ? "moab-num" : ""} aria-sort={sort.name === c.field ? (sort.direction === "asc" ? "ascending" : "descending") : "none"}>
-              <button type="button" className="moab-b-sort" onClick={() => sortBy(c.field)}>{c.label || words(c.field)}<span aria-hidden="true">{sort.name === c.field ? (sort.direction === "asc" ? " ▲" : " ▼") : ""}</span></button>
-            </th>
-          ))}</tr></thead>
-          <tbody>{shown.map((row, i) => (
-            <tr key={i}>{columns.map((c) => {
-              const kind = kindOf(c);
-              const text = cellText(row[c.field], c.spec, row, dataset.currency_field, c.format);
-              return (
-                <td key={c.field} className={kind === "number" || kind === "bar" ? "moab-num" : ""}>
-                  {kind === "primary" ? <strong>{text}</strong>
-                    : kind === "badge" ? (text === "—" ? text : <span className="moab-b-badge">{text}</span>)
-                    : kind === "bar" ? <span className="moab-b-cellbar"><span className="moab-dbar-track" aria-hidden="true"><span className="moab-dbar-fill" style={{ width: `${maxes[c.field] > 0 ? Math.max(0, Math.min(100, (Number(row[c.field]) / maxes[c.field]) * 100)) : 0}%` }} /></span>{text}</span>
-                    : text}
+    <div className="moab-b-widget moab-b-table">
+      {columns.length ? (
+        <div className="moab-table-wrap">
+          <table className="moab-table">
+            <thead><tr>{columns.map((c) => (
+              <th key={c.field} scope="col" title={c.spec.description} className={kindOf(c) === "number" || kindOf(c) === "bar" ? "moab-num" : ""} aria-sort={sort.name === c.field ? (sort.direction === "asc" ? "ascending" : "descending") : "none"}>
+                <button type="button" className="moab-b-sort" onClick={() => sortBy(c.field)}>{c.label || words(c.field)}<span aria-hidden="true">{sort.name === c.field ? (sort.direction === "asc" ? " ▲" : " ▼") : ""}</span></button>
+              </th>
+            ))}</tr></thead>
+            <tbody>{gap ? <tr><td className="empty-state-cell" colSpan={columns.length}>{gap}</td></tr> : shown.map((row, i) => (
+              <tr key={i}>{columns.map((c) => {
+                const kind = kindOf(c);
+                const text = cellText(row[c.field], c.spec, row, dataset.currency_field, c.format);
+                return (
+                  <td key={c.field} className={kind === "number" || kind === "bar" ? "moab-num" : ""}>
+                    {kind === "primary" ? <strong>{text}</strong>
+                      : kind === "badge" ? (text === "—" ? text : <span className="moab-b-badge">{text}</span>)
+                      : kind === "bar" ? <span className="moab-b-cellbar"><span className="moab-dbar-track" aria-hidden="true"><span className="moab-dbar-fill" style={{ width: `${maxes[c.field] > 0 ? Math.max(0, Math.min(100, (Number(row[c.field]) / maxes[c.field]) * 100)) : 0}%` }} /></span>{text}</span>
+                      : text}
+                  </td>
+                );
+              })}</tr>
+            ))}</tbody>
+            {Object.keys(sums).length ? (
+              <tfoot><tr>{columns.map((c, i) => (
+                <td key={c.field} className={kindOf(c) === "number" || kindOf(c) === "bar" ? "moab-num" : ""}>
+                  {sums[c.field] ? sums[c.field].map((p) => <div key={p.currency}>{c.total === "average" ? "avg " : ""}{p.value}{p.currency ? ` ${p.currency}` : ""}</div>) : i === 0 ? "Total" : null}
                 </td>
-              );
-            })}</tr>
-          ))}</tbody>
-          {Object.keys(sums).length ? (
-            <tfoot><tr>{columns.map((c, i) => (
-              <td key={c.field} className={kindOf(c) === "number" || kindOf(c) === "bar" ? "moab-num" : ""}>
-                {sums[c.field] ? sums[c.field].map((p) => <div key={p.currency}>{c.total === "average" ? "avg " : ""}{p.value}{p.currency ? ` ${p.currency}` : ""}</div>) : i === 0 ? "Total" : null}
-              </td>
-            ))}</tr></tfoot>
-          ) : null}
-        </table>
-      </div>
+              ))}</tr></tfoot>
+            ) : null}
+          </table>
+        </div>
+      ) : gap}
       {pages > 1 ? (
         <nav className="moab-b-pager" aria-label="Table pages">
           <button type="button" className="moab-btn" disabled={at === 0} onClick={() => setPage(at - 1)}>Previous</button>
@@ -305,7 +309,8 @@ function Table({ props }) {
           <button type="button" className="moab-btn" disabled={at >= pages - 1} onClick={() => setPage(at + 1)}>Next</button>
         </nav>
       ) : null}
-    </Widget>
+      <Footer dataset={dataset} f={f} />
+    </div>
   );
 }
 

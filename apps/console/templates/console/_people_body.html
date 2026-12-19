@@ -7,7 +7,8 @@
     <td><a href="{% url 'console:person' m.user.pk %}">{{ m.user.name }}</a></td>
     <td>{{ m.user.email }}</td>
     <td>{% if m.is_active %}<span class="badge ok">active</span>{% else %}<span class="badge off">ended</span>{% endif %}{% if not m.user.is_active %} <span class="badge off">deactivated</span>{% endif %}</td>
-  </tr>{% empty %}<tr><td colspan="3" class="muted">No members yet.</td></tr>{% endfor %}
+  </tr>{% empty %}<tr><td class="empty-state-cell" colspan="3">{% if can_invite %}{% firstof "#invite-person" as empty_action %}{% endif %}
+    {% include "core/empty_state.html" with icon="users" heading="No members yet" body="Members appear here after they join." action_url=empty_action action_label="Invite someone" only %}</td></tr>{% endfor %}
 </table>
 </div></div>
 {% if can_invite %}

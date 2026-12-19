@@ -4,4 +4,8 @@
   <meta name="csrf-token" content="{{ csrf_token }}">
   <link rel="stylesheet" href="{% static 'shell/display-themes.css' %}">
   <link rel="stylesheet" href="{% static 'shell/shell.css' %}">
+  <template id="analytics-empty-chart">{% include "core/empty_state.html" with icon="chart" only %}</template>
+  <template id="analytics-empty-search">{% include "core/empty_state.html" with icon="search" only %}</template>
+  <template id="analytics-empty-table">{% include "core/empty_state.html" with icon="table" only %}</template>
+  <template id="analytics-empty-logs">{% include "core/empty_state.html" with icon="logs" only %}</template>
 {% endblock %}

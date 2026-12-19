@@ -9,7 +9,8 @@
   <h2 id="scope-card-title">Pinned views</h2>
   <div id="pinned-views" class="selector-views" data-pins="{% url 'shell:pin_create' %}" data-rerun="{% url 'shell:rerun' %}">
     {% for v in pins %}{% include "shell/_view_card.html" %}{% endfor %}
-    <p id="views-empty"{% if pins %} hidden{% endif %}>No saved views</p>
+    {% url 'shell:index' as analytics_url %}
+    {% include "core/empty_state.html" with id="views-empty" hidden=pins icon="dashboard" heading="No saved views" body="Pin a view from an Analytics board to find it here." action_url=analytics_url action_label="Open Analytics" only %}
   </div>
 </dialog>
 <div id="status" role="status"></div>

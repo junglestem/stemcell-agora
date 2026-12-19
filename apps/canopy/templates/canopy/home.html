@@ -16,7 +16,7 @@
 <div class="list-card"><div class="list-table">
 <table>
   <tr><th scope="col">Device type</th><th scope="col">Key</th><th scope="col">Unit</th></tr>
-  {% for row in metrics %}<tr><td>{{ row.device_type.key }}</td><td>{{ row.key }}</td><td>{{ row.unit }}</td></tr>{% empty %}<tr><td colspan="3">None yet.</td></tr>{% endfor %}
+  {% for row in metrics %}<tr><td>{{ row.device_type.key }}</td><td>{{ row.key }}</td><td>{{ row.unit }}</td></tr>{% empty %}<tr><td class="empty-state-cell" colspan="3">{% if device_types %}{% firstof "#add-metric" as metric_action %}{% endif %}{% include "core/empty_state.html" with icon="chart" heading="No metrics" body="Metrics defined for device types appear here." action_url=metric_action action_label="Add metric" only %}</td></tr>{% endfor %}
 </table>
 </div></div>
 <form id="add-metric" method="post" action="{% url 'create_metric' %}">
@@ -37,7 +37,7 @@
 <div class="list-card"><div class="list-table">
 <table>
   <tr><th scope="col">Twin</th><th scope="col">Metric</th><th scope="col">Lower</th><th scope="col">Upper</th></tr>
-  {% for row in thresholds %}<tr><td>{{ row.twin.label }}</td><td>{{ row.metric.key }}</td><td>{{ row.lower_bound }}</td><td>{{ row.upper_bound }}</td></tr>{% empty %}<tr><td colspan="4">None yet.</td></tr>{% endfor %}
+  {% for row in thresholds %}<tr><td>{{ row.twin.label }}</td><td>{{ row.metric.key }}</td><td>{{ row.lower_bound }}</td><td>{{ row.upper_bound }}</td></tr>{% empty %}<tr><td class="empty-state-cell" colspan="4">{% if twins %}{% firstof "#set-threshold" as threshold_action %}{% endif %}{% include "core/empty_state.html" with icon="slider" heading="No thresholds" body="Thresholds set on twin metrics appear here." action_url=threshold_action action_label="Set threshold" only %}</td></tr>{% endfor %}
 </table>
 </div></div>
 <form id="set-threshold" method="post" action="{% url 'set_threshold' %}">
@@ -67,7 +67,7 @@
 {% if panel == "routing" or legacy_commands %}
 {% if legacy_commands and not panel %}<h2>Notification routing</h2>{% endif %}
 {% include "core/stat_table.html" with table=route_table %}
-<form method="post" action="{% url 'route_threshold' %}">
+<form id="route-threshold" method="post" action="{% url 'route_threshold' %}">
   {% csrf_token %}
   <label>Threshold <select name="threshold_id">{% for row in thresholds %}<option value="{{ row.pk }}">{{ row.twin.label }} {{ row.metric.key }}</option>{% endfor %}</select></label>
   <label>Target <select name="target_id">{% for row in targets %}<option value="{{ row.pk }}">{{ row.address }}</option>{% endfor %}</select></label>
@@ -130,7 +130,7 @@
       <form method="post" class="inline" action="{% url 'cancel_command' %}">{% csrf_token %}<input type="hidden" name="command_id" value="{{ row.pk }}"><button type="submit">Cancel</button></form>
     </td>
   </tr>
-  {% empty %}<tr><td colspan="3">No drafts.</td></tr>{% endfor %}
+  {% empty %}<tr><td class="empty-state-cell" colspan="3">{% include "core/empty_state.html" with icon="file" heading="No action drafts" body="Draft gateway actions appear here." only %}</td></tr>{% endfor %}
 </table>
 </div></div>
 <form id="draft-command" method="post" action="{% url 'draft_command' %}">

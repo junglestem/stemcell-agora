@@ -59,7 +59,7 @@ class StatTableTests(SimpleTestCase):
         self.assertIn("Order SO-1 shipped", html)
         self.assertIn(">Open</span>", html)
         self.assertIn('aria-sort="descending"', html)
-        self.assertNotIn("stat-empty", html)
+        self.assertNotIn("empty-state", html)
         self.assertIn('class="stat-table-page"', html)
         self.assertIn("selected", html)
         self.assertIn(">Today<", html)
@@ -70,12 +70,20 @@ class StatTableTests(SimpleTestCase):
                 "stats": [{"icon": "flag", "label": "Events", "value": 0}],
                 "count_label": "0 Events",
                 "columns": [{"label": "Event", "href": "", "aria_sort": ""}],
-                "empty": {"icon": "flag", "heading": "No recent events", "body": "Subscribed events from this date range show up here."},
+                "empty": {
+                    "icon": "flag",
+                    "heading": "No recent events",
+                    "body": "Subscribed events from this date range show up here.",
+                    "action_url": "/settings/subscriptions/",
+                    "action_label": "Manage subscriptions",
+                },
             },
         }))
         self.assertIn("No recent events", empty)
-        self.assertIn("stat-empty-badge", empty)
+        self.assertEqual(empty.count('class="empty-state"'), 1)
+        self.assertIn('<a class="primary" href="/settings/subscriptions/">Manage subscriptions</a>', empty)
         self.assertIn("<th", empty)
+        self.assertIn('<td class="empty-state-cell" colspan="1">', empty)
         self.assertNotIn("event-card", empty)
 
     def test_stat_strip_geometry_follows_the_measured_scale(self):

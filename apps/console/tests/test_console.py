@@ -654,32 +654,23 @@ class CompanyAndSiteLinkTests(ConsoleBase):
                        'title="Overview"', 'title="Canopy guide"', 'title="System overview"'):
             self.assertNotIn(absent, sidebar)
 
-    def test_top_level_nav_glyphs_are_unique_and_leaves_are_text_only(self):
+    def test_nav_glyphs_are_unique_and_only_groups_have_glyphs(self):
         body = self.html(self.olive_c, "/")
         nav = body[body.index('aria-label="Primary"'):body.index("</nav>")]
 
-        def opens_with_glyph(title):
-            start = nav.index(">", nav.index(f'title="{title}"')) + 1
-            return nav[start:start + 80].lstrip().startswith("<svg")
-
-        parents = (
-            "Home", "Monitor &amp; Manage", "Health &amp; Events", "Configure",
-            "Organizations", "Get Help", "Settings",
-        )
+        groups = re.findall(r'<summary class="shell-link"[^>]*>(.*?)</summary>', nav, re.S)
+        self.assertEqual(len(groups), 11)
         glyphs = []
-        for title in parents:
-            self.assertTrue(opens_with_glyph(title), title)
-            start = nav.index(">", nav.index(f'title="{title}"')) + 1
-            svg = re.search(r"<svg.*?</svg>", nav[start:], re.S).group(0)
-            glyphs.append(re.sub(r"\s+", "", svg))
+        for group in groups:
+            glyph = re.match(r"<svg.*?</svg>", group, re.S)
+            self.assertIsNotNone(glyph, group)
+            glyphs.append(re.sub(r"\s+", "", glyph.group(0)))
         self.assertEqual(len(glyphs), len(set(glyphs)), glyphs)
-        for title in (
-            "Analytics", "Pinned views", "Logs", "Application logs", "Audit", "Telemetry",
-            "Twins", "Metrics", "Thresholds", "Business events", "Notifications", "Targets", "Routing",
-            "Gateways", "Sensors", "Devices", "Conduits", "MQTT", "Webhooks", "Users", "Departments",
-            "Sites", "Companies", "User guide", "Data dictionary", "Runbooks",
-        ):
-            self.assertFalse(opens_with_glyph(title), title)
+        leaves = re.findall(r'<a class="shell-link"[^>]*>(.*?)</a>', nav, re.S)
+        self.assertIn("<span>Home</span>", leaves)
+        self.assertIn("<span>Settings</span>", leaves)
+        for leaf in leaves:
+            self.assertNotIn("<svg", leaf)
 
     def test_only_the_open_leaf_is_selected_and_the_band_uses_theme_tokens(self):
         from django.contrib.staticfiles import finders
@@ -695,7 +686,9 @@ class CompanyAndSiteLinkTests(ConsoleBase):
         self.assertNotRegex(selected, r"#[0-9a-fA-F]")
         square = css[css.index(".shell-navigation .shell-link,"):css.index(".shell-navigation li li >")]
         self.assertIn("border-radius: 0", square)
-        self.assertIn("padding-inline: 14px", square)
+        self.assertIn("padding-inline: 28px", square)
+        self.assertIn("min-height: 48px", square)
+        self.assertIn("font-weight: 400", square)
 
         def rail(path):
             body = self.html(self.olive_c, path)

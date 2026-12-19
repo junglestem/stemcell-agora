@@ -176,7 +176,7 @@ class PolicyPathTests(SimpleTestCase):
         database refuses to delete a log entry any younger), a quantity pattern row (apps.units: application configuration, audited;
         units and containers are retired, never deleted), and an unreferenced Canopy gateway explicitly deleted through the registry.
         Moab also deletes cleared or expired
-        board state, owner-deleted document uploads and their staged tables, and the previous generated leaderboard standings."""
+        board state, withdrawn answer votes, owner-deleted document uploads and their staged tables, and the previous generated leaderboard standings."""
         sanctioned = {
             "apps/core/throttle.py": 2,
             "apps/access/services.py": 1,
@@ -187,7 +187,7 @@ class PolicyPathTests(SimpleTestCase):
             "apps/moab/boards/services.py": 2,
             "apps/moab/documents/services.py": 1,
             "apps/moab/document_views.py": 1,
-            "apps/moab/query_views.py": 1,
+            "apps/moab/query_views.py": 2,
         }
         seen = {}
         for rel, tree in local_sources():

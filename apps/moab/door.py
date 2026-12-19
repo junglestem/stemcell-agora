@@ -16,6 +16,8 @@ monitor_routes = [
     legacy_path("orient/sources/<slug:source>/", "shell:source"),
     path("monitor/analytics/ask/query", entry.require_entry(query_views.ask), name="ask"),
     legacy_path("orient/ask/query", "shell:ask"),
+    path("monitor/analytics/ask/vote", entry.require_entry(query_views.vote), name="vote"),
+    legacy_path("orient/ask/vote", "shell:vote"),
     path("monitor/analytics/smart-board-policy", entry.require_entry(smart_board.editor), name="smart_board_policy"),
     path("monitor/analytics/rerun", entry.require_entry(query_views.rerun), name="rerun"),
     legacy_path("orient/boards/rerun", "shell:rerun"),

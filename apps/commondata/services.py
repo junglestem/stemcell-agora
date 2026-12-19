@@ -165,19 +165,99 @@ def moab_staged_facts(*, integration, dataset, domain, grants):
     if tenant is None or not tenant.is_active:
         return []
     nodes = {node for node, _, owner in tenancy.active_graph() if owner == tenant.pk}
-    anchors = sorted(nodes.intersection(node for key, verb, node in grants
-                                        if (key, verb) == (domain, "read")))
-    if not anchors:
+    claims = {}
+    for key, verb, node in grants:
+        if verb == "read" and node in nodes:
+            claims.setdefault(key, {"read": []})["read"].append(node)
+    if not claims:
         return []
     with transaction.atomic(using="moab_ro"), connections["moab_ro"].cursor() as cursor:
-        bind_fact_grants(cursor, {domain: {"read": anchors}})
+        bind_fact_grants(cursor, claims)
         cursor.execute("""
             SELECT DISTINCT ON (endpoint_id, source_record)
-                   source_record, observed_at, staged_at, payload
+                   source_record, observed_at, staged_at, payload, rbac_domain
             FROM public.v_shared_facts
-            WHERE integration_key = %s AND dataset = %s AND rbac_domain = %s
+            WHERE integration_key = %s AND dataset = %s
               AND org_node_id = ANY(%s::uuid[])
             ORDER BY endpoint_id, source_record, observed_at DESC, id DESC
-        """, (integration, dataset, domain, anchors))
-        return [(record, observed, staged, json.loads(payload) if isinstance(payload, str) else payload)
-                for record, observed, staged, payload in cursor.fetchall()]
+        """, (integration, dataset, sorted(nodes)))
+        by_domain = {}
+        for record, observed, staged, payload, stored_domain in cursor.fetchall():
+            by_domain.setdefault(stored_domain, []).append(
+                (record, observed, staged, json.loads(payload) if isinstance(payload, str) else payload)
+            )
+        return by_domain.get(domain) or next(iter(by_domain.values()), [])
+
+
+def _scope_document(raw):
+    if isinstance(raw, str):
+        try:
+            raw = json.loads(raw)
+        except ValueError:
+            return {}
+    return raw if isinstance(raw, dict) else {}
+
+
+def _named_bindings(raw):
+    """account, site, or project keys that name at least one identity."""
+    named = set()
+    for key in ("account", "site", "project"):
+        value = _scope_document(raw).get(key)
+        if value in (None, ""):
+            continue
+        items = value if isinstance(value, (list, tuple)) else [value]
+        if any(item not in (None, "") for item in items):
+            named.add(key)
+    return named
+
+
+def moab_publication(integration):
+    """The latest finished collection and which identities its target scope names.
+
+    The app role reads these tables. moab_ro cannot. A missing row is an unpublished integration.
+    """
+    empty = {"outcome": None, "error_class": None, "finished_at": None, "cadence_seconds": 0, "bindings": set()}
+    alias = settings.AGORA_DB_ALIAS
+    if alias not in connections:
+        return empty
+    with connections[alias].cursor() as cursor:
+        cursor.execute("""
+            SELECT run.outcome, run.error_class, run.finished_at, integration.cadence_seconds, integration.target_scope
+            FROM public.collector_integration AS integration
+            LEFT JOIN LATERAL (
+                SELECT outcome, error_class, finished_at
+                FROM public.collector_run
+                WHERE integration_key = integration.integration_key AND finished_at IS NOT NULL
+                ORDER BY finished_at DESC, id DESC
+                LIMIT 1
+            ) AS run ON true
+            WHERE integration.integration_key = %s
+        """, (integration,))
+        row = cursor.fetchone()
+    if row is None:
+        return empty
+    outcome, error_class, finished_at, cadence, scope = row
+    return {
+        "outcome": outcome, "error_class": error_class, "finished_at": finished_at,
+        "cadence_seconds": int(cadence or 0), "bindings": _named_bindings(scope),
+    }
+
+
+def moab_has_settled_facts(integration, dataset=None):
+    """Whether any settled fact is stored for this integration, or for one dataset of it."""
+    alias = settings.AGORA_DB_ALIAS
+    if alias not in connections:
+        return False
+    with connections[alias].cursor() as cursor:
+        cursor.execute("""
+            SELECT EXISTS (
+                SELECT 1
+                FROM public.facts_fact AS fact
+                JOIN public.facts_endpoint AS endpoint ON endpoint.id = fact.endpoint_id
+                WHERE endpoint.integration_key = %s
+                  AND fact.state = 'settled'
+                  AND (%s::text IS NULL OR endpoint.dataset = %s)
+            )
+        """, (integration, dataset, dataset))
+        return bool(cursor.fetchone()[0])
+

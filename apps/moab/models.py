@@ -6,7 +6,7 @@ from .documents.models import Document, DocumentTable
 from .leaderboard.models import BoardState, Player, ScoreEvent, Standing
 
 __all__ = [
-    "BoardState", "Document", "DocumentTable", "Pin", "Player",
+    "AnswerVote", "BoardState", "Document", "DocumentTable", "Pin", "Player",
     "SavedBoardState", "ScoreEvent", "Standing", "UserPreference",
 ]
 
@@ -43,3 +43,21 @@ class ChessGame(models.Model):
 
     def __str__(self):
         return f"chess #{self.pk} ({self.state})"
+
+
+class AnswerVote(models.Model):
+    """One viewer's vote on one Analytics answer. A second vote replaces the first. Withdrawing deletes the row."""
+
+    owner_sub = models.CharField(max_length=64)
+    answer_key = models.CharField(max_length=64)
+    vote = models.CharField(max_length=4)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        db_table = '"moab_local"."shell_answervote"'
+        constraints = [
+            models.UniqueConstraint(fields=["owner_sub", "answer_key"], name="one_vote_per_user_per_answer"),
+        ]
+
+    def __str__(self):
+        return f"{self.vote} by {self.owner_sub}"

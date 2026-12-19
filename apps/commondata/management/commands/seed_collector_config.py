@@ -37,11 +37,13 @@ DEFAULT_SETTINGS = {
     "QBO_ENVIRONMENT": "sandbox",
 }
 # Upstream identities known at seed time. A site, account, or Grafana folder chosen per deployment
-# stays {}. The Influx bucket is the one PRISM project known here. A Grafana binding is
-# "<folder>/PRISM Alerts" or a rule uid. The folder is a title or full path; the poll resolves it
-# to one folder UID before it reads rules. The group name alone matches every airport folder, so
-# it is not seeded. An existing row is not rewritten.
+# stays {}. The Influx bucket is the one PRISM project known here. GitHub's poller only ever emits
+# the junglestem account, so that account is named here; an empty scope would drop every repository
+# before it is stored. A Grafana binding is "<folder>/PRISM Alerts" or a rule uid. The folder is a
+# title or full path; the poll resolves it to one folder UID before it reads rules. The group name
+# alone matches every airport folder, so it is not seeded. An existing row is not rewritten.
 TARGET_SCOPE = {
+    "github": {"account": ["junglestem"]},
     "prism": {"project": ["stemcell-moab-prism"]},
 }
 

@@ -55,18 +55,19 @@
 .feedback { display:flex; gap:.3rem; }
 .response-actions .pin-control, .response-actions .expand-control { margin-top:0; }
 .feedback-form[hidden], .feedback-error[hidden] { display:none; }
-.thumb { width:2.2rem; height:2.2rem; padding:0; border-radius:50%; display:flex; align-items:center; justify-content:center; color:var(--muted); background:var(--panel); }
+.thumb { padding:0; border:0; border-radius:0; display:inline-flex; align-items:center; justify-content:center; color:var(--muted); background:transparent; }
+.thumb svg { width:1.25rem; height:1.25rem; fill:none; stroke:currentColor; stroke-width:1.6; stroke-linejoin:round; stroke-linecap:round; }
 .thumb:hover { color:var(--text); }
-.thumb:hover, .pin-control:hover:not(:disabled) { border-color:var(--dt-accent); }
+.pin-control:hover:not(:disabled) { border-color:var(--dt-accent); }
 .expand-control:hover { border-color:var(--dt-accent); }
-.thumb[aria-pressed="true"] { color:var(--dt-accent); border-color:var(--dt-accent); }
+.thumb[aria-pressed="true"] { color:var(--dt-ink); }
 .thumb[aria-pressed="true"] svg { fill:currentColor; }
 .feedback-form { max-width:36rem; margin:.5rem 0 0; padding:.7rem .9rem; display:flex; flex-direction:column; gap:.5rem; background:var(--panel); border:1px solid var(--line); border-radius:12px; }
 .feedback-cats { display:flex; flex-wrap:wrap; gap:.4rem 1rem; margin:0; padding:0; border:0; }
 .feedback-cats legend { padding:0; margin-bottom:.25rem; font-size:.8rem; color:var(--muted); }
 .feedback-cats label { display:inline-flex; align-items:center; gap:.35rem; }
 .feedback-form textarea { width:100%; resize:vertical; padding:.5rem .7rem; background:var(--panel); color:var(--text); border:1px solid var(--field-line); border-radius:8px; font:inherit; }
-/* #279: the feedback family's accent colours (selected thumbs and pin, the vote form's checkboxes, focus rings and Send, the help chips) read the active display theme's --dt-* set, as the chat chrome does (#258). Colours only. */
+/* #279: pin, focus rings, and the unused vote form read the active display theme's --dt-* set. A cast thumb is ink (#158), not the accent. Colours only. */
 .response-actions :focus-visible, .feedback-form :focus-visible, .help-chips :focus-visible { outline-color:var(--dt-accent); }
 .board-screen :focus-visible { outline-color:var(--dt-accent); }
 .feedback-form button:hover { border-color:var(--dt-accent); }

@@ -1,12 +1,18 @@
 {% load core_tags %}
+<header class="smart-board-editor-header">
+  <h3 id="smart-board-policy-title" tabindex="-1">Smart Board policy</h3>
+  <button type="button" class="shell-dismiss" data-policy-back aria-label="Back to scope" title="Back to scope">{% include "core/icon.html" with icon="back" only %}</button>
+</header>
 <form method="get" hx-get="{% url 'shell:smart_board_policy' %}" hx-target="#smart-board-policy"
       hx-trigger="change" hx-sync="#smart-board-policy:drop" hx-disabled-elt="find select">
   <label for="smart-board-version">Policy version</label>
+  <abos-dropdown>
   <select id="smart-board-version" name="version">
     {% for item in versions %}
     <option {% utc_time item.created_at option=True %} value="{{ item.version }}"{% if item.version == selected %} selected{% endif %}>{{ item.version }}{% if item.version == current %} (current){% endif %} · {{ item.created_at|calendar_fallback }}</option>
     {% endfor %}
   </select>
+  </abos-dropdown>
 </form>
 <form method="post" hx-post="{% url 'shell:smart_board_policy' %}" hx-target="#smart-board-policy"
       hx-sync="#smart-board-policy:drop" hx-disabled-elt="find button">
@@ -14,7 +20,7 @@
   <label for="smart-board-text">Generation policy</label>
   <textarea id="smart-board-text" name="text" rows="10" maxlength="{{ max_length }}" required>
 {{ text }}</textarea>
-  <button type="submit" class="moab-btn">Save new version</button>
+  <button type="submit" class="primary">Save new version</button>
   {% if error %}<p role="alert">{{ error }}</p>{% endif %}
   {% if saved %}<p role="status">Saved version {{ saved.version }}.</p>{% endif %}
 </form>

@@ -22,7 +22,7 @@
 .ask-row { max-width:56rem; margin:0 auto; display:flex; align-items:center; gap:.6rem; }
 .ask-row .ask { flex:1 1 auto; max-width:none; margin:0; }
 #clear-board { flex:none; min-height:3.5rem; padding:0 .9rem; border:1px solid var(--line); border-radius:10px; background:var(--panel); color:var(--text); }
-#scope-card { width:min(100vw, max(15rem, 21vw)); overflow:auto; }
+#scope-card { width:min(100vw, max(15rem, 21vw)); overflow:auto; scrollbar-gutter:stable; }
 #scope-card .scope-baseline { margin-bottom:8px; cursor:pointer; }
 #scope-card .selector-grid { display:flex; flex-flow:column nowrap; align-items:stretch; gap:2px; padding:0 0 12px; }
 #scope-card .src { width:100%; max-width:none; flex-direction:row; justify-content:flex-start; align-items:center; gap:12px; min-height:44px; padding:8px 12px; border-radius:8px; text-align:start; cursor:pointer; }
@@ -530,8 +530,10 @@ body.help-open { overflow:hidden; }
 .chart-hover > strong { margin-inline-start: auto; }
 
 #scope-card[open]:has(#documents) { display:flex; flex-direction:column; }
-#scope-card:has(#documents) > :is(header, h2, .scope-baseline) { flex:none; }
-#scope-card:has(#documents) > #selector { flex:0 1 auto; max-height:40%; overflow:auto; }
+#scope-card:has(#documents) > :is(header, h2),
+#scope-card:has(#documents) .scope-baseline { flex:none; }
+#scope-options:not([hidden]) { display:contents; }
+#scope-card:has(#documents) #selector { flex:0 1 auto; max-height:40%; overflow:auto; }
 #documents { flex:1; min-height:10rem; display:flex; flex-direction:column; }
 #documents-panel { flex:1; min-height:0; display:flex; flex-direction:column; gap:8px; }
 #documents-panel > :is(h3, .registry-add, .upload-gauge) { flex:none; }
@@ -541,6 +543,8 @@ body.help-open { overflow:hidden; }
 #upload-dialog { width:100%; height:100%; max-width:none; max-height:none; margin:0; border:0; }
 #upload-dialog:not([open]) { display:none; }
 
-#smart-board-policy:not(:empty) { flex: none; margin-block: .75rem; }
-#smart-board-policy form { display: grid; gap: .4rem; margin-block-end: .6rem; }
+#smart-board-policy { flex:none; margin-block:.75rem; min-width:0; }
+.smart-board-editor-header { display:flex; justify-content:space-between; align-items:center; gap:.5rem; }
+#smart-board-policy button.primary { justify-self:start; }
+#smart-board-policy form { display:grid; grid-template-columns:minmax(0, 1fr); gap:.4rem; margin-block-end:.6rem; }
 #smart-board-policy textarea { width: 100%; resize: vertical; }

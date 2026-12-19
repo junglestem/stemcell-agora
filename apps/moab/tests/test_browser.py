@@ -19,6 +19,65 @@ from config.testkit import PASSWORD, RealCommitTestCase, World
 @skipUnless(find_spec("playwright"), "Playwright is required for the browser regression")
 @override_settings(ALLOWED_HOSTS=["localhost"], SESSION_COOKIE_SECURE=False, CSRF_COOKIE_SECURE=False)
 class ShellBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
+    def test_smart_board_editor_back_and_shared_version_dropdown(self):
+        from playwright.sync_api import expect, sync_playwright
+
+        from apps.tenancy import services as tenancy
+
+        fixture = World()
+        tenancy.save_setting(fixture.acme, tenancy.SMART_BOARD_POLICY, "Current saved policy.", actor_id=fixture.olive.pk)
+        with sync_playwright() as playwright:
+            browser = playwright.chromium.launch(executable_path=which("google-chrome"), args=["--no-sandbox"])
+            account = browser.new_page(viewport={"width": 1280, "height": 480})
+            prompts = []
+            def dismiss_prompt(dialog):
+                prompts.append(dialog.message)
+                dialog.dismiss()
+
+            account.on("dialog", dismiss_prompt)
+            account.goto(f"{self.live_server_url}/login/")
+            account.get_by_role("textbox", name="Email").fill(fixture.olive.email)
+            account.locator('input[name="password"]').fill(PASSWORD)
+            account.get_by_role("button", name="Sign in", exact=True).click()
+            account.goto(f"{self.live_server_url}/monitor/analytics/")
+            account.get_by_role("button", name="Scope", exact=True).click()
+            scope = account.get_by_role("dialog", name="Scope")
+            edit = scope.get_by_role("button", name="Edit policy")
+            edit.click()
+            editor = scope.get_by_role("region", name="Smart Board policy")
+            policy = editor.get_by_role("textbox", name="Generation policy")
+            expect(policy).to_have_value("Current saved policy.")
+            expect(edit).to_be_hidden()
+            expect(scope.get_by_role("button", name="Close scope")).to_be_visible()
+            trigger = editor.locator("abos-dropdown .abos-dropdown-trigger")
+            textarea_x = policy.bounding_box()["x"]
+            textarea_width = policy.bounding_box()["width"]
+            trigger.click()
+            prior = scope.get_by_role("option", name=re.compile(r"^1 ·"))
+            expect(prior).to_be_in_viewport()
+            self.assertEqual(policy.bounding_box()["x"], textarea_x)
+            self.assertEqual(policy.bounding_box()["width"], textarea_width)
+            prior.click()
+            expect(policy).not_to_have_value("Current saved policy.")
+            expect(trigger).to_contain_text(re.compile(r"^1 ·"))
+            self.assertEqual(policy.bounding_box()["x"], textarea_x)
+            self.assertEqual(policy.bounding_box()["width"], textarea_width)
+            policy.fill("Unsaved draft.")
+            back = editor.get_by_role("button", name="Back to scope")
+            back.hover()
+            expect(back).to_have_css("border-top-width", "0px")
+            expect(back).to_have_css("background-color", "rgba(0, 0, 0, 0)")
+            back.click()
+            expect(scope).to_be_visible()
+            expect(editor).to_have_count(0)
+            expect(edit).to_be_focused()
+            edit.click()
+            expect(policy).to_have_value("Current saved policy.")
+            expect(trigger).to_contain_text("2 (current)")
+            self.assertEqual(prompts, [])
+            browser.close()
+        self.assertEqual(tenancy.setting_versions(fixture.acme, tenancy.SMART_BOARD_POLICY).count(), 2)
+
     @override_settings(COMPOSER_API_KEY="test-key", COMPOSER_MODEL="test/model")
     def test_signed_in_navigation_search_and_documents(self):
         from playwright.sync_api import expect, sync_playwright

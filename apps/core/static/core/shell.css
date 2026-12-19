@@ -443,7 +443,8 @@ details[open] > summary > .shell-chevron svg { transform: rotate(180deg); }
     overlay var(--side-card-motion) allow-discrete,
     display var(--side-card-motion) allow-discrete;
 }
-.shell-detail[open] { transform: translateX(0); }
+/* A settled dialog lets its shared dropdown menu use viewport coordinates. */
+.shell-detail[open] { transform: none; }
 @starting-style {
   .shell-detail[open] { transform: translateX(100%); }
 }

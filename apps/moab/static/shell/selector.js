@@ -14,13 +14,27 @@
   const stack = document.getElementById("context-tiles");
   const categoryOf = (item) => (item.classList.contains("doc") ? "doc" : item.parentElement && item.parentElement.dataset.group === "suite" ? "suite" : "app");
   const labelOf = (item) => { const label = item.querySelector(".src-label"); return label ? label.textContent : item.dataset.key; };
+  function syncScopeSelect() {
+    const select = document.getElementById("scope-select");
+    if (!select) return;
+    const baseline = document.getElementById("scope-baseline");
+    for (const pill of select.querySelectorAll("[data-scope-key]")) {
+      const key = pill.dataset.scopeKey;
+      const active = key
+        ? sources().some((item) => item.dataset.key === key && on(item))
+        : Boolean(baseline && baseline.getAttribute("aria-pressed") === "true");
+      pill.setAttribute("aria-pressed", active ? "true" : "false");
+    }
+  }
   function markBaseline() {
     const baseline = document.getElementById("scope-baseline");
-    if (!baseline) return;
-    const any = sources().some((item) => ready(item) && on(item));
-    baseline.setAttribute("aria-pressed", any ? "false" : "true");
-    if (any) baseline.removeAttribute("aria-current");
-    else baseline.setAttribute("aria-current", "true");
+    if (baseline) {
+      const any = sources().some((item) => ready(item) && on(item));
+      baseline.setAttribute("aria-pressed", any ? "false" : "true");
+      if (any) baseline.removeAttribute("aria-current");
+      else baseline.setAttribute("aria-current", "true");
+    }
+    syncScopeSelect();
   }
   function renderTiles() {
     markBaseline();
@@ -412,7 +426,23 @@
   if (panel === "source") (selector || documents)?.setOpen(true);
   const opener = document.getElementById("open-scope");
   const card = document.getElementById("scope-card");
-  if (opener && card) opener.addEventListener("click", () => { if (!card.open) card.showModal(); });
+  const scopeSelect = document.getElementById("scope-select");
+  if (scopeSelect && card) scopeSelect.addEventListener("click", (event) => {
+    const pill = event.target.closest("button");
+    if (!pill || !scopeSelect.contains(pill) || pill.disabled) return;
+    if (pill.hasAttribute("data-scope-key") && pill.getAttribute("aria-pressed") !== "true") {
+      const key = pill.dataset.scopeKey;
+      if (key) {
+        const item = sources().find((source) => source.dataset.key === key && ready(source));
+        if (item) item.click();
+      } else {
+        const baseline = document.getElementById("scope-baseline");
+        if (baseline) baseline.click();
+      }
+    }
+    if (!card.open) card.showModal();
+  });
+  else if (opener && card) opener.addEventListener("click", () => { if (!card.open) card.showModal(); });
   const baseline = document.getElementById("scope-baseline");
   if (baseline) baseline.addEventListener("click", () => {
     for (const item of sources()) if (on(item)) item.setAttribute("aria-pressed", "false");

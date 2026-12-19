@@ -773,6 +773,9 @@ class CompanyAndSiteLinkTests(ConsoleBase):
     def test_analytics_keeps_the_question_box_at_the_bottom_with_clear_beside_it(self):
         body = self.html(self.olive_c, "/monitor/analytics/")
         self.assertLess(body.index('id="thread"'), body.index('class="ask-row"'))
+        self.assertLess(body.index('id="scope-select"'), body.index('id="thread"'))
+        self.assertIn('class="moab-seg" id="scope-select"', body)
+        self.assertIn('class="moab-btn" id="open-scope"', body)
         self.assertLess(body.index('id="open-scope"'), body.index('id="thread"'))
         row = body[body.index('class="ask-row"'):body.index('id="clear-board"')]
         self.assertIn('id="ask"', row)

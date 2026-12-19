@@ -8,7 +8,7 @@
 {% block pageclass %}analytics-page{% endblock %}
 {% block content %}
 <h1>{{ board_title }}</h1>
-{% if selector or documents %}<button type="button" id="open-scope" aria-haspopup="dialog" aria-controls="scope-card">Scope</button>{% endif %}
+{% if selector or documents %}<div class="moab-seg" id="scope-select" role="group" aria-label="Scope"><button type="button" class="moab-btn" id="open-scope" data-scope-key="" aria-pressed="{% if scope_baseline %}true{% else %}false{% endif %}" aria-haspopup="dialog" aria-controls="scope-card">ABOS data</button>{% if selector %}{% for i in selector.integrations %}<button type="button" class="moab-btn" data-scope-key="{{ i.key }}" aria-pressed="{{ i.selected|yesno:'true,false' }}" aria-haspopup="dialog" aria-controls="scope-card"{% if i.state != "ready" %} disabled{% endif %}>{{ i.name }}</button>{% endfor %}{% endif %}</div>{% endif %}
 
   <section id="thread" class="thread" aria-live="polite">
   </section>

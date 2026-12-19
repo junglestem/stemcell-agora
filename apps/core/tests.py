@@ -105,6 +105,8 @@ class SkeletonBootTests(TestCase):
         self.assertIn("padding: 4px 0", card)
         self.assertIn("inset-inline: 8px", card)
         self.assertNotIn("328px", card)
+        self.assertIsNone(re.search(r"\[data-collapsed\] \.shell-profile \{", css))
+        self.assertNotIn("16rem", card)
         detail = re.search(r"\.shell-detail \{([^}]*)\}", css, re.S).group(1)
         self.assertIn("transform 280ms ease-out", detail)
         items = re.search(r"\.shell-profile a, \.shell-profile button \{([^}]*)\}", css).group(1)

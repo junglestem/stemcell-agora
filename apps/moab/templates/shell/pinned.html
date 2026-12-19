@@ -3,7 +3,7 @@
 {% block title %}Pinned views · Agora{% endblock %}
 {% block content %}
 <h1>Pinned views</h1>
-<button type="button" id="open-scope" aria-haspopup="dialog" aria-controls="scope-card">Scope</button>
+<div class="moab-seg" id="scope-select" role="group" aria-label="Scope"><button type="button" class="moab-btn" id="open-scope" aria-pressed="true" aria-haspopup="dialog" aria-controls="scope-card">Pinned views</button></div>
 <dialog id="scope-card" class="shell-detail" aria-labelledby="scope-card-title">
   <header><form method="dialog"><button type="submit" class="shell-dismiss" aria-label="Close scope">×</button></form></header>
   <h2 id="scope-card-title">Pinned views</h2>

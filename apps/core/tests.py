@@ -112,6 +112,18 @@ class SkeletonBootTests(TestCase):
         self.assertIn("border-radius: 0", summary)
         self.assertIn("border: 0", summary)
         self.assertIn("outline: none", re.search(r"\.shell-account summary:focus-visible \{([^}]*)\}", css).group(1))
+        focused = re.search(
+            r"\.shell-profile a:focus-visible, \.shell-profile button:focus-visible \{([^}]*)\}",
+            css,
+        ).group(1)
+        self.assertIn("outline: none", focused)
+        self.assertIn("background: var(--sel-bg)", focused)
+        trigger = re.search(
+            r"\.shell-heading:has\(\.shell-account\[open\] > summary:focus-visible\) \{([^}]*)\}",
+            css,
+        ).group(1)
+        self.assertIn("color-mix(in srgb, var(--accent) 20%, var(--sel-bg))", trigger)
+        self.assertNotIn("outline", trigger)
 
     def test_the_stack_instance_name_sits_under_the_product_name_and_is_optional(self):
         with self.settings(AGORA_INSTANCE_NAME="jungleSTEM"):

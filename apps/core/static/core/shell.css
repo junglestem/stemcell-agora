@@ -183,6 +183,10 @@
 .shell-heading:has(.shell-account:hover) { background: var(--bubble); }
 .shell-heading:has(.shell-account:focus-within),
 .shell-heading:has(.shell-account[open]) { background: var(--sel-bg); }
+/* Open stays the selection band. Keyboard focus on that trigger is a stronger mix of the same tokens, still a square full-bleed fill with no outline. */
+.shell-heading:has(.shell-account[open] > summary:focus-visible) {
+  background: color-mix(in srgb, var(--accent) 20%, var(--sel-bg));
+}
 .shell-account summary strong { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .shell-sidebar summary::-webkit-details-marker { display: none; }
 .shell-sidebar summary { list-style: none; }
@@ -236,7 +240,6 @@ details[open] > summary > .shell-chevron svg { transform: rotate(180deg); }
   border-radius: 0;
   text-decoration: none;
 }
-.shell-profile a:focus-visible, .shell-profile button:focus-visible { outline: none; }
 .shell-profile form { border-top: 1px solid var(--line); }
 .shell-navigation { overflow: auto; overflow-anchor: none; flex: 1; display: flex; flex-direction: column; }
 .shell-navigation ul, .shell-search ul { list-style: none; margin: 0; padding: 0; }
@@ -272,6 +275,10 @@ details[open] > summary > .shell-chevron svg { transform: rotate(180deg); }
 .shell-navigation li li li li > .shell-link,
 .shell-navigation li li li li > details > .shell-link { padding-inline-start: 94px; }
 .shell-profile a:hover, .shell-profile button:hover, .shell-icon-button:hover { background: var(--bubble); }
+.shell-profile a:focus-visible, .shell-profile button:focus-visible {
+  outline: none;
+  background: var(--sel-bg);
+}
 .shell-navigation .shell-link:hover,
 #shell-collapse:hover { background: var(--bubble); }
 .shell-navigation .shell-link[aria-current="page"] {

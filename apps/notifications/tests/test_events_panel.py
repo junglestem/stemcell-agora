@@ -1,4 +1,5 @@
 """The events panel: Agora's business events (never device telemetry), shown to signed-in viewers by reach, in Canopy's panel mechanics."""
+import re
 from datetime import timedelta
 
 from django.test import Client, TestCase
@@ -62,26 +63,28 @@ class PanelContentTests(PanelBase):
         self.assertIn("Low inventory: resin 40", body)
         self.assertNotIn("Order SO-1042 shipped", body)  # a type is its own opt-in too
 
-    def test_the_card_carries_type_title_subtitle_description_detail_lines_and_utc_times(self):
+    def test_the_table_carries_type_title_subtitle_description_detail_lines_and_utc_times(self):
         self.subscribe(self.corp, self.north)
         self.subscribe(self.corp, self.south)
         body = signed_in("corp@acme.example").get(PANEL).content.decode()
         for text in ("Order shipped", "Order SO-1042 shipped", "Eagle Bridges", "2 pallets", "Carrier: ACME Freight", "Below the reorder point."):
             self.assertIn(text, body)
-        self.assertRegex(body, r'Raised <time datetime="\d{4}-\d\d-\d\dT[\d:]+Z" data-local>')
+        self.assertRegex(body, r'<time datetime="\d{4}-\d\d-\d\dT[\d:]+Z" data-local>')
+        self.assertIn("Raised", body)
 
     def test_issue_type_events_get_a_status_pill_and_one_off_events_do_not(self):
         self.subscribe(self.corp, self.north)
         self.subscribe(self.corp, self.south)
         body = signed_in("corp@acme.example").get(PANEL).content.decode()
         shipped = body[body.index("Order SO-1042 shipped"):]
-        self.assertNotIn("badge", shipped[:shipped.index("</article>")])
+        self.assertNotIn("badge", shipped[:shipped.index("</tr>")])
         low = body[body.index("Low inventory: resin 40"):]
-        self.assertIn(">Open</span>", low[:low.index("</article>")])
+        self.assertIn(">Open</span>", low[:low.index("</tr>")])
         services.clear_event(self.at_south)
         body = signed_in("corp@acme.example").get(PANEL).content.decode()
-        self.assertIn(">Cleared</span>", body)
-        self.assertRegex(body, r"· Cleared <time")
+        low = body[body.index("Low inventory: resin 40"):body.index("</tr>", body.index("Low inventory: resin 40"))]
+        self.assertIn(">Cleared</span>", low)
+        self.assertEqual(len(re.findall(r"<time ", low)), 2)
 
     def test_card_text_is_escaped(self):
         self.subscribe(self.ann, self.north)
@@ -100,6 +103,41 @@ class PanelContentTests(PanelBase):
             body = signed_in(email).get(PANEL).content.decode()
             self.assertIn("Events unavailable", body, email)
             self.assertNotIn("Order SO-1042", body, email)
+
+    def test_the_stat_strip_and_table_card_are_the_panel_and_today_narrows_the_window(self):
+        self.subscribe(self.ann, self.north)
+        old = services.record_event(
+            self.w.acme, self.north, E.ORDER_UPDATED, "Order SO-1 updated last week",
+            raised_at=timezone.now() - timedelta(days=10),
+        )
+        client = signed_in("ann@acme.example")
+        body = client.get(PANEL).content.decode()
+        self.assertIn('class="stat-table"', body)
+        self.assertIn('class="stat-strip"', body)
+        self.assertIn('class="list-card stat-table-card"', body)
+        self.assertIn("Order SO-1 updated last week", body)
+        self.assertNotIn("event-card", body)
+        self.assertIn(">Today<", body)
+        narrowed = client.get(PANEL, {"range": "today"}).content.decode()
+        self.assertNotIn(old.title, narrowed)
+        self.assertIn("Order SO-1042 shipped", narrowed)
+        self.assertRegex(narrowed, r'stat-col-label[\s\S]*?Events[\s\S]*?stat-col-value">1<')
+
+    def test_targets_and_routing_use_the_same_stat_table(self):
+        client = signed_in("olive@acme.example")
+        targets = client.get("/health/notifications/targets/")
+        self.assertEqual(targets.status_code, 200)
+        body = targets.content.decode()
+        self.assertIn('class="stat-table"', body)
+        self.assertIn("0 Targets", body)
+        self.assertIn("No targets yet", body)
+        self.assertNotIn("event-card", body)
+        routing = client.get("/health/notifications/routing/")
+        self.assertEqual(routing.status_code, 200)
+        route_body = routing.content.decode()
+        self.assertIn('class="stat-table"', route_body)
+        self.assertIn("0 Routes", route_body)
+        self.assertIn("No routes", route_body)
 
     def test_a_client_user_sees_only_their_own_sites_events(self):
         services.record_event(self.w.acme, self.dock, E.ORDER_SHIPPED, "Order SO-2001 shipped to Eagle")

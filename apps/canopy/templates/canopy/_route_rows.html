@@ -1,0 +1,7 @@
+{% for route in routes %}
+<tr>
+  <td>{{ route.threshold.twin.label }}</td>
+  <td>{{ route.threshold.metric.key }}</td>
+  <td>{{ route.target.address }}</td>
+</tr>
+{% endfor %}

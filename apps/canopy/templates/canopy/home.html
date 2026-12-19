@@ -56,12 +56,7 @@
   <div class="list-actions"><a class="list-add" href="#add-target">Add target</a></div>
 </div>
 
-<div class="list-card"><div class="list-table">
-<table>
-  <tr><th scope="col">Address</th></tr>
-  {% for row in targets %}<tr><td>{{ row.address }}</td></tr>{% empty %}<tr><td>None yet.</td></tr>{% endfor %}
-</table>
-</div></div>
+{% include "core/stat_table.html" with table=target_table %}
 <form id="add-target" method="post" action="{% url 'create_notification_target' %}">
   {% csrf_token %}
   <label>Tenant <select name="tenant_id">{% for row in tenants %}<option value="{{ row.pk }}">{{ row.name }}</option>{% endfor %}</select></label>
@@ -70,7 +65,8 @@
 </form>
 {% endif %}
 {% if panel == "routing" or legacy_commands %}
-{% if legacy_commands %}<h2>Notification routing</h2>{% endif %}
+{% if legacy_commands and not panel %}<h2>Notification routing</h2>{% endif %}
+{% include "core/stat_table.html" with table=route_table %}
 <form method="post" action="{% url 'route_threshold' %}">
   {% csrf_token %}
   <label>Threshold <select name="threshold_id">{% for row in thresholds %}<option value="{{ row.pk }}">{{ row.twin.label }} {{ row.metric.key }}</option>{% endfor %}</select></label>

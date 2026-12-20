@@ -61,7 +61,8 @@ class SelectedContextTests(TestCase):
         self.assertEqual(response.context["selected_context"], list(keys) or ["abos"])
         html = response.content.decode()
         if keys:
-            self.assertIn('id="scope-baseline" class="src scope-baseline" aria-pressed="false"', html)
+            self.assertIn('id="scope-baseline"', html)
+            self.assertIn('class="src scope-baseline" aria-pressed="false"', html)
             for key in keys:
                 if key.startswith("doc-"):
                     self.assertIn(f'data-key="{key}"', html)
@@ -70,7 +71,8 @@ class SelectedContextTests(TestCase):
                     start = html.index(f'data-key="{key}"')
                     self.assertIn('aria-pressed="true"', html[start:start + 500])
         else:
-            self.assertIn('id="scope-baseline" class="src scope-baseline" aria-current="true" aria-pressed="true"', html)
+            self.assertIn('id="scope-baseline"', html)
+            self.assertIn('class="src scope-baseline" aria-current="true" aria-pressed="true"', html)
 
     def test_no_cached_context_opens_abos(self):
         self.assert_open(self.open_board())

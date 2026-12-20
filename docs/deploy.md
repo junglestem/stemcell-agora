@@ -112,3 +112,23 @@ psql 'service=moab-readonly' -XAt -v ON_ERROR_STOP=1 -c "
 ```
 
 The command uses the `agora_collector` database alias, checks the configured sandbox realm, and refuses to overwrite an existing pair. Confirm that the QuickBooks integration is enabled with a five-minute cadence and the sandbox company in its target scope. After an unattended cycle that refreshes the pair, check that the encrypted row's `updated_at` advanced, the run settled, and the demo board finance panels show current sandbox data.
+
+## jungleSTEM collector reconciliation
+
+After the updated migration base is deployed, run this command as a one-off job on that base.
+
+```sh
+python manage.py reconcile_junglestem_moab
+```
+
+The command uses existing integration settings first and fills missing identity settings from the
+job environment. Supply the non-secret `PLAID_ITEM_ID` (the item returned by Plaid Accounts Get)
+and `SQUARE_LOCATION_IDS` (a comma-separated list of authorized Square location IDs) if the
+rows do not already have them. QuickBooks uses `QBO_REALM_ID`, Render uses `RENDER_OWNER_ID`,
+and PRISM uses `INFLUX_PRISM_BUCKET`. Fresh seed uses the same bindings and also accepts these
+settings via `--integration-settings`. An existing account or site binding is preserved, and the
+PRISM bucket is added alongside existing Grafana selectors.
+
+For PRISM telemetry, the Influx `devicename` must match the enrolled scanner's registry device
+identifier and each sensor key must be the lowercase Influx field (for example, `low_loc`).
+Authorized readings without a matching registry sensor remain available as staged PRISM facts.

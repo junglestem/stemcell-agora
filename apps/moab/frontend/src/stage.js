@@ -27,6 +27,54 @@ export function rowsForStage(height, reserved, rowCount, pager = BOARD_PAGER_PX)
   return rowsThatFit(height, reserved + Math.max(0, pager || 0));
 }
 
+// Pixel height of one section's title block. Untitled sections contribute nothing.
+function headerPixels(slice, headerHeight) {
+  let total = 0;
+  for (const group of groupsFor(slice)) {
+    if (!group.section?.props?.title) continue;
+    total += Math.max(0, Number(headerHeight(group.section)) || 0);
+  }
+  return total;
+}
+
+// How many rows this canvas shows once each candidate page reserves the section
+// headers that page would mount. Measuring only the headers on screen makes two
+// titled sections flip: both headers leave room for one row, one header leaves
+// room for both, and the page count never settles. A size is kept only when
+// every page of that size still holds that many rows, including the pager when
+// a later page exists. Header heights come from the caller, so a section that
+// is not mounted still counts.
+export function rowsForBoard(height, reserved, units, headerHeight, pager = BOARD_PAGER_PX) {
+  const list = units || [];
+  const count = list.length;
+  const heightOf = typeof headerHeight === "function" ? headerHeight : () => headerHeight;
+  if (!count) return rowsThatFit(height, reserved);
+  for (let size = count; size >= 1; size -= 1) {
+    const pages = Math.ceil(count / size);
+    let worst = 0;
+    for (let index = 0; index < pages; index += 1) {
+      worst = Math.max(worst, headerPixels(list.slice(index * size, index * size + size), heightOf));
+    }
+    const pagerCost = pages > 1 ? Math.max(0, pager || 0) : 0;
+    const room = rowsThatFit(height, reserved + worst + pagerCost);
+    if (room >= size) return size === count ? room : size;
+  }
+  return 1;
+}
+
+// Titled sections in first-seen order. The fit probe and the page budget share this order.
+export function titledSections(units) {
+  const list = [];
+  const seen = new Set();
+  for (const unit of units || []) {
+    const section = unit.section;
+    if (!section || seen.has(section) || !section.props?.title) continue;
+    seen.add(section);
+    list.push(section);
+  }
+  return list;
+}
+
 export function boardUnits(children) {
   const units = [];
   for (const child of children || []) {

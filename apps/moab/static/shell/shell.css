@@ -201,7 +201,8 @@
 
 /* the board library (#362): a Dashboard is a grid of widgets. Like every canvas rule above these read only the --dt-* tokens and the series colours, so a board follows the display theme and light/dark with no theme code of
    its own (docs/board-library.md). The board is a size container: its cards respond to the board's width, not the window's (a drawer open beside it narrows it). */
-.moab-board { container-type:inline-size; display:flex; flex-direction:column; gap:calc(var(--dt-gap) * 1.6); width:100%; }
+.moab-board { container-type:inline-size; position:relative; display:flex; flex-direction:column; gap:calc(var(--dt-gap) * 1.6); width:100%; }
+.moab-b-head-probe { position:absolute; left:0; right:0; top:0; visibility:hidden; pointer-events:none; }
 .moab-b-filterbar { display:flex; flex-wrap:wrap; align-items:center; gap:.6rem 1.2rem; padding:.45rem .2rem; border-bottom:1px solid var(--dt-row); }
 .moab-b-picker { display:flex; flex-wrap:wrap; align-items:center; gap:.4rem .6rem; }
 .moab-b-picker-label { font-size:.78rem; text-transform:var(--dt-th-case); letter-spacing:var(--dt-th-track); }

@@ -8,7 +8,7 @@ import { Coverage, Provenance, Spark, chartDatum, fmt, niceCeil, pieGeometry, re
 import { aggregate, cellText, choices, displayDate, figure, grouped, ranking, slices, sortRows, TABLE_PAGE, timeSeries, totals, trend } from "./datasets.js";
 import { EmptyState, noData, noRows } from "./empty-state.jsx";
 import { activeCount, clearPatch, picks } from "./controls.js";
-import { CANONICAL_PAGE_ROWS, boardUnits, groupsFor, pageUnits, rowsForStage } from "./stage.js";
+import { CANONICAL_PAGE_ROWS, boardUnits, groupsFor, pageUnits, rowsForBoard, titledSections } from "./stage.js";
 
 const nodes = (list) => (Array.isArray(list) ? list : []).filter((n) => n && n.props);
 const propsOf = (list) => nodes(list).map((n) => n.props);
@@ -75,9 +75,16 @@ function Dashboard({ props }) {
   const children = props.children || [];
   const after = children.findIndex((c) => c?.typeName === "FilterBar") + 1; // the active choices sit right under the filter bar, or at the top of a board that has none
   const units = boardUnits(children.slice(Math.max(after, 0)));
+  const unitsRef = useRef(units);
+  unitsRef.current = units;
   const layout = pageUnits(units, rowsPerPage, page);
   const groups = groupsFor(layout.units);
   pagesRef.current = layout.pages;
+  const headerKey = units.map((unit) => {
+    const section = unit.section?.props || {};
+    return `${section.title || ""}\n${section.description || ""}`;
+  }).join("\n");
+  const probes = titledSections(units);
 
   useEffect(() => {
     const node = boardRef.current;
@@ -106,26 +113,43 @@ function Dashboard({ props }) {
   useLayoutEffect(() => {
     const board = boardRef.current;
     if (!board) return undefined;
+    // Header heights are read from the probe, which stays mounted on every page.
+    // The pages on screen must not be an input: two titled sections at the fit
+    // threshold otherwise alternate and retrigger this effect.
     const measure = () => {
+      const list = unitsRef.current;
       let reserved = 16;
       for (const selector of [".moab-b-filterbar", ".moab-b-active"]) {
         const node = board.querySelector(selector);
         if (node) reserved += node.offsetHeight;
       }
-      board.querySelectorAll(".moab-b-pages .moab-b-section-head").forEach((node) => { reserved += node.offsetHeight; });
-      const fit = rowsForStage(board.clientHeight, reserved, units.length);
+      const heights = [];
+      board.querySelectorAll("[data-section-probe]").forEach((node) => {
+        heights[Number(node.dataset.sectionProbe)] = node.offsetHeight;
+      });
+      const order = titledSections(list);
+      const fit = rowsForBoard(board.clientHeight, reserved, list, (section) => heights[order.indexOf(section)] || 0);
       setRowsPerPage((current) => (current === fit ? current : fit));
     };
     measure();
     const observer = new ResizeObserver(measure);
     observer.observe(board);
+    board.querySelectorAll("[data-section-probe]").forEach((node) => observer.observe(node));
     return () => observer.disconnect();
-  }, [layout.pages, layout.index, units.length]);
+  }, [headerKey, units.length]);
 
   return (
     <div className="moab-board" data-board="" data-pages={layout.pages} data-page={layout.index + 1} data-rows-per-page={rowsPerPage} ref={boardRef}>
       {children.slice(0, Math.max(after, 0)).map((c, i) => <React.Fragment key={i}>{renderNode(c)}</React.Fragment>)}
       <ActiveChoices />
+      <div className="moab-b-head-probe" aria-hidden="true">
+        {probes.map((section, index) => (
+          <header className="moab-b-section-head" data-section-probe={index} key={index}>
+            <h2>{section.props.title}</h2>
+            {section.props.description ? <p>{section.props.description}</p> : null}
+          </header>
+        ))}
+      </div>
       <div className="moab-b-pages">
         {groups.map((group, i) => (
           <section className="moab-b-section" key={`${group.section.props?.title || "section"}-${i}`}>

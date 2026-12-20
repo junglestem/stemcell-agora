@@ -356,6 +356,8 @@ class ShellBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
                 const region = document.querySelector("#analytics-results");
                 const thread = document.querySelector("#thread");
                 const heading = [...region.querySelectorAll("h3")].find((node) => node.textContent === "Follow-up note");
+                // Follow-latest may already rest at the bottom. Start at the top so this scroll can move.
+                region.scrollTop = 0;
                 const before = region.scrollTop;
                 const delta = heading.getBoundingClientRect().top - region.getBoundingClientRect().top;
                 region.scrollTop += delta;
@@ -392,6 +394,76 @@ class ShellBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
             kiosk.locator(".board-close").click()
             expect(page.locator("#dock")).to_be_visible()
             expect(page.locator("body")).not_to_have_class(re.compile(r"board-kiosk"))
+
+            # Two titled sections at 365px with 30px headers. Both headers leave room for
+            # one row; the header left on screen leaves room for both. The page count has to settle.
+            def two_sections():
+                lines = [
+                    "root = Dashboard([alpha, beta])",
+                    'alpha = Section("Alpha", [row_0])',
+                    'beta = Section("Beta", [row_1])',
+                    "row_0 = Row([card_0])",
+                    "row_1 = Row([card_1])",
+                    'card_0 = Card("Card 0", [table_0], "full")',
+                    'card_1 = Card("Card 1", [table_1], "full")',
+                    'table_0 = Table("sales", [name])',
+                    'table_1 = Table("sales", [name])',
+                    'name = Column("name", "Name")',
+                ]
+                board = dashboard(1)
+                board["lang"] = "\n".join(lines)
+                return board
+
+            page.add_style_tag(content="""
+                html.board-threshold .moab-board {
+                    height: 365px !important; min-height: 365px !important; max-height: 365px !important;
+                    flex: 0 0 365px !important;
+                }
+                html.board-threshold .moab-b-section-head {
+                    height: 30px !important; box-sizing: border-box !important; overflow: hidden !important;
+                }
+            """)
+            page_errors = []
+            page.on("pageerror", lambda error: page_errors.append(str(error)))
+            page.locator("#clear-board").click()
+            page.evaluate("() => document.documentElement.classList.add('board-threshold')")
+            served["ask"] = two_sections()
+            question.fill("Two sections")
+            question.press("Enter")
+            pages = page.locator(".moab-b-pages")
+            expect(pages.get_by_role("heading", name="Alpha", exact=True)).to_be_visible()
+            measured = page.evaluate("""() => {
+                const board = document.querySelector(".moab-board");
+                const heads = [...document.querySelectorAll(".moab-b-section-head")].map((node) => node.offsetHeight);
+                return { height: board.clientHeight, heads, pages: board.dataset.pages, rows: board.dataset.rowsPerPage };
+            }""")
+            self.assertEqual(measured["height"], 365, measured)
+            self.assertTrue(measured["heads"], measured)
+            self.assertTrue(all(height == 30 for height in measured["heads"]), measured)
+            self.assertEqual(measured["pages"], "2", measured)
+            self.assertEqual(measured["rows"], "1", measured)
+            settled = page.evaluate("""() => new Promise((resolve) => {
+                const read = () => {
+                    const board = document.querySelector(".moab-board");
+                    return `${board.dataset.pages}:${board.dataset.rowsPerPage}:${board.dataset.page}`;
+                };
+                const samples = [];
+                const take = (left) => {
+                    samples.push(read());
+                    if (left === 0) resolve(samples);
+                    else requestAnimationFrame(() => take(left - 1));
+                };
+                take(4);
+            })""")
+            self.assertEqual(set(settled), {"2:1:1"}, settled)
+            expect(pages.get_by_role("heading", name="Beta", exact=True)).to_have_count(0)
+            page.get_by_role("button", name="Next page").click()
+            expect(pages.get_by_role("heading", name="Beta", exact=True)).to_be_visible()
+            expect(pages.get_by_role("heading", name="Alpha", exact=True)).to_have_count(0)
+            expect(board).to_have_attribute("data-pages", "2")
+            expect(board).to_have_attribute("data-rows-per-page", "1")
+            self.assertFalse(any("Maximum update depth" in item or "Too many re-renders" in item for item in page_errors), page_errors)
+            page.evaluate("() => document.documentElement.classList.remove('board-threshold')")
             browser.close()
 
     def test_smart_board_editor_back_and_shared_version_dropdown(self):

@@ -129,7 +129,22 @@ class StagedReadVolumeTests(TestCase):
             self.assertEqual(cursor.fetchone()[0], HA_ENTITIES + OTHER_ENTITIES)
 
     def test_current_pointer_read_completes_on_production_volume(self):
-        with self._patched()[0], self._patched()[1], self._patched()[2]:
+        # _patched maps moab_ro onto Django's default test connection, which does
+        # not carry the role's statement_timeout. Apply the live 15s budget inside
+        # the production read transaction so a 16s overrun fails here the same way
+        # it fails in production.
+        real_bind = shared.bind_fact_grants
+
+        def bind_under_moab_ro_timeout(cursor, claims):
+            cursor.execute("SET LOCAL statement_timeout = '15s'")
+            return real_bind(cursor, claims)
+
+        with (
+            self._patched()[0],
+            self._patched()[1],
+            self._patched()[2],
+            patch.object(shared, "bind_fact_grants", side_effect=bind_under_moab_ro_timeout),
+        ):
             scope = document_views.scope_for(self.world.olive)
             result = integrations.get("homeassistant").read("state", scope)
         self.assertEqual(len(result.rows), HA_ENTITIES)

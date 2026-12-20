@@ -175,8 +175,8 @@ class PolicyPathTests(SimpleTestCase):
         OAuth tokens and authorization grants on deactivation, login-throttle rows, the admin logs' 12-month retention trim (the
         database refuses to delete a log entry any younger), a quantity pattern row (apps.units: application configuration, audited;
         units and containers are retired, never deleted), and an unreferenced Canopy gateway explicitly deleted through the registry.
-        Moab also deletes cleared or expired
-        board state, withdrawn answer votes, owner-deleted document uploads and their staged tables, and the previous generated leaderboard standings."""
+        Moab also deletes pruned board state past the unpinned budget (a clear keeps the empty row, so a late write
+        cannot restore it), withdrawn answer votes, owner-deleted document uploads and their staged tables, and the previous generated leaderboard standings."""
         sanctioned = {
             "apps/core/throttle.py": 2,
             "apps/access/services.py": 1,
@@ -184,7 +184,7 @@ class PolicyPathTests(SimpleTestCase):
             "apps/logs/services.py": 1,
             "apps/units/services.py": 1,
             "apps/canopy/services.py": 1,
-            "apps/moab/boards/services.py": 2,
+            "apps/moab/boards/services.py": 1,
             "apps/moab/documents/services.py": 1,
             "apps/moab/document_views.py": 1,
             "apps/moab/query_views.py": 2,

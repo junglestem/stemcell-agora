@@ -6,6 +6,7 @@ itself is dropped, including when it lives in a URL, a header pair, or the node'
 12 snapshots of each dataset are kept.
 """
 from apps.commondata.collector.errors import PollError
+from apps.commondata.collector.http import status_error
 from apps.commondata.collector.project import project_flow_node
 from apps.commondata.collector.stage import Outcome, Record
 
@@ -61,7 +62,7 @@ def _get(http, root, path, headers, optional=False):
     if response.status_code == 404 and optional and path in OPTIONAL_PATHS:
         return None
     if response.status_code != 200:
-        raise PollError(f"HTTP_{response.status_code}")
+        raise status_error(response)
     body = response.json()
     if path == FLOWS_PATH and not isinstance(body, (dict, list)):
         raise PollError("invalid_response")

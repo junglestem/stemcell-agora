@@ -8,7 +8,8 @@ are one page. Closed pulls are walked until the ten newest merges are proven or 
 read. Every row is bound to the owner in the repository path. A payload ``owner.login`` that
 names someone else is rejected.
 """
-from apps.commondata.collector.errors import PollError
+from apps.commondata.collector.errors import PollError, propagate_throttle
+from apps.commondata.collector.http import status_error
 from apps.commondata.collector.stage import Outcome, Record
 
 from .common import require_credentials
@@ -40,6 +41,7 @@ def poll(credentials, settings, *, now, timeout, state_cursor, http, sleep=None,
         try:
             repo_records, repo_failed, repo_error = _repo(http, headers, repo, NAMED_CHECKS.get(repo, ()))
         except PollError as exc:
+            propagate_throttle(exc)
             slug = repo.split("/", 1)[1]
             records.append(Record(
                 "repository", slug, state="failed", error_class=exc.error_class, scope={"account": repo.split("/", 1)[0]},
@@ -129,6 +131,7 @@ def _repo(http, headers, repo, checks):
                 records.append(Record("gate", f"{slug}:{check}", {"check": check, "pulls": state}))
             records.append(Record("main_ci", slug, _main_ci(main_jobs)))
     except PollError as exc:
+        propagate_throttle(exc)
         failed, error_class = True, exc.error_class
         for check in checks:
             records.append(Record("gate", f"{slug}:{check}", state="failed", error_class=exc.error_class))
@@ -165,7 +168,7 @@ def _get(http, headers, path, **params):
         raise PollError("refused_path")
     response = http.request("GET", API + path, headers=headers, params=params or None)
     if response.status_code != 200:
-        raise PollError(f"HTTP_{response.status_code}")
+        raise status_error(response)
     return response.json()
 
 
@@ -174,7 +177,7 @@ def _branch_head(http, headers, repo, branch):
     if response.status_code in (404, 409) and _empty(http, headers, repo):
         return None
     if response.status_code != 200:
-        raise PollError(f"HTTP_{response.status_code}")
+        raise status_error(response)
     body = response.json()
     sha = ((body or {}).get("commit") or {}).get("sha") if isinstance(body, dict) else None
     if not sha:

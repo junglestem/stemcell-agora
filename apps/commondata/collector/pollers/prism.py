@@ -18,7 +18,8 @@ import csv
 import re
 from datetime import datetime, timedelta, timezone
 
-from apps.commondata.collector.errors import NotConfigured, PollError
+from apps.commondata.collector.errors import NotConfigured, PollError, propagate_throttle
+from apps.commondata.collector.http import status_error
 from apps.commondata.collector.stage import Outcome, Record
 
 from apps.commondata.collector.scope import scope_values
@@ -111,11 +112,13 @@ def _influx(http, credentials, settings, now, state_cursor, projects):
         newest = _parse_newest(_flux(http, root, headers, params, newest_query))
         records.append(Record("influx_newest", "newest", newest or {"empty": True}))
     except PollError as exc:
+        propagate_throttle(exc)
         error = exc.error_class
         records.append(Record("influx_newest", "newest", state="failed", error_class=exc.error_class))
     try:
         readings, skipped = _parse_readings(_flux(http, root, headers, params, readings_query))
     except PollError as exc:
+        propagate_throttle(exc)
         records.append(Record("influx_readings", "window", state="failed", error_class=exc.error_class))
         return _bind(records, bucket), None, exc.error_class
     prune_before = now - timedelta(days=RETENTION_DAYS)
@@ -152,6 +155,7 @@ def _grafana(http, credentials, settings, now, projects):
         try:
             index = _folder_index(_folders(http, root, headers))
         except PollError as exc:
+            propagate_throttle(exc)
             return [Record("grafana_rules", "folders", state="failed", error_class=exc.error_class, scope=scope)], exc.error_class
         bindings = _folder_bindings(folders, index)
         if not bindings and not rule_ids:
@@ -161,6 +165,7 @@ def _grafana(http, credentials, settings, now, projects):
     try:
         rules, source = _rules(http, root, headers)
     except PollError as exc:
+        propagate_throttle(exc)
         return [Record("grafana_rules", "poll", state="failed", error_class=exc.error_class, scope=scope)], exc.error_class
     projected = _project_rules(rules, source, set(bindings), rule_ids, index)
     if projected is None:
@@ -173,6 +178,7 @@ def _grafana(http, credentials, settings, now, projects):
             _json(http, root, headers, STATES_PATH), set(bindings), set(rule_ids) | set(_prism_uids(projected, source)), index,
         )
     except PollError as exc:
+        propagate_throttle(exc)
         error = exc.error_class
         records.append(Record("grafana_states", "prometheus", state="failed", error_class=exc.error_class, scope=scope))
         states = None
@@ -191,6 +197,7 @@ def _grafana(http, credentials, settings, now, projects):
                     "ruleUID": uid, "from": int(start.timestamp()), "to": int(window_end.timestamp()), "limit": HISTORY_LIMIT,
                 })
             except PollError as exc:
+                propagate_throttle(exc)
                 error = exc.error_class
                 records.append(Record("grafana_history", f"{uid}:{page}", state="failed", error_class=exc.error_class, scope=scope))
                 break
@@ -447,14 +454,14 @@ def _rules(http, root, headers):
     if response.status_code in (403, 404):
         return _json(http, root, headers, PROVISIONING_PATH), "provisioning"
     if response.status_code != 200:
-        raise PollError(f"HTTP_{response.status_code}")
+        raise status_error(response)
     return response.json(), "ruler"
 
 
 def _json(http, root, headers, path, params=None):
     response = http.request("GET", root + path, headers=headers, params=params)
     if response.status_code != 200:
-        raise PollError(f"HTTP_{response.status_code}")
+        raise status_error(response)
     return response.json()
 
 
@@ -498,7 +505,7 @@ def _history_stamps(body):
 def _flux(http, root, headers, params, query):
     response = http.request("POST", f"{root}/api/v2/query", headers=headers, params=params, data=query)
     if response.status_code != 200:
-        raise PollError(f"HTTP_{response.status_code}")
+        raise status_error(response)
     return response.text
 
 

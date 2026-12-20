@@ -15,7 +15,7 @@ from apps.commondata.collector.schedule import cycle
 LOCK_KEY = 118102
 
 
-def dispatch_due(connection, *, now=None, environ=None, registry=None, log=None, transport=None, sleep=None, prober=None):
+def dispatch_due(connection, *, now=None, environ=None, registry=None, log=None, transport=None, sleep=None, prober=None, clock=None):
     """Poll due integrations unless another dispatch already holds the overlap lock."""
     now = now or datetime.now(timezone.utc)
     if not _try_lock(connection):
@@ -32,6 +32,7 @@ def dispatch_due(connection, *, now=None, environ=None, registry=None, log=None,
             transport=transport,
             sleep=sleep,
             prober=prober,
+            clock=clock,
         )
     finally:
         _unlock(connection)

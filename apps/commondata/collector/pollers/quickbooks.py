@@ -10,6 +10,7 @@ from decimal import Decimal
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from apps.commondata.collector.errors import NotConfigured, PollError
+from apps.commondata.collector.http import status_error
 from apps.commondata.collector.stage import Outcome, Record
 
 from .common import setting
@@ -57,7 +58,7 @@ def _query(http, url, headers, entity, order, where="", *, realm):
         statement = f"SELECT * FROM {entity}{where} ORDERBY {order} STARTPOSITION {start} MAXRESULTS {PAGE_SIZE}"
         response = http.request("GET", url, headers=headers, params={"query": statement, "minorversion": MINOR_VERSION})
         if response.status_code != 200:
-            raise PollError(f"HTTP_{response.status_code}")
+            raise status_error(response)
         payload = response.json(parse_float=Decimal)
         if not isinstance(payload, dict) or "Fault" in payload:
             raise PollError("invalid_response")

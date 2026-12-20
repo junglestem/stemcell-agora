@@ -5,9 +5,16 @@ A row is due when it is enabled and it has no ``due_at`` yet or that time has pa
 failure does not stop the others. ``target_scope`` is the upstream account, site, or project the
 row may publish; staging drops anything else before it assigns visibility. Tokens and session
 cookies issued during the poll join the environment credentials in the persistence guard.
+
+A 429 waits. ``due_at`` is at least the server's ``Retry-After`` or ``RateLimit-Reset``, and that
+wait doubles while the streak continues, instead of the row returning at ``cadence_seconds``.
+``rate_limit_per_minute``, when set, is the minimum gap between requests inside the cycle.
+Requests stay serial. ``concurrency_limit`` is a ceiling the poll already meets by doing one
+request at a time; it is not a fan-out.
 """
 import inspect
 import json
+import math
 from datetime import timedelta
 
 from django.db import transaction
@@ -22,15 +29,37 @@ from apps.commondata.collector.stage import Outcome, Record, stage_records
 
 LOAD = """
     SELECT i.integration_key, i.enabled, i.cadence_seconds, i.timeout_seconds, i.credential_env, i.settings,
-           i.org_node_id::text, i.rbac_domain, i.public, i.target_scope,
+           i.org_node_id::text, i.rbac_domain, i.public, i.target_scope, i.rate_limit_per_minute,
            s.due_at, s.cursor, s.consecutive_failures
     FROM public.collector_integration i
     LEFT JOIN public.collector_state s ON s.integration_key = i.integration_key
     ORDER BY i.integration_key
 """
 
+# Repeated throttles lengthen the wait until a day, and never shorter than the server's own hint.
+BACKOFF_CAP_SECONDS = 24 * 3600
 
-def cycle(connection, *, now, environ, registry, transport=None, sleep=None, prober=None, log=None):
+
+def throttle_after(error_class, retry_after):
+    """The wait a failure imposes, or ``None`` when the row should come back at its cadence."""
+    if retry_after is not None:
+        return retry_after
+    if error_class == "HTTP_429" or (isinstance(error_class, str) and error_class.endswith("_429")):
+        return 0
+    return None
+
+
+def backoff_seconds(cadence, failures, retry_after):
+    """Cadence for an ordinary failure. A throttle waits at least the server hint, then doubles."""
+    if retry_after is None:
+        return cadence
+    base = max(int(cadence), int(math.ceil(retry_after)))
+    shift = min(max(int(failures), 1) - 1, 16)
+    grown = base * (2 ** shift)
+    return min(grown, max(BACKOFF_CAP_SECONDS, base))
+
+
+def cycle(connection, *, now, environ, registry, transport=None, sleep=None, prober=None, log=None, clock=None):
     """Poll every due integration once. Returns whether any integration was attempted."""
     with connection.cursor() as cursor:
         cursor.execute(LOAD)
@@ -44,7 +73,10 @@ def cycle(connection, *, now, environ, registry, transport=None, sleep=None, pro
             continue
         attempted = True
         try:
-            _attempt(connection, row, now=now, environ=environ, registry=registry, transport=transport, sleep=sleep, prober=prober, log=log)
+            _attempt(
+                connection, row, now=now, environ=environ, registry=registry, transport=transport,
+                sleep=sleep, prober=prober, log=log, clock=clock,
+            )
         except Exception as exc:
             # Recording the failure can itself fail. The other rows and the heartbeat still run.
             if log:
@@ -75,9 +107,10 @@ def _integration(raw):
         "rbac_domain": raw[7],
         "public": bool(raw[8]),
         "target_scope": _json(raw[9]) or {},
-        "due_at": raw[10],
-        "cursor": _json(raw[11]),
-        "failures": raw[12] or 0,
+        "rate_limit_per_minute": raw[10],
+        "due_at": raw[11],
+        "cursor": _json(raw[12]),
+        "failures": raw[13] or 0,
         "secrets": [],
     }
 
@@ -100,7 +133,7 @@ def _credentials(names, environ):
     return found
 
 
-def _attempt(connection, row, *, now, environ, registry, transport, sleep, prober, log):
+def _attempt(connection, row, *, now, environ, registry, transport, sleep, prober, log, clock):
     key = row["key"]
     with transaction.atomic(using=connection.alias):
         with connection.cursor() as cursor:
@@ -110,7 +143,11 @@ def _attempt(connection, row, *, now, environ, registry, transport, sleep, probe
             )
             run_id = cursor.fetchone()[0]
     timeout = (min(5, row["timeout"]), row["timeout"])
-    http = Http(transport=transport, timeout=timeout)
+    rate = row["rate_limit_per_minute"]
+    http = Http(
+        transport=transport, timeout=timeout,
+        min_interval=(60 / rate) if rate else 0, sleep=sleep, clock=clock,
+    )
     names = (*CLIENT_ENV, KEY_ENV) if key == "quickbooks" else row["credential_env"]
     credentials = _credentials(names, environ)
     row["secrets"] = secret_values(credentials)
@@ -159,6 +196,7 @@ def _attempt(connection, row, *, now, environ, registry, transport, sleep, probe
                     store_error=True,
                     # Failed polls still append history. Only a settled run records what it staged.
                     staged_observations=staged if not failed and isinstance(staged, int) else None,
+                    retry_after=throttle_after(error_class, getattr(outcome, "retry_after", None)) if failed else None,
                 )
     except Exception as exc:
         _finish(
@@ -189,6 +227,7 @@ def _fail(connection, row, run_id, now, exc, log):
                 cursor, row, run_id, now, outcome="failed", error_class=exc.error_class,
                 failures=row["failures"] + 1, success_at=None, store_success=False,
                 cursor_value=None, store_cursor=False, store_error=True,
+                retry_after=throttle_after(exc.error_class, exc.retry_after),
             )
     if log:
         log(f"collector {row['key']} failed {exc.error_class}")
@@ -200,9 +239,9 @@ def _finish(connection, row, run_id, now, **fields):
             _finish_cursor(cursor, row, run_id, now, **fields)
 
 
-def _finish_cursor(cursor, row, run_id, now, *, outcome, error_class, failures, success_at, store_success, cursor_value, store_cursor, store_error, staged_observations=None):
+def _finish_cursor(cursor, row, run_id, now, *, outcome, error_class, failures, success_at, store_success, cursor_value, store_cursor, store_error, staged_observations=None, retry_after=None):
     secrets = row.get("secrets") or []
-    due = now + timedelta(seconds=row["cadence"])
+    due = now + timedelta(seconds=backoff_seconds(row["cadence"], failures, retry_after))
     if error_class:
         error_class = guard_text(error_class, secrets) or "redacted"
     if store_cursor:

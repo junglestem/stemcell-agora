@@ -7,7 +7,8 @@ from unittest.mock import patch
 from django.test import SimpleTestCase
 
 from apps.commondata.collector.errors import NotConfigured, PollError
-from apps.commondata.collector.http import Http, Response
+from apps.commondata.collector.http import Http, Response, status_error, throttle_wait
+from apps.commondata.collector.schedule import backoff_seconds
 from apps.commondata.collector.project import guard, guard_text
 from apps.commondata.collector.scope import scope_allows
 from apps.commondata.collector.pollers import (
@@ -58,6 +59,39 @@ class RedactTests(SimpleTestCase):
         self.assertEqual(payload["txt"], "token-looking")
         self.assertIsNone(payload["password"])
         self.assertNotIn("sekrit", json.dumps(payload))
+
+
+class ThrottleTests(SimpleTestCase):
+    def test_retry_after_and_the_window_reset_both_count(self):
+        self.assertEqual(throttle_wait({"Retry-After": "90", "RateLimit-Reset": "30"}), 90)
+        self.assertEqual(throttle_wait({"ratelimit-reset": "1399"}), 1399)
+        self.assertIsNone(throttle_wait({"Retry-After": "soon"}))
+        self.assertEqual(status_error(Response(429, b"")).retry_after, 0)
+        missed = status_error(Response(500, b""))
+        self.assertEqual(missed.error_class, "HTTP_500")
+        self.assertIsNone(missed.retry_after)
+
+    def test_the_wait_doubles_while_the_throttle_streak_continues(self):
+        self.assertEqual(backoff_seconds(300, 1, None), 300)
+        self.assertEqual(backoff_seconds(300, 4, None), 300)
+        self.assertEqual([backoff_seconds(300, failures, 600) for failures in (1, 2, 3)], [600, 1200, 2400])
+        self.assertEqual(backoff_seconds(300, 1, 100000), 100000)
+
+    def test_the_client_spreads_calls_across_the_interval(self):
+        clock = {"t": 0.0}
+        pauses = []
+
+        def sleep(seconds):
+            pauses.append(seconds)
+            clock["t"] += seconds
+
+        http = Http(
+            transport=lambda method, url, **kwargs: Response(200, b"{}"),
+            min_interval=2, sleep=sleep, clock=lambda: clock["t"],
+        )
+        for _ in range(3):
+            http.request("GET", "https://example.test/a")
+        self.assertEqual(pauses, [2, 2])
 
 
 class TransportSecurityTests(SimpleTestCase):
@@ -649,6 +683,16 @@ class GoDaddyTests(SimpleTestCase):
         self.assertEqual(paused, [godaddy.PACE_SECONDS])
         self.assertTrue(any(record.dataset == "dns_record" and record.payload["type"] == "TXT" for record in outcome.records))
         self.assertTrue(any(record.source_record == "example.com" for record in outcome.records))
+
+    def test_a_429_keeps_the_server_wait_and_stops_the_cycle(self):
+        def handler(method, url, kwargs):
+            self.assertTrue(url.endswith("/v1/domains"))
+            return 429, "", {"headers": {"Retry-After": "90", "RateLimit-Reset": "30"}}
+
+        with self.assertRaises(PollError) as caught:
+            run(godaddy.poll, {"GODADDY_API_KEY": "key", "GODADDY_API_SECRET": "secret"}, {}, handler)
+        self.assertEqual(caught.exception.error_class, "HTTP_429")
+        self.assertEqual(caught.exception.retry_after, 90)
 
 
 class PorkbunTests(SimpleTestCase):

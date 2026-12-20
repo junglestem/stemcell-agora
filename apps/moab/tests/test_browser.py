@@ -438,11 +438,13 @@ class ShellBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
             page.get_by_role("button", name="Present full screen").click()
             page.wait_for_function("""() => {
                 const stage = document.fullscreenElement || document.querySelector(".board-stage.board-stage-present");
-                const frame = stage && stage.querySelector(".board-stage-frame");
+                const frame = stage?.querySelector(".board-stage-frame");
                 if (!frame) return false;
                 const box = frame.getBoundingClientRect();
-                return box.height > 40 && Math.abs(box.width / box.height - 16 / 9) < 0.08;
+                return box.x === 0 && box.y === 0
+                    && box.width === window.innerWidth && box.height === window.innerHeight;
             }""")
+            expect(page.get_by_role("cell", name="Ada", exact=True).first).to_be_in_viewport()
             expect(page.get_by_role("switch", name="Rotate pages")).to_have_count(0)
             page.locator(".board-close").click()
             page.wait_for_function("() => !document.fullscreenElement && !document.querySelector('.board-stage-present')")
@@ -537,6 +539,7 @@ class ShellBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
             scope.get_by_role("button", name="Wallboard", exact=True).click()
             kiosk = page.locator(".board-stage[data-kiosk]")
             expect(kiosk).to_be_visible()
+            expect(kiosk.locator(".board-view")).to_have_css("overflow-y", "hidden")
             expect(page.locator("#thread")).to_be_hidden()
             kiosk.get_by_role("button", name="Present full screen").click()
             expect(page.locator("body")).to_have_class(re.compile(r"board-kiosk"))
@@ -615,6 +618,107 @@ class ShellBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
             expect(board).to_have_attribute("data-rows-per-page", "1")
             self.assertFalse(any("Maximum update depth" in item or "Too many re-renders" in item for item in page_errors), page_errors)
             page.evaluate("() => document.documentElement.classList.remove('board-threshold')")
+            browser.close()
+
+    def test_repository_board_scrolls_inline_and_reflows_in_fullscreen(self):
+        from playwright.sync_api import expect, sync_playwright
+
+        from apps.moab.components.validate import manifest_for
+
+        world = World()
+        call_command("seed_collector_config", org_node_id=world.acme_root.pk, verbosity=0)
+        with connections[settings.AGORA_DB_ALIAS].cursor() as cursor:
+            cursor.execute("UPDATE collector_integration SET enabled = true WHERE integration_key = 'github'")
+        self.enterContext(patch("apps.moab.entry.integrations.available", return_value=[
+            {"key": "github", "description": "Test integration"},
+        ]))
+        self.client.force_login(world.olive)
+        session = self.client.cookies[settings.SESSION_COOKIE_NAME]
+        repos = [{"name": f"repo-{i:02}", "branch": "main"} for i in range(17)]
+        payload = {
+            "shape": "board",
+            "source": "integration",
+            "lang": '\n'.join([
+                'root = Dashboard([filters, section])',
+                'filters = FilterBar([branch_filter])',
+                'branch_filter = SelectFilter("repos", "branch", "Default Branch")',
+                'section = Section("GitHub", [row])',
+                'row = Row([repositories, branches])',
+                'repositories = Card("Repositories", [repo_table], "half", "GitHub repositories staged by the collector")',
+                'branches = Card("Branches", [branch_table], "half")',
+                'repo_table = Table("repos", [name])',
+                'branch_table = Table("repos", [branch])',
+                'name = Column("name", "Repository")',
+                'branch = Column("branch", "Branch")',
+            ]),
+            "manifest": manifest_for(None, surface="integration"),
+            "datasets": {"repos": {
+                "fields": [{"name": field, "type": "text"} for field in ("name", "branch")],
+                "rows": repos,
+                "total": len(repos),
+                "source": {"mode": "live", "state": "ok", "outcome": "matched"},
+            }},
+        }
+
+        with sync_playwright() as playwright:
+            browser = playwright.chromium.launch(executable_path=which("google-chrome"), args=["--no-sandbox"])
+            page = browser.new_page(viewport={"width": 1440, "height": 480})
+            page.context.add_cookies([{"name": session.key, "value": session.value, "url": self.live_server_url}])
+            page.goto(f"{self.live_server_url}/monitor/analytics/")
+            page.route("**/ask/query", lambda route: route.fulfill(json=payload))
+            page.locator("#open-scope").click()
+            scope = page.locator("#scope-card")
+            scope.locator('#selector-integrations [data-key="github"]').click()
+            scope.get_by_role("button", name="Close scope").click()
+            question = page.get_by_role("textbox", name="Question")
+            question.fill("Show repos")
+            with page.expect_request("**/ask/query") as request:
+                question.press("Enter")
+            self.assertEqual(request.value.post_data_json["integration"], "github")
+            stage = page.get_by_role("region", name="Board", exact=True)
+            canvas = stage.locator(".canvas")
+            table = stage.get_by_role("region", name="Repositories", exact=True)
+            expect(stage.get_by_text("Default Branch", exact=True)).to_be_visible()
+            expect(table.get_by_role("cell", name="repo-00")).to_have_count(1)
+
+            dock = page.locator("#dock")
+            dock_box = dock.bounding_box()
+            expect(canvas).to_have_css("overflow-y", "auto")
+            last_row = table.get_by_role("cell", name="repo-09")
+            canvas.hover()
+            page.mouse.wheel(0, 2000)
+            expect(last_row).to_be_in_viewport()
+            self.assertGreater(canvas.evaluate("el => el.scrollTop"), 0)
+            self.assertEqual(dock.bounding_box(), dock_box)
+            table.get_by_role("button", name="Next", exact=True).click()
+            table.get_by_role("cell", name="repo-16").scroll_into_view_if_needed()
+            expect(table.get_by_role("cell", name="repo-16")).to_be_in_viewport()
+
+            # Use the existing fallback at phone width to exercise both presentation paths.
+            for width, height in [(1440, 480), (390, 700)]:
+                with self.subTest(width=width):
+                    page.set_viewport_size({"width": width, "height": height})
+                    if width == 390:
+                        stage.evaluate("el => { el.requestFullscreen = undefined; }")
+                    stage.get_by_role("button", name="Present full screen").click()
+                    expect(stage.locator(".board-close")).to_be_visible()
+                    frame = stage.locator(".board-stage-frame")
+                    self.assertEqual(frame.bounding_box(), {"x": 0, "y": 0, "width": width, "height": height})
+                    last_repo = table.get_by_role("cell", name="repo-16")
+                    last_repo.scroll_into_view_if_needed()
+                    expect(last_repo).to_be_in_viewport()
+                    branches = stage.get_by_role("region", name="Branches", exact=True)
+                    repo_box, branch_box = table.bounding_box(), branches.bounding_box()
+                    if width == 390:
+                        self.assertEqual(repo_box["x"], branch_box["x"])
+                        self.assertGreaterEqual(branch_box["y"], repo_box["y"] + repo_box["height"])
+                        branches.get_by_role("cell", name="main", exact=True).last.scroll_into_view_if_needed()
+                        expect(branches.get_by_role("cell", name="main", exact=True).last).to_be_in_viewport()
+                    else:
+                        self.assertEqual(repo_box["y"], branch_box["y"])
+                        self.assertGreater(branch_box["x"], repo_box["x"])
+                    stage.locator(".board-close").click()
+                    expect(stage.locator(".board-close")).to_be_hidden()
             browser.close()
 
     def test_smart_board_editor_back_and_shared_version_dropdown(self):

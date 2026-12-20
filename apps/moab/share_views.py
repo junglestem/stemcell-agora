@@ -17,6 +17,7 @@ from .components import services as registry
 from .document_views import scope_for
 from .query_views import _owned_pin, render_pin
 from .services import entitled
+from .share_payload import present_datasets
 
 TOKEN = re.compile(r"[A-Za-z0-9_-]{43}")
 
@@ -66,7 +67,9 @@ def _public_context(token):
         if isinstance(node, registry.Call) and node.name in descriptors
     }
     # Layout edits can remove a widget while its original query is still stored on the pin.
-    canvas["datasets"] = {key: data for key, data in payload["datasets"].items() if key.partition("|")[0] in aliases}
+    # What remains is shaped to the widgets on the board: a count tile does not carry the records it counted.
+    kept = {key: data for key, data in payload["datasets"].items() if key.partition("|")[0] in aliases}
+    canvas["datasets"] = present_datasets(canvas["lang"], kept)
     canvas["controls"] = {"params": payload.get("controls", {}).get("params", {})}
     return {"title": pin.title, "canvas": canvas, "refresh_url": reverse("shell:shared_pin", args=[token])}
 

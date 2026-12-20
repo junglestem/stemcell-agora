@@ -1,6 +1,11 @@
+import tempfile
+from datetime import timedelta
 from io import StringIO
+from pathlib import Path
 from unittest.mock import patch
 from urllib.parse import urlsplit
+
+from gunicorn.config import Config
 
 from django.core.management import call_command
 from django.db import connection
@@ -11,6 +16,7 @@ from apps.access import services as access
 from apps.commondata.collector.stage import Record
 from apps.moab.boards.models import Pin, PinnedViewShare
 from apps.moab.read_models import staged
+from config.sharelog import ShareLogger
 from config.testkit import World, member
 
 from .test_ask_158 import HOST, _stage
@@ -129,6 +135,71 @@ class SharedPinTests(TestCase):
         self.assertEqual(self.owner_client.post(reverse("shell:pin_remove", args=[self.pin.pk])).status_code, 200)
         self.assertEqual(self.anonymous.get(path).status_code, 404)
         self.assertTrue(access.AuditEntry.objects.filter(action="pinned_view_share.revoke", actor=self.owner).exists())
+
+    def _access_lines(self, *paths):
+        """The line Gunicorn's default access log would write for each path, through the deployed logger."""
+        access_path = Path(tempfile.mkstemp(prefix="share-access-")[1])
+        error_path = Path(tempfile.mkstemp(prefix="share-error-")[1])
+        cfg = Config()
+        cfg.set("accesslog", str(access_path))
+        cfg.set("errorlog", str(error_path))
+        logger = ShareLogger(cfg)
+        try:
+            for path, status in paths:
+                logger.access(type("Resp", (), {"status": status, "sent": 40, "headers": []})(), [], {
+                    "REMOTE_ADDR": "10.0.0.8", "REQUEST_METHOD": "GET", "RAW_URI": path,
+                    "SERVER_PROTOCOL": "HTTP/1.1", "PATH_INFO": path, "QUERY_STRING": "",
+                    "HTTP_REFERER": "-", "HTTP_USER_AGENT": "pinned-share",
+                }, timedelta(milliseconds=2))
+            for handler in logger.access_log.handlers:
+                handler.flush()
+            return access_path.read_text()
+        finally:
+            for log in (logger.access_log, logger.error_log):
+                for handler in list(log.handlers):
+                    handler.close()
+                    log.removeHandler(handler)
+            access_path.unlink(missing_ok=True)
+            error_path.unlink(missing_ok=True)
+
+    def test_count_only_share_keeps_the_count_and_omits_records(self):
+        self.pin.spec = {"keys": "github", "queries": [
+            {"id": "repos", "entity": "repository", "select": ["name", "description"]},
+        ], "lang": 'root = Stack([s])\ns = StatTile("Repositories", "repos", "count")', "summary": ""}
+        self.pin.save(update_fields=["spec"])
+        path = self._enable()
+        token = path.strip("/").split("/")[-1]
+        names = [f"zz-private-row-9f3c-{suffix}" for suffix in ("a", "b", "c")]
+        notes = [f"zz-private-note-9f3c-{suffix}" for suffix in ("a", "b", "c")]
+        self._stage_repos(list(zip(names, notes, strict=True)) + [("zz-other-secret-9f3c", "zz-other-note-9f3c",)])
+        with (
+            patch.object(staged, "connections", {"moab_ro": connection}),
+            patch.object(staged.shared, "connections", {"default": connection, "moab_ro": connection}),
+            patch("django.db.transaction.connections", {"default": connection, "moab_ro": connection}),
+        ):
+            page = self.anonymous.get(path)
+            fragment = self.anonymous.get(path, HTTP_HX_REQUEST="true")
+        for response in (page, fragment):
+            self.assertEqual(response.status_code, 200)
+            for secret in (*names, *notes, "zz-other-secret-9f3c", "zz-other-note-9f3c"):
+                self.assertNotContains(response, secret)
+            data = response.context["canvas"]["datasets"]["repos"]
+            self.assertEqual(data["rows"], [])
+            self.assertEqual(data["figures"]["count|"], [{"currency": "", "value": "3", "rows": 3}])
+        lines = self._access_lines((path, "200"), (path, "200"), (path, "404"), (f"/s/{'nope'}/", "404"))
+        self.assertNotIn(token, lines)
+        self.assertNotIn("nope", lines)
+        self.assertIn("GET /s/[redacted]/ HTTP/1.1", lines)
+
+    def _stage_repos(self, rows):
+        records = []
+        for index, (name, note) in enumerate(rows):
+            account = "other" if name.startswith("zz-other-") else "junglestem"
+            records.append(Record("repository", f"row-{index}", {
+                "name": name, "description": note, "full_name": f"{account}/row-{index}",
+                "default_branch": "main", "private": True, "owner": {"login": account},
+            }, scope={"account": account}))
+        _stage("github", records)
 
     def test_enable_rolls_back_if_audit_write_fails(self):
         with patch("apps.moab.boards.sharing.access.record_audit", side_effect=RuntimeError), self.assertRaises(RuntimeError):

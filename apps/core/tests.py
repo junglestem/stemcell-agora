@@ -90,14 +90,33 @@ class StatTableTests(SimpleTestCase):
         from pathlib import Path
 
         css = Path(settings.BASE_DIR, "apps/core/static/core/shell.css").read_text()
+        base = Path(settings.BASE_DIR, "apps/core/static/core/base.css").read_text()
         block = css[css.index("/* E15/E16:"):]
-        self.assertIn("font-size: 48px", block)
-        self.assertIn("line-height: 56px", block)
+        self.assertIn("font-size: var(--type-48)", block)
+        self.assertIn("line-height: var(--leading-48)", block)
+        self.assertIn("--type-48: 48px", base)
+        self.assertIn("--leading-48: 56px", base)
+        self.assertIn("font-variant-numeric: tabular-nums", block)
         self.assertIn("border-radius: 12px", block)
         self.assertIn("background: var(--bubble)", block)
         self.assertIn("border-inline: 0", block)
         self.assertIn("border-radius: 0", block[block.index(".stat-table-page"):])
         self.assertNotIn("nth-child(even)", block)
+
+    def test_signed_in_type_uses_the_measured_plaid_scale(self):
+        from pathlib import Path
+
+        base = Path(settings.BASE_DIR, "apps/core/static/core/base.css").read_text()
+        shell = Path(settings.BASE_DIR, "apps/core/static/core/shell.css").read_text()
+        for step in ("12/16", "14/20", "16/24", "18/24", "20/28", "24/32", "48/56", "60/72"):
+            size, leading = step.split("/")
+            self.assertIn(f"--type-{size}: {size}px", base)
+            self.assertIn(f"--leading-{size}: {leading}px", base)
+        signed = shell.split(".app-signed-in {\n  background:", 1)[1].split("}", 1)[0]
+        self.assertIn("font-size: var(--type-14)", signed)
+        self.assertIn("line-height: var(--leading-14)", signed)
+        self.assertNotRegex(shell, r"font-size:\s*\d+px")
+        self.assertIn("font-feature-settings:\"tnum\"", base)
 
 
 class PersonInitialTests(SimpleTestCase):

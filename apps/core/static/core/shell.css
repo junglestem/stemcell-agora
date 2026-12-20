@@ -30,8 +30,8 @@
 .app-signed-in {
   background: var(--bg);
   color: var(--text);
-  font-size: 16px;
-  line-height: 24px;
+  font-size: var(--type-14);
+  line-height: var(--leading-14);
   --card-shadow: 0 1px 2px var(--shadow-ink);
   --button-shadow: inset 0 1px 1px rgba(255, 255, 255, .24), 0 1px 2px var(--button-shadow-ink, var(--shadow-ink));
   /* Person tile stays pale in every theme. Its hue is the active accent; the tenant tile keeps the accent fill. */
@@ -47,21 +47,22 @@
 }
 .app-signed-in .page a:hover { color: var(--accent-hover, var(--accent)); }
 .app-signed-in :focus-visible { outline-color: var(--focus-ring); }
-.app-signed-in h1 { font-size: 48px; line-height: 56px; font-weight: 650; letter-spacing: 0; }
+.app-signed-in h1 { font-size: var(--type-48); line-height: var(--leading-48); font-weight: 650; letter-spacing: 0; }
 /* Moab component sheets load before the shared shell. */
 .app-signed-in h2:not(:where(
   .moab-b-section-head *, .moab-title *, .board-screen-heading *, .help-bar *, .guide *, .help-doc *
-)) { font-size: 24px; line-height: 32px; font-weight: 600; }
-.app-signed-in h3:not(:where(.moab-b-card-head *, .guide-system *, .help-doc *, .board-title)) { font-size: 20px; line-height: 28px; font-weight: 600; }
+)) { font-size: var(--type-24); line-height: var(--leading-24); font-weight: 600; }
+.app-signed-in h3:not(:where(.moab-b-card-head *, .guide-system *, .help-doc *, .board-title)) { font-size: var(--type-20); line-height: var(--leading-20); font-weight: 600; }
 .app-signed-in .crumbs, .app-signed-in :is(.row, .stack) > label {
-  font-size: 14px;
-  line-height: 20px;
+  font-size: var(--type-14);
+  line-height: var(--leading-14);
 }
 .app-signed-in .crumbs a { color: inherit; }
-.app-signed-in .page table:not(:where(.moab-table, .moab-chart-table *)) { font-size: 14px; line-height: 20px; }
+.app-signed-in .page table:not(:where(.moab-table, .moab-chart-table *)) { font-size: var(--type-14); line-height: var(--leading-14); }
 .app-signed-in .page th:not(:where(.moab-table *, .moab-chart-table *)) {
   color: var(--text);
   font-size: inherit;
+  line-height: inherit;
   font-weight: 600;
   letter-spacing: 0;
   text-transform: none;
@@ -103,8 +104,8 @@
 ) {
   min-height: 32px;
   padding: 4px 12px;
-  font-size: 14px;
-  line-height: 20px;
+  font-size: var(--type-14);
+  line-height: var(--leading-14);
   font-weight: 600;
 }
 .app-signed-in :is(.page, .shell-detail, .shell-search) button:where(:not([class])) {
@@ -125,8 +126,8 @@
   padding: 2px 8px;
   background: var(--bubble);
   border: 0;
-  font-size: 12px;
-  line-height: 16px;
+  font-size: var(--type-12);
+  line-height: var(--leading-12);
   font-weight: 600;
 }
 .app-signed-in td .badge:is(.ok, .off) { text-transform: uppercase; }
@@ -221,7 +222,8 @@ details[open] > summary > .shell-chevron svg { transform: rotate(180deg); }
 }
 .shell-identity { display: flex; align-items: center; gap: 12px; padding: 12px; border-bottom: 1px solid var(--line); overflow-wrap: anywhere; }
 .shell-identity strong { font-weight: 700; }
-.shell-identity small { display: block; color: var(--muted); font-weight: 400; }
+.shell-identity small { display: block; color: var(--muted); font-size: var(--type-12); line-height: var(--leading-12); font-weight: 400; }
+.app-signed-in small { font-size: var(--type-12); line-height: var(--leading-12); }
 .shell-profile a, .shell-profile button {
   display: flex;
   align-items: center;
@@ -258,8 +260,6 @@ details[open] > summary > .shell-chevron svg { transform: rotate(180deg); }
   padding-inline: 28px;
   min-height: 48px;
   padding-block: 8px;
-  font-size: 16px;
-  line-height: 24px;
   font-weight: 400;
 }
 /* Each child starts 16px past its parent label (20px glyph + 12px gap). */
@@ -371,8 +371,8 @@ details[open] > summary > .shell-chevron svg { transform: rotate(180deg); }
   display: block;
   min-width: 0;
   overflow: hidden;
-  font-size: 12px;
-  line-height: 15px;
+  font-size: var(--type-12);
+  line-height: var(--leading-12);
 }
 [data-collapsed] .shell-identity strong {
   display: -webkit-box;
@@ -394,8 +394,8 @@ details[open] > summary > .shell-chevron svg { transform: rotate(180deg); }
   min-width: 0;
   min-height: 44px;
   padding: 4px 2px;
-  font-size: 12px;
-  line-height: 14px;
+  font-size: var(--type-12);
+  line-height: var(--leading-12);
   text-align: center;
 }
 [data-collapsed] .shell-profile a span,
@@ -415,7 +415,7 @@ details[open] > summary > .shell-chevron svg { transform: rotate(180deg); }
 @media (max-width: 640px) {
   .app-signed-in:not([data-collapsed]) { grid-template-columns: min(220px, 55vw) minmax(0, 1fr); }
   .app-signed-in > .page { padding: 16px; }
-  .app-signed-in h1 { font-size: 24px; line-height: 32px; }
+  .app-signed-in h1 { font-size: var(--type-24); line-height: var(--leading-24); }
 }
 .shell-detail {
   inset: 0 0 0 auto;
@@ -458,14 +458,14 @@ details[open] > summary > .shell-chevron svg { transform: rotate(180deg); }
   background: transparent;
   box-shadow: none;
   color: var(--text);
-  font-size: 20px;
-  line-height: 1;
+  font-size: var(--type-20);
+  line-height: var(--leading-20);
 }
 .app-frame .shell-dismiss:hover,
 .app-signed-in .abos-dropdown-close:hover,
 .app-signed-in .abos-dropdown-close:focus-visible { color: var(--accent); }
 .shell-dismiss svg { width: 18px; height: 18px; }
-.shell-detail h2 { font-size: 24px; }
+.shell-detail h2 { font-size: var(--type-24); line-height: var(--leading-24); }
 @media (prefers-reduced-motion: reduce) { .shell-detail { transition: none; } }
 #appearance-settings { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; }
 
@@ -503,8 +503,8 @@ details[open] > summary > .shell-chevron svg { transform: rotate(180deg); }
   color: var(--muted);
   box-shadow: none;
   font: inherit;
-  font-size: 14px;
-  line-height: 20px;
+  font-size: var(--type-14);
+  line-height: var(--leading-14);
   text-align: start;
   cursor: pointer;
 }
@@ -555,8 +555,8 @@ details[open] > summary > .shell-chevron svg { transform: rotate(180deg); }
   padding: 8px 4px 8px 14px;
 }
 .app-signed-in .abos-dropdown-title {
-  font-size: 16px;
-  line-height: 24px;
+  font-size: var(--type-16);
+  line-height: var(--leading-16);
   font-weight: 700;
 }
 .app-signed-in .abos-dropdown-options {
@@ -568,8 +568,8 @@ details[open] > summary > .shell-chevron svg { transform: rotate(180deg); }
 .app-signed-in .abos-dropdown-group-label {
   padding: 10px 14px 4px;
   color: var(--muted);
-  font-size: 12px;
-  line-height: 16px;
+  font-size: var(--type-12);
+  line-height: var(--leading-12);
   font-weight: 600;
 }
 .app-signed-in .abos-dropdown-option {
@@ -581,8 +581,8 @@ details[open] > summary > .shell-chevron svg { transform: rotate(180deg); }
   padding: 12px 14px;
   border-radius: 8px;
   color: var(--text);
-  font-size: 14px;
-  line-height: 20px;
+  font-size: var(--type-14);
+  line-height: var(--leading-14);
   cursor: pointer;
 }
 .app-signed-in .abos-dropdown-option[aria-disabled="true"] { opacity: .55; cursor: not-allowed; }
@@ -610,8 +610,8 @@ details[open] > summary > .shell-chevron svg { transform: rotate(180deg); }
   box-shadow: none;
   color: var(--text);
   font: inherit;
-  font-size: 14px;
-  line-height: 20px;
+  font-size: var(--type-14);
+  line-height: var(--leading-14);
   font-weight: 400;
   text-align: start;
   cursor: pointer;
@@ -699,7 +699,8 @@ details[open] > summary > .shell-chevron svg { transform: rotate(180deg); }
   background: var(--accent-fill);
   color: var(--on-accent);
   cursor: pointer;
-  font-size: 14px;
+  font-size: var(--type-14);
+  line-height: var(--leading-14);
   font-weight: 600;
   text-decoration: none;
 }
@@ -844,8 +845,8 @@ details.list-create > summary::-webkit-details-marker { display: none; }
   align-items: center;
   gap: 8px;
   margin: 0;
-  font-size: 24px;
-  line-height: 32px;
+  font-size: var(--type-24);
+  line-height: var(--leading-24);
   font-weight: 650;
 }
 .stat-section-info { display: inline-flex; color: var(--muted); }
@@ -904,15 +905,15 @@ details.list-create > summary::-webkit-details-marker { display: none; }
   align-items: center;
   gap: 8px;
   color: var(--muted);
-  font-size: 14px;
-  line-height: 20px;
+  font-size: var(--type-14);
+  line-height: var(--leading-14);
 }
 .stat-col-label svg { width: 16px; height: 16px; }
 .stat-col-value {
   margin: 8px 0 0;
   color: var(--text);
-  font-size: 48px;
-  line-height: 56px;
+  font-size: var(--type-48);
+  line-height: var(--leading-48);
   font-weight: 650;
   letter-spacing: 0;
   font-variant-numeric: tabular-nums;
@@ -920,15 +921,15 @@ details.list-create > summary::-webkit-details-marker { display: none; }
 .stat-table .list-card { margin-block: 0; }
 .stat-table-count {
   padding: 16px 16px 0;
-  font-size: 16px;
-  line-height: 24px;
+  font-size: var(--type-16);
+  line-height: var(--leading-16);
   font-weight: 650;
 }
 .app-signed-in .page .stat-table-card th {
   background: var(--bubble);
   color: var(--muted);
-  font-size: 12px;
-  line-height: 16px;
+  font-size: var(--type-12);
+  line-height: var(--leading-12);
   font-weight: 600;
 }
 .app-signed-in .page .stat-table-card :is(th, td) {
@@ -966,8 +967,8 @@ details.list-create > summary::-webkit-details-marker { display: none; }
 }
 .empty-state[hidden] { display: none; }
 .empty-state-badge svg { width: 24px; height: 24px; }
-:is(.app-frame, .app-signed-in) .empty-state .empty-state-heading { margin: 0; font-size: 20px; line-height: 28px; font-weight: 650; }
-.empty-state .empty-state-body { margin: 0; max-width: 36rem; color: var(--muted); font-size: 14px; line-height: 20px; }
+:is(.app-frame, .app-signed-in) .empty-state .empty-state-heading { margin: 0; font-size: var(--type-20); line-height: var(--leading-20); font-weight: 650; }
+.empty-state .empty-state-body { margin: 0; max-width: 36rem; color: var(--muted); font-size: var(--type-14); line-height: var(--leading-14); }
 .empty-state a.primary {
   display: inline-flex;
   align-items: center;
@@ -978,8 +979,8 @@ details.list-create > summary::-webkit-details-marker { display: none; }
   border-radius: var(--primary-button-radius);
   background: var(--accent-fill);
   color: var(--on-accent);
-  font-size: 14px;
-  line-height: 20px;
+  font-size: var(--type-14);
+  line-height: var(--leading-14);
   font-weight: 600;
   text-decoration: none;
 }

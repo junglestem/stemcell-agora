@@ -18,6 +18,15 @@
 :root {
   --primary-button-radius: 6px;
   --font-ui: Inter, "Segoe UI", -apple-system, BlinkMacSystemFont, Roboto, "Helvetica Neue", Arial, sans-serif;
+  /* Plaid measured type scale, size / line-height. Dense product text is 14/20. */
+  --type-12: 12px; --leading-12: 16px;
+  --type-14: 14px; --leading-14: 20px;
+  --type-16: 16px; --leading-16: 24px;
+  --type-18: 18px; --leading-18: 24px;
+  --type-20: 20px; --leading-20: 28px;
+  --type-24: 24px; --leading-24: 32px;
+  --type-48: 48px; --leading-48: 56px;
+  --type-60: 60px; --leading-60: 72px;
   color-scheme: light;
   --bg: oklch(99% .002 255);
   --panel: oklch(100% 0 0);
@@ -96,9 +105,9 @@ button.primary:hover { background:var(--accent-fill-hover); border-color:var(--a
 .brand-name { font-weight:600; }
 /* console components: tables, forms, badges. Out-of-scope controls are not rendered at all, so there is no disabled style. */
 h1 { font-size:clamp(2.25rem, 4vw, 3rem); line-height:1.1; letter-spacing:-.04em; margin:.25rem 0 1.5rem; } h2 { font-size:1.1rem; margin:1.4rem 0 .5rem; } h3 { font-size:1rem; margin:1rem 0 .4rem; }
-table { width:100%; border-collapse:collapse; font-size:.9rem; font-feature-settings:"tnum"; }
+table { width:100%; border-collapse:collapse; font-size:var(--type-14); line-height:var(--leading-14); font-feature-settings:"tnum"; }
 th, td { text-align:left; padding:.4rem .5rem; border-bottom:1px solid var(--line); vertical-align:top; }
-th { color:var(--muted); font-weight:500; font-size:.8rem; text-transform:uppercase; letter-spacing:.04em; }
+th { color:var(--muted); font-weight:500; font-size:var(--type-12); line-height:var(--leading-12); text-transform:uppercase; letter-spacing:.04em; }
 form.inline { display:inline; }
 .row { display:flex; flex-wrap:wrap; gap:.6rem; align-items:flex-end; margin:.5rem 0; }
 .row > label, .stack > label { display:flex; flex-direction:column; gap:.2rem; font-size:.8rem; color:var(--muted); }
@@ -109,8 +118,8 @@ input[type=email], input[type=password], input[type=number], select,
 textarea:not(:where(.feedback-form textarea)) {
   font:inherit; color:var(--text); background:var(--panel); border:1px solid var(--field-line); border-radius:9px; padding:.6rem .75rem; min-width:0; min-height:48px; max-width:100%; }
 input:focus-visible, select:focus-visible, textarea:focus-visible { border-color:var(--focus-ring); outline:1px solid var(--focus-ring); outline-offset:0; }
-.errorlist { color:var(--danger); list-style:none; padding:0; margin:.2rem 0; font-size:.85rem; }
-.badge { display:inline-block; padding:.05rem .45rem; border-radius:999px; border:1px solid var(--line); font-size:.75rem; color:var(--muted); }
+.errorlist { color:var(--danger); list-style:none; padding:0; margin:.2rem 0; font-size:var(--type-14); line-height:var(--leading-14); }
+.badge { display:inline-block; padding:.05rem .45rem; border-radius:999px; border:1px solid var(--line); font-size:var(--type-12); line-height:var(--leading-12); color:var(--muted); }
 .badge.ok { color:var(--ok); border-color:var(--ok); } .badge.off { color:var(--danger); border-color:var(--danger); }
 .tree { list-style:none; padding-left:1rem; margin:.2rem 0; } .tree > li { margin:.15rem 0; }
 .panel { border:1px solid var(--line); border-radius:8px; padding:1.25rem; margin:1.25rem 0; background:var(--panel); }

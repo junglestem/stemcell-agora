@@ -956,9 +956,9 @@ class ShellBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
             expect(board.locator(".moab-table th")).to_have_css("font-feature-settings", '"tnum"')
             expect(board.locator(".moab-table th")).to_have_css("padding-top", "4.8px")
             expect(board.locator(".moab-table th")).to_have_css("text-transform", "capitalize")
-            expect(board.locator(".moab-chart-table table")).to_have_css("font-size", "14.4px")
+            expect(board.locator(".moab-chart-table table")).to_have_css("font-size", "14px")
             expect(board.locator(".moab-chart-table th")).to_have_css("padding-top", "1.6px")
-            expect(board.locator("h2")).to_have_css("font-size", "19.2px")
+            expect(board.locator("h2")).to_have_css("font-size", "18px")
             browser.close()
 
     def test_nav_weights_glyphs_and_full_width_bands(self):

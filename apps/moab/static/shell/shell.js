@@ -346,6 +346,9 @@
       a.append(canvas);
       updateThread(() => {
         slot.replaceWith(a);
+        // Empty, unavailable, and unsupported answers are ordinary follow-ups: clear the
+        // pane-filling stage so a retained board does not keep overflow hidden (#202).
+        activateStage(null);
         draw(canvas, payload);
       });
       onBoard = null;

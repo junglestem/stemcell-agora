@@ -489,6 +489,47 @@ class ShellBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
             page.locator("#thread .board-stage").evaluate("el => el.style.minHeight = ''")
             page.locator("#analytics-results").evaluate("el => { el.scrollTop = 0; }")
 
+            # An unavailable follow-up also clears the active stage so overflow returns.
+            page.locator("#clear-board").click()
+            served["ask"] = dashboard(1)
+            question.fill("Board again")
+            question.press("Enter")
+            expect(page.locator(".moab-board")).to_be_visible()
+            self.assertEqual(page.locator("#thread .board-stage-active").count(), 1)
+            served["ask"] = {"outcome": "unavailable"}
+            question.fill("Unavailable follow-up")
+            question.press("Enter")
+            empty = page.locator("#thread article.a").last.locator(".empty-state")
+            expect(empty.get_by_role("heading", name="No data", exact=True)).to_be_visible()
+            self.assertGreaterEqual(page.locator("#thread .board-stage").count(), 1)
+            self.assertEqual(page.locator("#thread .board-stage-active").count(), 0)
+            page.locator("#thread .board-stage").evaluate("el => el.style.minHeight = '160vh'")
+            empty_scroll = page.evaluate("""() => {
+                const region = document.querySelector("#analytics-results");
+                const thread = document.querySelector("#thread");
+                const heading = [...region.querySelectorAll("h2, h3")].find((node) => node.textContent === "No data");
+                region.scrollTop = 0;
+                const before = region.scrollTop;
+                const delta = heading.getBoundingClientRect().top - region.getBoundingClientRect().top;
+                region.scrollTop += delta;
+                const box = heading.getBoundingClientRect();
+                const pane = region.getBoundingClientRect();
+                return {
+                    region: getComputedStyle(region).overflowY,
+                    thread: getComputedStyle(thread).overflowY,
+                    moved: region.scrollTop !== before,
+                    taller: region.scrollHeight > region.clientHeight + 8,
+                    seen: box.top >= pane.top - 1 && box.bottom <= pane.bottom + 1,
+                };
+            }""")
+            self.assertEqual(empty_scroll["region"], "auto")
+            self.assertNotEqual(empty_scroll["thread"], "hidden")
+            self.assertTrue(empty_scroll["taller"])
+            self.assertTrue(empty_scroll["moved"])
+            self.assertTrue(empty_scroll["seen"])
+            page.locator("#thread .board-stage").evaluate("el => el.style.minHeight = ''")
+            page.locator("#analytics-results").evaluate("el => { el.scrollTop = 0; }")
+
             # A pinned view's present mode is the kiosk: fullscreen, no composer, optional page rotation.
             page.locator("#open-scope").click()
             scope = page.locator("#scope-card")

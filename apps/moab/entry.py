@@ -90,7 +90,7 @@ def integration_mark(key):
 ABOS_MARK = {"name": "ABOS", "icon": "core/img/suite-agora.png", "on_dark": True}
 
 
-DISPLAY_THEMES = {"standard": "Standard", "showcase": "Showcase", "editorial": "Editorial", "compact": "Compact"}
+DISPLAY_THEMES = {"standard": "Standard", "showcase": "Showcase", "editorial": "Editorial", "compact": "Compact", "junglestem": "jungleSTEM"}
 
 
 @require_entry

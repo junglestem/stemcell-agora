@@ -15,8 +15,13 @@ from apps.commondata.collector.schedule import cycle
 LOCK_KEY = 118102
 
 
-def dispatch_due(connection, *, now=None, environ=None, registry=None, log=None, transport=None, sleep=None, prober=None):
-    """Poll due integrations unless another dispatch already holds the overlap lock."""
+def dispatch_due(connection, *, now=None, environ=None, registry=None, log=None, transport=None, sleep=None, prober=None, clock=None, completed=None):
+    """Poll due integrations unless another dispatch already holds the overlap lock.
+
+    ``now`` is the start of this tick. A throttle's deadline is measured when the attempt
+    finishes (``completed``, or the wall clock), so a 429 late in the poll keeps the full
+    server wait.
+    """
     now = now or datetime.now(timezone.utc)
     if not _try_lock(connection):
         if log:
@@ -32,6 +37,8 @@ def dispatch_due(connection, *, now=None, environ=None, registry=None, log=None,
             transport=transport,
             sleep=sleep,
             prober=prober,
+            clock=clock,
+            completed=completed,
         )
     finally:
         _unlock(connection)

@@ -11,6 +11,7 @@ token cannot publish onto a row bound to this item.
 from decimal import Decimal
 
 from apps.commondata.collector.errors import PollError
+from apps.commondata.collector.http import status_error
 from apps.commondata.collector.stage import Outcome, Record
 
 from .common import require_credentials, require_setting, source_id
@@ -82,7 +83,7 @@ def _call(http, host, path, headers, body):
         code = page.get("error_code") if isinstance(page, dict) else None
         if code == MUTATION:
             raise _Mutated
-        raise PollError(f"HTTP_{response.status_code}")
+        raise status_error(response)
     if not isinstance(page, dict):
         raise PollError("invalid_response")
     return page

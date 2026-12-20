@@ -7,6 +7,7 @@ import re
 from urllib.parse import quote
 
 from apps.commondata.collector.errors import PollError
+from apps.commondata.collector.http import status_error
 from apps.commondata.collector.stage import Outcome, Record
 
 from .common import require_credentials
@@ -81,9 +82,11 @@ def _post(http, path, auth, *, extra=None, tolerate=None):
     if tolerate and code == tolerate:
         return None
     if code and code.startswith(REJECTED):
-        raise PollError(f"HTTP_{response.status_code}")
+        raise status_error(response)
     if response.status_code != 200 or not isinstance(payload, dict) or payload.get("status") != "SUCCESS":
-        raise PollError(f"HTTP_{response.status_code}" if response.status_code != 200 else "invalid_response")
+        if response.status_code != 200:
+            raise status_error(response)
+        raise PollError("invalid_response")
     return payload
 
 

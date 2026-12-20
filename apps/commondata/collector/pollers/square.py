@@ -7,6 +7,7 @@ names no location stays untagged. A location-scoped object with no location is r
 from datetime import timedelta
 
 from apps.commondata.collector.errors import PollError
+from apps.commondata.collector.http import status_error
 from apps.commondata.collector.stage import Outcome, Record
 
 from .common import require_credentials, require_setting, source_id
@@ -105,5 +106,5 @@ def _location_scope(key, row):
 def _read(http, method, url, headers, **kwargs):
     response = http.request(method, url, headers=headers, **kwargs)
     if response.status_code != 200:
-        raise PollError(f"HTTP_{response.status_code}")
+        raise status_error(response)
     return response.json()

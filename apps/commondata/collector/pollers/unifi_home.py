@@ -5,7 +5,8 @@ The classic surface includes the reads Moab allowed but did not stage. Account a
 Wi-Fi passphrases and similar keys are redacted when the fact is staged. Session cookies are kept
 for the persistence guard and are not staged.
 """
-from apps.commondata.collector.errors import NotConfigured, PollError
+from apps.commondata.collector.errors import NotConfigured, PollError, propagate_throttle
+from apps.commondata.collector.http import status_error
 from apps.commondata.collector.stage import Outcome, Record
 
 from apps.commondata.collector.scope import scope_values
@@ -135,8 +136,10 @@ def _classic(http, root, username, password, verify, allowed):
         "POST", root + LOGIN_PATH, json={"username": username, "password": password},
         headers={"Accept": "application/json"}, verify=verify,
     )
-    if response.status_code != 200 or not response.cookies:
-        raise PollError("HTTP_" + str(response.status_code) if response.status_code != 200 else "invalid_response")
+    if response.status_code != 200:
+        raise status_error(response)
+    if not response.cookies:
+        raise PollError("invalid_response")
     cookies = response.cookies
     headers = {"Accept": "application/json"}
     try:
@@ -156,6 +159,7 @@ def _classic(http, root, username, password, verify, allowed):
                         dataset, source_id(item, index, "_id", "id", "name"), item, scope={"site": ref or allowed[0]},
                     ))
             except PollError as exc:
+                propagate_throttle(exc)
                 records.append(Record(dataset, "controller", state="failed", error_class=exc.error_class, scope={"site": allowed[0]}))
         for site in listed:
             if not isinstance(site, dict):
@@ -178,6 +182,7 @@ def _classic(http, root, username, password, verify, allowed):
                     for index, item in enumerate(_classic_data(payload)):
                         records.append(Record(dataset, f"{ref}:{source_id(item, index, '_id', 'id', 'name')}", item, scope=scope))
                 except PollError as exc:
+                    propagate_throttle(exc)
                     records.append(Record(dataset, ref, state="failed", error_class=exc.error_class, scope=scope))
         return Outcome(records, secrets=_cookie_secrets(cookies))
     finally:
@@ -209,7 +214,7 @@ def _api_get(http, base, headers, verify, template, params=None, **parts):
     path = template.format(**{key: segment(value, UUID) for key, value in parts.items()})
     response = http.request("GET", base + path, headers=headers, params=params, verify=verify)
     if response.status_code != 200:
-        raise PollError(f"HTTP_{response.status_code}")
+        raise status_error(response)
     body = response.json()
     if not isinstance(body, dict):
         raise PollError("invalid_response")
@@ -222,7 +227,7 @@ def _classic_get(http, root, headers, cookies, verify, template, **parts):
     path = template.format(**{key: segment(value, SITE_REF) for key, value in parts.items()})
     response = http.request("GET", root + path, headers=headers, cookies=cookies, verify=verify)
     if response.status_code != 200:
-        raise PollError(f"HTTP_{response.status_code}")
+        raise status_error(response)
     body = response.json()
     if not isinstance(body, dict):
         raise PollError("invalid_response")

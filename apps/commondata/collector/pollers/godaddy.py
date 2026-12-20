@@ -7,6 +7,7 @@ import re
 from urllib.parse import quote
 
 from apps.commondata.collector.errors import PollError
+from apps.commondata.collector.http import status_error
 from apps.commondata.collector.stage import Outcome, Record
 
 from .common import require_credentials
@@ -65,7 +66,7 @@ def _get(http, headers, path, *, params=None, missing_ok=False):
     if missing_ok and response.status_code == 404:
         return []
     if response.status_code != 200:
-        raise PollError(f"HTTP_{response.status_code}")
+        raise status_error(response)
     payload = response.json()
     if not isinstance(payload, list):
         raise PollError("invalid_response")

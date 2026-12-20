@@ -5,10 +5,20 @@ A row is due when it is enabled and it has no ``due_at`` yet or that time has pa
 failure does not stop the others. ``target_scope`` is the upstream account, site, or project the
 row may publish; staging drops anything else before it assigns visibility. Tokens and session
 cookies issued during the poll join the environment credentials in the persistence guard.
+
+A 429 waits. ``due_at`` is at least the server's ``Retry-After`` or ``RateLimit-Reset``, counted
+from when that failure is recorded, and that wait doubles while the streak continues, instead of
+the row returning at ``cadence_seconds``. The streak counts throttles this policy has already
+deferred. Failures already on the row, including a production run of 429s retried at cadence, do
+not lengthen the first wait. Time already spent in the poll does not come out of the server's
+hint. ``rate_limit_per_minute``, when set, is the minimum gap between requests inside the cycle.
+Requests stay serial. ``concurrency_limit`` is a ceiling the poll already meets by doing one
+request at a time; it is not a fan-out.
 """
 import inspect
 import json
-from datetime import timedelta
+import math
+from datetime import datetime, timedelta, timezone
 
 from django.db import transaction
 from psycopg.types.json import Jsonb
@@ -22,15 +32,52 @@ from apps.commondata.collector.stage import Outcome, Record, stage_records
 
 LOAD = """
     SELECT i.integration_key, i.enabled, i.cadence_seconds, i.timeout_seconds, i.credential_env, i.settings,
-           i.org_node_id::text, i.rbac_domain, i.public, i.target_scope,
-           s.due_at, s.cursor, s.consecutive_failures
+           i.org_node_id::text, i.rbac_domain, i.public, i.target_scope, i.rate_limit_per_minute,
+           s.due_at, s.cursor, s.consecutive_failures, s.throttle_streak
     FROM public.collector_integration i
     LEFT JOIN public.collector_state s ON s.integration_key = i.integration_key
     ORDER BY i.integration_key
 """
 
+# Repeated throttles lengthen the wait until a day, and never shorter than the server's own hint.
+BACKOFF_CAP_SECONDS = 24 * 3600
 
-def cycle(connection, *, now, environ, registry, transport=None, sleep=None, prober=None, log=None):
+
+def throttle_after(error_class, retry_after):
+    """The wait a failure imposes, or ``None`` when the row should come back at its cadence."""
+    if retry_after is not None:
+        return retry_after
+    if error_class == "HTTP_429" or (isinstance(error_class, str) and error_class.endswith("_429")):
+        return 0
+    return None
+
+
+def backoff_seconds(cadence, streak, retry_after):
+    """Cadence for an ordinary failure. A throttle waits at least the server hint, then doubles.
+
+    ``streak`` is how many throttles this policy has already deferred in a row. It is zero on a
+    row whose failures predate the policy, so the first handled throttle uses the server wait
+    and the cadence floor. A success or any other outcome clears it.
+    """
+    if retry_after is None:
+        return cadence
+    base = max(int(cadence), int(math.ceil(retry_after)))
+    shift = min(max(int(streak), 0), 16)
+    grown = base * (2 ** shift)
+    return min(grown, max(BACKOFF_CAP_SECONDS, base))
+
+
+def _recorded_at(now, completed):
+    """When the attempt finishes. A throttle is counted from here, not from the tick that started it."""
+    moment = datetime.now(timezone.utc) if completed is None else completed()
+    if not isinstance(moment, datetime):
+        return now
+    if moment.tzinfo is None:
+        moment = moment.replace(tzinfo=timezone.utc)
+    return moment if moment > now else now
+
+
+def cycle(connection, *, now, environ, registry, transport=None, sleep=None, prober=None, log=None, clock=None, completed=None):
     """Poll every due integration once. Returns whether any integration was attempted."""
     with connection.cursor() as cursor:
         cursor.execute(LOAD)
@@ -44,7 +91,10 @@ def cycle(connection, *, now, environ, registry, transport=None, sleep=None, pro
             continue
         attempted = True
         try:
-            _attempt(connection, row, now=now, environ=environ, registry=registry, transport=transport, sleep=sleep, prober=prober, log=log)
+            _attempt(
+                connection, row, now=now, environ=environ, registry=registry, transport=transport,
+                sleep=sleep, prober=prober, log=log, clock=clock, completed=completed,
+            )
         except Exception as exc:
             # Recording the failure can itself fail. The other rows and the heartbeat still run.
             if log:
@@ -75,9 +125,11 @@ def _integration(raw):
         "rbac_domain": raw[7],
         "public": bool(raw[8]),
         "target_scope": _json(raw[9]) or {},
-        "due_at": raw[10],
-        "cursor": _json(raw[11]),
-        "failures": raw[12] or 0,
+        "rate_limit_per_minute": raw[10],
+        "due_at": raw[11],
+        "cursor": _json(raw[12]),
+        "failures": raw[13] or 0,
+        "throttle_streak": raw[14] or 0,
         "secrets": [],
     }
 
@@ -100,7 +152,7 @@ def _credentials(names, environ):
     return found
 
 
-def _attempt(connection, row, *, now, environ, registry, transport, sleep, prober, log):
+def _attempt(connection, row, *, now, environ, registry, transport, sleep, prober, log, clock, completed):
     key = row["key"]
     with transaction.atomic(using=connection.alias):
         with connection.cursor() as cursor:
@@ -110,14 +162,18 @@ def _attempt(connection, row, *, now, environ, registry, transport, sleep, probe
             )
             run_id = cursor.fetchone()[0]
     timeout = (min(5, row["timeout"]), row["timeout"])
-    http = Http(transport=transport, timeout=timeout)
+    rate = row["rate_limit_per_minute"]
+    http = Http(
+        transport=transport, timeout=timeout,
+        min_interval=(60 / rate) if rate else 0, sleep=sleep, clock=clock,
+    )
     names = (*CLIENT_ENV, KEY_ENV) if key == "quickbooks" else row["credential_env"]
     credentials = _credentials(names, environ)
     row["secrets"] = secret_values(credentials)
     try:
         poller = registry[key]
     except KeyError:
-        _fail(connection, row, run_id, now, PollError("unknown_integration"), log)
+        _fail(connection, row, run_id, now, PollError("unknown_integration"), log, completed=completed)
         return
     try:
         outcome = _call_poll(
@@ -126,16 +182,17 @@ def _attempt(connection, row, *, now, environ, registry, transport, sleep, probe
             **({"connection": connection} if key == "quickbooks" else {}),
         )
     except NotConfigured:
-        _finish(connection, row, run_id, now, outcome="skipped", error_class=None, failures=row["failures"],
-                success_at=None, store_success=False, cursor_value=None, store_cursor=False, store_error=False)
+        _finish(connection, row, run_id, now, completed=completed, outcome="skipped", error_class=None,
+                failures=row["failures"], success_at=None, store_success=False, cursor_value=None,
+                store_cursor=False, store_error=False)
         if log:
             log(f"collector {key} skipped")
         return
     except PollError as exc:
-        _fail(connection, row, run_id, now, exc, log)
+        _fail(connection, row, run_id, now, exc, log, completed=completed)
         return
     except Exception as exc:
-        _fail(connection, row, run_id, now, PollError(type(exc).__name__), log)
+        _fail(connection, row, run_id, now, PollError(type(exc).__name__), log, completed=completed)
         return
     if not isinstance(outcome, Outcome):
         outcome = Outcome(outcome)
@@ -159,12 +216,14 @@ def _attempt(connection, row, *, now, environ, registry, transport, sleep, probe
                     store_error=True,
                     # Failed polls still append history. Only a settled run records what it staged.
                     staged_observations=staged if not failed and isinstance(staged, int) else None,
+                    retry_after=throttle_after(error_class, getattr(outcome, "retry_after", None)) if failed else None,
+                    completed=completed,
                 )
     except Exception as exc:
         _finish(
-            connection, row, run_id, now, outcome="failed", error_class=type(exc).__name__,
-            failures=row["failures"] + 1, success_at=None, store_success=False,
-            cursor_value=None, store_cursor=False, store_error=True,
+            connection, row, run_id, now, completed=completed, outcome="failed",
+            error_class=type(exc).__name__, failures=row["failures"] + 1, success_at=None,
+            store_success=False, cursor_value=None, store_cursor=False, store_error=True,
         )
         if log:
             log(f"collector {key} failed {type(exc).__name__}")
@@ -180,7 +239,7 @@ def _call_poll(poller, credentials, settings, **kwargs):
     return poller.poll(credentials, settings, **kwargs)
 
 
-def _fail(connection, row, run_id, now, exc, log):
+def _fail(connection, row, run_id, now, exc, log, *, completed=None):
     record = Record("_attempt", "poll", state="failed", error_class=exc.error_class)
     with transaction.atomic(using=connection.alias):
         with connection.cursor() as cursor:
@@ -189,20 +248,27 @@ def _fail(connection, row, run_id, now, exc, log):
                 cursor, row, run_id, now, outcome="failed", error_class=exc.error_class,
                 failures=row["failures"] + 1, success_at=None, store_success=False,
                 cursor_value=None, store_cursor=False, store_error=True,
+                retry_after=throttle_after(exc.error_class, exc.retry_after),
+                completed=completed,
             )
     if log:
         log(f"collector {row['key']} failed {exc.error_class}")
 
 
-def _finish(connection, row, run_id, now, **fields):
+def _finish(connection, row, run_id, now, *, completed=None, **fields):
     with transaction.atomic(using=connection.alias):
         with connection.cursor() as cursor:
-            _finish_cursor(cursor, row, run_id, now, **fields)
+            _finish_cursor(cursor, row, run_id, now, completed=completed, **fields)
 
 
-def _finish_cursor(cursor, row, run_id, now, *, outcome, error_class, failures, success_at, store_success, cursor_value, store_cursor, store_error, staged_observations=None):
+def _finish_cursor(cursor, row, run_id, now, *, outcome, error_class, failures, success_at, store_success, cursor_value, store_cursor, store_error, staged_observations=None, retry_after=None, completed=None):
     secrets = row.get("secrets") or []
-    due = now + timedelta(seconds=row["cadence"])
+    anchor = _recorded_at(now, completed) if retry_after is not None else now
+    streak = int(row.get("throttle_streak") or 0)
+    # The exponent is the policy streak, not consecutive_failures. A pre-policy count stays on
+    # the row for the operator and does not move this due time.
+    next_streak = 0 if retry_after is None else streak + 1
+    due = anchor + timedelta(seconds=backoff_seconds(row["cadence"], streak, retry_after))
     if error_class:
         error_class = guard_text(error_class, secrets) or "redacted"
     if store_cursor:
@@ -215,15 +281,17 @@ def _finish_cursor(cursor, row, run_id, now, *, outcome, error_class, failures, 
     )
     cursor.execute("""
         INSERT INTO public.collector_state
-            (integration_key, due_at, cursor, last_success_at, consecutive_failures, last_error_class)
-        VALUES (%s, %s, %s, %s, %s, %s)
+            (integration_key, due_at, cursor, last_success_at, consecutive_failures, last_error_class,
+             throttle_streak)
+        VALUES (%s, %s, %s, %s, %s, %s, %s)
         ON CONFLICT (integration_key) DO UPDATE SET
             due_at = EXCLUDED.due_at,
             cursor = CASE WHEN %s THEN EXCLUDED.cursor ELSE collector_state.cursor END,
             last_success_at = CASE WHEN %s THEN EXCLUDED.last_success_at ELSE collector_state.last_success_at END,
             consecutive_failures = EXCLUDED.consecutive_failures,
-            last_error_class = CASE WHEN %s THEN EXCLUDED.last_error_class ELSE collector_state.last_error_class END
+            last_error_class = CASE WHEN %s THEN EXCLUDED.last_error_class ELSE collector_state.last_error_class END,
+            throttle_streak = EXCLUDED.throttle_streak
     """, (
         row["key"], due, Jsonb(cursor_value) if cursor_value is not None else None, success_at, failures, error_class,
-        store_cursor, store_success, store_error,
+        next_streak, store_cursor, store_success, store_error,
     ))

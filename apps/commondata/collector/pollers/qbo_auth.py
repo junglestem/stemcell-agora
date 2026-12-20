@@ -6,7 +6,8 @@ from cryptography.fernet import Fernet, InvalidToken
 from django.db import DatabaseError, transaction
 from django.utils.dateparse import parse_datetime
 
-from apps.commondata.collector.errors import PollError
+from apps.commondata.collector.errors import PollError, propagate_throttle
+from apps.commondata.collector.http import status_error
 
 KEY_ENV = "COLLECTOR_VAULT_KEY"
 CLIENT_ENV = ("QBO_CLIENT_ID", "QBO_CLIENT_SECRET")
@@ -46,7 +47,8 @@ def _refresh(http, client, pair, now):
             "POST", TOKEN_URL, auth=client, headers={"Accept": "application/json"},
             data={"grant_type": "refresh_token", "refresh_token": pair["refresh_token"]},
         )
-    except PollError:
+    except PollError as exc:
+        propagate_throttle(exc)
         raise PollError("qbo_refresh_network") from None
     if response.status_code != 200:
         try:
@@ -55,7 +57,7 @@ def _refresh(http, client, pair, now):
             error = None
         if error in ("invalid_grant", "invalid_client", "invalid_request"):
             raise PollError(f"qbo_refresh_{error}")
-        raise PollError(f"qbo_refresh_http_{response.status_code}")
+        raise status_error(response, error_class=f"qbo_refresh_http_{response.status_code}")
     try:
         payload = response.json()
         access = payload["access_token"]

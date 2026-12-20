@@ -20,7 +20,8 @@ publish the new one. A payload ``user`` that names a different account is reject
 """
 import re
 
-from apps.commondata.collector.errors import PollError
+from apps.commondata.collector.errors import PollError, propagate_throttle
+from apps.commondata.collector.http import status_error
 from apps.commondata.collector.stage import Outcome, Record
 
 from .common import require_credentials, require_setting
@@ -103,9 +104,9 @@ def _call(http, base, headers, function, params=None):
         raise PollError("refused_path")
     response = http.request("GET", f"{base}/execute/{function}", headers=headers, params=params)
     if response.status_code in (401, 403):
-        raise PollError(f"HTTP_{response.status_code}")
+        raise status_error(response)
     if response.status_code != 200:
-        raise PollError(f"HTTP_{response.status_code}")
+        raise status_error(response)
     payload = response.json()
     if isinstance(payload, dict) and isinstance(payload.get("result"), dict):
         payload = payload["result"]
@@ -147,6 +148,7 @@ def _details(http, base, headers, scope, user):
     try:
         data = _call(http, base, headers, "DomainInfo/domains_data", {"format": "list"})
     except PollError as exc:
+        propagate_throttle(exc)
         if exc.error_class in ("HTTP_401", "HTTP_403"):
             raise
         return [_scoped("domain_detail", "domains_data", None, scope, user, state="failed", error_class=exc.error_class)]
@@ -184,6 +186,7 @@ def _zone(http, base, headers, zone, scope, user):
     try:
         data = _call(http, base, headers, "DNS/parse_zone", {"zone": zone})
     except PollError as exc:
+        propagate_throttle(exc)
         if exc.error_class in ("HTTP_401", "HTTP_403"):
             raise
         return [_scoped("dns_zone", zone, None, scope, user, state="failed", error_class=exc.error_class)]

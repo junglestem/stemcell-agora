@@ -14,7 +14,8 @@ from datetime import datetime, timezone
 
 import jwt
 
-from apps.commondata.collector.errors import PollError
+from apps.commondata.collector.errors import PollError, propagate_throttle
+from apps.commondata.collector.http import status_error
 from apps.commondata.collector.stage import Outcome, Record
 
 from .common import require_credentials, require_setting
@@ -42,6 +43,7 @@ def poll(credentials, settings, *, now, timeout, state_cursor, http, sleep=None,
     try:
         token, assertion = _access_token(http, email, private_key, observed)
     except PollError as exc:
+        propagate_throttle(exc)
         return Outcome(_failed(ids, exc.error_class), failed=True, error_class=exc.error_class, secrets=[private_key])
     records = []
     failed = False
@@ -50,6 +52,7 @@ def poll(credentials, settings, *, now, timeout, state_cursor, http, sleep=None,
         try:
             records.extend(_property(http, token, property_id))
         except PollError as exc:
+            propagate_throttle(exc)
             records.append(Record("property", property_id, state="failed", error_class=exc.error_class, scope={"account": property_id}))
             failed, error_class = True, exc.error_class
     return Outcome(records, failed=failed, error_class=error_class, secrets=[private_key, token, assertion])
@@ -91,7 +94,7 @@ def _access_token(http, email, private_key, now):
         headers={"Accept": "application/json"},
     )
     if response.status_code != 200:
-        raise PollError(f"HTTP_{response.status_code}")
+        raise status_error(response)
     try:
         token = response.json()["access_token"]
         if not isinstance(token, str) or not token:
@@ -133,7 +136,7 @@ def _report(http, token, property_id, dimensions, metrics, order, limit):
         headers={"Authorization": f"Bearer {token}", "Accept": "application/json"},
     )
     if response.status_code != 200:
-        raise PollError(f"HTTP_{response.status_code}")
+        raise status_error(response)
     payload = response.json()
     rows = payload.get("rows", []) if isinstance(payload, dict) else None
     if not isinstance(rows, list) or len(rows) > limit:

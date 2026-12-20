@@ -8,12 +8,12 @@ from django.db import router, transaction
 from django.http import Http404, JsonResponse
 from django.shortcuts import render
 from django.views.decorators.cache import never_cache
-from django.views.decorators.http import require_http_methods, require_safe
+from django.views.decorators.http import require_POST, require_http_methods, require_safe
 
 from apps.access import services as access
 from apps.tenancy import services as tenancy
 
-from . import composer_client, document_views, integrations, query_history, query_views, smart_board
+from . import composer_client, document_views, integrations, query_history, query_views, selected_context, smart_board
 from .boards.models import UserPreference
 from .services import INTEGRATION_NAMES, entitled
 
@@ -33,6 +33,11 @@ def require_entry(view):
 
 def _invalid(message):
     return JsonResponse({"error": "invalid_request", "message": message}, status=400)
+
+
+def _sequence(value):
+    """A client selection order: a safe integer, never a bool (JSON true is a Python bool)."""
+    return isinstance(value, int) and not isinstance(value, bool) and 0 <= value <= 9_007_199_254_740_991
 
 
 def _preferences(user):
@@ -69,6 +74,27 @@ def preferences(request):
         row.values.update(allowed)
         row.save(update_fields=["values", "updated_at"])
     return JsonResponse({"preferences": _preferences(request.user)})
+
+
+@never_cache
+@require_entry
+@require_POST
+def remember_context(request):
+    """The one write for the viewer's Analytics context: scope card, cycling, and dismiss all post here."""
+    try:
+        payload = json.loads(request.body)
+        sources = payload["sources"]
+    except (ValueError, KeyError, TypeError):
+        return _invalid("send sources as a list of context keys")
+    if "seq" in payload and not _sequence(payload["seq"]):
+        return _invalid("send sources as a list of context keys")
+    revision = payload["seq"] if "seq" in payload else 0
+    scope = document_views.scope_for(request.user, enabled_integrations_only=True)
+    try:
+        stored = selected_context.remember(scope, sources, revision)
+    except selected_context.Rejected:
+        return _invalid("send sources as a list of context keys")
+    return JsonResponse({"sources": stored or [query_history.BASELINE]})
 
 
 ICON_NAMES = {"godaddy": "domains", "cpanel": "hosting", "porkbun": "registrar", "unifi_home": "unifi"}
@@ -120,6 +146,22 @@ def index(request, panel="board", source=None):
             "state": "ready" if item else "unavailable", "selected": key == source,
         })
     documents = document_views.drawer_for(scope)
+    # A source slug addresses that page. Every other entry reopens the stored context, or ABOS when there is none.
+    if source is None:
+        cached = selected_context.read(scope.owner_sub)
+        ready = {tile["key"] for tile in tiles if tile["state"] == "ready"}
+        doc_keys = {document["key"] for document in documents["documents"]}
+        chosen = [key for key in (cached or []) if key != query_history.BASELINE and (key in ready or key in doc_keys)]
+        chosen_set = set(chosen)
+        for tile in tiles:
+            tile["selected"] = tile["key"] in chosen_set
+        for document in documents["documents"]:
+            document["selected"] = document["key"] in chosen_set
+    else:
+        for document in documents["documents"]:
+            document["selected"] = False
+    shown = [tile["key"] for tile in tiles if tile["selected"] and tile["state"] == "ready"]
+    shown += [document["key"] for document in documents["documents"] if document["selected"]]
     marks = {tile["key"]: tile for tile in tiles}
     marks.update({doc["key"]: {"doc": doc["icon"], "hue": doc["hue"]} for doc in documents["documents"]})
     marks[query_history.BASELINE] = ABOS_MARK
@@ -133,7 +175,8 @@ def index(request, panel="board", source=None):
         "board_panel": panel,
         "selector": {"integrations": tiles},
         "abos_mark": ABOS_MARK,
-        "scope_baseline": not any(tile["selected"] for tile in tiles),
+        "scope_baseline": not any(tile["selected"] for tile in tiles) and not any(
+            document["selected"] for document in documents["documents"]),
         "signed_in": True,
         "smart_board_enabled": smart_board.enabled(request.user),
         "can_edit_smart_board": access.is_tenant_operator(request.user, tenancy.deployment_tenant()),
@@ -142,5 +185,6 @@ def index(request, panel="board", source=None):
         "query_history": query_history.read(scope.owner_sub, history_sources),
         "history_baseline": query_history.BASELINE,
         "history_limit": query_history.LIMIT,
+        "selected_context": shown or [query_history.BASELINE],
         "composer": {"configured": composer_client.configured()},
     })

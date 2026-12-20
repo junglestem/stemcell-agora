@@ -391,26 +391,56 @@ class QuickBooksTests(SimpleTestCase):
             run(quickbooks.poll, {}, {"QBO_REALM_ID": "1234", "QBO_ENVIRONMENT": "production"}, handler)
 
 
+ORIGINAL_SIX = (
+    "junglestem/jstem-devops",
+    "junglestem/stemcell-canopy",
+    "junglestem/stemcell-moab",
+    "junglestem/jstem-busops",
+    "junglestem/canopy",
+    "junglestem/prism",
+)
+
+
+def github_repo_path(url):
+    if "/repos/" not in url:
+        return "", ""
+    parts = url.split("/repos/", 1)[1].split("/")
+    if len(parts) < 2:
+        return "", ""
+    return f"{parts[0]}/{parts[1]}", "/".join(parts[2:])
+
+
+def quiet_github_repo(url):
+    """One repository with nothing open, nothing merged, and no Actions runs."""
+    full, kind = github_repo_path(url)
+    if not full:
+        raise AssertionError(url)
+    if kind == "pulls" or kind.startswith("pulls/"):
+        return 200, [], None
+    if kind.startswith("branches/"):
+        return 200, {"commit": {"sha": "abc"}}, None
+    if kind == "actions/runs":
+        return 200, {"total_count": 0, "workflow_runs": []}, None
+    if kind.startswith("actions/runs/"):
+        return 200, {"jobs": [], "total_count": 0}, None
+    if kind:
+        raise AssertionError(url)
+    owner, repo = full.split("/", 1)
+    return 200, {"default_branch": "main", "full_name": full, "name": repo, "owner": {"login": owner}}, None
+
+
 class GitHubTests(SimpleTestCase):
     def test_one_repository_fails_alone_and_check_runs_are_never_called(self):
         def handler(method, url, kwargs):
             self.assertNotIn("check-runs", url)
             self.assertEqual(kwargs["headers"]["User-Agent"], "agora-collector/1")
-            repo = url.split("/repos/")[1].split("/", 1)[0] if "/repos/" in url else ""
-            if "stemcell-moab" in url and url.rstrip("/").endswith("stemcell-moab"):
+            if url.endswith("/user/repos"):
+                self.assertEqual(kwargs["params"]["page"], 1)
+                return 200, [{"full_name": name} for name in ORIGINAL_SIX], None
+            full, kind = github_repo_path(url)
+            if full == "junglestem/stemcell-moab" and kind == "":
                 return 500, {}, None
-            if url.rstrip("/").endswith("/repos/" + url.split("/repos/")[-1].split("/pulls")[0].split("/actions")[0].strip("/")) and "/pulls" not in url and "/actions" not in url and "/branches/" not in url:
-                name = url.split("/repos/", 1)[1]
-                return 200, {"default_branch": "main", "full_name": name}, None
-            if "/pulls" in url and kwargs.get("params", {}).get("state") == "open":
-                return 200, [], None
-            if "/pulls" in url:
-                return 200, [], None
-            if "/branches/" in url:
-                return 200, {"commit": {"sha": "abc"}}, None
-            if url.endswith("/actions/runs"):
-                return 200, {"total_count": 0, "workflow_runs": []}, None
-            return 200, {"jobs": [], "total_count": 0}, None
+            return quiet_github_repo(url)
 
         outcome, calls = run(github.poll, {"GITHUB_TOKEN": "token"}, {}, handler)
         self.assertTrue(outcome.failed)
@@ -418,8 +448,185 @@ class GitHubTests(SimpleTestCase):
         self.assertTrue(any(record.dataset == "repository" and record.state == "settled" for record in outcome.records))
         self.assertTrue(all(record.scope == {"account": "junglestem"} for record in outcome.records))
         self.assertFalse(any("check-runs" in url for url in urls(calls)))
+        self.assertFalse(any("stemcell-agora" in url for url in urls(calls)))
+        requested = {github_repo_path(url)[0] for url in urls(calls) if "/repos/" in url}
+        self.assertEqual(requested, set(ORIGINAL_SIX))
+        canopy_gates = [record.source_record for record in outcome.records if record.dataset == "gate"]
+        self.assertEqual(sorted(canopy_gates), sorted(f"stemcell-canopy:{name}" for name in github.FACTORY_FIVE))
+        self.assertTrue(any(record.dataset == "main_ci" and record.source_record == "stemcell-canopy" for record in outcome.records))
+        self.assertFalse(any(record.dataset in {"gate", "main_ci"} and record.source_record.startswith("jstem-devops") for record in outcome.records))
         with self.assertRaises(NotConfigured):
             run(github.poll, {"GITHUB_TOKEN": ""}, {}, handler)
+
+    def test_discovery_reads_every_page_and_skips_a_repeated_name(self):
+        def handler(method, url, kwargs):
+            self.assertNotIn("not-listed", url)
+            if url.endswith("/user/repos"):
+                self.assertEqual(kwargs["params"]["per_page"], github.REPO_PAGE)
+                self.assertEqual(kwargs["params"]["affiliation"], "owner,collaborator,organization_member")
+                page = kwargs["params"]["page"]
+                if page == 1:
+                    return 200, [{"full_name": f"junglestem/repo-{index}"} for index in range(github.REPO_PAGE)], None
+                if page == 2:
+                    return 200, [
+                        {"full_name": "junglestem/repo-0"},
+                        {"full_name": "junglestem/stemcell-agora"},
+                    ], None
+                self.fail("discovery did not stop")
+            return quiet_github_repo(url)
+
+        outcome, calls = run(github.poll, {"GITHUB_TOKEN": "token"}, {}, handler)
+        pages = [kwargs["params"]["page"] for _, url, kwargs in calls if url.endswith("/user/repos")]
+        self.assertEqual(pages, [1, 2])
+        agora = [record for record in outcome.records if record.dataset == "repository" and record.source_record == "stemcell-agora"]
+        self.assertEqual(len(agora), 1)
+        self.assertEqual(agora[0].state, "settled")
+        self.assertEqual(sum(record.dataset == "repository" and record.source_record == "repo-0" for record in outcome.records), 1)
+        repo_gets = [url for url in urls(calls) if url.endswith("/repos/junglestem/repo-0")]
+        self.assertEqual(repo_gets, ["https://api.github.com/repos/junglestem/repo-0"])
+
+    def test_a_repeated_full_page_does_not_loop(self):
+        def handler(method, url, kwargs):
+            if url.endswith("/user/repos"):
+                return 200, [{"full_name": f"junglestem/repo-{index}"} for index in range(github.REPO_PAGE)], None
+            raise AssertionError(url)
+
+        with self.assertRaises(PollError) as caught:
+            run(github.poll, {"GITHUB_TOKEN": "token"}, {}, handler)
+        self.assertEqual(caught.exception.error_class, "invalid_response")
+
+    def test_a_newly_discovered_repo_is_polled_end_to_end(self):
+        def handler(method, url, kwargs):
+            self.assertNotIn("check-runs", url)
+            for absent in ("jstem-devops", "stemcell-moab", "stemcell-canopy", "jstem-busops", "not-listed"):
+                self.assertNotIn(absent, url)
+            if url.endswith("/user/repos"):
+                self.assertEqual(kwargs["params"]["per_page"], github.REPO_PAGE)
+                return 200, [{"full_name": "junglestem/stemcell-agora", "owner": {"login": "junglestem"}}], None
+            full, kind = github_repo_path(url)
+            self.assertEqual(full, "junglestem/stemcell-agora")
+            if kind == "":
+                return 200, {
+                    "default_branch": "main", "full_name": full, "name": "stemcell-agora",
+                    "owner": {"login": "junglestem"},
+                }, None
+            if kind == "pulls" and kwargs["params"]["state"] == "open":
+                self.assertEqual(kwargs["params"]["per_page"], 50)
+                return 200, [{"number": 11, "head": {"sha": "agora-pull"}}], None
+            if kind == "pulls":
+                self.assertEqual(kwargs["params"]["per_page"], 100)
+                self.assertEqual(kwargs["params"]["page"], 1)
+                return 200, [{"number": 4, "merged_at": "2026-12-01T00:00:00Z", "updated_at": "2026-12-01T00:00:00Z"}], None
+            if kind == "branches/main":
+                return 200, {"commit": {"sha": "agora-main"}}, None
+            if kind == "actions/runs":
+                self.assertEqual(kwargs["params"]["head_sha"], "agora-main")
+                self.assertEqual(kwargs["params"]["per_page"], 100)
+                return 200, {"total_count": 1, "workflow_runs": [{"id": 5}]}, None
+            if kind == "actions/runs/5/jobs":
+                self.assertEqual(kwargs["params"]["per_page"], 100)
+                return 200, {"total_count": 1, "jobs": [{
+                    "id": 9, "name": "contracts", "status": "completed", "conclusion": "success",
+                }]}, None
+            raise AssertionError(url)
+
+        outcome, calls = run(github.poll, {"GITHUB_TOKEN": "token"}, {}, handler)
+        by_dataset = {}
+        for record in outcome.records:
+            by_dataset.setdefault(record.dataset, []).append(record)
+        self.assertEqual(by_dataset["repository"][0].source_record, "stemcell-agora")
+        self.assertEqual(by_dataset["repository"][0].payload["full_name"], "junglestem/stemcell-agora")
+        self.assertEqual({record.source_record for record in by_dataset["pull"]}, {"stemcell-agora#4", "stemcell-agora#11"})
+        self.assertEqual(by_dataset["open_count"][0].payload, {"number": 1})
+        self.assertEqual(by_dataset["merges"][0].payload, {"count": 1})
+        self.assertEqual(by_dataset["workflow_job"][0].source_record, "stemcell-agora:agora-main:9")
+        self.assertNotIn("gate", by_dataset)
+        self.assertNotIn("main_ci", by_dataset)
+        self.assertFalse(outcome.failed)
+        self.assertTrue(all(record.scope == {"account": "junglestem"} for record in outcome.records))
+        self.assertFalse(any("check-runs" in url for url in urls(calls)))
+        self.assertTrue(any((kwargs.get("params") or {}).get("head_sha") == "agora-main" for _, url, kwargs in calls if url.endswith("/actions/runs")))
+        self.assertFalse(any((kwargs.get("params") or {}).get("head_sha") == "agora-pull" for _, url, kwargs in calls))
+
+    def test_a_discovered_repo_fails_alone(self):
+        def handler(method, url, kwargs):
+            self.assertNotIn("hidden-repo", url)
+            self.assertNotIn("stemcell-moab", url)
+            if url.endswith("/user/repos"):
+                return 200, [
+                    {"full_name": "junglestem/stemcell-agora"},
+                    {"full_name": "junglestem/prism"},
+                ], None
+            full, kind = github_repo_path(url)
+            if full == "junglestem/stemcell-agora" and kind == "":
+                return 500, {}, None
+            return quiet_github_repo(url)
+
+        outcome, calls = run(github.poll, {"GITHUB_TOKEN": "token"}, {}, handler)
+        failed = [record for record in outcome.records if record.dataset == "repository" and record.state == "failed"]
+        self.assertEqual([(record.source_record, record.error_class, record.scope) for record in failed], [
+            ("stemcell-agora", "HTTP_500", {"account": "junglestem"}),
+        ])
+        self.assertTrue(any(
+            record.dataset == "repository" and record.source_record == "prism" and record.state == "settled"
+            for record in outcome.records
+        ))
+        self.assertTrue(outcome.failed)
+        self.assertEqual(outcome.error_class, "HTTP_500")
+        self.assertTrue(any(url.endswith("/repos/junglestem/prism") for url in urls(calls)))
+
+    def test_named_checks_apply_to_canopy_and_moab_only(self):
+        def jobs(names, failing=()):
+            return {"total_count": len(names), "jobs": [
+                {"id": index + 1, "name": name, "status": "completed", "conclusion": "failure" if name in failing else "success"}
+                for index, name in enumerate(names)
+            ]}
+
+        def handler(method, url, kwargs):
+            self.assertNotIn("check-runs", url)
+            self.assertNotIn("jstem-devops", url)
+            if url.endswith("/user/repos"):
+                return 200, [{"full_name": name} for name in (
+                    "junglestem/stemcell-canopy", "junglestem/stemcell-moab", "junglestem/stemcell-agora",
+                )], None
+            full, kind = github_repo_path(url)
+            slug = full.split("/", 1)[1]
+            if kind == "":
+                return 200, {"default_branch": "main", "full_name": full, "owner": {"login": "junglestem"}}, None
+            if kind == "pulls" and kwargs["params"]["state"] == "open":
+                return 200, [{"number": 1, "head": {"sha": f"{slug}-pull"}}], None
+            if kind == "pulls":
+                return 200, [], None
+            if kind == "branches/main":
+                return 200, {"commit": {"sha": f"{slug}-main"}}, None
+            if kind == "actions/runs":
+                sha = kwargs["params"]["head_sha"]
+                if sha.endswith("-pull") and slug == "stemcell-agora":
+                    raise AssertionError(url)
+                run_id = {"stemcell-canopy": 20, "stemcell-moab": 30, "stemcell-agora": 40}[slug]
+                if sha.endswith("-pull"):
+                    run_id += 1
+                return 200, {"total_count": 1, "workflow_runs": [{"id": run_id}]}, None
+            if kind.startswith("actions/runs/") and kind.endswith("/jobs"):
+                if "stemcell-moab" in url:
+                    return 200, jobs(github.FACTORY_FIVE, failing={"contracts"}), None
+                return 200, jobs(github.FACTORY_FIVE), None
+            raise AssertionError(url)
+
+        outcome, calls = run(github.poll, {"GITHUB_TOKEN": "token"}, {}, handler)
+        gates = {record.source_record: record.payload for record in outcome.records if record.dataset == "gate"}
+        self.assertEqual(set(gates), {f"{slug}:{name}" for slug in ("stemcell-canopy", "stemcell-moab") for name in github.FACTORY_FIVE})
+        self.assertEqual(gates["stemcell-canopy:contracts"]["pulls"], ["success"])
+        self.assertEqual(gates["stemcell-moab:contracts"]["pulls"], ["failure"])
+        self.assertEqual(gates["stemcell-moab:tests"]["pulls"], ["success"])
+        main = {record.source_record: record.payload["conclusion"] for record in outcome.records if record.dataset == "main_ci"}
+        self.assertEqual(main, {"stemcell-canopy": "success", "stemcell-moab": "failure"})
+        self.assertFalse(any(record.source_record.startswith("stemcell-agora") and record.dataset in {"gate", "main_ci"} for record in outcome.records))
+        head_shas = [kwargs["params"].get("head_sha") for _, url, kwargs in calls if url.endswith("/actions/runs")]
+        self.assertIn("stemcell-canopy-pull", head_shas)
+        self.assertIn("stemcell-moab-pull", head_shas)
+        self.assertNotIn("stemcell-agora-pull", head_shas)
+        self.assertIn("stemcell-agora-main", head_shas)
 
 
 class GoDaddyTests(SimpleTestCase):

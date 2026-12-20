@@ -1,0 +1,473 @@
+"""Capture mode is stored and ignored by dispatch. Stats are a collector snapshot."""
+from datetime import datetime, timedelta, timezone
+from types import SimpleNamespace
+
+from django.core.exceptions import PermissionDenied
+from django.core.management import call_command
+from django.db import connection
+from django.test import TestCase
+
+from apps.commondata.capture_health import (
+    PIN_REASON,
+    RELEASE_REASON,
+    CaptureModeError,
+    capture_totals,
+    list_capture_health,
+    note_staged_read,
+    refresh_capture_stats,
+    set_capture_mode,
+)
+from apps.commondata.collector.schedule import LOAD, cycle
+from apps.commondata.collector.stage import Outcome, Record, stage_records
+from apps.core.services import utcnow
+from config.testkit import World, member
+
+
+class CaptureDispatchTests(TestCase):
+    def setUp(self):
+        self.now = datetime(2026, 12, 20, 12, 0, tzinfo=timezone.utc)
+        self.world = World()
+        call_command("seed_collector_config", org_node_id=self.world.north.pk, verbosity=0)
+
+    def test_seeded_rows_start_automatic_and_off(self):
+        with connection.cursor() as cursor:
+            cursor.execute("""
+                SELECT capture_mode, capture_pinned, capture_set_kind, capture_set_by,
+                       capture_set_at, capture_reason
+                FROM collector_integration
+            """)
+            rows = cursor.fetchall()
+        self.assertTrue(rows)
+        self.assertTrue(all(row == ("off", False, "", "", None, "") for row in rows))
+
+    def test_dispatch_query_does_not_read_capture_mode(self):
+        self.assertNotIn("capture_mode", LOAD)
+
+    def test_mode_does_not_change_what_a_poll_writes(self):
+        def poll(credentials, settings, **kwargs):
+            # The seeded GitHub row publishes only the junglestem account. An unscoped
+            # record would be dropped, which would hide a real change in what a poll writes.
+            return Outcome([Record("row", "one", {"ok": True}, scope={"account": "junglestem"})])
+
+        registry = {"github": SimpleNamespace(poll=poll)}
+        for mode in ("off", "shadow", "on"):
+            with self.subTest(mode=mode):
+                with connection.cursor() as cursor:
+                    cursor.execute("UPDATE collector_integration SET enabled = false")
+                    cursor.execute(
+                        "UPDATE collector_integration SET enabled = true, capture_mode = %s, cadence_seconds = 60 "
+                        "WHERE integration_key = 'github'",
+                        [mode],
+                    )
+                    cursor.execute("DELETE FROM collector_state WHERE integration_key = 'github'")
+                when = self.now + timedelta(minutes=("off", "shadow", "on").index(mode))
+                cycle(connection, now=when, environ={}, registry=registry)
+                with connection.cursor() as cursor:
+                    cursor.execute("SELECT capture_mode FROM collector_integration WHERE integration_key = 'github'")
+                    self.assertEqual(cursor.fetchone()[0], mode)
+                    cursor.execute("""
+                        SELECT count(*) FROM facts_fact AS fact
+                        JOIN facts_endpoint AS endpoint ON endpoint.id = fact.endpoint_id
+                        WHERE endpoint.integration_key = 'github' AND fact.state = 'settled'
+                    """)
+                    self.assertEqual(cursor.fetchone()[0], ("off", "shadow", "on").index(mode) + 1)
+                    cursor.execute("""
+                        SELECT captures, changes, records, history_rows, dittos, volatile_fields, dedup_active
+                        FROM collector_capture_stat WHERE integration_key = 'github'
+                    """)
+                    captures, changes, records, history, dittos, volatile, active = cursor.fetchone()
+                expected = ("off", "shadow", "on").index(mode) + 1
+                self.assertEqual((captures, changes, history, records), (expected, expected, expected, 1))
+                self.assertIsNone(dittos)
+                self.assertIsNone(volatile)
+                self.assertFalse(active)
+                self.assertEqual(_figure(_github(), "staging")["value"], "Settled and staging")
+                self.assertEqual(_figure(_github(), "failures")["value"], "0")
+                self.assertIsNotNone(_figure(_github(), "success")["when"])
+
+    def test_manual_choice_pins_and_a_repeat_does_not_move_the_clock(self):
+        set_capture_mode(
+            actor=self.world.olive, integration_key="github", mode="shadow", hold="automatic",
+            reason="Checked the row.",
+        )
+        github = _github()
+        self.assertEqual(github["mode"], "shadow")
+        self.assertEqual(github["hold"], "pinned")
+        self.assertEqual(github["reason"], "Checked the row.")
+        self.assertEqual(github["provenance"], "Pinned by olive@acme.example.")
+        self.assertIsNotNone(github["set_at"])
+        again = set_capture_mode(
+            actor=self.world.olive, integration_key="github", mode="shadow", hold="pinned",
+            reason="Checked the row.",
+        )
+        self.assertEqual(again, "unchanged")
+        self.assertEqual(_github()["set_at"], github["set_at"])
+
+    def test_automatic_leaves_the_mode_and_clears_the_pin(self):
+        set_capture_mode(
+            actor=self.world.olive, integration_key="github", mode="on", hold="pinned", reason="",
+        )
+        self.assertEqual(_github()["reason"], PIN_REASON)
+        set_capture_mode(
+            actor=self.world.olive, integration_key="github", mode="on", hold="automatic", reason="",
+        )
+        github = _github()
+        self.assertEqual(github["mode"], "on")
+        self.assertEqual(github["hold"], "automatic")
+        self.assertEqual(github["reason"], RELEASE_REASON)
+        self.assertEqual(github["provenance"], "Automatic. Handed back by olive@acme.example.")
+
+    def test_untouched_automatic_save_does_not_invent_a_switch(self):
+        self.assertEqual(set_capture_mode(
+            actor=self.world.olive, integration_key="github", mode="off", hold="automatic", reason="",
+        ), "unchanged")
+        self.assertIsNone(_github()["set_at"])
+
+    def test_bad_posts_and_non_operators_are_refused(self):
+        viewer = member(self.world.olive, self.world.acme, "viewer-capture@acme.example")
+        with self.assertRaises(PermissionDenied):
+            set_capture_mode(actor=viewer, integration_key="github", mode="on", hold="pinned", reason="")
+        with self.assertRaisesMessage(CaptureModeError, "off, shadow, or on"):
+            set_capture_mode(actor=self.world.olive, integration_key="github", mode="live", hold="pinned", reason="")
+        with self.assertRaisesMessage(CaptureModeError, "Unknown integration"):
+            set_capture_mode(actor=self.world.olive, integration_key="missing", mode="on", hold="pinned", reason="")
+        with self.assertRaisesMessage(CaptureModeError, "200 characters"):
+            set_capture_mode(
+                actor=self.world.olive, integration_key="github", mode="on", hold="pinned", reason="x" * 201,
+            )
+        self.assertEqual(_github()["mode"], "off")
+
+    def test_a_worker_switch_reads_as_the_worker(self):
+        with connection.cursor() as cursor:
+            cursor.execute("""
+                UPDATE collector_integration
+                SET capture_mode = 'shadow', capture_set_kind = 'worker', capture_set_by = 'promotion-worker',
+                    capture_set_at = %s, capture_reason = 'promoted: shadow criteria met'
+                WHERE integration_key = 'github'
+            """, [self.now])
+        github = _github()
+        self.assertEqual(github["mode"], "shadow")
+        self.assertEqual(github["hold"], "automatic")
+        self.assertEqual(github["provenance"], "Set by the promotion worker (promotion-worker).")
+        self.assertEqual(github["reason"], "promoted: shadow criteria met")
+
+    def test_snapshot_counts_real_rows_and_leaves_dedup_inactive(self):
+        note_staged_read("not_an_integration", 4)
+        with connection.cursor() as cursor:
+            cursor.execute("SELECT 1")
+            self.assertEqual(cursor.fetchone()[0], 1)
+        note_staged_read("github", 12, datetime(2026, 12, 20, 12, 5, tzinfo=timezone.utc))
+        before = _github()
+        self.assertEqual(before["figures"][5]["value"], "12 ms")
+        self.assertEqual(before["figures"][0]["value"], "Not staged")
+        self.assertEqual(before["figures"][6]["value"], "Not active")
+        refresh_capture_stats(connection, utcnow())
+        github = _github()
+        self.assertEqual(github["figures"][0]["value"], "0")
+        self.assertEqual(github["figures"][5]["value"], "12 ms")
+        self.assertFalse(github["dedup_active"])
+        self.assertIsNone(github["dittos_n"])
+        with connection.cursor() as cursor:
+            cursor.execute("""
+                SELECT dedup_active, dittos, volatile_fields, read_latency_ms
+                FROM collector_capture_stat WHERE integration_key = 'github'
+            """)
+            self.assertEqual(cursor.fetchone(), (False, None, None, 12))
+
+
+def _github():
+    return next(row for row in list_capture_health() if row["key"] == "github")
+
+
+def _figure(row, slug):
+    return next(item for item in row["figures"] if item["slug"] == slug)
+
+
+def _badge(slug, label, value, tone):
+    return {"slug": slug, "label": label, "value": value, "tone": tone}
+
+
+def _latest_staged(key):
+    with connection.cursor() as cursor:
+        cursor.execute("""
+            SELECT staged_observations FROM collector_run
+            WHERE integration_key = %s AND outcome = 'settled'
+            ORDER BY finished_at DESC NULLS LAST, id DESC
+            LIMIT 1
+        """, [key])
+        return cursor.fetchone()[0]
+
+
+class CaptureSignalTests(TestCase):
+    """Settled-but-empty cycles, and the failure count already stored on collector_state."""
+
+    def setUp(self):
+        self.now = datetime(2026, 12, 20, 12, 0, tzinfo=timezone.utc)
+        self.world = World()
+        call_command("seed_collector_config", org_node_id=self.world.north.pk, verbosity=0)
+
+    def _enable(self, key):
+        with connection.cursor() as cursor:
+            cursor.execute("UPDATE collector_integration SET enabled = false")
+            cursor.execute(
+                "UPDATE collector_integration SET enabled = true, cadence_seconds = 60 WHERE integration_key = %s",
+                [key],
+            )
+
+    def test_settled_cycles_that_stage_nothing_read_as_unhealthy(self):
+        def poll(credentials, settings, **kwargs):
+            return Outcome([])
+
+        self._enable("quickbooks")
+        registry = {"quickbooks": SimpleNamespace(poll=poll)}
+        cycle(connection, now=self.now, environ={}, registry=registry)
+        cycle(connection, now=self.now + timedelta(minutes=2), environ={}, registry=registry)
+        row = next(item for item in list_capture_health() if item["key"] == "quickbooks")
+        staging = _figure(row, "staging")
+        self.assertEqual(staging["value"], "Settled, staging nothing")
+        self.assertTrue(staging["warn"])
+        self.assertEqual(row["captures_n"], 2)
+        self.assertEqual(row["records_n"], 0)
+        self.assertEqual(_figure(row, "failures")["value"], "0")
+
+    def test_a_later_empty_cycle_is_staging_nothing_after_real_records(self):
+        written = {"on": True}
+
+        def poll(credentials, settings, **kwargs):
+            if written["on"]:
+                return Outcome([Record("row", "one", {"ok": True}, scope={"account": "junglestem"})])
+            return Outcome([])
+
+        self._enable("github")
+        registry = {"github": SimpleNamespace(poll=poll)}
+        cycle(connection, now=self.now, environ={}, registry=registry)
+        self.assertEqual(_figure(_github(), "staging")["value"], "Settled and staging")
+        written["on"] = False
+        cycle(connection, now=self.now + timedelta(minutes=2), environ={}, registry=registry)
+        staging = _figure(_github(), "staging")
+        self.assertEqual(staging["value"], "Settled, staging nothing")
+        self.assertTrue(staging["warn"])
+        self.assertEqual(_github()["records_n"], 1)
+        # The next collector tick is not due, so it only refreshes the snapshot.
+        self.assertFalse(cycle(
+            connection, now=self.now + timedelta(minutes=2, seconds=30), environ={}, registry=registry,
+        ))
+        held = _figure(_github(), "staging")
+        self.assertEqual(held["value"], "Settled, staging nothing")
+        self.assertTrue(held["warn"])
+        self.assertEqual(_github()["captures_n"], 2)
+        self.assertEqual(_github()["records_n"], 1)
+
+    def test_a_failed_poll_that_appends_history_keeps_the_empty_settled_result(self):
+        """Websites and GitHub still stage rows when the run fails.
+
+        That history is not a new settled cycle. The empty settled run stays
+        "staging nothing", including on the collector total.
+        """
+        phase = {"failed": False}
+
+        def poll(credentials, settings, **kwargs):
+            if not phase["failed"]:
+                return Outcome([])
+            return Outcome(
+                [Record("row", "one", state="failed", error_class="HTTP_500", scope={"account": "junglestem"})],
+                failed=True, error_class="HTTP_500",
+            )
+
+        self._enable("github")
+        registry = {"github": SimpleNamespace(poll=poll)}
+        cycle(connection, now=self.now, environ={}, registry=registry)
+        self.assertEqual(_figure(_github(), "staging")["value"], "Settled, staging nothing")
+        self.assertEqual(_github()["history_n"], 0)
+        phase["failed"] = True
+        cycle(connection, now=self.now + timedelta(minutes=2), environ={}, registry=registry)
+        row = _github()
+        staging = _figure(row, "staging")
+        self.assertEqual(staging["value"], "Settled, staging nothing")
+        self.assertTrue(staging["warn"])
+        self.assertEqual(row["captures_n"], 1)
+        self.assertEqual(row["history_n"], 1)
+        self.assertEqual(row["records_n"], 0)
+        self.assertEqual(_latest_staged("github"), 0)
+        self.assertFalse(cycle(
+            connection, now=self.now + timedelta(minutes=2, seconds=30), environ={}, registry=registry,
+        ))
+        held = _github()
+        self.assertEqual(_figure(held, "staging")["value"], "Settled, staging nothing")
+        self.assertEqual(held["history_n"], 1)
+        self.assertEqual(held["captures_n"], 1)
+        total = _figure({"figures": capture_totals(list_capture_health())["figures"]}, "staging")
+        self.assertEqual(total["value"], "1")
+        self.assertTrue(total["warn"])
+
+    def test_a_settled_append_and_prune_that_holds_history_size_still_stages(self):
+        """Websites retention deletes an expired row as it appends a new one.
+
+        The history count can stay put. The run still inserted a data observation,
+        so the label stays "Settled and staging".
+        """
+        calls = {"n": 0}
+
+        def poll(credentials, settings, **kwargs):
+            calls["n"] += 1
+            now = kwargs["now"]
+            scope = {"account": "junglestem"}
+            if calls["n"] == 1:
+                return Outcome([
+                    Record("row", "one", {"ok": True}, observed_at=now - timedelta(days=31), scope=scope),
+                    Record("row", "one", {"ok": True}, scope=scope),
+                ])
+            return Outcome([
+                Record("row", "one", {"ok": True}, scope=scope, prune_before=now - timedelta(days=30)),
+            ])
+
+        self._enable("github")
+        registry = {"github": SimpleNamespace(poll=poll)}
+        cycle(connection, now=self.now, environ={}, registry=registry)
+        before = _github()
+        self.assertEqual(_figure(before, "staging")["value"], "Settled and staging")
+        self.assertEqual(before["history_n"], 2)
+        self.assertEqual(before["records_n"], 1)
+        self.assertEqual(_latest_staged("github"), 2)
+        cycle(connection, now=self.now + timedelta(minutes=2), environ={}, registry=registry)
+        after = _github()
+        self.assertEqual(_figure(after, "staging")["value"], "Settled and staging")
+        self.assertFalse(_figure(after, "staging")["warn"])
+        self.assertEqual(after["captures_n"], 2)
+        self.assertEqual(after["history_n"], before["history_n"])
+        self.assertEqual(after["records_n"], before["records_n"])
+        self.assertEqual(_latest_staged("github"), 1)
+
+    def test_attempt_history_does_not_read_as_staging_and_holds_across_a_tick(self):
+        """Audited QuickBooks: historical ``_attempt`` rows and zero data records.
+
+        The first snapshot must say staging nothing. A later tick that settles
+        nothing new must keep that reading, including on the collector total.
+        """
+        def boom(credentials, settings, **kwargs):
+            raise AssertionError("quickbooks was not due")
+
+        self._enable("quickbooks")
+        with connection.cursor() as cursor:
+            cursor.execute("""
+                SELECT org_node_id::text, rbac_domain, public, target_scope
+                FROM collector_integration WHERE integration_key = 'quickbooks'
+            """)
+            org_node_id, domain, public, target_scope = cursor.fetchone()
+            stage_records(cursor, {
+                "key": "quickbooks",
+                "org_node_id": org_node_id,
+                "rbac_domain": domain,
+                "public": bool(public),
+                "target_scope": target_scope or {},
+                "secrets": [],
+            }, [Record("_attempt", "poll", state="failed", error_class="target_scope")], self.now)
+            cursor.execute("""
+                INSERT INTO collector_run (integration_key, started_at, finished_at, outcome)
+                VALUES ('quickbooks', %s, %s, 'settled')
+            """, [self.now, self.now])
+            cursor.execute("""
+                INSERT INTO collector_state (integration_key, due_at, consecutive_failures)
+                VALUES ('quickbooks', %s, 0)
+            """, [self.now + timedelta(hours=1)])
+            cursor.execute("""
+                SELECT count(*) FROM facts_fact AS fact
+                JOIN facts_endpoint AS endpoint ON endpoint.id = fact.endpoint_id
+                WHERE endpoint.integration_key = 'quickbooks' AND endpoint.dataset = '_attempt'
+            """)
+            self.assertEqual(cursor.fetchone()[0], 1)
+        refresh_capture_stats(connection, self.now)
+        row = next(item for item in list_capture_health() if item["key"] == "quickbooks")
+        staging = _figure(row, "staging")
+        self.assertEqual(staging["value"], "Settled, staging nothing")
+        self.assertTrue(staging["warn"])
+        self.assertEqual(row["records_n"], 0)
+        self.assertEqual(row["history_n"], 0)
+        self.assertEqual(row["captures_n"], 1)
+        self.assertEqual(_figure({"figures": capture_totals(list_capture_health())["figures"]}, "staging")["value"], "1")
+
+        self.assertFalse(cycle(
+            connection, now=self.now + timedelta(minutes=1), environ={},
+            registry={"quickbooks": SimpleNamespace(poll=boom)},
+        ))
+        held = next(item for item in list_capture_health() if item["key"] == "quickbooks")
+        held_staging = _figure(held, "staging")
+        self.assertEqual(held_staging["value"], "Settled, staging nothing")
+        self.assertTrue(held_staging["warn"])
+        self.assertEqual(held["captures_n"], 1)
+        self.assertEqual(held["records_n"], 0)
+        self.assertEqual(held["history_n"], 0)
+        total = _figure({"figures": capture_totals(list_capture_health())["figures"]}, "staging")
+        self.assertEqual(total["value"], "1")
+        self.assertTrue(total["warn"])
+
+    def test_failure_count_and_last_success_come_from_collector_state(self):
+        with connection.cursor() as cursor:
+            cursor.execute("""
+                INSERT INTO collector_state (integration_key, consecutive_failures, last_error_class)
+                VALUES ('godaddy', 797, 'HTTP_429')
+            """)
+            cursor.execute("""
+                INSERT INTO collector_state (integration_key, consecutive_failures, last_success_at)
+                VALUES ('github', 0, %s)
+            """, [self.now])
+        godaddy = next(item for item in list_capture_health() if item["key"] == "godaddy")
+        github = _github()
+        self.assertEqual(_figure(godaddy, "failures")["value"], "797 · HTTP_429")
+        self.assertTrue(_figure(godaddy, "failures")["warn"])
+        self.assertEqual(_figure(godaddy, "success")["value"], "None")
+        self.assertEqual(_figure(github, "failures")["value"], "0")
+        self.assertEqual(_figure(github, "success")["when"], self.now)
+        self.assertEqual(godaddy["badges"][0], _badge("api", "API", "Broken", "negative"))
+        self.assertEqual(github["badges"][0], _badge("api", "API", "Connected", "positive"))
+        totals = capture_totals(list_capture_health())
+        self.assertEqual(_figure({"figures": totals["figures"]}, "failures")["value"], "797 · HTTP_429")
+        self.assertEqual(_figure({"figures": totals["figures"]}, "success")["lead"], "GitHub")
+
+    def test_badges_present_api_mode_and_the_live_ratio(self):
+        with connection.cursor() as cursor:
+            cursor.execute("UPDATE collector_integration SET capture_mode = 'on' WHERE integration_key = 'github'")
+            cursor.execute("UPDATE collector_integration SET capture_mode = 'shadow' WHERE integration_key = 'quickbooks'")
+            cursor.execute("""
+                INSERT INTO collector_state (integration_key, consecutive_failures)
+                VALUES ('github', 0), ('godaddy', 4)
+            """)
+            cursor.execute("""
+                INSERT INTO collector_capture_stat
+                    (integration_key, measured_at, captures, changes, records, history_rows)
+                VALUES
+                    ('github', %s, 1, 0, 1, 10),
+                    ('quickbooks', %s, 1, 0, 2, 3),
+                    ('godaddy', %s, 1, 0, 0, 4)
+            """, [self.now, self.now, self.now])
+        github = _github()
+        quickbooks = next(item for item in list_capture_health() if item["key"] == "quickbooks")
+        godaddy = next(item for item in list_capture_health() if item["key"] == "godaddy")
+        square = next(item for item in list_capture_health() if item["key"] == "square")
+        self.assertEqual(github["badges"], [
+            _badge("api", "API", "Connected", "positive"),
+            _badge("mode", "Mode", "On", "positive"),
+            _badge("ratio", "Compression", "10×", "info"),
+        ])
+        self.assertEqual(quickbooks["badges"], [
+            _badge("mode", "Mode", "Shadow", "warning"),
+            _badge("ratio", "Compression", "1.5×", "info"),
+        ])
+        self.assertEqual(godaddy["badges"], [
+            _badge("api", "API", "Broken", "negative"),
+            _badge("mode", "Mode", "Off", "neutral"),
+            _badge("ratio", "Compression", "—", "neutral"),
+        ])
+        self.assertEqual(square["badges"], [
+            _badge("mode", "Mode", "Off", "neutral"),
+            _badge("ratio", "Compression", "Not staged", "neutral"),
+        ])
+        self.assertEqual([item["slug"] for item in github["figures"]], [
+            "captures", "changes", "records", "history", "ratio", "latency",
+            "dittos", "volatile", "staging", "failures", "success",
+        ])
+        self.assertEqual(_figure(github, "ratio")["value"], "10.0")
+        self.assertEqual(github["figures"][5]["slug"], "latency")
+        totals = capture_totals(list_capture_health())
+        self.assertNotIn("badges", totals)
+        self.assertEqual(_figure({"figures": totals["figures"]}, "ratio")["label"], "History per record")

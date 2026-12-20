@@ -18,6 +18,14 @@ from django.views.decorators.http import require_http_methods, require_POST, req
 from apps.access import services as access
 from apps.accounts import services as accounts
 from apps.canopy import services as canopy
+from apps.commondata.services import (
+    CAPTURE_MODE_NOTE,
+    CAPTURE_TOTALS_NOTE,
+    CaptureModeError,
+    capture_totals,
+    list_capture_health,
+    set_capture_mode,
+)
 from apps.locations import services as locations
 from apps.logs import services as logs
 from apps.tenancy import services as tenancy
@@ -694,6 +702,48 @@ def runbooks(request):
 
         books = published_runbooks()
     return render(request, "core/runbooks.html", {"books": books})
+
+
+def _health_operator(request):
+    """Same gate the Health & Events placeholders used: tenant owner or tenant admin."""
+    tier, _ = access.access_resolver().access_for(request.user.pk)
+    if tier not in {"tenant_owner", "tenant_admin"}:
+        raise Http404("Not found.")
+
+
+@login_required
+@never_cache
+@require_http_methods(["GET", "POST"])
+def integration_health(request):
+    _health_operator(request)
+    error = ""
+    error_key = ""
+    status = 200
+    if request.method == "POST":
+        key = request.POST.get("integration_key", "")
+        try:
+            set_capture_mode(
+                actor=request.user, integration_key=key, mode=request.POST.get("capture_mode", ""),
+                hold=request.POST.get("capture_hold", ""), reason=request.POST.get("capture_reason", ""),
+            )
+        except CaptureModeError as exc:
+            error, error_key, status = exc.message, key, 400
+        else:
+            return redirect(f"{reverse('console:integration_health')}#{key}")
+    return render(request, "console/integration_health.html", {
+        "rows": list_capture_health(), "error": error, "error_key": error_key, "note": CAPTURE_MODE_NOTE,
+    }, status=status)
+
+
+@login_required
+@never_cache
+@require_safe
+def collector_state(request):
+    _health_operator(request)
+    rows = list_capture_health()
+    return render(request, "console/collector_state.html", {
+        "totals": capture_totals(rows), "note": CAPTURE_TOTALS_NOTE,
+    })
 
 
 @login_required

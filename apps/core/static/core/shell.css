@@ -1058,3 +1058,50 @@ details.list-create > summary::-webkit-details-marker { display: none; }
 :root[data-theme="dark"][data-palette="junglestem"] .shell-switch[aria-checked="true"] {
   --switch-knob: #181819;
 }
+
+/* Capture health. Tokens only, so light and dark stay on the shell surfaces. */
+.capture-card { padding: 16px; }
+.capture-card h2 { margin: 0; font-size: 18px; line-height: 24px; }
+.capture-card .capture-id { color: var(--muted); font-weight: 500; }
+.capture-card .capture-enabled { margin: 4px 0 0; color: var(--muted); }
+.capture-card .row { align-items: end; }
+.capture-card .capture-reason-field { flex: 1 1 16rem; }
+.capture-provenance { margin: 8px 0 0; color: var(--muted); }
+.capture-figures {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(8.5rem, 1fr));
+  gap: 12px 16px;
+  margin: 16px 0 0;
+}
+.capture-figures div { min-width: 0; }
+.capture-figures dt { margin: 0; color: var(--muted); font-size: 12px; line-height: 16px; font-weight: 600; }
+.capture-figures dd { margin: 2px 0 0; color: var(--text); font-size: 18px; line-height: 24px; font-weight: 650; font-variant-numeric: tabular-nums; }
+.capture-figures dd.capture-quiet { color: var(--muted); font-size: 14px; font-weight: 600; }
+.capture-figures dd.capture-warn { color: var(--danger); }
+.capture-coverage { margin: 0 0 8px; color: var(--muted); }
+/* E8c labeled-value badges. Existing pastel pairs only; display, not a control. */
+.capture-badges { display: flex; flex-wrap: wrap; gap: 8px; margin: 12px 0 0; }
+.lv-badge {
+  --lv-ink: var(--muted);
+  --lv-surface: var(--bubble);
+  display: inline-flex;
+  align-items: stretch;
+  overflow: hidden;
+  border-radius: 999px;
+  background: var(--lv-surface);
+  color: var(--lv-ink);
+  font-size: 12px;
+  line-height: 16px;
+  font-weight: 600;
+  cursor: default;
+  white-space: nowrap;
+}
+.lv-badge-label,
+.lv-badge-value { padding: 2px 8px; }
+.lv-badge-value { background: var(--lv-surface); font-variant-numeric: tabular-nums; }
+.lv-badge-label { background: color-mix(in srgb, var(--lv-ink) 20%, var(--lv-surface)); }
+.lv-badge--positive { --lv-ink: var(--ok); --lv-surface: var(--success-surface); }
+.lv-badge--negative { --lv-ink: var(--danger); --lv-surface: var(--danger-surface); }
+.lv-badge--warning { --lv-ink: var(--warn); --lv-surface: var(--warning-surface); }
+.lv-badge--info { --lv-ink: var(--info-text); --lv-surface: var(--info-surface); }
+.lv-badge--neutral { --lv-ink: var(--muted); --lv-surface: var(--bubble); }

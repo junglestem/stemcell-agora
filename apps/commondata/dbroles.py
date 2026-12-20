@@ -44,6 +44,8 @@ CREDENTIALS = ["registry_device_credential", "registry_webhook_source"]
 CONTACTS = ["registry_notification_target", "registry_notification_route"]
 FACTS = ["facts_endpoint", "facts_fact", "facts_record_current"]
 COLLECTOR_STATE = ["collector_state", "collector_run"]
+# Count snapshot. The collector writes it. The web role records staged-read latency
+# on the same row because moab_ro cannot write. Dedup columns stay null until #198.
 VIEWS = [
     "v_shared_facts", "v_operational_facts",
     "v_shared_current_facts", "v_operational_current_facts",
@@ -69,7 +71,7 @@ def relation_grants(table):
         "moab_local.documents_document", "moab_local.documents_documenttable",
         "moab_local.leaderboard_boardstate", "moab_local.leaderboard_player",
         "moab_local.leaderboard_scoreevent", "moab_local.leaderboard_standing",
-        "moab_local.shell_answervote", "moab_local.shell_queryhistory", "moab_local.shell_pin", "moab_local.shell_boardstate", "moab_local.shell_userpreference",
+        "moab_local.shell_answervote", "moab_local.shell_queryhistory", "moab_local.shell_selectedcontext", "moab_local.shell_pin", "moab_local.shell_boardstate", "moab_local.shell_userpreference",
         # Kept through the expand/contract overlap: the previous web build still reads it on /login.
         "moab_local.access_kiosksetting", "moab_local.shell_chessgame",
     }:
@@ -88,6 +90,9 @@ def relation_grants(table):
     if table == "collector_integration":
         give("agora_app", *DML)
         give("agora_collector", "SELECT")
+    if table == "collector_capture_stat":
+        give("agora_app", "SELECT", "INSERT", "UPDATE")
+        give("agora_collector", *DML)
     if table in FACTS + COLLECTOR_STATE + ["registry_device_seen", "collector_secret.oauth_token"]:
         give("agora_collector", *DML)
     if table in REGISTRY + CREDENTIALS + ["control_endpoint", "control_command"]:
@@ -253,7 +258,8 @@ def verify_catalog(connection):
         names = {table_key(schema, table) for _, schema, table, _, _, _, _, _ in relations}
         required = {
             *KERNEL, *AUDIT, *REGISTRY, *CREDENTIALS, *CONTACTS, *FACTS, *COLLECTOR_STATE, *VIEWS,
-            "django_migrations", "registry_device_seen", "collector_integration", "collector_secret.oauth_token",
+            "django_migrations", "registry_device_seen", "collector_integration", "collector_capture_stat",
+            "collector_secret.oauth_token",
             "telemetry_measurement", "control_endpoint", "control_command", "control_command_audit",
         }
         require(required <= names, f"Missing relations: {sorted(required - names)}")

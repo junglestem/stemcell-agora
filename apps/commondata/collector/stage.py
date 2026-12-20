@@ -49,10 +49,15 @@ def stage_records(cursor, integration, records, now):
 
     Visibility (org node, domain, public) is assigned here and only to records whose upstream
     identity matches ``target_scope``. Out-of-scope records are not inserted.
+
+    Returns how many settled data observations this call inserted. ``_attempt`` rows and
+    rows the unique key already held are not counted. A settled run stores that count so
+    Health & Events does not infer staging from live table sizes.
     """
     secrets = integration.get("secrets") or []
     target_scope = integration.get("target_scope") or {}
     touched = {}
+    staged = 0
     measurements = []
     for record in records:
         if not scope_allows(
@@ -61,7 +66,8 @@ def stage_records(cursor, integration, records, now):
             continue
         observed = record.observed_at or now
         endpoint_id = _endpoint(cursor, integration, record)
-        _insert_fact(cursor, endpoint_id, record, observed, secrets)
+        if _insert_fact(cursor, endpoint_id, record, observed, secrets) and _counts_as_staged(record):
+            staged += 1
         touched[endpoint_id] = record
         if integration["key"] == "prism" and record.dataset == "prism_sensor" and record.state == "settled":
             point = guard(record.payload, secrets)
@@ -93,6 +99,12 @@ def stage_records(cursor, integration, records, now):
             WHERE endpoint.id = %s
         """, (endpoint_id,))
         _prune(cursor, endpoint_id, record)
+    return staged
+
+
+def _counts_as_staged(record):
+    """A data observation. Poll-attempt markers and failed facts are not one."""
+    return record.dataset != "_attempt" and record.state == "settled"
 
 
 def _endpoint(cursor, integration, record):
@@ -125,6 +137,7 @@ def _insert_fact(cursor, endpoint_id, record, observed, secrets):
                 (endpoint_id, source_record, source_revision, observed_at, state, payload, error_class)
             VALUES (%s, %s, %s, %s, %s, %s, %s)
             ON CONFLICT (endpoint_id, source_record, observed_at) WHERE source_revision IS NULL DO NOTHING
+            RETURNING id
         """, columns)
     else:
         cursor.execute("""
@@ -132,7 +145,9 @@ def _insert_fact(cursor, endpoint_id, record, observed, secrets):
                 (endpoint_id, source_record, source_revision, observed_at, state, payload, error_class)
             VALUES (%s, %s, %s, %s, %s, %s, %s)
             ON CONFLICT (endpoint_id, source_record, source_revision) WHERE source_revision IS NOT NULL DO NOTHING
+            RETURNING id
         """, columns)
+    return cursor.fetchone() is not None
 
 
 def _prune(cursor, endpoint_id, record):

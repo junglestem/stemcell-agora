@@ -88,6 +88,13 @@ SURFACES = {
 }
 DOMAINS = {"analytics": "sales_marketing", "plaid": "finance", "quickbooks": "finance", "square": "finance"}
 SCHEMA_NOTES = {
+    "github": (
+        "For how many PRs are currently open, query open_count and display its staged number. "
+        "For the collector's recent merge count, query merges and display its staged count. "
+        "Filter source_record by the repository slug (the name without the owner) for either count. "
+        "In a StatTile or Kpi, use sum on the numeric field, never count the rows. "
+        "Use pull for individual PR details. It includes retained historical PRs and cannot answer either count.",
+    ),
     "homeassistant": (
         "Device-related readings are represented by state rows, one per Home Assistant entity. "
         "Use state for a device overview with entity_id, name (friendly name), and state (current value). "
@@ -183,11 +190,13 @@ def _project(key, entity, scope, name, dataset):
         {"source_record": record, **{field.name: _value(row, path, field.type) for field, path in fields}}
         for record, _, _, payload in records for row in _payload_rows(key, dataset, record, payload, now)
     ]
-    _, oldest, staged, _ = min(records, key=lambda record: record[1])
+    # Current pointers can retain historical records. The latest stage is when
+    # this dataset last received verified facts, even if their payloads are old.
+    staged = max(staged for _, _, staged, _ in records)
     publication = shared.moab_publication(key)
     return integrations.EntityRead(rows, settled_source(
-        key, dataset, outcome="matched", observed_at=oldest.isoformat(), staged_at=staged.isoformat(),
-        age_seconds=max(0, int((now - oldest).total_seconds())),
+        key, dataset, outcome="matched", observed_at=staged.isoformat(), staged_at=staged.isoformat(),
+        age_seconds=max(0, int((now - staged).total_seconds())),
         cadence_seconds=publication["cadence_seconds"],
     ))
 
@@ -203,7 +212,7 @@ def register():
                                 any(field.name == "currency" for field, _ in _fields(spec)) else "")
             for entity, (_, spec) in surface.items()
         ), notes=(
-            "Reads the latest settled observation of each staged record. Freshness varies by record.",
+            "Reads the latest settled observation of each record. Dataset freshness follows the latest verification.",
             *SCHEMA_NOTES.get(key, ()),
         ))
         integrations.register(integrations.Integration(

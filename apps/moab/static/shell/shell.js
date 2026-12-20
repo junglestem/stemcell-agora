@@ -23,9 +23,10 @@
   let historyPosition = null, draft = "";
   let epoch = 0;  // bumped when the board is cleared (erase), so a reply still in flight does not land in the emptied screen
 
-  async function post(url, body) {
+  async function post(url, body, keepalive) {
     const response = await fetch(url, {
       method: "POST", headers: { "Content-Type": "application/json", "X-CSRFToken": csrf }, body: JSON.stringify(body),
+      keepalive: Boolean(keepalive),
     });
     return { ok: response.ok, status: response.status, data: await response.json().catch(() => ({})) };
   }
@@ -562,10 +563,146 @@
   window.MoabShell = { openPin, closePin, say, interaction };
   if (!form) return;
 
+  // One write for every context change (scope card, cycling, dismiss). The first paint does not post:
+  // selector.js renders before this listener exists, and the script already holds what the server drew.
+  // Saves run one at a time, in the order the viewer made them, so a slow earlier save cannot land last.
+  // `acknowledged` is the last serial the server accepted. `desired` is the selection on screen, and a
+  // failed save does not change it: an earlier failure must not pretend a newer selection was never made.
+  // Each selection takes the next `seq`. The server keeps the highest one, so the save sent on the way
+  // out still wins when the earlier request arrives after the page is gone.
+  let acknowledged = JSON.stringify(JSON.parse($("selected-context")?.textContent || "[]"));
+  let desired = acknowledged;
+  let acknowledgedSeq = 0;
+  let desiredSeq = 0;
+  let sentSeq = 0;
+  let seq = 0;
+  let inflight = null;
+  let lastSaveFailed = false;
+  function nextSeq() {
+    const now = Date.now();
+    seq = now > seq ? now : seq + 1;
+    return seq;
+  }
+  function persistContext() {
+    const sources = picked().length ? picked() : [baseline];
+    const serial = JSON.stringify(sources);
+    if (!form.dataset.context || (serial === desired && !lastSaveFailed)) return;
+    if (serial !== desired) {
+      lastSaveFailed = false;
+      desiredSeq = nextSeq();
+    }
+    desired = serial;
+    writeContext();
+  }
+  function finish(serial, saveSeq, ok) {
+    if (inflight && inflight.saveSeq === saveSeq) inflight = null;
+    if (!ok) {
+      // A keepalive copy of this same save may already have landed. Do not treat that as a failure.
+      if (serial === desired && acknowledgedSeq < saveSeq) lastSaveFailed = true;
+      else if (serial !== desired) writeContext();
+      return false;
+    }
+    if (saveSeq >= acknowledgedSeq) {
+      acknowledged = serial;
+      acknowledgedSeq = saveSeq;
+      if (serial === desired) lastSaveFailed = false;
+    }
+    writeContext();
+    return true;
+  }
+  function postContext(serial, saveSeq, keepalive) {
+    return post(form.dataset.context, { sources: JSON.parse(serial), seq: saveSeq }, keepalive);
+  }
+  // `own` is false when this is a second copy of a save already on the wire. That copy must not take
+  // over `inflight`: the page is still waiting on the first request, and both carry the same seq.
+  function sendContext(serial, saveSeq, keepalive, own) {
+    if (own) {
+      inflight = { serial, saveSeq };
+      lastSaveFailed = false;
+    }
+    sentSeq = Math.max(sentSeq, saveSeq);
+    const done = postContext(serial, saveSeq, keepalive).then(
+      (result) => {
+        const ok = Boolean(result && result.ok);
+        if (own) return finish(serial, saveSeq, ok);
+        if (ok && saveSeq >= acknowledgedSeq) {
+          acknowledged = serial;
+          acknowledgedSeq = saveSeq;
+          if (serial === desired) lastSaveFailed = false;
+        } else if (!ok && serial === desired && acknowledgedSeq < saveSeq) lastSaveFailed = true;
+        return ok;
+      },
+      () => {
+        if (own) return finish(serial, saveSeq, false);
+        if (serial === desired && acknowledgedSeq < saveSeq) lastSaveFailed = true;
+        return false;
+      },
+    );
+    if (own && inflight && inflight.saveSeq === saveSeq) inflight.done = done;
+    return done;
+  }
+  function writeContext() {
+    if (inflight) return;
+    if (desired === acknowledged && !lastSaveFailed) return;
+    if (desiredSeq <= sentSeq && !lastSaveFailed) return;
+    sendContext(desired, desiredSeq, false, true);
+  }
+  // A newer selection has not been put on the wire. One that is already in flight is not "unsent":
+  // leaving still has to wait for it, because that request has no keepalive and unload cancels it.
+  function latestUnsent() {
+    if (!form.dataset.context || desiredSeq === 0) return false;
+    if (inflight && inflight.saveSeq === desiredSeq) return false;
+    if (desiredSeq <= sentSeq && !lastSaveFailed) return false;
+    if (acknowledgedSeq >= desiredSeq && !lastSaveFailed) return false;
+    return true;
+  }
+  function uncommitted() {
+    if (!form.dataset.context || desiredSeq === 0) return false;
+    return !(acknowledgedSeq >= desiredSeq && !lastSaveFailed);
+  }
+  function deliverLatest(keepalive) {
+    return sendContext(desired, desiredSeq, keepalive, !inflight);
+  }
+  // Navigation and sign-out discard this page. Wait until the server has the selection on screen,
+  // including when that save is already in flight, so the next board read is not the previous row.
+  function holdContext(event, resume) {
+    if (!uncommitted()) return;
+    event.preventDefault();
+    const flight = inflight;
+    const pending = latestUnsent() || !flight || flight.saveSeq !== desiredSeq || !flight.done
+      ? deliverLatest(true)
+      : flight.done;
+    pending.then(() => {
+      if (!uncommitted()) resume();
+      else deliverLatest(true).then(resume, resume);
+    }, resume);
+  }
+  document.addEventListener("click", (event) => {
+    if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+    const target = event.target;
+    const link = target && target.closest ? target.closest("a[href]") : null;
+    if (!link || (link.target && link.target !== "_self") || link.hasAttribute("download")) return;
+    const href = link.getAttribute("href");
+    if (!href || href.charAt(0) === "#") return;
+    holdContext(event, () => { window.location.assign(link.href); });
+  }, true);
+  document.addEventListener("submit", (event) => {
+    const formEl = event.target;
+    if (!formEl || formEl === form || !formEl.getAttribute) return;
+    const action = (formEl.getAttribute("action") || "").split("?")[0];
+    if (!action.endsWith("/logout/")) return;
+    holdContext(event, () => { formEl.submit(); });
+  }, true);
+  window.addEventListener("pagehide", () => {
+    // Uncontrolled leave cannot wait. The in-flight save was sent without keepalive, so send the
+    // same selection again; unload does not cancel a keepalive request, and an equal seq is idempotent.
+    if (uncommitted()) deliverLatest(true);
+  });
   $("context-tiles")?.addEventListener("contextchange", () => {
     const source = activeSource();
     if (source !== historySource) resetRecall();
     historySource = source;
+    persistContext();
   });
   input.addEventListener("input", () => { historyPosition = null; });
   document.addEventListener("fullscreenchange", syncKiosk);

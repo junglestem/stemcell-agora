@@ -1,0 +1,12 @@
+<div class="empty-state"{% if id %} id="{{ id }}"{% endif %}{% if hidden %} hidden{% endif %}>
+  <div class="empty-state-badge">{% include "core/icon.html" with icon=icon only %}</div>
+  <h3 class="empty-state-heading">{{ heading }}</h3>
+  <p class="empty-state-body">{{ body }}</p>
+  {% if action_url and action_label %}
+    {% if action == "link" %}
+    <a class="empty-state-link" href="{{ action_url }}">{{ action_label }}</a>
+    {% else %}
+    <a class="primary" href="{{ action_url }}">{{ action_label }}</a>
+    {% endif %}
+  {% endif %}
+</div>

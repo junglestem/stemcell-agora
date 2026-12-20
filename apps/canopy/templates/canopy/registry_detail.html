@@ -98,6 +98,7 @@
   {% if record.device_type.role == "gateway" %}
     <p>This device family has no sensor facet.</p>
   {% else %}
+    {% if facets %}
     <ul>
     {% for sensor in facets %}
       <li>
@@ -116,11 +117,12 @@
           <button type="submit">Bind sensor</button>
         </form>
       </li>
-    {% empty %}
-      <li>No sensor facets.</li>
     {% endfor %}
     </ul>
-    <form method="post" action="{% url 'create_sensor' %}">
+    {% else %}
+    {% include "core/empty_state.html" with icon="radio" heading="No sensor facets" body="Sensor facets configured for this family appear here." action_url="#add-sensor-facet" action_label="Add sensor facet" only %}
+    {% endif %}
+    <form id="add-sensor-facet" method="post" action="{% url 'create_sensor' %}">
       {% csrf_token %}
       <input type="hidden" name="return_detail" value="1">
       <input type="hidden" name="detail_pk" value="{{ record.pk }}">
@@ -159,22 +161,26 @@
     <button type="submit">Save twin</button>
   </form>
   <h2>Bound sensors</h2>
+  {% if sensors %}
   <ul>
   {% for sensor, url in sensors %}
     <li><a href="{{ url }}" data-shell-detail>{{ sensor.device.identifier }} · {{ sensor.key }}</a></li>
-  {% empty %}
-    <li>No bound sensors.</li>
   {% endfor %}
   </ul>
+  {% else %}
+  {% include "core/empty_state.html" with icon="radio" heading="No bound sensors" body="Sensors bound to this twin appear here." only %}
+  {% endif %}
   <h2>Thresholds</h2>
+  {% if thresholds %}
   <ul>
   {% for threshold in thresholds %}
     <li>{{ threshold.metric.key }} · {{ threshold.lower_bound|default_if_none:"—" }} to {{ threshold.upper_bound|default_if_none:"—" }}</li>
-  {% empty %}
-    <li>No thresholds.</li>
   {% endfor %}
   </ul>
-  <form method="post" action="{% url 'set_threshold' %}">
+  {% else %}
+  {% if metrics %}{% firstof "#add-twin-threshold" as threshold_action %}{% endif %}{% include "core/empty_state.html" with icon="slider" heading="No thresholds" body="Thresholds for this twin appear here." action_url=threshold_action action_label="Set threshold" only %}
+  {% endif %}
+  <form id="add-twin-threshold" method="post" action="{% url 'set_threshold' %}">
     {% csrf_token %}
     <input type="hidden" name="return_detail" value="1">
     <input type="hidden" name="twin_id" value="{{ record.pk }}">
@@ -188,14 +194,16 @@
     <button type="submit">Set threshold</button>
   </form>
   <h2>Routes</h2>
+  {% if routes %}
   <ul>
   {% for route in routes %}
     <li>{{ route.threshold.metric.key }} · {{ route.target.address }}</li>
-  {% empty %}
-    <li>No routes.</li>
   {% endfor %}
   </ul>
-  <form method="post" action="{% url 'route_threshold' %}">
+  {% else %}
+  {% if thresholds and targets %}{% firstof "#add-twin-route" as route_action %}{% endif %}{% include "core/empty_state.html" with icon="route" heading="No routes" body="Notification routes for this twin appear here." action_url=route_action action_label="Route threshold" only %}
+  {% endif %}
+  <form id="add-twin-route" method="post" action="{% url 'route_threshold' %}">
     {% csrf_token %}
     <input type="hidden" name="return_detail" value="1">
     <input type="hidden" name="detail_pk" value="{{ record.pk }}">

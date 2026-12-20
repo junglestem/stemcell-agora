@@ -1,3 +1,4 @@
+{% load i18n %}
 {% if section == "gateways" %}
 <div id="registry-table-state" hidden>
   <input type="hidden" name="q" value="{{ query }}">
@@ -30,7 +31,15 @@
     {% for url, cells in results %}
       <tr><td><a href="{{ url }}" data-shell-detail aria-label="View {{ cells.0.0 }}">View</a></td>{% for value, chip in cells %}<td>{% if chip %}<span class="badge{% if chip != "role" %} {{ chip }}{% endif %}">{{ value }}</span>{% else %}{{ value }}{% endif %}</td>{% endfor %}</tr>
     {% empty %}
-      <tr><td colspan="{{ columns|length|add:1 }}">No {{ title|lower }} found.</td></tr>
+      {% blocktranslate with kind=title|lower asvar empty_heading %}No {{ kind }} found.{% endblocktranslate %}
+      <tr><td class="empty-state-cell" colspan="{{ columns|length|add:1 }}">
+        {% if query %}
+          {% include "core/empty_state.html" with icon="search" heading=empty_heading body="Try a different search term." only %}
+        {% else %}
+          {% blocktranslate with kind=title|lower|slice:":-1" asvar add_label %}Add {{ kind }}{% endblocktranslate %}
+          {% include "core/empty_state.html" with icon="table" heading=empty_heading body="Records appear here after they are added." action_url="#registry-add-fields" action_label=add_label only %}
+        {% endif %}
+      </td></tr>
     {% endfor %}
     </tbody>
   </table>

@@ -40,19 +40,8 @@
         <tbody>
           {% if table.empty %}
           <tr>
-            <td class="stat-table-empty" colspan="{{ table.columns|length }}">
-              <div class="stat-empty">
-                <div class="stat-empty-badge">{% include "core/icon.html" with icon=table.empty.icon only %}</div>
-                <h3>{{ table.empty.heading }}</h3>
-                <p>{{ table.empty.body }}</p>
-                {% if table.empty.action_url %}
-                  {% if table.empty.action == "link" %}
-                  <a class="stat-empty-link" href="{{ table.empty.action_url }}">{{ table.empty.action_label }}</a>
-                  {% else %}
-                  <a class="primary" href="{{ table.empty.action_url }}">{{ table.empty.action_label }}</a>
-                  {% endif %}
-                {% endif %}
-              </div>
+            <td class="empty-state-cell" colspan="{{ table.columns|length }}">
+              {% include "core/empty_state.html" with icon=table.empty.icon heading=table.empty.heading body=table.empty.body action_url=table.empty.action_url action_label=table.empty.action_label action=table.empty.action only %}
             </td>
           </tr>
           {% else %}

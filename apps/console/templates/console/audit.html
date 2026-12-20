@@ -11,7 +11,7 @@
   {% for e in entries %}<tr>
     <td>{% utc_time e.at %}</td><td>{{ e.action }}{% if e.detail.cross_tenant %} <span class="badge">cross-tenant</span>{% endif %}</td>
     <td>{{ e.actor_email|default:"command line" }}</td><td>{{ e.target_email }}</td><td>{% if e.role %}<span class="badge">{{ e.role }}</span>{% endif %}</td><td>{{ e.node.name|default:e.tenant.name }}</td>
-  </tr>{% empty %}<tr><td colspan="6" class="muted">Nothing yet.</td></tr>{% endfor %}
+  </tr>{% empty %}<tr><td class="empty-state-cell" colspan="6">{% include "core/empty_state.html" with icon="audit" heading="No audit entries" body="Changes to access and administration appear here." only %}</td></tr>{% endfor %}
 </table>
 </div></div>
 {% endblock %}

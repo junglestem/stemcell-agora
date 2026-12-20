@@ -6,7 +6,7 @@
 <details class="list-create"{% if error %} open{% endif %}>
   <summary class="list-add">Add {{ title|lower|slice:":-1" }}</summary>
   {% if error %}{% include "core/callout.html" with tone="negative" headline="Error" body=error live="alert" only %}{% endif %}
-  {% include add_template %}
+  <div id="registry-add-fields">{% include add_template %}</div>
 </details>
 </div>
 {% if section == "devices" or section == "device-types" %}

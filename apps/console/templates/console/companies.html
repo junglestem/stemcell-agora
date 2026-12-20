@@ -15,7 +15,11 @@
     <td>{{ r.node.name }}</td><td>{{ r.node.get_kind_display }} <span class="muted">{{ r.side }}</span></td><td>{{ r.sites }}</td>
     <td>{% if r.node.is_active %}<span class="badge ok">active</span>{% else %}<span class="badge off">retired</span>{% endif %}</td>
     <td>{% if r.can_retire %}<form method="post" class="inline" action="{% url 'console:company_retire' r.node.pk %}">{% csrf_token %}<button type="submit">Retire</button></form>{% endif %}</td>
-  </tr>{% endfor %}
+  </tr>{% empty %}
+  <tr><td class="empty-state-cell" colspan="5">
+    {% if can_manage_clients %}{% firstof "#add-company" as empty_action %}{% firstof "Add client company" as empty_label %}{% endif %}
+    {% include "core/empty_state.html" with icon="company" heading="No companies" body="Companies registered for this tenant appear here." action_url=empty_action action_label=empty_label only %}
+  </td></tr>{% endfor %}
 </table>
 </div></div>
 {% if can_manage_clients %}

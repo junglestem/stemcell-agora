@@ -1,3 +1,4 @@
+import { EmptyState, noData, noRows } from "./empty-state.jsx";
 // React renderers for the Moab Lang dialect. Every fact-bound component shows each bound fact's
 // age and mode (U2). Values come from the resolved-facts payload, never from Lang.
 import React, { createContext, useContext, useEffect, useId, useState } from "react";
@@ -429,9 +430,9 @@ function SeriesCard({ props, area = false }) {
         <span className="moab-muted">{windowCaption(series)}</span>
       </div>
       {!series ? (
-        <span className="moab-muted">no data yet</span>
+        noData
       ) : series.empty ? (
-        <span className="moab-muted">{pendingCaption(series) || "no points in this window yet"}</span>
+        <EmptyState icon="chart" heading="No points in this window yet" body={pendingCaption(series) || "Readings in this time range will appear here."} />
       ) : (
         <>
           <SeriesPlot label={system ? `${props.label} (${system})` : props.label} series={series} window={window} />
@@ -469,14 +470,14 @@ export function formatDuration(seconds) {
 }
 
 function outageEmpty(log, show, focus, since) {
-  const what = show === "ongoing" ? "no ongoing episodes" : "no episodes recorded";
+  const what = show === "ongoing" ? "No ongoing episodes" : "No episodes recorded";
   const who = focus ? ` for ${focus}` : "";
   const watching = (log.context && log.context.watching) || [];
   const airports = new Set(watching.map((w) => w.airport)).size;
   const beginsLater = log.covered_from && Date.parse(log.covered_from) > since;
   return (
     <>
-      <span className="moab-muted">{what}{who} in this window</span>
+      <EmptyState icon="logs" heading={what} body={`No episodes matched the selection${who} in this window.`} />
       {watching.length ? <div className="moab-muted">{watching.length} {watching.length === 1 ? "aid" : "aids"} watched at {airports} {airports === 1 ? "airport" : "airports"}</div> : null}
       {beginsLater ? <div className="moab-muted">record begins {new Date(log.covered_from).toLocaleString()}</div> : null}
     </>
@@ -769,9 +770,6 @@ function ScatterPanel({ panel, xName, yName, title }) {
   );
 }
 
-const noRows = <span className="moab-muted">no matching rows</span>;
-const noData = <span className="moab-muted">no data yet</span>;
-
 // An unavailable source names its cause and does not also say the table is empty.
 function datasetGap(dataset, f) {
   if (f && f.unavailable) return <span className="moab-muted">{f.unavailable}</span>;
@@ -860,22 +858,24 @@ export const renderers = {
     return (
       <section className="moab-card moab-dataset">
         <div className="moab-row"><strong>{props.title}</strong>{dataset && !f.unavailable ? <span className="moab-muted">{dataset.total.toLocaleString("en-US")} {dataset.total === 1 ? "row" : "rows"}</span> : null}</div>
-        {gap || (dataset.rows.length === 0 ? (
-          noRows
-        ) : (
+        {fields.length ? (
           <div className="moab-table-wrap">
             <table className="moab-table">
               <thead><tr>{fields.map((x) => <th key={x.name} scope="col" title={x.description} className={x.type === "decimal" || x.type === "integer" ? "moab-num" : ""}>{x.name.replace(/_/g, " ")}</th>)}{spark.length > 1 ? <th scope="col" title={`across ${spark.join(", ")}`}>trend</th> : null}</tr></thead>
               <tbody>
-                {dataset.rows.map((row, i) => (
+                {gap || !dataset.rows.length ? (
+                  <tr><td className="empty-state-cell" colSpan={fields.length + (spark.length > 1 ? 1 : 0)}>
+                    {gap || <EmptyState icon="table" heading="No matching rows" body="No records match the current selection." />}
+                  </td></tr>
+                ) : dataset.rows.map((row, i) => (
                   <tr key={i}>{fields.map((x) => <td key={x.name} className={x.type === "decimal" || x.type === "integer" ? "moab-num" : ""}>{cellText(row[x.name], x, row, dataset.currency_field)}</td>)}{spark.length > 1 ? <td><Spark values={rowTrend(row, spark)} label={`trend across ${spark.join(", ")}`} width={72} height={20} className="moab-spark-row" /></td> : null}</tr>
                 ))}
               </tbody>
             </table>
           </div>
-        ))}
+        ) : gap || noRows}
         {f.unavailable ? null : <Coverage dataset={dataset} />}
-        {f.unavailable ? null : <Provenance f={f} />}
+        {f.fact && !f.unavailable ? <Provenance f={f} /> : null}
       </section>
     );
   },
@@ -889,7 +889,7 @@ export const renderers = {
       <section className="moab-card moab-stat">
         <div className="moab-row"><strong>{props.label}</strong><span className="moab-muted">{verb}{props.field ? ` of ${props.field.replace(/_/g, " ")}` : ""}</span></div>
         {gap || (figures.length === 0 ? (
-          <span className="moab-muted">{props.aggregate === "count" ? "0" : "no values"}</span>
+          props.aggregate === "count" ? <span className="moab-muted">0</span> : noRows
         ) : (
           <div className="moab-figures">{figures.map((g) => {
             const run = runs.find((r) => r.currency === g.currency);
@@ -902,7 +902,7 @@ export const renderers = {
           })}</div>
         ))}
         {f.unavailable ? null : <Coverage dataset={dataset} />}
-        {f.unavailable ? null : <Provenance f={f} />}
+        {f.fact && !f.unavailable ? <Provenance f={f} /> : null}
       </section>
     );
   },
@@ -914,7 +914,7 @@ export const renderers = {
       <section className="moab-card moab-dbars">
         <div className="moab-row"><strong>{props.title}</strong><span className="moab-muted">by {props.category.replace(/_/g, " ")}{props.value ? `, ${props.aggregate} of ${props.value.replace(/_/g, " ")}` : ", count"}</span></div>
         {gap || (panels.length === 0 ? (
-          <span className="moab-muted">no matching rows</span>
+          noRows
         ) : (
           panels.map((panel) => (
             <div key={panel.currency} className="moab-dbar-panel">
@@ -932,7 +932,7 @@ export const renderers = {
           ))
         ))}
         {f.unavailable ? null : <Coverage dataset={dataset} />}
-        {f.unavailable ? null : <Provenance f={f} />}
+        {f.fact && !f.unavailable ? <Provenance f={f} /> : null}
       </section>
     );
   },
@@ -979,7 +979,7 @@ export const renderers = {
           })
         ))}
         {f.unavailable ? null : <Coverage dataset={dataset} />}
-        {f.unavailable ? null : <Provenance f={f} />}
+        {f.fact && !f.unavailable ? <Provenance f={f} /> : null}
       </section>
     );
   },
@@ -1022,7 +1022,7 @@ export const renderers = {
           ))
         ))}
         {f.unavailable ? null : <Coverage dataset={dataset} />}
-        {f.unavailable ? null : <Provenance f={f} />}
+        {f.fact && !f.unavailable ? <Provenance f={f} /> : null}
       </section>
     );
   },
@@ -1037,11 +1037,11 @@ export const renderers = {
           noRows
         ) : (
           panels.map((panel) => (panel.points.length === 0
-            ? <div key={panel.currency} className="moab-muted">{panel.skipped} {panel.skipped === 1 ? "row" : "rows"} without both values left out</div>
+            ? <EmptyState key={panel.currency} icon="chart" heading="No plottable points" body={`${panel.skipped} ${panel.skipped === 1 ? "row lacks" : "rows lack"} both values required for plotting.`} />
             : <ScatterPanel key={panel.currency} panel={panel} xName={props.x} yName={props.y} title={props.title} />))
         ))}
         {f.unavailable ? null : <Coverage dataset={dataset} />}
-        {f.unavailable ? null : <Provenance f={f} />}
+        {f.fact && !f.unavailable ? <Provenance f={f} /> : null}
       </section>
     );
   },
@@ -1124,13 +1124,14 @@ export const renderers = {
     return (
       <section className="moab-card moab-tile">
         <div className="moab-muted">{props.label}</div>
-        <div className="moab-tile-figure">
+        {v?.number != null || series ? <div className="moab-tile-figure">
           <div className="moab-big">{v && v.number != null ? `${v.number} ${v.unit || ""}` : "—"}</div>
           {series ? <Spark points={sparkPoints(series)} label={`${props.label}, ${windowCaption(series)}`} t0={Date.parse(series.since)} t1={Date.parse(series.until)} width={120} height={32} className="moab-spark-tile" /> : null}
-        </div>
-        {props.trend ? <div className="moab-muted">{series ? `trend: ${windowCaption(series)}` : t.series ? "no trend points in this window yet" : "no trend data yet"}</div> : null}
-        <Provenance f={f} />
-        {props.trend ? <Provenance f={t} /> : null}
+        </div> : noData}
+        {series ? <div className="moab-muted">trend: {windowCaption(series)}</div> : null}
+        {props.trend && v?.number != null && !series ? <div className="moab-muted">{t.series ? "no trend points in this window yet" : "no trend data yet"}</div> : null}
+        {f.fact ? <Provenance f={f} /> : null}
+        {series ? <Provenance f={t} /> : null}
       </section>
     );
   },
@@ -1155,7 +1156,7 @@ export const renderers = {
         {!series ? (
           noData
         ) : series.empty ? (
-          <span className="moab-muted">{pendingCaption(series) || "no points in this window yet"}</span>
+          <EmptyState icon="chart" heading="No points in this window yet" body={pendingCaption(series) || "Readings in this time range will appear here."} />
         ) : (
           <div className="moab-tile-figure">
             <Spark points={sparkPoints(series)} label={`${props.label}, ${windowCaption(series)}`} t0={Date.parse(series.since)} t1={Date.parse(series.until)} width={200} height={40} className="moab-spark-wide" />
@@ -1183,7 +1184,7 @@ export const renderers = {
           <span className="moab-muted">{windowCaption(first || (lines.find((l) => l.series) || {}).series)}</span>
         </div>
         {drawn.length === 0 ? (
-          <span className="moab-muted">{lines.some((l) => l.series) ? (pendingCaption(lines.find((l) => l.series).series) || "no points in this window yet") : "no data yet"}</span>
+          lines.some((l) => l.series) ? <EmptyState icon="chart" heading="No points in this window yet" body={pendingCaption(lines.find((l) => l.series).series) || "Readings in this time range will appear here."} /> : noData
         ) : (
           <svg className="moab-chart-svg" viewBox={`0 0 ${w} ${h}`} role="img" aria-label={`${props.label}: ${drawn.length} series over ${windowCaption(first)}`}>
             {geos[0].ticks.map((t) => (
@@ -1251,9 +1252,9 @@ export const renderers = {
             </div>
           </>
         ) : (
-          <div className="moab-big">—</div>
+          <EmptyState icon="chart" heading="No reading" body="The gauge will appear when a numeric reading is available." />
         )}
-        <Provenance f={f} />
+        {f.fact ? <Provenance f={f} /> : null}
         {bounds.map(([name, , x]) => (
           <div key={name} className="moab-muted moab-gauge-bound">{name}: {number(x) != null ? quantity(number(x), unit) : "no data yet"} {number(x) != null ? <Provenance f={x} /> : null}</div>
         ))}
@@ -1275,9 +1276,9 @@ export const renderers = {
           <span className="moab-muted">{windowCaption(log)}</span>
         </div>
         {!log ? (
-          <span className="moab-muted">no data yet</span>
+          noData
         ) : !log.collected ? (
-          <span className="moab-muted">no outage history collected yet</span>
+          <EmptyState icon="logs" heading="No outage history yet" body="Collected outage episodes will appear here." />
         ) : shown.length === 0 ? (
           outageEmpty(log, props.show, props.focus, Date.parse(log.since))
         ) : (
@@ -1313,9 +1314,9 @@ export const renderers = {
           {props.focus ? <span className="moab-muted">{props.focus}</span> : null}
         </div>
         {!log ? (
-          <span className="moab-muted">no data yet</span>
+          noData
         ) : rows.length === 0 ? (
-          <span className="moab-muted">{props.focus ? `no airport on the roster matches ${props.focus}` : "no airports on the roster yet"}</span>
+          <EmptyState icon="search" heading="No matching airports" body={props.focus ? `No airport on the roster matches ${props.focus}.` : "Airports will appear here when the roster is available."} />
         ) : (
           <>
             {rows.length > 1 ? (
@@ -1355,11 +1356,11 @@ export const renderers = {
         {rollup && rank !== "frequent" ? <Headline rollup={rollup} /> : null}
         {expired ? <div className="moab-muted moab-expired">the alert evidence behind this answer has expired, so nothing here is confirmed now; ask again to re-check</div> : null}
         {!log ? (
-          <span className="moab-muted">no data yet</span>
+          noData
         ) : !log.collected ? (
-          <span className="moab-muted">no problem history collected yet</span>
+          <EmptyState icon="logs" heading="No problem history yet" body="Collected problem history will appear here." />
         ) : rows.length === 0 ? (
-          <span className="moab-muted">{problemsEmpty(log)}</span>
+          <EmptyState icon="logs" heading="No matching problems" body={problemsEmpty(log)} />
         ) : (
           <>
             <div className="moab-muted">
@@ -1411,7 +1412,7 @@ export const renderers = {
     const refs = ctx.families[props.fact] || (props.fact.endsWith(".*") ? [] : [props.fact]);
     const items = useFacts(refs);
     if (!items.length) {
-      return <section className="moab-card moab-merge"><span className="moab-muted">no open pull requests</span></section>;
+      return <section className="moab-card moab-merge"><EmptyState icon="logs" heading="No open pull requests" body="Open pull requests will appear here." /></section>;
     }
     return (
       <>
@@ -1431,9 +1432,9 @@ export const renderers = {
                   {v.blocking && v.blocking.length ? <ul>{v.blocking.map((x) => <li key={x}>{x}</li>)}</ul> : null}
                 </>
               ) : (
-                <span className="moab-muted">{f.fact ? "no longer open" : "no data yet"}</span>
+                f.fact ? <span className="moab-muted">no longer open</span> : noData
               )}
-              <Provenance f={f} />
+              {f.fact ? <Provenance f={f} /> : null}
             </section>
           );
         })}

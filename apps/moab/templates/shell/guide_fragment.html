@@ -10,7 +10,7 @@
       {% endfor %}
     </dl>
   {% empty %}
-    <p>No integration readers are available for this board.</p>
+    {% include "core/empty_state.html" with icon="book" heading="No integration readers" body="Available readers for this board appear here." only %}
   {% endfor %}
 {% else %}
   <h1>Moab User Guide</h1>

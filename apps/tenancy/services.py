@@ -220,8 +220,23 @@ def setting_versions(tenant, key):
 
 @transaction.atomic(using=settings.AGORA_DB_ALIAS)
 def save_setting(tenant, key, text, *, actor_id):
-    lock_tenant(tenant.pk)
+    tenant = lock_tenant(tenant.pk)
     current = setting_versions(tenant, key).first()
+    last_version = current.version if current else 0
+    if key == SMART_BOARD_POLICY:
+        last_version = max(last_version, tenant.smart_board_deleted_version)
     return TenantSettingVersion.objects.create(
-        tenant=tenant, key=key, version=current.version + 1 if current else 1, text=text, edited_by=actor_id,
+        tenant=tenant, key=key, version=last_version + 1, text=text, edited_by=actor_id,
     )
+
+
+@transaction.atomic(using=settings.AGORA_DB_ALIAS)
+def delete_smart_board_revision(tenant, version):
+    if version < 2:
+        raise TenancyError("The original Smart Board policy is permanent.")
+    tenant = lock_tenant(tenant.pk)
+    deleted, _ = setting_versions(tenant, SMART_BOARD_POLICY).filter(version=version).delete()
+    if deleted and version > tenant.smart_board_deleted_version:
+        tenant.smart_board_deleted_version = version
+        tenant.save(update_fields=["smart_board_deleted_version"])
+    return bool(deleted)

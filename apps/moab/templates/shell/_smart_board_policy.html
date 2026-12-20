@@ -20,7 +20,15 @@
   <label for="smart-board-text">Generation policy</label>
   <textarea id="smart-board-text" name="text" rows="10" maxlength="{{ max_length }}" required>
 {{ text }}</textarea>
-  <button type="submit" class="primary">Save new version</button>
+  <div class="smart-board-policy-actions">
+    <button type="submit" class="primary">Save New Version</button>
+    <button type="button"{% if selected == 1 %} disabled{% else %}
+            hx-post="{% url 'shell:smart_board_policy_delete' selected %}"
+            hx-confirm="Delete Smart Board policy version {{ selected }}?"
+            hx-vals='{"selected": {{ selected }}}' hx-params="selected,csrfmiddlewaretoken"
+            hx-disabled-elt="this"{% endif %}>Delete</button>
+  </div>
   {% if error %}<p role="alert">{{ error }}</p>{% endif %}
+  {% if deleted %}<p role="status">Deleted version {{ deleted }}.</p>{% endif %}
   {% if saved %}<p role="status">Saved version {{ saved.version }}.</p>{% endif %}
 </form>

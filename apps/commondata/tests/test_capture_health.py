@@ -18,7 +18,7 @@ from apps.commondata.capture_health import (
     set_capture_mode,
 )
 from apps.commondata.collector.schedule import LOAD, cycle
-from apps.commondata.collector.stage import Outcome, Record
+from apps.commondata.collector.stage import Outcome, Record, stage_records
 from apps.core.services import utcnow
 from config.testkit import World, member
 
@@ -233,6 +233,78 @@ class CaptureSignalTests(TestCase):
         self.assertEqual(staging["value"], "Settled, staging nothing")
         self.assertTrue(staging["warn"])
         self.assertEqual(_github()["records_n"], 1)
+        # The next collector tick is not due, so it only refreshes the snapshot.
+        self.assertFalse(cycle(
+            connection, now=self.now + timedelta(minutes=2, seconds=30), environ={}, registry=registry,
+        ))
+        held = _figure(_github(), "staging")
+        self.assertEqual(held["value"], "Settled, staging nothing")
+        self.assertTrue(held["warn"])
+        self.assertEqual(_github()["captures_n"], 2)
+        self.assertEqual(_github()["records_n"], 1)
+
+    def test_attempt_history_does_not_read_as_staging_and_holds_across_a_tick(self):
+        """Audited QuickBooks: historical ``_attempt`` rows and zero data records.
+
+        The first snapshot must say staging nothing. A later tick that settles
+        nothing new must keep that reading, including on the collector total.
+        """
+        def boom(credentials, settings, **kwargs):
+            raise AssertionError("quickbooks was not due")
+
+        self._enable("quickbooks")
+        with connection.cursor() as cursor:
+            cursor.execute("""
+                SELECT org_node_id::text, rbac_domain, public, target_scope
+                FROM collector_integration WHERE integration_key = 'quickbooks'
+            """)
+            org_node_id, domain, public, target_scope = cursor.fetchone()
+            stage_records(cursor, {
+                "key": "quickbooks",
+                "org_node_id": org_node_id,
+                "rbac_domain": domain,
+                "public": bool(public),
+                "target_scope": target_scope or {},
+                "secrets": [],
+            }, [Record("_attempt", "poll", state="failed", error_class="target_scope")], self.now)
+            cursor.execute("""
+                INSERT INTO collector_run (integration_key, started_at, finished_at, outcome)
+                VALUES ('quickbooks', %s, %s, 'settled')
+            """, [self.now, self.now])
+            cursor.execute("""
+                INSERT INTO collector_state (integration_key, due_at, consecutive_failures)
+                VALUES ('quickbooks', %s, 0)
+            """, [self.now + timedelta(hours=1)])
+            cursor.execute("""
+                SELECT count(*) FROM facts_fact AS fact
+                JOIN facts_endpoint AS endpoint ON endpoint.id = fact.endpoint_id
+                WHERE endpoint.integration_key = 'quickbooks' AND endpoint.dataset = '_attempt'
+            """)
+            self.assertEqual(cursor.fetchone()[0], 1)
+        refresh_capture_stats(connection, self.now)
+        row = next(item for item in list_capture_health() if item["key"] == "quickbooks")
+        staging = _figure(row, "staging")
+        self.assertEqual(staging["value"], "Settled, staging nothing")
+        self.assertTrue(staging["warn"])
+        self.assertEqual(row["records_n"], 0)
+        self.assertEqual(row["history_n"], 0)
+        self.assertEqual(row["captures_n"], 1)
+        self.assertEqual(_figure({"figures": capture_totals(list_capture_health())["figures"]}, "staging")["value"], "1")
+
+        self.assertFalse(cycle(
+            connection, now=self.now + timedelta(minutes=1), environ={},
+            registry={"quickbooks": SimpleNamespace(poll=boom)},
+        ))
+        held = next(item for item in list_capture_health() if item["key"] == "quickbooks")
+        held_staging = _figure(held, "staging")
+        self.assertEqual(held_staging["value"], "Settled, staging nothing")
+        self.assertTrue(held_staging["warn"])
+        self.assertEqual(held["captures_n"], 1)
+        self.assertEqual(held["records_n"], 0)
+        self.assertEqual(held["history_n"], 0)
+        total = _figure({"figures": capture_totals(list_capture_health())["figures"]}, "staging")
+        self.assertEqual(total["value"], "1")
+        self.assertTrue(total["warn"])
 
     def test_failure_count_and_last_success_come_from_collector_state(self):
         with connection.cursor() as cursor:

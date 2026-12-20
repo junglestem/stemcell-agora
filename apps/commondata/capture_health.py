@@ -29,8 +29,9 @@ CAPTURE_MODE_NOTE = (
     "Capture mode is stored on the collector row for the promotion worker. "
     "It does not change what the collector writes. Choosing Off, Shadow, or On pins the integration. "
     "Automatic applies when the mode is left unchanged, and hands it back to the worker. "
-    "An enabled integration whose settled cycles leave the current-record count and history unchanged "
-    "reads as staging nothing. Consecutive failures and last success are the collector's own state."
+    "An enabled integration whose settled cycles leave the data-record count and data history unchanged "
+    "reads as staging nothing. Poll-attempt rows are not data, and that reading holds until a later "
+    "settled cycle stages data. Consecutive failures and last success are the collector's own state."
 )
 CAPTURE_TOTALS_NOTE = (
     "Totals of the collector's staged snapshot. Staged-read latency is the latest sample, not a sum. "
@@ -57,9 +58,13 @@ _REFRESH = """
         GROUP BY integration_key
     ) AS runs ON runs.integration_key = i.integration_key
     LEFT JOIN (
+        -- ``_attempt`` is a poll marker, not a data observation. Counting it as history
+        -- made QuickBooks look staged when the fleet audit found only those rows.
         SELECT endpoint.integration_key,
-               count(*) FILTER (WHERE fact.state = 'settled') AS changes,
-               count(*) AS history_rows
+               count(*) FILTER (
+                   WHERE fact.state = 'settled' AND endpoint.dataset <> '_attempt'
+               ) AS changes,
+               count(*) FILTER (WHERE endpoint.dataset <> '_attempt') AS history_rows
         FROM public.facts_fact AS fact
         JOIN public.facts_endpoint AS endpoint ON endpoint.id = fact.endpoint_id
         GROUP BY endpoint.integration_key
@@ -68,13 +73,25 @@ _REFRESH = """
         SELECT endpoint.integration_key, count(*) AS records
         FROM public.facts_record_current AS current
         JOIN public.facts_endpoint AS endpoint ON endpoint.id = current.endpoint_id
+        WHERE endpoint.dataset <> '_attempt'
         GROUP BY endpoint.integration_key
     ) AS pointers ON pointers.integration_key = i.integration_key
     ON CONFLICT (integration_key) DO UPDATE SET
         measured_at = EXCLUDED.measured_at,
-        prior_captures = stat.captures,
-        prior_records = stat.records,
-        prior_history_rows = stat.history_rows,
+        -- Hold the baseline from before the latest settled-cycle increase. A refresh
+        -- with no new settled run then keeps that cycle's staging result.
+        prior_captures = CASE
+            WHEN EXCLUDED.captures IS DISTINCT FROM stat.captures THEN stat.captures
+            ELSE stat.prior_captures
+        END,
+        prior_records = CASE
+            WHEN EXCLUDED.captures IS DISTINCT FROM stat.captures THEN stat.records
+            ELSE stat.prior_records
+        END,
+        prior_history_rows = CASE
+            WHEN EXCLUDED.captures IS DISTINCT FROM stat.captures THEN stat.history_rows
+            ELSE stat.prior_history_rows
+        END,
         captures = EXCLUDED.captures,
         changes = EXCLUDED.changes,
         records = EXCLUDED.records,
@@ -309,11 +326,13 @@ def _figure(slug, label, value, quiet, *, warn=False, when=None, lead=""):
 
 
 def _staging(enabled, measured, captures, records, history, prior_captures, prior_records, prior_history):
-    """Whether settled cycles are writing current records.
+    """Whether the last settled cycle wrote a data observation.
 
-    A count that stays put while history also stays put, across a new settled
-    cycle, is staging nothing. Re-observing the same record grows history and
-    stays "Settled and staging" even though the pointer count does not.
+    ``records`` and ``history`` exclude ``_attempt`` rows. ``prior_*`` stay at the
+    counts from before the latest increase in settled cycles, so a refresh with
+    no new settled run keeps that cycle's result. Re-observing the same record
+    grows history and stays "Settled and staging" even though the pointer count
+    does not.
     """
     if not measured:
         return "Not staged", True, False

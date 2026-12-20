@@ -176,8 +176,10 @@ class PolicyPathTests(SimpleTestCase):
         database refuses to delete a log entry any younger), a quantity pattern row (apps.units: application configuration, audited;
         units and containers are retired, never deleted), an unreferenced Canopy gateway explicitly deleted through the registry,
         and audited deletions of Smart Board policy revisions after the permanent original. Moab also deletes cleared or expired
-        board state, withdrawn answer votes, owner-deleted document uploads and their staged tables, and the previous generated leaderboard standings."""
+        board state, withdrawn answer votes, owner-deleted document uploads and their staged tables, and the previous generated leaderboard standings.
+        The owner can remove the one generated logo theme and its saved logo file; those rows are not identity records."""
         sanctioned = {
+            "apps/core/services.py": 2,
             "apps/core/throttle.py": 2,
             "apps/access/services.py": 1,
             "apps/oidc/services.py": 2,

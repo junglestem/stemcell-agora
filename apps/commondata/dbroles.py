@@ -29,7 +29,7 @@ KERNEL = """
     auth_group auth_group_permissions auth_permission django_content_type django_session
     oauth2_provider_accesstoken oauth2_provider_application oauth2_provider_grant
     oauth2_provider_idtoken oauth2_provider_refreshtoken oauth2_provider_devicegrant breakglass_breakglassaccount
-    core_loginattempt locations_location logs_logentry
+    core_loginattempt core_logotheme core_tenantlogo locations_location logs_logentry
     notifications_notificationevent notifications_notificationoptin
     oidc_clientprofile outbox_outboxmessage
     rules_decisiondefinition tenancy_orgnode tenancy_tenant units_container units_pattern units_unit

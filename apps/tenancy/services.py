@@ -3,6 +3,7 @@ also writes the audit row) and the bootstrap command may call them; a test enfor
 from django.conf import settings
 from django.db import IntegrityError, transaction
 from django.db.models import F
+from django.urls import reverse
 from django.utils.text import slugify
 
 from .models import OrgNode, Tenant, TenantSettingVersion
@@ -26,6 +27,22 @@ class TenancyError(ValueError):
 # --- reads ----------------------------------------------------------------------------------------------------------------
 def get_tenant(*, id=None, slug=None) -> Tenant | None:
     return Tenant.objects.filter(**({"id": id} if id is not None else {"slug": slug})).first()
+
+
+def tenant_logo(tenant) -> str | None:
+    """Root-relative URL of the PNG saved for this tenant, or None when that tenant has no logo.
+
+    The company record (#209) writes one file per tenant when the owner saves the generated theme. This read is what
+    the shell renders (#211). The query string changes when the file is replaced. None means the sidebar has no logo.
+    """
+    if tenant is None:
+        return None
+    from apps.core import services as core
+
+    stamp = core.tenant_logo_stamp(tenant)
+    if stamp is None:
+        return None
+    return f"{reverse('console:tenant_logo_file')}?v={stamp.strftime('%Y%m%d%H%M%S%f')}"
 
 
 def deployment_tenant() -> Tenant | None:

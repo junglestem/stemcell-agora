@@ -1,14 +1,15 @@
 """The one management UI, at the root of the stack's subdomain: the stack has one tenant, designated by the FQDN and resolved from
 the deployment (`tenancy.deployment_tenant`), never from the URL (issues #21, #44). There is no platform scope. It writes only through
-`apps.access.services` / `apps.locations.services`, never to a model.
+`apps.access.services` / `apps.locations.services` / `apps.console.logo_theme`, never to a model.
 
 Controls the viewer's authority does not cover are not rendered at all (the templates test capabilities computed here); the services
 re-check everything, so an absent control is a courtesy, never the protection. A viewer who may not open the tenant gets a 404."""
+import json
 from functools import wraps
 
 from django.apps import apps
 from django.contrib.auth.decorators import login_required
-from django.http import Http404, HttpResponseRedirect
+from django.http import Http404, HttpResponse, HttpResponseRedirect, JsonResponse
 from django.shortcuts import redirect, render
 from django.urls import reverse
 from django.utils.http import url_has_allowed_host_and_scheme
@@ -31,7 +32,9 @@ from apps.logs import services as logs
 from apps.tenancy import services as tenancy
 from apps.units import services as units
 
+from . import logo_theme
 from .forms import ContainerEditForm, ContainerForm, CustomerSiteForm, InviteForm, PatternForm, RenameForm, SiteForm, UnitEditForm, UnitForm
+from .logo_theme import MAX_BYTES, LogoImageError, NoUsableColor
 
 
 # --- plumbing -------------------------------------------------------------------------------------------------------------------
@@ -70,7 +73,9 @@ _NAV_SECTION = {
     "people": "people", "invite": "people", "person": "people", "roles_for": "people",
     "grant_add": "people", "grant_revoke": "people", "member_remove": "people", "account_state": "people",
     "sites": "sites", "observe_sites": "sites", "site_create": "sites", "customer_site_create": "sites", "site_retire": "sites",
-    "companies": "companies", "company_create": "companies", "company_retire": "companies",
+    "companies": "companies", "company": "companies", "company_create": "companies", "company_retire": "companies",
+    "company_logo_upload": "companies", "company_logo_derive": "companies", "company_logo_save": "companies",
+    "company_logo_remove": "companies",
     "units": "units", "unit_create": "units", "unit_edit": "units", "unit_active": "units", "units_seed": "units",
     "container_create": "units", "container_edit": "units", "container_active": "units", "pattern_edit": "units", "pattern_delete": "units",
     "tenant_audit": "audit", "logs": "logs",
@@ -177,9 +182,15 @@ def _company_rows(request):
     for n in nodes:
         if n.kind == tenancy.OrgNode.SITE and n.is_active:
             counts[n.parent_id] = counts.get(n.parent_id, 0) + 1
-    return [{"node": n, "side": _SIDE[tenancy.node_class(n)], "sites": counts.get(n.pk, 0),
-             "can_retire": n.kind == tenancy.OrgNode.COMPANY and n.is_active and request.auth.has_permission(n, "data.delete")}
-            for n in nodes if n.kind in (tenancy.OrgNode.CORPORATE, tenancy.OrgNode.COMPANY)]
+    owner = _is_tenant_owner(request)
+    rows = []
+    for n in nodes:
+        if n.kind not in (tenancy.OrgNode.CORPORATE, tenancy.OrgNode.COMPANY):
+            continue
+        record_url = reverse("console:company", args=[n.pk]) if owner and n.kind == tenancy.OrgNode.CORPORATE else ""
+        rows.append({"node": n, "side": _SIDE[tenancy.node_class(n)], "sites": counts.get(n.pk, 0), "record_url": record_url,
+                     "can_retire": n.kind == tenancy.OrgNode.COMPANY and n.is_active and request.auth.has_permission(n, "data.delete")})
+    return rows
 
 
 _SIDE = {"root": "tenant", "company": "client", "tenant_site": "tenant", "client_site": "client"}
@@ -318,6 +329,132 @@ def company_retire(request, node_id):
     except (access.PolicyDenied, locations.LocationError):
         raise Http404("Not found.")
     return redirect("console:companies")
+
+
+def _is_tenant_owner(request):
+    """Same seat as Partner integrations: the tenant owner, and nobody else."""
+    tier, _ = access.access_resolver().access_for(request.user.pk)
+    return tier == "tenant_owner"
+
+
+def _tenant_company(request, node_id):
+    """The deployment tenant's own company, and only for its owner."""
+    if not _is_tenant_owner(request):
+        raise Http404("Not found.")
+    company = tenancy.get_node(node_id)
+    if company is None or company.tenant_id != request.tenant.pk or company.kind != tenancy.OrgNode.CORPORATE:
+        raise Http404("Not found.")
+    return company
+
+
+def _logo_body(derived, label, message):
+    return {"primary_hex": derived["primary_hex"], "css": derived["css"], "label": label, "message": message}
+
+
+@tenant_scope
+@never_cache
+@require_safe
+def company(request, node_id):
+    """The tenant company's record. The logo theme is edited here; Settings only selects it."""
+    node = _tenant_company(request, node_id)
+    row = logo_theme.saved(request.tenant)
+    return render(request, "console/company.html", base_context(
+        request, company=node, label=logo_theme.theme_label(request.tenant),
+        saved=row is not None, primary_hex=row["primary"] if row else "",
+    ))
+
+
+@tenant_scope
+@require_POST
+def company_logo_upload(request, node_id):
+    _tenant_company(request, node_id)
+    upload = request.FILES.get("file")
+    if upload is None:
+        return JsonResponse({"error": "Choose a PNG logo."}, status=400)
+    data = upload.read(MAX_BYTES + 1)
+    if len(data) > MAX_BYTES:
+        return JsonResponse({"error": "That file is too large."}, status=400)
+    try:
+        derived = logo_theme.preview_file(data)
+    except NoUsableColor as exc:
+        return JsonResponse({"error": str(exc)}, status=400)
+    except LogoImageError as exc:
+        return JsonResponse({"error": str(exc)}, status=400)
+    label = logo_theme.theme_label(request.tenant)
+    return JsonResponse(_logo_body(derived, label, f"Preview is on. Save to add {label} to Settings."))
+
+
+@tenant_scope
+@require_POST
+def company_logo_derive(request, node_id):
+    _tenant_company(request, node_id)
+    try:
+        primary = json.loads(request.body).get("primary")
+        derived = logo_theme.preview_primary(primary)
+    except NoUsableColor as exc:
+        return JsonResponse({"error": str(exc)}, status=400)
+    except (LogoImageError, ValueError, TypeError, AttributeError):
+        return JsonResponse({"error": "Choose a color."}, status=400)
+    label = logo_theme.theme_label(request.tenant)
+    return JsonResponse(_logo_body(derived, label, f"Preview is on. Save to add {label} to Settings."))
+
+
+def _accepted_logo(request):
+    """The PNG sent with a save, or None when this save only adjusts the primary. Too-large is an error string."""
+    upload = request.FILES.get("file")
+    if upload is None:
+        return None, None
+    data = upload.read(MAX_BYTES + 1)
+    if len(data) > MAX_BYTES:
+        return None, "That file is too large."
+    return data, None
+
+
+@tenant_scope
+@require_POST
+def company_logo_save(request, node_id):
+    """Save the generated theme. The file is stored when the owner sends it.
+
+    A primary alone updates the theme only when a logo is already saved.
+    """
+    _tenant_company(request, node_id)
+    png, file_error = _accepted_logo(request)
+    if file_error:
+        return JsonResponse({"error": file_error}, status=400)
+    try:
+        if png is None:
+            primary = json.loads(request.body or b"{}").get("primary")
+        else:
+            primary = request.POST.get("primary")
+        derived = logo_theme.save_primary(request.tenant, primary, png)
+    except NoUsableColor as exc:
+        return JsonResponse({"error": str(exc)}, status=400)
+    except LogoImageError as exc:
+        return JsonResponse({"error": str(exc)}, status=400)
+    except (ValueError, TypeError, AttributeError):
+        return JsonResponse({"error": "Choose a color."}, status=400)
+    label = logo_theme.theme_label(request.tenant)
+    return JsonResponse({**_logo_body(derived, label, f"Saved. {label} is in Settings."), "saved": True})
+
+
+@tenant_scope
+@require_safe
+@never_cache
+def tenant_logo_file(request):
+    """The deployment tenant's saved PNG. Signed-in only; another tenant's file is never this response."""
+    data = logo_theme.stored_file(request.tenant)
+    if not data:
+        raise Http404("Not found.")
+    return HttpResponse(data, content_type="image/png")
+
+
+@tenant_scope
+@require_POST
+def company_logo_remove(request, node_id):
+    _tenant_company(request, node_id)
+    label = logo_theme.theme_label(request.tenant)
+    logo_theme.remove(request.tenant)
+    return JsonResponse({"removed": True, "message": f"Removed. {label} is no longer in Settings."})
 
 
 # --- people ---------------------------------------------------------------------------------------------------------------------

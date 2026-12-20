@@ -9,6 +9,21 @@ from apps.tenancy import services as tenancy
 from .views import base_context, open_tenant
 
 
+def logo_theme(request):
+    """The deployment tenant's generated accent family, when it has one.
+
+    SimpleTestCase forbids queries, and this processor runs on those pages too. They render with no generated theme.
+    """
+    from django.db import connections
+
+    if type(connections["default"].cursor).__name__ == "_DatabaseFailure":
+        return {"logo_theme_css": "", "logo_theme_label": ""}
+    from .logo_theme import deployment_style
+
+    css, label = deployment_style()
+    return {"logo_theme_css": css, "logo_theme_label": label}
+
+
 def shell(request):
     user = getattr(request, "user", None)
     match = getattr(request, "resolver_match", None)

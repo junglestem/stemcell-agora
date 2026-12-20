@@ -12,7 +12,7 @@
 <table>
   <tr><th>Name</th><th>Level</th><th>Active sites</th><th>State</th><th></th></tr>
   {% for r in rows %}<tr>
-    <td>{{ r.node.name }}</td><td>{{ r.node.get_kind_display }} <span class="muted">{{ r.side }}</span></td><td>{{ r.sites }}</td>
+    <td>{% if r.record_url %}<a href="{{ r.record_url }}">{{ r.node.name }}</a>{% else %}{{ r.node.name }}{% endif %}</td><td>{{ r.node.get_kind_display }} <span class="muted">{{ r.side }}</span></td><td>{{ r.sites }}</td>
     <td>{% if r.node.is_active %}<span class="badge ok">active</span>{% else %}<span class="badge off">retired</span>{% endif %}</td>
     <td>{% if r.can_retire %}<form method="post" class="inline" action="{% url 'console:company_retire' r.node.pk %}">{% csrf_token %}<button type="submit">Retire</button></form>{% endif %}</td>
   </tr>{% empty %}

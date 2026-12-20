@@ -1,5 +1,6 @@
 // Logo upload on the tenant company record. Same drop zone as the Analytics document upload.
-// A successful read previews the accent family on the shell. Save writes the tenant's one theme; nothing is written before that.
+// A successful read previews the accent family on the shell. Save writes that preview only.
+// Choosing another file drops the pending upload until that file's preview succeeds.
 (function () {
   const panel = document.getElementById("logo-panel");
   if (!panel) return;
@@ -12,8 +13,9 @@
   const primary = document.getElementById("logo-primary");
   const save = document.getElementById("logo-save");
   const remove = document.getElementById("logo-remove");
-  let pending = 0;
-  let chosen = null;
+  let ready = null;
+  let ticket = 0;
+  let deriveTimer = 0;
 
   function line(text, tone) {
     results.replaceChildren();
@@ -52,19 +54,40 @@
     line(data.message, "ok");
   }
 
+  function bindSave() {
+    const same = ready && primary.value.toLowerCase() === ready.primary.toLowerCase();
+    save.disabled = !same;
+  }
+
+  function begin() {
+    clearTimeout(deriveTimer);
+    return ++ticket;
+  }
+
+  function current(id) {
+    return id === ticket;
+  }
+
+  function accept(data, file) {
+    ready = { primary: data.primary_hex, file: file || null };
+    show(data);
+    bindSave();
+  }
+
   async function take(file) {
-    if (!file || pending) return;
-    pending = 1;
+    if (!file) return;
+    const id = begin();
+    ready = null;
+    bindSave();
     line("Reading " + file.name + "…", "ok");
     const form = new FormData();
     form.append("file", file);
     let result = null;
     try { result = await post(panel.dataset.upload, form); } catch (error) { /* offline */ }
-    pending = 0;
-    if (!result) { line("The upload could not be sent.", "error"); return; }
-    if (!result.ok) { line(result.data.error || "The upload failed.", "error"); return; }
-    chosen = file;
-    show(result.data);
+    if (!current(id)) return;
+    if (!result) { line("The upload could not be sent.", "error"); bindSave(); return; }
+    if (!result.ok) { line(result.data.error || "The upload failed.", "error"); bindSave(); return; }
+    accept(result.data, file);
   }
 
   choose.addEventListener("click", event => { event.stopPropagation(); input.click(); });
@@ -85,34 +108,48 @@
     if (event.dataTransfer && event.dataTransfer.files[0]) take(event.dataTransfer.files[0]);
   });
 
-  let deriveTimer = 0;
   primary.addEventListener("input", () => {
-    clearTimeout(deriveTimer);
+    const id = begin();
+    const requested = primary.value;
+    bindSave();
     deriveTimer = setTimeout(async () => {
+      if (!current(id)) return;
+      const file = ready && ready.file;
       let result = null;
-      try { result = await post(panel.dataset.derive, { primary: primary.value }); } catch (error) { /* offline */ }
-      if (!result) { line("The preview could not be sent.", "error"); return; }
-      if (!result.ok) { line(result.data.error || "That color cannot be a theme.", "error"); return; }
-      show(result.data);
+      try { result = await post(panel.dataset.derive, { primary: requested }); } catch (error) { /* offline */ }
+      if (!current(id)) return;
+      if (!result) { line("The preview could not be sent.", "error"); bindSave(); return; }
+      if (!result.ok) { line(result.data.error || "That color cannot be a theme.", "error"); bindSave(); return; }
+      accept(result.data, file);
     }, 200);
   });
 
   save.addEventListener("click", async () => {
+    if (!ready) return;
+    const shot = ready;
+    const id = ticket;
     let result = null;
     try {
-      if (chosen) {
+      if (shot.file) {
         const form = new FormData();
-        form.append("primary", primary.value);
-        form.append("file", chosen, chosen.name || "logo.png");
+        form.append("primary", shot.primary);
+        form.append("file", shot.file, shot.file.name || "logo.png");
         result = await post(panel.dataset.save, form);
       } else {
-        result = await post(panel.dataset.save, { primary: primary.value });
+        result = await post(panel.dataset.save, { primary: shot.primary });
       }
     } catch (error) { /* offline */ }
+    if (!current(id) || ready !== shot) {
+      if (result && result.ok) remove.hidden = false;
+      return;
+    }
     if (!result) { line("The save could not be sent.", "error"); return; }
     if (!result.ok) { line(result.data.error || "Nothing was saved.", "error"); return; }
-    show(result.data);
     remove.hidden = false;
+    ready = { primary: result.data.primary_hex, file: shot.file };
+    if (primary.value.toLowerCase() === ready.primary.toLowerCase()) show(result.data);
+    else line(result.data.message, "ok");
+    bindSave();
   });
 
   remove.addEventListener("click", async () => {
@@ -127,7 +164,11 @@
     if (theme) document.documentElement.dataset.palette = theme.palette() === "logo" ? "standard" : theme.palette();
     preview.hidden = true;
     remove.hidden = true;
-    chosen = null;
+    ready = null;
+    bindSave();
     line(result.data.message, "ok");
   });
+
+  if (!preview.hidden && primary.value) ready = { primary: primary.value, file: null };
+  bindSave();
 })();

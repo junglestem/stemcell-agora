@@ -2,10 +2,16 @@
 import json
 import struct
 import zlib
+from importlib.util import find_spec
+from pathlib import Path
+from shutil import which
+from unittest import skipUnless
 
+from django.conf import settings
+from django.contrib.staticfiles.testing import StaticLiveServerTestCase
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.db import connection
-from django.test import Client, TestCase
+from django.test import Client, TestCase, override_settings
 from psycopg import sql
 
 from apps.commondata.dbroles import DML, expected_grants, relation_grants
@@ -15,7 +21,7 @@ from apps.core.models import LogoTheme, TenantLogo
 from apps.locations import services as locations
 from apps.tenancy import services as tenancy
 from config import testkit
-from config.testkit import member
+from config.testkit import RealCommitTestCase, member
 
 PW = testkit.PASSWORD
 
@@ -235,3 +241,145 @@ class LogoThemeTests(TestCase):
             except Exception:
                 cursor.execute("ROLLBACK TO SAVEPOINT runtime_role")
                 raise
+
+
+FETCH_GATE = """
+() => {
+  const real = window.fetch.bind(window);
+  window.__derives = [];
+  window.__uploads = [];
+  window.__savePrimaries = [];
+  window.__holdDerive = false;
+  window.__holdUpload = false;
+  window.fetch = (url, init) => {
+    const target = String(url);
+    const method = init && init.method;
+    const hold = (bucket) => {
+      let release;
+      const gate = new Promise(resolve => { release = resolve; });
+      const entry = { release };
+      entry.done = gate.then(() => real(url, init));
+      bucket.push(entry);
+      return entry.done;
+    };
+    if (method === "POST" && window.__holdDerive && target.endsWith("/logo/derive/")) return hold(window.__derives);
+    if (method === "POST" && window.__holdUpload && target.endsWith("/logo/")) return hold(window.__uploads);
+    if (method === "POST" && target.endsWith("/logo/save/")) {
+      const body = init && init.body;
+      window.__savePrimaries.push(body instanceof FormData ? String(body.get("primary")) : String(body));
+    }
+    return real(url, init);
+  };
+}
+"""
+
+
+@skipUnless(find_spec("playwright") and which("google-chrome"), "Playwright and Chrome are required for the company-record logo UI")
+@override_settings(ALLOWED_HOSTS=["localhost"], SESSION_COOKIE_SECURE=False, CSRF_COOKIE_SECURE=False)
+class LogoThemeBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
+    """The company-record sequences: a rejected replacement saves nothing, and Save follows the latest preview."""
+
+    def _run(self, scenario):
+        from playwright.sync_api import expect, sync_playwright
+
+        world = testkit.World()
+        self.client.force_login(world.olive)
+        session = self.client.cookies[settings.SESSION_COOKIE_NAME]
+        logo = (Path(__file__).resolve().parents[3] / "apps/core/static/core/img/junglestem-logo.png").read_bytes()
+        with sync_playwright() as playwright:
+            browser = playwright.chromium.launch(executable_path=which("google-chrome"), args=["--no-sandbox"])
+            page = browser.new_page()
+            errors = []
+            page.on("pageerror", lambda error: errors.append(str(error)))
+            try:
+                page.context.add_cookies([{"name": session.key, "value": session.value, "url": self.live_server_url}])
+                page.goto(f"{self.live_server_url}/organizations/companies/{world.acme_root.pk}/")
+                expect(page.locator("#logo-panel")).to_be_visible()
+                page.evaluate(FETCH_GATE.strip())
+                page.locator("#logo-input").set_input_files({"name": "junglestem-logo.png", "mimeType": "image/png", "buffer": logo})
+                expect(page.locator("#logo-results li")).to_have_class("upload-ok")
+                expect(page.locator("#logo-primary")).to_have_value("#8dc63f")
+                expect(page.locator("#logo-save")).to_be_enabled()
+                scenario(page, expect)
+                self.assertEqual(errors, [])
+            finally:
+                browser.close()
+        return world, logo
+
+    def test_rejected_replacement_then_save(self):
+        """Preview the jungleSTEM logo, choose a grayscale PNG, then Save. The neutral attempt writes nothing."""
+        def scenario(page, expect):
+            saves = []
+            page.on("request", lambda request: saves.append(request.url) if request.method == "POST" and request.url.endswith("/logo/save/") else None)
+            page.evaluate("() => { window.__holdUpload = true; }")
+            page.locator("#logo-input").set_input_files({"name": "gray.png", "mimeType": "image/png", "buffer": png((140, 140, 140, 255))})
+            expect(page.locator("#logo-save")).to_be_disabled()
+            was_disabled = page.evaluate("""() => {
+              const button = document.getElementById("logo-save");
+              const disabled = button.disabled;
+              button.disabled = false;
+              button.click();
+              return disabled;
+            }""")
+            self.assertTrue(was_disabled)
+            self.assertEqual(saves, [])
+            page.evaluate("() => window.__uploads[0].release()")
+            expect(page.locator("#logo-results li")).to_have_class("upload-error")
+            expect(page.locator("#logo-results li")).to_contain_text("no usable color")
+            expect(page.locator("#logo-save")).to_be_disabled()
+            page.evaluate("""() => {
+              const button = document.getElementById("logo-save");
+              button.disabled = false;
+              button.click();
+            }""")
+            self.assertEqual(saves, [])
+
+        world, _logo = self._run(scenario)
+        self.assertFalse(LogoTheme.objects.filter(tenant=world.acme).exists())
+        self.assertFalse(TenantLogo.objects.filter(tenant=world.acme).exists())
+
+    def test_change_primary_and_save_while_derivation_pending(self):
+        """Save during a pending derive commits the previewed primary, and a stale derive does not overwrite a newer one."""
+        def scenario(page, expect):
+            page.evaluate("() => { window.__holdDerive = true; }")
+            shell = page.locator("#logo-theme-preview").text_content()
+            with page.expect_response(lambda response: response.request.method == "POST" and response.url.endswith("/logo/save/")) as saved:
+                was_disabled = page.evaluate("""() => {
+                  const input = document.getElementById("logo-primary");
+                  input.value = "#2244cc";
+                  input.dispatchEvent(new Event("input", { bubbles: true }));
+                  const button = document.getElementById("logo-save");
+                  const disabled = button.disabled;
+                  button.disabled = false;
+                  button.click();
+                  return disabled;
+                }""")
+            self.assertTrue(was_disabled)
+            self.assertEqual(page.evaluate("() => window.__savePrimaries"), ["#8dc63f"])
+            self.assertEqual(saved.value.json()["primary_hex"], "#8dc63f")
+            self.assertEqual(page.locator("#logo-theme-preview").text_content(), shell)
+            self.assertEqual(page.locator("#logo-primary").input_value(), "#2244cc")
+            page.wait_for_function("() => window.__derives.length === 1")
+            page.evaluate("""() => {
+              const input = document.getElementById("logo-primary");
+              input.value = "#115533";
+              input.dispatchEvent(new Event("input", { bubbles: true }));
+            }""")
+            page.wait_for_function("() => window.__derives.length === 2")
+            page.evaluate("() => window.__derives[1].release()")
+            expect(page.locator("#logo-primary")).to_have_value("#115533")
+            expect(page.locator("#logo-save")).to_be_enabled()
+            updated = page.locator("#logo-theme-preview").text_content()
+            self.assertNotEqual(updated, shell)
+            page.evaluate("() => window.__derives[0].release()")
+            page.evaluate("async () => { await window.__derives[0].done; await new Promise(resolve => setTimeout(resolve, 50)); }")
+            self.assertEqual(page.locator("#logo-primary").input_value(), "#115533")
+            self.assertEqual(page.locator("#logo-theme-preview").text_content(), updated)
+            with page.expect_response(lambda response: response.request.method == "POST" and response.url.endswith("/logo/save/")) as again:
+                page.locator("#logo-save").click()
+            self.assertEqual(page.evaluate("() => window.__savePrimaries"), ["#8dc63f", "#115533"])
+            self.assertEqual(again.value.json()["primary_hex"], "#115533")
+
+        world, logo = self._run(scenario)
+        self.assertEqual(LogoTheme.objects.get(tenant=world.acme).primary, "#115533")
+        self.assertEqual(bytes(TenantLogo.objects.get(tenant=world.acme).content), logo)

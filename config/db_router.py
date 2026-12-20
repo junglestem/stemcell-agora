@@ -13,8 +13,8 @@ WEB_ROLES = {"agora_app": "agora_app", "moab_ro": "moab_ro", "moab_app": "moab_a
 
 COLLECTOR_TABLES = frozenset({
     "collector_integration", "collector_state", "collector_run", "collector_secret.oauth_token",
-    '"collector_secret"."oauth_token"', "facts_endpoint", "facts_fact", "telemetry_measurement",
-    "registry_device_seen",
+    '"collector_secret"."oauth_token"', "facts_endpoint", "facts_fact", "facts_record_current",
+    "telemetry_measurement", "registry_device_seen",
 })
 
 

@@ -1,7 +1,8 @@
 """Stage one source record per fact. The newest settled fact of a dataset is the endpoint pointer.
 
-``v_shared_facts.is_current`` is that one pointer. A dataset can hold many source records; the current
-row of a record is its latest settled observation. Token-like keys are stored as ``{"present": true}``.
+``v_shared_facts.is_current`` is that one endpoint pointer. A dataset can hold many source records;
+the current row of a record is its latest settled observation, held in ``facts_record_current`` and
+exposed to Ask as ``v_shared_current_facts``. Token-like keys are stored as ``{"present": true}``.
 """
 from psycopg.types.json import Jsonb
 
@@ -117,22 +118,27 @@ def _insert_fact(cursor, endpoint_id, record, observed, secrets):
 
 def _prune(cursor, endpoint_id, record):
     pointer = "(SELECT latest_settled_fact_id FROM public.facts_endpoint WHERE id = %s)"
+    # Ask's per-source-record current pointers (facts_record_current) must stay; the FK
+    # would refuse the delete, and those rows are what moab_staged_facts reads.
+    current = "(SELECT fact_id FROM public.facts_record_current WHERE endpoint_id = %s)"
     if record.keep:
         cursor.execute(f"""
             DELETE FROM public.facts_fact
             WHERE endpoint_id = %s
               AND id IS DISTINCT FROM {pointer}
+              AND id NOT IN {current}
               AND id NOT IN (
                   SELECT id FROM public.facts_fact
                   WHERE endpoint_id = %s AND state = 'settled'
                   ORDER BY observed_at DESC, id DESC
                   LIMIT %s
               )
-        """, (endpoint_id, endpoint_id, endpoint_id, record.keep))
+        """, (endpoint_id, endpoint_id, endpoint_id, endpoint_id, record.keep))
     if record.prune_before is not None:
         cursor.execute(f"""
             DELETE FROM public.facts_fact
             WHERE endpoint_id = %s
               AND observed_at < %s
               AND id IS DISTINCT FROM {pointer}
-        """, (endpoint_id, record.prune_before, endpoint_id))
+              AND id NOT IN {current}
+        """, (endpoint_id, record.prune_before, endpoint_id, endpoint_id))

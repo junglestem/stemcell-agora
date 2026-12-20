@@ -42,9 +42,13 @@ REGISTRY = """
 """.split()
 CREDENTIALS = ["registry_device_credential", "registry_webhook_source"]
 CONTACTS = ["registry_notification_target", "registry_notification_route"]
-FACTS = ["facts_endpoint", "facts_fact"]
+FACTS = ["facts_endpoint", "facts_fact", "facts_record_current"]
 COLLECTOR_STATE = ["collector_state", "collector_run"]
-VIEWS = ["v_shared_facts", "v_operational_facts", *(f"v_{table}" for table in REGISTRY)]
+VIEWS = [
+    "v_shared_facts", "v_operational_facts",
+    "v_shared_current_facts", "v_operational_current_facts",
+    *(f"v_{table}" for table in REGISTRY),
+]
 DML = {"SELECT", "INSERT", "UPDATE", "DELETE"}
 TABLE_PRIVILEGES = ("SELECT", "INSERT", "UPDATE", "DELETE", "TRUNCATE", "REFERENCES", "TRIGGER")
 COLUMN_PRIVILEGES = ("SELECT", "INSERT", "UPDATE", "REFERENCES")
@@ -100,7 +104,10 @@ def relation_grants(table):
         give("agora_collector", "SELECT", "INSERT")
     if table in ["locations_location", "telemetry_measurement", "v_operational_facts"]:
         give("canopy_app", "SELECT")
-    if table in ["v_shared_facts", "telemetry_measurement", *(f"v_{t}" for t in REGISTRY)]:
+    if table in [
+        "v_shared_facts", "v_shared_current_facts", "v_operational_current_facts",
+        "telemetry_measurement", *(f"v_{t}" for t in REGISTRY),
+    ]:
         give("moab_ro", "SELECT")
     if table in REGISTRY + ["locations_location", "telemetry_measurement"]:
         give("grafana_ro", "SELECT")
@@ -314,6 +321,11 @@ def verify_view_dependencies(cursor, oid, name):
     allowed = {name}
     if name in {"v_shared_facts", "v_operational_facts"}:
         allowed.update((*FACTS, "v_shared_facts", "tenancy_orgnode", "tenancy_tenant"))
+    elif name in {"v_shared_current_facts", "v_operational_current_facts"}:
+        allowed.update((
+            *FACTS, "v_shared_current_facts", "facts_record_current",
+            "tenancy_orgnode", "tenancy_tenant",
+        ))
     else:
         allowed.add(name.removeprefix("v_"))
     require(all(schema == "public" and table in allowed for schema, table in cursor.fetchall()),

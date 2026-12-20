@@ -1,5 +1,7 @@
+import json
 import tempfile
 from datetime import timedelta
+from decimal import Decimal
 from io import StringIO
 from pathlib import Path
 from unittest.mock import patch
@@ -200,6 +202,62 @@ class SharedPinTests(TestCase):
                 "default_branch": "main", "private": True, "owner": {"login": account},
             }, scope={"account": account}))
         _stage("github", records)
+
+    def test_mixed_count_and_sum_share_omits_source_amounts(self):
+        balances = (Decimal("9.91"), Decimal("8.88"))
+        self.pin.spec = {"keys": "quickbooks", "queries": [
+            {"id": "invoices", "entity": "invoice", "select": ["customer", "balance"]},
+        ], "lang": "\n".join([
+            "root = Stack([count, total])",
+            'count = BarChart("How many", "invoices", "customer", "count")',
+            'total = BarChart("Outstanding", "invoices", "customer", "sum", "balance")',
+        ]), "summary": ""}
+        self.pin.save(update_fields=["spec"])
+        path = self._enable()
+        self._stage_invoices(balances)
+        with (
+            patch.object(staged, "connections", {"moab_ro": connection}),
+            patch.object(staged.shared, "connections", {"default": connection, "moab_ro": connection}),
+            patch("django.db.transaction.connections", {"default": connection, "moab_ro": connection}),
+        ):
+            signed = self.owner_client.get(reverse("shell:pin", args=[self.pin.pk]))
+            page = self.anonymous.get(path)
+            fragment = self.anonymous.get(path, HTTP_HX_REQUEST="true")
+        self.assertEqual(signed.status_code, 200, signed.content)
+        signed_rows = signed.json()["datasets"]["invoices"]["rows"]
+        self.assertEqual(sorted(Decimal(str(row["balance"])) for row in signed_rows), sorted(balances))
+        for response in (page, fragment):
+            self.assertEqual(response.status_code, 200)
+            body = response.content.decode()
+            for amount in balances:
+                self.assertNotIn(str(amount), body)
+            for secret in ("zz-invoice-9f3c-a", "zz-invoice-9f3c-b", "100.01", "200.02"):
+                self.assertNotIn(secret, body)
+            self.assertIn("18.79", body)
+            datasets = response.context["canvas"]["datasets"]
+            lang = response.context["canvas"]["lang"]
+            count_rows = [row for data in datasets.values() for row in data["rows"] if "balance" not in row]
+            sum_rows = [row for data in datasets.values() for row in data["rows"] if "balance" in row]
+            self.assertEqual(count_rows, [{"customer": "Acme"}, {"customer": "Acme"}])
+            self.assertEqual(len(sum_rows), 1)
+            self.assertEqual(sum_rows[0]["customer"], "Acme")
+            self.assertEqual(Decimal(str(sum_rows[0]["balance"])), sum(balances, Decimal("0")))
+            self.assertNotIn('"invoices"', lang)
+            for key in datasets:
+                self.assertIn(f'"{key}"', lang)
+            self.assertEqual(json.loads(response.content.decode().split('id="shared-board-data" type="application/json">', 1)[1].split("</script>", 1)[0]), response.context["canvas"])
+
+    def _stage_invoices(self, balances):
+        realm = "realm-share-251"
+        records = []
+        for index, balance in enumerate(balances):
+            number = f"zz-invoice-9f3c-{chr(ord('a') + index)}"
+            records.append(Record("invoice", number, {
+                "Id": number, "DocNumber": number, "TxnDate": "2026-01-01", "DueDate": "2026-02-01",
+                "CustomerRef": {"name": "Acme"}, "TotalAmt": 100.01 + index * 100.01,
+                "Balance": float(balance), "CurrencyRef": {"value": "USD"}, "RealmId": realm,
+            }, scope={"account": realm}))
+        _stage("quickbooks", records, target_scope={"account": [realm]})
 
     def test_enable_rolls_back_if_audit_write_fails(self):
         with patch("apps.moab.boards.sharing.access.record_audit", side_effect=RuntimeError), self.assertRaises(RuntimeError):

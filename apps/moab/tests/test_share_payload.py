@@ -3,7 +3,8 @@ from pathlib import Path
 
 from django.test import SimpleTestCase
 
-from apps.moab.share_payload import present_datasets
+from apps.moab.components.graduate import graduate
+from apps.moab.share_payload import present_board, present_datasets
 
 ROW = "zz-private-row-9f3c"
 NOTE = "zz-private-note-9f3c"
@@ -95,6 +96,81 @@ class SharePayloadTests(SimpleTestCase):
         self.assertNotIn(ROW, _text(shaped))
         self.assertNotIn("9.91", _text(shaped))
         self.assertNotIn("8.88", _text(shaped))
+
+    def test_a_count_chart_and_a_sum_chart_keep_both_aggregates_without_the_amounts(self):
+        lang = "\n".join([
+            "root = Stack([count, total])",
+            'count = BarChart("How many", "invoices", "bucket", "count")',
+            'total = BarChart("Outstanding", "invoices", "bucket", "sum", "balance")',
+        ])
+        published, shaped = present_board(lang, {"invoices": _dataset(self._rows(), self._fields())})
+        self._assert_count_and_sum_are_separate(published, shaped)
+        board = graduate(lang, {"invoices": {"bucket": "string", "balance": "decimal"}})
+        self.assertIsNotNone(board)
+        published, shaped = present_board(board, {"invoices": _dataset(self._rows(), self._fields())})
+        self._assert_count_and_sum_are_separate(published, shaped)
+
+    def test_charts_fold_on_their_own_grouping(self):
+        rows = [
+            {"bucket": "late", "client": "A", "balance": "9.91"},
+            {"bucket": "late", "client": "A", "balance": "8.88"},
+            {"bucket": "current", "client": "B", "balance": "1.00"},
+        ]
+        fields = self._fields() + [{"name": "client", "type": "string", "description": "who owes it"}]
+        lang = "\n".join([
+            "root = Stack([count, total])",
+            'count = BarChart("How many", "invoices", "bucket", "count")',
+            'total = BarChart("By client", "invoices", "client", "sum", "balance")',
+        ])
+        published, shaped = present_board(lang, {"invoices": _dataset(rows, fields)})
+        text = _text(shaped)
+        self.assertNotIn("9.91", text)
+        self.assertNotIn("8.88", text)
+        count_rows, sum_rows = self._chart_rows(shaped)
+        self.assertEqual(count_rows, [{"bucket": "late"}, {"bucket": "late"}, {"bucket": "current"}])
+        self.assertEqual(sum_rows, [
+            {"client": "A", "balance": "18.79"},
+            {"client": "B", "balance": "1"},
+        ])
+        self.assertNotIn('"invoices"', published)
+
+    def test_one_chart_with_a_count_and_a_sum_does_not_repeat_source_amounts(self):
+        lang = "\n".join([
+            "root = Stack([bars])",
+            'bars = Bars("invoices", "bucket", [count_series, sum_series])',
+            'count_series = Series("Count", "count")',
+            'sum_series = Series("Balance", "sum", "balance")',
+        ])
+        shaped = present_datasets(lang, {"invoices": _dataset(self._rows(), self._fields())})
+        self.assertEqual(set(shaped), {"invoices"})
+        self.assertNotIn("9.91", _text(shaped))
+        self.assertNotIn("8.88", _text(shaped))
+        rows = shaped["invoices"]["rows"]
+        self.assertEqual([row for row in rows if "balance" in row], [
+            {"bucket": "late", "balance": "18.79"},
+            {"bucket": "current", "balance": "1"},
+        ])
+        self.assertEqual([row for row in rows if "balance" not in row], [{"bucket": "late"}])
+
+    def _assert_count_and_sum_are_separate(self, published, shaped):
+        self.assertNotIn("9.91", _text(shaped))
+        self.assertNotIn("8.88", _text(shaped))
+        self.assertNotIn(ROW, _text(shaped))
+        self.assertNotIn(NOTE, _text(shaped))
+        count_rows, sum_rows = self._chart_rows(shaped)
+        self.assertEqual(count_rows, [{"bucket": "late"}, {"bucket": "late"}, {"bucket": "current"}])
+        self.assertEqual(sum_rows, [
+            {"bucket": "late", "balance": "18.79"},
+            {"bucket": "current", "balance": "1"},
+        ])
+        self.assertNotIn('"invoices"', published)
+        for key in shaped:
+            self.assertIn(f'"{key}"', published)
+
+    def _chart_rows(self, shaped):
+        count_rows = [row for data in shaped.values() for row in data["rows"] if "balance" not in row]
+        sum_rows = [row for data in shaped.values() for row in data["rows"] if "balance" in row]
+        return count_rows, sum_rows
 
     def test_a_count_chart_keeps_one_row_per_record_and_drops_hidden_columns(self):
         lang = 'root = Stack([b])\nb = BarChart("Repos", "repos", "bucket", "count")'

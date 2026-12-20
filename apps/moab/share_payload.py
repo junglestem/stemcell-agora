@@ -2,16 +2,17 @@
 
 The renderer stages one row per record so the canvas can fold figures in the browser.
 A public response that embeds those rows publishes records a count-only tile never draws.
-Figure-only tiles (a Kpi or a StatTile) are folded here and the rows are left out. A chart
-or a table keeps the fields it draws, and a sum, max, or min with no per-record widget is
-folded to one row per visible group.
+Figure-only tiles (a Kpi or a StatTile) are folded here and the rows are left out. Each chart
+is prepared on its own grouping: a sum, max, or min becomes one row per group, and a count keeps
+one row per record with only the group fields. Two charts over one dataset each keep those rows,
+so a count beside a sum does not publish the source amounts.
 """
 from __future__ import annotations
 
 from dataclasses import dataclass, field
 
 from .components import descriptors
-from .components.lang import Arr, Call, LangSyntaxError, Ref, Str, parse
+from .components.lang import Arr, Call, LangSyntaxError, Ref, Str, parse, unparse
 
 SCALE = 6
 TEN = 10 ** SCALE
@@ -32,6 +33,16 @@ def _descriptors() -> dict:
 
 
 @dataclass
+class ChartUse:
+    """One chart widget: the call to retarget, and the grouping and measures it alone draws."""
+
+    call: Call
+    arg_at: int | None
+    groups: tuple
+    measures: tuple  # (kind, field)
+
+
+@dataclass
 class Demand:
     unknown: bool = False
     record_fields: set = field(default_factory=set)
@@ -39,28 +50,85 @@ class Demand:
     measures: list = field(default_factory=list)  # (kind, field) a chart folds
     choices: set = field(default_factory=set)
     figures: list = field(default_factory=list)  # (kind, field, trend date) a tile folds
+    charts: list = field(default_factory=list)  # ChartUse, one per chart widget
 
 
 def present_datasets(lang: str, datasets: dict) -> dict:
     """Return datasets shaped to `lang`. A dataset no visible widget reads is omitted."""
+    return present_board(lang, datasets)[1]
+
+
+def present_board(lang: str, datasets: dict) -> tuple[str, dict]:
+    """`(lang, datasets)` for an anonymous board.
+
+    A dataset read by two charts is published once per chart. Each chart's Lang names the rows
+    folded for that chart's grouping, and the source rows are not left beside them.
+    """
     try:
         program = parse(lang or "")
     except LangSyntaxError:
-        return {}
+        return lang, {}
     statements = program.by_name()
     root = statements.get("root")
     if root is None:
-        return {}
+        return lang, {}
     demands: dict[str, Demand] = {}
     _walk(root.expr, "", statements, demands)
     shaped = {}
+    serial = 0
+    changed = False
     for key, data in datasets.items():
         alias, _, extra = key.partition("|")
         demand = demands.get(alias)
         if demand is None:
             continue
+        if _split_charts(demand):
+            # A pick's copy (`alias|field`) would carry the same source values under another key.
+            if extra:
+                continue
+            for chart in demand.charts:
+                serial += 1
+                chart_key = _chart_alias(alias, serial)
+                shaped[chart_key] = _chart_dataset(data, chart)
+                changed = _retarget(chart, chart_key) or changed
+            if demand.figures or demand.choices:
+                shaped[key] = _shape(data, _without_charts(demand), "")
+            continue
         shaped[key] = _shape(data, demand, extra)
-    return shaped
+    return (unparse(program) if changed else lang), shaped
+
+
+def _split_charts(demand: Demand) -> bool:
+    """Charts share a row list only when one fold serves every widget. A table's rows are the records it shows."""
+    return not demand.unknown and not demand.record_fields and len(demand.charts) > 1
+
+
+def _without_charts(demand: Demand) -> Demand:
+    return Demand(figures=list(demand.figures), choices=set(demand.choices))
+
+
+def _chart_alias(alias: str, index: int) -> str:
+    """A dataset id of letters, so it can sit in Lang beside the query ids."""
+    suffix = []
+    n = index
+    while n:
+        n, rem = divmod(n - 1, 26)
+        suffix.append(chr(ord("a") + rem))
+    return f"{alias}__chart_{''.join(reversed(suffix))}"
+
+
+def _chart_dataset(dataset: dict, chart: ChartUse) -> dict:
+    shaped = {key: value for key, value in dataset.items() if key not in {"figures", "trends"}}
+    return _apply_chart(shaped, dataset, chart)
+
+
+def _retarget(chart: ChartUse, alias: str) -> bool:
+    if chart.arg_at is None or chart.arg_at >= len(chart.call.args):
+        return False
+    current = chart.call.args[chart.arg_at]
+    line = current.line if isinstance(current, (Str, Ref)) else 0
+    chart.call.args[chart.arg_at] = Str(alias, line)
+    return True
 
 
 def _resolve(node, statements):
@@ -136,35 +204,52 @@ def _fields_under(call: Call, statements) -> list[str]:
     return found
 
 
-def _add_series(call: Call, demand: Demand, statements) -> None:
+def _dataset_at(call: Call, desc: dict) -> int | None:
+    names = [prop["name"] for prop in desc["props"]]
+    for prop in desc["props"]:
+        if prop["type"] == "dataset_ref":
+            return names.index(prop["name"])
+    return None
+
+
+def _series_measure(call: Call, statements):
     desc = _descriptors().get("Series")
     if desc is None:
-        return
+        return None
     kind = _text(_arg(call, desc, "aggregate"), statements)
-    if kind:
-        demand.measures.append((kind, _text(_arg(call, desc, "field"), statements)))
+    if not kind:
+        return None
+    return (kind, _text(_arg(call, desc, "field"), statements))
 
 
 def _add_chart(call: Call, demand: Demand, statements) -> None:
     desc = _descriptors()[call.name]
     kind = ""
     measure = ""
+    groups = []
+    measures = []
     for prop in desc["props"]:
         arg = _arg(call, desc, prop["name"])
         if prop["name"] == "aggregate" and prop["type"] == "enum":
             kind = _text(arg, statements)
         elif prop["type"] == "field_ref" and prop["name"] in {"category", "stack", "by"}:
             value = _text(arg, statements)
-            if value:
+            if value and value not in groups:
+                groups.append(value)
                 demand.groups.add(value)
         elif prop["type"] == "field_ref" and prop["name"] in {"field", "value"}:
             measure = _text(arg, statements) or measure
         elif prop["type"] in ("children", "part"):
             for child in _calls(arg, statements):
                 if child.name == "Series":
-                    _add_series(child, demand, statements)
+                    pair = _series_measure(child, statements)
+                    if pair:
+                        measures.append(pair)
+                        demand.measures.append(pair)
     if kind:
+        measures.append((kind, measure))
         demand.measures.append((kind, measure))
+    demand.charts.append(ChartUse(call, _dataset_at(call, desc), tuple(groups), tuple(measures)))
 
 
 def _trend_of(call: Call, desc: dict, statements) -> str:
@@ -258,26 +343,16 @@ def _shape(dataset: dict, demand: Demand, extra: str) -> dict:
                 trends[f"{kind}|{fname}|{trend_by}"] = trend_rows(dataset, kind, fname, trend_by)
         if trends:
             shaped["trends"] = trends
+    if len(demand.charts) == 1 and not demand.record_fields:
+        return _apply_chart(shaped, dataset, demand.charts[0], extra)
     needs_rows = bool(demand.record_fields or demand.groups or demand.measures)
     if needs_rows:
+        # A table or scatter shows these records. Measure columns travel with them so the chart
+        # beside the table still folds the same rows the signed-in board folds.
         measure_fields = {fname for _, fname in demand.measures if fname}
         identity = set(demand.groups) | set(demand.choices)
         if extra:
             identity.add(extra)
-        kinds = {}
-        for kind, fname in demand.measures:
-            kinds.setdefault(fname, set()).add(kind)
-        foldable = (
-            not demand.record_fields and demand.measures
-            and all(len(seen) == 1 and fname and kind in {"sum", "max", "min"} for fname, seen in kinds.items() for kind in seen)
-        )
-        if foldable:
-            wanted, specs = _specs(dataset, identity | measure_fields)
-            shaped["rows"] = _collapse(dataset, identity, demand.measures, wanted)
-            shaped["fields"] = specs
-            shaped["truncated"] = False
-            shaped["total"] = 0  # the group totals are the rows; the record count is not on the chart
-            return shaped
         wanted, specs = _specs(dataset, set(demand.record_fields) | identity | measure_fields)
         shaped["rows"] = _project(rows, wanted)
         shaped["fields"] = specs
@@ -422,16 +497,102 @@ def trend_rows(dataset: dict, kind: str, field_name: str, date_name: str) -> lis
     return out
 
 
+def _foldable(measures: list) -> bool:
+    """One reduction per field, and every reduction is a sum, max, or min the canvas can re-fold from one value."""
+    if not measures:
+        return False
+    kinds = {}
+    for kind, fname in measures:
+        kinds.setdefault(fname, set()).add(kind)
+    return all(
+        len(seen) == 1 and fname and kind in {"sum", "max", "min"}
+        for fname, seen in kinds.items() for kind in seen
+    )
+
+
+def _apply_chart(shaped: dict, dataset: dict, chart: ChartUse, extra: str = "") -> dict:
+    """Rows that re-fold to this chart's signed-in bars, and no source amount the chart does not draw as a total."""
+    identity = set(chart.groups)
+    if extra:
+        identity.add(extra)
+    measures = list(chart.measures)
+    if _foldable(measures):
+        wanted, specs = _specs(dataset, identity | {fname for _, fname in measures if fname})
+        shaped["rows"] = _collapse(dataset, identity, measures, wanted)
+        shaped["fields"] = specs
+        shaped["truncated"] = False
+        shaped["total"] = 0  # the group totals are the rows; the record count is not on the chart
+        return shaped
+    if measures and all(kind == "count" for kind, _ in measures):
+        wanted, specs = _specs(dataset, identity)
+        shaped["rows"] = _project(list(dataset.get("rows") or []), wanted)
+        shaped["fields"] = specs
+        return shaped
+    rows, specs = _mixed_rows(dataset, identity, measures)
+    shaped["rows"] = rows
+    shaped["fields"] = specs
+    shaped["truncated"] = False
+    shaped["total"] = 0
+    return shaped
+
+
+def _mixed_rows(dataset: dict, identity: set[str], measures: list) -> tuple[list, list]:
+    """A count shares this chart with a sum, max, or min.
+
+    The canvas counts every row and skips a missing amount. One row per group carries the folded
+    amount; the other rows of the group carry the group only, so the source amounts are not repeated.
+    """
+    numeric = [(kind, fname) for kind, fname in measures if kind in {"sum", "max", "min"} and fname]
+    if not _foldable(numeric):
+        wanted, specs = _specs(dataset, identity | {fname for _, fname in measures if fname})
+        return _project(list(dataset.get("rows") or []), wanted), specs
+    wanted, specs = _specs(dataset, identity | {fname for _, fname in numeric})
+    folded = _collapse(dataset, identity, numeric, wanted)
+    keys, use_currency = _group_keys(dataset, identity, wanted)
+    counts = {}
+    order = []
+    for row in dataset.get("rows") or []:
+        marker = _marker(row, keys, use_currency)
+        if marker not in counts:
+            counts[marker] = 0
+            order.append(marker)
+        counts[marker] += 1
+    folded_at = {_marker(row, keys, use_currency): row for row in folded}
+    out = []
+    for marker in order:
+        held = folded_at.get(marker)
+        if held is not None:
+            out.append(held)
+            extra = counts[marker] - 1
+            blank = {name: held[name] for name in (*keys, *([use_currency] if use_currency and use_currency in held else []))}
+        else:
+            extra = counts[marker]
+            values, currency = marker
+            blank = {keys[i]: values[i] for i in range(len(keys))}
+            if use_currency:
+                blank[use_currency] = currency
+        out.extend(dict(blank) for _ in range(max(extra, 0)))
+    return out, specs
+
+
+def _group_keys(dataset: dict, identity: set[str], wanted: set[str]) -> tuple[list, str]:
+    currency = dataset.get("currency_field") or ""
+    use_currency = currency if currency in wanted else ""
+    return [name for name in identity if name in wanted and name != use_currency], use_currency
+
+
+def _marker(row: dict, keys: list, use_currency: str):
+    return (tuple(row.get(name) for name in keys), row.get(use_currency) if use_currency else None)
+
+
 def _collapse(dataset: dict, identity: set[str], measures: list, wanted: set[str]) -> list:
     """One row per visible group, holding the folded measure. The canvas sums that one value back to the same bar."""
     specs = {spec["name"]: spec for spec in dataset.get("fields") or []}
-    currency = dataset.get("currency_field") or ""
-    use_currency = currency if currency in wanted else ""
-    keys = [name for name in identity if name in wanted and name != use_currency]
+    keys, use_currency = _group_keys(dataset, identity, wanted)
     buckets = {}
     order = []
     for row in dataset.get("rows") or []:
-        marker = (tuple(row.get(name) for name in keys), row.get(use_currency) if use_currency else None)
+        marker = _marker(row, keys, use_currency)
         if marker not in buckets:
             kept = {name: row[name] for name in keys if name in row}
             if use_currency and use_currency in row:

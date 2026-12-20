@@ -10,6 +10,13 @@
   <article class="list-card capture-card" id="{{ row.key }}">
     <h2>{{ row.name }} <span class="capture-id">{{ row.key }}</span></h2>
     <p class="capture-enabled">{{ row.enabled_label }}</p>
+    <div class="capture-badges">
+      {% for badge in row.badges %}
+      <span class="lv-badge lv-badge--{{ badge.tone }}" aria-label="{{ badge.label }} | {{ badge.value }}"{% if badge.slug == "ratio" %} id="capture-ratio-{{ row.key }}"{% elif badge.slug == "api" %} id="capture-api-{{ row.key }}"{% endif %}>
+        <span class="lv-badge-label">{{ badge.label }}</span><span class="lv-badge-value">{{ badge.value }}</span>
+      </span>
+      {% endfor %}
+    </div>
     {% if error and error_key == row.key %}<p class="errorlist" role="alert">{{ error }}</p>{% endif %}
     <form class="row" method="post" action="{% url 'console:integration_health' %}#{{ row.key }}">
       {% csrf_token %}
@@ -35,10 +42,12 @@
     <p class="capture-provenance" id="capture-provenance-{{ row.key }}">{{ row.provenance }}{% if row.set_at %} · {% utc_time row.set_at %} · {{ row.reason }}{% endif %}</p>
     <dl class="capture-figures">
       {% for item in row.figures %}
+      {% if item.slug != "ratio" %}
       <div>
         <dt>{{ item.label }}</dt>
         <dd id="capture-{{ item.slug }}-{{ row.key }}"{% if item.quiet %} class="capture-quiet"{% elif item.warn %} class="capture-warn"{% endif %}>{% if item.when %}{% utc_time item.when %}{% else %}{{ item.value }}{% endif %}</dd>
       </div>
+      {% endif %}
       {% endfor %}
     </dl>
   </article>

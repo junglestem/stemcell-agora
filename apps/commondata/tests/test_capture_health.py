@@ -183,6 +183,10 @@ def _figure(row, slug):
     return next(item for item in row["figures"] if item["slug"] == slug)
 
 
+def _badge(slug, label, value, tone):
+    return {"slug": slug, "label": label, "value": value, "tone": tone}
+
+
 def _latest_staged(key):
     with connection.cursor() as cursor:
         cursor.execute("""
@@ -414,6 +418,56 @@ class CaptureSignalTests(TestCase):
         self.assertEqual(_figure(godaddy, "success")["value"], "None")
         self.assertEqual(_figure(github, "failures")["value"], "0")
         self.assertEqual(_figure(github, "success")["when"], self.now)
+        self.assertEqual(godaddy["badges"][0], _badge("api", "API", "Broken", "negative"))
+        self.assertEqual(github["badges"][0], _badge("api", "API", "Connected", "positive"))
         totals = capture_totals(list_capture_health())
         self.assertEqual(_figure({"figures": totals["figures"]}, "failures")["value"], "797 · HTTP_429")
         self.assertEqual(_figure({"figures": totals["figures"]}, "success")["lead"], "GitHub")
+
+    def test_badges_present_api_mode_and_the_live_ratio(self):
+        with connection.cursor() as cursor:
+            cursor.execute("UPDATE collector_integration SET capture_mode = 'on' WHERE integration_key = 'github'")
+            cursor.execute("UPDATE collector_integration SET capture_mode = 'shadow' WHERE integration_key = 'quickbooks'")
+            cursor.execute("""
+                INSERT INTO collector_state (integration_key, consecutive_failures)
+                VALUES ('github', 0), ('godaddy', 4)
+            """)
+            cursor.execute("""
+                INSERT INTO collector_capture_stat
+                    (integration_key, measured_at, captures, changes, records, history_rows)
+                VALUES
+                    ('github', %s, 1, 0, 1, 10),
+                    ('quickbooks', %s, 1, 0, 2, 3),
+                    ('godaddy', %s, 1, 0, 0, 4)
+            """, [self.now, self.now, self.now])
+        github = _github()
+        quickbooks = next(item for item in list_capture_health() if item["key"] == "quickbooks")
+        godaddy = next(item for item in list_capture_health() if item["key"] == "godaddy")
+        square = next(item for item in list_capture_health() if item["key"] == "square")
+        self.assertEqual(github["badges"], [
+            _badge("api", "API", "Connected", "positive"),
+            _badge("mode", "Mode", "On", "positive"),
+            _badge("ratio", "Compression", "10×", "info"),
+        ])
+        self.assertEqual(quickbooks["badges"], [
+            _badge("mode", "Mode", "Shadow", "warning"),
+            _badge("ratio", "Compression", "1.5×", "info"),
+        ])
+        self.assertEqual(godaddy["badges"], [
+            _badge("api", "API", "Broken", "negative"),
+            _badge("mode", "Mode", "Off", "neutral"),
+            _badge("ratio", "Compression", "—", "neutral"),
+        ])
+        self.assertEqual(square["badges"], [
+            _badge("mode", "Mode", "Off", "neutral"),
+            _badge("ratio", "Compression", "Not staged", "neutral"),
+        ])
+        self.assertEqual([item["slug"] for item in github["figures"]], [
+            "captures", "changes", "records", "history", "ratio", "latency",
+            "dittos", "volatile", "staging", "failures", "success",
+        ])
+        self.assertEqual(_figure(github, "ratio")["value"], "10.0")
+        self.assertEqual(github["figures"][5]["slug"], "latency")
+        totals = capture_totals(list_capture_health())
+        self.assertNotIn("badges", totals)
+        self.assertEqual(_figure({"figures": totals["figures"]}, "ratio")["label"], "History per record")

@@ -293,6 +293,7 @@ def _present(row, names):
         "failures_n": None if not has_state else int(failures or 0),
         "error_class": error_class or "",
         "last_success_at": last_success if has_state else None,
+        "badges": _status_badges(mode, has_state, failures, measured, records, history),
         "figures": [
             _figure("captures", "Captures", _count(measured, captures), not measured),
             _figure("changes", "Full-append changes", _count(measured, changes), not measured),
@@ -412,6 +413,47 @@ def _ratio(measured, records, history):
     if not records:
         return "—"
     return f"{(history or 0) / records:.1f}"
+
+
+# Owner pairs (E8c): Shadow is warning, Off is neutral. On is the compressing
+# state, so it takes the positive pair. Connected and Broken need a collector_state
+# row; without one, neither label is known and the API badge is omitted.
+_MODE_BADGES = {
+    "off": ("Off", "neutral"),
+    "shadow": ("Shadow", "warning"),
+    "on": ("On", "positive"),
+}
+
+
+def _status_badges(mode, has_state, failures, measured, records, history):
+    badges = []
+    if has_state:
+        broken = int(failures or 0) > 0
+        badges.append(_badge(
+            "api", "API",
+            "Broken" if broken else "Connected",
+            "negative" if broken else "positive",
+        ))
+    value, tone = _MODE_BADGES.get(mode, (mode, "neutral"))
+    badges.append(_badge("mode", "Mode", value, tone))
+    badges.append(_compression_badge(measured, records, history))
+    return badges
+
+
+def _badge(slug, label, value, tone):
+    return {"slug": slug, "label": label, "value": value, "tone": tone}
+
+
+def _compression_badge(measured, records, history):
+    """The ratio figure, as the Compression value. A missing ratio stays neutral."""
+    if not measured:
+        return _badge("ratio", "Compression", "Not staged", "neutral")
+    if not records:
+        return _badge("ratio", "Compression", "—", "neutral")
+    shown = f"{(history or 0) / records:.1f}"
+    if shown.endswith(".0"):
+        shown = shown[:-2]
+    return _badge("ratio", "Compression", f"{shown}×", "info")
 
 
 def _dedup(active, value):

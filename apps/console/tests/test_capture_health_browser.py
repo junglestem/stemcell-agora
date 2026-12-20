@@ -33,8 +33,18 @@ class CaptureHealthBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
                 INSERT INTO collector_state (integration_key, consecutive_failures, last_error_class)
                 VALUES ('godaddy', 797, 'HTTP_429')
             """)
+            cursor.execute("""
+                INSERT INTO collector_state (integration_key, consecutive_failures)
+                VALUES ('github', 0)
+            """)
         refresh_capture_stats(connection, now)
         note_staged_read("github", 12)
+        with connection.cursor() as cursor:
+            cursor.execute("""
+                UPDATE collector_capture_stat
+                SET records = 1, history_rows = 10
+                WHERE integration_key = 'github'
+            """)
         self.client.force_login(world.olive)
         session = self.client.cookies[settings.SESSION_COOKIE_NAME]
 
@@ -61,6 +71,41 @@ class CaptureHealthBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
             def theme(choice):
                 account.evaluate("(choice) => window.AgoraTheme.set(choice)", choice)
 
+            def badge_paint(selector):
+                return account.locator(selector).evaluate("""el => {
+                    const root = el.closest(".app-signed-in");
+                    const read = (token) => {
+                        const probe = document.createElement("span");
+                        probe.style.color = token;
+                        root.appendChild(probe);
+                        const color = getComputedStyle(probe).color;
+                        probe.remove();
+                        return color;
+                    };
+                    const value = getComputedStyle(el.querySelector(".lv-badge-value"));
+                    const label = getComputedStyle(el.querySelector(".lv-badge-label"));
+                    const badge = getComputedStyle(el);
+                    return {
+                        tag: el.tagName,
+                        inForm: Boolean(el.closest("form")),
+                        cursor: badge.cursor,
+                        radius: badge.borderRadius,
+                        valueColor: value.color,
+                        valueBg: value.backgroundColor,
+                        labelBg: label.backgroundColor,
+                        ok: read("var(--ok)"),
+                        success: read("var(--success-surface)"),
+                        danger: read("var(--danger)"),
+                        dangerSurface: read("var(--danger-surface)"),
+                        info: read("var(--info-text)"),
+                        infoSurface: read("var(--info-surface)"),
+                        warn: read("var(--warn)"),
+                        warningSurface: read("var(--warning-surface)"),
+                        muted: read("var(--muted)"),
+                        bubble: read("var(--bubble)"),
+                    };
+                }""")
+
             account.goto(f"{self.live_server_url}/health/integration-health/")
             theme("light")
             expect(account.locator("h1")).to_have_text("Integration health")
@@ -70,10 +115,33 @@ class CaptureHealthBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
             expect(account.locator("#capture-captures-github")).to_have_text("0")
             expect(account.locator("#capture-latency-github")).to_have_text("12 ms")
             expect(account.locator("#capture-provenance-github")).to_contain_text("No switch recorded yet")
+            expect(account.locator('#github [aria-label="API | Connected"]')).to_be_visible()
+            expect(account.locator('#github [aria-label="Mode | Off"]')).to_be_visible()
+            expect(account.locator('#github [aria-label="Compression | 10×"]')).to_be_visible()
+            expect(account.locator("#github dt", has_text="History per record")).to_have_count(0)
+            expect(account.locator('#godaddy [aria-label="API | Broken"]')).to_be_visible()
             expect(account.locator("#capture-staging-quickbooks")).to_have_text("Settled, staging nothing")
             expect(account.locator("#capture-failures-godaddy")).to_have_text("797 · HTTP_429")
             expect(account.locator("#capture-success-godaddy")).to_have_text("None")
             self.assertIn("capture-warn", account.locator("#capture-staging-quickbooks").get_attribute("class"))
+            connected = badge_paint('#github [aria-label="API | Connected"]')
+            self.assertEqual(connected["tag"], "SPAN")
+            self.assertFalse(connected["inForm"])
+            self.assertEqual(connected["cursor"], "default")
+            self.assertEqual(connected["radius"], "999px")
+            self.assertEqual(connected["valueColor"], connected["ok"])
+            self.assertEqual(connected["valueBg"], connected["success"])
+            self.assertNotEqual(connected["labelBg"], connected["valueBg"])
+            broken = badge_paint('#godaddy [aria-label="API | Broken"]')
+            self.assertEqual(broken["valueColor"], broken["danger"])
+            self.assertEqual(broken["valueBg"], broken["dangerSurface"])
+            self.assertNotEqual(broken["valueBg"], connected["valueBg"])
+            ratio = badge_paint('#github [aria-label="Compression | 10×"]')
+            self.assertEqual(ratio["valueColor"], ratio["info"])
+            self.assertEqual(ratio["valueBg"], ratio["infoSurface"])
+            off = badge_paint('#github [aria-label="Mode | Off"]')
+            self.assertEqual(off["valueColor"], off["muted"])
+            self.assertEqual(off["valueBg"], off["bubble"])
             light = ink("h1")
             self.assertEqual(light["theme"], "light")
             self.assertNotEqual(light["color"], light["card"])
@@ -88,8 +156,13 @@ class CaptureHealthBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
             expect(account.locator("#capture-provenance-github")).to_contain_text("Pinned by olive@acme.example.")
             expect(account.locator("#capture-provenance-github")).to_contain_text("Checked the row.")
             expect(account.locator("#capture-mode-github")).to_have_value("shadow")
+            expect(account.locator('#github [aria-label="Mode | Shadow"]')).to_be_visible()
+            shadow = badge_paint('#github [aria-label="Mode | Shadow"]')
+            self.assertEqual(shadow["valueColor"], shadow["warn"])
+            self.assertEqual(shadow["valueBg"], shadow["warningSurface"])
             account.reload()
             expect(account.locator("#capture-mode-github")).to_have_value("shadow")
+            expect(account.locator('#github [aria-label="Mode | Shadow"]')).to_be_visible()
             expect(account.locator("#capture-hold-github")).to_have_value("pinned")
             expect(account.locator("#capture-provenance-github")).to_contain_text("Pinned by olive@acme.example.")
 
@@ -100,6 +173,14 @@ class CaptureHealthBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
             self.assertNotEqual(dark["color"], light["color"])
             expect(account.locator("#capture-mode-github")).to_have_value("shadow")
             expect(account.locator("#capture-dittos-github")).to_have_text("Not active")
+            dark_broken = badge_paint('#godaddy [aria-label="API | Broken"]')
+            self.assertEqual(dark_broken["valueColor"], dark_broken["danger"])
+            self.assertEqual(dark_broken["valueBg"], dark_broken["dangerSurface"])
+            self.assertNotEqual(dark_broken["valueColor"], broken["valueColor"])
+            dark_ratio = badge_paint('#github [aria-label="Compression | 10×"]')
+            self.assertEqual(dark_ratio["valueColor"], dark_ratio["info"])
+            self.assertEqual(dark_ratio["valueBg"], dark_ratio["infoSurface"])
+            self.assertNotEqual(dark_ratio["valueBg"], ratio["valueBg"])
             expect(mode.locator(".abos-dropdown-trigger")).to_be_visible()
 
             account.goto(f"{self.live_server_url}/health/collector-state/")
@@ -110,6 +191,8 @@ class CaptureHealthBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
             expect(account.locator("#capture-total-latency")).to_contain_text("12 ms")
             expect(account.locator("#capture-total-staging")).to_have_text("1")
             expect(account.locator("#capture-total-failures")).to_have_text("797 · HTTP_429")
+            expect(account.locator(".lv-badge")).to_have_count(0)
+            expect(account.locator("dt", has_text="History per record")).to_have_count(1)
             dark_state = ink("h1")
             self.assertEqual(dark_state["theme"], "dark")
             self.assertNotEqual(dark_state["color"], dark_state["card"])

@@ -1074,3 +1074,29 @@ details.list-create > summary::-webkit-details-marker { display: none; }
 .capture-figures dd.capture-quiet { color: var(--muted); font-size: 14px; font-weight: 600; }
 .capture-figures dd.capture-warn { color: var(--danger); }
 .capture-coverage { margin: 0 0 8px; color: var(--muted); }
+/* E8c labeled-value badges. Existing pastel pairs only; display, not a control. */
+.capture-badges { display: flex; flex-wrap: wrap; gap: 8px; margin: 12px 0 0; }
+.lv-badge {
+  --lv-ink: var(--muted);
+  --lv-surface: var(--bubble);
+  display: inline-flex;
+  align-items: stretch;
+  overflow: hidden;
+  border-radius: 999px;
+  background: var(--lv-surface);
+  color: var(--lv-ink);
+  font-size: 12px;
+  line-height: 16px;
+  font-weight: 600;
+  cursor: default;
+  white-space: nowrap;
+}
+.lv-badge-label,
+.lv-badge-value { padding: 2px 8px; }
+.lv-badge-value { background: var(--lv-surface); font-variant-numeric: tabular-nums; }
+.lv-badge-label { background: color-mix(in srgb, var(--lv-ink) 20%, var(--lv-surface)); }
+.lv-badge--positive { --lv-ink: var(--ok); --lv-surface: var(--success-surface); }
+.lv-badge--negative { --lv-ink: var(--danger); --lv-surface: var(--danger-surface); }
+.lv-badge--warning { --lv-ink: var(--warn); --lv-surface: var(--warning-surface); }
+.lv-badge--info { --lv-ink: var(--info-text); --lv-surface: var(--info-surface); }
+.lv-badge--neutral { --lv-ink: var(--muted); --lv-surface: var(--bubble); }

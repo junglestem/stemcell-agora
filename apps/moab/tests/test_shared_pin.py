@@ -247,6 +247,47 @@ class SharedPinTests(TestCase):
                 self.assertIn(f'"{key}"', lang)
             self.assertEqual(json.loads(response.content.decode().split('id="shared-board-data" type="application/json">', 1)[1].split("</script>", 1)[0]), response.context["canvas"])
 
+    def test_sum_and_max_of_one_field_publish_each_aggregate(self):
+        balances = (Decimal("9.91"), Decimal("8.88"), Decimal("4.32"))
+        self.pin.spec = {"keys": "quickbooks", "queries": [
+            {"id": "invoices", "entity": "invoice", "select": ["customer", "balance"]},
+        ], "lang": "\n".join([
+            "root = Dashboard([section])",
+            'section = Section("Outstanding", [row])',
+            "row = Row([card])",
+            'card = Card("Balance by customer", [bars], "full")',
+            'bars = Bars("invoices", "customer", [total, peak])',
+            'total = Series("Total", "sum", "balance")',
+            'peak = Series("Peak", "max", "balance")',
+        ]), "summary": ""}
+        self.pin.save(update_fields=["spec"])
+        path = self._enable()
+        self._stage_invoices(balances)
+        with (
+            patch.object(staged, "connections", {"moab_ro": connection}),
+            patch.object(staged.shared, "connections", {"default": connection, "moab_ro": connection}),
+            patch("django.db.transaction.connections", {"default": connection, "moab_ro": connection}),
+        ):
+            signed = self.owner_client.get(reverse("shell:pin", args=[self.pin.pk]))
+            page = self.anonymous.get(path)
+            fragment = self.anonymous.get(path, HTTP_HX_REQUEST="true")
+        self.assertEqual(signed.status_code, 200, signed.content)
+        signed_rows = signed.json()["datasets"]["invoices"]["rows"]
+        self.assertEqual(sorted(Decimal(str(row["balance"])) for row in signed_rows), sorted(balances))
+        for response in (page, fragment):
+            self.assertEqual(response.status_code, 200)
+            body = response.content.decode()
+            self.assertIn("23.11", body)
+            self.assertIn("9.91", body)
+            for hidden in (Decimal("8.88"), Decimal("4.32"), "zz-invoice-9f3c-a", "zz-invoice-9f3c-b", "zz-invoice-9f3c-c"):
+                self.assertNotIn(str(hidden), body)
+            rows = [row for data in response.context["canvas"]["datasets"].values() for row in data["rows"]]
+            self.assertEqual(len(rows), 1)
+            self.assertEqual(rows[0]["customer"], "Acme")
+            self.assertEqual(Decimal(str(rows[0]["balance"])), Decimal("23.11"))
+            self.assertEqual(Decimal(str(rows[0]["balance__max"])), Decimal("9.91"))
+            self.assertIn('"balance__max"', response.context["canvas"]["lang"])
+
     def _stage_invoices(self, balances):
         realm = "realm-share-251"
         records = []

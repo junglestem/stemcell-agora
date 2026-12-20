@@ -134,6 +134,88 @@ class SharePayloadTests(SimpleTestCase):
         ])
         self.assertNotIn('"invoices"', published)
 
+    def test_sum_and_max_of_one_field_publish_each_aggregate(self):
+        rows = [
+            {"bucket": "late", "due": "2026-01-01", "balance": "8.88"},
+            {"bucket": "late", "due": "2026-01-01", "balance": "4.32"},
+            {"bucket": "late", "due": "2026-01-01", "balance": "9.91"},
+        ]
+        fields = self._fields() + [{"name": "due", "type": "date", "description": "due date"}]
+        charts = (
+            "\n".join([
+                "root = Stack([bars])",
+                'bars = Bars("invoices", "bucket", [total, peak])',
+                'total = Series("Total", "sum", "balance")',
+                'peak = Series("Peak", "max", "balance")',
+            ]),
+            "\n".join([
+                "root = Stack([trend])",
+                'trend = TimeSeries("invoices", "due", [total, peak])',
+                'total = Series("Total", "sum", "balance")',
+                'peak = Series("Peak", "max", "balance")',
+            ]),
+        )
+        for lang in charts:
+            published, shaped = present_board(lang, {"invoices": _dataset(rows, fields)})
+            text = _text(shaped)
+            self.assertNotIn("8.88", text)
+            self.assertNotIn("4.32", text)
+            self.assertIn("23.11", text)
+            self.assertIn("9.91", text)
+            data = next(iter(shaped.values()))
+            self.assertEqual(len(data["rows"]), 1)
+            self.assertEqual(data["rows"][0]["balance"], "23.11")
+            self.assertEqual(data["rows"][0]["balance__max"], "9.91")
+            self.assertEqual(data["fields"][-1]["name"], "balance__max")
+            self.assertEqual(data["fields"][-1]["type"], "decimal")
+            self.assertIn('"balance__max"', published)
+            self.assertIn('peak = Series("Peak", "max", "balance")', published)
+
+    def test_a_shared_max_series_keeps_its_field_on_a_chart_that_folds_once(self):
+        rows = [
+            {"bucket": "late", "balance": "9.91"},
+            {"bucket": "late", "balance": "8.88"},
+            {"bucket": "late", "balance": "4.32"},
+        ]
+        lang = "\n".join([
+            "root = Stack([both, peak_only])",
+            'both = Bars("invoices", "bucket", [total, peak])',
+            'peak_only = Bars("invoices", "bucket", [peak])',
+            'total = Series("Total", "sum", "balance")',
+            'peak = Series("Peak", "max", "balance")',
+        ])
+        published, shaped = present_board(lang, {"invoices": _dataset(rows, self._fields())})
+        text = _text(shaped)
+        self.assertNotIn("8.88", text)
+        self.assertNotIn("4.32", text)
+        combined = [data["rows"] for data in shaped.values() if any("balance__max" in row for row in data["rows"])]
+        alone = [data["rows"] for data in shaped.values() if data["rows"] and "balance__max" not in data["rows"][0]]
+        self.assertEqual(combined, [[{"bucket": "late", "balance": "23.11", "balance__max": "9.91"}]])
+        self.assertEqual(alone, [[{"bucket": "late", "balance": "9.91"}]])
+        self.assertIn('peak = Series("Peak", "max", "balance")', published)
+
+    def test_a_count_beside_sum_and_max_does_not_keep_source_amounts(self):
+        rows = [
+            {"bucket": "late", "balance": "8.88"},
+            {"bucket": "late", "balance": "4.32"},
+            {"bucket": "late", "balance": "9.91"},
+        ]
+        lang = "\n".join([
+            "root = Stack([bars])",
+            'bars = Bars("invoices", "bucket", [count_series, total, peak])',
+            'count_series = Series("Count", "count")',
+            'total = Series("Total", "sum", "balance")',
+            'peak = Series("Peak", "max", "balance")',
+        ])
+        shaped = present_datasets(lang, {"invoices": _dataset(rows, self._fields())})
+        self.assertNotIn("8.88", _text(shaped))
+        self.assertNotIn("4.32", _text(shaped))
+        data_rows = shaped["invoices"]["rows"]
+        self.assertEqual([row for row in data_rows if "balance" in row], [
+            {"bucket": "late", "balance": "23.11", "balance__max": "9.91"},
+        ])
+        self.assertEqual([row for row in data_rows if "balance" not in row], [{"bucket": "late"}, {"bucket": "late"}])
+
     def test_one_chart_with_a_count_and_a_sum_does_not_repeat_source_amounts(self):
         lang = "\n".join([
             "root = Stack([bars])",

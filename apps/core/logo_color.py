@@ -20,7 +20,10 @@ GRAY_MESSAGE = "That color is too close to gray, so nothing was saved."
 def theme_label(name):
     """The Settings name for a tenant's generated theme. The same rule for every tenant."""
     return f"{name} Logo"
-TOKEN_ORDER = ("accent", "accent-hover", "sel-bg", "accent-fill", "accent-fill-hover", "on-accent")
+TOKEN_ORDER = (
+    "accent", "accent-hover", "sel-bg", "accent-fill", "accent-fill-hover", "on-accent",
+    "tenant-tile", "tenant-initial",
+)
 _HEX = re.compile(r"#[0-9a-fA-F]{6}")
 _PNG = b"\x89PNG\r\n\x1a\n"
 
@@ -77,6 +80,9 @@ def derive(primary, *, empty_message=GRAY_MESSAGE):
     light_accent = _fit_text(lightness, chroma, hue, light_surfaces, -1)
     dark_accent = _fit_text(lightness, chroma, hue, dark_surfaces, 1)
     fill, on_fill, on_css = _fit_fill(lightness, chroma, hue)
+    # The signed-in tenant badge reads --tenant-tile / --tenant-initial. Stock shells map the
+    # tile to --accent (and a 46% dark derivative), which fails for a bright filled primary such
+    # as jungleSTEM #8dc63f. The generated palette pins the badge to the filled-accent pair.
     light = {
         "accent": light_accent.css,
         "accent-hover": _hover(light_accent, light_surfaces, -0.08).css,
@@ -84,6 +90,8 @@ def derive(primary, *, empty_message=GRAY_MESSAGE):
         "accent-fill": fill.css,
         "accent-fill-hover": _hover(fill, [on_fill], -0.07, against_foreground=True).css,
         "on-accent": on_css,
+        "tenant-tile": fill.css,
+        "tenant-initial": on_css,
     }
     dark = {
         "accent": dark_accent.css,
@@ -92,6 +100,8 @@ def derive(primary, *, empty_message=GRAY_MESSAGE):
         "accent-fill": fill.css,
         "accent-fill-hover": light["accent-fill-hover"],
         "on-accent": on_css,
+        "tenant-tile": fill.css,
+        "tenant-initial": on_css,
     }
     _require_pairs(light, light_surfaces, on_fill)
     _require_pairs(dark, dark_surfaces, on_fill)
@@ -101,8 +111,8 @@ def derive(primary, *, empty_message=GRAY_MESSAGE):
 
 def theme_css(light, dark):
     """The same attribute override the stock palettes use, for the reserved `logo` key."""
-    light_block = _block(light)
-    dark_block = _block(dark)
+    light_block = _block(_with_tenant_badge(light))
+    dark_block = _block(_with_tenant_badge(dark))
     css = (
         f':root[data-palette="logo"]{{{light_block}}}'
         f':root[data-palette="logo"] .app-signed-in{{{light_block}}}'
@@ -114,14 +124,27 @@ def theme_css(light, dark):
     return css
 
 
+def _with_tenant_badge(tokens):
+    """Fill in the tenant badge pair from the filled accent when an older row omits them."""
+    tokens = dict(tokens)
+    if "tenant-tile" not in tokens or "tenant-initial" not in tokens:
+        tokens["tenant-tile"] = tokens["accent-fill"]
+        tokens["tenant-initial"] = tokens["on-accent"]
+    return tokens
+
+
 def _require_pairs(tokens, surfaces, on_fill):
     accent = _css_rgb(tokens["accent"])
     hover = _css_rgb(tokens["accent-hover"])
     fill = _css_rgb(tokens["accent-fill"])
     fill_hover = _css_rgb(tokens["accent-fill-hover"])
+    tile = _css_rgb(tokens["tenant-tile"])
+    initial = _css_rgb(tokens["tenant-initial"])
     if any(contrast(color, surface) < MIN_RATIO for color in (accent, hover) for surface in surfaces):
         raise NoUsableColor(LOGO_MESSAGE)
     if contrast(on_fill, fill) < MIN_RATIO or contrast(on_fill, fill_hover) < MIN_RATIO:
+        raise NoUsableColor(LOGO_MESSAGE)
+    if contrast(initial, tile) < MIN_RATIO:
         raise NoUsableColor(LOGO_MESSAGE)
 
 

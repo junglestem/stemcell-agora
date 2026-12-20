@@ -94,6 +94,15 @@ class LogoColorTests(SimpleTestCase):
         self.assertLess(hue_of(primary), 150)
         self._passes(derived)
         self.assertEqual(theme_label("jungleSTEM"), "jungleSTEM Logo")
+        # The shell tenant badge uses --tenant-tile / --tenant-initial, not --accent-fill alone.
+        # #8dc63f's text accent fails 4.5:1 on that tile; the filled pair must clear it.
+        for appearance in ("light", "dark"):
+            tokens = derived[appearance]
+            self.assertEqual(tokens["tenant-tile"], tokens["accent-fill"])
+            self.assertEqual(tokens["tenant-initial"], tokens["on-accent"])
+            self.assertGreaterEqual(self._pair(tokens["tenant-tile"], tokens["tenant-initial"]), MIN_RATIO)
+        self.assertIn("--tenant-tile:", derived["css"])
+        self.assertIn("--tenant-initial:", derived["css"])
 
     def test_the_same_primary_derives_the_same_tokens(self):
         self.assertEqual(derive("#8dc63f"), derive("#8DC63F"))
@@ -106,11 +115,19 @@ class LogoColorTests(SimpleTestCase):
         self.assertIn('[data-palette="logo"]', generated)
         self.assertNotIn("[data-palette=\"editorial\"]", generated)
 
+    def test_theme_css_fills_a_tenant_badge_pair_for_older_rows(self):
+        light = {key: value for key, value in derive("#8dc63f")["light"].items() if key not in ("tenant-tile", "tenant-initial")}
+        dark = {key: value for key, value in derive("#8dc63f")["dark"].items() if key not in ("tenant-tile", "tenant-initial")}
+        css = theme_css(light, dark)
+        self.assertIn("--tenant-tile:", css)
+        self.assertIn("--tenant-initial:", css)
+
     def _passes(self, derived):
         for appearance in ("light", "dark"):
             tokens = derived[appearance]
             self.assertGreaterEqual(self._pair(tokens["accent-fill"], tokens["on-accent"]), MIN_RATIO)
             self.assertGreaterEqual(self._pair(tokens["accent-fill-hover"], tokens["on-accent"]), MIN_RATIO)
+            self.assertGreaterEqual(self._pair(tokens["tenant-tile"], tokens["tenant-initial"]), MIN_RATIO)
 
     def _pair(self, foreground, background):
         from apps.core.logo_color import _css_rgb

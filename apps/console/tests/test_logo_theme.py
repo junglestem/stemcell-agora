@@ -1,5 +1,6 @@
 """The tenant owner generates one theme from the tenant company's logo. Settings only lists it."""
 import json
+import re
 import struct
 import zlib
 from importlib.util import find_spec
@@ -17,6 +18,7 @@ from psycopg import sql
 from apps.commondata.dbroles import DML, expected_grants, relation_grants
 from apps.console.context_processors import logo_theme as shell_logo
 from apps.core import services as core
+from apps.core.logo_color import MIN_RATIO, _oklch_srgb, contrast
 from apps.core.models import LogoTheme, TenantLogo
 from apps.locations import services as locations
 from apps.tenancy import services as tenancy
@@ -478,4 +480,42 @@ class LogoThemeBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
 
         world, logo = self._run(scenario)
         self.assertEqual(LogoTheme.objects.get(tenant=world.acme).primary, "#115533")
+        self.assertEqual(bytes(TenantLogo.objects.get(tenant=world.acme).content), logo)
+
+    def test_junglestem_tenant_badge_passes_rendered_contrast(self):
+        """After saving the jungleSTEM PNG as the logo theme, the sidebar tenant initial clears 4.5:1 in light and dark."""
+        def scenario(page, expect):
+            with page.expect_response(lambda response: response.request.method == "POST" and response.url.endswith("/logo/save/")):
+                page.locator("#logo-save").click()
+            page.evaluate("""() => {
+              document.documentElement.dataset.palette = "logo";
+              localStorage.setItem("agora-palette", "logo");
+            }""")
+            expect(page.locator("html")).to_have_attribute("data-palette", "logo")
+            expect(page.locator(".shell-avatar-tenant")).to_be_visible()
+
+            def badge_pair(theme):
+                return page.evaluate(
+                    """(theme) => {
+                      const html = document.documentElement;
+                      if (theme === "dark") html.dataset.theme = "dark";
+                      else html.removeAttribute("data-theme");
+                      const style = getComputedStyle(document.querySelector(".shell-avatar-tenant"));
+                      return {background: style.backgroundColor, color: style.color};
+                    }""",
+                    theme,
+                )
+
+            def rendered_rgb(value):
+                match = re.fullmatch(r"oklch\(([\d.]+)\s+([\d.]+)\s+([\d.]+)\)", value)
+                self.assertIsNotNone(match, value)
+                return _oklch_srgb(float(match.group(1)), float(match.group(2)), float(match.group(3)))
+
+            for appearance in ("light", "dark"):
+                pair = badge_pair(appearance)
+                ratio = contrast(rendered_rgb(pair["color"]), rendered_rgb(pair["background"]))
+                self.assertGreaterEqual(ratio, MIN_RATIO, msg=f"{appearance} tenant badge {pair} ratio={ratio}")
+
+        world, logo = self._run(scenario)
+        self.assertEqual(LogoTheme.objects.get(tenant=world.acme).primary, "#8dc63f")
         self.assertEqual(bytes(TenantLogo.objects.get(tenant=world.acme).content), logo)

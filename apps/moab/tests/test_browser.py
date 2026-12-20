@@ -10,7 +10,7 @@ from django.conf import settings
 from django.contrib.staticfiles.testing import StaticLiveServerTestCase
 from django.core.management import call_command
 from django.db import connections
-from django.test import override_settings
+from django.test import SimpleTestCase, override_settings
 
 from apps.canopy import services as canopy
 from config.testkit import PASSWORD, RealCommitTestCase, World
@@ -268,10 +268,36 @@ class ShellBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
             browser = playwright.chromium.launch(executable_path=which("google-chrome"), args=["--no-sandbox"])
             account = browser.new_page(locale="en-US", timezone_id="America/Los_Angeles")
             def plain_glyph(button):
+                # Rest, hover, keyboard focus, and active. The suite focus ring is a square around these controls (#214).
+                def bare():
+                    expect(button).to_have_css("border-top-width", "0px")
+                    expect(button).to_have_css("background-color", "rgba(0, 0, 0, 0)")
+                    expect(button).to_have_css("box-shadow", "none")
+                    expect(button).to_have_css("outline-style", "none")
+
+                account.mouse.move(2, 2)
+                button.evaluate("el => el.blur()")
+                bare()
                 button.hover()
-                expect(button).to_have_css("border-top-width", "0px")
-                expect(button).to_have_css("background-color", "rgba(0, 0, 0, 0)")
-                expect(button).to_have_css("box-shadow", "none")
+                bare()
+                account.mouse.move(2, 2)
+                button.evaluate("el => el.focus({focusVisible: true})")
+                expect(button).to_be_focused()
+                self.assertTrue(button.evaluate("el => el.matches(':focus-visible')"))
+                bare()
+                button.evaluate("""el => {
+                    el.addEventListener("click", event => {
+                        event.preventDefault();
+                        event.stopPropagation();
+                    }, {capture: true, once: true});
+                }""")
+                box = button.bounding_box()
+                account.mouse.move(box["x"] + box["width"] / 2, box["y"] + box["height"] / 2)
+                account.mouse.down()
+                self.assertTrue(button.evaluate("el => el.matches(':active')"))
+                bare()
+                account.mouse.up()
+                account.mouse.move(2, 2)
 
             errors = []
             account.on("pageerror", lambda error: errors.append(str(error)))
@@ -761,10 +787,7 @@ class ShellBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
             scope.locator("#scope-documents summary").click()
             with account.expect_response(lambda response: response.url.endswith("/remove")) as removal:
                 remove = scope.get_by_role("button", name="Delete document: private.csv", exact=True)
-                remove.hover()
-                expect(remove).to_have_css("background-color", "rgba(0, 0, 0, 0)")
-                expect(remove).to_have_css("border-top-width", "0px")
-                expect(remove).to_have_css("box-shadow", "none")
+                plain_glyph(remove)
                 remove.click()
             self.assertEqual(removal.value.status, 200)
             expect(scope.get_by_text("private.csv")).to_have_count(0)
@@ -1071,6 +1094,7 @@ class ShellBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
                         background: style.backgroundColor,
                         color: style.color,
                         shadow: style.boxShadow,
+                        outline: style.outlineStyle,
                         font: style.fontFamily,
                         transform: style.transform,
                         minHeight: style.minHeight,
@@ -1186,6 +1210,16 @@ class ShellBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
             self.assertEqual(close_style["borderTopWidth"], "0px")
             self.assertEqual(close_style["background"], "rgba(0, 0, 0, 0)")
             self.assertEqual(close_style["shadow"], "none")
+            self.assertEqual(close_style["outline"], "none")
+            close.hover()
+            close.evaluate("el => el.focus({focusVisible: true})")
+            self.assertTrue(close.evaluate("el => el.matches(':focus-visible')"))
+            focused_close = styles(close)
+            self.assertEqual(focused_close["borderTopWidth"], "0px")
+            self.assertEqual(focused_close["background"], "rgba(0, 0, 0, 0)")
+            self.assertEqual(focused_close["shadow"], "none")
+            self.assertEqual(focused_close["outline"], "none")
+            account.mouse.move(2, 2)
             reset = filter_menu.locator(".abos-dropdown-reset")
             reset_style = styles(reset)
             self.assertEqual(reset_style["borderTopWidth"], "0px")
@@ -1335,3 +1369,22 @@ class ShellBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
             expect(device_type.locator("select")).to_have_css("opacity", "0")
             self.assertEqual(errors, [])
             browser.close()
+
+
+class DismissGlyphContractTests(SimpleTestCase):
+    def test_view_and_document_marks_stay_bare_in_every_state(self):
+        from pathlib import Path
+
+        from django.conf import settings
+
+        css = Path(settings.BASE_DIR, "apps/moab/static/shell/shell.css").read_text()
+        self.assertNotIn(".doc-x:focus-visible { outline:", css)
+        for selector in (
+            ".view-x:is(:hover, :focus-visible, :active)",
+            ".doc-x:is(:hover, :focus-visible, :active)",
+        ):
+            block = css.split(selector + " {", 1)[1].split("}", 1)[0]
+            self.assertIn("border:0", block, selector)
+            self.assertIn("outline:none", block, selector)
+            self.assertIn("box-shadow:none", block, selector)
+            self.assertIn("background:transparent", block, selector)

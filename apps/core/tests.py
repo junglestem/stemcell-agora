@@ -234,6 +234,31 @@ class SkeletonBootTests(TestCase):
         self.assertIn("color-mix(in srgb, var(--accent) 20%, var(--sel-bg))", trigger)
         self.assertNotIn("outline", trigger)
 
+    def test_dismiss_glyphs_stay_bare_in_rest_hover_focus_and_active(self):
+        from django.contrib.staticfiles import finders
+
+        css = open(finders.find("core/shell.css")).read()
+        bare = re.search(
+            r"\.app-frame \.shell-dismiss,\s*\.app-signed-in \.abos-dropdown-close \{([^}]*)\}",
+            css,
+        ).group(1)
+        self.assertIn("border: 0", bare)
+        self.assertIn("outline: none", bare)
+        self.assertIn("box-shadow: none", bare)
+        self.assertIn("background: transparent", bare)
+        self.assertIn("appearance: none", bare)
+        states = re.search(
+            r"\.app-frame \.shell-dismiss:is\(:hover, :focus-visible, :active\),\s*"
+            r"\.app-signed-in \.abos-dropdown-close:is\(:hover, :focus-visible, :active\) \{([^}]*)\}",
+            css,
+        ).group(1)
+        self.assertIn("border: 0", states)
+        self.assertIn("outline: none", states)
+        self.assertIn("box-shadow: none", states)
+        self.assertIn("background: transparent", states)
+        self.assertIn("color: var(--accent)", states)
+        self.assertNotIn("outline-offset", states)
+
     def test_the_stack_instance_name_sits_under_the_product_name_and_is_optional(self):
         with self.settings(AGORA_INSTANCE_NAME="jungleSTEM"):
             html = self.client.get("/login/").content.decode()

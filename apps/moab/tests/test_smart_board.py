@@ -3,7 +3,7 @@ from unittest.mock import patch
 
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.db import IntegrityError, transaction
-from django.test import TestCase, override_settings
+from django.test import SimpleTestCase, TestCase, override_settings
 
 from apps.moab.composer_client import Completion
 from apps.tenancy import services as tenancy
@@ -134,3 +134,15 @@ class SmartBoardTests(TestCase):
             self.assertEqual(answer["shape"], "stack")
             self.assertNotIn("controls", answer)
             self.assertEqual(answer["datasets"]["sales"]["rows"], [{"region": "North", "total": 10}])
+
+
+class BoardPageContractTests(SimpleTestCase):
+    def test_the_composer_plans_a_canonical_page_of_rows(self):
+        from apps.moab.components import composition
+
+        text = composition.board_prompt_block()
+        self.assertEqual(composition.BOARD_VERSION, 2)
+        self.assertIn("canonical grid", text)
+        self.assertIn(f"at most {composition.PAGE_ROWS} rows", text)
+        self.assertIn("never a taller scrolling page", text)
+        self.assertEqual(composition.PAGE_ROWS, 3)

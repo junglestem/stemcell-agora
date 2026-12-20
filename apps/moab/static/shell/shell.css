@@ -202,7 +202,8 @@
 
 /* the board library (#362): a Dashboard is a grid of widgets. Like every canvas rule above these read only the --dt-* tokens and the series colours, so a board follows the display theme and light/dark with no theme code of
    its own (docs/board-library.md). The board is a size container: its cards respond to the board's width, not the window's (a drawer open beside it narrows it). */
-.moab-board { container-type:inline-size; display:flex; flex-direction:column; gap:calc(var(--dt-gap) * 1.6); width:100%; }
+.moab-board { container-type:inline-size; position:relative; display:flex; flex-direction:column; gap:calc(var(--dt-gap) * 1.6); width:100%; }
+.moab-b-head-probe { position:absolute; left:0; right:0; top:0; visibility:hidden; pointer-events:none; }
 .moab-b-filterbar { display:flex; flex-wrap:wrap; align-items:center; gap:.6rem 1.2rem; padding:.45rem .2rem; border-bottom:1px solid var(--dt-row); }
 .moab-b-picker { display:flex; flex-wrap:wrap; align-items:center; gap:.4rem .6rem; }
 .moab-b-picker-label { font-size:var(--type-12); line-height:var(--leading-12); text-transform:var(--dt-th-case); letter-spacing:var(--dt-th-track); }
@@ -248,6 +249,67 @@
 .moab-b-badge { display:inline-block; padding:.02rem .5rem; border-radius:var(--dt-chip-rad); font-size:var(--type-12); line-height:var(--leading-12); border:1px solid var(--dt-edge); background:color-mix(in srgb, var(--dt-accent) var(--dt-chip-mix), transparent); }
 .moab-b-cellbar { display:inline-flex; align-items:center; gap:.5rem; justify-content:flex-end; } .moab-b-cellbar .moab-dbar-track { width:5rem; }
 .moab-b-pager { display:flex; align-items:center; justify-content:flex-end; gap:.6rem; font-size:var(--type-12); line-height:var(--leading-12); }
+/* A dashboard fills the Analytics pane (#202) only while it is the active answer (.board-stage-active).
+   A retained earlier stage must not freeze the conversation: a later ordinary answer still scrolls.
+   Fullscreen (and the fallback present class) is a 16:9 stage; the contained board keeps the pane's own shape.
+   The pager reuses E14: pale chevrons around .list-page-current. Expand and Close are bare glyphs. */
+#analytics-results:has(.board-stage-active),
+#analytics-results:has(> #pinned-result:not([hidden]) .board-stage) { overflow: hidden; }
+#analytics-results:has(> #thread .board-stage-active) > #thread {
+  flex: 1 1 auto; min-height: 0; overflow: hidden; display: flex; flex-direction: column; margin-bottom: 0;
+}
+#analytics-results:has(#pinned-result:not([hidden])) > #thread { display: none; }
+#pinned-result:not([hidden]):has(.board-stage) {
+  flex: 1 1 auto; min-height: 0; overflow: hidden; display: flex; flex-direction: column; margin: 0;
+}
+.msg.a.board:has(.board-stage-active) {
+  flex: 1 1 auto; min-height: 0; width: 100%; max-width: none; align-self: stretch;
+  display: flex; flex-direction: column; overflow: hidden;
+}
+.board-stage { flex: 1 1 auto; min-height: 0; min-width: 0; display: flex; flex-direction: column; outline: none; }
+.board-stage-frame { position: relative; flex: 1 1 auto; min-height: 0; min-width: 0; display: flex; flex-direction: column; }
+.msg.a.board:has(.board-stage-active) .canvas,
+:is(.board-stage-active, .board-stage:fullscreen, .board-stage.board-stage-present) :is(.canvas, .board-view) {
+  flex: 1 1 auto; min-height: 0; min-width: 0; display: flex; flex-direction: column; overflow: hidden;
+}
+:is(.board-stage-active, .board-stage:fullscreen, .board-stage.board-stage-present) .moab-board {
+  flex: 1 1 auto; min-height: 0; min-width: 0; display: flex; flex-direction: column; overflow: hidden;
+}
+:is(.board-stage-active, .board-stage:fullscreen, .board-stage.board-stage-present) .moab-b-pages { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; overflow: hidden; gap: var(--dt-gap); }
+:is(.board-stage-active, .board-stage:fullscreen, .board-stage.board-stage-present) .moab-b-pages > .moab-b-section {
+  flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; overflow: hidden;
+}
+:is(.board-stage-active, .board-stage:fullscreen, .board-stage.board-stage-present) .moab-b-section > .moab-b-row,
+:is(.board-stage-active, .board-stage:fullscreen, .board-stage.board-stage-present) .moab-b-section > .moab-b-kpis { flex: 1 1 0; min-height: 0; }
+:is(.board-stage-active, .board-stage:fullscreen, .board-stage.board-stage-present) .moab-b-row[data-height] .moab-b-card { min-height: 0; }
+.board-stage .board-expand, .board-stage .board-close { position: absolute; top: 4px; right: 4px; z-index: 3; }
+/* .app-frame .shell-dismiss is the same specificity and loads later, so the hide has to name the frame. */
+.app-frame .board-stage .board-close { display: none; }
+.board-stage .board-pager { flex: none; }
+.board-stage .board-page-step {
+  display: inline-grid; place-items: center; width: 32px; height: 32px; margin: 0; padding: 0;
+  border: 0; border-radius: 0; background: transparent; box-shadow: none; color: var(--muted);
+}
+.board-stage .board-page-step:hover:not(:disabled) { color: var(--text); }
+.board-stage .board-page-step:disabled { color: color-mix(in srgb, var(--muted) 45%, transparent); }
+.board-stage .board-page-step svg {
+  width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.8;
+  stroke-linecap: round; stroke-linejoin: round;
+}
+.board-stage .board-rotate { display: none; }
+.board-stage:fullscreen, .board-stage.board-stage-present {
+  position: fixed; inset: 0; z-index: 40; box-sizing: border-box; width: 100%; height: 100%; margin: 0; padding: 0;
+  display: flex; align-items: center; justify-content: center; background: var(--bg); overflow: hidden;
+}
+.board-stage:fullscreen .board-stage-frame, .board-stage.board-stage-present .board-stage-frame {
+  flex: none; width: min(100%, calc(100vh * 16 / 9)); height: auto; aspect-ratio: 16 / 9; max-height: 100%;
+}
+.app-frame .board-stage:fullscreen .board-expand, .app-frame .board-stage.board-stage-present .board-expand { display: none; }
+.app-frame .board-stage:fullscreen .board-close, .app-frame .board-stage.board-stage-present .board-close { display: inline-grid; }
+.board-stage:fullscreen .board-rotate:not([hidden]), .board-stage.board-stage-present .board-rotate:not([hidden]) {
+  display: flex; position: absolute; left: 16px; bottom: 16px; z-index: 3;
+}
+body.board-kiosk #dock { display: none; }
 .moab-b-tsbar { fill:var(--dt-series); } .moab-b-tsbar.moab-c0, .moab-b-tsbar.moab-c1, .moab-b-tsbar.moab-c2, .moab-b-tsbar.moab-c3 { fill:var(--c); }
 .moab-b-tsfill { fill:var(--c); opacity:.18; stroke:none; } .moab-b-tsfill-one { fill:var(--dt-series); }  /* an area asked for is drawn in every theme (the decorative fill under a plain line is Showcase's alone) */
 .moab-b-legend { flex-direction:row; flex-wrap:wrap; gap:.2rem 1rem; }

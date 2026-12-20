@@ -2,12 +2,13 @@
 // twelve-column grid; Kpis/Kpi/Trend, Table/Column, TimeSeries/Series, Bars, Leaderboard and Donut draw one dataset's rows; FilterBar and its PeriodPicker, DateRangeFilter and SelectFilter are the board's controls, and a bar, a slice or a ranking row can be picked to filter the rest (#362, WS9). Hand-drawn SVG and HTML, no
 // library, and every colour a --dt-* token or a series colour, so a board follows the display theme (Standard, Showcase, Editorial, Compact) and light and dark with no code of its own.
 // Every widget reads a dataset of the one answer (a query, read once), so two widgets reading the same query show the same figures; each shows its own empty state and its own freshness.
-import React, { Component, useState } from "react";
+import React, { Component, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useRenderNode } from "@openuidev/react-lang";
 import { Coverage, Provenance, Spark, chartDatum, fmt, niceCeil, pieGeometry, renderers as base, swatch, useControls, useDataset } from "./components.jsx";
 import { aggregate, cellText, choices, displayDate, figure, grouped, ranking, slices, sortRows, TABLE_PAGE, timeSeries, totals, trend } from "./datasets.js";
 import { EmptyState, noData, noRows } from "./empty-state.jsx";
 import { activeCount, clearPatch, picks } from "./controls.js";
+import { CANONICAL_PAGE_ROWS, boardUnits, groupsFor, pageUnits, rowsForBoard, titledSections } from "./stage.js";
 
 const nodes = (list) => (Array.isArray(list) ? list : []).filter((n) => n && n.props);
 const propsOf = (list) => nodes(list).map((n) => n.props);
@@ -39,15 +40,130 @@ function Widget({ dataset, f, empty, children, className = "" }) {
 
 // --- structure -----------------------------------------------------------------------------------------------------------------------------------
 
+function StepChevron({ direction }) {
+  return (
+    <svg viewBox="0 0 24 24" aria-hidden="true">
+      <path d={direction === "prev" ? "m15 18-6-6 6-6" : "m9 18 6-6-6-6"} />
+    </svg>
+  );
+}
+
+// E14, on the board: pale chevrons around the solid current-page indicator. Shown only when the
+// canvas cannot hold every row. The shell turns pages from here too, when the board — not the
+// question box — has focus.
+function BoardPager({ page, pages, onPage }) {
+  if (pages < 2) return null;
+  return (
+    <nav className="board-pager list-footer" aria-label="Board pages">
+      <button type="button" className="board-page-step" aria-label="Previous page" disabled={page === 0} onClick={() => onPage(-1)}>
+        <StepChevron direction="prev" />
+      </button>
+      <span className="list-page-current" aria-current="page" aria-label={`Page ${page + 1}`}>{page + 1}</span>
+      <button type="button" className="board-page-step" aria-label="Next page" disabled={page >= pages - 1} onClick={() => onPage(1)}>
+        <StepChevron direction="next" />
+      </button>
+    </nav>
+  );
+}
+
 function Dashboard({ props }) {
   const renderNode = useRenderNode();
+  const boardRef = useRef(null);
+  const pagesRef = useRef(1);
+  const [rowsPerPage, setRowsPerPage] = useState(CANONICAL_PAGE_ROWS);
+  const [page, setPage] = useState(0);
   const children = props.children || [];
   const after = children.findIndex((c) => c?.typeName === "FilterBar") + 1; // the active choices sit right under the filter bar, or at the top of a board that has none
+  const units = boardUnits(children.slice(Math.max(after, 0)));
+  const unitsRef = useRef(units);
+  unitsRef.current = units;
+  const layout = pageUnits(units, rowsPerPage, page);
+  const groups = groupsFor(layout.units);
+  pagesRef.current = layout.pages;
+  const headerKey = units.map((unit) => {
+    const section = unit.section?.props || {};
+    return `${section.title || ""}\n${section.description || ""}`;
+  }).join("\n");
+  const probes = titledSections(units);
+
+  useEffect(() => {
+    const node = boardRef.current;
+    if (!node) return undefined;
+    const onPage = (event) => {
+      const detail = event.detail;
+      const delta = typeof detail === "number" ? detail : detail?.delta || 0;
+      const wrap = Boolean(detail && typeof detail === "object" && detail.wrap);
+      setPage((current) => {
+        const count = pagesRef.current;
+        const base = Math.min(current, count - 1);
+        const next = base + delta;
+        if (wrap) return ((next % count) + count) % count;
+        if (next < 0 || next >= count) return base;
+        return next;
+      });
+    };
+    node.addEventListener("board-page", onPage);
+    return () => node.removeEventListener("board-page", onPage);
+  }, []);
+
+  useEffect(() => {
+    setPage((current) => Math.min(current, pagesRef.current - 1));
+  }, [layout.pages]);
+
+  useLayoutEffect(() => {
+    const board = boardRef.current;
+    if (!board) return undefined;
+    // Header heights are read from the probe, which stays mounted on every page.
+    // The pages on screen must not be an input: two titled sections at the fit
+    // threshold otherwise alternate and retrigger this effect.
+    const measure = () => {
+      const list = unitsRef.current;
+      let reserved = 16;
+      for (const selector of [".moab-b-filterbar", ".moab-b-active"]) {
+        const node = board.querySelector(selector);
+        if (node) reserved += node.offsetHeight;
+      }
+      const heights = [];
+      board.querySelectorAll("[data-section-probe]").forEach((node) => {
+        heights[Number(node.dataset.sectionProbe)] = node.offsetHeight;
+      });
+      const order = titledSections(list);
+      const fit = rowsForBoard(board.clientHeight, reserved, list, (section) => heights[order.indexOf(section)] || 0);
+      setRowsPerPage((current) => (current === fit ? current : fit));
+    };
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(board);
+    board.querySelectorAll("[data-section-probe]").forEach((node) => observer.observe(node));
+    return () => observer.disconnect();
+  }, [headerKey, units.length]);
+
   return (
-    <div className="moab-board" data-board="">
-      {children.slice(0, after).map((c, i) => <React.Fragment key={i}>{renderNode(c)}</React.Fragment>)}
+    <div className="moab-board" data-board="" data-pages={layout.pages} data-page={layout.index + 1} data-rows-per-page={rowsPerPage} ref={boardRef}>
+      {children.slice(0, Math.max(after, 0)).map((c, i) => <React.Fragment key={i}>{renderNode(c)}</React.Fragment>)}
       <ActiveChoices />
-      {children.slice(after).map((c, i) => <React.Fragment key={after + i}>{renderNode(c)}</React.Fragment>)}
+      <div className="moab-b-head-probe" aria-hidden="true">
+        {probes.map((section, index) => (
+          <header className="moab-b-section-head" data-section-probe={index} key={index}>
+            <h2>{section.props.title}</h2>
+            {section.props.description ? <p>{section.props.description}</p> : null}
+          </header>
+        ))}
+      </div>
+      <div className="moab-b-pages">
+        {groups.map((group, i) => (
+          <section className="moab-b-section" key={`${group.section.props?.title || "section"}-${i}`}>
+            {group.section.props?.title ? (
+              <header className="moab-b-section-head">
+                <h2>{group.section.props.title}</h2>
+                {group.section.props.description ? <p>{group.section.props.description}</p> : null}
+              </header>
+            ) : null}
+            {group.rows.map((row, j) => <React.Fragment key={j}>{renderNode(row)}</React.Fragment>)}
+          </section>
+        ))}
+      </div>
+      <BoardPager page={layout.index} pages={layout.pages} onPage={(delta) => boardRef.current?.dispatchEvent(new CustomEvent("board-page", { detail: delta }))} />
     </div>
   );
 }

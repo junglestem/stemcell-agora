@@ -321,6 +321,302 @@ class ShellBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
             }"""))
             browser.close()
 
+    def test_dashboard_fits_the_pane_and_pages_instead_of_scrolling(self):
+        from playwright.sync_api import expect, sync_playwright
+
+        from apps.moab.boards.models import Pin
+        from apps.moab.components.validate import manifest_for
+
+        world = World()
+        self.client.force_login(world.olive)
+        Pin.objects.create(
+            title="Wallboard", owner_sub=str(world.olive.pk), kind=Pin.INTEGRATION,
+            spec_key="wallboard", spec={}, lang="", question="Wallboard",
+        )
+        session = self.client.cookies[settings.SESSION_COOKIE_NAME]
+
+        def dashboard(rows):
+            names = ", ".join(f"row_{index}" for index in range(rows))
+            lines = ["root = Dashboard([section])", f'section = Section("Sales", [{names}])']
+            for index in range(rows):
+                lines += [
+                    f"row_{index} = Row([card_{index}])",
+                    f'card_{index} = Card("Card {index}", [table_{index}], "full")',
+                    f'table_{index} = Table("sales", [name])',
+                ]
+            lines.append('name = Column("name", "Name")')
+            return {
+                "shape": "board",
+                "lang": "\n".join(lines),
+                "manifest": manifest_for(None, surface="integration"),
+                "datasets": {"sales": {
+                    "fields": [{"name": "name", "type": "text"}],
+                    "rows": [{"name": "Ada"}],
+                    "total": 1,
+                    "source": {"mode": "live", "state": "ok", "outcome": "matched"},
+                }},
+            }
+
+        served = {"ask": {"board": {"title": "Earlier result"}}, "pin": dashboard(8)}
+
+        with sync_playwright() as playwright:
+            browser = playwright.chromium.launch(executable_path=which("google-chrome"), args=["--no-sandbox"])
+            page = browser.new_page(viewport={"width": 1600, "height": 640})
+            page.context.add_cookies([{"name": session.key, "value": session.value, "url": self.live_server_url}])
+            page.route("**/ask/query", lambda route: route.fulfill(json=served["ask"]))
+            page.route("**/pinned-views/pins/**", lambda route: route.fulfill(json=served["pin"]) if route.request.method == "GET" else route.continue_())
+            page.goto(f"{self.live_server_url}/monitor/analytics/")
+
+            # Smart Board off: a non-dashboard answer still scrolls inside the results pane.
+            page.locator("#open-scope").click()
+            page.locator("#smart-board").click()
+            page.locator("#scope-card").get_by_role("button", name="Close scope").click()
+            expect(page.locator("#smart-board")).to_have_attribute("aria-checked", "false")
+            question = page.locator("#question")
+            question.fill("Earlier result")
+            question.press("Enter")
+            earlier = page.get_by_role("heading", name="Earlier result", exact=True)
+            expect(earlier).to_be_visible()
+            page.locator("#thread article").evaluate("el => el.style.minHeight = '150vh'")
+            page.wait_for_function("""() => {
+                const region = document.querySelector("#analytics-results");
+                return region.scrollHeight > region.clientHeight + 8 && window.scrollY === 0;
+            }""")
+            self.assertEqual(page.locator(".board-stage").count(), 0)
+
+            # Smart Board on: one page fills a non-16:9 pane, and extra rows paginate.
+            page.locator("#clear-board").click()
+            page.locator("#open-scope").click()
+            page.locator("#smart-board").click()
+            page.locator("#scope-card").get_by_role("button", name="Close scope").click()
+            expect(page.locator("#smart-board")).to_have_attribute("aria-checked", "true")
+            served["ask"] = dashboard(1)
+            question.fill("One card")
+            question.press("Enter")
+            board = page.locator(".moab-board")
+            expect(board).to_be_visible()
+            expect(page.get_by_role("navigation", name="Board pages")).to_have_count(0)
+            fit = page.evaluate("""() => {
+                const region = document.querySelector("#analytics-results");
+                const shown = document.querySelector(".moab-board");
+                const regionBox = region.getBoundingClientRect();
+                const boardBox = shown.getBoundingClientRect();
+                return {
+                    scroll: region.scrollHeight - region.clientHeight,
+                    inside: boardBox.top >= regionBox.top - 1 && boardBox.bottom <= regionBox.bottom + 1,
+                    wide: boardBox.width >= regionBox.width - 32,
+                    aspect: boardBox.width / boardBox.height,
+                };
+            }""")
+            self.assertLessEqual(fit["scroll"], 1)
+            self.assertTrue(fit["inside"])
+            self.assertTrue(fit["wide"])
+            self.assertGreater(abs(fit["aspect"] - (16 / 9)), 0.25)
+
+            page.locator("#clear-board").click()
+            served["ask"] = dashboard(8)
+            question.fill("Many cards")
+            question.press("Enter")
+            expect(board).to_have_attribute("data-pages", re.compile(r"^[2-9]"))
+            expect(page.get_by_role("navigation", name="Board pages")).to_be_visible()
+            expect(page.get_by_role("heading", name="Card 0", exact=True)).to_be_visible()
+            expect(page.get_by_role("heading", name="Card 7", exact=True)).to_have_count(0)
+            self.assertLessEqual(page.evaluate("""() => {
+                const region = document.querySelector("#analytics-results");
+                return region.scrollHeight - region.clientHeight;
+            }"""), 1)
+            question.fill("draft")
+            question.press("ArrowRight")
+            expect(board).to_have_attribute("data-page", "1")
+            page.locator(".board-stage").focus()
+            page.keyboard.press("ArrowRight")
+            expect(board).to_have_attribute("data-page", "2")
+            question.focus()
+            page.get_by_role("button", name="Previous page").click()
+            expect(board).to_have_attribute("data-page", "1")
+
+            page.get_by_role("button", name="Present full screen").click()
+            page.wait_for_function("""() => {
+                const stage = document.fullscreenElement || document.querySelector(".board-stage.board-stage-present");
+                const frame = stage && stage.querySelector(".board-stage-frame");
+                if (!frame) return false;
+                const box = frame.getBoundingClientRect();
+                return box.height > 40 && Math.abs(box.width / box.height - 16 / 9) < 0.08;
+            }""")
+            expect(page.get_by_role("switch", name="Rotate pages")).to_have_count(0)
+            page.locator(".board-close").click()
+            page.wait_for_function("() => !document.fullscreenElement && !document.querySelector('.board-stage-present')")
+            contained = page.evaluate("""() => {
+                const shown = document.querySelector(".moab-board");
+                const box = shown.getBoundingClientRect();
+                return Math.abs(box.width / box.height - 16 / 9);
+            }""")
+            self.assertGreater(contained, 0.25)
+
+            # A later ordinary answer scrolls, even though the earlier stage stays mounted.
+            served["ask"] = {"board": {"title": "Follow-up note"}}
+            question.fill("Follow-up note")
+            question.press("Enter")
+            follow = page.get_by_role("heading", name="Follow-up note", exact=True)
+            expect(follow).to_be_visible()
+            self.assertGreaterEqual(page.locator("#thread .board-stage").count(), 1)
+            self.assertEqual(page.locator("#thread .board-stage-active").count(), 0)
+            page.locator("#thread .board-stage").evaluate("el => el.style.minHeight = '160vh'")
+            scrolled = page.evaluate("""() => {
+                const region = document.querySelector("#analytics-results");
+                const thread = document.querySelector("#thread");
+                const heading = [...region.querySelectorAll("h3")].find((node) => node.textContent === "Follow-up note");
+                // Follow-latest may already rest at the bottom. Start at the top so this scroll can move.
+                region.scrollTop = 0;
+                const before = region.scrollTop;
+                const delta = heading.getBoundingClientRect().top - region.getBoundingClientRect().top;
+                region.scrollTop += delta;
+                const box = heading.getBoundingClientRect();
+                const pane = region.getBoundingClientRect();
+                return {
+                    region: getComputedStyle(region).overflowY,
+                    thread: getComputedStyle(thread).overflowY,
+                    moved: region.scrollTop !== before,
+                    taller: region.scrollHeight > region.clientHeight + 8,
+                    seen: box.top >= pane.top - 1 && box.bottom <= pane.bottom + 1,
+                };
+            }""")
+            self.assertEqual(scrolled["region"], "auto")
+            self.assertNotEqual(scrolled["thread"], "hidden")
+            self.assertTrue(scrolled["taller"])
+            self.assertTrue(scrolled["moved"])
+            self.assertTrue(scrolled["seen"])
+            page.locator("#thread .board-stage").evaluate("el => el.style.minHeight = ''")
+            page.locator("#analytics-results").evaluate("el => { el.scrollTop = 0; }")
+
+            # An unavailable follow-up also clears the active stage so overflow returns.
+            page.locator("#clear-board").click()
+            served["ask"] = dashboard(1)
+            question.fill("Board again")
+            question.press("Enter")
+            expect(page.locator(".moab-board")).to_be_visible()
+            self.assertEqual(page.locator("#thread .board-stage-active").count(), 1)
+            served["ask"] = {"outcome": "unavailable"}
+            question.fill("Unavailable follow-up")
+            question.press("Enter")
+            empty = page.locator("#thread article.a").last.locator(".empty-state")
+            expect(empty.get_by_role("heading", name="No data", exact=True)).to_be_visible()
+            self.assertGreaterEqual(page.locator("#thread .board-stage").count(), 1)
+            self.assertEqual(page.locator("#thread .board-stage-active").count(), 0)
+            page.locator("#thread .board-stage").evaluate("el => el.style.minHeight = '160vh'")
+            empty_scroll = page.evaluate("""() => {
+                const region = document.querySelector("#analytics-results");
+                const thread = document.querySelector("#thread");
+                const heading = [...region.querySelectorAll("h2, h3")].find((node) => node.textContent === "No data");
+                region.scrollTop = 0;
+                const before = region.scrollTop;
+                const delta = heading.getBoundingClientRect().top - region.getBoundingClientRect().top;
+                region.scrollTop += delta;
+                const box = heading.getBoundingClientRect();
+                const pane = region.getBoundingClientRect();
+                return {
+                    region: getComputedStyle(region).overflowY,
+                    thread: getComputedStyle(thread).overflowY,
+                    moved: region.scrollTop !== before,
+                    taller: region.scrollHeight > region.clientHeight + 8,
+                    seen: box.top >= pane.top - 1 && box.bottom <= pane.bottom + 1,
+                };
+            }""")
+            self.assertEqual(empty_scroll["region"], "auto")
+            self.assertNotEqual(empty_scroll["thread"], "hidden")
+            self.assertTrue(empty_scroll["taller"])
+            self.assertTrue(empty_scroll["moved"])
+            self.assertTrue(empty_scroll["seen"])
+            page.locator("#thread .board-stage").evaluate("el => el.style.minHeight = ''")
+            page.locator("#analytics-results").evaluate("el => { el.scrollTop = 0; }")
+
+            # A pinned view's present mode is the kiosk: fullscreen, no composer, optional page rotation.
+            page.locator("#open-scope").click()
+            scope = page.locator("#scope-card")
+            scope.locator("#scope-pins summary").click()
+            scope.get_by_role("button", name="Wallboard", exact=True).click()
+            kiosk = page.locator(".board-stage[data-kiosk]")
+            expect(kiosk).to_be_visible()
+            expect(page.locator("#thread")).to_be_hidden()
+            kiosk.get_by_role("button", name="Present full screen").click()
+            expect(page.locator("body")).to_have_class(re.compile(r"board-kiosk"))
+            expect(page.locator("#dock")).to_be_hidden()
+            expect(page.get_by_role("switch", name="Rotate pages")).to_be_visible()
+            kiosk.locator(".board-close").click()
+            expect(page.locator("#dock")).to_be_visible()
+            expect(page.locator("body")).not_to_have_class(re.compile(r"board-kiosk"))
+
+            # Two titled sections at 365px with 30px headers. Both headers leave room for
+            # one row; the header left on screen leaves room for both. The page count has to settle.
+            def two_sections():
+                lines = [
+                    "root = Dashboard([alpha, beta])",
+                    'alpha = Section("Alpha", [row_0])',
+                    'beta = Section("Beta", [row_1])',
+                    "row_0 = Row([card_0])",
+                    "row_1 = Row([card_1])",
+                    'card_0 = Card("Card 0", [table_0], "full")',
+                    'card_1 = Card("Card 1", [table_1], "full")',
+                    'table_0 = Table("sales", [name])',
+                    'table_1 = Table("sales", [name])',
+                    'name = Column("name", "Name")',
+                ]
+                board = dashboard(1)
+                board["lang"] = "\n".join(lines)
+                return board
+
+            page.add_style_tag(content="""
+                html.board-threshold .moab-board {
+                    height: 365px !important; min-height: 365px !important; max-height: 365px !important;
+                    flex: 0 0 365px !important;
+                }
+                html.board-threshold .moab-b-section-head {
+                    height: 30px !important; box-sizing: border-box !important; overflow: hidden !important;
+                }
+            """)
+            page_errors = []
+            page.on("pageerror", lambda error: page_errors.append(str(error)))
+            page.locator("#clear-board").click()
+            page.evaluate("() => document.documentElement.classList.add('board-threshold')")
+            served["ask"] = two_sections()
+            question.fill("Two sections")
+            question.press("Enter")
+            pages = page.locator(".moab-b-pages")
+            expect(pages.get_by_role("heading", name="Alpha", exact=True)).to_be_visible()
+            measured = page.evaluate("""() => {
+                const board = document.querySelector(".moab-board");
+                const heads = [...document.querySelectorAll(".moab-b-section-head")].map((node) => node.offsetHeight);
+                return { height: board.clientHeight, heads, pages: board.dataset.pages, rows: board.dataset.rowsPerPage };
+            }""")
+            self.assertEqual(measured["height"], 365, measured)
+            self.assertTrue(measured["heads"], measured)
+            self.assertTrue(all(height == 30 for height in measured["heads"]), measured)
+            self.assertEqual(measured["pages"], "2", measured)
+            self.assertEqual(measured["rows"], "1", measured)
+            settled = page.evaluate("""() => new Promise((resolve) => {
+                const read = () => {
+                    const board = document.querySelector(".moab-board");
+                    return `${board.dataset.pages}:${board.dataset.rowsPerPage}:${board.dataset.page}`;
+                };
+                const samples = [];
+                const take = (left) => {
+                    samples.push(read());
+                    if (left === 0) resolve(samples);
+                    else requestAnimationFrame(() => take(left - 1));
+                };
+                take(4);
+            })""")
+            self.assertEqual(set(settled), {"2:1:1"}, settled)
+            expect(pages.get_by_role("heading", name="Beta", exact=True)).to_have_count(0)
+            page.get_by_role("button", name="Next page").click()
+            expect(pages.get_by_role("heading", name="Beta", exact=True)).to_be_visible()
+            expect(pages.get_by_role("heading", name="Alpha", exact=True)).to_have_count(0)
+            expect(board).to_have_attribute("data-pages", "2")
+            expect(board).to_have_attribute("data-rows-per-page", "1")
+            self.assertFalse(any("Maximum update depth" in item or "Too many re-renders" in item for item in page_errors), page_errors)
+            page.evaluate("() => document.documentElement.classList.remove('board-threshold')")
+            browser.close()
+
     def test_smart_board_editor_back_and_shared_version_dropdown(self):
         from playwright.sync_api import expect, sync_playwright
 

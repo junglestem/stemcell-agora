@@ -1,0 +1,75 @@
+import json
+from datetime import datetime, timedelta, timezone
+from unittest.mock import patch
+
+from django.test import SimpleTestCase
+
+from apps.moab import integrations
+from apps.moab.composer_client import Completion
+from apps.moab.read_models import staged
+from apps.moab.scope import Scope
+
+
+class GitHubFreshnessTests(SimpleTestCase):
+    def setUp(self):
+        self.now = datetime(2026, 12, 20, 14, 15, tzinfo=timezone.utc)
+        self.scope = Scope("owner", frozenset({"devops"}), integration_keys=frozenset({"github"}))
+        self.enterContext(patch.object(staged, "utcnow", return_value=self.now))
+        self.enterContext(patch.object(staged, "connections", {"moab_ro": object()}))
+        self.enterContext(patch.object(staged.shared, "moab_publication", return_value={"cadence_seconds": 300}))
+        self.stored = self.enterContext(patch.object(staged, "_stored"))
+
+    def test_quiet_pull_uses_latest_stage_for_freshness(self):
+        self.assert_pull_age(240, stale=False)
+
+    def test_pull_is_stale_when_verification_lapses(self):
+        self.assert_pull_age(601, stale=True)
+
+    def assert_pull_age(self, age, *, stale):
+        verified = self.now - timedelta(seconds=age)
+        self.stored.return_value = [
+            ("jstem-devops#42", self.now - timedelta(days=400), self.now - timedelta(days=30),
+             {"number": 42, "state": "closed"}),
+            ("jstem-devops#55", self.now - timedelta(days=365), verified, {"number": 55, "state": "open"}),
+        ]
+        source = integrations.get("github").read("pull", self.scope).source
+        self.assertEqual(source["observed_at"], verified.isoformat())
+        self.assertEqual(source["age_seconds"], age)
+        self.assertEqual(source["mode"], "polled")
+        self.assertIs(source["stale"], stale)
+
+    def test_count_cards_read_the_staged_metric_for_the_requested_repo(self):
+        for entity, field, value in (("open_count", "number", 1), ("merges", "count", 7)):
+            with self.subTest(entity=entity):
+                self.assert_count_card(entity, field, value)
+
+    def assert_count_card(self, entity, field, value):
+        self.stored.reset_mock()
+        self.stored.return_value = [
+            ("jstem-devops", self.now - timedelta(days=1), self.now, {field: value}),
+            ("stemcell-moab", self.now, self.now, {field: 0}),
+        ]
+
+        def complete(messages):
+            self.assertIn("Filter source_record by the repository slug", messages[0]["content"])
+            self.assertIn(f"display its staged {field}", messages[0]["content"])
+            return Completion(json.dumps({
+                "interpretation": "The staged PR count for jstem-devops.",
+                "queries": [{
+                    "id": "prs", "entity": entity, "select": [field],
+                    "where": [{"field": "source_record", "op": "eq", "value": "jstem-devops"}],
+                }],
+                "lang": 'root = Stack([title, stat])\ntitle = SectionTitle("Pull requests")\n'
+                        f'stat = StatTile("Pull requests", "prs", "sum", "{field}")',
+            }), "test/model", 0, 0, 0, None)
+
+        with (
+            patch("apps.moab.composer_client.configured", return_value=True),
+            patch("apps.moab.composer_client.complete", side_effect=complete),
+        ):
+            answer = integrations.generate(f"Show the {entity} for jstem-devops", "github", self.scope)
+
+        self.assertTrue(answer.ok, answer.refusal)
+        self.stored.assert_called_once_with("github", entity, self.scope)
+        self.assertEqual(answer.datasets["prs"]["rows"], [{field: value}])
+        self.assertFalse(answer.datasets["prs"]["source"]["stale"])

@@ -47,13 +47,15 @@
 .status { max-width:56rem; margin:0 auto .9rem; min-height:1.2rem; padding:0 .4rem; font-size:.82rem; color:var(--muted); }  /* #293: .9rem (14.4px, the mobile dock's bottom padding) of air between the status line and the top of the composer box, for every status message and in every display theme and width; spacing only */
 .status.ok { color:var(--dt-accent); }  /* #279: a confirmation ("Thanks, recorded.", "Pin removed.") is the theme's accent, not the semantic --ok green; warn and bad keep their suite tokens (they say something is wrong) */
 .status.warn { color:var(--warn); } .status.bad { color:var(--danger); }
-/* The composer box (#143, #219): a roomy field. No stroke in either theme, at rest or focused.
+/* The composer box (#143, #219): a roomy field. No stroke at rest in either theme.
    The shell field's focus is a --focus-ring border plus a 1px outline. In dark that ring is the near-white
-   text colour and reads as a heavy outline; in light it is a heavy ink frame. The box does not take it.
+   text colour; in light it is a heavy ink frame. The box does not take that ring.
+   Keyboard focus uses the shell's accent outline (the 2px offset :focus-visible weight) in the display
+   theme's accent, so the cue is coloured in both themes and is not a white or light stroke.
    The surface fill separates it from the board (dark keeps the panel). Light's panel is white on a
-   near-white page, so that theme uses the bubble fill and the field stays visible without a light hairline.
-   Focus is the caret in the question field. */
+   near-white page, so that theme uses the bubble fill and the field stays visible without a light hairline. */
 .ask { max-width:56rem; margin:0 auto; display:flex; align-items:center; gap:.6rem; min-height:3.5rem; background:var(--panel); border:0; border-radius:999px; padding:.45rem .5rem .45rem .75rem; box-shadow:0 2px 12px var(--shadow-ink); }
+.ask:focus-within { outline:2px solid var(--dt-accent); outline-offset:2px; }
 :root:not([data-theme="dark"]) .ask { background:var(--bubble); }
 .add { width:2.4rem; height:2.4rem; padding:0; border:0; border-radius:50%; display:flex; align-items:center; justify-content:center; background:transparent; color:var(--muted); flex:none; }  /* the + (#321) that opens the upload interface; it took the squeegee's place and look */
 .add:hover { color:var(--text); background:var(--bubble); }
@@ -497,7 +499,7 @@ body.help-open { overflow:hidden; }
 #dock .ctx-stack { display:flex; flex-direction:column; gap:.35rem; list-style:none; padding:0; margin:0; min-width:0; max-width:min(12rem, 35%); max-height:30dvh; overflow:auto; }
 #dock .ctx-stack[hidden] { display: none; }
 #dock .ask { border-radius: 10px; box-shadow: none; margin: 0; }
-#dock .ask input { border: 0; outline: 0; }  /* #219: the shell's input:focus-visible ring is --focus-ring, near-white in dark; the question field keeps the caret and does not grow that outline */
+#dock .ask input { border: 0; outline: 0; }  /* #219: the shell's input:focus-visible ring is --focus-ring, near-white in dark; the question field does not grow that outline. The box's accent :focus-within ring is the keyboard cue */
 /* Move the same space from each outer inset to each side of the chat box. */
 @container composer (width >= 26rem) {
   .ask-row { --chat-standoff:10px; margin-inline:calc(-1 * var(--chat-standoff)); margin-block-end:calc(-1 * var(--chat-standoff)); }

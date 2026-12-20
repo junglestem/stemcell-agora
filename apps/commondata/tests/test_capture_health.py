@@ -11,6 +11,7 @@ from apps.commondata.capture_health import (
     PIN_REASON,
     RELEASE_REASON,
     CaptureModeError,
+    capture_totals,
     list_capture_health,
     note_staged_read,
     refresh_capture_stats,
@@ -80,6 +81,9 @@ class CaptureDispatchTests(TestCase):
                 self.assertIsNone(dittos)
                 self.assertIsNone(volatile)
                 self.assertFalse(active)
+                self.assertEqual(_figure(_github(), "staging")["value"], "Settled and staging")
+                self.assertEqual(_figure(_github(), "failures")["value"], "0")
+                self.assertIsNotNone(_figure(_github(), "success")["when"])
 
     def test_manual_choice_pins_and_a_repeat_does_not_move_the_clock(self):
         set_capture_mode(
@@ -169,3 +173,80 @@ class CaptureDispatchTests(TestCase):
 
 def _github():
     return next(row for row in list_capture_health() if row["key"] == "github")
+
+
+def _figure(row, slug):
+    return next(item for item in row["figures"] if item["slug"] == slug)
+
+
+class CaptureSignalTests(TestCase):
+    """Settled-but-empty cycles, and the failure count already stored on collector_state."""
+
+    def setUp(self):
+        self.now = datetime(2026, 12, 20, 12, 0, tzinfo=timezone.utc)
+        self.world = World()
+        call_command("seed_collector_config", org_node_id=self.world.north.pk, verbosity=0)
+
+    def _enable(self, key):
+        with connection.cursor() as cursor:
+            cursor.execute("UPDATE collector_integration SET enabled = false")
+            cursor.execute(
+                "UPDATE collector_integration SET enabled = true, cadence_seconds = 60 WHERE integration_key = %s",
+                [key],
+            )
+
+    def test_settled_cycles_that_stage_nothing_read_as_unhealthy(self):
+        def poll(credentials, settings, **kwargs):
+            return Outcome([])
+
+        self._enable("quickbooks")
+        registry = {"quickbooks": SimpleNamespace(poll=poll)}
+        cycle(connection, now=self.now, environ={}, registry=registry)
+        cycle(connection, now=self.now + timedelta(minutes=2), environ={}, registry=registry)
+        row = next(item for item in list_capture_health() if item["key"] == "quickbooks")
+        staging = _figure(row, "staging")
+        self.assertEqual(staging["value"], "Settled, staging nothing")
+        self.assertTrue(staging["warn"])
+        self.assertEqual(row["captures_n"], 2)
+        self.assertEqual(row["records_n"], 0)
+        self.assertEqual(_figure(row, "failures")["value"], "0")
+
+    def test_a_later_empty_cycle_is_staging_nothing_after_real_records(self):
+        written = {"on": True}
+
+        def poll(credentials, settings, **kwargs):
+            if written["on"]:
+                return Outcome([Record("row", "one", {"ok": True}, scope={"account": "junglestem"})])
+            return Outcome([])
+
+        self._enable("github")
+        registry = {"github": SimpleNamespace(poll=poll)}
+        cycle(connection, now=self.now, environ={}, registry=registry)
+        self.assertEqual(_figure(_github(), "staging")["value"], "Settled and staging")
+        written["on"] = False
+        cycle(connection, now=self.now + timedelta(minutes=2), environ={}, registry=registry)
+        staging = _figure(_github(), "staging")
+        self.assertEqual(staging["value"], "Settled, staging nothing")
+        self.assertTrue(staging["warn"])
+        self.assertEqual(_github()["records_n"], 1)
+
+    def test_failure_count_and_last_success_come_from_collector_state(self):
+        with connection.cursor() as cursor:
+            cursor.execute("""
+                INSERT INTO collector_state (integration_key, consecutive_failures, last_error_class)
+                VALUES ('godaddy', 797, 'HTTP_429')
+            """)
+            cursor.execute("""
+                INSERT INTO collector_state (integration_key, consecutive_failures, last_success_at)
+                VALUES ('github', 0, %s)
+            """, [self.now])
+        godaddy = next(item for item in list_capture_health() if item["key"] == "godaddy")
+        github = _github()
+        self.assertEqual(_figure(godaddy, "failures")["value"], "797 · HTTP_429")
+        self.assertTrue(_figure(godaddy, "failures")["warn"])
+        self.assertEqual(_figure(godaddy, "success")["value"], "None")
+        self.assertEqual(_figure(github, "failures")["value"], "0")
+        self.assertEqual(_figure(github, "success")["when"], self.now)
+        totals = capture_totals(list_capture_health())
+        self.assertEqual(_figure({"figures": totals["figures"]}, "failures")["value"], "797 · HTTP_429")
+        self.assertEqual(_figure({"figures": totals["figures"]}, "success")["lead"], "GitHub")

@@ -28,11 +28,15 @@ RELEASE_REASON = "Handed back to the promotion worker."
 CAPTURE_MODE_NOTE = (
     "Capture mode is stored on the collector row for the promotion worker. "
     "It does not change what the collector writes. Choosing Off, Shadow, or On pins the integration. "
-    "Automatic applies when the mode is left unchanged, and hands it back to the worker."
+    "Automatic applies when the mode is left unchanged, and hands it back to the worker. "
+    "An enabled integration whose settled cycles leave the current-record count and history unchanged "
+    "reads as staging nothing. Consecutive failures and last success are the collector's own state."
 )
 CAPTURE_TOTALS_NOTE = (
     "Totals of the collector's staged snapshot. Staged-read latency is the latest sample, not a sum. "
-    "Dedup counters stay not active until the capture engine is running. Nothing here changes capture."
+    "Staging nothing counts enabled integrations in that state. Consecutive failures are a sum. "
+    "Last success is the latest time. Dedup counters stay not active until the capture engine is running. "
+    "Nothing here changes capture."
 )
 _KEY = re.compile(r"[a-z][a-z0-9_]{0,63}")
 
@@ -68,6 +72,9 @@ _REFRESH = """
     ) AS pointers ON pointers.integration_key = i.integration_key
     ON CONFLICT (integration_key) DO UPDATE SET
         measured_at = EXCLUDED.measured_at,
+        prior_captures = stat.captures,
+        prior_records = stat.records,
+        prior_history_rows = stat.history_rows,
         captures = EXCLUDED.captures,
         changes = EXCLUDED.changes,
         records = EXCLUDED.records,
@@ -124,9 +131,13 @@ def list_capture_health():
             SELECT i.integration_key, i.enabled, i.capture_mode, i.capture_pinned,
                    i.capture_set_by, i.capture_set_kind, i.capture_set_at, i.capture_reason,
                    s.measured_at, s.captures, s.changes, s.records, s.history_rows,
-                   s.read_latency_ms, s.read_measured_at, s.dedup_active, s.dittos, s.volatile_fields
+                   s.prior_captures, s.prior_records, s.prior_history_rows,
+                   s.read_latency_ms, s.read_measured_at, s.dedup_active, s.dittos, s.volatile_fields,
+                   (state.integration_key IS NOT NULL),
+                   state.consecutive_failures, state.last_success_at, state.last_error_class
             FROM public.collector_integration AS i
             LEFT JOIN public.collector_capture_stat AS s ON s.integration_key = i.integration_key
+            LEFT JOIN public.collector_state AS state ON state.integration_key = i.integration_key
             ORDER BY i.integration_key
         """)
         stored = cursor.fetchall()
@@ -153,6 +164,9 @@ def capture_totals(rows):
             _figure("latency", "Staged-read latency", latest[0], latest[1]),
             _figure("dittos", "Dittos", _dedup_total(active, "dittos_n"), not active),
             _figure("volatile", "Volatile fields", _dedup_total(active, "volatile_n"), not active),
+            _staging_total(measured, rows),
+            _failures_total(rows),
+            _success_total(rows),
         ],
     }
 
@@ -220,10 +234,15 @@ def _operator(actor):
 
 def _present(row, names):
     (key, enabled, mode, pinned, set_by, set_kind, set_at, reason,
-     measured_at, captures, changes, records, history, latency_ms, latency_at,
-     dedup_active, dittos, volatile) = row
+     measured_at, captures, changes, records, history, prior_captures, prior_records, prior_history,
+     latency_ms, latency_at, dedup_active, dittos, volatile,
+     has_state, failures, last_success, error_class) = row
     measured = measured_at is not None
     dedup_active = bool(dedup_active)
+    has_state = bool(has_state)
+    staging = _staging(enabled, measured, captures, records, history, prior_captures, prior_records, prior_history)
+    failure = _failures(has_state, failures, error_class)
+    success = _success(has_state, last_success)
     return {
         "key": key,
         "name": names.get(key, key),
@@ -244,6 +263,11 @@ def _present(row, names):
         "dedup_active": dedup_active,
         "dittos_n": dittos,
         "volatile_n": volatile,
+        "staging_nothing": staging[2],
+        "has_state": has_state,
+        "failures_n": None if not has_state else int(failures or 0),
+        "error_class": error_class or "",
+        "last_success_at": last_success if has_state else None,
         "figures": [
             _figure("captures", "Captures", _count(measured, captures), not measured),
             _figure("changes", "Full-append changes", _count(measured, changes), not measured),
@@ -253,6 +277,9 @@ def _present(row, names):
             _figure("latency", "Staged-read latency", _latency(latency_ms), latency_ms is None),
             _figure("dittos", "Dittos", _dedup(dedup_active, dittos), not dedup_active or dittos is None),
             _figure("volatile", "Volatile fields", _dedup(dedup_active, volatile), not dedup_active or volatile is None),
+            _figure("staging", "Staging", staging[0], staging[1], warn=staging[2]),
+            _figure("failures", "Consecutive failures", failure[0], failure[1], warn=failure[2]),
+            _figure("success", "Last success", success[0], success[1], when=success[2]),
         ],
     }
 
@@ -268,8 +295,78 @@ def _provenance(kind, pinned, set_by, set_at):
     return f"Automatic. Handed back by {set_by}."
 
 
-def _figure(slug, label, value, quiet):
-    return {"slug": slug, "label": label, "value": value, "quiet": quiet}
+def _figure(slug, label, value, quiet, *, warn=False, when=None, lead=""):
+    return {"slug": slug, "label": label, "value": value, "quiet": quiet and not warn, "warn": warn, "when": when, "lead": lead}
+
+
+def _staging(enabled, measured, captures, records, history, prior_captures, prior_records, prior_history):
+    """Whether settled cycles are writing current records.
+
+    A count that stays put while history also stays put, across a new settled
+    cycle, is staging nothing. Re-observing the same record grows history and
+    stays "Settled and staging" even though the pointer count does not.
+    """
+    if not measured:
+        return "Not staged", True, False
+    if not enabled:
+        return "Disabled", True, False
+    captures = int(captures or 0)
+    records = int(records or 0)
+    history = int(history or 0)
+    if captures == 0:
+        return "No settled cycle", True, False
+    if prior_captures is not None and captures > int(prior_captures):
+        if records == int(prior_records or 0) and history == int(prior_history or 0):
+            return "Settled, staging nothing", False, True
+    if records == 0 and history == 0:
+        return "Settled, staging nothing", False, True
+    return "Settled and staging", False, False
+
+
+def _failures(has_state, count, error_class):
+    if not has_state:
+        return "Not staged", True, False
+    count = int(count or 0)
+    if count > 0 and error_class:
+        return f"{count:,} · {error_class}", False, True
+    return f"{count:,}", False, count > 0
+
+
+def _success(has_state, when):
+    if not has_state:
+        return "Not staged", True, None
+    if when is None:
+        return "None", False, None
+    return "", False, when
+
+
+def _staging_total(measured, rows):
+    if not measured:
+        return _figure("staging", "Staging nothing", "Not staged", True)
+    count = sum(1 for row in rows if row["staging_nothing"])
+    return _figure("staging", "Staging nothing", f"{count:,}", count == 0, warn=count > 0)
+
+
+def _failures_total(rows):
+    stated = [row for row in rows if row["has_state"]]
+    if not stated:
+        return _figure("failures", "Consecutive failures", "Not staged", True)
+    total = sum(row["failures_n"] or 0 for row in stated)
+    classes = {row["error_class"] for row in stated if (row["failures_n"] or 0) > 0 and row["error_class"]}
+    text = f"{total:,}"
+    if len(classes) == 1:
+        text = f"{text} · {next(iter(classes))}"
+    return _figure("failures", "Consecutive failures", text, False, warn=total > 0)
+
+
+def _success_total(rows):
+    if not any(row["has_state"] for row in rows):
+        return _figure("success", "Last success", "Not staged", True)
+    samples = [row for row in rows if row["last_success_at"] is not None]
+    if not samples:
+        return _figure("success", "Last success", "None", False)
+    sample = max(samples, key=lambda row: (row["last_success_at"], row["key"]))
+    return _figure("success", "Last success", "", False, when=sample["last_success_at"], lead=sample["name"])
 
 
 def _count(measured, value):

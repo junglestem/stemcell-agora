@@ -65,3 +65,28 @@ class CapturePageTests(ConsoleBase):
         self.assertIn('id="capture-total-captures">0<', state)
         self.assertIn('id="capture-total-dittos" class="capture-quiet">Not active<', state)
         self.assertIn('id="capture-total-volatile" class="capture-quiet">Not active<', state)
+        self.assertIn('id="capture-total-staging" class="capture-quiet">0<', state)
+        self.assertIn('id="capture-total-failures" class="capture-quiet">Not staged<', state)
+        health = self.html(self.olive_c, "/health/integration-health/")
+        self.assertIn('id="capture-staging-github" class="capture-quiet">Disabled<', health)
+
+    def test_empty_settled_cycles_and_failures_render(self):
+        now = utcnow()
+        with connection.cursor() as cursor:
+            cursor.execute("UPDATE collector_integration SET enabled = true WHERE integration_key = 'quickbooks'")
+            cursor.execute("""
+                INSERT INTO collector_run (integration_key, started_at, finished_at, outcome)
+                VALUES ('quickbooks', %s, %s, 'settled')
+            """, [now, now])
+            cursor.execute("""
+                INSERT INTO collector_state (integration_key, consecutive_failures, last_error_class)
+                VALUES ('godaddy', 797, 'HTTP_429')
+            """)
+        refresh_capture_stats(connection, now)
+        body = self.html(self.olive_c, "/health/integration-health/")
+        self.assertIn('id="capture-staging-quickbooks" class="capture-warn">Settled, staging nothing<', body)
+        self.assertIn('id="capture-failures-godaddy" class="capture-warn">797 · HTTP_429<', body)
+        self.assertIn('id="capture-success-godaddy">None<', body)
+        state = self.html(self.olive_c, "/health/collector-state/")
+        self.assertIn('id="capture-total-staging" class="capture-warn">1<', state)
+        self.assertIn('id="capture-total-failures" class="capture-warn">797 · HTTP_429<', state)

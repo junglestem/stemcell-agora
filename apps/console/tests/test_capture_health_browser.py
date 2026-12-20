@@ -22,7 +22,18 @@ class CaptureHealthBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
 
         world = World()
         call_command("seed_collector_config", org_node_id=world.north.pk, verbosity=0)
-        refresh_capture_stats(connection, utcnow())
+        now = utcnow()
+        with connection.cursor() as cursor:
+            cursor.execute("UPDATE collector_integration SET enabled = true WHERE integration_key = 'quickbooks'")
+            cursor.execute("""
+                INSERT INTO collector_run (integration_key, started_at, finished_at, outcome)
+                VALUES ('quickbooks', %s, %s, 'settled')
+            """, [now, now])
+            cursor.execute("""
+                INSERT INTO collector_state (integration_key, consecutive_failures, last_error_class)
+                VALUES ('godaddy', 797, 'HTTP_429')
+            """)
+        refresh_capture_stats(connection, now)
         note_staged_read("github", 12)
         self.client.force_login(world.olive)
         session = self.client.cookies[settings.SESSION_COOKIE_NAME]
@@ -59,6 +70,10 @@ class CaptureHealthBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
             expect(account.locator("#capture-captures-github")).to_have_text("0")
             expect(account.locator("#capture-latency-github")).to_have_text("12 ms")
             expect(account.locator("#capture-provenance-github")).to_contain_text("No switch recorded yet")
+            expect(account.locator("#capture-staging-quickbooks")).to_have_text("Settled, staging nothing")
+            expect(account.locator("#capture-failures-godaddy")).to_have_text("797 · HTTP_429")
+            expect(account.locator("#capture-success-godaddy")).to_have_text("None")
+            self.assertIn("capture-warn", account.locator("#capture-staging-quickbooks").get_attribute("class"))
             light = ink("h1")
             self.assertEqual(light["theme"], "light")
             self.assertNotEqual(light["color"], light["card"])
@@ -91,8 +106,10 @@ class CaptureHealthBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
             expect(account.locator("h1")).to_have_text("Collector state")
             expect(account.locator("#capture-total-dittos")).to_have_text("Not active")
             expect(account.locator("#capture-total-volatile")).to_have_text("Not active")
-            expect(account.locator("#capture-total-captures")).to_have_text("0")
+            expect(account.locator("#capture-total-captures")).to_have_text("1")
             expect(account.locator("#capture-total-latency")).to_contain_text("12 ms")
+            expect(account.locator("#capture-total-staging")).to_have_text("1")
+            expect(account.locator("#capture-total-failures")).to_have_text("797 · HTTP_429")
             dark_state = ink("h1")
             self.assertEqual(dark_state["theme"], "dark")
             self.assertNotEqual(dark_state["color"], dark_state["card"])

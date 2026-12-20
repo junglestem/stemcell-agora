@@ -1,4 +1,5 @@
 {% extends "console/base.html" %}
+{% load core_tags %}
 {% block title %}Collector state · {{ tenant.name }}{% endblock %}
 {% block content %}
 <h1>Collector state</h1>
@@ -10,7 +11,7 @@
     {% for item in totals.figures %}
     <div>
       <dt>{{ item.label }}</dt>
-      <dd id="capture-total-{{ item.slug }}"{% if item.quiet %} class="capture-quiet"{% endif %}>{{ item.value }}</dd>
+      <dd id="capture-total-{{ item.slug }}"{% if item.quiet %} class="capture-quiet"{% elif item.warn %} class="capture-warn"{% endif %}>{% if item.when %}{% if item.lead %}{{ item.lead }} · {% endif %}{% utc_time item.when %}{% else %}{{ item.value }}{% endif %}</dd>
     </div>
     {% endfor %}
   </dl>

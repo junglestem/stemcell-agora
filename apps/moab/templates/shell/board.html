@@ -9,9 +9,10 @@
 {% block content %}
 <h1>{{ board_title }}</h1>
 
-  <section id="pinned-result" class="thread" aria-live="polite" hidden></section>
-  <section id="thread" class="thread" aria-live="polite">
-  </section>
+  <div id="analytics-results">
+    <section id="pinned-result" class="thread" aria-live="polite" hidden></section>
+    <section id="thread" class="thread" aria-live="polite"></section>
+  </div>
 
   <div class="dock" id="dock">
 

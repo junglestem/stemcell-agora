@@ -100,6 +100,61 @@ class ShellBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
             expect(question).to_be_focused()
             browser.close()
 
+    def test_new_query_results_scroll_only_the_analytics_thread(self):
+        from playwright.sync_api import expect, sync_playwright
+
+        self.client.force_login(World().olive)
+        session = self.client.cookies[settings.SESSION_COOKIE_NAME]
+        with sync_playwright() as playwright:
+            browser = playwright.chromium.launch(executable_path=which("google-chrome"), args=["--no-sandbox"])
+            page = browser.new_page(viewport={"width": 1024, "height": 800})
+            page.context.add_cookies([{"name": session.key, "value": session.value, "url": self.live_server_url}])
+            for enabled in (True, False):
+                with self.subTest(smart_board=enabled):
+                    page.goto(f"{self.live_server_url}/monitor/analytics/")
+                    toggle = page.locator("#smart-board")
+                    if not enabled:
+                        page.locator("#open-scope").click()
+                        toggle.click()
+                        page.locator("#scope-card").get_by_role("button", name="Close scope").click()
+                    expect(toggle).to_have_attribute("aria-checked", str(enabled).lower())
+                    def submit(title):
+                        page.route(
+                            "**/ask/query",
+                            lambda route: route.fulfill(json={"board": {"title": title}}),
+                            times=1,
+                        )
+                        question = page.locator("#question")
+                        question.fill(title)
+                        question.press("Enter")
+                        result = page.get_by_role("heading", name=title, exact=True)
+                        expect(result).to_be_visible()
+                        return result
+
+                    region = page.locator("#analytics-results")
+                    submit("Earlier result")
+                    page.locator("#thread article").evaluate("el => el.style.minHeight = '150vh'")
+                    page.wait_for_function("""() => {
+                        const region = document.querySelector("#analytics-results");
+                        return region.scrollTop > 0 &&
+                            region.scrollHeight - region.clientHeight - region.scrollTop <= 1;
+                    }""")
+                    dock = page.locator("#dock").bounding_box()
+                    sidebar = page.locator(".shell-sidebar").bounding_box()
+                    first = submit("First result")
+                    expect(first).to_be_in_viewport()
+                    self.assertGreater(region.evaluate("el => el.scrollTop"), 0)
+                    region.evaluate("el => el.scrollTop = 100")
+                    released = submit("Released result")
+                    expect(released).not_to_be_in_viewport()
+                    self.assertEqual(region.evaluate("el => el.scrollTop"), 100)
+                    region.evaluate("el => el.scrollTop = el.scrollHeight")
+                    expect(submit("Followed result")).to_be_in_viewport()
+                    self.assertEqual(page.evaluate("window.scrollY"), 0)
+                    self.assertEqual(page.locator("#dock").bounding_box(), dock)
+                    self.assertEqual(page.locator(".shell-sidebar").bounding_box(), sidebar)
+            browser.close()
+
     def test_smart_board_wide_answer_stays_inside_analytics_column(self):
         from playwright.sync_api import expect, sync_playwright
 

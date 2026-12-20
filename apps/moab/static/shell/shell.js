@@ -98,11 +98,35 @@
     return node;
   }
 
-  // New messages append to the flow; a question scrolls to the top of the view, so a tall answer reads from its start.
+  const results = $("analytics-results");
+  const atLatest = () => !results || results.scrollHeight - results.clientHeight - results.scrollTop <= 1;
+  let following = true;
+
+  function followLatest() {
+    if (results && following && pinnedResult.hidden) results.scrollTop = results.scrollHeight;
+  }
+
+  if (results) {
+    results.addEventListener("scroll", () => {
+      if (pinnedResult.hidden) following = atLatest();
+    });
+    // Mounted answers can grow after the pending slot has been replaced.
+    const resize = new ResizeObserver(followLatest);
+    resize.observe(thread);
+    resize.observe(results);
+  }
+
+  function updateThread(update) {
+    following = atLatest();
+    update();
+    followLatest();
+  }
+
   function add(node) {
-    if (welcome) welcome.remove();
-    thread.appendChild(node);
-    if (node.classList.contains("q")) node.scrollIntoView({ block: "start", behavior: "smooth" });
+    updateThread(() => {
+      if (welcome) welcome.remove();
+      thread.appendChild(node);
+    });
     return node;
   }
 
@@ -223,11 +247,13 @@
       a.append(choices);
     }
     if (payload.help && payload.help.suggestions.length) a.append(helpChips(payload.help.suggestions));
-    slot.replaceWith(a);
-    draw(canvas, payload);
+    updateThread(() => {
+      slot.replaceWith(a);
+      draw(canvas, payload);
+    });
     // The board on screen is the one the viewer's next words may steer (#362, WS10): the newest answer decides, so a question asked after it is about that answer, not about a board further up.
     const steerable = payload.shape === "board" && !payload.board && window.MoabCanvas.adopt ? bindingFor(payload) : null;
-    onBoard = steerable ? { canvas, article: a, binding: steerable } : null;
+    onBoard = steerable ? { canvas, binding: steerable } : null;
     if (window.MoabTraining) window.MoabTraining.answered(payload, a);  // the thumbs first: the pin control (#229) goes into their row, so each response carries its own, side by side
     if (window.MoabPins) window.MoabPins.offer(payload, a);
     if (window.MoabBoardView && payload.pin && payload.pin.pinnable && !payload.board) expandControl(payload, a, asked);
@@ -247,7 +273,7 @@
 
   function fail(slot, text) {
     const e = el("div", "msg err", text);
-    slot.replaceWith(e);
+    updateThread(() => slot.replaceWith(e));
   }
 
   // The board whose state the conversation can drive (#362, WS10): the newest answer, when it is a board the viewer can re-run (a signed-in viewer's answer or pin). Words said while it is on screen
@@ -260,10 +286,9 @@
     const note = el("article", "msg a steer");
     note.setAttribute("role", "status");
     note.append(el("p", "", reply || ""));
-    slot.replaceWith(note);
+    updateThread(() => slot.replaceWith(note));
     if (status === "steered" && onBoard) {
       window.MoabCanvas.adopt(onBoard.canvas, data);
-      onBoard.article.scrollIntoView({ block: "nearest", behavior: "smooth" });
     }
   }
 

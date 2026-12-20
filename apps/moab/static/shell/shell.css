@@ -11,7 +11,10 @@
 .board-description { margin:0; color:var(--muted); font-size:.9rem; }
 .board-embed { width:100%; height:min(34rem, 70vh); border:1px solid var(--line); border-radius:10px; background:var(--panel); }
 /* the conversation */
-.analytics-page { display:flex; flex-direction:column; }
+.analytics-page { display:flex; flex-direction:column; height:100dvh; }
+#analytics-results { display:flex; flex-direction:column; flex:1; min-height:0; overflow:auto; }
+#analytics-results > .thread { flex:none; }
+#analytics-results > #thread { margin-top:auto; }
 #edit-smart-board { align-self:flex-start; }
 .analytics-page .ask { min-width:0; }
 .thread { flex:1; width:100%; max-width:56rem; margin:0 auto; padding:1rem 1.25rem 1.5rem; display:flex; flex-direction:column; gap:1.1rem; }
@@ -494,7 +497,7 @@ body.help-open { overflow:hidden; }
   border: 0;
   box-shadow: none;
 }
-#dock.dock { margin-top:auto; background:var(--bg); z-index:2; }
+#dock.dock { flex:none; margin-top:auto; background:var(--bg); z-index:2; }
 #dock .ctx-stack { display:flex; flex-direction:column; gap:.35rem; list-style:none; padding:0; margin:0; min-width:0; max-width:min(12rem, 35%); max-height:30dvh; overflow:auto; }
 #dock .ctx-stack[hidden] { display: none; }
 #dock .ask { border-radius: 10px; box-shadow: none; margin: 0; }

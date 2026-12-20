@@ -27,6 +27,44 @@ from config.testkit import World
 
 
 class SeedTests(TestCase):
+    def test_seed_and_reconcile_bind_configured_sources(self):
+        world = World()
+        integration_settings = json.dumps({
+            "QBO_REALM_ID": "1234", "PLAID_ITEM_ID": "item-home", "SQUARE_LOCATION_IDS": "LOC1, LOC2",
+            "RENDER_OWNER_ID": "tea-home", "INFLUX_PRISM_BUCKET": "production-prism",
+        })
+        expected = {
+            "quickbooks": {"account": ["1234"]}, "plaid": {"account": ["item-home"]},
+            "square": {"site": ["LOC1", "LOC2"]}, "render": {"account": ["tea-home"]},
+            "prism": {"project": ["production-prism"]},
+        }
+
+        def bindings():
+            with connection.cursor() as cursor:
+                cursor.execute("SELECT integration_key, target_scope::text FROM collector_integration")
+                return {key: json.loads(scope) for key, scope in cursor.fetchall() if key in expected}
+
+        call_command("seed_collector_config", org_node_id=world.acme_root.pk,
+                     integration_settings=integration_settings, stdout=StringIO())
+        self.assertEqual(bindings(), expected)
+        with connection.cursor() as cursor:
+            cursor.execute("UPDATE collector_integration SET target_scope = '{}'::jsonb")
+            cursor.execute("""
+                UPDATE collector_integration SET target_scope = '{"project":["Home/PRISM Alerts"]}'
+                WHERE integration_key = 'prism'
+            """)
+            cursor.execute("""
+                UPDATE collector_integration SET settings = settings - 'PLAID_ITEM_ID'
+                WHERE integration_key = 'plaid'
+            """)
+        world.acme.slug = "junglestem"
+        world.acme.save(update_fields=["slug"])
+        with patch.dict(os.environ, {"PLAID_ITEM_ID": "item-home"}):
+            call_command("reconcile_junglestem_moab", stdout=StringIO())
+            self.assertEqual(bindings(), expected | {"prism": {"project": ["Home/PRISM Alerts", "production-prism"]}})
+            call_command("reconcile_junglestem_moab", stdout=StringIO())
+        self.assertEqual(bindings(), expected | {"prism": {"project": ["Home/PRISM Alerts", "production-prism"]}})
+
     def test_seed_inserts_fifteen_disabled_rows_and_leaves_existing_rows_unchanged(self):
         node_id = str(World().north.pk)
         output = StringIO()
@@ -88,8 +126,7 @@ class QuickBooksRotationTests(TestCase):
                      "--integration-settings", '{"QBO_REALM_ID":"1234"}', stdout=StringIO())
         with connection.cursor() as cursor:
             cursor.execute("""
-                UPDATE collector_integration SET enabled = true, credential_env = ARRAY['QBO_ACCESS_TOKEN'],
-                    target_scope = '{"account":["1234"]}'
+                UPDATE collector_integration SET enabled = true, credential_env = ARRAY['QBO_ACCESS_TOKEN']
                 WHERE integration_key = 'quickbooks'
             """)
         start = datetime(2026, 12, 16, 12, 0, tzinfo=timezone.utc)
@@ -381,6 +418,43 @@ class SchedulerTests(TestCase):
         }, transport=_Transport(_plaid_handler))
         self.assertEqual(self._source_records(), [])
 
+    def test_quickbooks_stages_only_for_its_bound_realm(self):
+        document = {"QBO_REALM_ID": "1234"}
+        pair = {"access_token": "fixture-token", "refresh_token": "fixture-refresh"}
+
+        def invoice(method, url, **kwargs):
+            self.assertIn("/company/1234/query", url)
+            return Response(200, '{"QueryResponse":{"Invoice":[{"Id":"invoice-current","RealmId":"1234"}]}}')
+
+        with patch.object(quickbooks, "access_pair", return_value=pair):
+            for scope in ({}, {"account": ["4321"]}):
+                self._enable("quickbooks", scope, document)
+                dispatch_due(connection, now=self.now, environ={}, transport=invoice)
+                self.assertEqual(self._source_records(), [])
+            node, domain = self._enable("quickbooks", {"account": ["1234"]}, document)
+            dispatch_due(connection, now=self.now, environ={}, transport=invoice)
+        self.assertEqual(self._visible(domain, node), ["invoice-current"])
+
+    def test_render_stages_only_for_its_bound_owner(self):
+        document = {"RENDER_OWNER_ID": "tea-home"}
+        credentials = {"RENDER_API_KEY": "fixture-render-token"}
+
+        def render(method, url, kwargs):
+            if url.endswith("/services"):
+                self.assertEqual(kwargs["params"]["ownerId"], "tea-home")
+                return 200, [{"cursor": "service-page", "service": {"id": "srv-home", "ownerId": "tea-home"}}], None
+            if url.endswith("/deploys"):
+                return 200, [{"deploy": {"id": "dep-home"}}], None
+            raise AssertionError(url)
+
+        for scope in ({}, {"account": ["tea-away"]}):
+            self._enable("render", scope, document)
+            dispatch_due(connection, now=self.now, environ=credentials, transport=_Transport(render))
+            self.assertEqual(self._source_records(), [])
+        node, domain = self._enable("render", {"account": ["tea-home"]}, document)
+        dispatch_due(connection, now=self.now, environ=credentials, transport=_Transport(render))
+        self.assertEqual(self._visible(domain, node), ["srv-home", "srv-home:dep-home"])
+
     def test_cpanel_stages_only_the_bound_account(self):
         node_id, domain = self._enable("cpanel", {"account": "fixtureuser@cp.example.test"}, {
             "CPANEL_HOST": "cp.example.test", "CPANEL_USER": "fixtureuser",
@@ -401,6 +475,52 @@ class SchedulerTests(TestCase):
         self._retarget("cpanel", {"account": "otheruser@cp.example.test"})
         dispatch_due(connection, now=self.now, environ={"CPANEL_TOKEN": "fixture-token"}, transport=_Transport(_cpanel_handler))
         self.assertEqual(self._source_records(), [])
+
+    def test_prism_writes_only_bound_registered_measurements(self):
+        with connection.cursor() as cursor:
+            cursor.execute("""
+                WITH type AS (
+                    INSERT INTO registry_device_type (key, label) VALUES ('scanner', 'Scanner') RETURNING id
+                ), gateway AS (
+                    INSERT INTO registry_gateway (location_id, identifier)
+                    SELECT id, 'prism-gateway' FROM locations_location WHERE name = 'North' RETURNING id
+                ), device AS (
+                    INSERT INTO registry_device (device_type_id, gateway_id, identifier)
+                    SELECT type.id, gateway.id, 'kpxe01rpi4' FROM type, gateway RETURNING id
+                )
+                INSERT INTO registry_sensor (device_id, key)
+                SELECT id, 'low_loc' FROM device RETURNING id
+            """)
+            sensor_id = cursor.fetchone()[0]
+
+        document = {
+            "INFLUX_URL": "https://influx.example.test", "INFLUX_ORG": "org",
+            "INFLUX_PRISM_BUCKET": "production-prism",
+        }
+        timestamp = "2026-12-16T11:55:00Z"
+
+        def influx(method, url, **kwargs):
+            self.assertIn('from(bucket: "production-prism")', kwargs["data"])
+            return Response(200, f",result,table,_time,_field,devicename,_value\n"
+                                 f",_result,0,{timestamp},LOW_LOC,kpxe01rpi4,2.5\n")
+
+        credentials = {"INFLUX_PRISM_READ_TOKEN": "fixture-influx-token"}
+        for scope in ({}, {"project": ["other-bucket"]}):
+            self._enable("prism", scope, document)
+            dispatch_due(connection, now=self.now, environ=credentials, transport=influx)
+            self.assertEqual(self._source_records(), [])
+            with connection.cursor() as cursor:
+                cursor.execute("SELECT count(*) FROM telemetry_measurement")
+                self.assertEqual(cursor.fetchone()[0], 0)
+
+        for minute in (0, 5):
+            node, domain = self._enable("prism", {"project": ["production-prism"]}, document)
+            dispatch_due(connection, now=self.now + timedelta(minutes=minute),
+                         environ=credentials, transport=influx)
+        self.assertIn(f"kpxe01rpi4/LOW_LOC/{timestamp}", self._visible(domain, node))
+        with connection.cursor() as cursor:
+            cursor.execute("SELECT sensor_id, metric, ts, value FROM telemetry_measurement")
+            self.assertEqual(cursor.fetchall(), [(sensor_id, "low_loc", datetime.fromisoformat(timestamp), 2.5)])
 
     def test_prism_stages_only_the_bound_folder(self):
         node_id, domain = self._enable("prism", {"project": ["Home/PRISM Alerts", "stemcell-moab-prism"]}, {

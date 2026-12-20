@@ -83,6 +83,7 @@ const sandbox = listen({
   Promise,
   JSON,
   Intl,
+  TextEncoder,
   setImmediate,
   queueMicrotask,
   crypto: { randomUUID: () => "board-1" },
@@ -112,7 +113,7 @@ sandbox.fetch = (url, options) => {
   return Promise.resolve({
     ok: true,
     status: 200,
-    json: async () => ({ shape, feedback_token: token, source: "integration" }),
+    json: async () => ({ shape, feedback_token: token, board_ref: shape === "board" ? `ref-${token}` : "", source: "integration" }),
   });
 };
 
@@ -150,23 +151,26 @@ releaseClear();
 await drain();
 
 const cleared = posts.find((entry) => entry.url.endsWith("/clear"));
+const clearAt = posts.findIndex((entry) => entry.url.endsWith("/clear"));
 const askedAgain = posts.filter((entry) => entry.url.endsWith("/query"));
+const steerSeqs = posts.slice(0, clearAt).filter((entry) => entry.body.write_seq).map((entry) => entry.body.write_seq);
 const result = {
   selection: selected,
   contextPosts: posts.filter((entry) => entry.url.endsWith("/context")).length,
-  clearedTokens: cleared.body.boards.map((board) => board.answer),
-  clearedInteraction: cleared.body.boards.map((board) => board.interaction),
+  clearedBoards: cleared.body.boards.map((board) => board.board),
+  clearSeq: cleared.body.write_seq,
+  steerSeqs,
   keepalive: cleared.keepalive,
   asks: askedAgain.length,
   askedWhileClearing: true,
 };
-const expectedTokens = ["signed-a", "signed-b"];
-if (JSON.stringify(result.clearedTokens) !== JSON.stringify(expectedTokens)) {
+const expectedBoards = ["ref-signed-a", "ref-signed-b"];
+if (JSON.stringify(result.clearedBoards) !== JSON.stringify(expectedBoards)) {
   console.error(JSON.stringify({ error: "Clear posted the wrong boards", result }));
   process.exit(1);
 }
-if (result.clearedInteraction.some((interaction) => interaction !== "board-1")) {
-  console.error(JSON.stringify({ error: "Clear dropped the board interaction", result }));
+if (!steerSeqs.length || steerSeqs.some((seq) => !(result.clearSeq > seq))) {
+  console.error(JSON.stringify({ error: "Clear was not a newer write than the steer already sent", result }));
   process.exit(1);
 }
 if (!result.keepalive || result.contextPosts !== 0 || result.selection[0] !== "homeassistant" || !result.askedWhileClearing) {

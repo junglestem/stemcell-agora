@@ -57,12 +57,17 @@ class SavedBoardState(models.Model):
       layout  the edits the conversation made to the board's layout: ops over the saved Lang (`apps.registry.layout`), replayed in order each render. Only a validated steer writes them
 
     It holds no query, no row and no value: the saved view stays the one copy of the query, and the staged rows are read when the board renders. An answer never pinned leaves a row too (the
-    state of the conversation's board), so the oldest unpinned ones are pruned (`services.save_board_state`); a pinned board's state is never pruned."""
+    state of the conversation's board), so the oldest unpinned ones are pruned (`services.save_board_state`); a pinned board's state is never pruned.
+
+    `revision` is the newest write that landed for this board. A clear is a write. A steer or a filter change that
+    already left the browser is an older revision, and it must not put filters and layout back after the clear.
+    An empty row is that clear: the revision has to outlive the filters it dropped."""
 
     owner_sub = models.CharField(max_length=64, db_index=True)
     key = models.CharField(max_length=64)
     params = models.JSONField(default=dict, blank=True)
     layout = models.JSONField(default=list, blank=True)
+    revision = models.BigIntegerField(default=0)
     updated_at = models.DateTimeField(auto_now=True)
 
     class Meta:

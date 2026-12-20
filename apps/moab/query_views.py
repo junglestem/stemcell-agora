@@ -17,14 +17,29 @@ from .models import AnswerVote
 logger = logging.getLogger(__name__)
 
 SALT = "moab.integration-answer"
+BOARD_REF_SALT = "moab.board-ref"
+# One Clear post stays inside both of these. The shell reads the same numbers off the board page and splits the batch.
+CLEAR_BOARD_LIMIT = 40
+CLEAR_BODY_BYTES = 20000
+_WRITE_SEQ_MAX = 9_007_199_254_740_991  # the largest integer JSON keeps exact; the shell's Date.now() sequence fits
 
 
 def _body(request):
     try:
-        parsed = json.loads(request.body[:20000])
+        parsed = json.loads(request.body[:CLEAR_BODY_BYTES])
     except ValueError:
         return {}
     return parsed if isinstance(parsed, dict) else {}
+
+
+def _write_revision(body):
+    """The client write order, or 0 when this request did not send one. None when it sent a value that is not a sequence."""
+    if "write_seq" not in body:
+        return 0
+    value = body.get("write_seq")
+    if isinstance(value, bool) or not isinstance(value, int) or value < 0 or value > _WRITE_SEQ_MAX:
+        return None
+    return value
 
 
 def _board_identity(spec):
@@ -65,7 +80,7 @@ def ask(request):
             return JsonResponse({"error": "Choose a data source to ask about."}, status=400)
         binding = body.get("steer")
         if isinstance(binding, dict) and scope.owner_sub:
-            changed = _steer(scope, question, binding)
+            changed = _steer(scope, question, binding, _write_revision(body))
             if changed is not None:
                 return changed
         generated = integrations.generate(
@@ -87,6 +102,7 @@ def ask(request):
             payload["feedback_token"] = signing.dumps({
                 "sub": scope.owner_sub, "interaction": body.get("interaction"), "spec": spec, "question": question,
             }, salt=SALT, compress=True)
+            payload["board_ref"] = _board_reference(scope.owner_sub, spec)
             payload["pin"] = _offer(scope.owner_sub, _board_identity(spec))
     except Exception as exc:
         logger.exception("ask failed")
@@ -109,31 +125,54 @@ def clear_board(request):
         return JsonResponse({"error": "Sign in to clear a board."}, status=403)
     body = _body(request)
     items = body.get("boards")
-    if not isinstance(items, list) or len(items) > 40 or any(not isinstance(item, dict) for item in items):
+    revision = _write_revision(body)
+    if revision is None or not isinstance(items, list) or len(items) > CLEAR_BOARD_LIMIT or any(not isinstance(item, dict) for item in items):
         return JsonResponse({"error": "Send the cleared boards."}, status=400)
     cleared = 0
     seen = set()
     for item in items:
-        spec = _cleared_spec(scope.owner_sub, item)
-        if spec is None:
-            continue
-        key = _board_identity(spec)
-        if key in seen:
+        key = _cleared_key(scope.owner_sub, item)
+        if key is None or key in seen:
             continue
         seen.add(key)
-        if boards.clear_board_state(scope.owner_sub, key):
+        if boards.clear_board_state(scope.owner_sub, key, revision):
             cleared += 1
     return JsonResponse({"cleared": cleared})
 
 
-def _cleared_spec(sub, item):
+def _board_reference(sub, spec):
+    """A clear handle for this viewer's board. It does not expire: a board left on screen stays clearable.
+
+    The answer handle expires after an hour, so Clear cannot be named with it. This one only names the board
+    for its owner. The signature stops another viewer from clearing it, and it carries no spec to re-run.
+    """
+    return signing.dumps({"sub": sub, "key": _board_identity(spec)}, salt=BOARD_REF_SALT)
+
+
+def _owned_board_key(sub, token):
+    """The board key a clear handle names, when the handle is this viewer's. No max age: the tab may stay open."""
+    try:
+        loaded = signing.loads(token, salt=BOARD_REF_SALT)
+    except (signing.BadSignature, TypeError, AttributeError):
+        raise Http404 from None
+    if not isinstance(loaded, dict):
+        raise Http404
+    key = loaded.get("key")
+    if loaded.get("sub") != sub or not isinstance(key, str) or not key or len(key) > 64:
+        raise Http404
+    return key
+
+
+def _cleared_key(sub, item):
     """The board a Clear binding names, or None when it is not this viewer's."""
     try:
+        if isinstance(item.get("board"), str):
+            return _owned_board_key(sub, item["board"])
         if "answer" in item:
-            return _answer(item, sub)["spec"]
+            return _board_identity(_answer(item, sub)["spec"])
         if "pin" in item:
-            return _owned_pin(sub, item["pin"]).spec
-    except Http404:
+            return _board_identity(_owned_pin(sub, item["pin"]).spec)
+    except (Http404, TypeError):
         return None
     return None
 
@@ -154,8 +193,9 @@ def rerun(request):
         raise Http404
     if not result.ok:
         return JsonResponse({"error": result.refusal, "state": "refused"}, status=400)
-    if payload.get("shape") == "board" and "params" in body and body.get("refresh") is not True:
-        boards.save_board_state(scope.owner_sub, key, accepted, layout)
+    revision = _write_revision(body)
+    if payload.get("shape") == "board" and "params" in body and body.get("refresh") is not True and revision is not None:
+        boards.save_board_state(scope.owner_sub, key, accepted, layout, revision)
     return JsonResponse(payload)
 
 
@@ -280,7 +320,7 @@ def pin_remove(request, pk):
 
 
 
-def _steer(scope, question, binding):
+def _steer(scope, question, binding, revision):
     try:
         spec = _owned_pin(scope.owner_sub, binding["pin"]).spec if "pin" in binding else _answer(binding, scope.owner_sub)["spec"]
     except Http404:
@@ -293,7 +333,9 @@ def _steer(scope, question, binding):
     reply = {"status": result.status, "reply": result.reply, "changes": result.changes}
     if result.status != "steered":
         return JsonResponse({"steer": reply})
-    boards.save_board_state(scope.owner_sub, key, result.accepted, result.layout)
+    # A clear that landed while this steer was running holds a newer revision. Saving here would put the filters back.
+    if revision is not None:
+        boards.save_board_state(scope.owner_sub, key, result.accepted, result.layout, revision)
     payload = integrations.payload(result.generation, scope)
     payload["controls"] = {**payload.get("controls", {}), "params": result.accepted}
     return JsonResponse({**payload, "steer": reply})

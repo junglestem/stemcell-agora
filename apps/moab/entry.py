@@ -185,6 +185,8 @@ def index(request, panel="board", source=None):
         "query_history": query_history.read(scope.owner_sub, history_sources),
         "history_baseline": query_history.BASELINE,
         "history_limit": query_history.LIMIT,
+        "clear_board_limit": query_views.CLEAR_BOARD_LIMIT,
+        "clear_body_bytes": query_views.CLEAR_BODY_BYTES,
         "selected_context": shown or [query_history.BASELINE],
         "composer": {"configured": composer_client.configured()},
     })

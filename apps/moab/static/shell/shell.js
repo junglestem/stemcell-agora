@@ -21,7 +21,17 @@
   const activeSource = () => picked().at(-1) || baseline;
   let historySource = activeSource();
   let historyPosition = null, draft = "";
-  let epoch = 0;  // bumped when the board is cleared (erase), so a reply still in flight does not land in the emptied screen
+  let epoch = 0;  // bumped once a clear has been accepted, so a reply still in flight does not land in the emptied screen
+  let boardSeq = 0;  // orders board writes. Clear takes the next number, so a steer or filter change already sent is older and loses
+  let resetting = false;  // Clear has been asked and the server has not accepted it yet. New board writes wait; the screen stays until it does
+  const clearLimit = Number(form && form.dataset.clearLimit) || 40;  // query_views.CLEAR_BOARD_LIMIT, printed on the ask form
+  const clearBytes = Number(form && form.dataset.clearBytes) || 20000;  // query_views.CLEAR_BODY_BYTES, the shared parser's cut
+  const CLEAR_FAILED = "The board could not be cleared. Its saved filters and layout are still there.";
+  function nextBoardSeq() {
+    const now = Date.now();
+    boardSeq = now > boardSeq ? now : boardSeq + 1;
+    return boardSeq;
+  }
 
   async function post(url, body, keepalive) {
     const response = await fetch(url, {
@@ -75,8 +85,15 @@
     return async (params, opts) => {
       const mine = epoch;
       const refresh = Boolean(opts && opts.refresh);  // the timer's re-run is not a choice: the server keeps no state from it
-      const { ok, status, data } = await post(form.dataset.rerun, { ...binding, ...(params == null ? {} : { params }), timezone: localZone(), ...(refresh ? { refresh: true } : {}) });  // no `params` is an open (Expand): the server draws the state it holds and writes nothing; `{}` is the viewer's clear
-      if (mine !== epoch) return { error: "" };
+      const writing = params != null && !refresh;
+      if (writing && (resetting || mine !== epoch)) return { error: "" };  // a clear already asked for this screen; this change would write the filters back
+      const writeSeq = writing ? nextBoardSeq() : null;
+      if (writing && (resetting || mine !== epoch)) return { error: "" };
+      const { ok, status, data } = await post(form.dataset.rerun, {
+        ...binding, ...(params == null ? {} : { params }), timezone: localZone(), ...(refresh ? { refresh: true } : {}),
+        ...(writeSeq != null ? { write_seq: writeSeq } : {}),
+      });  // no `params` is an open (Expand): the server draws the state it holds and writes nothing; `{}` is the viewer's clear
+      if (mine !== epoch || resetting) return { error: "" };
       return ok ? data : { error: data.error || "Could not re-run this view.", status };
     };
   }
@@ -256,7 +273,7 @@
     const binding = payload.shape === "board" && !payload.board ? bindingFor(payload) : null;
     const steerable = binding && window.MoabCanvas.adopt ? { canvas, binding } : null;
     onBoard = steerable;
-    if (binding) rememberBoard(binding);
+    if (payload.shape === "board" && !payload.board) rememberBoard(payload);
     if (window.MoabTraining) window.MoabTraining.answered(payload, a);  // the thumbs first: the pin control (#229) goes into their row, so each response carries its own, side by side
     if (window.MoabPins) window.MoabPins.offer(payload, a);
     if (window.MoabBoardView && payload.pin && payload.pin.pinnable && !payload.board) expandControl(payload, a, asked);
@@ -283,19 +300,48 @@
   // travel with its binding (the server's own handle for it, never a query); the server reads them as an instruction to the board, and a message that is not one is answered as any question is.
   let onBoard = null;
   // Every board drawn since the last Clear. Clear drops each one's saved filters and layout; the selection is not one of them.
+  // What is posted is the board reference issued with the answer (`board_ref`), which stays valid for as long as the board is on screen.
+  // The answer handle expires, and it is large, so it is not what Clear sends.
   const boardStates = [];
-  let clearing = Promise.resolve();
-  function rememberBoard(binding) {
+  let clearing = Promise.resolve(true);
+  function rememberBoard(payload) {
+    const binding = payload.board_ref ? { board: payload.board_ref } : payload.pin && payload.pin.id ? { pin: payload.pin.id } : null;
+    if (!binding) return;
     const serial = JSON.stringify(binding);
     if (boardStates.every((kept) => JSON.stringify(kept) !== serial)) boardStates.push(binding);
   }
-  function dropBoardState(bindings) {
-    if (!bindings.length || !form || !form.dataset.clear) return;
-    const pending = post(form.dataset.clear, { boards: bindings }, true).then(
-      (result) => { if (!result || !result.ok) bindings.forEach(rememberBoard); },
-      () => { bindings.forEach(rememberBoard); },
-    );
-    clearing = pending;
+  function boardBatches(bindings, writeSeq) {
+    // Each post has to be a body the server will read: at most `clearLimit` boards, and at most `clearBytes` of JSON.
+    const groups = [];
+    let current = [];
+    const bytes = (items) => new TextEncoder().encode(JSON.stringify({ boards: items, write_seq: writeSeq })).length;
+    for (const binding of bindings) {
+      if (bytes([binding]) > clearBytes) return null;
+      const next = current.concat([binding]);
+      if (current.length && (next.length > clearLimit || bytes(next) > clearBytes)) {
+        groups.push(current);
+        current = [binding];
+      } else {
+        current = next;
+      }
+    }
+    if (current.length) groups.push(current);
+    return groups;
+  }
+  async function dropBoardState(bindings) {
+    if (!bindings.length || !form || !form.dataset.clear) return true;
+    const writeSeq = nextBoardSeq();
+    const groups = boardBatches(bindings, writeSeq);
+    if (!groups) return false;
+    for (const boards of groups) {
+      try {
+        const result = await post(form.dataset.clear, { boards, write_seq: writeSeq }, true);
+        if (!result || !result.ok) return false;
+      } catch (e) {
+        return false;
+      }
+    }
+    return true;
   }
 
   // The reply to words that steered the board: its own sentence in the flow (composed by the server from the edits it accepted), and, when the state changed, the fresh board drawn in place.
@@ -330,7 +376,12 @@
 
   // Network and parse failures take the same path as an HTTP error: the pending bubble is replaced, never left spinning.
   async function ask(text, correction = {}) {
-    await clearing;  // a Clear that is still dropping saved board state finishes first, so this question cannot redraw it
+    const cleared = await clearing;  // a Clear that is still dropping saved board state finishes first, so this question cannot redraw it
+    if (cleared === false) {
+      if (input && !input.value) input.value = text;
+      say(CLEAR_FAILED, "bad");
+      return;
+    }
     closePin();
     const helping = HELP.test(text);
     const mine = epoch;
@@ -342,10 +393,17 @@
     question(text, false, sources.map(nameOf).join(" + "));
     const slot = add(el("div", "msg pending", helping ? "Finding help…" : sources.length ? "Generating…" : "Composing…"));
     const help = helping ? { selection: picked(), recent: window.MoabTraining ? window.MoabTraining.recent() : [] } : {};  // what the help answer is drawn from: the sources on, and the board's recent answers (signed handles)
-    const steer = !helping && onBoard && !Object.keys(correction).length ? { steer: onBoard.binding } : {};  // a board is on screen: these words may be an instruction to it
+    const steering = !helping && onBoard && !Object.keys(correction).length && !resetting;
+    const writeSeq = steering ? nextBoardSeq() : null;  // minted as the request leaves, so a Clear that follows it is a newer write
+    const steer = steering ? { steer: onBoard.binding } : {};  // a board is on screen: these words may be an instruction to it
     let result = null;
-    try { result = await post(form.dataset.url, { question: text, timezone: localZone(), interaction: interaction(), ...scope, ...help, ...steer, ...(helping ? {} : correction) }); } catch (e) { /* fetch rejected: offline, aborted */ }
-    if (mine !== epoch) return;  // the board was erased: its chalk is already silenced
+    try {
+      result = await post(form.dataset.url, {
+        question: text, timezone: localZone(), interaction: interaction(), ...scope, ...help, ...steer,
+        ...(writeSeq != null ? { write_seq: writeSeq } : {}), ...(helping ? {} : correction),
+      });
+    } catch (e) { /* fetch rejected: offline, aborted */ }
+    if (mine !== epoch || resetting) return;  // the board was erased, or a clear is in flight: its chalk is already silenced
     if (!result || !result.ok) {
       const cause = result && result.data && (result.data.error || result.data.refusal_text);
       fail(slot, cause || "The request failed.");
@@ -423,8 +481,9 @@
   // Erase clears the displayed board and closes its training interaction. Sources and saved views stay.
   // The boards just cleared also drop their saved state (#244): the next identical question reads that store, so a
   // filter or layout edit would otherwise come back. The selected sources are a different store and are left as they are.
-  function clear() {
-    const dropping = boardStates.splice(0);
+  // The screen stays until the server accepts the drop. A failed drop is said, and the conversation is left where it was.
+  function finishClear() {
+    boardStates.length = 0;
     closePin();
     epoch += 1;
     for (const canvas of Array.from(thread.querySelectorAll(".canvas"))) window.MoabCanvas.unmount(canvas);
@@ -434,7 +493,33 @@
     boardId = null;  // the next board is a new interaction: whatever the server held open for this one is no longer addressed
     say("");
     if (window.MoabTraining) window.MoabTraining.cleared();
-    dropBoardState(dropping);
+    resetting = false;
+  }
+  function clear() {
+    if (resetting) return;
+    const dropping = boardStates.slice();
+    if (!dropping.length || !form || !form.dataset.clear) {
+      finishClear();
+      return;
+    }
+    resetting = true;
+    const attempt = dropBoardState(dropping).then((ok) => {
+      if (!ok) {
+        resetting = false;
+        say(CLEAR_FAILED, "bad");
+        return false;
+      }
+      finishClear();
+      return true;
+    }, () => {
+      resetting = false;
+      say(CLEAR_FAILED, "bad");
+      return false;
+    });
+    clearing = attempt;
+    attempt.then(() => {
+      if (clearing === attempt) clearing = Promise.resolve(true);
+    });
   }
 
   window.MoabShell = { openPin, closePin, say, interaction };

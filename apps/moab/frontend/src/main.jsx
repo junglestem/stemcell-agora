@@ -13,8 +13,7 @@ import { REFRESH_MS, startRefresh } from "./refresh.js";
 
 function isEmptyAnswer(payload) {
   return ["unavailable", "zero"].includes(payload.outcome)
-    || (payload.outcome === "unsupported" && !payload.needs_selection?.length)
-    || Object.values(payload.datasets || {}).some((dataset) => dataset.source?.outcome === "unavailable");
+    || (payload.outcome === "unsupported" && !payload.needs_selection?.length);
 }
 
 // `onRerun(params)` re-runs the view this answer is with the controls' parameters (#238) and resolves to the fresh answer, or `{error}`; it is null when the answer has no saved-view

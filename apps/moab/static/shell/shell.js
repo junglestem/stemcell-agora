@@ -331,13 +331,21 @@
     let result = null;
     try { result = await post(form.dataset.url, { question: text, timezone: localZone(), interaction: interaction(), ...scope, ...help, ...steer, ...(helping ? {} : correction) }); } catch (e) { /* fetch rejected: offline, aborted */ }
     if (mine !== epoch) return;  // the board was erased: its chalk is already silenced
-    if (!result?.ok || !result.data || result.data.error || result.data.steer?.status === "refused"
-        || (!result.data.lang && !result.data.board && !result.data.steer)) {
-      answer({ outcome: "unavailable" }, slot, text);
+    const data = result?.data;
+    if (result?.status === 400 && data?.error) {
+      const notice = el("article", "msg a");
+      notice.setAttribute("role", "status");
+      notice.append(el("p", "", data.error));
+      updateThread(() => slot.replaceWith(notice));
       return;
     }
-    if (result.data.steer) { steered(result.data, slot); return; }
-    answer(result.data, slot, text);
+    if (result?.ok && data?.steer) { steered(data, slot); return; }
+    if (result?.ok && data && !data.error
+        && (data.lang || data.board || data.needs_selection?.length || window.MoabCanvas.isEmptyAnswer(data))) {
+      answer(data, slot, text);
+      return;
+    }
+    answer({ outcome: "unavailable" }, slot, text);
   }
 
   // The view a payload is, drawn into a canvas element: a published board's embed, or the composed view mounted as an island with the controls' re-run (the conversation's answers and the board view

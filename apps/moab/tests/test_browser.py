@@ -204,6 +204,8 @@ class ShellBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
             answer = ask({**payload, "outcome": "matched"})
             expect(answer.get_by_text("Repositories", exact=True)).to_be_visible()
             expect(answer.locator(".empty-state")).to_have_count(0)
+            validation = ask({"error": "Choose a data source to ask about."}, 400)
+            expect(validation).to_have_text("Choose a data source to ask about.")
             browser.close()
 
     def test_smart_board_wide_answer_stays_inside_analytics_column(self):
@@ -223,6 +225,8 @@ class ShellBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
         ]
         payload = {
             "shape": "board",
+            "outcome": "matched",
+            "feedback_token": "test-board-token",
             "lang": "\n".join(lang),
             "manifest": manifest_for(None, surface="integration"),
             "datasets": {"sales": {
@@ -230,7 +234,7 @@ class ShellBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
                 "rows": [columns],
                 "total": 1,
                 "source": {"mode": "live", "state": "ok", "outcome": "matched"},
-            }},
+            }, "other": {"source": {"outcome": "unavailable"}}},
         }
         self.client.force_login(World().olive)
         session = self.client.cookies[settings.SESSION_COOKIE_NAME]
@@ -239,7 +243,7 @@ class ShellBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
             browser = playwright.chromium.launch(executable_path=which("google-chrome"), args=["--no-sandbox"])
             page = browser.new_page(viewport={"width": 1024, "height": 800})
             page.context.add_cookies([{"name": session.key, "value": session.value, "url": self.live_server_url}])
-            page.route("**/ask/query", lambda route: route.fulfill(json=payload))
+            page.route("**/ask/query", lambda route: route.fulfill(json=payload), times=1)
             page.goto(f"{self.live_server_url}/monitor/analytics/")
             expect(page.locator("#smart-board")).to_have_attribute("aria-checked", "true")
             question = page.locator("#question")
@@ -249,6 +253,17 @@ class ShellBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
             answer = page.locator("#thread article.board")
             table_wrap = answer.locator(".moab-table-wrap")
             expect(table_wrap.get_by_role("cell", name="Value 7")).to_be_visible()
+
+            for instruction in ("Remove the table.", "Restore the layout."):
+                page.route("**/ask/query", lambda route: route.fulfill(json={
+                    "steer": {"status": "refused", "reply": "I could not make that change."},
+                }), times=1)
+                with page.expect_request("**/ask/query") as request:
+                    question.fill(instruction)
+                    question.press("Enter")
+                self.assertEqual(request.value.post_data_json["steer"]["answer"], "test-board-token")
+                expect(page.locator("#thread article.steer").last).to_have_text("I could not make that change.")
+                expect(table_wrap.get_by_role("cell", name="Value 7")).to_be_visible()
             scroll_width, client_width = page.evaluate("""() => {
                 const root = document.documentElement;
                 return [root.scrollWidth, root.clientWidth];

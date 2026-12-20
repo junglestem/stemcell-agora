@@ -1061,7 +1061,7 @@ details.list-create > summary::-webkit-details-marker { display: none; }
 
 /* Capture health. Tokens only, so light and dark stay on the shell surfaces. */
 .capture-card { padding: 16px; }
-.capture-card h2 { margin: 0; font-size: 18px; line-height: 24px; }
+.capture-card h2 { margin: 0; font-size: var(--type-18); line-height: var(--leading-18); }
 .capture-card .capture-id { color: var(--muted); font-weight: 500; }
 .capture-card .capture-enabled { margin: 4px 0 0; color: var(--muted); }
 .capture-card .row { align-items: end; }
@@ -1074,9 +1074,9 @@ details.list-create > summary::-webkit-details-marker { display: none; }
   margin: 16px 0 0;
 }
 .capture-figures div { min-width: 0; }
-.capture-figures dt { margin: 0; color: var(--muted); font-size: 12px; line-height: 16px; font-weight: 600; }
-.capture-figures dd { margin: 2px 0 0; color: var(--text); font-size: 18px; line-height: 24px; font-weight: 650; font-variant-numeric: tabular-nums; }
-.capture-figures dd.capture-quiet { color: var(--muted); font-size: 14px; font-weight: 600; }
+.capture-figures dt { margin: 0; color: var(--muted); font-size: var(--type-12); line-height: var(--leading-12); font-weight: 600; }
+.capture-figures dd { margin: 2px 0 0; color: var(--text); font-size: var(--type-18); line-height: var(--leading-18); font-weight: 650; font-variant-numeric: tabular-nums; }
+.capture-figures dd.capture-quiet { color: var(--muted); font-size: var(--type-14); line-height: var(--leading-14); font-weight: 600; }
 .capture-figures dd.capture-warn { color: var(--danger); }
 .capture-coverage { margin: 0 0 8px; color: var(--muted); }
 /* E8c labeled-value badges. Existing pastel pairs only; display, not a control. */
@@ -1090,8 +1090,8 @@ details.list-create > summary::-webkit-details-marker { display: none; }
   border-radius: 999px;
   background: var(--lv-surface);
   color: var(--lv-ink);
-  font-size: 12px;
-  line-height: 16px;
+  font-size: var(--type-12);
+  line-height: var(--leading-12);
   font-weight: 600;
   cursor: default;
   white-space: nowrap;

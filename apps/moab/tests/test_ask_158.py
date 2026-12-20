@@ -180,8 +180,13 @@ class AskReadTests(TestCase):
             "queries": [{"id": "devices", "entity": "device", "select": ["name", "state"]}],
             "lang": 'root = Stack([t, d])\nt = SectionTitle("Network")\nd = DataTable("Devices", "devices", ["name", "state"])',
         }
-        with patch("apps.commondata.services.moab_staged_facts", side_effect=RuntimeError("secret payload")):
+        with (
+            patch("apps.commondata.services.moab_staged_facts", side_effect=RuntimeError("secret payload")),
+            self.assertLogs("apps.moab.read_models.staged", level="ERROR") as logs,
+        ):
             response = self._ask("Show network status", "unifi_home", reply)
+        self.assertIn("staged read failed for unifi_home.device", logs.output[0])
+        self.assertIn("RuntimeError: secret payload", logs.output[0])
         self.assertEqual(response.status_code, 200)
         body = response.json()
         self.assertEqual(body["outcome"], "unavailable")

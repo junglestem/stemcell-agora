@@ -225,6 +225,15 @@
   function answer(payload, slot, asked) {
     const a = el("article", payload.shape === "board" ? "msg a board" : "msg a");  // a board answer (#362) is a grid of widgets and takes more of the screen than a sentence does
     const canvas = el("div", "canvas");
+    if (window.MoabCanvas.isEmptyAnswer(payload)) {
+      a.append(canvas);
+      updateThread(() => {
+        slot.replaceWith(a);
+        draw(canvas, payload);
+      });
+      onBoard = null;
+      return;
+    }
     if (payload.interpretation) a.append(interpretation(payload.interpretation, asked));
     a.append(canvas);
     const note = describe(payload);
@@ -269,11 +278,6 @@
     button.addEventListener("click", () => expand(payload, asked || (payload.title && String(payload.title)) || ""));
     const actions = article.querySelector(".response-actions");
     (actions || article).appendChild(button);
-  }
-
-  function fail(slot, text) {
-    const e = el("div", "msg err", text);
-    updateThread(() => slot.replaceWith(e));
   }
 
   // The board whose state the conversation can drive (#362, WS10): the newest answer, when it is a board the viewer can re-run (a signed-in viewer's answer or pin). Words said while it is on screen
@@ -327,13 +331,22 @@
     let result = null;
     try { result = await post(form.dataset.url, { question: text, timezone: localZone(), interaction: interaction(), ...scope, ...help, ...steer, ...(helping ? {} : correction) }); } catch (e) { /* fetch rejected: offline, aborted */ }
     if (mine !== epoch) return;  // the board was erased: its chalk is already silenced
-    if (!result || !result.ok) {
-      const cause = result && result.data && (result.data.error || result.data.refusal_text);
-      fail(slot, cause || "The request failed.");
+    const data = result?.data;
+    // A 400 names the mistake in result.data.error (choose a source, the length limit). Show that sentence and leave the board in place. Any other failure is the empty state.
+    if (result && result.status === 400 && result.data && result.data.error) {
+      const notice = el("article", "msg a");
+      notice.setAttribute("role", "status");
+      notice.append(el("p", "", result.data.error));
+      updateThread(() => slot.replaceWith(notice));
       return;
     }
-    if (result.data.steer) { steered(result.data, slot); return; }
-    answer(result.data, slot, text);
+    if (result?.ok && data?.steer) { steered(data, slot); return; }
+    if (result?.ok && data && !result.data.error
+        && (data.lang || data.board || data.needs_selection?.length || window.MoabCanvas.isEmptyAnswer(data))) {
+      answer(data, slot, text);
+      return;
+    }
+    answer({ outcome: "unavailable" }, slot, text);
   }
 
   // The view a payload is, drawn into a canvas element: a published board's embed, or the composed view mounted as an island with the controls' re-run (the conversation's answers and the board view
@@ -377,14 +390,18 @@
       if (mine !== pinEpoch) return;
       if (!response.ok) {
         if (payload.state && payload.state !== "unavailable") window.MoabPins.mark(id, payload.state);
-        canvas.textContent = payload.error || "That pinned view could not be opened.";
+        canvas.textContent = "";
+        draw(canvas, { outcome: "unavailable" });
         return;
       }
       window.MoabPins.mark(id, "ok");
       canvas.textContent = "";
       draw(canvas, payload);
     } catch {
-      if (mine === pinEpoch) canvas.textContent = "That pinned view could not be opened.";
+      if (mine === pinEpoch) {
+        canvas.textContent = "";
+        draw(canvas, { outcome: "unavailable" });
+      }
     }
   }
 
@@ -394,9 +411,12 @@
     const rerun = rerunFor(payload, { board: true });
     if (!rerun || !window.MoabBoardView) return;
     const frame = window.MoabBoardView.open({ title: title || payload.title || "Answer" });
-    const fresh = await rerun(null);  // an open, not a choice: no params, so the server draws the state it holds and keeps it as it was
+    const fresh = await rerun(null).catch(() => null);  // an open, not a choice: no params, so the server draws the state it holds and keeps it as it was
     if (frame.closed) return;
-    if (!fresh || fresh.error) { frame.fail((fresh && fresh.error) || "That answer could not be opened as a board."); return; }
+    if (!fresh || fresh.error) {
+      frame.show({}, (canvas) => draw(canvas, { outcome: "unavailable" }));
+      return;
+    }
     const shown = { ...fresh, pin: payload.pin, feedback_token: payload.feedback_token };  // the same answer: its handle and pin offer stay the ones it was delivered with
     frame.show(shown, (canvas) => draw(canvas, shown, { board: true }), "Expanded from the conversation · the answer above is unchanged");
   }

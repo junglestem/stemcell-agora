@@ -98,7 +98,11 @@ def refresh_capture_stats(connection, now):
 
 
 def note_staged_read(integration, latency_ms, when=None):
-    """Record one staged-read sample. A failure here does not fail the read."""
+    """Record one staged-read sample. A failure here does not fail the read.
+
+    The insert sits in its own savepoint. A missing integration row, or any other
+    error, must not abort the caller's transaction: Ask still has to return.
+    """
     if not isinstance(integration, str) or not _KEY.fullmatch(integration):
         return
     latency = max(0, int(latency_ms))
@@ -106,15 +110,20 @@ def note_staged_read(integration, latency_ms, when=None):
     if alias not in connections:
         return
     try:
-        with connections[alias].cursor() as cursor:
-            cursor.execute("""
-                INSERT INTO public.collector_capture_stat
-                    (integration_key, read_latency_ms, read_measured_at)
-                VALUES (%s, %s, %s)
-                ON CONFLICT (integration_key) DO UPDATE SET
-                    read_latency_ms = EXCLUDED.read_latency_ms,
-                    read_measured_at = EXCLUDED.read_measured_at
-            """, (integration, latency, when or utcnow()))
+        with transaction.atomic(using=alias):
+            with connections[alias].cursor() as cursor:
+                cursor.execute("""
+                    INSERT INTO public.collector_capture_stat
+                        (integration_key, read_latency_ms, read_measured_at)
+                    SELECT %s, %s, %s
+                    WHERE EXISTS (
+                        SELECT 1 FROM public.collector_integration
+                        WHERE integration_key = %s
+                    )
+                    ON CONFLICT (integration_key) DO UPDATE SET
+                        read_latency_ms = EXCLUDED.read_latency_ms,
+                        read_measured_at = EXCLUDED.read_measured_at
+                """, (integration, latency, when or utcnow(), integration))
     except Exception as exc:
         logger.warning("capture stat latency was not recorded: %s", type(exc).__name__)
 

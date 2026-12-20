@@ -152,6 +152,10 @@ class CaptureDispatchTests(TestCase):
         self.assertEqual(github["reason"], "promoted: shadow criteria met")
 
     def test_snapshot_counts_real_rows_and_leaves_dedup_inactive(self):
+        note_staged_read("not_an_integration", 4)
+        with connection.cursor() as cursor:
+            cursor.execute("SELECT 1")
+            self.assertEqual(cursor.fetchone()[0], 1)
         note_staged_read("github", 12, datetime(2026, 12, 20, 12, 5, tzinfo=timezone.utc))
         before = _github()
         self.assertEqual(before["figures"][5]["value"], "12 ms")

@@ -7,7 +7,7 @@ from .leaderboard.models import BoardState, Player, ScoreEvent, Standing
 
 __all__ = [
     "AnswerVote", "BoardState", "Document", "DocumentTable", "Pin", "Player",
-    "SavedBoardState", "ScoreEvent", "Standing", "UserPreference",
+    "SavedBoardState", "ScoreEvent", "SelectedContext", "Standing", "UserPreference",
 ]
 
 
@@ -75,3 +75,19 @@ class QueryHistory(models.Model):
         constraints = [
             models.UniqueConstraint(fields=["owner_sub", "source"], name="one_query_history_per_user_source"),
         ]
+
+
+class SelectedContext(models.Model):
+    """The Analytics sources one viewer last left selected. One row per viewer, same key as QueryHistory."""
+
+    owner_sub = models.CharField(max_length=64)
+    sources = models.JSONField(default=list)
+
+    class Meta:
+        db_table = '"moab_local"."shell_selectedcontext"'
+        constraints = [
+            models.UniqueConstraint(fields=["owner_sub"], name="one_selected_context_per_user"),
+        ]
+
+    def __str__(self):
+        return f"context of {self.owner_sub}"

@@ -6,11 +6,11 @@
   --dt-accent:var(--accent); --dt-accent-2:var(--accent); --dt-series:var(--accent); --dt-warn:var(--warn); --dt-bad:var(--danger); --dt-ok:var(--ok);
   --dt-bar-fill:var(--accent); --dt-num-fill:none; --dt-num-ink:currentColor;
   --dt-rad:12px; --dt-pad:.75rem 1rem; --dt-tile-pad:.75rem 1rem; --dt-gap:.6rem; --dt-card-font:1em; --dt-shadow:none;
-  --dt-title-size:1.2rem; --dt-title-weight:600; --dt-title-track:normal; --dt-sub-style:normal; --dt-display:var(--font-ui);
-  --dt-num-size:1.8rem; --dt-num-weight:600;
-  --dt-bar-h:.9rem; --dt-bar-gap:.3rem; --dt-tbl-size:.85rem; --dt-cell-pad:.3rem .5rem;
+  --dt-title-size:var(--type-18); --dt-title-weight:600; --dt-title-track:normal; --dt-sub-style:normal; --dt-display:var(--font-ui);
+  --dt-num-size:var(--type-24); --dt-num-weight:600;
+  --dt-bar-h:.9rem; --dt-bar-gap:.3rem; --dt-tbl-size:var(--type-14); --dt-cell-pad:.3rem .5rem;
   --dt-th-case:capitalize; --dt-th-track:normal; --dt-th-size:1em;
-  --dt-prov-size:.78rem; --dt-line-w:2; --dt-area:0; --dt-chip-mix:0%; --dt-chip-rad:999px;
+  --dt-prov-size:var(--type-12); --dt-line-w:2; --dt-area:0; --dt-chip-mix:0%; --dt-chip-rad:999px;
   /* the Q&A chat chrome (#258) */ --dt-q-bg:var(--bubble); --dt-chip-bg:var(--bubble); --dt-ask-bg:var(--panel); --dt-ask-edge:var(--field-line); --dt-ask-edge-focus:var(--focus-ring); --dt-ask-ink:var(--text); --dt-ask-hint:var(--muted); --dt-send-bg:var(--accent-fill); --dt-send-fg:var(--on-accent);
   /* the feedback family (#279): a solid accent surface for the vote form's Send, its text and its hover; the accent itself is --dt-accent */ --dt-fill:var(--accent-fill); --dt-on-fill:var(--on-accent); --dt-fill-hover:var(--accent-fill-hover);
 }

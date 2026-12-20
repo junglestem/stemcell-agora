@@ -17,7 +17,7 @@
   apply();
   system.addEventListener("change", () => { if (choice === "system") apply(); });
 
-  const palettes = ["standard", "showcase", "editorial", "compact"];
+  const palettes = ["standard", "showcase", "editorial", "compact", "junglestem"];
   let palette;
   try { palette = localStorage.getItem("agora-palette"); } catch {}
   if (!palettes.includes(palette)) palette = "standard";

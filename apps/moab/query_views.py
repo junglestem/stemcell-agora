@@ -81,9 +81,8 @@ def ask(request):
             }
             saved, layout = boards.board_state(scope.owner_sub, _board_identity(spec))
             if payload.get("shape") == "board" and (saved or layout):
-                drawn, state, _ = _render(spec, scope, params=saved, layout=layout)
-                if drawn.ok:
-                    payload = {**state, "usage": payload.get("usage", {})}
+                _, state, _ = _render(spec, scope, params=saved, layout=layout)
+                payload = {**state, "usage": payload.get("usage", {})}
             payload["feedback_token"] = signing.dumps({
                 "sub": scope.owner_sub, "interaction": body.get("interaction"), "spec": spec, "question": question,
             }, salt=SALT, compress=True)

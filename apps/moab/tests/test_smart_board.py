@@ -2,6 +2,7 @@ import json
 from unittest.mock import patch
 
 from django.core.files.uploadedfile import SimpleUploadedFile
+from django.db import IntegrityError, transaction
 from django.test import SimpleTestCase, TestCase, override_settings
 
 from apps.moab.composer_client import Completion
@@ -49,12 +50,52 @@ class SmartBoardTests(TestCase):
             (3, seed, self.world.olive.pk), (2, "Use a short summary.", self.admin.pk), (1, seed, None),
         ])
 
-    def test_viewer_cannot_open_or_save_policy(self):
+    def test_original_is_disabled_and_refuses_deletion(self):
+        self.client.force_login(self.admin)
+        response = self.client.get(f"{POLICY}?version=1")
+        self.assertContains(response, '<button type="button" disabled>Delete</button>', html=True)
+        self.assertEqual(self.client.post(f"{POLICY}/1/delete", {"selected": 2}).status_code, 403)
+        versions = tenancy.setting_versions(self.world.acme, tenancy.SMART_BOARD_POLICY)
+        with self.assertRaises(IntegrityError), transaction.atomic():
+            versions.filter(version=1).delete()
+        self.assertContains(self.client.get(f"{POLICY}?version=1"), SEED_OPENING)
+        self.assertEqual(list(versions.values_list("version", flat=True)), [1])
+
+    def test_deleted_revision_disappears_and_its_number_is_never_reused(self):
+        self.client.force_login(self.admin)
+        self.client.post(POLICY, {"text": "Second policy."})
+        self.client.post(POLICY, {"text": "Third policy."})
+        response = self.client.post(f"{POLICY}/3/delete", {"selected": 3})
+        self.assertContains(response, "Deleted version 3.")
+        self.assertContains(response, "Second policy.")
+        self.assertEqual(response.context["selected"], 2)
+        self.assertContains(response, 'value="2" selected')
+        self.assertNotContains(response, 'value="3"')
+        self.assertEqual(self.client.get(f"{POLICY}?version=3").status_code, 404)
+        self.assertEqual(self.client.post(f"{POLICY}/3/delete", {"selected": 2}).status_code, 404)
+        audit = self.client.get("/monitor/logs/audit/")
+        self.assertContains(audit, "Deleted Smart Board policy version 3", count=1)
+        self.assertContains(audit, self.admin.email)
+        self.assertContains(self.client.post(POLICY, {"text": "Fourth policy."}), "Saved version 4.")
+
+    def test_deleting_another_revision_preserves_selection(self):
+        self.client.force_login(self.admin)
+        self.client.post(POLICY, {"text": "Second policy."})
+        self.client.post(POLICY, {"text": "Third policy."})
+        response = self.client.post(f"{POLICY}/2/delete", {"selected": 1})
+        self.assertContains(response, SEED_OPENING)
+        self.assertEqual(response.context["selected"], 1)
+        self.assertEqual(response.context["current"], 3)
+        self.assertNotContains(response, 'value="2"')
+
+    def test_viewer_cannot_open_save_or_delete_policy(self):
+        tenancy.save_setting(self.world.acme, tenancy.SMART_BOARD_POLICY, "Second policy.", actor_id=self.admin.pk)
         self.client.force_login(self.viewer)
         self.assertNotContains(self.client.get(ANALYTICS), "Edit policy")
         self.assertEqual(self.client.get(POLICY).status_code, 403)
         self.assertEqual(self.client.post(POLICY, {"text": "Unauthorized edit"}).status_code, 403)
-        self.assertEqual(tenancy.setting_versions(self.world.acme, tenancy.SMART_BOARD_POLICY).count(), 1)
+        self.assertEqual(self.client.post(f"{POLICY}/2/delete", {"selected": 2}).status_code, 403)
+        self.assertEqual(tenancy.setting_versions(self.world.acme, tenancy.SMART_BOARD_POLICY).count(), 2)
 
     @override_settings(COMPOSER_API_KEY="test-key", COMPOSER_MODEL="test/model")
     def test_generation_uses_current_policy_when_enabled_and_literal_query_when_disabled(self):

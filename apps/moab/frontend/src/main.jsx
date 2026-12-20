@@ -5,17 +5,23 @@ import { createRoot } from "react-dom/client";
 import { Renderer } from "@openuidev/react-lang";
 import { ControlsContext, DatasetsContext, FactsContext } from "./components.jsx";
 import { renderers } from "./board.jsx";
+import { EmptyState } from "./empty-state.jsx";
 import { mergeParams } from "./controls.js";
 import { buildLibrary } from "./library.jsx";
 import { mergeFacts, withReceipt } from "./facts-state.js";
 import { REFRESH_MS, startRefresh } from "./refresh.js";
+
+function isEmptyAnswer(payload) {
+  return ["unavailable", "zero"].includes(payload.outcome)
+    || (payload.outcome === "unsupported" && !payload.needs_selection?.length);
+}
 
 // `onRerun(params)` re-runs the view this answer is with the controls' parameters (#238) and resolves to the fresh answer, or `{error}`; it is null when the answer has no saved-view
 // binding to re-run. The answer on screen is then the first one and each re-run of it: the controls hold parameters, never a query.
 //
 // Live refresh (#344): an answer that can be re-run also re-runs itself, with the parameters its controls hold now, every `refreshMs` while the tab is visible. It is the same
 // `onRerun` a control uses (so: the server's own binding, current staged facts, no model call, nothing written); the narrative is the Lang and does not change, the numbers do.
-// A refresh never lands over something the viewer did meanwhile (a control change supersedes it) and one that fails keeps the last good render with a quiet note saying so.
+// A refresh never lands over something the viewer did meanwhile (a control change supersedes it).
 //
 // Board state that language drives (#362, WS10): the conversation can change the board's state (a filter, a period, a layout edit) and hands the island the fresh board with `adopt` (the
 // shell's call, `MoabCanvas.adopt`). It is the same swap a control change makes: the payload and the choices it carries replace what is shown, in place, and whatever was in flight (a re-run,
@@ -23,19 +29,21 @@ import { REFRESH_MS, startRefresh } from "./refresh.js";
 function Canvas({ payload: first, onCheckNow, onRerun, refreshMs = REFRESH_MS, onAdopt }) {
   const [payload, setPayload] = useState(first);
   const [params, setParams] = useState(first.controls?.params || {});
-  const [rerun, setRerun] = useState({ pending: false, error: "" });
+  const [pending, setPending] = useState(false);
   const latest = useRef(0);
-  const [fetchedAt, setFetchedAt] = useState(() => Date.now());
   const [stale, setStale] = useState(false);
   const refreshing = useRef(false);
-  const library = useMemo(() => buildLibrary(payload.manifest, renderers), [payload.manifest]);
+  const library = useMemo(() => payload.manifest && buildLibrary(payload.manifest, renderers), [payload.manifest]);
   const [facts, setFacts] = useState(() => withReceipt(payload.facts, Date.now()));
   const families = payload.families || {};
   const series = useMemo(() => withReceipt(payload.series, Date.now()), [payload.series]);
   const logs = useMemo(() => withReceipt(payload.logs, Date.now()), [payload.logs]);
   const datasets = useMemo(() => withReceipt(payload.datasets, Date.now()), [payload.datasets]);
   const [busy, setBusy] = useState({});
-  const [errors, setErrors] = useState([]);
+  const [failedRender, setFailedRender] = useState(null);
+  const reportErrors = useCallback((errors) => {
+    if (errors.length) setFailedRender(payload);
+  }, [payload]);
   const shown = useRef(first);
   useEffect(() => {
     if (shown.current !== payload) {
@@ -48,7 +56,7 @@ function Canvas({ payload: first, onCheckNow, onRerun, refreshMs = REFRESH_MS, o
     async (patch) => {
       const next = mergeParams(params, patch);
       const mine = ++latest.current;
-      setRerun({ pending: true, error: "" });
+      setPending(true);
       let fresh;
       try {
         fresh = await onRerun(next);
@@ -56,21 +64,20 @@ function Canvas({ payload: first, onCheckNow, onRerun, refreshMs = REFRESH_MS, o
         fresh = { error: "Could not re-run this view. Try again." };
       }
       if (mine !== latest.current) return;  // a later change has superseded this one
-      if (!fresh || fresh.error) {
-        setRerun({ pending: false, error: (fresh && fresh.error) || "Could not re-run this view." });
+      setPending(false);
+      if (!fresh || fresh.error !== undefined) {
+        if (fresh?.error !== "") setStale(true);
         return;
       }
       setPayload(fresh);
       setParams(fresh.controls?.params || {});
-      setRerun({ pending: false, error: "" });
-      setFetchedAt(Date.now());
       setStale(false);
     },
     [params, onRerun],
   );
 
   const refresh = async () => {
-    if (rerun.pending || refreshing.current) return undefined;  // a control change is already fetching a fresher answer
+    if (pending || refreshing.current) return undefined;  // a control change is already fetching a fresher answer
     const seen = latest.current;
     refreshing.current = true;
     let fresh;
@@ -84,10 +91,9 @@ function Canvas({ payload: first, onCheckNow, onRerun, refreshMs = REFRESH_MS, o
     if (seen !== latest.current) return undefined;  // the viewer changed a control while this was in flight: theirs is the answer on screen
     if (fresh && fresh.error === "") return undefined;  // superseded (the board was wiped): nothing to say
     if (fresh && fresh.status === 403) return "stop";  // signed out: there is no saved view to refresh, and that is not a failure
-    if (!fresh || fresh.error) { setStale(true); return undefined; }  // keep the last good render, and say so
+    if (!fresh || fresh.error) { setStale(true); return undefined; }
     setPayload(fresh);
     setParams(fresh.controls?.params || {});
-    setFetchedAt(Date.now());
     setStale(false);
     return undefined;
   };
@@ -97,8 +103,7 @@ function Canvas({ payload: first, onCheckNow, onRerun, refreshMs = REFRESH_MS, o
       latest.current += 1;
       setPayload(fresh);
       setParams(fresh.controls?.params || {});
-      setRerun({ pending: false, error: "" });
-      setFetchedAt(Date.now());
+      setPending(false);
       setStale(false);
     });
     return () => onAdopt(null);
@@ -107,7 +112,7 @@ function Canvas({ payload: first, onCheckNow, onRerun, refreshMs = REFRESH_MS, o
   refreshRef.current = refresh;
   const live = Boolean(onRerun) && refreshMs > 0;
   useEffect(() => (live ? startRefresh({ tick: () => refreshRef.current(), intervalMs: refreshMs }) : undefined), [live, refreshMs]);
-  const controls = useMemo(() => ({ params, change: onRerun ? change : null, pending: rerun.pending, error: rerun.error, options: payload.controls?.options || {} }), [params, change, onRerun, rerun, payload.controls]);
+  const controls = useMemo(() => ({ params, change: onRerun ? change : null, pending, options: payload.controls?.options || {} }), [params, change, onRerun, pending, payload.controls]);
 
   const checkNow = useCallback(
     async (key) => {
@@ -127,19 +132,21 @@ function Canvas({ payload: first, onCheckNow, onRerun, refreshMs = REFRESH_MS, o
     [facts, families, series, logs, busy, checkNow, payload.can_check_now],
   );
 
+  if (stale || isEmptyAnswer(payload) || !library || !payload.lang || failedRender === payload) {
+    return <EmptyState icon="chart" heading="No data" />;
+  }
+
   return (
     <FactsContext.Provider value={ctx}>
       <DatasetsContext.Provider value={datasets}>
         <ControlsContext.Provider value={controls}>
-          <Renderer response={payload.lang} library={library} isStreaming={false} onError={setErrors} />
+          <Renderer response={payload.lang} library={library} isStreaming={false} onError={reportErrors} />
           {payload.board_state && (payload.board_state.layout.length || payload.board_state.note) ? (
             <p className="moab-b-layout" role="status">
               {payload.board_state.layout.length ? `Layout changed from the original: ${payload.board_state.layout.join("; ")}. Say “reset the layout” to put it back.` : ""}
               {payload.board_state.note ? ` ${payload.board_state.note}` : ""}
             </p>
           ) : null}
-          {stale ? <p className="moab-stale" role="status">Could not refresh just now. Showing the last good data, from {new Date(fetchedAt).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}.</p> : null}
-          {errors.length ? <pre className="moab-errors">{errors.map((e) => e.message || JSON.stringify(e)).join("\n")}</pre> : null}
         </ControlsContext.Provider>
       </DatasetsContext.Provider>
     </FactsContext.Provider>
@@ -150,6 +157,7 @@ function Canvas({ payload: first, onCheckNow, onRerun, refreshMs = REFRESH_MS, o
 const roots = new WeakMap();
 const adopters = new WeakMap();
 window.MoabCanvas = {
+  isEmptyAnswer,
   mount(el, payload, handlers) {
     this.unmount(el);
     const root = createRoot(el);

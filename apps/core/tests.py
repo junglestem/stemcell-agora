@@ -90,14 +90,64 @@ class StatTableTests(SimpleTestCase):
         from pathlib import Path
 
         css = Path(settings.BASE_DIR, "apps/core/static/core/shell.css").read_text()
+        base = Path(settings.BASE_DIR, "apps/core/static/core/base.css").read_text()
         block = css[css.index("/* E15/E16:"):]
-        self.assertIn("font-size: 48px", block)
-        self.assertIn("line-height: 56px", block)
+        self.assertIn("font-size: var(--type-48)", block)
+        self.assertIn("line-height: var(--leading-48)", block)
+        self.assertIn("--type-48: 48px", base)
+        self.assertIn("--leading-48: 56px", base)
+        self.assertIn("font-variant-numeric: tabular-nums", block)
         self.assertIn("border-radius: 12px", block)
         self.assertIn("background: var(--bubble)", block)
         self.assertIn("border-inline: 0", block)
         self.assertIn("border-radius: 0", block[block.index(".stat-table-page"):])
         self.assertNotIn("nth-child(even)", block)
+
+    def test_signed_in_type_uses_the_measured_plaid_scale(self):
+        from pathlib import Path
+
+        base = Path(settings.BASE_DIR, "apps/core/static/core/base.css").read_text()
+        shell = Path(settings.BASE_DIR, "apps/core/static/core/shell.css").read_text()
+        for step in ("12/16", "14/20", "16/24", "18/24", "20/28", "24/32", "48/56", "60/72"):
+            size, leading = step.split("/")
+            self.assertIn(f"--type-{size}: {size}px", base)
+            self.assertIn(f"--leading-{size}: {leading}px", base)
+        signed = shell.split(".app-signed-in {\n  background:", 1)[1].split("}", 1)[0]
+        self.assertIn("font-size: var(--type-14)", signed)
+        self.assertIn("line-height: var(--leading-14)", signed)
+        self.assertNotRegex(shell, r"font-size:\s*\d+px")
+        self.assertIn("font-feature-settings:\"tnum\"", base)
+        moab = Path(settings.BASE_DIR, "apps/moab/static/shell/shell.css").read_text()
+        tiles = moab.split("\n.src {", 1)[1].split("}", 1)[0]
+        self.assertIn("font-size:var(--type-12)", tiles)
+        self.assertIn("line-height:var(--leading-12)", tiles)
+        editor = moab.split(".src-edit {", 1)[1].split("}", 1)[0]
+        self.assertIn("font-size:var(--type-12)", editor)
+        self.assertIn("line-height:var(--leading-12)", editor)
+        description = moab.split(".moab-b-card-head p {", 1)[1].split("}", 1)[0]
+        self.assertIn("font-size:var(--type-12)", description)
+        self.assertIn("line-height:var(--leading-12)", description)
+        self.assertNotIn(".82rem", description)
+        header = moab.split(".moab-table th {", 1)[1].split("}", 1)[0]
+        self.assertIn("font-size:var(--dt-th-size)", header)
+        self.assertIn("line-height:var(--leading-14)", header)
+        pinned = moab.split(".selector-views .view {", 1)[1].split("}", 1)[0]
+        self.assertIn("font-size:var(--type-12)", pinned)
+        self.assertIn("line-height:var(--leading-12)", pinned)
+        board_description = moab.split(".board-description {", 1)[1].split("}", 1)[0]
+        self.assertIn("font-size:var(--type-14)", board_description)
+        self.assertIn("line-height:var(--leading-14)", board_description)
+        context = moab.split(".ctx-tile {", 1)[1].split("}", 1)[0]
+        self.assertIn("font-size:var(--type-14)", context)
+        self.assertIn("line-height:var(--leading-14)", context)
+        guide_h4 = moab.split(".guide-system h4 {", 1)[1].split("}", 1)[0]
+        self.assertIn("font-size:var(--type-12)", guide_h4)
+        self.assertIn("line-height:var(--leading-12)", guide_h4)
+        # Reading text comes from the shared tokens. The document-type letters
+        # sit in the paper band, so that one graphic stays 7.4px.
+        reading = re.findall(r"font-size:\s*(?!var\()[^;}]+", moab)
+        self.assertEqual(reading, [])
+        self.assertEqual(moab.count("font:700 7.4px/1 var(--font-ui)"), 1)
 
 
 class PersonInitialTests(SimpleTestCase):
@@ -233,6 +283,47 @@ class SkeletonBootTests(TestCase):
         ).group(1)
         self.assertIn("color-mix(in srgb, var(--accent) 20%, var(--sel-bg))", trigger)
         self.assertNotIn("outline", trigger)
+
+    def test_dismiss_glyphs_stay_bare_in_rest_hover_focus_and_active(self):
+        from django.contrib.staticfiles import finders
+
+        css = open(finders.find("core/shell.css")).read()
+        bare = re.search(
+            r"\.app-frame \.shell-dismiss,\s*\.app-signed-in \.abos-dropdown-close \{([^}]*)\}",
+            css,
+        ).group(1)
+        self.assertIn("border: 0", bare)
+        self.assertNotIn("outline", bare)
+        self.assertIn("box-shadow: none", bare)
+        self.assertIn("background: transparent", bare)
+        self.assertIn("appearance: none", bare)
+        glyphs = re.search(
+            r"\.app-frame \.shell-dismiss:not\(\[data-policy-back\]\),\s*"
+            r"\.app-signed-in \.abos-dropdown-close \{([^}]*)\}",
+            css,
+        ).group(1)
+        self.assertIn("outline: none", glyphs)
+        pointer = re.search(
+            r"\.app-frame \.shell-dismiss:is\(:hover, :active\),\s*"
+            r"\.app-signed-in \.abos-dropdown-close:is\(:hover, :active\) \{([^}]*)\}",
+            css,
+        ).group(1)
+        self.assertIn("border: 0", pointer)
+        self.assertIn("background: transparent", pointer)
+        self.assertIn("box-shadow: none", pointer)
+        self.assertIn("color: var(--accent)", pointer)
+        self.assertNotIn("outline", pointer)
+        states = re.search(
+            r"\.app-frame \.shell-dismiss:not\(\[data-policy-back\]\):focus-visible,\s*"
+            r"\.app-signed-in \.abos-dropdown-close:focus-visible \{([^}]*)\}",
+            css,
+        ).group(1)
+        self.assertIn("border: 0", states)
+        self.assertIn("outline: none", states)
+        self.assertIn("box-shadow: none", states)
+        self.assertIn("background: transparent", states)
+        self.assertIn("color: var(--accent)", states)
+        self.assertNotIn("outline-offset", states)
 
     def test_the_stack_instance_name_sits_under_the_product_name_and_is_optional(self):
         with self.settings(AGORA_INSTANCE_NAME="jungleSTEM"):

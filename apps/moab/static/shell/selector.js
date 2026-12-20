@@ -400,6 +400,9 @@
     pins().subscribe((shelf) => {
       const existing = new Map(Array.from(views.querySelectorAll(".view"), view => [view.dataset.key, view]));
       const template = document.getElementById("pin-card-template");
+      const baseline = document.getElementById("scope-baseline");
+      const icons = new Map(Array.from(document.querySelectorAll("#selector-integrations .src, #documents-files .src"), row =>
+        [row.dataset.key || row.dataset.context, row.querySelector("img, .mono, .doc-icon")]));
       for (const pin of shelf) {
         const key = String(pin.id);
         let view = existing.get(key);
@@ -407,6 +410,11 @@
         if (!view) {
           view = template.content.firstElementChild.cloneNode(true);
           view.dataset.key = key;
+          const marks = view.querySelector(".view-marks");
+          for (const source of pin.sources.length ? pin.sources : [baseline?.dataset.context]) {
+            const icon = icons.get(source);
+            if (icon) marks.append(icon.cloneNode(true));
+          }
           views.insertBefore(view, emptyNote);
         }
         view.dataset.state = pin.state;

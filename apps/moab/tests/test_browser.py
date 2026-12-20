@@ -10,7 +10,7 @@ from django.conf import settings
 from django.contrib.staticfiles.testing import StaticLiveServerTestCase
 from django.core.management import call_command
 from django.db import connections
-from django.test import override_settings
+from django.test import SimpleTestCase, override_settings
 
 from apps.canopy import services as canopy
 from config.testkit import PASSWORD, RealCommitTestCase, World
@@ -19,6 +19,50 @@ from config.testkit import PASSWORD, RealCommitTestCase, World
 @skipUnless(find_spec("playwright"), "Playwright is required for the browser regression")
 @override_settings(ALLOWED_HOSTS=["localhost"], SESSION_COOKIE_SECURE=False, CSRF_COOKIE_SECURE=False)
 class ShellBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
+    def test_pinned_views_reuse_scope_icons(self):
+        from playwright.sync_api import expect, sync_playwright
+
+        from apps.moab.boards.models import Pin
+
+        world = World()
+        call_command("seed_collector_config", org_node_id=world.acme_root.pk, verbosity=0)
+        with connections[settings.AGORA_DB_ALIAS].cursor() as cursor:
+            cursor.execute("UPDATE collector_integration SET enabled = true WHERE integration_key = 'github'")
+        pins = [
+            Pin.objects.create(owner_sub=str(world.olive.pk), kind=Pin.INTEGRATION,
+                               title=title, spec_key=title, sources=sources)
+            for title, sources in (("GitHub view", ["github"]), ("ABOS view", []))
+        ]
+        self.client.force_login(world.olive)
+        session = self.client.cookies[settings.SESSION_COOKIE_NAME]
+
+        with sync_playwright() as playwright:
+            browser = playwright.chromium.launch(executable_path=which("google-chrome"), args=["--no-sandbox"])
+            page = browser.new_page()
+            page.context.add_cookies([{"name": session.key, "value": session.value, "url": self.live_server_url}])
+            page.goto(f"{self.live_server_url}/monitor/analytics/")
+            page.locator("#open-scope").click()
+            page.locator("#scope-pins summary").click()
+
+            def check_icons():
+                for pin, selector in zip(pins, ('#selector-integrations [data-key="github"]', '#scope-baseline')):
+                    source = page.locator(f"{selector} img")
+                    icon = page.locator(f'#pinned-views [data-key="{pin.pk}"] img')
+                    expect(icon).to_have_attribute("src", source.get_attribute("src"))
+                    expect(icon).to_have_css("width", "24px")
+                    expect(icon).to_have_css("height", "24px")
+                    expect(icon).to_have_css("filter", source.evaluate("(img) => getComputedStyle(img).filter"))
+                    expect(icon).to_have_js_property("complete", True)
+                    self.assertGreater(icon.evaluate("(img) => img.naturalWidth"), 0)
+
+            check_icons()
+            page.locator("#pinned-views .view").evaluate_all("(views) => views.forEach((view) => view.remove())")
+            page.evaluate("(pins) => MoabPins.sync(pins)", [
+                {"id": pin.pk, "title": pin.title, "sources": pin.sources, "state": "ready"} for pin in pins
+            ])
+            check_icons()
+            browser.close()
+
     def test_analytics_arrows_follow_scope_and_recall_submitted_questions(self):
         from playwright.sync_api import expect, sync_playwright
 
@@ -155,6 +199,59 @@ class ShellBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
                     self.assertEqual(page.locator(".shell-sidebar").bounding_box(), sidebar)
             browser.close()
 
+    def test_analytics_failures_and_empty_results_share_the_chart_empty_state(self):
+        from playwright.sync_api import expect, sync_playwright
+
+        from apps.moab.components.validate import manifest_for
+
+        self.client.force_login(World().olive)
+        session = self.client.cookies[settings.SESSION_COOKIE_NAME]
+        payload = {
+            "source": "integration",
+            "manifest": manifest_for(None, surface="integration"),
+            "lang": 'root = Stack([note])\nnote = SectionTitle("Repositories")',
+        }
+        with sync_playwright() as playwright:
+            browser = playwright.chromium.launch(executable_path=which("google-chrome"), args=["--no-sandbox"])
+            page = browser.new_page()
+            page.context.add_cookies([{"name": session.key, "value": session.value, "url": self.live_server_url}])
+            page.goto(f"{self.live_server_url}/monitor/analytics/")
+            question = page.locator("#question")
+
+            def ask(answer, status=200):
+                answers = page.locator("#thread article.a")
+                count = answers.count()
+                page.route("**/ask/query", lambda route: route.fulfill(status=status, json=answer), times=1)
+                question.fill("Show the repositories.")
+                question.press("Enter")
+                expect(answers).to_have_count(count + 1)
+                return answers.last
+
+            states = []
+            for response, status in (
+                ({
+                    **payload,
+                    "outcome": "unavailable",
+                    "lang": 'root = Stack([note])\nnote = SectionTitle("Read timed out")',
+                }, 200),
+                ({**payload, "outcome": "zero"}, 200),
+                ({**payload, "outcome": "unsupported", "refusal_text": "Could not build a dashboard"}, 200),
+                ({"error": "Gateway timeout"}, 504),
+            ):
+                answer = ask(response, status)
+                empty = answer.locator(".empty-state")
+                expect(empty.get_by_role("heading", name="No data", exact=True)).to_be_visible()
+                expect(empty.locator(".empty-state-badge svg")).to_be_visible()
+                expect(answer).to_have_text("No data")
+                states.append(empty.evaluate("(node) => node.outerHTML"))
+            self.assertTrue(all(state == states[0] for state in states))
+            answer = ask({**payload, "outcome": "matched"})
+            expect(answer.get_by_text("Repositories", exact=True)).to_be_visible()
+            expect(answer.locator(".empty-state")).to_have_count(0)
+            validation = ask({"error": "Choose a data source to ask about."}, 400)
+            expect(validation).to_have_text("Choose a data source to ask about.")
+            browser.close()
+
     def test_smart_board_wide_answer_stays_inside_analytics_column(self):
         from playwright.sync_api import expect, sync_playwright
 
@@ -172,6 +269,8 @@ class ShellBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
         ]
         payload = {
             "shape": "board",
+            "outcome": "matched",
+            "feedback_token": "test-board-token",
             "lang": "\n".join(lang),
             "manifest": manifest_for(None, surface="integration"),
             "datasets": {"sales": {
@@ -179,7 +278,7 @@ class ShellBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
                 "rows": [columns],
                 "total": 1,
                 "source": {"mode": "live", "state": "ok", "outcome": "matched"},
-            }},
+            }, "other": {"source": {"outcome": "unavailable"}}},
         }
         self.client.force_login(World().olive)
         session = self.client.cookies[settings.SESSION_COOKIE_NAME]
@@ -188,7 +287,7 @@ class ShellBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
             browser = playwright.chromium.launch(executable_path=which("google-chrome"), args=["--no-sandbox"])
             page = browser.new_page(viewport={"width": 1024, "height": 800})
             page.context.add_cookies([{"name": session.key, "value": session.value, "url": self.live_server_url}])
-            page.route("**/ask/query", lambda route: route.fulfill(json=payload))
+            page.route("**/ask/query", lambda route: route.fulfill(json=payload), times=1)
             page.goto(f"{self.live_server_url}/monitor/analytics/")
             expect(page.locator("#smart-board")).to_have_attribute("aria-checked", "true")
             question = page.locator("#question")
@@ -198,6 +297,17 @@ class ShellBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
             answer = page.locator("#thread article.board")
             table_wrap = answer.locator(".moab-table-wrap")
             expect(table_wrap.get_by_role("cell", name="Value 7")).to_be_visible()
+
+            for instruction in ("Remove the table.", "Restore the layout."):
+                page.route("**/ask/query", lambda route: route.fulfill(json={
+                    "steer": {"status": "refused", "reply": "I could not make that change."},
+                }), times=1)
+                with page.expect_request("**/ask/query") as request:
+                    question.fill(instruction)
+                    question.press("Enter")
+                self.assertEqual(request.value.post_data_json["steer"]["answer"], "test-board-token")
+                expect(page.locator("#thread article.steer").last).to_have_text("I could not make that change.")
+                expect(table_wrap.get_by_role("cell", name="Value 7")).to_be_visible()
             scroll_width, client_width = page.evaluate("""() => {
                 const root = document.documentElement;
                 return [root.scrollWidth, root.clientWidth];
@@ -537,6 +647,9 @@ class ShellBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
             prior.click()
             expect(policy).not_to_have_value("Current saved policy.")
             expect(trigger).to_contain_text(re.compile(r"^1 ·"))
+            delete = editor.get_by_role("button", name="Delete", exact=True)
+            expect(delete).to_be_disabled()
+            expect(delete).to_have_css("opacity", "0.55")
             self.assertEqual(policy.bounding_box()["x"], textarea_x)
             self.assertEqual(policy.bounding_box()["width"], textarea_width)
             policy.fill("Unsaved draft.")
@@ -544,6 +657,13 @@ class ShellBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
             back.hover()
             expect(back).to_have_css("border-top-width", "0px")
             expect(back).to_have_css("background-color", "rgba(0, 0, 0, 0)")
+            account.mouse.move(2, 2)
+            back.evaluate("el => el.focus({focusVisible: true})")
+            expect(back).to_be_focused()
+            self.assertTrue(back.evaluate("el => el.matches(':focus-visible')"))
+            expect(back).to_have_css("outline-style", "solid")
+            expect(back).to_have_css("outline-width", "2px")
+            expect(back).to_have_css("outline-offset", "2px")
             back.click()
             expect(scope).to_be_visible()
             expect(editor).to_have_count(0)
@@ -552,8 +672,22 @@ class ShellBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
             expect(policy).to_have_value("Current saved policy.")
             expect(trigger).to_contain_text("2 (current)")
             self.assertEqual(prompts, [])
+            expect(delete).to_be_enabled()
+            delete.click()
+            self.assertEqual(prompts, ["Delete Smart Board policy version 2?"])
+            expect(trigger).to_contain_text("2 (current)")
+            account.remove_listener("dialog", dismiss_prompt)
+            account.once("dialog", lambda dialog: dialog.accept())
+            policy.fill("")
+            delete.click()
+            expect(editor.get_by_role("status")).to_have_text("Deleted version 2.")
+            expect(trigger).to_contain_text("1 (current)")
+            expect(delete).to_be_disabled()
+            trigger.click()
+            expect(scope.get_by_role("option")).to_have_count(1)
             browser.close()
-        self.assertEqual(tenancy.setting_versions(fixture.acme, tenancy.SMART_BOARD_POLICY).count(), 2)
+        self.assertEqual(list(tenancy.setting_versions(fixture.acme, tenancy.SMART_BOARD_POLICY)
+                              .values_list("version", flat=True)), [1])
 
     @override_settings(COMPOSER_API_KEY="test-key", COMPOSER_MODEL="test/model")
     def test_signed_in_navigation_search_and_documents(self):
@@ -578,10 +712,44 @@ class ShellBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
             browser = playwright.chromium.launch(executable_path=which("google-chrome"), args=["--no-sandbox"])
             account = browser.new_page(locale="en-US", timezone_id="America/Los_Angeles")
             def plain_glyph(button):
+                # Rest, hover, keyboard focus, and active. The suite focus ring is a square around these controls (#214).
+                def bare():
+                    expect(button).to_have_css("border-top-width", "0px")
+                    expect(button).to_have_css("background-color", "rgba(0, 0, 0, 0)")
+                    expect(button).to_have_css("box-shadow", "none")
+                    expect(button).to_have_css("outline-style", "none")
+
+                account.mouse.move(2, 2)
+                button.evaluate("el => el.blur()")
+                bare()
                 button.hover()
-                expect(button).to_have_css("border-top-width", "0px")
-                expect(button).to_have_css("background-color", "rgba(0, 0, 0, 0)")
-                expect(button).to_have_css("box-shadow", "none")
+                bare()
+                account.mouse.move(2, 2)
+                button.evaluate("el => el.focus({focusVisible: true})")
+                expect(button).to_be_focused()
+                self.assertTrue(button.evaluate("el => el.matches(':focus-visible')"))
+                bare()
+                button.evaluate("""el => {
+                    el.addEventListener("click", event => {
+                        event.preventDefault();
+                        event.stopPropagation();
+                    }, {capture: true, once: true});
+                    // A saved-view × removes on pointerup, before click (selector.js). Cancel that press, then stop the release.
+                    el.addEventListener("pointerup", event => {
+                        event.stopPropagation();
+                        el.dispatchEvent(new PointerEvent("pointercancel", {
+                            bubbles: true, cancelable: true, pointerId: event.pointerId,
+                            pointerType: event.pointerType, isPrimary: event.isPrimary,
+                        }));
+                    }, {capture: true, once: true});
+                }""")
+                box = button.bounding_box()
+                account.mouse.move(box["x"] + box["width"] / 2, box["y"] + box["height"] / 2)
+                account.mouse.down()
+                self.assertTrue(button.evaluate("el => el.matches(':active')"))
+                bare()
+                account.mouse.up()
+                account.mouse.move(2, 2)
 
             errors = []
             account.on("pageerror", lambda error: errors.append(str(error)))
@@ -1059,7 +1227,17 @@ class ShellBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
                 expect(scope.locator("details.scope-section[open]")).to_have_attribute("id", "scope-pins")
                 expect(shelf.get_by_role("button", name="Show revenue by region.", exact=True)).to_have_attribute("aria-current", "true")
                 remove_pin = shelf.get_by_role("button", name="Remove saved view: Show revenue by region.")
+                pin_removals = []
+
+                def note_pin_removal(request):
+                    if request.method == "POST" and request.url.endswith("/remove"):
+                        pin_removals.append(request.url)
+
+                account.on("request", note_pin_removal)
                 plain_glyph(remove_pin)
+                account.wait_for_timeout(500)
+                self.assertEqual(pin_removals, [])
+                account.remove_listener("request", note_pin_removal)
                 remove_pin.click()
                 expect(result).to_be_hidden()
                 expect(account.get_by_text("No saved views")).to_be_visible()
@@ -1071,10 +1249,7 @@ class ShellBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
             scope.locator("#scope-documents summary").click()
             with account.expect_response(lambda response: response.url.endswith("/remove")) as removal:
                 remove = scope.get_by_role("button", name="Delete document: private.csv", exact=True)
-                remove.hover()
-                expect(remove).to_have_css("background-color", "rgba(0, 0, 0, 0)")
-                expect(remove).to_have_css("border-top-width", "0px")
-                expect(remove).to_have_css("box-shadow", "none")
+                plain_glyph(remove)
                 remove.click()
             self.assertEqual(removal.value.status, 200)
             expect(scope.get_by_text("private.csv")).to_have_count(0)
@@ -1123,11 +1298,30 @@ class ShellBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
             expect(opener).to_have_text("")
             expect(opener.locator("svg")).to_have_count(1)
             expect(account.locator(".ask-row > #context-tiles + #open-scope + #ask")).to_have_count(1)
-            tag = account.locator("#context-tiles .ctx-tile")
-            expect(opener).to_have_css("background-color", "rgb(255, 255, 255)")
-            expect(opener).to_have_css("border-top-style", "solid")
-            expect(opener).to_have_css("border-top-width", tag.evaluate("tag => getComputedStyle(tag).borderTopWidth"))
-            expect(opener).to_have_css("border-top-left-radius", tag.evaluate("tag => getComputedStyle(tag).borderTopLeftRadius"))
+            html = account.locator("html")
+            initial_theme = html.get_attribute("data-theme")
+            for theme in ("light", "dark"):
+                html.evaluate("(html, theme) => html.dataset.theme = theme", theme)
+                opener.hover()
+                expect(opener).to_have_css("background-color", "rgba(0, 0, 0, 0)")
+                expect(opener).to_have_css("border-top-width", "0px")
+                expect(opener).to_have_css("color", account.locator(".ask-row").evaluate(
+                    "row => getComputedStyle(row).color"
+                ))
+                account.locator("#ask").locator("button, input").first.press("Shift+Tab")
+                expect(opener).to_be_focused()
+                expect(opener).to_have_css("outline-style", "none")
+                self.assertEqual(opener.evaluate(
+                    "button => getComputedStyle(button, '::after').borderBottomWidth"
+                ), "2px")
+                opener.press("Enter")
+                expect(scope).to_be_visible()
+                account.keyboard.press("Escape")
+                expect(scope).to_be_hidden()
+            html.evaluate("""(html, theme) => {
+                if (theme === null) html.removeAttribute('data-theme');
+                else html.dataset.theme = theme;
+            }""", initial_theme)
             size = opener.bounding_box()
             self.assertEqual(size["width"], size["height"])
             for viewport in ({"width": 1280, "height": 800}, {"width": 390, "height": 844}):
@@ -1151,6 +1345,22 @@ class ShellBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
             baseline = scope.get_by_role("button", name="ABOS")
             expect(baseline).to_have_attribute("aria-current", "true")
             expect(baseline).to_have_attribute("aria-pressed", "true")
+            expect(baseline.locator(".src-label")).to_have_css("font-size", "12px")
+            expect(baseline.locator(".src-label")).to_have_css("line-height", "16px")
+            tag = account.locator("#context-tiles .ctx-tile")
+            expect(tag).to_have_css("font-size", "14px")
+            expect(tag).to_have_css("line-height", "20px")
+            scope.locator("#scope-pins summary").click()
+            scope.locator("#pinned-views").evaluate("""shelf => {
+                shelf.insertAdjacentHTML("afterbegin", `
+                    <span class="view" data-key="scale" data-state="ok">
+                        <span class="view-label" role="button">Saved revenue</span>
+                    </span>
+                `);
+            }""")
+            pinned_label = scope.locator("#pinned-views .view-label")
+            expect(pinned_label).to_have_css("font-size", "12px")
+            expect(pinned_label).to_have_css("line-height", "16px")
             self.assertTrue(baseline.locator("img").get_attribute("src").endswith("suite-agora.png"))
             expect(baseline).to_have_css("opacity", "1")
             expect(scope.get_by_text("Apps", exact=True)).to_be_visible()
@@ -1196,6 +1406,9 @@ class ShellBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
                 page.insertAdjacentHTML("beforeend", `
                     <section id="board-cascade-fixture">
                         <header class="moab-b-section-head"><h2>Board section</h2></header>
+                        <header class="moab-b-card-head"><h3>Card</h3><p>Description</p></header>
+                        <p class="board-description">Board copy</p>
+                        <section class="guide-system"><h4>Fields</h4></section>
                         <select class="moab-b-select"><option>All sites</option></select>
                         <table class="moab-table"><thead><tr><th>Site</th></tr></thead></table>
                         <details class="moab-chart-table" open>
@@ -1211,9 +1424,18 @@ class ShellBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
             expect(board.locator(".moab-table th")).to_have_css("font-feature-settings", '"tnum"')
             expect(board.locator(".moab-table th")).to_have_css("padding-top", "4.8px")
             expect(board.locator(".moab-table th")).to_have_css("text-transform", "capitalize")
-            expect(board.locator(".moab-chart-table table")).to_have_css("font-size", "14.4px")
+            expect(board.locator(".moab-table th")).to_have_css("font-size", "14px")
+            expect(board.locator(".moab-table th")).to_have_css("line-height", "20px")
+            expect(board.locator(".moab-b-card-head p")).to_have_css("font-size", "12px")
+            expect(board.locator(".moab-b-card-head p")).to_have_css("line-height", "16px")
+            expect(board.locator(".board-description")).to_have_css("font-size", "14px")
+            expect(board.locator(".board-description")).to_have_css("line-height", "20px")
+            expect(board.locator(".guide-system h4")).to_have_css("font-size", "12px")
+            expect(board.locator(".guide-system h4")).to_have_css("line-height", "16px")
+            expect(board.locator(".moab-chart-table table")).to_have_css("font-size", "14px")
+            expect(board.locator(".moab-chart-table table")).to_have_css("line-height", "20px")
             expect(board.locator(".moab-chart-table th")).to_have_css("padding-top", "1.6px")
-            expect(board.locator("h2")).to_have_css("font-size", "19.2px")
+            expect(board.locator("h2")).to_have_css("font-size", "18px")
             browser.close()
 
     def test_nav_weights_glyphs_and_full_width_bands(self):
@@ -1381,6 +1603,7 @@ class ShellBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
                         background: style.backgroundColor,
                         color: style.color,
                         shadow: style.boxShadow,
+                        outline: style.outlineStyle,
                         font: style.fontFamily,
                         transform: style.transform,
                         minHeight: style.minHeight,
@@ -1496,6 +1719,16 @@ class ShellBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
             self.assertEqual(close_style["borderTopWidth"], "0px")
             self.assertEqual(close_style["background"], "rgba(0, 0, 0, 0)")
             self.assertEqual(close_style["shadow"], "none")
+            self.assertEqual(close_style["outline"], "none")
+            close.hover()
+            close.evaluate("el => el.focus({focusVisible: true})")
+            self.assertTrue(close.evaluate("el => el.matches(':focus-visible')"))
+            focused_close = styles(close)
+            self.assertEqual(focused_close["borderTopWidth"], "0px")
+            self.assertEqual(focused_close["background"], "rgba(0, 0, 0, 0)")
+            self.assertEqual(focused_close["shadow"], "none")
+            self.assertEqual(focused_close["outline"], "none")
+            account.mouse.move(2, 2)
             reset = filter_menu.locator(".abos-dropdown-reset")
             reset_style = styles(reset)
             self.assertEqual(reset_style["borderTopWidth"], "0px")
@@ -1645,3 +1878,22 @@ class ShellBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
             expect(device_type.locator("select")).to_have_css("opacity", "0")
             self.assertEqual(errors, [])
             browser.close()
+
+
+class DismissGlyphContractTests(SimpleTestCase):
+    def test_view_and_document_marks_stay_bare_in_every_state(self):
+        from pathlib import Path
+
+        from django.conf import settings
+
+        css = Path(settings.BASE_DIR, "apps/moab/static/shell/shell.css").read_text()
+        self.assertNotIn(".doc-x:focus-visible { outline:", css)
+        for selector in (
+            ".view-x:is(:hover, :focus-visible, :active)",
+            ".doc-x:is(:hover, :focus-visible, :active)",
+        ):
+            block = css.split(selector + " {", 1)[1].split("}", 1)[0]
+            self.assertIn("border:0", block, selector)
+            self.assertIn("outline:none", block, selector)
+            self.assertIn("box-shadow:none", block, selector)
+            self.assertIn("background:transparent", block, selector)

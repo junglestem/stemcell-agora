@@ -126,8 +126,8 @@
 .view.dragging { opacity:.35; }
 .view.dropmark { border-color:var(--accent); }
 .selector-views .view.dropmark { border-color:var(--text); }
-.view-x { flex:none; width:16px; height:16px; padding:0; border:0; border-radius:0; box-shadow:none; background:transparent; color:var(--muted); display:flex; align-items:center; justify-content:center; cursor:pointer; }
-.view-x:hover { color:var(--text); }
+.view-x { flex:none; width:16px; height:16px; padding:0; border:0; border-radius:0; box-shadow:none; outline:none; appearance:none; background:transparent; color:var(--muted); display:flex; align-items:center; justify-content:center; cursor:pointer; }
+.view-x:is(:hover, :focus-visible, :active) { border:0; background:transparent; box-shadow:none; outline:none; color:var(--text); }
 .view-x svg { width:9px; height:9px; stroke-width:2.4; }
 
 /* the interpretation card (#204): which integration, entities and fields a generated dashboard used, with a way to correct it */
@@ -420,9 +420,8 @@ body.help-open { overflow:hidden; }
 .doc-fold { fill:var(--bubble); stroke:var(--field-line); stroke-width:1; stroke-linejoin:round; }
 .doc-band { fill:var(--doc-hue); }
 .doc-type { fill:var(--panel); font:700 7.4px/1 var(--font-ui); letter-spacing:.03em; }
-.doc-x { flex:none; width:24px; height:24px; margin-inline-start:auto; padding:0; border:0; border-radius:0; box-shadow:none; display:flex; align-items:center; justify-content:center; cursor:pointer; background:transparent; color:var(--text); }
-.doc-x:hover { color:var(--accent); }
-.doc-x:focus-visible { outline:2px solid var(--accent); outline-offset:1px; }
+.doc-x { flex:none; width:24px; height:24px; margin-inline-start:auto; padding:0; border:0; border-radius:0; box-shadow:none; outline:none; appearance:none; display:flex; align-items:center; justify-content:center; cursor:pointer; background:transparent; color:var(--text); }
+.doc-x:is(:hover, :focus-visible, :active) { border:0; background:transparent; box-shadow:none; outline:none; color:var(--accent); }
 /* a pinned view's card marks a document source with its paper icon where an integration shows a logo */
 .interp-doc { margin-left:.35rem; padding:0 .4rem; border:1px solid var(--dt-edge, var(--line)); border-radius:999px; font-size:.7rem; color:var(--muted); }
 /* the upload interface: the help viewer's dialog, narrower */

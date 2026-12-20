@@ -45,6 +45,11 @@
   /* Dark --accent is a light text color. Keep its hue and chroma, drop lightness, so the white initial holds. */
   --tenant-tile: oklch(from var(--accent) 46% c h);
 }
+/* Dark Amber used to alias Info to its accent. Keep that pair now that the accent is gold. */
+:root[data-theme="dark"][data-palette="editorial"] .app-signed-in {
+  --info-surface: oklch(30% .045 80);
+  --info-text: oklch(83% .10 80);
+}
 .app-signed-in .page a:hover { color: var(--accent-hover, var(--accent)); }
 .app-signed-in :focus-visible { outline-color: var(--focus-ring); }
 .app-signed-in h1 { font-size: 48px; line-height: 56px; font-weight: 650; letter-spacing: 0; }

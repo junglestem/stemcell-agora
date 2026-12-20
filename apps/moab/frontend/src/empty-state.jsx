@@ -7,7 +7,9 @@ export function EmptyState({ icon, heading, body }) {
     const template = document.getElementById(`analytics-empty-${icon}`);
     const state = template.content.cloneNode(true);
     state.querySelector(".empty-state-heading").textContent = heading;
-    state.querySelector(".empty-state-body").textContent = body;
+    const description = state.querySelector(".empty-state-body");
+    if (body) description.textContent = body;
+    else description.remove();
     host.current.replaceChildren(state);
   }, [icon, heading, body]);
   return <div ref={host} />;

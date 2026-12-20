@@ -155,6 +155,57 @@ class ShellBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
                     self.assertEqual(page.locator(".shell-sidebar").bounding_box(), sidebar)
             browser.close()
 
+    def test_analytics_failures_and_empty_results_share_the_chart_empty_state(self):
+        from playwright.sync_api import expect, sync_playwright
+
+        from apps.moab.components.validate import manifest_for
+
+        self.client.force_login(World().olive)
+        session = self.client.cookies[settings.SESSION_COOKIE_NAME]
+        payload = {
+            "source": "integration",
+            "manifest": manifest_for(None, surface="integration"),
+            "lang": 'root = Stack([note])\nnote = SectionTitle("Repositories")',
+        }
+        with sync_playwright() as playwright:
+            browser = playwright.chromium.launch(executable_path=which("google-chrome"), args=["--no-sandbox"])
+            page = browser.new_page()
+            page.context.add_cookies([{"name": session.key, "value": session.value, "url": self.live_server_url}])
+            page.goto(f"{self.live_server_url}/monitor/analytics/")
+            question = page.locator("#question")
+
+            def ask(answer, status=200):
+                answers = page.locator("#thread article.a")
+                count = answers.count()
+                page.route("**/ask/query", lambda route: route.fulfill(status=status, json=answer), times=1)
+                question.fill("Show the repositories.")
+                question.press("Enter")
+                expect(answers).to_have_count(count + 1)
+                return answers.last
+
+            states = []
+            for response, status in (
+                ({
+                    **payload,
+                    "outcome": "unavailable",
+                    "lang": 'root = Stack([note])\nnote = SectionTitle("Read timed out")',
+                }, 200),
+                ({**payload, "outcome": "zero"}, 200),
+                ({**payload, "outcome": "unsupported", "refusal_text": "Could not build a dashboard"}, 200),
+                ({"error": "Gateway timeout"}, 504),
+            ):
+                answer = ask(response, status)
+                empty = answer.locator(".empty-state")
+                expect(empty.get_by_role("heading", name="No data", exact=True)).to_be_visible()
+                expect(empty.locator(".empty-state-badge svg")).to_be_visible()
+                expect(answer).to_have_text("No data")
+                states.append(empty.evaluate("(node) => node.outerHTML"))
+            self.assertTrue(all(state == states[0] for state in states))
+            answer = ask({**payload, "outcome": "matched"})
+            expect(answer.get_by_text("Repositories", exact=True)).to_be_visible()
+            expect(answer.locator(".empty-state")).to_have_count(0)
+            browser.close()
+
     def test_smart_board_wide_answer_stays_inside_analytics_column(self):
         from playwright.sync_api import expect, sync_playwright
 

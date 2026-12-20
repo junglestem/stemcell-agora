@@ -1,0 +1,59 @@
+{% extends "console/base.html" %}
+{% load core_tags %}
+{% block title %}Integration health · {{ tenant.name }}{% endblock %}
+{% block content %}
+<h1>Integration health</h1>
+{% include "core/callout.html" with headline="Stored setting" body=note only %}
+{% if rows %}
+<div class="capture-grid">
+  {% for row in rows %}
+  <article class="list-card capture-card" id="{{ row.key }}">
+    <h2>{{ row.name }} <span class="capture-id">{{ row.key }}</span></h2>
+    <p class="capture-enabled">{{ row.enabled_label }}</p>
+    <div class="capture-badges">
+      {% for badge in row.badges %}
+      <span class="lv-badge lv-badge--{{ badge.tone }}" aria-label="{{ badge.label }} | {{ badge.value }}"{% if badge.slug == "ratio" %} id="capture-ratio-{{ row.key }}"{% elif badge.slug == "api" %} id="capture-api-{{ row.key }}"{% endif %}>
+        <span class="lv-badge-label">{{ badge.label }}</span><span class="lv-badge-value">{{ badge.value }}</span>
+      </span>
+      {% endfor %}
+    </div>
+    {% if error and error_key == row.key %}<p class="errorlist" role="alert">{{ error }}</p>{% endif %}
+    <form class="row" method="post" action="{% url 'console:integration_health' %}#{{ row.key }}">
+      {% csrf_token %}
+      <input type="hidden" name="integration_key" value="{{ row.key }}">
+      <label>Capture mode
+        <select id="capture-mode-{{ row.key }}" name="capture_mode" aria-label="Capture mode for {{ row.name }}">
+          <option value="off"{% if row.mode == "off" %} selected{% endif %}>Off</option>
+          <option value="shadow"{% if row.mode == "shadow" %} selected{% endif %}>Shadow</option>
+          <option value="on"{% if row.mode == "on" %} selected{% endif %}>On</option>
+        </select>
+      </label>
+      <label>Stewardship
+        <select id="capture-hold-{{ row.key }}" name="capture_hold" aria-label="Stewardship for {{ row.name }}">
+          <option value="pinned"{% if row.hold == "pinned" %} selected{% endif %}>Pinned</option>
+          <option value="automatic"{% if row.hold == "automatic" %} selected{% endif %}>Automatic</option>
+        </select>
+      </label>
+      <label class="capture-reason-field">Reason
+        <input id="capture-reason-{{ row.key }}" type="text" name="capture_reason" value="{{ row.reason }}" maxlength="200" aria-label="Reason for {{ row.name }}">
+      </label>
+      <button class="primary" id="capture-save-{{ row.key }}" type="submit" aria-label="Save capture mode for {{ row.name }}">Save</button>
+    </form>
+    <p class="capture-provenance" id="capture-provenance-{{ row.key }}">{{ row.provenance }}{% if row.set_at %} · {% utc_time row.set_at %} · {{ row.reason }}{% endif %}</p>
+    <dl class="capture-figures">
+      {% for item in row.figures %}
+      {% if item.slug != "ratio" %}
+      <div>
+        <dt>{{ item.label }}</dt>
+        <dd id="capture-{{ item.slug }}-{{ row.key }}"{% if item.quiet %} class="capture-quiet"{% elif item.warn %} class="capture-warn"{% endif %}>{% if item.when %}{% utc_time item.when %}{% else %}{{ item.value }}{% endif %}</dd>
+      </div>
+      {% endif %}
+      {% endfor %}
+    </dl>
+  </article>
+  {% endfor %}
+</div>
+{% else %}
+{% include "core/empty_state.html" with icon="health" heading="No integrations" body="No collector integrations are configured." only %}
+{% endif %}
+{% endblock %}

@@ -82,8 +82,6 @@ class ChromeTests(ConsoleBase):
             "tasks": "Tasks",
             "reports": "Reports",
             "tags": "Tags",
-            "integration_health": "Integration health",
-            "collector_state": "Collector state",
             "workflows": "Workflows",
             "rules": "Rules",
             "partner_integrations": "Partner integrations",

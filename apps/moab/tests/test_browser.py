@@ -100,6 +100,62 @@ class ShellBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
             expect(question).to_be_focused()
             browser.close()
 
+    def test_smart_board_wide_answer_stays_inside_analytics_column(self):
+        from playwright.sync_api import expect, sync_playwright
+
+        from apps.moab.components.validate import manifest_for
+
+        columns = {f"column_{index}": f"Value {index}" for index in range(8)}
+        lang = [
+            "root = Dashboard([section])",
+            'section = Section("Sales", [row])',
+            "row = Row([card])",
+            'card = Card("Sales details", [table], "full")',
+            f'table = Table("sales", [{", ".join(columns)}])',
+            *(f'{key} = Column("{key}", "Sales breakdown by reporting dimension {index}")'
+              for index, key in enumerate(columns)),
+        ]
+        payload = {
+            "shape": "board",
+            "lang": "\n".join(lang),
+            "manifest": manifest_for(None, surface="integration"),
+            "datasets": {"sales": {
+                "fields": [{"name": key, "type": "text"} for key in columns],
+                "rows": [columns],
+                "total": 1,
+                "source": {"mode": "live", "state": "ok", "outcome": "matched"},
+            }},
+        }
+        self.client.force_login(World().olive)
+        session = self.client.cookies[settings.SESSION_COOKIE_NAME]
+
+        with sync_playwright() as playwright:
+            browser = playwright.chromium.launch(executable_path=which("google-chrome"), args=["--no-sandbox"])
+            page = browser.new_page(viewport={"width": 1024, "height": 800})
+            page.context.add_cookies([{"name": session.key, "value": session.value, "url": self.live_server_url}])
+            page.route("**/ask/query", lambda route: route.fulfill(json=payload))
+            page.goto(f"{self.live_server_url}/monitor/analytics/")
+            expect(page.locator("#smart-board")).to_have_attribute("aria-checked", "true")
+            question = page.locator("#question")
+            question.fill("Show the sales breakdown.")
+            question.press("Enter")
+
+            answer = page.locator("#thread article.board")
+            table_wrap = answer.locator(".moab-table-wrap")
+            expect(table_wrap.get_by_role("cell", name="Value 7")).to_be_visible()
+            scroll_width, client_width = page.evaluate("""() => {
+                const root = document.documentElement;
+                return [root.scrollWidth, root.clientWidth];
+            }""")
+            self.assertEqual(scroll_width, client_width)
+            self.assertTrue(table_wrap.evaluate("(el) => el.scrollWidth > el.clientWidth"))
+            self.assertTrue(answer.evaluate("""el => {
+                const answer = el.getBoundingClientRect();
+                const column = el.parentElement.getBoundingClientRect();
+                return answer.left >= column.left && answer.right <= column.right;
+            }"""))
+            browser.close()
+
     def test_smart_board_editor_back_and_shared_version_dropdown(self):
         from playwright.sync_api import expect, sync_playwright
 

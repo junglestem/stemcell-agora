@@ -26,6 +26,19 @@ function element() {
   };
 }
 
+function listen(target) {
+  const listeners = new Map();
+  target.addEventListener = (type, fn) => {
+    const list = listeners.get(type) || [];
+    list.push(fn);
+    listeners.set(type, list);
+  };
+  target.dispatchEvent = (event) => {
+    for (const fn of listeners.get(event.type) || []) fn(event);
+  };
+  return target;
+}
+
 async function drain() {
   await new Promise((resolve) => setImmediate(resolve));
   await new Promise((resolve) => setImmediate(resolve));
@@ -44,24 +57,25 @@ function loadPage() {
   elements.get("selected-context").textContent = '["abos"]';
   elements.get("query-history").textContent = "{}";
 
-  const sandbox = {
+  const sandbox = listen({
     Event,
     console,
+    Date,
     setImmediate,
     queueMicrotask,
-  };
+  });
   vm.createContext(sandbox);
   sandbox.window = sandbox;
-  sandbox.document = {
+  sandbox.document = listen({
     getElementById: (id) => elements.get(id) || null,
     querySelector: (selector) => (selector === 'meta[name="csrf-token"]' ? { content: "token" } : null),
     querySelectorAll: () => [],
-  };
+  });
   sandbox.fetch = (_url, options) => {
     const body = JSON.parse(options.body);
     let resolve;
     const promise = new Promise((done) => { resolve = done; });
-    pending.push({ body, resolve });
+    pending.push({ body, resolve, keepalive: Boolean(options.keepalive) });
     return promise;
   };
   sandbox.MoabSelection = { keys: () => keys };
@@ -73,6 +87,25 @@ function loadPage() {
     choose(next) {
       keys = next;
       elements.get("context-tiles").dispatchEvent(new Event("contextchange"));
+    },
+    leave() {
+      sandbox.dispatchEvent(new Event("pagehide"));
+    },
+    signOut() {
+      const logout = {
+        dataset: {},
+        submitted: false,
+        getAttribute(name) { return name === "action" ? "/logout/" : null; },
+        submit() { this.submitted = true; },
+      };
+      const event = {
+        type: "submit",
+        target: logout,
+        defaultPrevented: false,
+        preventDefault() { this.defaultPrevented = true; },
+      };
+      sandbox.document.dispatchEvent(event);
+      return { event, logout };
     },
     succeed(index) {
       const entry = pending[index];
@@ -128,12 +161,41 @@ if (failedOlder.pending.length > beforeAbos) {
   await drain();
 }
 
-const result = { ordering: ordering.applied, failedOlder: failedOlder.applied };
+function leaveWhileSaving(send) {
+  const page = loadPage();
+  page.choose(["homeassistant"]);
+  page.choose([]);
+  if (page.pending.length !== 1) throw new Error("the later selection was sent before the viewer left");
+  const departure = send(page);
+  if (page.pending.length !== 2) throw new Error("leaving did not send the latest selection");
+  const issued = page.pending.map((entry) => entry.body);
+  if (JSON.stringify(issued[0].sources) !== JSON.stringify(["homeassistant"])) throw new Error(JSON.stringify(issued));
+  if (!(issued[1].seq > issued[0].seq)) throw new Error("the selection made while leaving did not sort after the one already in flight");
+  if (JSON.stringify(issued[1].sources) !== JSON.stringify(["abos"])) throw new Error(JSON.stringify(issued));
+  if (!page.pending[1].keepalive) throw new Error("the leave save was not sent with keepalive");
+  return { page, issued, departure };
+}
+
+const left = leaveWhileSaving((page) => page.leave());
+const signedOut = leaveWhileSaving((page) => page.signOut());
+if (!signedOut.departure.event.defaultPrevented || signedOut.departure.logout.submitted) {
+  throw new Error("sign-out continued before the latest selection was sent");
+}
+signedOut.page.succeed(1);
+await drain();
+if (!signedOut.departure.logout.submitted) throw new Error("sign-out did not continue after the latest selection was saved");
+
+const result = {
+  ordering: ordering.applied,
+  failedOlder: failedOlder.applied,
+  leftWhileSaving: left.issued,
+  signedOutWhileSaving: signedOut.issued,
+};
 const expected = {
   ordering: [["homeassistant"], ["abos"]],
   failedOlder: [["github"], ["abos"]],
 };
-if (JSON.stringify(result) !== JSON.stringify(expected)) {
+if (JSON.stringify({ ordering: result.ordering, failedOlder: result.failedOlder }) !== JSON.stringify(expected)) {
   console.error(JSON.stringify({ got: result, expected }));
   process.exit(1);
 }

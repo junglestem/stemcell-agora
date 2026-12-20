@@ -25,20 +25,29 @@ def read(owner_sub):
     return list(found) if found is not None else None
 
 
-def remember(scope, sources):
-    """Replace this viewer's context. Returns the stored keys. Raises Rejected for a context they cannot open."""
+def remember(scope, sources, revision=0):
+    """Replace this viewer's context when `revision` is the newest one stored for them.
+
+    Returns the keys that stay stored. An older save, still in flight while the viewer left, must not
+    overwrite the later selection. Raises Rejected for a context they cannot open.
+    """
     if not scope.owner_sub:
         return None
     cleaned = _clean(scope, sources)
     alias = router.db_for_write(SelectedContext)
     with transaction.atomic(using=alias):
         row, created = SelectedContext.objects.select_for_update().get_or_create(
-            owner_sub=scope.owner_sub, defaults={"sources": cleaned},
+            owner_sub=scope.owner_sub, defaults={"sources": cleaned, "revision": revision},
         )
-        if not created and row.sources != cleaned:
+        if created:
+            return cleaned
+        if revision < row.revision:
+            return list(row.sources)
+        if row.sources != cleaned or row.revision != revision:
             row.sources = cleaned
-            row.save(update_fields=["sources"])
-    return cleaned
+            row.revision = revision
+            row.save(update_fields=["sources", "revision"])
+        return list(row.sources)
 
 
 def _clean(scope, sources):

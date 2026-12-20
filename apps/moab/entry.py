@@ -35,6 +35,11 @@ def _invalid(message):
     return JsonResponse({"error": "invalid_request", "message": message}, status=400)
 
 
+def _sequence(value):
+    """A client selection order: a safe integer, never a bool (JSON true is a Python bool)."""
+    return isinstance(value, int) and not isinstance(value, bool) and 0 <= value <= 9_007_199_254_740_991
+
+
 def _preferences(user):
     values = UserPreference.objects.filter(user_sub=str(user.pk)).values_list("values", flat=True).first() or {}
     return {key: values[key] for key in ("theme", "display_theme", "smart_board") if key in values}
@@ -81,9 +86,12 @@ def remember_context(request):
         sources = payload["sources"]
     except (ValueError, KeyError, TypeError):
         return _invalid("send sources as a list of context keys")
+    if "seq" in payload and not _sequence(payload["seq"]):
+        return _invalid("send sources as a list of context keys")
+    revision = payload["seq"] if "seq" in payload else 0
     scope = document_views.scope_for(request.user, enabled_integrations_only=True)
     try:
-        stored = selected_context.remember(scope, sources)
+        stored = selected_context.remember(scope, sources, revision)
     except selected_context.Rejected:
         return _invalid("send sources as a list of context keys")
     return JsonResponse({"sources": stored or [query_history.BASELINE]})

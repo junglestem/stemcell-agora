@@ -23,9 +23,10 @@
   let historyPosition = null, draft = "";
   let epoch = 0;  // bumped when the board is cleared (erase), so a reply still in flight does not land in the emptied screen
 
-  async function post(url, body) {
+  async function post(url, body, keepalive) {
     const response = await fetch(url, {
       method: "POST", headers: { "Content-Type": "application/json", "X-CSRFToken": csrf }, body: JSON.stringify(body),
+      keepalive: Boolean(keepalive),
     });
     return { ok: response.ok, status: response.status, data: await response.json().catch(() => ({})) };
   }
@@ -397,38 +398,123 @@
   // Saves run one at a time, in the order the viewer made them, so a slow earlier save cannot land last.
   // `acknowledged` is the last serial the server accepted. `desired` is the selection on screen, and a
   // failed save does not change it: an earlier failure must not pretend a newer selection was never made.
+  // Each selection takes the next `seq`. The server keeps the highest one, so the save sent on the way
+  // out still wins when the earlier request arrives after the page is gone.
   let acknowledged = JSON.stringify(JSON.parse($("selected-context")?.textContent || "[]"));
   let desired = acknowledged;
-  let writing = false;
+  let acknowledgedSeq = 0;
+  let desiredSeq = 0;
+  let sentSeq = 0;
+  let seq = 0;
+  let inflight = null;
   let lastSaveFailed = false;
+  function nextSeq() {
+    const now = Date.now();
+    seq = now > seq ? now : seq + 1;
+    return seq;
+  }
   function persistContext() {
     const sources = picked().length ? picked() : [baseline];
     const serial = JSON.stringify(sources);
     if (!form.dataset.context || (serial === desired && !lastSaveFailed)) return;
-    if (serial !== desired) lastSaveFailed = false;
+    if (serial !== desired) {
+      lastSaveFailed = false;
+      desiredSeq = nextSeq();
+    }
     desired = serial;
     writeContext();
   }
-  function writeContext() {
-    if (writing || desired === acknowledged) return;
-    const serial = desired;
-    writing = true;
-    lastSaveFailed = false;
-    const finish = (ok) => {
-      writing = false;
-      if (!ok) {
-        if (serial === desired) lastSaveFailed = true;
-        else writeContext();
-        return;
-      }
+  function finish(serial, saveSeq, ok) {
+    if (inflight && inflight.saveSeq === saveSeq) inflight = null;
+    if (!ok) {
+      if (serial === desired) lastSaveFailed = true;
+      else writeContext();
+      return;
+    }
+    if (saveSeq >= acknowledgedSeq) {
       acknowledged = serial;
-      writeContext();
-    };
-    post(form.dataset.context, { sources: JSON.parse(serial) }).then(
-      (result) => finish(Boolean(result && result.ok)),
-      () => finish(false),
+      acknowledgedSeq = saveSeq;
+    }
+    writeContext();
+  }
+  function postContext(serial, saveSeq, keepalive) {
+    return post(form.dataset.context, { sources: JSON.parse(serial), seq: saveSeq }, keepalive);
+  }
+  function writeContext() {
+    if (inflight) return;
+    if (desired === acknowledged && !lastSaveFailed) return;
+    if (desiredSeq <= sentSeq && !lastSaveFailed) return;
+    const serial = desired;
+    const saveSeq = desiredSeq;
+    inflight = { serial, saveSeq };
+    sentSeq = saveSeq;
+    lastSaveFailed = false;
+    postContext(serial, saveSeq, false).then(
+      (result) => finish(serial, saveSeq, Boolean(result && result.ok)),
+      () => finish(serial, saveSeq, false),
     );
   }
+  // The latest selection is still only in this page. Matching the serial drawn at page load is not enough:
+  // an earlier save can be on the wire, and that save is what the server will keep if this one is never sent.
+  function latestUnsent() {
+    if (!form.dataset.context || desiredSeq === 0) return false;
+    if (inflight && inflight.saveSeq === desiredSeq) return false;
+    if (desiredSeq <= sentSeq && !lastSaveFailed) return false;
+    if (acknowledgedSeq >= desiredSeq && !lastSaveFailed) return false;
+    return true;
+  }
+  function deliverLatest(keepalive) {
+    const serial = desired;
+    const saveSeq = desiredSeq;
+    const ownsInflight = !inflight;
+    if (ownsInflight) {
+      inflight = { serial, saveSeq };
+      lastSaveFailed = false;
+    }
+    sentSeq = Math.max(sentSeq, saveSeq);
+    return postContext(serial, saveSeq, keepalive).then(
+      (result) => {
+        const ok = Boolean(result && result.ok);
+        if (ownsInflight) finish(serial, saveSeq, ok);
+        else if (ok && saveSeq >= acknowledgedSeq) {
+          acknowledged = serial;
+          acknowledgedSeq = saveSeq;
+        } else if (!ok && serial === desired) lastSaveFailed = true;
+        return ok;
+      },
+      () => {
+        if (ownsInflight) finish(serial, saveSeq, false);
+        else if (serial === desired) lastSaveFailed = true;
+        return false;
+      },
+    );
+  }
+  // Navigation and sign-out discard this page. Send the selection first, and wait for that save when the
+  // leave is a link or the logout form, so the next board read and the signed-out row are the latest one.
+  function holdContext(event, resume) {
+    if (!latestUnsent()) return;
+    event.preventDefault();
+    deliverLatest(true).then(resume, resume);
+  }
+  document.addEventListener("click", (event) => {
+    if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+    const target = event.target;
+    const link = target && target.closest ? target.closest("a[href]") : null;
+    if (!link || (link.target && link.target !== "_self") || link.hasAttribute("download")) return;
+    const href = link.getAttribute("href");
+    if (!href || href.charAt(0) === "#") return;
+    holdContext(event, () => { window.location.assign(link.href); });
+  }, true);
+  document.addEventListener("submit", (event) => {
+    const formEl = event.target;
+    if (!formEl || formEl === form || !formEl.getAttribute) return;
+    const action = (formEl.getAttribute("action") || "").split("?")[0];
+    if (!action.endsWith("/logout/")) return;
+    holdContext(event, () => { formEl.submit(); });
+  }, true);
+  window.addEventListener("pagehide", () => {
+    if (latestUnsent()) deliverLatest(true);
+  });
   $("context-tiles")?.addEventListener("contextchange", () => {
     const source = activeSource();
     if (source !== historySource) resetRecall();

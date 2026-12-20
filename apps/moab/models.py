@@ -78,10 +78,15 @@ class QueryHistory(models.Model):
 
 
 class SelectedContext(models.Model):
-    """The Analytics sources one viewer last left selected. One row per viewer, same key as QueryHistory."""
+    """The Analytics sources one viewer last left selected. One row per viewer, same key as QueryHistory.
+
+    `revision` is the viewer's selection order. A save that left the browser earlier can arrive after
+    the one made as they navigated away; the lower revision does not replace the row.
+    """
 
     owner_sub = models.CharField(max_length=64)
     sources = models.JSONField(default=list)
+    revision = models.BigIntegerField(default=0)
 
     class Meta:
         db_table = '"moab_local"."shell_selectedcontext"'

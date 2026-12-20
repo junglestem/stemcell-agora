@@ -44,8 +44,8 @@ class SelectedContextTests(TestCase):
         ready = [{"key": "homeassistant", "description": "Test integration"}]
         self.enterContext(patch("apps.moab.integrations.available", return_value=ready))
 
-    def post_context(self, sources):
-        return self.client.post(CONTEXT, {"sources": sources}, content_type="application/json", HTTP_HOST=HOST)
+    def post_context(self, sources, **extra):
+        return self.client.post(CONTEXT, {"sources": sources, **extra}, content_type="application/json", HTTP_HOST=HOST)
 
     def open_board(self, path="/monitor/analytics/"):
         response = self.client.get(path, HTTP_HOST=HOST)
@@ -193,6 +193,37 @@ class SelectedContextTests(TestCase):
         self.client.post("/logout/", HTTP_HOST=HOST)
         self.client.force_login(self.owner)
         self.assert_open(self.open_board())
+        # The writer sends the later selection on the way out, then the earlier response can still arrive.
+        issued = saved["leftWhileSaving"]
+        self.assertEqual([body["sources"] for body in issued], [["homeassistant"], ["abos"]])
+        self.assertGreater(issued[1]["seq"], issued[0]["seq"])
+        self.assertEqual(self.post_context(issued[1]["sources"], seq=issued[1]["seq"]).json(), {"sources": ["abos"]})
+        self.assertEqual(self.post_context(issued[0]["sources"], seq=issued[0]["seq"]).json(), {"sources": ["abos"]})
+        self.assertEqual(saved["signedOutWhileSaving"][1]["sources"], ["abos"])
+        self.assertGreater(saved["signedOutWhileSaving"][1]["seq"], saved["signedOutWhileSaving"][0]["seq"])
+        self.client.post("/logout/", HTTP_HOST=HOST)
+        self.client.force_login(self.owner)
+        self.assert_open(self.open_board())
+
+    def test_an_older_save_does_not_replace_the_selection_made_while_leaving(self):
+        self.assertEqual(self.post_context(["abos"], seq=20).json(), {"sources": ["abos"]})
+        stale = self.post_context(["homeassistant"], seq=10)
+        self.assertEqual(stale.status_code, 200)
+        self.assertEqual(stale.json(), {"sources": ["abos"]})
+        self.assertEqual(SelectedContext.objects.get().revision, 20)
+        # A save that never carried an order is older than one that did, and a later order still replaces it.
+        self.assertEqual(self.post_context(["homeassistant"]).json(), {"sources": ["abos"]})
+        self.assertEqual(self.post_context(["homeassistant"], seq=30).json(), {"sources": ["homeassistant"]})
+        self.client.post("/logout/", HTTP_HOST=HOST)
+        self.client.force_login(self.owner)
+        self.assert_open(self.open_board(), "homeassistant")
+
+    def test_a_bad_sequence_is_rejected(self):
+        self.post_context(["homeassistant"])
+        for seq in (-1, True, 1.5, "10", None):
+            self.assertEqual(self.post_context(["abos"], seq=seq).status_code, 400, seq)
+        self.assertEqual(SelectedContext.objects.get().sources, ["homeassistant"])
+        self.assertEqual(SelectedContext.objects.get().revision, 0)
 
 
 @skipUnless(find_spec("playwright"), "Playwright is required for the browser regression")
@@ -314,3 +345,76 @@ class SelectedContextBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
             finally:
                 browser.close()
         self.assertEqual(SelectedContext.objects.get(owner_sub=str(self.world.olive.pk)).sources, ["abos"])
+
+    def test_leaving_with_a_save_in_flight_reopens_the_latest_selection(self):
+        from playwright.sync_api import sync_playwright
+
+        with sync_playwright() as playwright:
+            browser, page, pending, expect = self.open_analytics(playwright)
+            try:
+                self.queue_abos_over_home_assistant(page, pending)
+                page.locator("a.shell-link[href='/settings/']").click(no_wait_after=True)
+                self.assertEqual(self.wait_posts(page, pending, 2), 2)
+                self.assert_leave_order(pending)
+                # The earlier Home Assistant save is delivered after ABOS. It must not be what comes back.
+                self.commit_newest_first(pending)
+                page.wait_for_url("**/settings/**")
+                page.goto(f"{self.live_server_url}/monitor/analytics/")
+                self.expect_abos(page, expect)
+            finally:
+                browser.close()
+        self.assertEqual(SelectedContext.objects.get(owner_sub=str(self.world.olive.pk)).sources, ["abos"])
+
+    def test_signing_out_with_a_save_in_flight_reopens_the_latest_selection(self):
+        from playwright.sync_api import sync_playwright
+
+        with sync_playwright() as playwright:
+            browser, page, pending, expect = self.open_analytics(playwright)
+            try:
+                self.queue_abos_over_home_assistant(page, pending)
+                page.locator(".shell-account > summary").click()
+                page.locator("form[action='/logout/'] button").click(no_wait_after=True)
+                self.assertEqual(self.wait_posts(page, pending, 2), 2)
+                self.assert_leave_order(pending)
+                self.assertIn("/monitor/analytics", page.url)
+                self.commit_newest_first(pending)
+                page.wait_for_url("**/login/**")
+                page.locator("input[name=email]").fill(self.world.olive.email)
+                page.locator("input[name=password]").fill(PASSWORD)
+                page.locator("form.login button[type=submit]").click()
+                page.wait_for_function("() => location.pathname === '/'")
+                page.goto(f"{self.live_server_url}/monitor/analytics/")
+                self.expect_abos(page, expect)
+            finally:
+                browser.close()
+        self.assertEqual(SelectedContext.objects.get(owner_sub=str(self.world.olive.pk)).sources, ["abos"])
+
+    def queue_abos_over_home_assistant(self, page, pending):
+        page.locator("#open-scope").click()
+        page.locator("#selector-integrations [data-key='homeassistant']").click()
+        self.assertEqual(self.wait_posts(page, pending, 1), 1)
+        page.locator("#scope-baseline").click()
+        page.wait_for_timeout(200)
+        self.assertEqual(len(pending), 1)
+        page.locator("#scope-card button[aria-label='Close scope']").click()
+
+    def assert_leave_order(self, pending):
+        earlier = json.loads(pending[0].request.post_data)
+        later = json.loads(pending[1].request.post_data)
+        self.assertEqual(earlier["sources"], ["homeassistant"])
+        self.assertEqual(later["sources"], ["abos"])
+        self.assertGreater(later["seq"], earlier["seq"])
+
+    def commit_newest_first(self, pending):
+        # Fetch runs the request on the server before the browser is allowed to navigate or sign out.
+        newer = pending[1].fetch()
+        older = pending[0].fetch()
+        self.assertLess(newer.status, 400)
+        self.assertLess(older.status, 400)
+        pending[1].fulfill(response=newer)
+        pending[0].fulfill(response=older)
+
+    def expect_abos(self, page, expect):
+        expect(page.locator("#context-tiles .ctx-label")).to_have_text("ABOS")
+        expect(page.locator("#scope-baseline")).to_have_attribute("aria-pressed", "true")
+        expect(page.locator("#selector-integrations [data-key='homeassistant']")).to_have_attribute("aria-pressed", "false")

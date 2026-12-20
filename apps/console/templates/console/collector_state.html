@@ -1,0 +1,18 @@
+{% extends "console/base.html" %}
+{% block title %}Collector state · {{ tenant.name }}{% endblock %}
+{% block content %}
+<h1>Collector state</h1>
+{% include "core/callout.html" with headline="Staged snapshot" body=note only %}
+<p class="capture-coverage">Staged snapshot for {{ totals.staged }} of {{ totals.integrations }} integrations.</p>
+<section class="list-card capture-card">
+  <h2>All integrations</h2>
+  <dl class="capture-figures">
+    {% for item in totals.figures %}
+    <div>
+      <dt>{{ item.label }}</dt>
+      <dd id="capture-total-{{ item.slug }}"{% if item.quiet %} class="capture-quiet"{% endif %}>{{ item.value }}</dd>
+    </div>
+    {% endfor %}
+  </dl>
+</section>
+{% endblock %}

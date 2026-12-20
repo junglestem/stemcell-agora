@@ -2,6 +2,7 @@
 from collections import defaultdict
 from collections.abc import Mapping
 import json
+import time
 from uuid import UUID
 
 from django.conf import settings
@@ -10,6 +11,15 @@ from django.db import connections, transaction
 from psycopg.types.json import Jsonb
 
 from apps.access import services as access
+from apps.commondata.capture_health import (
+    CAPTURE_MODE_NOTE,
+    CAPTURE_TOTALS_NOTE,
+    CaptureModeError,
+    capture_totals,
+    list_capture_health,
+    note_staged_read,
+    set_capture_mode,
+)
 from apps.tenancy import services as tenancy
 
 
@@ -144,6 +154,7 @@ def moab_website_facts(*, dataset, since, read_nodes):
         return []
     with transaction.atomic(using="moab_ro"), connections["moab_ro"].cursor() as cursor:
         bind_fact_grants(cursor, {"operations": {"read": anchors}})
+        started = time.monotonic()
         cursor.execute(
             """SELECT source_record, observed_at, staged_at, payload
                FROM public.v_shared_facts
@@ -153,8 +164,11 @@ def moab_website_facts(*, dataset, since, read_nodes):
                ORDER BY observed_at, id""",
             (dataset, sorted(nodes), since),
         )
-        return [(record, observed, staged, json.loads(payload) if isinstance(payload, str) else payload)
-                for record, observed, staged, payload in cursor.fetchall()]
+        fetched = cursor.fetchall()
+        latency_ms = int((time.monotonic() - started) * 1000)
+    note_staged_read("websites", latency_ms)
+    return [(record, observed, staged, json.loads(payload) if isinstance(payload, str) else payload)
+            for record, observed, staged, payload in fetched]
 
 
 def moab_staged_facts(*, integration, dataset, domain, grants):
@@ -178,6 +192,7 @@ def moab_staged_facts(*, integration, dataset, domain, grants):
         return []
     with transaction.atomic(using="moab_ro"), connections["moab_ro"].cursor() as cursor:
         bind_fact_grants(cursor, claims)
+        started = time.monotonic()
         cursor.execute("""
             SELECT source_record, observed_at, staged_at, payload, rbac_domain
             FROM public.v_shared_current_facts
@@ -185,12 +200,15 @@ def moab_staged_facts(*, integration, dataset, domain, grants):
               AND org_node_id = ANY(%s::uuid[])
             ORDER BY endpoint_id, source_record
         """, (integration, dataset, sorted(nodes)))
-        by_domain = {}
-        for record, observed, staged, payload, stored_domain in cursor.fetchall():
-            by_domain.setdefault(stored_domain, []).append(
-                (record, observed, staged, json.loads(payload) if isinstance(payload, str) else payload)
-            )
-        return by_domain.get(domain) or next(iter(by_domain.values()), [])
+        fetched = cursor.fetchall()
+        latency_ms = int((time.monotonic() - started) * 1000)
+    note_staged_read(integration, latency_ms)
+    by_domain = {}
+    for record, observed, staged, payload, stored_domain in fetched:
+        by_domain.setdefault(stored_domain, []).append(
+            (record, observed, staged, json.loads(payload) if isinstance(payload, str) else payload)
+        )
+    return by_domain.get(domain) or next(iter(by_domain.values()), [])
 
 
 def _scope_document(raw):

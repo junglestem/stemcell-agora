@@ -13,6 +13,7 @@ from datetime import timedelta
 from django.db import transaction
 from psycopg.types.json import Jsonb
 
+from apps.commondata.capture_health import refresh_capture_stats
 from apps.commondata.collector.errors import NotConfigured, PollError
 from apps.commondata.collector.http import Http
 from apps.commondata.collector.pollers.qbo_auth import CLIENT_ENV, KEY_ENV
@@ -48,6 +49,12 @@ def cycle(connection, *, now, environ, registry, transport=None, sleep=None, pro
             # Recording the failure can itself fail. The other rows and the heartbeat still run.
             if log:
                 log(f"collector {row['key']} failed {type(exc).__name__}")
+    # Snapshot only. capture_mode is not read, so this does not change what a poll writes.
+    try:
+        refresh_capture_stats(connection, now)
+    except Exception as exc:
+        if log:
+            log(f"collector capture stats failed {type(exc).__name__}")
     return attempted
 
 

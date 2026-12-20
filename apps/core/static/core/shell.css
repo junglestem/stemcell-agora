@@ -996,3 +996,23 @@ details.list-create > summary::-webkit-details-marker { display: none; }
   color: var(--on-accent);
   font-weight: 600;
 }
+
+/* Capture health. Tokens only, so light and dark stay on the shell surfaces. */
+.capture-card { padding: 16px; }
+.capture-card h2 { margin: 0; font-size: 18px; line-height: 24px; }
+.capture-card .capture-id { color: var(--muted); font-weight: 500; }
+.capture-card .capture-enabled { margin: 4px 0 0; color: var(--muted); }
+.capture-card .row { align-items: end; }
+.capture-card .capture-reason-field { flex: 1 1 16rem; }
+.capture-provenance { margin: 8px 0 0; color: var(--muted); }
+.capture-figures {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(8.5rem, 1fr));
+  gap: 12px 16px;
+  margin: 16px 0 0;
+}
+.capture-figures div { min-width: 0; }
+.capture-figures dt { margin: 0; color: var(--muted); font-size: 12px; line-height: 16px; font-weight: 600; }
+.capture-figures dd { margin: 2px 0 0; color: var(--text); font-size: 18px; line-height: 24px; font-weight: 650; font-variant-numeric: tabular-nums; }
+.capture-figures dd.capture-quiet { color: var(--muted); font-size: 14px; font-weight: 600; }
+.capture-coverage { margin: 0 0 8px; color: var(--muted); }

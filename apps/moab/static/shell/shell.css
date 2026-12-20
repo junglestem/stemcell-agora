@@ -19,7 +19,7 @@
 .analytics-page .ask { min-width:0; }
 .thread { flex:1; width:100%; max-width:56rem; margin:0 auto; padding:1rem 1.25rem 1.5rem; display:flex; flex-direction:column; gap:1.1rem; }
 /* the question box, anchored at the bottom */
-.dock { container:composer / inline-size; position:sticky; bottom:0; background:linear-gradient(to top, var(--bg) 70%, transparent); --composer-margin:1.25rem; padding:0 var(--composer-margin) calc(var(--composer-margin) + env(safe-area-inset-bottom)); }
+.dock { container:composer / inline-size; position:sticky; bottom:0; background:linear-gradient(to top, var(--bg) 70%, transparent); --composer-margin:1.25rem; padding:0 calc(var(--composer-margin) + env(safe-area-inset-bottom)) calc(var(--composer-margin) + env(safe-area-inset-bottom)); }
 .ask-row { --context-radius:10px; --context-border:1px; margin:0 auto; display:flex; align-items:center; gap:.6rem; }
 .ask-row .ask { flex:1 1 0; max-width:none; margin:0; }
 #clear-board { flex:none; min-height:3.5rem; padding:0 .9rem; border:1px solid var(--line); border-radius:10px; background:var(--panel); color:var(--text); }
@@ -497,6 +497,13 @@ body.help-open { overflow:hidden; }
 #dock .ask { border-radius: 10px; box-shadow: none; margin: 0; }
 #dock .ask:focus-within { outline: 1px solid var(--focus-ring); }
 #dock .ask input { border: 0; outline: 0; }
+/* Move the same space from each outer inset to each side of the chat box. */
+@container composer (width >= 26rem) {
+  .ask-row { --chat-standoff:10px; margin-inline:calc(-1 * var(--chat-standoff)); margin-block-end:calc(-1 * var(--chat-standoff)); }
+  #dock .ask { margin-inline:var(--chat-standoff); }
+  /* Keep the context cap relative to the dock's original content width. */
+  #dock .ctx-stack { max-width:min(12rem, calc(.35 * (100% - 2 * var(--chat-standoff)))); }
+}
 @container composer (width < 26rem) {
   .ask-row { display:grid; grid-template-columns:minmax(0, 35%) auto minmax(0, 1fr); }
   #dock .ctx-stack { max-width:100%; }

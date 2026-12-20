@@ -1,4 +1,4 @@
-"""Canopy door, registry, and control. The collector is not asked to publish."""
+"""Canopy registry and control in Agora. The collector is not asked to publish."""
 import json
 import os
 import re
@@ -15,12 +15,11 @@ from django.contrib.staticfiles.testing import StaticLiveServerTestCase
 from django.core.management import call_command
 from django.core.management.base import CommandError
 from django.db import connection, connections
-from django.test import Client, TestCase, SimpleTestCase, override_settings
-from django.urls import NoReverseMatch, reverse
+from django.test import SimpleTestCase, TestCase, override_settings
+from django.urls import reverse
 
 from apps.canopy import credentials, services
 from apps.canopy.management.commands.reconcile_junglestem_canopy import reconcile
-from config.doors import shared_cookie_domain
 from apps.canopy.models import (
     ControlCommand,
     ControlCommandAudit,
@@ -36,7 +35,7 @@ from apps.canopy.models import (
 )
 from config.testkit import ADDRESS, PASSWORD, RealCommitTestCase, World, member
 
-HOST = "canopy.test"
+HOST = "agora.junglestem.jstem.io"
 
 
 def setUpModule():
@@ -115,17 +114,6 @@ def _plant(owner, location):
     return gateway, device, twin
 
 
-class CookieDomainTests(SimpleTestCase):
-    def test_stack_parent_is_shared_and_the_bare_zone_is_not(self):
-        self.assertEqual(
-            shared_cookie_domain("canopy.client.jstem.io", "agora.client.jstem.io"),
-            ".client.jstem.io",
-        )
-        self.assertEqual(shared_cookie_domain("canopy.jstem.io", "agora.jstem.io"), "")
-        self.assertEqual(shared_cookie_domain("localhost", "localhost"), "")
-        self.assertEqual(shared_cookie_domain("", "agora.client.jstem.io"), "")
-
-
 class CredentialTests(SimpleTestCase):
     def test_mqtt_hash_verifies_and_does_not_keep_the_password(self):
         password = credentials.new_mqtt_password()
@@ -139,9 +127,9 @@ class CredentialTests(SimpleTestCase):
         self.assertEqual(credentials.mqtt_username("gw-01", 3), "gw-01~3")
 
 
-@override_settings(CANOPY_HOST="canopy.junglestem.jstem.io", ALLOWED_HOSTS=["canopy.junglestem.jstem.io"])
+@override_settings(ALLOWED_HOSTS=[HOST])
 class SplitConnectionHomeTests(RealCommitTestCase):
-    def test_authenticated_canopy_home_uses_canopy_connection(self):
+    def test_observe_home_uses_canopy_connection(self):
         world = World()
         self.client.force_login(world.olive)
         # Exercise the deployed router against the same test database on a separate connection.
@@ -150,39 +138,15 @@ class SplitConnectionHomeTests(RealCommitTestCase):
             patch.object(type(self), "databases", {"default", "canopy_app"}),
         ):
             try:
-                response = self.client.get("/", HTTP_HOST="canopy.junglestem.jstem.io", secure=True)
-                self.assertContains(response, "Canopy")
+                response = self.client.get("/observe/", HTTP_HOST=HOST, secure=True)
+                self.assertContains(response, "Registry")
             finally:
                 connections["canopy_app"].close()
                 del connections["canopy_app"]
 
 
-@override_settings(CANOPY_HOST=HOST, ALLOWED_HOSTS=[HOST, "localhost", "127.0.0.1"])
-class DoorTests(TestCase):
-    def test_each_host_serves_only_its_own_door(self):
-        self.assertEqual(self.client.get("/healthz", HTTP_HOST=HOST).status_code, 200)
-        self.assertEqual(self.client.get("/sites/", HTTP_HOST=HOST).status_code, 301)
-        self.assertEqual(self.client.get("/organizations/users/", HTTP_HOST=HOST).status_code, 302)
-        self.assertEqual(self.client.get("/.well-known/openid-configuration", HTTP_HOST=HOST).status_code, 404)
-        self.assertEqual(self.client.get("/local-access/", HTTP_HOST=HOST).status_code, 404)
-        self.assertEqual(self.client.get("/registry/gateways/", HTTP_HOST="localhost").status_code, 404)
-        self.assertEqual(self.client.get("/", HTTP_HOST="localhost").status_code, 302)
-
-    def test_sign_on_at_the_canopy_door_is_the_accounts_login(self):
-        world = World()
-        anonymous = self.client.get("/", HTTP_HOST=HOST)
-        self.assertEqual(anonymous.status_code, 302)
-        self.assertIn("/login/", anonymous["Location"])
-        signed = self.client.post(
-            "/login/", {"email": world.olive.email, "password": PASSWORD}, HTTP_HOST=HOST,
-        )
-        self.assertEqual(signed.status_code, 302)
-        home = self.client.get("/", HTTP_HOST=HOST)
-        self.assertContains(home, "Canopy")
-        agora = self.client.get("/", HTTP_HOST="localhost")
-        self.assertContains(agora, 'title="Users"')
-        self.assertNotContains(agora, "Add gateway")
-
+@override_settings(ALLOWED_HOSTS=[HOST, "localhost", "127.0.0.1"])
+class ShellRegistryTests(TestCase):
     def test_reconciled_registry_renders_in_canopy(self):
         world = World()
         inventory = (
@@ -196,67 +160,34 @@ class DoorTests(TestCase):
         self.assertEqual(reconcile("default", world.acme, inventory, False), (2, 1, 2, 1, 1))
         self.assertEqual(reconcile("default", world.acme, inventory, False), (2, 1, 2, 1, 1))
         self.client.force_login(world.olive)
-        home = self.client.get("/", HTTP_HOST=HOST)
+        home = self.client.get("/observe/", HTTP_HOST=HOST)
         self.assertContains(home, "shell-profile")
         for section, label in (("devices", "old-sensor"), ("twins", "cold-room"), ("sensors", "old-sensor")):
-            self.assertContains(self.client.get(f"/registry/{section}/view", HTTP_HOST=HOST), label)
+            self.assertContains(self.client.get(f"/monitor/telemetry/{section}/", HTTP_HOST=HOST), label)
         self.assertNotContains(home, 'data-app-id="canopy"')
         self.assertContains(home, 'href="/help/user-guide/"')
-        help_page = self.client.get("/application/help/view", HTTP_HOST=HOST)
+        help_page = self.client.get("/help/canopy/", HTTP_HOST=HOST)
         self.assertContains(help_page, "Help · Canopy")
-        self.assertEqual(self.client.get("/.well-known/stemcell-suite.json", HTTP_HOST=HOST).status_code, 404)
-        gateways = self.client.get("/administration/gateways/view", HTTP_HOST=HOST)
+        gateways = self.client.get("/monitor/telemetry/gateways/", HTTP_HOST=HOST)
         self.assertContains(gateways, world.loc_north.name)
         self.assertContains(gateways, "old-gateway")
-        result = self.client.get("/administration/gateways/view", {"q": "missing"}, HTTP_HOST=HOST,
+        result = self.client.get("/monitor/telemetry/gateways/", {"q": "missing"}, HTTP_HOST=HOST,
                                  HTTP_HX_REQUEST="true")
         self.assertNotContains(result, "old-gateway")
         self.assertContains(result, "No gateways found.")
-
-    def test_shared_names_reverse_to_observe_and_legacy_paths_still_open(self):
-        self.assertEqual(reverse("admin_gateways_view", urlconf="apps.canopy.host_urls"), "/monitor/telemetry/gateways/")
-        self.assertEqual(reverse("legacy_admin_gateways_view", urlconf="apps.canopy.host_urls"), "/administration/gateways/view")
-        self.assertEqual(reverse("create_metric", urlconf="apps.canopy.host_urls"), "/configure/telemetry/metrics/add/")
-        self.assertEqual(reverse("legacy_create_metric", urlconf="apps.canopy.host_urls"), "/registry/metrics/")
-        self.assertEqual(reverse("broker", urlconf="apps.canopy.host_urls"), "/observe/connections/broker/")
-        self.assertEqual(reverse("legacy_broker", urlconf="apps.canopy.host_urls"), "/broker/")
-        self.assertEqual(reverse("grafana", urlconf="apps.canopy.host_urls"), "/observe/telemetry/grafana/download/")
-        self.assertEqual(reverse("legacy_grafana", urlconf="apps.canopy.host_urls"), "/grafana/")
-        self.assertEqual(reverse("canopy_registry", args=["devices"], urlconf="apps.canopy.host_urls"), "/monitor/telemetry/devices/")
-        self.assertEqual(reverse("legacy_canopy_registry", args=["devices"], urlconf="apps.canopy.host_urls"), "/registry/devices/view")
-        self.assertEqual(reverse("declare_endpoint", urlconf="apps.canopy.host_urls"), "/control/endpoints/")
-        self.assertEqual(reverse("admin_gateways_view", urlconf="config.urls"), "/monitor/telemetry/gateways/")
-        with self.assertRaises(NoReverseMatch):
-            reverse("legacy_admin_gateways_view", urlconf="config.urls")
-
-        world = World()
-        self.client.force_login(world.olive)
-        for path in (
-            "/",
-            "/administration/gateways/view",
-            "/registry/devices/view",
-            "/broker/",
-            "/observe/",
-            "/monitor/telemetry/gateways/",
-            "/monitor/telemetry/devices/",
-            "/observe/connections/broker/",
-            "/configure/telemetry/metrics/",
-        ):
-            with self.subTest(path=path):
-                self.assertEqual(self.client.get(path, HTTP_HOST=HOST).status_code, 200)
 
     def test_a_site_manager_is_turned_away(self):
         world = World()
         manager = member(world.olive, world.acme, "sam@acme.example", (world.north, "agora.site_manager"))
         self.client.force_login(manager)
-        self.assertEqual(self.client.get("/", HTTP_HOST=HOST).status_code, 403)
+        self.assertEqual(self.client.get("/observe/", HTTP_HOST=HOST).status_code, 403)
         self.assertEqual(services.list_gateways(manager), [])
 
-    def test_the_owner_can_add_a_gateway_from_the_door(self):
+    def test_the_owner_can_add_a_gateway_from_the_shell(self):
         world = World()
         self.client.force_login(world.olive)
         response = self.client.post(
-            "/registry/gateways/",
+            "/observe/registry/gateways/",
             {"location_id": str(world.loc_north.pk), "identifier": "door-gw"},
             HTTP_HOST=HOST,
         )
@@ -267,111 +198,75 @@ class DoorTests(TestCase):
         world = World()
         legacy = member(world.olive, world.acme, "legacy@acme.example", (world.acme_root, "canopy.admin"))
         self.client.force_login(legacy)
-        self.assertEqual(self.client.get("/", HTTP_HOST=HOST).status_code, 403)
+        self.assertEqual(self.client.get("/observe/", HTTP_HOST=HOST).status_code, 403)
         self.assertFalse(services.reachable(legacy))
 
-    def test_the_door_registers_the_in_scope_records_and_delivers_the_bundle(self):
+    def test_the_shell_registers_in_scope_records_and_issues_credentials(self):
         world = World()
         self.client.force_login(world.olive)
         self.assertEqual(self.client.post(
-            "/registry/device-types/", {"key": "meter", "label": "Meter"}, HTTP_HOST=HOST,
+            "/observe/registry/device-types/", {"key": "meter", "label": "Meter"}, HTTP_HOST=HOST,
         ).status_code, 302)
         self.assertEqual(self.client.post(
-            "/registry/gateways/",
+            "/observe/registry/gateways/",
             {"location_id": str(world.loc_north.pk), "identifier": "door-gw"},
             HTTP_HOST=HOST,
         ).status_code, 302)
         gateway = services.list_gateways(world.olive)[0]
         self.assertEqual(self.client.post(
-            "/registry/devices/",
+            "/observe/registry/devices/",
             {"device_type": "meter", "gateway_id": gateway.pk, "identifier": "door-dev", "control_enabled": "on"},
             HTTP_HOST=HOST,
         ).status_code, 302)
         device = services.list_devices(world.olive)[0]
         self.assertEqual(self.client.post(
-            "/registry/twins/",
+            "/observe/registry/twins/",
             {"location_id": str(world.loc_north.pk), "label": "Door twin"},
             HTTP_HOST=HOST,
         ).status_code, 302)
         twin = services.list_twins(world.olive)[0]
         self.assertEqual(self.client.post(
-            "/registry/sensors/",
+            "/observe/registry/sensors/",
             {"device_id": device.pk, "twin_id": twin.pk, "key": "temp"},
             HTTP_HOST=HOST,
         ).status_code, 302)
         self.assertEqual(self.client.post(
-            "/registry/metrics/",
+            "/configure/telemetry/metrics/add/",
             {"device_type": "meter", "key": "temp", "unit": "C"},
             HTTP_HOST=HOST,
         ).status_code, 302)
         self.assertEqual(self.client.post(
-            "/registry/thresholds/",
+            "/observe/health/thresholds/set/",
             {"twin_id": twin.pk, "metric_key": "temp", "lower": "1", "upper": "9"},
             HTTP_HOST=HOST,
         ).status_code, 302)
         self.assertEqual(self.client.post(
-            "/registry/targets/",
+            "/observe/notifications/targets/add/",
             {"tenant_id": str(world.acme.pk), "address": "ops@acme.example"},
             HTTP_HOST=HOST,
         ).status_code, 302)
         threshold = services.list_thresholds(world.olive)[0]
         target = services.list_notification_targets(world.olive)[0]
         self.assertEqual(self.client.post(
-            "/registry/routes/",
+            "/observe/notifications/routing/set/",
             {"threshold_id": threshold.pk, "target_id": target.pk},
             HTTP_HOST=HOST,
         ).status_code, 302)
-        home = self.client.get("/", HTTP_HOST=HOST)
-        detail = self.client.get(f"/registry/twins/{twin.pk}/", HTTP_HOST=HOST)
+        detail = self.client.get(f"/monitor/telemetry/twins/{twin.pk}/", HTTP_HOST=HOST)
         self.assertContains(detail, "door-dev · temp")
-        self.assertContains(home, "ops@acme.example")
-        bundle = self.client.post("/grafana/", HTTP_HOST=HOST)
+        self.assertContains(self.client.get("/health/notifications/targets/", HTTP_HOST=HOST), "ops@acme.example")
+        bundle = self.client.post("/observe/telemetry/grafana/download/", HTTP_HOST=HOST)
         self.assertRedirects(bundle, "/configure/telemetry/metrics/", fetch_redirect_response=False)
         self.assertNotIn("grafana", bundle.get("Content-Type", ""))
-        issued = self.client.post("/registry/credentials/", {"device_id": device.pk}, HTTP_HOST=HOST)
+        issued = self.client.post("/observe/connections/mqtt/issue/", {"device_id": device.pk}, HTTP_HOST=HOST)
         self.assertIn("no-store", issued["Cache-Control"])
         secret = re.search(r'id="issued-secret">([^<]+)', issued.content.decode()).group(1)
-        self.assertNotContains(self.client.get("/", HTTP_HOST=HOST), secret)
+        self.assertNotContains(self.client.get("/configure/conduits/mqtt/", HTTP_HOST=HOST), secret)
         hooked = self.client.post(
-            "/registry/webhooks/", {"device_id": device.pk, "source_key": "plant"}, HTTP_HOST=HOST,
+            "/observe/connections/webhooks/add/", {"device_id": device.pk, "source_key": "plant"}, HTTP_HOST=HOST,
         )
         token = re.search(r'id="issued-secret">([^<]+)', hooked.content.decode()).group(1)
-        self.assertNotContains(self.client.get("/", HTTP_HOST=HOST), token)
-
-    def test_the_door_submits_the_control_schema_and_parameters(self):
-        world = World()
-        self.client.force_login(world.olive)
-        _gateway, device, _twin = _plant(world.olive, world.loc_north)
-        blank = self.client.post(
-            "/control/endpoints/",
-            {
-                "device_id": device.pk, "endpoint_key": "set-point", "parameter_schema": "",
-                "min_tier": "tenant_admin", "ack_timeout_seconds": "30", "active": "on",
-            },
-            HTTP_HOST=HOST,
-        )
-        self.assertContains(blank, "parameter_schema")
-        schema = {"fields": {"setpoint": {"type": "integer", "min": 0, "max": 10}}}
-        declared = self.client.post(
-            "/control/endpoints/",
-            {
-                "device_id": device.pk, "endpoint_key": "set-point",
-                "parameter_schema": json.dumps(schema), "min_tier": "tenant_admin",
-                "ack_timeout_seconds": "30", "active": "on",
-            },
-            HTTP_HOST=HOST,
-        )
-        self.assertEqual(declared.status_code, 302)
-        drafted = self.client.post(
-            "/control/drafts/",
-            {
-                "device_id": device.pk, "endpoint_key": "set-point",
-                "parameters": json.dumps({"setpoint": 4}), "reason": "evening",
-            },
-            HTTP_HOST=HOST,
-        )
-        self.assertEqual(drafted.status_code, 302)
-        self.assertEqual(ControlCommand.objects.get().parameters, {"setpoint": 4})
+        self.assertNotContains(self.client.get("/configure/conduits/webhooks/", HTTP_HOST=HOST), token)
 
 
 class _RollbackSource:
@@ -688,13 +583,13 @@ class ControlTests(TestCase):
         self.assertEqual(stepped.exception.error_class, "step_up_required")
 
 
-@override_settings(CANOPY_HOST=HOST, ALLOWED_HOSTS=[HOST, "localhost", "127.0.0.1"])
+@override_settings(ALLOWED_HOSTS=[HOST, "localhost", "127.0.0.1"])
 class GrafanaRemovalTests(TestCase):
     def test_retired_grafana_urls_redirect_to_metrics(self):
         world = World()
         self.client.force_login(world.olive)
         self.assertFalse(hasattr(services, "generate_grafana"))
-        for path in ("/observe/telemetry/grafana/", "/observe/telemetry/grafana/download/", "/grafana/"):
+        for path in ("/observe/telemetry/grafana/", "/observe/telemetry/grafana/download/"):
             with self.subTest(path=path):
                 response = self.client.get(path, HTTP_HOST=HOST)
                 self.assertRedirects(response, "/configure/telemetry/metrics/", fetch_redirect_response=False)
@@ -808,7 +703,7 @@ class NotificationScopeTests(TestCase):
         self.assertNotIn("pager@globex.example", routed)
 
 
-@override_settings(CANOPY_HOST=HOST, ALLOWED_HOSTS=[HOST, "localhost", "127.0.0.1"])
+@override_settings(ALLOWED_HOSTS=[HOST, "localhost", "127.0.0.1"])
 class TenantLocalEditTests(TestCase):
     """A person who can write two tenants still cannot carry one tenant's registry into the other."""
 
@@ -876,7 +771,7 @@ class TenantLocalEditTests(TestCase):
         )
 
         refused_twin = self.client.post(
-            f"/registry/twins/{twin.pk}/edit",
+            f"/observe/registry/twins/{twin.pk}/edit",
             {
                 "location_id": str(site.pk), "code": "stolen", "label": "Moved",
                 "kind": "tank", "description": "crossed", "active_present": "1", "active": "on",
@@ -900,7 +795,7 @@ class TenantLocalEditTests(TestCase):
         self.assertEqual(ControlCommand.objects.get(pk=command.pk).device_id, device.pk)
 
         refused_device = self.client.post(
-            f"/registry/devices/{device.pk}/edit",
+            f"/observe/registry/devices/{device.pk}/edit",
             {
                 "name": "Stolen meter", "device_type": "meter", "gateway_id": other_gateway.pk,
                 "transport": "mqtt", "offline_timeout_minutes": "5",
@@ -1043,165 +938,7 @@ class CanopyRoleScopeTests(TestCase):
         self.assertNotIn(globex.pk, {tenant.pk for tenant in services.actor_tenants(admin)})
 
 
-_CSRF = re.compile(r'name="csrfmiddlewaretoken" value="([^"]+)"')
-STACK_CANOPY = "canopy.acme.jstem.io"
-STACK_AGORA = "agora.acme.jstem.io"
-BARE_CANOPY = "canopy.jstem.io"
-BARE_AGORA = "agora.jstem.io"
-
-
-def _csrf(response):
-    match = _CSRF.search(response.content.decode())
-    if match is None:
-        raise AssertionError(response.status_code)
-    return match.group(1)
-
-
-def _browser_sends(cookie, host):
-    domain = cookie["domain"].lstrip(".")
-    if not domain:
-        return cookie["origin"] == host
-    return host == domain or host.endswith("." + domain)
-
-
-class Browser:
-    """A client that sends a cookie only when a browser would send it to that host."""
-
-    def __init__(self):
-        self.client = Client(enforce_csrf_checks=True)
-        self._jar = []
-
-    def _send(self, host):
-        self.client.cookies.clear()
-        for cookie in self._jar:
-            if _browser_sends(cookie, host.lower()):
-                self.client.cookies[cookie["key"]] = cookie["value"]
-
-    def _keep(self, response, host):
-        for morsel in response.cookies.values():
-            domain = (morsel["domain"] or "").lower()
-            self._jar = [
-                cookie for cookie in self._jar
-                if not (cookie["key"] == morsel.key and cookie["domain"] == domain)
-            ]
-            self._jar.append({
-                "key": morsel.key, "value": morsel.value, "domain": domain, "origin": host.lower(),
-            })
-
-    def get(self, path, host):
-        self._send(host)
-        response = self.client.get(path, HTTP_HOST=host)
-        self._keep(response, host)
-        return response
-
-    def post(self, path, data, host):
-        self._send(host)
-        response = self.client.post(path, data, HTTP_HOST=host)
-        self._keep(response, host)
-        return response
-
-    def sign_in(self, email, host):
-        page = self.get("/login/", host)
-        return self.post(
-            "/login/",
-            {"email": email, "password": PASSWORD, "csrfmiddlewaretoken": _csrf(page)},
-            host,
-        )
-
-
-@override_settings(
-    CANOPY_HOST=STACK_CANOPY,
-    ALLOWED_HOSTS=[STACK_CANOPY, STACK_AGORA, "localhost", "testserver"],
-    SESSION_COOKIE_DOMAIN=".acme.jstem.io",
-    CSRF_COOKIE_DOMAIN=".acme.jstem.io",
-)
-class SharedSessionTests(TestCase):
-    def test_owner_and_admin_cross_both_doors_and_a_site_manager_does_not(self):
-        world = World()
-        admin = member(world.olive, world.acme, "ada@acme.example", (world.acme_root, "agora.tenant_admin"))
-        manager = member(world.olive, world.acme, "sam@acme.example", (world.north, "agora.site_manager"))
-
-        from_agora = Browser()
-        self.assertEqual(from_agora.sign_in(world.olive.email, STACK_AGORA).status_code, 302)
-        session = next(cookie for cookie in from_agora._jar if cookie["key"] == "sessionid")
-        csrf_cookie = next(cookie for cookie in from_agora._jar if cookie["key"] == "csrftoken")
-        self.assertIn("acme.jstem.io", session["domain"])
-        self.assertIn("acme.jstem.io", csrf_cookie["domain"])
-        canopy = from_agora.get("/administration/gateways/view", STACK_CANOPY)
-        self.assertContains(canopy, "Add gateway")
-        created = from_agora.post(
-            "/registry/gateways/",
-            {
-                "location_id": str(world.loc_north.pk), "identifier": "from-agora", "registry_page": "1",
-                "csrfmiddlewaretoken": _csrf(canopy),
-            },
-            STACK_CANOPY,
-        )
-        self.assertRedirects(created, "/monitor/telemetry/gateways/", fetch_redirect_response=False)
-        gateway, = services.list_gateways(world.olive)
-        self.assertEqual(gateway.identifier, "from-agora")
-        self.assertContains(from_agora.get(created.url + "?q=from-agora", STACK_CANOPY), "from-agora")
-        self.assertNotContains(from_agora.get(created.url + "?q=no-match", STACK_CANOPY), "from-agora")
-        detail = from_agora.get(f"/registry/gateways/{gateway.pk}/", STACK_CANOPY)
-        self.assertContains(detail, gateway.identifier)
-        self.assertContains(detail, world.loc_north.name)
-        for section in ("device-types", "devices", "twins", "sensors"):
-            with self.subTest(section=section):
-                self.assertContains(from_agora.get(f"/registry/{section}/view", STACK_CANOPY), "Manage")
-
-        from_canopy = Browser()
-        self.assertEqual(from_canopy.sign_in(world.olive.email, STACK_CANOPY).status_code, 302)
-        agora = from_canopy.get("/", STACK_AGORA)
-        self.assertContains(agora, 'title="Users"')
-        self.assertNotContains(agora, "Add gateway")
-        self.assertEqual(from_canopy.post(
-            "/logout/", {"csrfmiddlewaretoken": _csrf(agora)}, STACK_AGORA,
-        ).status_code, 302)
-
-        admin_canopy = Browser()
-        self.assertEqual(admin_canopy.sign_in(admin.email, STACK_CANOPY).status_code, 302)
-        self.assertContains(admin_canopy.get("/", STACK_CANOPY), "Canopy")
-        self.assertEqual(admin_canopy.get("/", STACK_AGORA).status_code, 200)
-        admin_agora = Browser()
-        self.assertEqual(admin_agora.sign_in(admin.email, STACK_AGORA).status_code, 302)
-        self.assertEqual(admin_agora.get("/", STACK_CANOPY).status_code, 200)
-
-        turned_away = Browser()
-        self.assertEqual(turned_away.sign_in(manager.email, STACK_AGORA).status_code, 302)
-        self.assertEqual(turned_away.get("/", STACK_CANOPY).status_code, 403)
-        self.assertEqual(turned_away.get("/", STACK_AGORA).status_code, 200)
-        other_way = Browser()
-        self.assertEqual(other_way.sign_in(manager.email, STACK_CANOPY).status_code, 302)
-        self.assertEqual(other_way.get("/", STACK_CANOPY).status_code, 403)
-        self.assertEqual(other_way.get("/", STACK_AGORA).status_code, 200)
-
-
-@override_settings(
-    CANOPY_HOST=BARE_CANOPY,
-    ALLOWED_HOSTS=[BARE_CANOPY, BARE_AGORA, "localhost", "testserver"],
-    SESSION_COOKIE_DOMAIN=None,
-    CSRF_COOKIE_DOMAIN=None,
-)
-class HostOnlySessionTests(TestCase):
-    def test_a_host_only_cookie_does_not_open_the_other_door(self):
-        world = World()
-        from_canopy = Browser()
-        signed = from_canopy.sign_in(world.olive.email, BARE_CANOPY)
-        self.assertEqual(signed.status_code, 302)
-        session = next(cookie for cookie in from_canopy._jar if cookie["key"] == "sessionid")
-        self.assertEqual(session["domain"], "")
-        agora = from_canopy.get("/", BARE_AGORA)
-        self.assertEqual(agora.status_code, 302)
-        self.assertIn("/login/", agora["Location"])
-
-        from_agora = Browser()
-        self.assertEqual(from_agora.sign_in(world.olive.email, BARE_AGORA).status_code, 302)
-        canopy = from_agora.get("/", BARE_CANOPY)
-        self.assertEqual(canopy.status_code, 302)
-        self.assertIn("/login/", canopy["Location"])
-
-
-@override_settings(CANOPY_HOST=HOST, ALLOWED_HOSTS=[HOST, "localhost", "127.0.0.1"])
+@override_settings(ALLOWED_HOSTS=[HOST, "localhost", "127.0.0.1"])
 class ParityEditorTests(TestCase):
     """Tranche 2: twin editor, device facets and transport, Minew list fields."""
 
@@ -1212,7 +949,7 @@ class ParityEditorTests(TestCase):
         services.create_sensor(world.olive, device_id=device.pk, key="temp", twin_id=twin.pk)
         services.create_metric(world.olive, device_type_key="meter", key="temp", unit="C")
         saved = self.client.post(
-            f"/registry/twins/{twin.pk}/edit",
+            f"/observe/registry/twins/{twin.pk}/edit",
             {
                 "location_id": str(world.loc_north.pk), "code": "tank-1", "label": "North tank",
                 "kind": "tank", "description": "Glycol loop", "active_present": "1", "active": "on",
@@ -1220,13 +957,13 @@ class ParityEditorTests(TestCase):
             HTTP_HOST=HOST,
         )
         self.assertRedirects(saved, f"/monitor/telemetry/twins/{twin.pk}/", fetch_redirect_response=False)
-        detail = self.client.get(f"/registry/twins/{twin.pk}/", HTTP_HOST=HOST)
+        detail = self.client.get(f"/monitor/telemetry/twins/{twin.pk}/", HTTP_HOST=HOST)
         self.assertContains(detail, "tank-1")
         self.assertContains(detail, "North tank")
         self.assertContains(detail, "Glycol loop")
         self.assertContains(detail, "dev-1 · temp")
         self.assertEqual(self.client.post(
-            "/registry/thresholds/",
+            "/observe/health/thresholds/set/",
             {
                 "twin_id": twin.pk, "metric_key": "temp", "lower": "1", "upper": "9",
                 "return_detail": "1",
@@ -1238,7 +975,7 @@ class ParityEditorTests(TestCase):
         self.assertContains(detail, "1")
         self.assertContains(detail, "9")
         moved = self.client.post(
-            f"/registry/twins/{twin.pk}/edit",
+            f"/observe/registry/twins/{twin.pk}/edit",
             {
                 "location_id": str(world.loc_south.pk), "code": "tank-1", "label": "North tank",
                 "kind": "tank", "description": "Glycol loop", "active_present": "1", "active": "on",
@@ -1253,7 +990,7 @@ class ParityEditorTests(TestCase):
         gateway, device, twin = _plant(world.olive, world.loc_north)
         family = services.list_device_types(world.olive)[0]
         edited = self.client.post(
-            f"/registry/device-types/{family.pk}/edit",
+            f"/observe/registry/device-types/{family.pk}/edit",
             {
                 "label": "Meter", "role": "sensor", "default_transport": "webhook",
                 "offline_timeout_minutes": "20", "topic_template": "canopy/dev/{identifier}/up",
@@ -1266,7 +1003,7 @@ class ParityEditorTests(TestCase):
         self.assertContains(page, "Webhook")
         self.assertContains(page, "canopy/dev/{identifier}/up")
         saved = self.client.post(
-            f"/registry/devices/{device.pk}/edit",
+            f"/observe/registry/devices/{device.pk}/edit",
             {
                 "name": "North meter", "device_type": "meter", "gateway_id": gateway.pk,
                 "transport": "webhook", "offline_timeout_minutes": "5",
@@ -1281,7 +1018,7 @@ class ParityEditorTests(TestCase):
         self.assertContains(detail, "Gateway facet")
         self.assertContains(detail, "Add sensor facet")
         added = self.client.post(
-            "/registry/sensors/",
+            "/observe/registry/sensors/",
             {
                 "device_id": device.pk, "key": "temp", "twin_id": twin.pk,
                 "return_detail": "1", "detail_pk": device.pk,
@@ -1293,13 +1030,13 @@ class ParityEditorTests(TestCase):
         south = services.create_twin(world.olive, location_id=world.loc_south.pk, label="South twin")
         sensor = services.list_sensors(world.olive)[0]
         refused = self.client.post(
-            f"/registry/devices/{device.pk}/rebind",
+            f"/observe/registry/devices/{device.pk}/rebind",
             {"sensor_id": sensor.pk, "twin_id": south.pk},
             HTTP_HOST=HOST,
         )
         self.assertContains(refused, "location_mismatch", status_code=400)
         narrowed = self.client.post(
-            f"/registry/device-types/{family.pk}/edit",
+            f"/observe/registry/device-types/{family.pk}/edit",
             {
                 "label": "Meter", "role": "gateway", "default_transport": "mqtt",
                 "offline_timeout_minutes": "15", "topic_template": "canopy/dev/{identifier}/up",
@@ -1315,22 +1052,22 @@ class ParityEditorTests(TestCase):
         relay = services.create_device(
             world.olive, device_type_key="relay", gateway_id=gateway.pk, identifier="gw-dev",
         )
-        blocked = self.client.get(f"/registry/devices/{relay.pk}/", HTTP_HOST=HOST)
+        blocked = self.client.get(f"/monitor/telemetry/devices/{relay.pk}/", HTTP_HOST=HOST)
         self.assertContains(blocked, "no sensor facet")
         stolen = self.client.post(
-            f"/registry/devices/{relay.pk}/rebind",
+            f"/observe/registry/devices/{relay.pk}/rebind",
             {"sensor_id": sensor.pk, "twin_id": twin.pk},
             HTTP_HOST=HOST,
         )
         self.assertContains(stolen, "That record is not available.", status_code=400)
         denied = self.client.post(
-            "/registry/sensors/",
+            "/observe/registry/sensors/",
             {"device_id": relay.pk, "key": "temp", "return_detail": "1", "detail_pk": relay.pk},
             HTTP_HOST=HOST,
         )
         self.assertContains(denied, "role_mismatch", status_code=400)
         overlap = self.client.post(
-            "/registry/device-types/",
+            "/observe/registry/device-types/",
             {
                 "key": "other", "label": "Other", "role": "sensor", "default_transport": "mqtt",
                 "offline_timeout_minutes": "15", "topic_template": "canopy/{identifier}/#",
@@ -1351,7 +1088,7 @@ class ParityEditorTests(TestCase):
             world.olive, location_id=world.loc_north.pk, identifier="gw-a",
             hostname="gw-a.lab", zone="Warehouse", name="Alpha",
         )
-        listed = self.client.get("/administration/gateways/view", HTTP_HOST=HOST)
+        listed = self.client.get("/monitor/telemetry/gateways/", HTTP_HOST=HOST)
         self.assertContains(listed, "Hostname")
         self.assertContains(listed, "Last seen")
         self.assertContains(listed, "gw-a.lab")
@@ -1359,15 +1096,15 @@ class ParityEditorTests(TestCase):
         self.assertNotContains(listed, "Export")
         self.assertLess(listed.content.decode().find(">Alpha<"), listed.content.decode().find(">Beta<"))
         flipped = self.client.get(
-            "/administration/gateways/view", {"sort": "zone", "dir": "asc"}, HTTP_HOST=HOST,
+            "/monitor/telemetry/gateways/", {"sort": "zone", "dir": "asc"}, HTTP_HOST=HOST,
         )
         self.assertLess(flipped.content.decode().find(">Beta<"), flipped.content.decode().find(">Alpha<"))
         gateway = services.list_gateways(world.olive)[0]
-        detail = self.client.get(f"/registry/gateways/{gateway.pk}/", HTTP_HOST=HOST)
+        detail = self.client.get(f"/monitor/telemetry/gateways/{gateway.pk}/", HTTP_HOST=HOST)
         self.assertContains(detail, gateway.identifier)
         self.assertNotContains(detail, "Save gateway")
         narrowed = self.client.get(
-            "/administration/gateways/view", {"q": "warehouse", "per_page": "25"},
+            "/monitor/telemetry/gateways/", {"q": "warehouse", "per_page": "25"},
             HTTP_HOST=HOST, HTTP_HX_REQUEST="true",
         )
         self.assertContains(narrowed, "gw-a.lab")
@@ -1388,7 +1125,7 @@ class ParityEditorTests(TestCase):
             world.olive, location_id=world.loc_north.pk, identifier="gw-c",
             hostname="other.example", zone="Warehouse", name="Gamma",
         )
-        listed = self.client.get("/administration/gateways/view", HTTP_HOST=HOST)
+        listed = self.client.get("/monitor/telemetry/gateways/", HTTP_HOST=HOST)
         page = listed.content.decode()
         self.assertIn(
             'hx-include="#registry-table-sort, #registry-table-state input[name=per_page]"', page,
@@ -1397,11 +1134,11 @@ class ParityEditorTests(TestCase):
         self.assertIn('hx-include="#registry-table-state input[name=q], #registry-table-sort"', page)
         self.assertIn('name="sort" value="name"', page)
         self.assertLess(page.find(">Alpha<"), page.find(">Beta<"))
-        others = self.client.get("/registry/device-types/view", HTTP_HOST=HOST)
+        others = self.client.get("/monitor/telemetry/device-types/", HTTP_HOST=HOST)
         self.assertNotContains(others, "registry-table-state")
 
         by_host = self.client.get(
-            "/administration/gateways/view",
+            "/monitor/telemetry/gateways/",
             {"sort": "hostname", "dir": "asc", "per_page": "25"},
             HTTP_HOST=HOST, HTTP_HX_REQUEST="true",
         )
@@ -1411,7 +1148,7 @@ class ParityEditorTests(TestCase):
         self.assertEqual(host_body.count("aria-sort="), 1)
 
         sized = self.client.get(
-            "/administration/gateways/view",
+            "/monitor/telemetry/gateways/",
             {"q": "", "sort": "hostname", "dir": "asc", "per_page": "50"},
             HTTP_HOST=HOST, HTTP_HX_REQUEST="true",
         )
@@ -1420,7 +1157,7 @@ class ParityEditorTests(TestCase):
         self.assertEqual(state, {"q": "", "per_page": "50", "sort": "hostname", "dir": "asc"})
         self.assertNotIn('name="per_page" aria-label', sized_body)
         full_page = self.client.get(
-            "/administration/gateways/view", {"per_page": "50"}, HTTP_HOST=HOST,
+            "/monitor/telemetry/gateways/", {"per_page": "50"}, HTTP_HOST=HOST,
         )
         self.assertContains(full_page, 'value="50" selected')
         self.assertContains(full_page, 'data-variant="filter"')
@@ -1428,7 +1165,7 @@ class ParityEditorTests(TestCase):
         self.assertLess(sized_body.find(">Beta<"), sized_body.find(">Alpha<"))
 
         found = self.client.get(
-            "/administration/gateways/view",
+            "/monitor/telemetry/gateways/",
             {"q": ".lab", "sort": state["sort"], "dir": state["dir"], "per_page": state["per_page"]},
             HTTP_HOST=HOST, HTTP_HX_REQUEST="true",
         )
@@ -1458,7 +1195,7 @@ class ParityEditorTests(TestCase):
             hostname="other.example", name="Other",
         )
         response = self.client.get(
-            "/administration/gateways/view",
+            "/monitor/telemetry/gateways/",
             {"q": "batch", "sort": "name", "dir": "asc", "per_page": "25", "page": "9"},
             HTTP_HOST=HOST, HTTP_HX_REQUEST="true",
         )
@@ -1472,57 +1209,6 @@ class ParityEditorTests(TestCase):
             {"q": "batch", "per_page": "25", "sort": "name", "dir": "asc"},
         )
         self.assertIn("26–26 of 26", body)
-
-
-@skipUnless(find_spec("playwright"), "Playwright is required for the browser regression")
-@override_settings(
-    ALLOWED_HOSTS=["localhost"],
-    CANOPY_HOST="localhost",
-    SESSION_COOKIE_SECURE=False,
-    CSRF_COOKIE_SECURE=False,
-)
-class CanopyHostBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
-    """Signed-in Canopy host: legacy paths still open, and bare names reverse to Observe."""
-
-    def test_legacy_paths_resolve_and_observe_names_reverse(self):
-        from playwright.sync_api import expect, sync_playwright
-
-        legacy = (
-            reverse("legacy_admin_gateways_view", urlconf="apps.canopy.host_urls"),
-            reverse("legacy_canopy_registry", args=["devices"], urlconf="apps.canopy.host_urls"),
-            reverse("legacy_broker", urlconf="apps.canopy.host_urls"),
-        )
-        observe = (
-            reverse("admin_gateways_view", urlconf="apps.canopy.host_urls"),
-            reverse("canopy_registry", args=["devices"], urlconf="apps.canopy.host_urls"),
-            reverse("broker", urlconf="apps.canopy.host_urls"),
-            reverse("home", urlconf="apps.canopy.host_urls"),
-        )
-        self.assertEqual(legacy, ("/administration/gateways/view", "/registry/devices/view", "/broker/"))
-        self.assertEqual(observe[:3], (
-            "/monitor/telemetry/gateways/",
-            "/monitor/telemetry/devices/",
-            "/observe/connections/broker/",
-        ))
-        fixture = World()
-        with sync_playwright() as playwright:
-            browser = playwright.chromium.launch(executable_path=which("google-chrome"), args=["--no-sandbox"])
-            account = browser.new_page()
-            account.goto(self.live_server_url + "/")
-            expect(account).to_have_url(f"{self.live_server_url}/login/?next=/")
-            account.get_by_role("textbox", name="Email").fill(fixture.olive.email)
-            account.locator('input[name="password"]').fill(PASSWORD)
-            account.get_by_role("button", name="Sign in", exact=True).click()
-            expect(account.locator(".shell-sidebar")).to_be_visible()
-            for path in (*legacy, *observe):
-                with self.subTest(path=path):
-                    self.assertEqual(account.goto(f"{self.live_server_url}{path}").status, 200)
-                    expect(account.locator(".shell-sidebar")).to_be_visible()
-            guest = browser.new_page()
-            guest.goto(f"{self.live_server_url}{legacy[0]}")
-            expect(guest.locator('input[name="password"]')).to_be_visible()
-            expect(guest.locator(".shell-sidebar")).to_have_count(0)
-            browser.close()
 
 
 class ObserveGatewayTests(TestCase):

@@ -12,7 +12,7 @@ import warnings
 from pathlib import Path
 from urllib.parse import parse_qs, unquote, urlparse
 
-from config.doors import shared_cookie_domain
+from config.doors import CLOSED_DOOR_HOSTS
 
 BASE_DIR = Path(__file__).resolve().parent.parent
 
@@ -67,14 +67,9 @@ ALLOWED_HOSTS = [
     )
     if h
 ]
-# Empty unless this process is the Canopy door. The app stays installed either way (STD-ARCH-12).
-CANOPY_HOST = os.environ.get("CANOPY_HOST", "").strip().lower().split(":")[0]
-if CANOPY_HOST and CANOPY_HOST not in ALLOWED_HOSTS:
-    ALLOWED_HOSTS.append(CANOPY_HOST)
-
-MOAB_HOST = os.environ.get("MOAB_HOST", "").strip().lower().rstrip(".")
-if MOAB_HOST and MOAB_HOST not in ALLOWED_HOSTS:
-    ALLOWED_HOSTS.append(MOAB_HOST)
+for host in CLOSED_DOOR_HOSTS:
+    if host not in ALLOWED_HOSTS:
+        ALLOWED_HOSTS.append(host)
 
 INSTALLED_APPS = [
     "django.contrib.contenttypes",
@@ -101,7 +96,7 @@ INSTALLED_APPS = [
     "apps.console",
     # The engine tier (engines E2, #86): present only when listed. A kernel-only stack omits it and runs unchanged.
     "apps.workflow",
-    # Canopy (Phase C): twin registry and control drafts. Its door is CANOPY_HOST.
+    # Canopy (Phase C): twin registry and control drafts.
     "apps.canopy",
 ]
 
@@ -128,8 +123,7 @@ if os.environ.get("AGORA_PROCESS_ROLE", "web") == "collector":
     }
 
 MIDDLEWARE = [
-    "apps.moab.middleware.MoabHostMiddleware",
-    "apps.canopy.middleware.CanopyHostMiddleware",
+    "config.doors.ClosedDoorRedirect",
     "config.db_middleware.AgoraDatabaseBoundary",
     "django.middleware.security.SecurityMiddleware",
     "whitenoise.middleware.WhiteNoiseMiddleware",  # serves collectstatic output (CSS, JS, logos) from gunicorn
@@ -269,21 +263,6 @@ AGORA_ISSUER = _issuer(os.environ.get("AGORA_ISSUER", "").strip().rstrip("/"))
 _issuer_host = urlparse(AGORA_ISSUER).hostname
 if _issuer_host and _issuer_host not in ALLOWED_HOSTS:
     ALLOWED_HOSTS.append(_issuer_host)
-
-# One session across agora.<stack>.jstem.io and a module door on that stack (OQ-G1). Local tests stay host-only.
-if MOAB_HOST and MOAB_HOST == _issuer_host:
-    raise RuntimeError("MOAB_HOST must differ from the Agora issuer host.")
-_canopy_cookie_domain = shared_cookie_domain(CANOPY_HOST, _issuer_host or "")
-_moab_cookie_domain = shared_cookie_domain(MOAB_HOST, _issuer_host or "")
-if _canopy_cookie_domain and _moab_cookie_domain and _canopy_cookie_domain != _moab_cookie_domain:
-    raise RuntimeError("CANOPY_HOST and MOAB_HOST must share one session parent with the Agora issuer.")
-if _canopy_cookie_domain:
-    SESSION_COOKIE_DOMAIN = _canopy_cookie_domain
-    CSRF_COOKIE_DOMAIN = _canopy_cookie_domain
-elif _moab_cookie_domain:
-    SESSION_COOKIE_DOMAIN = _moab_cookie_domain
-if CANOPY_HOST:
-    CSRF_TRUSTED_ORIGINS = [f"https://{CANOPY_HOST}"]
 
 OIDC_TOKEN_SECONDS = int(os.environ.get("OIDC_TOKEN_SECONDS", "300"))  # access and ID tokens: minutes, so revocation is prompt
 OIDC_RSA_PRIVATE_KEY = _secret("OIDC_RSA_PRIVATE_KEY")  # generated at deploy time (manage.py generate_oidc_key); `check --deploy` demands it

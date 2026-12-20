@@ -6,21 +6,20 @@ from django.test import TestCase, override_settings
 
 from config.testkit import PASSWORD, World, user
 
-MOAB = "moab.ci.jstem.io"
-AGORA = "agora.ci.jstem.io"
+AGORA = "agora.junglestem.jstem.io"
 
 
-@override_settings(MOAB_HOST=MOAB, ALLOWED_HOSTS=[MOAB, AGORA])
+@override_settings(ALLOWED_HOSTS=[AGORA])
 class DoorTests(TestCase):
     @classmethod
     def setUpTestData(cls):
         cls.world = World()
         cls.guest = user("guest@example.test")
 
-    def get(self, path, host=MOAB):
+    def get(self, path, host=AGORA):
         return self.client.get(path, HTTP_HOST=host)
 
-    def post(self, path, value=None, host=MOAB, **kwargs):
+    def post(self, path, value=None, host=AGORA, **kwargs):
         return self.client.post(path, value or {}, HTTP_HOST=host, **kwargs)
 
     def sign_in(self):
@@ -36,15 +35,15 @@ class DoorTests(TestCase):
             self.assertEqual(self.get(path).status_code, 404, path)
             self.assertEqual(self.post(path).status_code, 404, path)
 
-    def test_signing_in_uses_one_instance_session_and_both_mounts_show_the_board(self):
+    def test_signing_in_opens_the_analytics_board(self):
         self.assertEqual(self.sign_in()["Location"], "/")
-        self.assertContains(self.get("/"), "Analytics")
-        self.assertContains(self.get("/monitor/analytics/", host=AGORA), "shell-sidebar")
+        response = self.get("/monitor/analytics/")
+        self.assertContains(response, "Analytics")
+        self.assertContains(response, "shell-sidebar")
 
     def test_signed_in_user_without_access_cannot_enter(self):
         self.client.force_login(self.guest)
-        self.assertEqual(self.get("/").status_code, 403)
-        self.assertEqual(self.get("/monitor/analytics/", host=AGORA).status_code, 403)
+        self.assertEqual(self.get("/monitor/analytics/").status_code, 403)
 
     @override_settings(COMPOSER_API_KEY="test-key", COMPOSER_MODEL="test/model")
     def test_document_board_reopens_without_a_second_provider_call(self):

@@ -17,8 +17,11 @@
     <input type="file" id="logo-input" accept="image/png,.png" hidden>
   </div>
   <ul id="logo-results" class="upload-results" aria-live="polite"></ul>
+  <div class="row" id="logo-restore-row" hidden>
+    <button type="button" id="logo-restore">Use saved logo</button>
+  </div>
   <div id="logo-preview" class="stack"{% if not saved %} hidden{% endif %}>
-    <label>Primary <input type="color" id="logo-primary" value="{{ primary_hex|default:'#156ef5' }}"></label>
+    <label>Primary <input type="color" id="logo-primary" value="{{ primary_hex|default:'#156ef5' }}"{% if not saved %} disabled{% endif %}></label>
     <div class="row">
       <button type="button" id="logo-save" class="primary"{% if not saved %} disabled{% endif %}>Save theme</button>
       <button type="button" id="logo-remove"{% if not saved %} hidden{% endif %}>Remove</button>

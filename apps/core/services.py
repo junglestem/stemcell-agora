@@ -78,13 +78,19 @@ def tenant_logo_bytes(tenant):
 
 
 def save_generated_logo(tenant, primary, light, dark, png=None):
-    """Replace the tenant's generated theme. A PNG, when given, is stored with that theme."""
+    """Replace the tenant's generated theme. A PNG, when given, is stored with that theme.
+
+    A primary-only update changes the theme of a logo that is already saved. It does not create a theme
+    for a company that has no logo row.
+    """
     from django.conf import settings
     from django.db import transaction
 
     from apps.core.models import LogoTheme, TenantLogo
 
     with transaction.atomic(using=settings.AGORA_DB_ALIAS):
+        if png is None and TenantLogo.objects.select_for_update().filter(tenant=tenant).first() is None:
+            raise LogoImageError("Upload a logo before saving its theme.")
         LogoTheme.objects.update_or_create(
             tenant=tenant,
             defaults={"primary": primary, "light": light, "dark": dark},

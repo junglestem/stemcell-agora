@@ -1,6 +1,6 @@
 // Logo upload on the tenant company record. Same drop zone as the Analytics document upload.
 // A successful read previews the accent family on the shell. Save writes that preview only.
-// Choosing another file drops the pending upload until that file's preview succeeds.
+// Choosing another file hides the picker until that file previews, or the owner returns to the saved logo.
 (function () {
   const panel = document.getElementById("logo-panel");
   if (!panel) return;
@@ -13,9 +13,14 @@
   const primary = document.getElementById("logo-primary");
   const save = document.getElementById("logo-save");
   const remove = document.getElementById("logo-remove");
+  const restoreRow = document.getElementById("logo-restore-row");
+  const restore = document.getElementById("logo-restore");
   let ready = null;
   let ticket = 0;
   let deriveTimer = 0;
+  let open = false;
+  let savedPrimary = "";
+  let savedCss = "";
 
   function line(text, tone) {
     results.replaceChildren();
@@ -47,16 +52,24 @@
     document.documentElement.dataset.palette = "logo";
   }
 
+  function bindSave() {
+    const same = open && ready && primary.value.toLowerCase() === ready.primary.toLowerCase();
+    save.disabled = !same;
+  }
+
+  function setPicker(available) {
+    open = available;
+    primary.disabled = !available;
+    preview.hidden = !available;
+    restoreRow.hidden = available || !savedPrimary;
+    bindSave();
+  }
+
   function show(data) {
     apply(data.css);
     primary.value = data.primary_hex;
-    preview.hidden = false;
+    setPicker(true);
     line(data.message, "ok");
-  }
-
-  function bindSave() {
-    const same = ready && primary.value.toLowerCase() === ready.primary.toLowerCase();
-    save.disabled = !same;
   }
 
   function begin() {
@@ -71,22 +84,26 @@
   function accept(data, file) {
     ready = { primary: data.primary_hex, file: file || null };
     show(data);
-    bindSave();
+  }
+
+  function rememberSaved(primaryHex, css) {
+    savedPrimary = primaryHex;
+    if (css) savedCss = css;
   }
 
   async function take(file) {
     if (!file) return;
     const id = begin();
     ready = null;
-    bindSave();
+    setPicker(false);
     line("Reading " + file.name + "…", "ok");
     const form = new FormData();
     form.append("file", file);
     let result = null;
     try { result = await post(panel.dataset.upload, form); } catch (error) { /* offline */ }
     if (!current(id)) return;
-    if (!result) { line("The upload could not be sent.", "error"); bindSave(); return; }
-    if (!result.ok) { line(result.data.error || "The upload failed.", "error"); bindSave(); return; }
+    if (!result) { line("The upload could not be sent.", "error"); setPicker(false); return; }
+    if (!result.ok) { line(result.data.error || "The upload failed.", "error"); setPicker(false); return; }
     accept(result.data, file);
   }
 
@@ -109,12 +126,13 @@
   });
 
   primary.addEventListener("input", () => {
+    if (!open || !ready) return;
     const id = begin();
     const requested = primary.value;
+    const file = ready.file;
     bindSave();
     deriveTimer = setTimeout(async () => {
       if (!current(id)) return;
-      const file = ready && ready.file;
       let result = null;
       try { result = await post(panel.dataset.derive, { primary: requested }); } catch (error) { /* offline */ }
       if (!current(id)) return;
@@ -125,7 +143,7 @@
   });
 
   save.addEventListener("click", async () => {
-    if (!ready) return;
+    if (!open || !ready) return;
     const shot = ready;
     const id = ticket;
     let result = null;
@@ -140,16 +158,31 @@
       }
     } catch (error) { /* offline */ }
     if (!current(id) || ready !== shot) {
-      if (result && result.ok) remove.hidden = false;
+      if (result && result.ok) {
+        remove.hidden = false;
+        rememberSaved(result.data.primary_hex, result.data.css);
+        if (!open) restoreRow.hidden = false;
+      }
       return;
     }
     if (!result) { line("The save could not be sent.", "error"); return; }
     if (!result.ok) { line(result.data.error || "Nothing was saved.", "error"); return; }
     remove.hidden = false;
+    rememberSaved(result.data.primary_hex, result.data.css);
     ready = { primary: result.data.primary_hex, file: shot.file };
     if (primary.value.toLowerCase() === ready.primary.toLowerCase()) show(result.data);
     else line(result.data.message, "ok");
     bindSave();
+  });
+
+  restore.addEventListener("click", () => {
+    if (!savedPrimary) return;
+    begin();
+    ready = { primary: savedPrimary, file: null };
+    primary.value = savedPrimary;
+    if (savedCss) apply(savedCss);
+    setPicker(true);
+    line("The saved logo is showing.", "ok");
   });
 
   remove.addEventListener("click", async () => {
@@ -162,13 +195,17 @@
     delete document.documentElement.dataset.logoTheme;
     const theme = window.AgoraTheme;
     if (theme) document.documentElement.dataset.palette = theme.palette() === "logo" ? "standard" : theme.palette();
-    preview.hidden = true;
     remove.hidden = true;
+    savedPrimary = "";
+    savedCss = "";
     ready = null;
-    bindSave();
+    setPicker(false);
     line(result.data.message, "ok");
   });
 
-  if (!preview.hidden && primary.value) ready = { primary: primary.value, file: null };
-  bindSave();
+  if (!preview.hidden && primary.value) {
+    ready = { primary: primary.value, file: null };
+    rememberSaved(primary.value, document.getElementById("logo-theme")?.textContent || "");
+    setPicker(true);
+  } else setPicker(false);
 })();

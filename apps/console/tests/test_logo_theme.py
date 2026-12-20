@@ -75,8 +75,23 @@ class LogoThemeTests(TestCase):
         self.assertNotIn("Acme Logo", settings)
         self.assertNotIn('value="logo"', settings)
 
+    def test_a_primary_only_save_requires_a_saved_logo(self):
+        refused = self.olive.post(self.record + "logo/save/", json.dumps({"primary": "#226622"}), content_type="application/json")
+        self.assertEqual(refused.status_code, 400)
+        self.assertEqual(refused.json()["error"], "Upload a logo before saving its theme.")
+        self.assertFalse(LogoTheme.objects.filter(tenant=self.w.acme).exists())
+        self.assertFalse(TenantLogo.objects.filter(tenant=self.w.acme).exists())
+        self.assertNotIn("Acme Logo", self.olive.get("/settings/").content.decode())
+
+        self._save_logo("#226622", (46, 140, 30, 255))
+        adjusted = self.olive.post(self.record + "logo/save/", json.dumps({"primary": "#2244cc"}), content_type="application/json")
+        self.assertEqual(adjusted.status_code, 200, adjusted.content)
+        self.assertEqual(LogoTheme.objects.get(tenant=self.w.acme).primary, "#2244cc")
+        self.assertEqual(TenantLogo.objects.filter(tenant=self.w.acme).count(), 1)
+
     def test_save_lists_the_tenant_theme_and_another_tenant_does_not_see_it(self):
-        uploaded = self.olive.post(self.record + "logo/", {"file": SimpleUploadedFile("green.png", png((46, 140, 30, 255)))})
+        green = png((46, 140, 30, 255))
+        uploaded = self.olive.post(self.record + "logo/", {"file": SimpleUploadedFile("green.png", green)})
         self.assertEqual(uploaded.status_code, 200, uploaded.content)
         body = uploaded.json()
         self.assertIn("Preview is on. Save to add Acme Logo to Settings.", body["message"])
@@ -86,7 +101,10 @@ class LogoThemeTests(TestCase):
         self.assertEqual(TenantLogo.objects.count(), 0)
         self.assertIsNone(tenancy.tenant_logo(self.w.acme))
 
-        saved = self.olive.post(self.record + "logo/save/", json.dumps({"primary": body["primary_hex"]}), content_type="application/json")
+        saved = self.olive.post(
+            self.record + "logo/save/",
+            {"primary": body["primary_hex"], "file": SimpleUploadedFile("green.png", green)},
+        )
         self.assertEqual(saved.status_code, 200, saved.content)
         self.assertEqual(saved.json()["label"], "Acme Logo")
         self.assertEqual(LogoTheme.objects.get(tenant=self.w.acme).primary, body["primary_hex"])
@@ -121,7 +139,7 @@ class LogoThemeTests(TestCase):
         self.assertNotIn("Acme Logo", self.olive.get("/settings/").content.decode())
 
     def test_a_gray_adjustment_does_not_replace_a_saved_theme(self):
-        self.olive.post(self.record + "logo/save/", json.dumps({"primary": "#226622"}), content_type="application/json")
+        self._save_logo("#226622", (46, 140, 30, 255))
         adjusted = self.olive.post(self.record + "logo/derive/", json.dumps({"primary": "#777777"}), content_type="application/json")
         self.assertEqual(adjusted.status_code, 400)
         self.assertIn("too close to gray", adjusted.json()["error"])
@@ -337,6 +355,84 @@ class LogoThemeBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
         world, _logo = self._run(scenario)
         self.assertFalse(LogoTheme.objects.filter(tenant=world.acme).exists())
         self.assertFalse(TenantLogo.objects.filter(tenant=world.acme).exists())
+
+    def test_rejected_replacement_then_picker_edit_on_an_empty_company(self):
+        """Preview, replace with grayscale, then edit the picker. An empty company gains no theme and no logo."""
+        def scenario(page, expect):
+            saves = []
+            page.on("request", lambda request: saves.append(request.url) if request.method == "POST" and request.url.endswith("/logo/save/") else None)
+            page.evaluate("""() => {
+              const wrapped = window.fetch;
+              window.__deriveCount = 0;
+              window.fetch = (url, init) => {
+                if (init && init.method === "POST" && String(url).endsWith("/logo/derive/")) window.__deriveCount += 1;
+                return wrapped(url, init);
+              };
+            }""")
+            page.evaluate("() => { window.__holdUpload = true; }")
+            page.locator("#logo-input").set_input_files({"name": "gray.png", "mimeType": "image/png", "buffer": png((140, 140, 140, 255))})
+            expect(page.locator("#logo-preview")).to_be_hidden()
+            expect(page.locator("#logo-primary")).to_be_disabled()
+            expect(page.locator("#logo-restore")).to_be_hidden()
+            page.evaluate("""() => {
+              const input = document.getElementById("logo-primary");
+              input.disabled = false;
+              input.value = "#2244cc";
+              input.dispatchEvent(new Event("input", { bubbles: true }));
+            }""")
+            page.evaluate("() => window.__uploads[0].release()")
+            expect(page.locator("#logo-results li")).to_have_class("upload-error")
+            expect(page.locator("#logo-results li")).to_contain_text("no usable color")
+            expect(page.locator("#logo-preview")).to_be_hidden()
+            expect(page.locator("#logo-primary")).to_be_disabled()
+            expect(page.locator("#logo-save")).to_be_disabled()
+            page.evaluate("""() => {
+              const input = document.getElementById("logo-primary");
+              input.disabled = false;
+              input.value = "#115533";
+              input.dispatchEvent(new Event("input", { bubbles: true }));
+            }""")
+            page.evaluate("() => new Promise(resolve => setTimeout(resolve, 350))")
+            self.assertEqual(page.evaluate("() => window.__deriveCount"), 0)
+            expect(page.locator("#logo-save")).to_be_disabled()
+            expect(page.locator("#logo-preview")).to_be_hidden()
+            page.evaluate("""() => {
+              const button = document.getElementById("logo-save");
+              button.disabled = false;
+              button.click();
+            }""")
+            self.assertEqual(saves, [])
+
+        world, _logo = self._run(scenario)
+        self.assertFalse(LogoTheme.objects.filter(tenant=world.acme).exists())
+        self.assertFalse(TenantLogo.objects.filter(tenant=world.acme).exists())
+
+    def test_the_owner_returns_to_the_saved_logo_after_a_rejected_replacement(self):
+        """A saved logo stays put. After a gray replacement the picker stays shut until the owner asks for it back."""
+        def scenario(page, expect):
+            with page.expect_response(lambda response: response.request.method == "POST" and response.url.endswith("/logo/save/")):
+                page.locator("#logo-save").click()
+            expect(page.locator("#logo-remove")).to_be_visible()
+            page.evaluate("() => { window.__holdUpload = true; }")
+            page.locator("#logo-input").set_input_files({"name": "gray.png", "mimeType": "image/png", "buffer": png((140, 140, 140, 255))})
+            expect(page.locator("#logo-preview")).to_be_hidden()
+            expect(page.locator("#logo-primary")).to_be_disabled()
+            expect(page.locator("#logo-restore")).to_be_visible()
+            page.evaluate("() => window.__uploads[0].release()")
+            expect(page.locator("#logo-results li")).to_have_class("upload-error")
+            expect(page.locator("#logo-preview")).to_be_hidden()
+            expect(page.locator("#logo-restore")).to_be_visible()
+            page.locator("#logo-restore").click()
+            expect(page.locator("#logo-preview")).to_be_visible()
+            expect(page.locator("#logo-primary")).to_be_enabled()
+            expect(page.locator("#logo-primary")).to_have_value("#8dc63f")
+            expect(page.locator("#logo-save")).to_be_enabled()
+            expect(page.locator("#logo-restore")).to_be_hidden()
+            expect(page.locator("#logo-results li")).to_contain_text("saved logo")
+
+        world, logo = self._run(scenario)
+        self.assertEqual(LogoTheme.objects.get(tenant=world.acme).primary, "#8dc63f")
+        self.assertEqual(bytes(TenantLogo.objects.get(tenant=world.acme).content), logo)
 
     def test_change_primary_and_save_while_derivation_pending(self):
         """Save during a pending derive commits the previewed primary, and a stale derive does not overwrite a newer one."""

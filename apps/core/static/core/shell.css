@@ -1113,3 +1113,4 @@ details.list-create > summary::-webkit-details-marker { display: none; }
 .upload-results { list-style: none; margin: .6rem 0 0; padding: 0; display: flex; flex-direction: column; gap: .3rem; font-size: .85rem; }
 .upload-results .upload-ok { color: var(--accent); }
 .upload-results .upload-error { color: var(--danger); }
+#logo-preview[hidden], #logo-restore-row[hidden] { display: none; }

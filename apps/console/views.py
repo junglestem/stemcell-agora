@@ -413,7 +413,10 @@ def _accepted_logo(request):
 @tenant_scope
 @require_POST
 def company_logo_save(request, node_id):
-    """Save the generated theme. The logo file is stored only on this request, and only when the owner sends it."""
+    """Save the generated theme. The file is stored when the owner sends it.
+
+    A primary alone updates the theme only when a logo is already saved.
+    """
     _tenant_company(request, node_id)
     png, file_error = _accepted_logo(request)
     if file_error:
@@ -426,7 +429,9 @@ def company_logo_save(request, node_id):
         derived = logo_theme.save_primary(request.tenant, primary, png)
     except NoUsableColor as exc:
         return JsonResponse({"error": str(exc)}, status=400)
-    except (LogoImageError, ValueError, TypeError, AttributeError):
+    except LogoImageError as exc:
+        return JsonResponse({"error": str(exc)}, status=400)
+    except (ValueError, TypeError, AttributeError):
         return JsonResponse({"error": "Choose a color."}, status=400)
     label = logo_theme.theme_label(request.tenant)
     return JsonResponse({**_logo_body(derived, label, f"Saved. {label} is in Settings."), "saved": True})

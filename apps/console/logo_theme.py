@@ -1,12 +1,14 @@
-"""The one generated theme for the deployment's tenant: derived tokens plus the picked primary."""
-from apps.tenancy import services as tenancy
+"""The one generated theme for the deployment's tenant: derived tokens plus the picked primary.
 
-from .logo_color import GRAY_MESSAGE, LOGO_MESSAGE, derive, extract_primary
-from .models import LogoTheme
+The color math stays in apps.core. This module is outside the kernel because it reads the deployment tenant.
+"""
+from apps.core.logo_color import GRAY_MESSAGE, LOGO_MESSAGE, derive, extract_primary, theme_css, theme_label as label_for
+from apps.core.models import LogoTheme
+from apps.tenancy import services as tenancy
 
 
 def theme_label(tenant):
-    return f"{tenant.name} Logo"
+    return label_for(tenant.name)
 
 
 def deployment_style():
@@ -15,7 +17,7 @@ def deployment_style():
     row = LogoTheme.objects.filter(tenant=tenant).first() if tenant is not None else None
     if row is None:
         return "", ""
-    return _css(row), theme_label(tenant)
+    return theme_css(row.light, row.dark), theme_label(tenant)
 
 
 def deployment_has_logo_theme():
@@ -49,8 +51,3 @@ def remove(tenant):
 
 def saved(tenant):
     return LogoTheme.objects.filter(tenant=tenant).first()
-
-
-def _css(row):
-    from .logo_color import theme_css
-    return theme_css(row.light, row.dark)

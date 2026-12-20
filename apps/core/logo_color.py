@@ -15,6 +15,11 @@ MAX_BYTES = 2_000_000
 MAX_PIXELS = 4_000_000
 LOGO_MESSAGE = "This logo has no usable color, so nothing was saved."
 GRAY_MESSAGE = "That color is too close to gray, so nothing was saved."
+
+
+def theme_label(name):
+    """The Settings name for a tenant's generated theme. The same rule for every tenant."""
+    return f"{name} Logo"
 TOKEN_ORDER = ("accent", "accent-hover", "sel-bg", "accent-fill", "accent-fill-hover", "on-accent")
 _HEX = re.compile(r"#[0-9a-fA-F]{6}")
 _PNG = b"\x89PNG\r\n\x1a\n"

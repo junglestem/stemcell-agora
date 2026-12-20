@@ -96,8 +96,8 @@ DISPLAY_THEMES = {"standard": "Standard", "showcase": "Showcase", "editorial": "
 def _palette_keys():
     """Stock keys, plus `logo` only when this deployment's tenant has a generated theme."""
     keys = set(DISPLAY_THEMES)
-    from apps.core.logo_theme import deployment_has_logo_theme
-    if deployment_has_logo_theme():
+    from apps.console import services as console
+    if console.deployment_has_logo_theme():
         keys.add("logo")
     return keys
 

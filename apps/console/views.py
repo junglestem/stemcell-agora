@@ -1,6 +1,6 @@
 """The one management UI, at the root of the stack's subdomain: the stack has one tenant, designated by the FQDN and resolved from
 the deployment (`tenancy.deployment_tenant`), never from the URL (issues #21, #44). There is no platform scope. It writes only through
-`apps.access.services` / `apps.locations.services` / `apps.core.logo_theme`, never to a model.
+`apps.access.services` / `apps.locations.services` / `apps.console.logo_theme`, never to a model.
 
 Controls the viewer's authority does not cover are not rendered at all (the templates test capabilities computed here); the services
 re-check everything, so an absent control is a courtesy, never the protection. A viewer who may not open the tenant gets a 404."""
@@ -27,13 +27,13 @@ from apps.commondata.services import (
     list_capture_health,
     set_capture_mode,
 )
-from apps.core import logo_theme
 from apps.core.logo_color import MAX_BYTES, LogoImageError, NoUsableColor
 from apps.locations import services as locations
 from apps.logs import services as logs
 from apps.tenancy import services as tenancy
 from apps.units import services as units
 
+from . import logo_theme
 from .forms import ContainerEditForm, ContainerForm, CustomerSiteForm, InviteForm, PatternForm, RenameForm, SiteForm, UnitEditForm, UnitForm
 
 

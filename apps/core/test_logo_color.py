@@ -6,9 +6,8 @@ from pathlib import Path
 from django.test import SimpleTestCase
 
 from apps.core.logo_color import (
-    LOGO_MESSAGE, MIN_RATIO, NoUsableColor, contrast, derive, extract_primary, theme_css,
+    LOGO_MESSAGE, MIN_RATIO, NoUsableColor, contrast, derive, extract_primary, theme_css, theme_label,
 )
-from apps.core.logo_theme import theme_label
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -94,7 +93,7 @@ class LogoColorTests(SimpleTestCase):
         self.assertGreater(hue_of(primary), 110)
         self.assertLess(hue_of(primary), 150)
         self._passes(derived)
-        self.assertEqual(theme_label(type("T", (), {"name": "jungleSTEM"})()), "jungleSTEM Logo")
+        self.assertEqual(theme_label("jungleSTEM"), "jungleSTEM Logo")
 
     def test_the_same_primary_derives_the_same_tokens(self):
         self.assertEqual(derive("#8dc63f"), derive("#8DC63F"))

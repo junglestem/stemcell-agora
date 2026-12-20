@@ -148,7 +148,7 @@ TEMPLATES = [
                 "apps.core.context_processors.chrome",
                 "apps.core.context_processors.instance",  # the stack's own name (the login screen shows it)
                 "apps.core.context_processors.favicon",
-                "apps.core.context_processors.logo_theme",
+                "apps.console.context_processors.logo_theme",
                 "apps.console.context_processors.shell",
             ],
         },

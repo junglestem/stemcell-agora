@@ -1,4 +1,5 @@
 import json
+import os
 from uuid import UUID
 
 from django.conf import settings
@@ -6,6 +7,7 @@ from django.core.management.base import BaseCommand, CommandError
 from django.db import connections, transaction
 from psycopg.types.json import Jsonb
 
+from apps.commondata.collector.scope import scope_values
 from apps.commondata.dbroles import require
 
 # Integration key, credential environment names, non-secret setting names, RBAC domain.
@@ -16,8 +18,8 @@ INTEGRATIONS = (
     ("nodered", ("NODERED_USERNAME", "NODERED_PASSWORD"), ("NODERED_URL",), "operations"),
     ("unifi_home", ("UNIFI_HOME_USERNAME", "UNIFI_HOME_PASSWORD", "UNIFI_HOME_API_KEY"), ("UNIFI_HOME_URL",), "operations"),
     ("render", ("RENDER_API_KEY",), ("RENDER_OWNER_ID",), "operations"),
-    ("square", ("SQUARE_ACCESS_TOKEN",), ("SQUARE_ENVIRONMENT",), "finance"),
-    ("plaid", ("PLAID_CLIENT_ID", "PLAID_SECRET", "PLAID_ACCESS_TOKEN"), ("PLAID_ENVIRONMENT",), "finance"),
+    ("square", ("SQUARE_ACCESS_TOKEN",), ("SQUARE_ENVIRONMENT", "SQUARE_LOCATION_IDS"), "finance"),
+    ("plaid", ("PLAID_CLIENT_ID", "PLAID_SECRET", "PLAID_ACCESS_TOKEN"), ("PLAID_ENVIRONMENT", "PLAID_ITEM_ID"), "finance"),
     ("github", ("GITHUB_TOKEN",), (), "operations"),
     ("godaddy", ("GODADDY_API_KEY", "GODADDY_API_SECRET"), (), "operations"),
     ("porkbun", ("PORKBUN_API_KEY", "PORKBUN_SECRET_API_KEY"), (), "operations"),
@@ -36,16 +38,54 @@ DEFAULT_SETTINGS = {
     "GRAFANA_URL": "https://junglestem.grafana.net/",
     "QBO_ENVIRONMENT": "sandbox",
 }
-# Upstream identities known at seed time. A site, account, or Grafana folder chosen per deployment
-# stays {}. The Influx bucket is the one PRISM project known here. GitHub's poller only ever emits
-# the junglestem account, so that account is named here; an empty scope would drop every repository
-# before it is stored. A Grafana binding is "<folder>/PRISM Alerts" or a rule uid. The folder is a
-# title or full path; the poll resolves it to one folder UID before it reads rules. The group name
-# alone matches every airport folder, so it is not seeded. An existing row is not rewritten.
-TARGET_SCOPE = {
-    "github": {"account": ["junglestem"]},
-    "prism": {"project": ["stemcell-moab-prism"]},
+SCOPE_SETTINGS = {
+    "quickbooks": ("account", "QBO_REALM_ID"),
+    "plaid": ("account", "PLAID_ITEM_ID"),
+    "square": ("site", "SQUARE_LOCATION_IDS"),
+    "render": ("account", "RENDER_OWNER_ID"),
+    "prism": ("project", "INFLUX_PRISM_BUCKET"),
 }
+
+
+def bind_scope(key, document, current=None):
+    scope = dict(current or {})
+    if key == "github" and not scope_values(scope, "account"):
+        scope["account"] = ["junglestem"]
+    if key not in SCOPE_SETTINGS:
+        return scope
+    dimension, name = SCOPE_SETTINGS[key]
+    value = document.get(name)
+    if not isinstance(value, str) or not value.strip():
+        return scope
+    existing = scope_values(scope, dimension)
+    if key == "prism":
+        # Preserve Grafana selectors while authorizing the configured Influx bucket.
+        if value not in existing:
+            scope[dimension] = [*existing, value]
+    elif not existing:
+        identities = value.split(",") if key == "square" else [value]
+        identities = list(dict.fromkeys(item.strip() for item in identities if item.strip()))
+        if identities:
+            scope[dimension] = identities
+    return scope
+
+
+def integration_settings(raw):
+    try:
+        values = json.loads(raw)
+    except ValueError as exc:
+        raise CommandError("--integration-settings must be valid JSON") from exc
+    setting_names = {name for _, _, names, _ in INTEGRATIONS for name in names}
+    require(isinstance(values, dict) and values.keys() <= setting_names
+            and all(isinstance(value, str) for value in values.values()),
+            "--integration-settings must map recognized non-secret setting names to strings")
+
+    return values
+
+
+def scope_environment():
+    return {name: os.environ[name] for _, name in SCOPE_SETTINGS.values()
+            if os.environ.get(name, "").strip()}
 
 
 def settings_document(names, values):
@@ -71,26 +111,20 @@ class Command(BaseCommand):
         parser.add_argument("--integration-settings", default="{}", help="JSON object of non-secret setting values by setting name")
 
     def handle(self, *, org_node_id, **options):
-        try:
-            values = json.loads(options["integration_settings"])
-        except ValueError as exc:
-            raise CommandError("--integration-settings must be valid JSON") from exc
-        setting_names = {name for _, _, names, _ in INTEGRATIONS for name in names}
-        require(isinstance(values, dict) and values.keys() <= setting_names
-                and all(isinstance(value, str) for value in values.values()),
-                "--integration-settings must map recognized non-secret setting names to strings")
+        values = scope_environment() | integration_settings(options["integration_settings"])
 
         alias = settings.AGORA_DB_ALIAS
         created = 0
         with transaction.atomic(using=alias), connections[alias].cursor() as cursor:
             for key, credentials, names, domain in INTEGRATIONS:
+                document = settings_document(names, values)
                 cursor.execute("""
                     INSERT INTO public.collector_integration
                         (integration_key, enabled, cadence_seconds, org_node_id, rbac_domain, credential_env, settings,
                          target_scope)
                     VALUES (%s, false, 300, %s, %s, %s, %s, %s)
                     ON CONFLICT (integration_key) DO NOTHING
-                """, (key, org_node_id, domain, list(credentials), Jsonb(settings_document(names, values)),
-                      Jsonb(TARGET_SCOPE.get(key, {}))))
+                """, (key, org_node_id, domain, list(credentials), Jsonb(document),
+                      Jsonb(bind_scope(key, document))))
                 created += cursor.rowcount
         self.stdout.write(f"Created {created} disabled collector integrations")

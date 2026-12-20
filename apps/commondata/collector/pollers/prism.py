@@ -81,7 +81,7 @@ def _influx(http, credentials, settings, now, state_cursor, projects):
     bucket = setting(settings, "INFLUX_PRISM_BUCKET")
     if not _BUCKET.fullmatch(bucket):
         raise PollError("invalid_settings")
-    if projects and bucket not in projects:
+    if bucket not in projects:
         refused = [Record("influx_readings", "window", state="failed", error_class="out_of_scope", scope={"project": bucket})]
         return refused, None, "out_of_scope"
     org = setting(settings, "INFLUX_ORG")

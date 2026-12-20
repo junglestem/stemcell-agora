@@ -813,11 +813,30 @@ class ShellBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
             expect(opener).to_have_text("")
             expect(opener.locator("svg")).to_have_count(1)
             expect(account.locator(".ask-row > #context-tiles + #open-scope + #ask")).to_have_count(1)
-            tag = account.locator("#context-tiles .ctx-tile")
-            expect(opener).to_have_css("background-color", "rgb(255, 255, 255)")
-            expect(opener).to_have_css("border-top-style", "solid")
-            expect(opener).to_have_css("border-top-width", tag.evaluate("tag => getComputedStyle(tag).borderTopWidth"))
-            expect(opener).to_have_css("border-top-left-radius", tag.evaluate("tag => getComputedStyle(tag).borderTopLeftRadius"))
+            html = account.locator("html")
+            initial_theme = html.get_attribute("data-theme")
+            for theme in ("light", "dark"):
+                html.evaluate("(html, theme) => html.dataset.theme = theme", theme)
+                opener.hover()
+                expect(opener).to_have_css("background-color", "rgba(0, 0, 0, 0)")
+                expect(opener).to_have_css("border-top-width", "0px")
+                expect(opener).to_have_css("color", account.locator(".ask-row").evaluate(
+                    "row => getComputedStyle(row).color"
+                ))
+                account.locator("#ask").locator("button, input").first.press("Shift+Tab")
+                expect(opener).to_be_focused()
+                expect(opener).to_have_css("outline-style", "none")
+                self.assertEqual(opener.evaluate(
+                    "button => getComputedStyle(button, '::after').borderBottomWidth"
+                ), "2px")
+                opener.press("Enter")
+                expect(scope).to_be_visible()
+                account.keyboard.press("Escape")
+                expect(scope).to_be_hidden()
+            html.evaluate("""(html, theme) => {
+                if (theme === null) html.removeAttribute('data-theme');
+                else html.dataset.theme = theme;
+            }""", initial_theme)
             size = opener.bounding_box()
             self.assertEqual(size["width"], size["height"])
             for viewport in ({"width": 1280, "height": 800}, {"width": 390, "height": 844}):

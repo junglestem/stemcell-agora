@@ -21,7 +21,9 @@
 .ask-row .ask { flex:1 1 0; max-width:none; margin:0; }
 #clear-board { flex:none; min-height:3.5rem; padding:0 .9rem; border:1px solid var(--line); border-radius:10px; background:var(--panel); color:var(--text); }
 #scope-card { overflow:auto; scrollbar-gutter:stable; }
-.scope-button { flex:none; width:2.75rem; height:2.75rem; display:grid; place-items:center; padding:0; border:var(--context-border) solid #1b242d; border-radius:var(--context-radius); background:#fff; color:#1b242d; }
+.scope-button { position:relative; flex:none; width:2.75rem; height:2.75rem; display:grid; place-items:center; padding:0; border:0; background:none; color:var(--text); }
+.scope-button:focus-visible { outline:none; }
+.scope-button:focus-visible::after { content:""; position:absolute; inset-inline:calc(50% - 10px); bottom:5px; border-bottom:2px solid currentColor; }
 .scope-button svg, .scope-section .shell-chevron svg { width:20px; height:20px; display:block; }
 .scope-section > summary { list-style:none; }
 .scope-section > summary::-webkit-details-marker { display:none; }

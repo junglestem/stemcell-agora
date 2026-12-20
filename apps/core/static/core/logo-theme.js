@@ -94,6 +94,21 @@
     if (css) savedCss = css;
   }
 
+  function offerLogo(label) {
+    // The company record paints #tenant-theme on GET. The logo palette exists only after a save.
+    const select = document.getElementById("tenant-theme");
+    if (!select || !label) return;
+    let option = select.querySelector('option[value="logo"]');
+    if (!option) {
+      option = document.createElement("option");
+      option.value = "logo";
+      const stock = select.querySelector('option[value="junglestem"]');
+      if (stock) stock.insertAdjacentElement("afterend", option);
+      else select.prepend(option);
+    }
+    option.textContent = label;
+  }
+
   async function take(file) {
     if (!file) return;
     const id = begin();
@@ -164,6 +179,7 @@
       if (result && result.ok) {
         remove.hidden = false;
         rememberSaved(result.data.primary_hex, result.data.css);
+        offerLogo(result.data.label);
         if (!open) restoreRow.hidden = false;
       }
       return;
@@ -172,6 +188,7 @@
     if (!result.ok) { line(result.data.error || "Nothing was saved.", "error"); return; }
     remove.hidden = false;
     rememberSaved(result.data.primary_hex, result.data.css);
+    offerLogo(result.data.label);
     ready = { primary: result.data.primary_hex, file: shot.file };
     if (primary.value.toLowerCase() === ready.primary.toLowerCase()) show(result.data);
     else line(result.data.message, "ok");

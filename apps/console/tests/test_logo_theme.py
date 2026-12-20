@@ -308,10 +308,12 @@ FETCH_GATE = """
 class LogoThemeBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
     """The company-record sequences: a rejected replacement saves nothing, and Save follows the latest preview."""
 
-    def _run(self, scenario):
+    def _run(self, scenario, prepare=None):
         from playwright.sync_api import expect, sync_playwright
 
         world = testkit.World()
+        if prepare:
+            prepare(world)
         self.client.force_login(world.olive)
         session = self.client.cookies[settings.SESSION_COOKIE_NAME]
         logo = (Path(__file__).resolve().parents[3] / "apps/core/static/core/img/junglestem-logo.png").read_bytes()
@@ -529,3 +531,72 @@ class LogoThemeBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
         world, logo = self._run(scenario)
         self.assertEqual(LogoTheme.objects.get(tenant=world.acme).primary, "#8dc63f")
         self.assertEqual(bytes(TenantLogo.objects.get(tenant=world.acme).content), logo)
+
+    def test_the_first_save_offers_the_logo_palette_without_a_reload(self):
+        """A jungleSTEM company with no logo gains that palette in the picker as soon as Save succeeds."""
+        ada_session = {}
+
+        def prepare(world):
+            world.acme.slug = "junglestem"
+            world.acme.save(update_fields=["slug"])
+            person = member(world.olive, world.acme, "ada@acme.example", (world.acme_root, "agora.tenant_admin"))
+            ada = Client()
+            ada.force_login(person)
+            ada_session["cookie"] = ada.cookies[settings.SESSION_COOKIE_NAME]
+
+        def see(page, expect, logo):
+            for path in ("/", "/monitor/analytics/"):
+                page.goto(self.live_server_url + path)
+                expect(page.locator("html")).to_have_attribute("data-palette", "junglestem")
+                if logo:
+                    expect(page.locator("html")).to_have_attribute("data-logo-palette", "1")
+                else:
+                    expect(page.locator("html")).not_to_have_attribute("data-logo-palette", "1")
+
+        def scenario(page, expect):
+            expect(page.locator('#tenant-theme option[value="logo"]')).to_have_count(0)
+            self.assertEqual(
+                page.locator("#tenant-theme option").evaluate_all("nodes => nodes.map(node => node.value)"),
+                ["junglestem", "signal", "elevation", "kind"],
+            )
+            with page.expect_response(lambda response: response.request.method == "POST" and response.url.endswith("/logo/save/")) as saved:
+                page.locator("#logo-save").click()
+            self.assertEqual(saved.value.json()["label"], "Acme Logo")
+            expect(page.locator("#tenant-theme")).to_have_value("junglestem")
+            option = page.locator('#tenant-theme option[value="logo"]')
+            expect(option).to_have_count(1)
+            expect(option).to_have_text("Acme Logo")
+            with page.expect_response(lambda response: response.request.method == "POST" and response.url.endswith("/logo/save/")):
+                page.locator("#logo-save").click()
+            expect(option).to_have_count(1)
+            self.assertEqual(
+                page.locator("#tenant-theme option").evaluate_all("nodes => nodes.map(node => node.value)"),
+                ["junglestem", "logo", "signal", "elevation", "kind"],
+            )
+            with page.expect_navigation():
+                page.locator("#tenant-theme").select_option("logo")
+            expect(page.locator("#tenant-theme")).to_have_value("logo")
+            expect(page.locator("html")).to_have_attribute("data-palette", "junglestem")
+            expect(page.locator("html")).to_have_attribute("data-logo-palette", "1")
+
+            guest = page.context.browser.new_context()
+            cookie = ada_session["cookie"]
+            guest.add_cookies([{"name": cookie.key, "value": cookie.value, "url": self.live_server_url}])
+            other = guest.new_page()
+            try:
+                see(other, expect, True)
+                with page.expect_response(lambda response: response.request.method == "POST" and response.url.endswith("/logo/remove/")):
+                    page.locator("#logo-remove").click()
+                expect(page.locator('#tenant-theme option[value="logo"]')).to_have_count(0)
+                expect(page.locator("#tenant-theme")).to_have_value("junglestem")
+                expect(page.locator("html")).to_have_attribute("data-palette", "junglestem")
+                expect(page.locator("html")).not_to_have_attribute("data-logo-palette", "1")
+                see(other, expect, False)
+            finally:
+                guest.close()
+
+        world, _logo = self._run(scenario, prepare)
+        world.acme.refresh_from_db()
+        self.assertEqual(world.acme.theme, "junglestem")
+        self.assertFalse(LogoTheme.objects.filter(tenant=world.acme).exists())
+        self.assertFalse(TenantLogo.objects.filter(tenant=world.acme).exists())

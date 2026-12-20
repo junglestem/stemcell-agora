@@ -206,6 +206,23 @@ class SelectedContextTests(TestCase):
         self.client.post("/logout/", HTTP_HOST=HOST)
         self.client.force_login(self.owner)
         self.assert_open(self.open_board())
+        # One selection, already on the wire. Logout and a board link wait for it; pagehide resends it.
+        single = saved["singleSaveWhileLeaving"]
+        self.assertEqual(single["signOut"]["sources"], ["homeassistant"])
+        self.assertEqual(single["navigate"]["sources"], ["homeassistant"])
+        self.assertFalse(single["signOut"]["keepalive"])
+        self.assertFalse(single["navigate"]["keepalive"])
+        self.assertEqual(single["pagehide"]["sources"], ["homeassistant"])
+        self.assertTrue(single["pagehide"]["keepalive"])
+        self.assertGreater(single["signOut"]["seq"], 0)
+        self.assertGreater(single["pagehide"]["seq"], 0)
+        SelectedContext.objects.filter(owner_sub=str(self.owner.pk)).delete()
+        kept = single["signOut"]
+        self.assertEqual(self.post_context(kept["sources"], seq=kept["seq"]).json(), {"sources": ["homeassistant"]})
+        self.client.post("/logout/", HTTP_HOST=HOST)
+        self.client.force_login(self.owner)
+        self.assert_open(self.open_board(), "homeassistant")
+        self.assert_open(self.open_board("/monitor/analytics/ask/"), "homeassistant")
 
     def test_an_older_save_does_not_replace_the_selection_made_while_leaving(self):
         self.assertEqual(self.post_context(["abos"], seq=20).json(), {"sources": ["abos"]})
@@ -367,6 +384,50 @@ class SelectedContextBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
                 browser.close()
         self.assertEqual(SelectedContext.objects.get(owner_sub=str(self.world.olive.pk)).sources, ["abos"])
 
+    def test_signing_out_while_the_only_save_is_pending_reopens_it(self):
+        from playwright.sync_api import sync_playwright
+
+        with sync_playwright() as playwright:
+            browser, page, pending, expect = self.open_analytics(playwright)
+            try:
+                self.select_home_assistant(page, pending)
+                page.locator(".shell-account > summary").click()
+                page.locator("form[action='/logout/'] button").click(no_wait_after=True)
+                page.wait_for_timeout(300)
+                self.assertEqual(len(pending), 1)
+                self.assertEqual(json.loads(pending[0].request.post_data)["sources"], ["homeassistant"])
+                self.assertIn("/monitor/analytics", page.url)
+                self.complete(pending[0])
+                page.wait_for_url("**/login/**")
+                page.locator("input[name=email]").fill(self.world.olive.email)
+                page.locator("input[name=password]").fill(PASSWORD)
+                page.locator("form.login button[type=submit]").click()
+                page.wait_for_function("() => location.pathname === '/'")
+                page.goto(f"{self.live_server_url}/monitor/analytics/")
+                self.expect_home_assistant(page, expect)
+            finally:
+                browser.close()
+        self.assertEqual(SelectedContext.objects.get(owner_sub=str(self.world.olive.pk)).sources, ["homeassistant"])
+
+    def test_opening_the_board_while_the_only_save_is_pending_reopens_it(self):
+        from playwright.sync_api import sync_playwright
+
+        with sync_playwright() as playwright:
+            browser, page, pending, expect = self.open_analytics(playwright)
+            try:
+                self.select_home_assistant(page, pending)
+                page.locator("a.shell-link[href='/monitor/analytics/']").click(no_wait_after=True)
+                page.wait_for_timeout(300)
+                self.assertEqual(len(pending), 1)
+                self.assertEqual(json.loads(pending[0].request.post_data)["sources"], ["homeassistant"])
+                expect(page.locator("#context-tiles .ctx-label")).to_have_text("Home Assistant")
+                with page.expect_navigation():
+                    self.complete(pending[0])
+                self.expect_home_assistant(page, expect)
+            finally:
+                browser.close()
+        self.assertEqual(SelectedContext.objects.get(owner_sub=str(self.world.olive.pk)).sources, ["homeassistant"])
+
     def test_signing_out_with_a_save_in_flight_reopens_the_latest_selection(self):
         from playwright.sync_api import sync_playwright
 
@@ -390,6 +451,12 @@ class SelectedContextBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
             finally:
                 browser.close()
         self.assertEqual(SelectedContext.objects.get(owner_sub=str(self.world.olive.pk)).sources, ["abos"])
+
+    def select_home_assistant(self, page, pending):
+        page.locator("#open-scope").click()
+        page.locator("#selector-integrations [data-key='homeassistant']").click()
+        self.assertEqual(self.wait_posts(page, pending, 1), 1)
+        page.locator("#scope-card button[aria-label='Close scope']").click()
 
     def queue_abos_over_home_assistant(self, page, pending):
         page.locator("#open-scope").click()
@@ -420,3 +487,8 @@ class SelectedContextBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
         expect(page.locator("#context-tiles .ctx-label")).to_have_text("ABOS")
         expect(page.locator("#scope-baseline")).to_have_attribute("aria-pressed", "true")
         expect(page.locator("#selector-integrations [data-key='homeassistant']")).to_have_attribute("aria-pressed", "false")
+
+    def expect_home_assistant(self, page, expect):
+        expect(page.locator("#context-tiles .ctx-label")).to_have_text("Home Assistant")
+        expect(page.locator("#scope-baseline")).to_have_attribute("aria-pressed", "false")
+        expect(page.locator("#selector-integrations [data-key='homeassistant']")).to_have_attribute("aria-pressed", "true")

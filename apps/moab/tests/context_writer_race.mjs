@@ -66,6 +66,10 @@ function loadPage() {
   });
   vm.createContext(sandbox);
   sandbox.window = sandbox;
+  sandbox.location = {
+    assigned: null,
+    assign(url) { this.assigned = url; },
+  };
   sandbox.document = listen({
     getElementById: (id) => elements.get(id) || null,
     querySelector: (selector) => (selector === 'meta[name="csrf-token"]' ? { content: "token" } : null),
@@ -106,6 +110,25 @@ function loadPage() {
       };
       sandbox.document.dispatchEvent(event);
       return { event, logout };
+    },
+    // A same-tab link, such as the Analytics board, while one save is still on the wire.
+    navigate(href) {
+      sandbox.location.assigned = null;
+      const link = {
+        href,
+        target: "",
+        getAttribute(name) { return name === "href" ? href : null; },
+        hasAttribute() { return false; },
+      };
+      const event = {
+        type: "click",
+        button: 0,
+        target: { closest: (selector) => (selector === "a[href]" ? link : null) },
+        defaultPrevented: false,
+        preventDefault() { this.defaultPrevented = true; },
+      };
+      sandbox.document.dispatchEvent(event);
+      return { event, assigned: () => sandbox.location.assigned };
     },
     succeed(index) {
       const entry = pending[index];
@@ -185,11 +208,66 @@ signedOut.page.succeed(1);
 await drain();
 if (!signedOut.departure.logout.submitted) throw new Error("sign-out did not continue after the latest selection was saved");
 
+// The latest selection is the one already in flight. Leaving must not drop that POST.
+function selectOnce() {
+  const page = loadPage();
+  page.choose(["homeassistant"]);
+  if (page.pending.length !== 1) throw new Error("the only selection was not sent");
+  if (page.pending[0].keepalive) throw new Error("the in-page save was sent with keepalive");
+  if (JSON.stringify(page.pending[0].body.sources) !== JSON.stringify(["homeassistant"])) {
+    throw new Error(JSON.stringify(page.pending[0].body));
+  }
+  return page;
+}
+
+function issuedBody(entry) {
+  return { sources: entry.body.sources, seq: entry.body.seq, keepalive: entry.keepalive };
+}
+
+const signedOutOne = selectOnce();
+const signOutOne = signedOutOne.signOut();
+if (!signOutOne.event.defaultPrevented || signOutOne.logout.submitted) {
+  throw new Error("sign-out continued while its only save was still in flight");
+}
+if (signedOutOne.pending.length !== 1) {
+  throw new Error("sign-out sent another save instead of waiting for the one in flight");
+}
+signedOutOne.succeed(0);
+await drain();
+if (!signOutOne.logout.submitted) throw new Error("sign-out did not continue after the in-flight save");
+
+const navigated = selectOnce();
+const board = navigated.navigate("/monitor/analytics/");
+if (!board.event.defaultPrevented || board.assigned()) {
+  throw new Error("board navigation continued while its only save was still in flight");
+}
+if (navigated.pending.length !== 1) {
+  throw new Error("board navigation sent another save instead of waiting for the one in flight");
+}
+navigated.succeed(0);
+await drain();
+if (board.assigned() !== "/monitor/analytics/") {
+  throw new Error("board navigation did not open the board after the in-flight save");
+}
+
+const hidden = selectOnce();
+hidden.leave();
+if (hidden.pending.length !== 2) throw new Error("leaving the page did not resend the in-flight selection");
+if (!hidden.pending[1].keepalive) throw new Error("the pagehide save was not sent with keepalive");
+if (JSON.stringify(hidden.pending[1].body) !== JSON.stringify(hidden.pending[0].body)) {
+  throw new Error("pagehide changed the selection that was already in flight");
+}
+
 const result = {
   ordering: ordering.applied,
   failedOlder: failedOlder.applied,
   leftWhileSaving: left.issued,
   signedOutWhileSaving: signedOut.issued,
+  singleSaveWhileLeaving: {
+    signOut: issuedBody(signedOutOne.pending[0]),
+    navigate: issuedBody(navigated.pending[0]),
+    pagehide: issuedBody(hidden.pending[1]),
+  },
 };
 const expected = {
   ordering: [["homeassistant"], ["abos"]],

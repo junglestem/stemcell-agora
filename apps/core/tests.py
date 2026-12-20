@@ -117,6 +117,20 @@ class StatTableTests(SimpleTestCase):
         self.assertIn("line-height: var(--leading-14)", signed)
         self.assertNotRegex(shell, r"font-size:\s*\d+px")
         self.assertIn("font-feature-settings:\"tnum\"", base)
+        moab = Path(settings.BASE_DIR, "apps/moab/static/shell/shell.css").read_text()
+        tiles = moab.split("\n.src {", 1)[1].split("}", 1)[0]
+        self.assertIn("font-size:var(--type-12)", tiles)
+        self.assertIn("line-height:var(--leading-12)", tiles)
+        editor = moab.split(".src-edit {", 1)[1].split("}", 1)[0]
+        self.assertIn("font-size:var(--type-12)", editor)
+        self.assertIn("line-height:var(--leading-12)", editor)
+        description = moab.split(".moab-b-card-head p {", 1)[1].split("}", 1)[0]
+        self.assertIn("font-size:var(--type-12)", description)
+        self.assertIn("line-height:var(--leading-12)", description)
+        self.assertNotIn(".82rem", description)
+        header = moab.split(".moab-table th {", 1)[1].split("}", 1)[0]
+        self.assertIn("font-size:var(--dt-th-size)", header)
+        self.assertIn("line-height:var(--leading-14)", header)
 
 
 class PersonInitialTests(SimpleTestCase):

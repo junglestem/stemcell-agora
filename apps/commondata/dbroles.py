@@ -76,6 +76,8 @@ def relation_grants(table):
         give("moab_app", *DML)
     if table in KERNEL:
         give("agora_app", *DML)
+    if table == "tenancy_tenantsettingversion":
+        give("agora_app", "DELETE")
     if table in AUDIT:
         give("agora_app", "SELECT", "INSERT")
     if table in [*FACTS, *REGISTRY, *COLLECTOR_STATE, "telemetry_measurement"]:

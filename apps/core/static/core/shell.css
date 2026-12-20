@@ -118,8 +118,12 @@
   border-color: var(--field-line);
   box-shadow: var(--button-shadow);
 }
-.app-signed-in :is(.page, .shell-detail, .shell-search) button:where(:not([class])):hover {
+.app-signed-in :is(.page, .shell-detail, .shell-search) button:where(:not([class])):hover:not(:disabled) {
   background: var(--elevation-0, var(--bubble));
+}
+.app-signed-in :is(.page, .shell-detail, .shell-search) button:where(.primary, :not([class])):disabled {
+  opacity: .55;
+  cursor: not-allowed;
 }
 .app-signed-in :is(.page, .shell-detail) button.primary {
   min-height: 40px;

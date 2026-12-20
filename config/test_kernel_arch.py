@@ -174,8 +174,8 @@ class PolicyPathTests(SimpleTestCase):
         The only `.delete()` calls are on credentials and bookkeeping: a revoked grant row (the audit entry keeps the history),
         OAuth tokens and authorization grants on deactivation, login-throttle rows, the admin logs' 12-month retention trim (the
         database refuses to delete a log entry any younger), a quantity pattern row (apps.units: application configuration, audited;
-        units and containers are retired, never deleted), and an unreferenced Canopy gateway explicitly deleted through the registry.
-        Moab also deletes cleared or expired
+        units and containers are retired, never deleted), an unreferenced Canopy gateway explicitly deleted through the registry,
+        and audited deletions of Smart Board policy revisions after the permanent original. Moab also deletes cleared or expired
         board state, withdrawn answer votes, owner-deleted document uploads and their staged tables, and the previous generated leaderboard standings."""
         sanctioned = {
             "apps/core/throttle.py": 2,
@@ -183,6 +183,7 @@ class PolicyPathTests(SimpleTestCase):
             "apps/oidc/services.py": 2,
             "apps/logs/services.py": 1,
             "apps/units/services.py": 1,
+            "apps/tenancy/services.py": 1,
             "apps/canopy/services.py": 1,
             "apps/moab/boards/services.py": 2,
             "apps/moab/documents/services.py": 1,

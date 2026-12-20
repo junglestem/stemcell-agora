@@ -556,6 +556,6 @@ body.help-open { overflow:hidden; }
 
 #smart-board-policy { flex:none; margin-block:.75rem; min-width:0; }
 .smart-board-editor-header { display:flex; justify-content:space-between; align-items:center; gap:.5rem; }
-#smart-board-policy button.primary { justify-self:start; }
+.smart-board-policy-actions { display:flex; flex-wrap:wrap; align-items:center; gap:.4rem; }
 #smart-board-policy form { display:grid; grid-template-columns:minmax(0, 1fr); gap:.4rem; margin-block-end:.6rem; }
 #smart-board-policy textarea { width: 100%; resize: vertical; }

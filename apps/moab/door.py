@@ -19,6 +19,10 @@ monitor_routes = [
     path("monitor/analytics/ask/vote", entry.require_entry(query_views.vote), name="vote"),
     legacy_path("orient/ask/vote", "shell:vote"),
     path("monitor/analytics/smart-board-policy", entry.require_entry(smart_board.editor), name="smart_board_policy"),
+    path(
+        "monitor/analytics/smart-board-policy/<int:version>/delete",
+        entry.require_entry(smart_board.delete_revision), name="smart_board_policy_delete",
+    ),
     path("monitor/analytics/rerun", entry.require_entry(query_views.rerun), name="rerun"),
     legacy_path("orient/boards/rerun", "shell:rerun"),
     path("monitor/pinned-views/pins", entry.require_entry(query_views.pin_create), name="pin_create"),

@@ -1,9 +1,11 @@
 """Analytics view preferences and the tenant's generation-policy editor."""
+from django.conf import settings
 from django.core.exceptions import PermissionDenied
+from django.db import transaction
 from django.http import Http404
 from django.shortcuts import render
 from django.views.decorators.cache import never_cache
-from django.views.decorators.http import require_http_methods
+from django.views.decorators.http import require_http_methods, require_POST
 
 from apps.access import services as access
 from apps.tenancy import services as tenancy
@@ -47,11 +49,37 @@ def editor(request):
         if not version.isascii() or not version.isdecimal() or len(version) > 9:
             raise Http404
         selected = versions.filter(version=int(version)).first()
+    return _render_editor(request, versions, current, selected, text=text, error=error, saved=saved)
+
+
+def _render_editor(request, versions, current, selected, *, text="", error=None, saved=None, deleted=None):
     if selected is None:
         raise Http404
     return render(request, "shell/_smart_board_policy.html", {
         "current": current.version, "selected": selected.version,
         "text": text if error else selected.text, "error": error, "saved": saved,
         "versions": versions.values("version", "created_at"),
-        "max_length": MAX_POLICY_LENGTH,
+        "max_length": MAX_POLICY_LENGTH, "deleted": deleted,
     })
+
+
+@never_cache
+@require_POST
+@transaction.atomic(using=settings.AGORA_DB_ALIAS)
+def delete_revision(request, version):
+    tenant = tenancy.deployment_tenant()
+    if not access.is_tenant_operator(request.user, tenant) or version < 2:
+        raise PermissionDenied
+    if not tenancy.delete_smart_board_revision(tenant, version):
+        raise Http404
+    access.record_audit(
+        "smart_board_policy.delete", actor=request.user, tenant=tenant, detail={"version": version},
+    )
+    versions = tenancy.setting_versions(tenant, tenancy.SMART_BOARD_POLICY)
+    current = versions.first()
+    selected = request.POST.get("selected", "")
+    if selected.isascii() and selected.isdecimal() and len(selected) <= 9:
+        selected = versions.filter(version=int(selected)).first()
+    else:
+        selected = None
+    return _render_editor(request, versions, current, selected or current, deleted=version)

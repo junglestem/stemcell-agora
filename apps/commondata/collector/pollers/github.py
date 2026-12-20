@@ -1,9 +1,12 @@
-"""Read-only GitHub poll for the six factory repositories.
+"""Read-only GitHub poll for every repository the token can access.
 
-Check state comes from the Actions jobs API. ``/check-runs`` is never called. A repository that
-fails is recorded on its own; the others are still staged. Open pulls are one page. Closed pulls
-are walked until the ten newest merges are proven or ten pages are read. Every row is bound to
-the owner in the repository path. A payload ``owner.login`` that names someone else is rejected.
+The token is listed each cycle (``/user/repos``, every page). That list is the only set polled.
+Named checks apply to the factory repositories that declare them; every other repository is read
+with no named-check set. Check state comes from the Actions jobs API. ``/check-runs`` is never
+called. A repository that fails is recorded on its own; the others are still staged. Open pulls
+are one page. Closed pulls are walked until the ten newest merges are proven or ten pages are
+read. Every row is bound to the owner in the repository path. A payload ``owner.login`` that
+names someone else is rejected.
 """
 from apps.commondata.collector.errors import PollError
 from apps.commondata.collector.stage import Outcome, Record
@@ -13,14 +16,12 @@ from .common import require_credentials
 API = "https://api.github.com"
 MERGE_PAGES = 10
 RECENT_MERGES = 10
+REPO_PAGE = 100
 FACTORY_FIVE = ("contracts", "tests", "sec-gitleaks", "sec-pip-audit", "sec-semgrep")
-REPO_CHECKS = {
-    "junglestem/jstem-devops": (),
+# Check names for the two factory repositories that declare them. Not a list of what is polled.
+NAMED_CHECKS = {
     "junglestem/stemcell-canopy": FACTORY_FIVE,
     "junglestem/stemcell-moab": FACTORY_FIVE,
-    "junglestem/jstem-busops": (),
-    "junglestem/canopy": (),
-    "junglestem/prism": (),
 }
 
 
@@ -35,9 +36,9 @@ def poll(credentials, settings, *, now, timeout, state_cursor, http, sleep=None,
     records = []
     failed = False
     error_class = None
-    for repo, checks in REPO_CHECKS.items():
+    for repo in _accessible_repos(http, headers):
         try:
-            repo_records, repo_failed, repo_error = _repo(http, headers, repo, checks)
+            repo_records, repo_failed, repo_error = _repo(http, headers, repo, NAMED_CHECKS.get(repo, ()))
         except PollError as exc:
             slug = repo.split("/", 1)[1]
             records.append(Record(
@@ -49,6 +50,48 @@ def poll(credentials, settings, *, now, timeout, state_cursor, http, sleep=None,
         if repo_failed:
             failed, error_class = True, repo_error or error_class
     return Outcome(records, failed=failed, error_class=error_class)
+
+
+def _accessible_repos(http, headers):
+    """Every repository this token can read, across every page of ``/user/repos``."""
+    found = []
+    seen = set()
+    page = 1
+    while True:
+        batch = _get(
+            http, headers, "/user/repos",
+            per_page=REPO_PAGE, page=page, affiliation="owner,collaborator,organization_member",
+            sort="full_name", direction="asc",
+        )
+        if not isinstance(batch, list):
+            raise PollError("invalid_response")
+        fresh = []
+        for item in batch:
+            name = _full_name(item)
+            if name in seen:
+                continue
+            seen.add(name)
+            fresh.append(name)
+        if batch and not fresh:
+            raise PollError("invalid_response")
+        found.extend(fresh)
+        if len(batch) < REPO_PAGE:
+            return found
+        page += 1
+
+
+def _full_name(item):
+    if not isinstance(item, dict):
+        raise PollError("invalid_response")
+    name = item.get("full_name")
+    if not isinstance(name, str) or name.count("/") != 1:
+        raise PollError("invalid_response")
+    owner, repo = name.split("/", 1)
+    if not owner or not repo or not owner.strip(".") or not repo.strip("."):
+        raise PollError("invalid_response")
+    if any(character in name for character in "\\?#% \t\r\n"):
+        raise PollError("invalid_response")
+    return name
 
 
 def _repo(http, headers, repo, checks):

@@ -34,7 +34,6 @@ INTEGRATIONS = (
     ("cpanel", ("CPANEL_TOKEN",), ("CPANEL_HOST", "CPANEL_USER"), "operations"),
 )
 DEFAULT_SETTINGS = {
-    "INFLUX_PRISM_BUCKET": "stemcell-moab-prism",
     "GRAFANA_URL": "https://junglestem.grafana.net/",
     "QBO_ENVIRONMENT": "sandbox",
 }
@@ -43,8 +42,10 @@ SCOPE_SETTINGS = {
     "plaid": ("account", "PLAID_ITEM_ID"),
     "square": ("site", "SQUARE_LOCATION_IDS"),
     "render": ("account", "RENDER_OWNER_ID"),
-    "prism": ("project", "INFLUX_PRISM_BUCKET"),
 }
+# The pre-#239 project value. It matches no Grafana folder. Seed does not write it, and
+# reconcile removes it from project scope instead of authorizing an Influx read.
+LEGACY_PRISM_BUCKET = "stemcell-moab-prism"
 # junglestem.grafana.net airport folders, enumerated Dec 20, 2026. The poller binds
 # "<folder>/<group>", and every airport folder reuses the group "PRISM Alerts", so the
 # folder UID is the stable half. GrafanaCloud (G9n53gO4z) and PRISM Dashboards
@@ -83,23 +84,28 @@ def bind_scope(key, document, current=None):
     return scope
 
 
-def _bind_prism_scope(scope, document):
-    """Airport alert groups, plus the configured Influx bucket when one is set.
+def _prism_buckets(document):
+    """Bucket names that are not Grafana selectors and must not stay in project scope."""
+    dropped = {LEGACY_PRISM_BUCKET}
+    bucket = document.get("INFLUX_PRISM_BUCKET") if isinstance(document, dict) else None
+    if isinstance(bucket, str) and bucket.strip():
+        dropped.add(bucket.strip())
+    return dropped
 
-    An existing selector is kept, including one an operator already wrote. The bucket
-    is not a Grafana folder. Missing groups are appended, so a second reconcile does
-    not duplicate them. Groups are added even when the bucket setting is absent.
+
+def _bind_prism_scope(scope, document):
+    """Nine airport alert groups. The Influx bucket is not a project binding.
+
+    A Grafana selector already on the row is kept. The legacy bucket and any configured
+    bucket are removed, so a bucket-only row becomes the groups and a second reconcile
+    does not put the bucket back. Missing groups are appended and are not duplicated.
     """
-    dimension, name = SCOPE_SETTINGS["prism"]
-    existing = scope_values(scope, dimension)
+    dropped = _prism_buckets(document)
+    existing = [value for value in scope_values(scope, "project") if value not in dropped]
     additions = [group for group in PRISM_ALERT_GROUPS if group not in existing]
-    bucket = document.get(name)
-    if isinstance(bucket, str):
-        bucket = bucket.strip()
-        if bucket and bucket not in existing and bucket not in additions:
-            additions.append(bucket)
-    if additions:
-        scope[dimension] = [*existing, *additions]
+    project = [*existing, *additions]
+    if project != scope_values(scope, "project"):
+        scope["project"] = project
     return scope
 
 

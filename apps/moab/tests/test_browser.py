@@ -343,6 +343,40 @@ class ShellBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
             }""")
             self.assertGreater(contained, 0.25)
 
+            # A later ordinary answer scrolls, even though the earlier stage stays mounted.
+            served["ask"] = {"board": {"title": "Follow-up note"}}
+            question.fill("Follow-up note")
+            question.press("Enter")
+            follow = page.get_by_role("heading", name="Follow-up note", exact=True)
+            expect(follow).to_be_visible()
+            self.assertGreaterEqual(page.locator("#thread .board-stage").count(), 1)
+            self.assertEqual(page.locator("#thread .board-stage-active").count(), 0)
+            page.locator("#thread .board-stage").evaluate("el => el.style.minHeight = '160vh'")
+            scrolled = page.evaluate("""() => {
+                const region = document.querySelector("#analytics-results");
+                const thread = document.querySelector("#thread");
+                const heading = [...region.querySelectorAll("h3")].find((node) => node.textContent === "Follow-up note");
+                const before = region.scrollTop;
+                const delta = heading.getBoundingClientRect().top - region.getBoundingClientRect().top;
+                region.scrollTop += delta;
+                const box = heading.getBoundingClientRect();
+                const pane = region.getBoundingClientRect();
+                return {
+                    region: getComputedStyle(region).overflowY,
+                    thread: getComputedStyle(thread).overflowY,
+                    moved: region.scrollTop !== before,
+                    taller: region.scrollHeight > region.clientHeight + 8,
+                    seen: box.top >= pane.top - 1 && box.bottom <= pane.bottom + 1,
+                };
+            }""")
+            self.assertEqual(scrolled["region"], "auto")
+            self.assertNotEqual(scrolled["thread"], "hidden")
+            self.assertTrue(scrolled["taller"])
+            self.assertTrue(scrolled["moved"])
+            self.assertTrue(scrolled["seen"])
+            page.locator("#thread .board-stage").evaluate("el => el.style.minHeight = ''")
+            page.locator("#analytics-results").evaluate("el => { el.scrollTop = 0; }")
+
             # A pinned view's present mode is the kiosk: fullscreen, no composer, optional page rotation.
             page.locator("#open-scope").click()
             scope = page.locator("#scope-card")

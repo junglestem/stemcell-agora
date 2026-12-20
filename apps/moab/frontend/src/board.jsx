@@ -8,7 +8,7 @@ import { Coverage, Provenance, Spark, chartDatum, fmt, niceCeil, pieGeometry, re
 import { aggregate, cellText, choices, displayDate, figure, grouped, ranking, slices, sortRows, TABLE_PAGE, timeSeries, totals, trend } from "./datasets.js";
 import { EmptyState, noData, noRows } from "./empty-state.jsx";
 import { activeCount, clearPatch, picks } from "./controls.js";
-import { CANONICAL_PAGE_ROWS, boardUnits, groupsFor, pageUnits, rowsThatFit } from "./stage.js";
+import { CANONICAL_PAGE_ROWS, boardUnits, groupsFor, pageUnits, rowsForStage } from "./stage.js";
 
 const nodes = (list) => (Array.isArray(list) ? list : []).filter((n) => n && n.props);
 const propsOf = (list) => nodes(list).map((n) => n.props);
@@ -108,19 +108,19 @@ function Dashboard({ props }) {
     if (!board) return undefined;
     const measure = () => {
       let reserved = 16;
-      for (const selector of [".moab-b-filterbar", ".moab-b-active", ".board-pager"]) {
+      for (const selector of [".moab-b-filterbar", ".moab-b-active"]) {
         const node = board.querySelector(selector);
         if (node) reserved += node.offsetHeight;
       }
       board.querySelectorAll(".moab-b-pages .moab-b-section-head").forEach((node) => { reserved += node.offsetHeight; });
-      const fit = rowsThatFit(board.clientHeight, reserved);
+      const fit = rowsForStage(board.clientHeight, reserved, units.length);
       setRowsPerPage((current) => (current === fit ? current : fit));
     };
     measure();
     const observer = new ResizeObserver(measure);
     observer.observe(board);
     return () => observer.disconnect();
-  }, [layout.pages, layout.index]);
+  }, [layout.pages, layout.index, units.length]);
 
   return (
     <div className="moab-board" data-board="" data-pages={layout.pages} data-page={layout.index + 1} data-rows-per-page={rowsPerPage} ref={boardRef}>

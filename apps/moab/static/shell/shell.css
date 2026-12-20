@@ -247,37 +247,39 @@
 .moab-b-badge { display:inline-block; padding:.02rem .5rem; border-radius:var(--dt-chip-rad); font-size:.78rem; border:1px solid var(--dt-edge); background:color-mix(in srgb, var(--dt-accent) var(--dt-chip-mix), transparent); }
 .moab-b-cellbar { display:inline-flex; align-items:center; gap:.5rem; justify-content:flex-end; } .moab-b-cellbar .moab-dbar-track { width:5rem; }
 .moab-b-pager { display:flex; align-items:center; justify-content:flex-end; gap:.6rem; font-size:.8rem; }
-/* A dashboard fills the Analytics pane (#202). Overflow is another page, not a longer scroll.
+/* A dashboard fills the Analytics pane (#202) only while it is the active answer (.board-stage-active).
+   A retained earlier stage must not freeze the conversation: a later ordinary answer still scrolls.
    Fullscreen (and the fallback present class) is a 16:9 stage; the contained board keeps the pane's own shape.
    The pager reuses E14: pale chevrons around .list-page-current. Expand and Close are bare glyphs. */
-#analytics-results:has(.board-stage) { overflow: hidden; }
-#analytics-results:has(.board-stage) > #thread:has(.board-stage) {
+#analytics-results:has(.board-stage-active),
+#analytics-results:has(> #pinned-result:not([hidden]) .board-stage) { overflow: hidden; }
+#analytics-results:has(> #thread .board-stage-active) > #thread {
   flex: 1 1 auto; min-height: 0; overflow: hidden; display: flex; flex-direction: column; margin-bottom: 0;
 }
 #analytics-results:has(#pinned-result:not([hidden])) > #thread { display: none; }
 #pinned-result:not([hidden]):has(.board-stage) {
   flex: 1 1 auto; min-height: 0; overflow: hidden; display: flex; flex-direction: column; margin: 0;
 }
-.msg.a.board:has(.board-stage) {
+.msg.a.board:has(.board-stage-active) {
   flex: 1 1 auto; min-height: 0; width: 100%; max-width: none; align-self: stretch;
   display: flex; flex-direction: column; overflow: hidden;
 }
 .board-stage { flex: 1 1 auto; min-height: 0; min-width: 0; display: flex; flex-direction: column; outline: none; }
 .board-stage-frame { position: relative; flex: 1 1 auto; min-height: 0; min-width: 0; display: flex; flex-direction: column; }
-.msg.a.board:has(.board-stage) .canvas,
-.board-stage .canvas, .board-stage .board-view {
+.msg.a.board:has(.board-stage-active) .canvas,
+:is(.board-stage-active, .board-stage:fullscreen, .board-stage.board-stage-present) :is(.canvas, .board-view) {
   flex: 1 1 auto; min-height: 0; min-width: 0; display: flex; flex-direction: column; overflow: hidden;
 }
-.board-stage .moab-board {
+:is(.board-stage-active, .board-stage:fullscreen, .board-stage.board-stage-present) .moab-board {
   flex: 1 1 auto; min-height: 0; min-width: 0; display: flex; flex-direction: column; overflow: hidden;
 }
-.board-stage .moab-b-pages { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; overflow: hidden; gap: var(--dt-gap); }
-.board-stage .moab-b-pages > .moab-b-section {
+:is(.board-stage-active, .board-stage:fullscreen, .board-stage.board-stage-present) .moab-b-pages { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; overflow: hidden; gap: var(--dt-gap); }
+:is(.board-stage-active, .board-stage:fullscreen, .board-stage.board-stage-present) .moab-b-pages > .moab-b-section {
   flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; overflow: hidden;
 }
-.board-stage .moab-b-section > .moab-b-row,
-.board-stage .moab-b-section > .moab-b-kpis { flex: 1 1 0; min-height: 0; }
-.board-stage .moab-b-row[data-height] .moab-b-card { min-height: 0; }
+:is(.board-stage-active, .board-stage:fullscreen, .board-stage.board-stage-present) .moab-b-section > .moab-b-row,
+:is(.board-stage-active, .board-stage:fullscreen, .board-stage.board-stage-present) .moab-b-section > .moab-b-kpis { flex: 1 1 0; min-height: 0; }
+:is(.board-stage-active, .board-stage:fullscreen, .board-stage.board-stage-present) .moab-b-row[data-height] .moab-b-card { min-height: 0; }
 .board-stage .board-expand, .board-stage .board-close { position: absolute; top: 4px; right: 4px; z-index: 3; }
 /* .app-frame .shell-dismiss is the same specificity and loads later, so the hide has to name the frame. */
 .app-frame .board-stage .board-close { display: none; }

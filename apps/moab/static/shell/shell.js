@@ -153,6 +153,13 @@
     for (const stage of root.querySelectorAll(".board-stage")) stage.dispatchEvent(new Event("board-unmount"));
   }
 
+  // The board that fills the pane. A later ordinary answer clears it, so a retained stage
+  // does not keep the conversation from scrolling. A pinned kiosk is its own stage.
+  function activateStage(stage) {
+    for (const node of thread.querySelectorAll(".board-stage-active")) node.classList.remove("board-stage-active");
+    if (stage) stage.classList.add("board-stage-active");
+  }
+
   function mountStage(canvas, { kiosk = false } = {}) {
     if (!canvas || canvas.closest(".board-stage")) return;
     const stage = el("div", "board-stage");
@@ -171,6 +178,8 @@
     stage.append(frame);
     expand.addEventListener("click", () => presentStage(stage));
     close.addEventListener("click", () => dismissStage(stage));
+    if (kiosk) stage.classList.add("board-stage-active");
+    else activateStage(stage);
     stage.addEventListener("pointerdown", (event) => {
       if (event.target.closest("input, textarea, select, button, a, abos-dropdown")) return;
       stage.focus({ preventScroll: true });
@@ -358,6 +367,7 @@
     updateThread(() => {
       slot.replaceWith(a);
       if (payload.shape === "board" && !payload.board) mountStage(canvas);
+      else activateStage(null);
       draw(canvas, payload);
     });
     // The board on screen is the one the viewer's next words may steer (#362, WS10): the newest answer decides, so a question asked after it is about that answer, not about a board further up.

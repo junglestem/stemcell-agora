@@ -6,12 +6,25 @@
 
 export const CANONICAL_PAGE_ROWS = 3;
 export const MIN_ROW_PX = 148;
+// The E14 pager: a 32px chevron inside .list-footer (12px padding each side, 1px top border).
+// Reserved only after a pager-free budget cannot hold every row. Subtracting it whenever the
+// pager happens to be mounted flips a board that sits on the threshold.
+export const BOARD_PAGER_PX = 32 + 12 + 12 + 1;
 
 export function rowsThatFit(height, reserved = 0, minRow = MIN_ROW_PX) {
   if (!height || height <= 0) return CANONICAL_PAGE_ROWS;
   const room = height - reserved;
   if (room <= 0) return 1;
   return Math.max(1, Math.floor(room / minRow));
+}
+
+// How many rows this canvas shows. Fit every row against the pager-free budget first. Reserve
+// the pager only when that budget is short, so mounting the pager cannot shrink the fit and
+// unmounting it cannot grow the fit back.
+export function rowsForStage(height, reserved, rowCount, pager = BOARD_PAGER_PX) {
+  const open = rowsThatFit(height, reserved);
+  if (!rowCount || rowCount <= open) return open;
+  return rowsThatFit(height, reserved + Math.max(0, pager || 0));
 }
 
 export function boardUnits(children) {

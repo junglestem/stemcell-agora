@@ -19,6 +19,50 @@ from config.testkit import PASSWORD, RealCommitTestCase, World
 @skipUnless(find_spec("playwright"), "Playwright is required for the browser regression")
 @override_settings(ALLOWED_HOSTS=["localhost"], SESSION_COOKIE_SECURE=False, CSRF_COOKIE_SECURE=False)
 class ShellBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
+    def test_pinned_views_reuse_scope_icons(self):
+        from playwright.sync_api import expect, sync_playwright
+
+        from apps.moab.boards.models import Pin
+
+        world = World()
+        call_command("seed_collector_config", org_node_id=world.acme_root.pk, verbosity=0)
+        with connections[settings.AGORA_DB_ALIAS].cursor() as cursor:
+            cursor.execute("UPDATE collector_integration SET enabled = true WHERE integration_key = 'github'")
+        pins = [
+            Pin.objects.create(owner_sub=str(world.olive.pk), kind=Pin.INTEGRATION,
+                               title=title, spec_key=title, sources=sources)
+            for title, sources in (("GitHub view", ["github"]), ("ABOS view", []))
+        ]
+        self.client.force_login(world.olive)
+        session = self.client.cookies[settings.SESSION_COOKIE_NAME]
+
+        with sync_playwright() as playwright:
+            browser = playwright.chromium.launch(executable_path=which("google-chrome"), args=["--no-sandbox"])
+            page = browser.new_page()
+            page.context.add_cookies([{"name": session.key, "value": session.value, "url": self.live_server_url}])
+            page.goto(f"{self.live_server_url}/monitor/analytics/")
+            page.locator("#open-scope").click()
+            page.locator("#scope-pins summary").click()
+
+            def check_icons():
+                for pin, selector in zip(pins, ('#selector-integrations [data-key="github"]', '#scope-baseline')):
+                    source = page.locator(f"{selector} img")
+                    icon = page.locator(f'#pinned-views [data-key="{pin.pk}"] img')
+                    expect(icon).to_have_attribute("src", source.get_attribute("src"))
+                    expect(icon).to_have_css("width", "24px")
+                    expect(icon).to_have_css("height", "24px")
+                    expect(icon).to_have_css("filter", source.evaluate("(img) => getComputedStyle(img).filter"))
+                    expect(icon).to_have_js_property("complete", True)
+                    self.assertGreater(icon.evaluate("(img) => img.naturalWidth"), 0)
+
+            check_icons()
+            page.locator("#pinned-views .view").evaluate_all("(views) => views.forEach((view) => view.remove())")
+            page.evaluate("(pins) => MoabPins.sync(pins)", [
+                {"id": pin.pk, "title": pin.title, "sources": pin.sources, "state": "ready"} for pin in pins
+            ])
+            check_icons()
+            browser.close()
+
     def test_analytics_arrows_follow_scope_and_recall_submitted_questions(self):
         from playwright.sync_api import expect, sync_playwright
 

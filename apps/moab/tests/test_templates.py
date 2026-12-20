@@ -122,6 +122,31 @@ class TemplateTests(TestCase):
     def _ask(self, body):
         return self.client.post("/monitor/analytics/ask/query", body, content_type="application/json", HTTP_HOST=HOST)
 
+    def test_save_exact_template_from_single_source_answer(self):
+        self.client.force_login(self.owner)
+        generated = generation.Generation(ok=True, lang=LANG)
+        with (
+            patch("apps.moab.query_views.integrations.generate", return_value=generated),
+            patch("apps.moab.query_views.integrations.payload", return_value={"lang": LANG, "datasets": {}}),
+        ):
+            answer = self._ask({"question": "show status", "integration": "websites", "interaction": "single-source"})
+        self.assertEqual(answer.status_code, 200, answer.content)
+        response = self.client.post(
+            "/monitor/analytics/templates",
+            {
+                "answer": answer.json()["feedback_token"],
+                "interaction": "single-source",
+                "title": "Website status",
+                "binding": templates.EXACT,
+                "audience": [str(self.world.north.pk)],
+            },
+            content_type="application/json",
+            HTTP_HOST=HOST,
+        )
+        self.assertEqual(response.status_code, 201, response.content)
+        saved = templates.current(response.json()["template"]["id"])
+        self.assertEqual(saved.spec["keys"], ["websites"])
+
     def test_edits_append_a_version_and_leave_the_saved_spec(self):
         first = self.save()
         original = json.loads(json.dumps(first.spec))

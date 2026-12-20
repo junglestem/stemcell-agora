@@ -135,6 +135,8 @@ def captured_spec(spec: dict, binding: str) -> dict:
     if not isinstance(lang, str) or not lang.strip() or len(lang) > MAX_LANG:
         raise TemplateError("Open a board to save as a template.")
     keys = spec.get("keys")
+    if isinstance(keys, str) and keys:
+        keys = [keys]
     if not isinstance(keys, list) or not all(isinstance(key, str) and key for key in keys):
         one = spec.get("integration")
         keys = [one] if isinstance(one, str) and one else []

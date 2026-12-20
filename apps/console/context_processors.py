@@ -49,9 +49,6 @@ def shell(request):
             link("Analytics", "shell:index", icon="explore", active=on_shell and named in {
                 "index", "composer", "source", "ask", "rerun",
             }),
-            link("Pinned views", "shell:pinned", icon="dashboard", active=on_shell and named in {
-                "pinned", "pin", "pin_create", "pin_rename", "pin_remove",
-            }),
         ])
     monitor.extend([
         link("Programs", "console:programs"),

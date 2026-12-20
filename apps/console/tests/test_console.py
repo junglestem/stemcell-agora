@@ -118,7 +118,8 @@ class ChromeTests(ConsoleBase):
     def test_legacy_shell_links_keep_queries_and_pin_methods(self):
         bookmarks = {
             "/orient/boards/": "/monitor/analytics/",
-            "/orient/boards/pinned/": "/monitor/pinned-views/",
+            "/orient/boards/pinned/": "/monitor/analytics/",
+            "/monitor/pinned-views/": "/monitor/analytics/",
             "/orient/boards/pins/42": "/monitor/pinned-views/pins/42",
             "/monitor/telemetry/metrics/": "/configure/telemetry/metrics/",
             "/observe/telemetry/metrics/": "/configure/telemetry/metrics/",
@@ -630,12 +631,11 @@ class CompanyAndSiteLinkTests(ConsoleBase):
         sidebar = body[body.index('aria-label="Primary"'):body.index("</aside>")]
         offsets = [sidebar.index(f'title="{label}"') for label in labels]
         self.assertEqual(offsets, sorted(offsets))
-        self.assertLess(sidebar.index('title="Analytics"'), sidebar.index('title="Pinned views"'))
         self.assertLess(sidebar.index('title="Application logs"'), sidebar.index('title="Audit"'))
         self.assertLess(sidebar.index('title="Audit"'), sidebar.index('title="Telemetry"'))
         monitor = next(group for group in body_context["shell_primary"] if group["label"] == "Monitor & Manage")
         self.assertEqual([child["label"] for child in monitor["children"]],
-                         ["Analytics", "Pinned views", "Programs", "Tasks", "Reports", "Logs", "Telemetry"])
+                         ["Analytics", "Programs", "Tasks", "Reports", "Logs", "Telemetry"])
         telemetry = monitor["children"][-1]
         self.assertEqual([child["label"] for child in telemetry["children"]],
                          ["Twins", "Gateways", "Tags", "Sensors", "Devices"])
@@ -775,12 +775,16 @@ class CompanyAndSiteLinkTests(ConsoleBase):
         body = self.html(self.olive_c, "/monitor/analytics/")
         self.assertLess(body.index('id="thread"'), body.index('class="ask-row"'))
         self.assertNotIn('id="scope-select"', body)
-        self.assertIn('class="list-icon-button" id="open-scope" aria-label="Scope"', body)
-        self.assertLess(body.index('id="open-scope"'), body.index('id="thread"'))
+        self.assertEqual(body.count('id="open-scope"'), 1)
+        self.assertNotIn("ABOS data", body)
+        nav = re.search(r'<nav[^>]*class="shell-navigation".*?</nav>', body, re.S).group()
+        self.assertNotIn("pinned views", nav.lower())
         row = body[body.index('class="ask-row"'):body.index('id="clear-board"')]
         self.assertIn('id="ask"', row)
         self.assertIn('id="add-document"', row)
-        self.assertNotIn('id="open-scope"', row)
+        self.assertRegex(row, r'<button type="button" class="scope-button" id="open-scope"[^>]*><svg[^>]*>[\s\S]*?</svg>\s*</button>')
+        self.assertLess(row.index('id="context-tiles"'), row.index('id="open-scope"'))
+        self.assertLess(row.index('id="open-scope"'), row.index('id="ask"'))
         self.assertIn("Clear board", body[body.index('id="clear-board"'):body.index('id="clear-board"') + 80])
         self.assertIn('id="scope-card"', body)
         baseline = re.search(r'<button type="button" id="scope-baseline"[^>]*>', body)
@@ -788,8 +792,11 @@ class CompanyAndSiteLinkTests(ConsoleBase):
         self.assertIn('aria-current="true"', baseline.group(0))
         self.assertIn('aria-pressed="true"', baseline.group(0))
         self.assertIn('src="/static/core/img/suite-agora.png"', body)
-        self.assertIn(">ABOS data<", body)
-        self.assertLess(row.index('id="context-tiles"'), row.index('id="ask"'))
+        self.assertIn(">ABOS<", body)
+        self.assertRegex(body, r'id="selector-integrations"[^>]*>\s*<button type="button" id="scope-baseline"')
+        self.assertIn('<details class="scope-section" id="scope-apps" open>', body)
+        for section in ("documents", "pins"):
+            self.assertIn(f'<details class="scope-section" id="scope-{section}">', body)
         self.assertIn("canopy/registry.css", body)
         self.assertRegex(body, r'<button type="button" class="add" id="add-document" aria-label="Upload documents"')
         self.assertNotIn(">Add document<", body)

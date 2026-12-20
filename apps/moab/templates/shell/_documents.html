@@ -1,8 +1,5 @@
 <section id="documents" class="documents" data-open="true" aria-labelledby="documents-label">
   <div id="documents-panel" class="documents-panel">
-    <div class="list-heading">
-    <h3 class="selector-label" id="documents-label">Documents</h3>
-    </div>
     <div id="documents-files" class="selector-grid doc-grid" data-group="documents" role="group" aria-labelledby="documents-label" tabindex="0">
       {% include "shell/_documents_grid.html" with can_upload=documents.can_upload %}
     </div>

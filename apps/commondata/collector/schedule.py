@@ -8,10 +8,12 @@ cookies issued during the poll join the environment credentials in the persisten
 
 A 429 waits. ``due_at`` is at least the server's ``Retry-After`` or ``RateLimit-Reset``, counted
 from when that failure is recorded, and that wait doubles while the streak continues, instead of
-the row returning at ``cadence_seconds``. Time already spent in the poll does not come out of the
-server's hint. ``rate_limit_per_minute``, when set, is the minimum gap between requests inside
-the cycle. Requests stay serial. ``concurrency_limit`` is a ceiling the poll already meets by
-doing one request at a time; it is not a fan-out.
+the row returning at ``cadence_seconds``. The streak counts throttles this policy has already
+deferred. Failures already on the row, including a production run of 429s retried at cadence, do
+not lengthen the first wait. Time already spent in the poll does not come out of the server's
+hint. ``rate_limit_per_minute``, when set, is the minimum gap between requests inside the cycle.
+Requests stay serial. ``concurrency_limit`` is a ceiling the poll already meets by doing one
+request at a time; it is not a fan-out.
 """
 import inspect
 import json
@@ -31,7 +33,7 @@ from apps.commondata.collector.stage import Outcome, Record, stage_records
 LOAD = """
     SELECT i.integration_key, i.enabled, i.cadence_seconds, i.timeout_seconds, i.credential_env, i.settings,
            i.org_node_id::text, i.rbac_domain, i.public, i.target_scope, i.rate_limit_per_minute,
-           s.due_at, s.cursor, s.consecutive_failures
+           s.due_at, s.cursor, s.consecutive_failures, s.throttle_streak
     FROM public.collector_integration i
     LEFT JOIN public.collector_state s ON s.integration_key = i.integration_key
     ORDER BY i.integration_key
@@ -50,12 +52,17 @@ def throttle_after(error_class, retry_after):
     return None
 
 
-def backoff_seconds(cadence, failures, retry_after):
-    """Cadence for an ordinary failure. A throttle waits at least the server hint, then doubles."""
+def backoff_seconds(cadence, streak, retry_after):
+    """Cadence for an ordinary failure. A throttle waits at least the server hint, then doubles.
+
+    ``streak`` is how many throttles this policy has already deferred in a row. It is zero on a
+    row whose failures predate the policy, so the first handled throttle uses the server wait
+    and the cadence floor. A success or any other outcome clears it.
+    """
     if retry_after is None:
         return cadence
     base = max(int(cadence), int(math.ceil(retry_after)))
-    shift = min(max(int(failures), 1) - 1, 16)
+    shift = min(max(int(streak), 0), 16)
     grown = base * (2 ** shift)
     return min(grown, max(BACKOFF_CAP_SECONDS, base))
 
@@ -122,6 +129,7 @@ def _integration(raw):
         "due_at": raw[11],
         "cursor": _json(raw[12]),
         "failures": raw[13] or 0,
+        "throttle_streak": raw[14] or 0,
         "secrets": [],
     }
 
@@ -256,7 +264,11 @@ def _finish(connection, row, run_id, now, *, completed=None, **fields):
 def _finish_cursor(cursor, row, run_id, now, *, outcome, error_class, failures, success_at, store_success, cursor_value, store_cursor, store_error, staged_observations=None, retry_after=None, completed=None):
     secrets = row.get("secrets") or []
     anchor = _recorded_at(now, completed) if retry_after is not None else now
-    due = anchor + timedelta(seconds=backoff_seconds(row["cadence"], failures, retry_after))
+    streak = int(row.get("throttle_streak") or 0)
+    # The exponent is the policy streak, not consecutive_failures. A pre-policy count stays on
+    # the row for the operator and does not move this due time.
+    next_streak = 0 if retry_after is None else streak + 1
+    due = anchor + timedelta(seconds=backoff_seconds(row["cadence"], streak, retry_after))
     if error_class:
         error_class = guard_text(error_class, secrets) or "redacted"
     if store_cursor:
@@ -269,15 +281,17 @@ def _finish_cursor(cursor, row, run_id, now, *, outcome, error_class, failures, 
     )
     cursor.execute("""
         INSERT INTO public.collector_state
-            (integration_key, due_at, cursor, last_success_at, consecutive_failures, last_error_class)
-        VALUES (%s, %s, %s, %s, %s, %s)
+            (integration_key, due_at, cursor, last_success_at, consecutive_failures, last_error_class,
+             throttle_streak)
+        VALUES (%s, %s, %s, %s, %s, %s, %s)
         ON CONFLICT (integration_key) DO UPDATE SET
             due_at = EXCLUDED.due_at,
             cursor = CASE WHEN %s THEN EXCLUDED.cursor ELSE collector_state.cursor END,
             last_success_at = CASE WHEN %s THEN EXCLUDED.last_success_at ELSE collector_state.last_success_at END,
             consecutive_failures = EXCLUDED.consecutive_failures,
-            last_error_class = CASE WHEN %s THEN EXCLUDED.last_error_class ELSE collector_state.last_error_class END
+            last_error_class = CASE WHEN %s THEN EXCLUDED.last_error_class ELSE collector_state.last_error_class END,
+            throttle_streak = EXCLUDED.throttle_streak
     """, (
         row["key"], due, Jsonb(cursor_value) if cursor_value is not None else None, success_at, failures, error_class,
-        store_cursor, store_success, store_error,
+        next_streak, store_cursor, store_success, store_error,
     ))

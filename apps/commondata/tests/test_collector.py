@@ -389,6 +389,54 @@ class SchedulerTests(TestCase):
                 cursor.execute("SELECT count(*) FROM collector_run WHERE integration_key = 'proxmox'")
                 self.assertEqual(cursor.fetchone()[0], 1)
 
+    def test_an_existing_failure_count_does_not_stretch_the_first_throttle(self):
+        """The jungleSTEM GoDaddy row already has 797 cadence retries of HTTP 429.
+
+        The first throttle this policy handles waits the server hint (the 1399-second
+        window reset), and only later throttles double. The old failure count stays.
+        """
+        self._only("proxmox")
+        with connection.cursor() as cursor:
+            cursor.execute("""
+                INSERT INTO collector_state
+                    (integration_key, due_at, consecutive_failures, last_error_class)
+                VALUES ('proxmox', %s, 797, 'HTTP_429')
+            """, (self.now - timedelta(seconds=300),))
+
+        def poll(credentials, settings, **kwargs):
+            kwargs["http"].request("GET", "https://api.example.test/v1/domains")
+
+        def transport(method, url, **kwargs):
+            return Response(429, b"", {"Retry-After": "1399"})
+
+        registry = {"proxmox": SimpleNamespace(poll=poll)}
+        moment = self.now
+        waits = []
+        with patch.object(socket.socket, "connect", side_effect=AssertionError("unexpected dial-out")):
+            cycle(connection, now=moment, environ={}, registry=registry, transport=transport, completed=lambda: moment)
+            due, failures, _, error = self._state("proxmox")
+            self.assertEqual(error, "HTTP_429")
+            self.assertEqual(failures, 798)
+            self.assertEqual(due, moment + timedelta(seconds=1399))
+            cycle(
+                connection, now=due - timedelta(seconds=1), environ={}, registry=registry,
+                transport=transport, completed=lambda: moment,
+            )
+            self.assertEqual(self._state("proxmox")[0], due)
+            with connection.cursor() as cursor:
+                cursor.execute("SELECT count(*) FROM collector_run WHERE integration_key = 'proxmox'")
+                self.assertEqual(cursor.fetchone()[0], 1)
+            for _ in range(2):
+                moment = due
+                cycle(connection, now=moment, environ={}, registry=registry, transport=transport, completed=lambda: moment)
+                due, failures, _, _ = self._state("proxmox")
+                waits.append(int((due - moment).total_seconds()))
+        self.assertEqual(waits, [2798, 5596])
+        self.assertEqual(failures, 800)
+        with connection.cursor() as cursor:
+            cursor.execute("SELECT throttle_streak FROM collector_state WHERE integration_key = 'proxmox'")
+            self.assertEqual(cursor.fetchone()[0], 3)
+
     def test_repeated_429s_lengthen_the_interval(self):
         self._only("proxmox")
 

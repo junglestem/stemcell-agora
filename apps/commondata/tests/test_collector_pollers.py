@@ -8,7 +8,7 @@ from django.test import SimpleTestCase
 
 from apps.commondata.collector.errors import NotConfigured, PollError
 from apps.commondata.collector.http import Http, Response, status_error, throttle_wait
-from apps.commondata.collector.schedule import backoff_seconds
+from apps.commondata.collector.schedule import BACKOFF_CAP_SECONDS, backoff_seconds
 from apps.commondata.collector.project import guard, guard_text
 from apps.commondata.collector.scope import scope_allows
 from apps.commondata.collector.pollers import (
@@ -72,10 +72,13 @@ class ThrottleTests(SimpleTestCase):
         self.assertIsNone(missed.retry_after)
 
     def test_the_wait_doubles_while_the_throttle_streak_continues(self):
-        self.assertEqual(backoff_seconds(300, 1, None), 300)
+        self.assertEqual(backoff_seconds(300, 0, None), 300)
         self.assertEqual(backoff_seconds(300, 4, None), 300)
-        self.assertEqual([backoff_seconds(300, failures, 600) for failures in (1, 2, 3)], [600, 1200, 2400])
-        self.assertEqual(backoff_seconds(300, 1, 100000), 100000)
+        self.assertEqual([backoff_seconds(300, streak, 600) for streak in (0, 1, 2)], [600, 1200, 2400])
+        self.assertEqual(backoff_seconds(300, 0, 100000), 100000)
+        # The first deferral is streak 0. A pre-policy failure count is not an input.
+        self.assertEqual(backoff_seconds(300, 0, 1399), 1399)
+        self.assertEqual(backoff_seconds(300, 6, 1399), BACKOFF_CAP_SECONDS)
 
     def test_the_client_spreads_calls_across_the_interval(self):
         clock = {"t": 0.0}

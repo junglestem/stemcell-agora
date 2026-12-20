@@ -87,6 +87,13 @@ SURFACES = {
     },
 }
 DOMAINS = {"analytics": "sales_marketing", "plaid": "finance", "quickbooks": "finance", "square": "finance"}
+SCHEMA_NOTES = {
+    "homeassistant": (
+        "Device-related readings are represented by state rows, one per Home Assistant entity. "
+        "Use state for a device overview with entity_id, name (friendly name), and state (current value). "
+        "A physical device can expose multiple entities, and the Home Assistant device registry is not staged.",
+    ),
+}
 TYPES = {"i": "integer", "n": "decimal", "b": "boolean", "s": "string"}
 
 
@@ -195,7 +202,10 @@ def register():
                                 currency_field="currency" if key in {"plaid", "quickbooks"} and
                                 any(field.name == "currency" for field, _ in _fields(spec)) else "")
             for entity, (_, spec) in surface.items()
-        ), notes=("Reads the latest settled observation of each staged record. Freshness varies by record.",))
+        ), notes=(
+            "Reads the latest settled observation of each staged record. Freshness varies by record.",
+            *SCHEMA_NOTES.get(key, ()),
+        ))
         integrations.register(integrations.Integration(
             key=key, display_name=name, domain=DOMAINS.get(key, "devops"),
             description=f"Staged {name} data", schema=schema,

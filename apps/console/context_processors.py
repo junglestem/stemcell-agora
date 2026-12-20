@@ -206,5 +206,25 @@ def shell(request):
         "shell_search": list(paths.values()),
         "shell_current": active,
         "shell_tenant": tenant.name if tenant else None,
+        "shell_logo": _shell_logo(tenant),
         "shell_home": home["url"], "shell_has_moab": moab_visible, "shell_has_canopy": canopy_visible,
     }
+
+
+def _shell_logo(tenant):
+    """The sidebar src for this tenant's uploaded logo. None leaves the sidebar markup without a mark.
+
+    `tenant_logo` is #209's read (#211 displays it). A non-URL, or a script or data URL, is treated as no logo.
+    """
+    if tenant is None:
+        return None
+    logo = tenancy.tenant_logo(tenant)
+    if not isinstance(logo, str):
+        return None
+    logo = logo.strip()
+    if not logo or logo.startswith("//"):
+        return None
+    scheme = logo.split(":", 1)[0].lower() if ":" in logo else ""
+    if scheme and scheme not in {"http", "https"}:
+        return None
+    return logo

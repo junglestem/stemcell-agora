@@ -360,7 +360,9 @@ def company(request, node_id):
     row = logo_theme.saved(request.tenant)
     return render(request, "console/company.html", base_context(
         request, company=node, label=logo_theme.theme_label(request.tenant),
-        saved=row is not None, primary_hex=row["primary"] if row else "",
+        saved=row is not None,
+        logo_stored=logo_theme.stored_file(request.tenant) is not None,
+        primary_hex=row["primary"] if row else "",
         theme_choices=logo_theme.choices(request.tenant),
     ))
 

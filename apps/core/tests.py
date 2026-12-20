@@ -131,6 +131,23 @@ class StatTableTests(SimpleTestCase):
         header = moab.split(".moab-table th {", 1)[1].split("}", 1)[0]
         self.assertIn("font-size:var(--dt-th-size)", header)
         self.assertIn("line-height:var(--leading-14)", header)
+        pinned = moab.split(".selector-views .view {", 1)[1].split("}", 1)[0]
+        self.assertIn("font-size:var(--type-12)", pinned)
+        self.assertIn("line-height:var(--leading-12)", pinned)
+        board_description = moab.split(".board-description {", 1)[1].split("}", 1)[0]
+        self.assertIn("font-size:var(--type-14)", board_description)
+        self.assertIn("line-height:var(--leading-14)", board_description)
+        context = moab.split(".ctx-tile {", 1)[1].split("}", 1)[0]
+        self.assertIn("font-size:var(--type-14)", context)
+        self.assertIn("line-height:var(--leading-14)", context)
+        guide_h4 = moab.split(".guide-system h4 {", 1)[1].split("}", 1)[0]
+        self.assertIn("font-size:var(--type-12)", guide_h4)
+        self.assertIn("line-height:var(--leading-12)", guide_h4)
+        # Reading text comes from the shared tokens. The two leftovers are icon paint:
+        # a saved-view monogram scales with its mark, and the document-type letters sit in the paper band.
+        reading = re.findall(r"font-size:\s*(?!var\()[^;}]+", moab)
+        self.assertEqual(reading, ["font-size:calc(var(--m) * .4)"])
+        self.assertEqual(moab.count("font:700 7.4px/1 var(--font-ui)"), 1)
 
 
 class PersonInitialTests(SimpleTestCase):

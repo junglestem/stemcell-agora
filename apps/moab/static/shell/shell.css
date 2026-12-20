@@ -1,6 +1,6 @@
 /* pinned views (#126, #280): a pin is made and undone at the answer, beside the thumbs; its saved-view chip lives in the data-source panel (the top-bar dropdown and its count badge are gone) */
 /* the pin control on a view: pin or unpin the thing you are looking at */
-.pin-control, .expand-control { display:inline-flex; align-items:center; gap:.35rem; margin-top:.45rem; padding:.2rem .7rem; border-radius:999px; font-size:.85rem; color:var(--muted); background:var(--panel); }
+.pin-control, .expand-control { display:inline-flex; align-items:center; gap:.35rem; margin-top:.45rem; padding:.2rem .7rem; border-radius:999px; font-size:var(--type-14); line-height:var(--leading-14); color:var(--muted); background:var(--panel); }
 .pin-control svg { width:.9rem; height:.9rem; fill:none; }
 .pin-control:hover:not(:disabled), .expand-control:hover { color:var(--text); }
 .pin-control[aria-pressed="true"] { color:var(--dt-accent); border-color:var(--dt-accent); }
@@ -8,7 +8,7 @@
 .pin-control:disabled { opacity:.6; }
 .board-view { display:flex; flex-direction:column; gap:.4rem; }
 .board-title { margin:0; font-size:var(--type-16); line-height:var(--leading-16); }
-.board-description { margin:0; color:var(--muted); font-size:.9rem; }
+.board-description { margin:0; color:var(--muted); font-size:var(--type-14); line-height:var(--leading-14); }
 .board-embed { width:100%; height:min(34rem, 70vh); border:1px solid var(--line); border-radius:10px; background:var(--panel); }
 /* the conversation */
 .analytics-page { display:flex; flex-direction:column; height:100dvh; }
@@ -36,13 +36,13 @@
 #scope-card .src[aria-pressed="true"] .src-label { color:var(--text); }
 #scope-card .src[aria-pressed="false"]:hover:not(.unavail) { background:var(--bubble); }
 #scope-card .src img, #scope-card .src .mono, #scope-card .src .doc-icon { width:24px; height:24px; }
-.ctx-tile { position:relative; flex:none; box-sizing:border-box; width:10rem; max-width:100%; min-height:2.75rem; margin:0; padding:.4rem 2rem; display:flex; align-items:center; justify-content:center; text-align:center; border:var(--context-border) solid transparent; border-radius:var(--context-radius); background:var(--ctx-fill); color:var(--ctx-ink); font-size:.85rem; line-height:1.25; }
+.ctx-tile { position:relative; flex:none; box-sizing:border-box; width:10rem; max-width:100%; min-height:2.75rem; margin:0; padding:.4rem 2rem; display:flex; align-items:center; justify-content:center; text-align:center; border:var(--context-border) solid transparent; border-radius:var(--context-radius); background:var(--ctx-fill); color:var(--ctx-ink); font-size:var(--type-14); line-height:var(--leading-14); }
 .ctx-tile[data-cat="suite"] { --ctx-fill:var(--success-surface); --ctx-ink:var(--ok); padding-inline:.65rem; }
 .ctx-tile[data-cat="app"] { --ctx-fill:var(--warning-surface); --ctx-ink:var(--warn); }
 .ctx-tile[data-cat="doc"] { --ctx-fill:var(--sel-bg); --ctx-ink:var(--blue-ink); }
 .ctx-label { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }  /* a long name is cut with an ellipsis; the tile's title carries the whole of it */
 #context-tiles .ctx-x { position:absolute; top:50%; right:.35rem; width:1.4rem; height:1.4rem; translate:0 -50%; }
-.status { max-width:56rem; margin:0 auto .9rem; min-height:1.2rem; padding:0 .4rem; font-size:.82rem; color:var(--muted); }  /* #293: .9rem (14.4px, the mobile dock's bottom padding) of air between the status line and the top of the composer box, for every status message and in every display theme and width; spacing only */
+.status { max-width:56rem; margin:0 auto .9rem; min-height:1.2rem; padding:0 .4rem; font-size:var(--type-12); line-height:var(--leading-12); color:var(--muted); }  /* #293: .9rem (14.4px, the mobile dock's bottom padding) of air between the status line and the top of the composer box, for every status message and in every display theme and width; spacing only */
 .status.ok { color:var(--dt-accent); }  /* #279: a confirmation ("Thanks, recorded.", "Pin removed.") is the theme's accent, not the semantic --ok green; warn and bad keep their suite tokens (they say something is wrong) */
 .status.warn { color:var(--warn); } .status.bad { color:var(--danger); }
 /* The composer box (owner direction, #143): a roomy 56px pill. No green: the edge is a neutral hairline that brightens a little on focus (the box's only focus
@@ -69,7 +69,7 @@
 .thumb[aria-pressed="true"] svg { fill:currentColor; }
 .feedback-form { max-width:36rem; margin:.5rem 0 0; padding:.7rem .9rem; display:flex; flex-direction:column; gap:.5rem; background:var(--panel); border:1px solid var(--line); border-radius:12px; }
 .feedback-cats { display:flex; flex-wrap:wrap; gap:.4rem 1rem; margin:0; padding:0; border:0; }
-.feedback-cats legend { padding:0; margin-bottom:.25rem; font-size:.8rem; color:var(--muted); }
+.feedback-cats legend { padding:0; margin-bottom:.25rem; font-size:var(--type-12); line-height:var(--leading-12); color:var(--muted); }
 .feedback-cats label { display:inline-flex; align-items:center; gap:.35rem; }
 .feedback-form textarea { width:100%; resize:vertical; padding:.5rem .7rem; background:var(--panel); color:var(--text); border:1px solid var(--field-line); border-radius:8px; font:inherit; }
 /* #279: pin, focus rings, and the unused vote form read the active display theme's --dt-* set. A cast thumb is ink (#158), not the accent. Colours only. */
@@ -79,7 +79,7 @@
 .feedback-cats input { accent-color:var(--dt-accent); }
 .feedback-form .feedback-send { background:var(--dt-fill); color:var(--dt-on-fill); border-color:var(--dt-fill); }
 .feedback-form .feedback-send:hover { background:var(--dt-fill-hover); border-color:var(--dt-fill-hover); }
-.feedback-error { margin:0; color:var(--danger); font-size:.85rem; }
+.feedback-error { margin:0; color:var(--danger); font-size:var(--type-14); line-height:var(--leading-14); }
 .feedback-actions { display:flex; justify-content:flex-end; gap:.5rem; }
 
 .selector-grid { display:flex; flex-wrap:wrap; gap:10px 6px; padding:6px 12px 14px; }
@@ -89,7 +89,7 @@
 .src.unavail:hover { background:transparent; }
 .src img, .src .mono { width:40px; height:40px; flex:none; }
 .src img { object-fit:contain; }
-.src .mono { border-radius:10px; display:flex; align-items:center; justify-content:center; font-weight:700; font-size:15px; background:var(--accent-fill); color:var(--on-accent); }
+.src .mono { border-radius:10px; display:flex; align-items:center; justify-content:center; font-weight:700; font-size:var(--type-14); line-height:var(--leading-14); background:var(--accent-fill); color:var(--on-accent); }
 .src-label { color:var(--text); max-width:100%; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 .src[aria-pressed="true"] { border-color:var(--dt-ask-edge); background:var(--dt-ask-bg); }  /* #318: the selected tile wears the composer's surface (the theme's --dt-ask-bg, the colour of the "Ask about your business data" box) with the composer's own edge and ink (--dt-ask-edge, --dt-ask-ink); the marks keep their own colours, and a cream mark is re-inked on a light surface like anywhere else on the light page */
 .src[aria-pressed="true"] .src-label { color:var(--dt-ask-ink); }
@@ -105,9 +105,9 @@
 .src:focus-visible { outline-offset:-2px; }
 /* Saved-view cards carry the title and source marks, with rename and remove controls. */
 .selector-views { display:flex; flex-wrap:wrap; gap:10px 6px; padding:6px 12px 14px; }  /* the tiles' own gap (.selector-grid), so the cards sit on the same grid */
-.view { display:inline-flex; align-items:center; gap:8px; max-width:100%; padding:7px 8px 7px 13px; border-radius:999px; cursor:pointer; font-size:12.5px; line-height:1.3; color:var(--text);
+.view { display:inline-flex; align-items:center; gap:8px; max-width:100%; padding:7px 8px 7px 13px; border-radius:999px; cursor:pointer; font-size:var(--type-12); line-height:var(--leading-12); color:var(--text);
         background:color-mix(in srgb, var(--accent) 13%, transparent); border:1px solid color-mix(in srgb, var(--accent) 45%, transparent); }
-.selector-views .view { position:relative; display:flex; flex-direction:column; align-items:center; gap:7px; width:86px; padding:10px 4px 8px; border-radius:12px; border:1px solid transparent; background:transparent; color:var(--text); font-size:12px; line-height:1.3; text-align:center; }  /* #444: a pinned view is a link that paints a saved view, not a toggled selector, and a filled card reads as selected in this drawer: icon + label only, no card (the tile's footprint is kept, so the pins stay on the tiles' grid). Hover is the drawer's ordinary link hover, an underline on the title (below), never a fill. */
+.selector-views .view { position:relative; display:flex; flex-direction:column; align-items:center; gap:7px; width:86px; padding:10px 4px 8px; border-radius:12px; border:1px solid transparent; background:transparent; color:var(--text); font-size:var(--type-12); line-height:var(--leading-12); text-align:center; }  /* #444: a pinned view is a link that paints a saved view, not a toggled selector, and a filled card reads as selected in this drawer: icon + label only, no card (the tile's footprint is kept, so the pins stay on the tiles' grid). Hover is the drawer's ordinary link hover, an underline on the title (below), never a fill. */
 .selector-views .view:hover .view-label, .view-label[aria-current="true"] { text-decoration:underline; }
 .view-marks { --m:40px; display:flex; flex-wrap:wrap; align-content:center; justify-content:center; gap:3px; width:100%; height:40px; overflow:hidden; }  /* the icon area: the tile's 40px; a view with no logo keeps its blank so every card is the tile's height */
 .view-marks:has(> :nth-child(2)) { --m:22px; }  /* two or three logos: one row of 22px marks (3 x 22 + gaps fit the tile) */
@@ -135,16 +135,16 @@
 .view-x svg { width:9px; height:9px; stroke-width:2.4; }
 
 /* the interpretation card (#204): which integration, entities and fields a generated dashboard used, with a way to correct it */
-.interp { margin:0 0 .6rem; background:var(--dt-surface); color:var(--dt-ink); border:1px solid var(--dt-edge); border-left:3px solid var(--dt-accent); border-radius:0 12px 12px 0; padding:.6rem .9rem; font-size:.85rem; }
+.interp { margin:0 0 .6rem; background:var(--dt-surface); color:var(--dt-ink); border:1px solid var(--dt-edge); border-left:3px solid var(--dt-accent); border-radius:0 12px 12px 0; padding:.6rem .9rem; font-size:var(--type-14); line-height:var(--leading-14); }
 .interp-head { display:flex; gap:.5rem; align-items:baseline; flex-wrap:wrap; }
-.interp-head strong { font-size:.9rem; }
+.interp-head strong { font-size:var(--type-14); line-height:var(--leading-14); }
 .interp-summary { margin:.3rem 0; }
 .interp-queries { margin:.3rem 0 0; padding:0; list-style:none; display:flex; flex-direction:column; gap:.25rem; }
 .interp-queries li, .interp .meta { color:var(--dt-mut); }
-.interp code { background:var(--dt-chip-bg); border-radius:4px; padding:0 .3rem; font-size:.8rem; color:var(--dt-ink); }
+.interp code { background:var(--dt-chip-bg); border-radius:4px; padding:0 .3rem; font-size:var(--type-12); line-height:var(--leading-12); color:var(--dt-ink); }
 .interp-fix { margin-top:.5rem; display:flex; gap:.4rem; flex-wrap:wrap; align-items:center; }
 .interp-fix input::placeholder { color:var(--dt-mut); opacity:1; }
-.interp-fix input { flex:1; min-width:10rem; background:var(--dt-surface); color:var(--dt-ink); border:1px solid var(--field-line); border-radius:8px; padding:.3rem .5rem; font:inherit; font-size:.85rem; }
+.interp-fix input { flex:1; min-width:10rem; background:var(--dt-surface); color:var(--dt-ink); border:1px solid var(--field-line); border-radius:8px; padding:.3rem .5rem; font:inherit; font-size:var(--type-14); line-height:var(--leading-14); }
 
 /* integration canvas components (#204): the same quiet cards */
 .moab-table-wrap { overflow-x:auto; margin-top:.4rem; }
@@ -154,7 +154,7 @@
 .moab-table tr:last-child td { border-bottom:0; }
 .moab-num { text-align:right; font-feature-settings:"tnum"; }
 .moab-figures { display:flex; gap:1.25rem; flex-wrap:wrap; margin-top:.3rem; }
-.moab-big { font-size:1.6rem; font-weight:600; font-feature-settings:"tnum"; }  /* sized and inked by the display theme tokens: the later .moab-big rule below */
+.moab-big { font-size:var(--dt-num-size); line-height:var(--leading-24); font-weight:600; font-feature-settings:"tnum"; }  /* sized and inked by the display theme tokens: the later .moab-big rule below */
 .moab-dbar-list { list-style:none; margin:.4rem 0 0; padding:0; display:flex; flex-direction:column; gap:var(--dt-bar-gap); }
 .moab-dbar-row { display:grid; grid-template-columns:minmax(5rem, 9rem) 1fr 6.5rem; gap:.6rem; align-items:center; font-size:var(--dt-tbl-size); }
 .moab-dbar-label { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
@@ -162,7 +162,7 @@
 .moab-dbar-fill { display:block; height:100%; background:var(--dt-bar-fill); border-radius:4px; }
 .moab-dbar-value { font-feature-settings:"tnum"; text-align:right; }
 .moab-dbar-panel + .moab-dbar-panel { margin-top:.6rem; }
-.moab-dbar-currency { font-size:.78rem; margin-top:.4rem; }
+.moab-dbar-currency { font-size:var(--type-12); line-height:var(--leading-12); margin-top:.4rem; }
 
 /* canvas components: quiet cards in the flow */
 /* Everything an answer is drawn with reads a --dt-* token (display-themes.css: Standard on :root is exactly the values these rules held before #246, the other themes set their own),
@@ -172,12 +172,12 @@
 .moab-card { background:var(--dt-surface); color:var(--dt-ink); border:1px solid var(--dt-edge); border-radius:var(--dt-rad); padding:var(--dt-pad); box-shadow:var(--dt-shadow); font-size:var(--dt-card-font); }
 .moab-stat, .moab-tile { background:var(--dt-tile); border-color:var(--dt-tile-bd); padding:var(--dt-tile-pad); }
 .moab-row { display:flex; align-items:center; gap:.6rem; flex-wrap:wrap; } .moab-spacer { flex:1; }
-.moab-badge { display:inline-block; padding:.02rem .5rem; border-radius:var(--dt-chip-rad); font-size:.75rem; border:1px solid var(--dt-edge); margin-left:.3rem; background:color-mix(in srgb, currentColor var(--dt-chip-mix), transparent); }
+.moab-badge { display:inline-block; padding:.02rem .5rem; border-radius:var(--dt-chip-rad); font-size:var(--type-12); line-height:var(--leading-12); border:1px solid var(--dt-edge); margin-left:.3rem; background:color-mix(in srgb, currentColor var(--dt-chip-mix), transparent); }
 .moab-ok { color:var(--dt-ok); border-color:var(--dt-ok); } .moab-warn { color:var(--dt-warn); border-color:var(--dt-warn); }
 .moab-bad { color:var(--dt-bad); border-color:var(--dt-bad); } .moab-muted { color:var(--dt-mut); }
 .moab-prov { display:block; margin-top:.25rem; font-size:var(--dt-prov-size); line-height:var(--leading-12); color:var(--dt-mut); }
 .moab-attempt { display:block; margin-top:.1rem; }
-.moab-btn { font-size:.78rem; padding:.15rem .6rem; color:var(--dt-mut); border-radius:999px; }
+.moab-btn { font-size:var(--type-12); line-height:var(--leading-12); padding:.15rem .6rem; color:var(--dt-mut); border-radius:999px; }
 .moab-btn:hover { color:var(--text); }
 .moab-levels, .moab-steps { list-style:none; margin:.5rem 0 0; padding:0; display:flex; flex-direction:column; gap:.35rem; }
 .moab-levels li, .moab-step { display:flex; align-items:center; gap:.6rem; flex-wrap:wrap; border-top:1px solid var(--dt-row); padding-top:.35rem; }
@@ -193,24 +193,24 @@
 .moab-seg { display:inline-flex; flex-wrap:wrap; gap:.3rem; }
 .moab-seg .moab-btn[aria-pressed="true"] { color:var(--text); border-color:var(--dt-accent); background:var(--dt-rail); }
 .moab-seg .moab-btn:disabled, .moab-control select:disabled, .moab-control input:disabled { opacity:.55; cursor:not-allowed; }
-.moab-checks { display:flex; flex-wrap:wrap; gap:.4rem 1rem; } .moab-check { display:inline-flex; align-items:center; gap:.35rem; font-size:.85rem; }
-.moab-control select, .moab-control input[type="text"] { min-height:0; font:inherit; font-size:.85rem; padding:.2rem .5rem; color:var(--dt-ink); background:var(--dt-surface); border:1px solid var(--dt-edge); border-radius:var(--dt-chip-rad); }
-.moab-errors { color:var(--dt-bad); font-size:.8rem; }
-.moab-b-layout { margin:.4rem 0 0; color:var(--dt-mut); font-size:.8rem; }  /* a board whose layout the conversation changed says so, and how to put it back (#362, WS10) */
-.moab-stale { margin:.4rem 0 0; color:var(--dt-mut); font-size:.75rem; }
+.moab-checks { display:flex; flex-wrap:wrap; gap:.4rem 1rem; } .moab-check { display:inline-flex; align-items:center; gap:.35rem; font-size:var(--type-14); line-height:var(--leading-14); }
+.moab-control select, .moab-control input[type="text"] { min-height:0; font:inherit; font-size:var(--type-14); line-height:var(--leading-14); padding:.2rem .5rem; color:var(--dt-ink); background:var(--dt-surface); border:1px solid var(--dt-edge); border-radius:var(--dt-chip-rad); }
+.moab-errors { color:var(--dt-bad); font-size:var(--type-12); line-height:var(--leading-12); }
+.moab-b-layout { margin:.4rem 0 0; color:var(--dt-mut); font-size:var(--type-12); line-height:var(--leading-12); }  /* a board whose layout the conversation changed says so, and how to put it back (#362, WS10) */
+.moab-stale { margin:.4rem 0 0; color:var(--dt-mut); font-size:var(--type-12); line-height:var(--leading-12); }
 
 /* the board library (#362): a Dashboard is a grid of widgets. Like every canvas rule above these read only the --dt-* tokens and the series colours, so a board follows the display theme and light/dark with no theme code of
    its own (docs/board-library.md). The board is a size container: its cards respond to the board's width, not the window's (a drawer open beside it narrows it). */
 .moab-board { container-type:inline-size; display:flex; flex-direction:column; gap:calc(var(--dt-gap) * 1.6); width:100%; }
 .moab-b-filterbar { display:flex; flex-wrap:wrap; align-items:center; gap:.6rem 1.2rem; padding:.45rem .2rem; border-bottom:1px solid var(--dt-row); }
 .moab-b-picker { display:flex; flex-wrap:wrap; align-items:center; gap:.4rem .6rem; }
-.moab-b-picker-label { font-size:.78rem; text-transform:var(--dt-th-case); letter-spacing:var(--dt-th-track); }
+.moab-b-picker-label { font-size:var(--type-12); line-height:var(--leading-12); text-transform:var(--dt-th-case); letter-spacing:var(--dt-th-track); }
 /* the board's controls and cross-filtering (#362, WS9): a date range and a dimension picker beside the period picker, the chips of what is filtering the board, and a widget's pickable values. Tokens only. */
 .moab-b-range, .moab-b-range-end { display:inline-flex; align-items:center; gap:.35rem; }
-.moab-b-select, .moab-b-date { min-height:0; font:inherit; font-size:.85rem; color:var(--dt-ink); background:var(--dt-surface); border:1px solid var(--dt-edge); border-radius:var(--dt-chip-rad); padding:.2rem .4rem; }
+.moab-b-select, .moab-b-date { min-height:0; font:inherit; font-size:var(--type-14); line-height:var(--leading-14); color:var(--dt-ink); background:var(--dt-surface); border:1px solid var(--dt-edge); border-radius:var(--dt-chip-rad); padding:.2rem .4rem; }
 .moab-b-select:disabled, .moab-b-date:disabled { opacity:.55; cursor:not-allowed; }
-.moab-b-active { display:flex; flex-wrap:wrap; align-items:center; gap:.4rem .6rem; padding:.3rem .2rem; font-size:.85rem; }
-.moab-b-chip { font:inherit; font-size:.8rem; color:var(--dt-ink); background:var(--dt-rail); border:1px solid var(--dt-accent); border-radius:999px; padding:.1rem .6rem; cursor:pointer; }
+.moab-b-active { display:flex; flex-wrap:wrap; align-items:center; gap:.4rem .6rem; padding:.3rem .2rem; font-size:var(--type-14); line-height:var(--leading-14); }
+.moab-b-chip { font:inherit; font-size:var(--type-12); line-height:var(--leading-12); color:var(--dt-ink); background:var(--dt-rail); border:1px solid var(--dt-accent); border-radius:999px; padding:.1rem .6rem; cursor:pointer; }
 .moab-b-chip:disabled { opacity:.55; cursor:not-allowed; }
 .moab-b-pick { font:inherit; color:inherit; background:none; border:0; padding:0; text-align:left; cursor:pointer; }
 .moab-b-pick:hover { color:var(--dt-ink); text-decoration:underline; }
@@ -237,16 +237,16 @@
 .moab-b-empty { padding:.6rem 0; }
 .moab-b-kpis { display:grid; grid-template-columns:repeat(auto-fit, minmax(min(13rem, 100%), 1fr)); gap:var(--dt-gap); }
 .moab-b-kpi { display:flex; flex-direction:column; gap:.15rem; background:var(--dt-tile); border-color:var(--dt-tile-bd); padding:var(--dt-tile-pad); }
-.moab-b-kpi-label { display:flex; flex-wrap:wrap; align-items:baseline; gap:.1rem .6rem; font-size:.9rem; } .moab-b-kpi-label .moab-muted { font-size:.78rem; }
+.moab-b-kpi-label { display:flex; flex-wrap:wrap; align-items:baseline; gap:.1rem .6rem; font-size:var(--type-14); line-height:var(--leading-14); } .moab-b-kpi-label .moab-muted { font-size:var(--type-12); line-height:var(--leading-12); }
 .moab-b-kpi-figures { display:flex; flex-direction:column; gap:.2rem; }
-.moab-b-kpi-trend { display:flex; align-items:center; gap:.5rem; margin-top:.2rem; font-size:.78rem; }
-.moab-b-hint { font-size:.8rem; }
+.moab-b-kpi-trend { display:flex; align-items:center; gap:.5rem; margin-top:.2rem; font-size:var(--type-12); line-height:var(--leading-12); }
+.moab-b-hint { font-size:var(--type-12); line-height:var(--leading-12); }
 .moab-b-sort { font:inherit; font-weight:inherit; color:inherit; text-transform:inherit; letter-spacing:inherit; background:none; border:0; padding:0; cursor:pointer; }
 .moab-b-sort:hover { color:var(--dt-ink); }
 .moab-b-table tfoot td { border-top:1px solid var(--dt-row); font-weight:600; }
-.moab-b-badge { display:inline-block; padding:.02rem .5rem; border-radius:var(--dt-chip-rad); font-size:.78rem; border:1px solid var(--dt-edge); background:color-mix(in srgb, var(--dt-accent) var(--dt-chip-mix), transparent); }
+.moab-b-badge { display:inline-block; padding:.02rem .5rem; border-radius:var(--dt-chip-rad); font-size:var(--type-12); line-height:var(--leading-12); border:1px solid var(--dt-edge); background:color-mix(in srgb, var(--dt-accent) var(--dt-chip-mix), transparent); }
 .moab-b-cellbar { display:inline-flex; align-items:center; gap:.5rem; justify-content:flex-end; } .moab-b-cellbar .moab-dbar-track { width:5rem; }
-.moab-b-pager { display:flex; align-items:center; justify-content:flex-end; gap:.6rem; font-size:.8rem; }
+.moab-b-pager { display:flex; align-items:center; justify-content:flex-end; gap:.6rem; font-size:var(--type-12); line-height:var(--leading-12); }
 .moab-b-tsbar { fill:var(--dt-series); } .moab-b-tsbar.moab-c0, .moab-b-tsbar.moab-c1, .moab-b-tsbar.moab-c2, .moab-b-tsbar.moab-c3 { fill:var(--c); }
 .moab-b-tsfill { fill:var(--c); opacity:.18; stroke:none; } .moab-b-tsfill-one { fill:var(--dt-series); }  /* an area asked for is drawn in every theme (the decorative fill under a plain line is Showcase's alone) */
 .moab-b-legend { flex-direction:row; flex-wrap:wrap; gap:.2rem 1rem; }
@@ -258,8 +258,8 @@
 .moab-b-colbars { flex:1; display:flex; align-items:flex-end; justify-content:center; gap:3px; min-height:0; }
 .moab-b-colbar { position:relative; flex:1; max-width:2.6rem; background:var(--dt-bar-fill); border-radius:4px 4px 0 0; min-height:1px; }
 .moab-b-multi .moab-b-colbar { background:var(--c); }
-.moab-b-colvalue { position:absolute; bottom:100%; left:50%; transform:translateX(-50%); font-size:.72rem; white-space:nowrap; color:var(--dt-mut); font-feature-settings:"tnum"; }
-.moab-b-collabel { font-size:.78rem; color:var(--dt-mut); text-align:center; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.moab-b-colvalue { position:absolute; bottom:100%; left:50%; transform:translateX(-50%); font-size:var(--type-12); line-height:var(--leading-12); white-space:nowrap; color:var(--dt-mut); font-feature-settings:"tnum"; }
+.moab-b-collabel { font-size:var(--type-12); line-height:var(--leading-12); color:var(--dt-mut); text-align:center; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 .moab-b-rank { list-style:none; margin:.4rem 0 0; padding:0; display:flex; flex-direction:column; gap:var(--dt-bar-gap); }
 .moab-b-rank-row { display:grid; grid-template-columns:1.4rem minmax(5rem, 10rem) 1fr 6.5rem; gap:.6rem; align-items:center; font-size:var(--dt-tbl-size); }
 .moab-b-rank-n { color:var(--dt-mut); font-feature-settings:"tnum"; text-align:right; }
@@ -280,7 +280,7 @@
 /* SeriesChart: a thin 2px line, recessive grid, 8px markers; text in the text inks, never the series colour. */
 .moab-chart-svg { width:100%; height:auto; display:block; margin-top:.4rem; stroke:none; stroke-width:0; fill:none; } /* resets the icon-svg rule above */
 .moab-chart-grid { stroke:var(--dt-grid); stroke-width:1; }
-.moab-chart-text { fill:var(--dt-mut); font-size:11px; }
+.moab-chart-text { fill:var(--dt-mut); font-size:var(--type-12); line-height:var(--leading-12); }
 .moab-chart-line { fill:none; stroke:var(--dt-series); stroke-width:var(--dt-line-w); stroke-linejoin:round; stroke-linecap:round; }
 .moab-chart-area { stroke:none; opacity:var(--dt-area); } .moab-chart-area-stop { stop-color:var(--dt-series); }  /* the fill under the line: drawn always, shown by the themes that want it (opacity 0 elsewhere) */
 .moab-chart-dot { fill:var(--dt-series); stroke:var(--dt-surface); stroke-width:2; }
@@ -288,19 +288,19 @@
 .moab-chart-miss { stroke:var(--dt-bad); stroke-width:2; stroke-linecap:round; }
 .moab-chart-hit { fill:transparent; }
 .moab-chart-hit:hover { fill:var(--bubble); opacity:.5; }
-.moab-chart-system { font-family:ui-monospace,monospace; font-size:.8rem; color:var(--dt-mut); border:1px solid var(--dt-edge); border-radius:6px; padding:0 .4rem; }
+.moab-chart-system { font-family:ui-monospace,monospace; font-size:var(--type-12); line-height:var(--leading-12); color:var(--dt-mut); border:1px solid var(--dt-edge); border-radius:6px; padding:0 .4rem; }
 .moab-outage-list { list-style:none; margin:.5rem 0 0; padding:0; display:flex; flex-direction:column; gap:.55rem; }
 .moab-roster-list, .moab-roster-aids { list-style:none; margin:.5rem 0 0; padding:0; display:flex; flex-direction:column; gap:.55rem; }
 .moab-roster-row { border-top:1px solid var(--dt-row); padding-top:.5rem; } .moab-roster-fail { border-left:3px solid var(--dt-bad); padding-left:.6rem; }
 .moab-roster-undetermined { border-left:3px solid var(--dt-warn); padding-left:.6rem; }
-.moab-roster-aid { border-top:1px dotted var(--dt-row); padding-top:.35rem; } .moab-roster-more > summary { cursor:pointer; color:var(--dt-mut); font-size:.85rem; }
-.moab-roster-levels { margin:.5rem 0 0; padding-left:1.2rem; font-size:.85rem; }
+.moab-roster-aid { border-top:1px dotted var(--dt-row); padding-top:.35rem; } .moab-roster-more > summary { cursor:pointer; color:var(--dt-mut); font-size:var(--type-14); line-height:var(--leading-14); }
+.moab-roster-levels { margin:.5rem 0 0; padding-left:1.2rem; font-size:var(--type-14); line-height:var(--leading-14); }
 .moab-expired { border-left:3px solid var(--dt-warn); padding-left:.6rem; margin-top:.4rem; }
-.moab-rollup { margin-top:.5rem; font-size:1.05rem; } .moab-rollup .moab-muted { font-size:.85rem; }
+.moab-rollup { margin-top:.5rem; font-size:var(--type-16); line-height:var(--leading-16); } .moab-rollup .moab-muted { font-size:var(--type-14); line-height:var(--leading-14); }
 .moab-rollup-fail { border-left:3px solid var(--dt-bad); padding-left:.6rem; } .moab-rollup-undetermined { border-left:3px solid var(--dt-warn); padding-left:.6rem; }
 .moab-problems-undetermined { margin-top:.6rem; border-left:3px solid var(--dt-warn); padding-left:.6rem; }
 .moab-outage { border-top:1px solid var(--dt-row); padding-top:.5rem; } .moab-outage-open { border-left:3px solid var(--dt-bad); padding-left:.6rem; } .moab-outage-recorded { border-left:3px solid var(--dt-warn); padding-left:.6rem; }
-.moab-chart-table { margin-top:.3rem; font-size:.8rem; color:var(--dt-mut); }
+.moab-chart-table { margin-top:.3rem; font-size:var(--type-14); line-height:var(--leading-14); color:var(--dt-mut); }
 .moab-chart-table summary { cursor:pointer; }
 .moab-chart-table table { border-collapse:collapse; margin-top:.3rem; }
 .moab-chart-table th, .moab-chart-table td { text-align:left; padding:.1rem .8rem .1rem 0; font-weight:400; }
@@ -315,23 +315,23 @@
 .guide-fragment { max-width:none; padding:0; }  /* the same guide inside the help viewer panel (#413): the panel supplies the width and padding */
 .guide-section { margin-top:1.6rem; }
 .guide h2 { margin:0 0 .6rem; font-size:var(--type-18); line-height:var(--leading-18); padding-bottom:.35rem; border-bottom:1px solid var(--line); }
-.guide-domain { margin:1.1rem 0 .3rem; font-size:.8rem; text-transform:uppercase; letter-spacing:.05em; color:var(--muted); font-weight:600; }
+.guide-domain { margin:1.1rem 0 .3rem; font-size:var(--type-12); line-height:var(--leading-12); text-transform:uppercase; letter-spacing:.05em; color:var(--muted); font-weight:600; }
 .guide-terms { margin:0; display:flex; flex-direction:column; gap:.4rem; }
-.guide-term dt { font-family:ui-monospace,monospace; font-size:.88rem; }
+.guide-term dt { font-family:ui-monospace,monospace; font-size:var(--type-14); line-height:var(--leading-14); }
 .guide-term dd { margin:.1rem 0 0; color:var(--muted); }
 .guide-system { background:var(--panel); border:1px solid var(--line); border-radius:12px; padding:.8rem 1rem; margin-top:.8rem; }
 .guide-system h3 { margin:0; font-size:var(--type-16); line-height:var(--leading-16); text-transform:capitalize; }
-.guide-domains, .guide-count { color:var(--muted); font-size:.8rem; font-weight:400; text-transform:none; }
-.guide-system h4 { margin:.8rem 0 .25rem; font-size:.78rem; text-transform:uppercase; letter-spacing:.05em; color:var(--muted); }
+.guide-domains, .guide-count { color:var(--muted); font-size:var(--type-12); line-height:var(--leading-12); font-weight:400; text-transform:none; }
+.guide-system h4 { margin:.8rem 0 .25rem; font-size:var(--type-12); line-height:var(--leading-12); text-transform:uppercase; letter-spacing:.05em; color:var(--muted); }
 .guide-system ul { margin:0; padding-left:1.1rem; }
 .guide-system p { margin:0; }
-.guide-system code { font-family:ui-monospace,monospace; font-size:.85rem; }
+.guide-system code { font-family:ui-monospace,monospace; font-size:var(--type-12); line-height:var(--leading-12); }
 
 /* the display visualization set (#237): hand-drawn SVG/HTML, the same quiet cards; series colours are --s0..--s7 (declared with the theme palettes above) */
 .moab-c0 { --c:var(--s0); } .moab-c1 { --c:var(--s1); } .moab-c2 { --c:var(--s2); } .moab-c3 { --c:var(--s3); }
 .moab-c4 { --c:var(--s4); } .moab-c5 { --c:var(--s5); } .moab-c6 { --c:var(--s6); } .moab-c7 { --c:var(--s7); }
 .moab-swatch { display:inline-block; width:.75rem; height:.75rem; border-radius:3px; background:var(--c); flex:none; }
-.moab-legend { list-style:none; margin:.4rem 0 0; padding:0; display:flex; flex-direction:column; gap:.2rem; font-size:.85rem; }
+.moab-legend { list-style:none; margin:.4rem 0 0; padding:0; display:flex; flex-direction:column; gap:.2rem; font-size:var(--type-14); line-height:var(--leading-14); }
 .moab-legend-item { display:flex; flex-wrap:wrap; align-items:center; gap:.2rem .6rem; }
 .moab-legend-latest { font-feature-settings:"tnum"; }
 .moab-multi-line { stroke:var(--c); }
@@ -348,7 +348,7 @@
 .moab-gauge-over, .moab-gauge-under { stroke:var(--danger); }
 .moab-gauge-target { stroke:var(--text); stroke-width:2.5; }
 .moab-gauge-text { fill:var(--text); font-size:var(--type-20); line-height:var(--leading-20); font-weight:600; font-feature-settings:"tnum"; }
-.moab-gauge-bound { font-size:.8rem; }
+.moab-gauge-bound { font-size:var(--type-12); line-height:var(--leading-12); }
 .moab-pie-body { display:flex; align-items:center; gap:1.25rem; flex-wrap:wrap; margin-top:.4rem; }
 .moab-pie-body .moab-pie-svg { width:10rem; margin-top:0; flex:none; }
 .moab-slice { fill:var(--c); stroke:var(--panel); stroke-width:1.5; }
@@ -367,7 +367,7 @@ circle.moab-slice[style] { stroke:var(--c); }
 .board-screen-bar { display:flex; align-items:center; gap:.9rem; padding:.55rem 1.25rem; border-bottom:1px solid var(--line); }
 .board-screen-heading { flex:1; min-width:0; }
 .board-screen-heading h2 { margin:0; font-size:var(--type-16); line-height:var(--leading-16); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
-.board-screen-meta { margin:.1rem 0 0; font-size:.8rem; color:var(--muted); }
+.board-screen-meta { margin:.1rem 0 0; font-size:var(--type-12); line-height:var(--leading-12); color:var(--muted); }
 .board-screen-meta:empty { display:none; }
 .board-screen-body { flex:1; min-height:0; overflow:auto; padding:1.1rem 1.25rem 2rem; }
 .board-screen-body > .board-screen-canvas { width:min(96rem, 100%); margin:0 auto; }
@@ -384,7 +384,7 @@ body.board-open { overflow:hidden; }
 .help-bar h2 { flex:1; margin:0; font-size:var(--type-16); line-height:var(--leading-16); }
 .help-body { overflow:auto; padding:.4rem 1.25rem 1.5rem; }
 body.help-open { overflow:hidden; }
-.help-doc { line-height:1.5; }
+.help-doc { line-height:var(--leading-14); }
 .help-doc h1 { font-size:var(--type-24); line-height:var(--leading-24); margin:.6rem 0 .5rem; }
 .help-doc h2 { font-size:var(--type-20); line-height:var(--leading-20); margin:1.8rem 0 .5rem; padding-bottom:.3rem; border-bottom:1px solid var(--line); }
 .help-doc h3 { font-size:var(--type-16); line-height:var(--leading-16); margin:1.5rem 0 .3rem; }
@@ -393,9 +393,9 @@ body.help-open { overflow:hidden; }
 .help-doc ul { margin:.3rem 0; padding-left:1.3rem; }
 .help-doc blockquote { margin:.6rem 0; padding:.4rem .9rem; border-left:3px solid var(--field-line); color:var(--muted); background:var(--panel); border-radius:0 6px 6px 0; }
 .help-doc blockquote p { margin:0; }
-.help-doc code { font-family:ui-monospace,monospace; font-size:.85em; }
+.help-doc code { font-family:ui-monospace,monospace; font-size:var(--type-12); line-height:var(--leading-12); }
 .help-doc pre { margin:.5rem 0; padding:.6rem .8rem; overflow:auto; background:var(--panel); border:1px solid var(--line); border-radius:8px; }
-.help-doc table { width:100%; border-collapse:collapse; margin:.6rem 0; font-size:.88rem; display:block; overflow-x:auto; }
+.help-doc table { width:100%; border-collapse:collapse; margin:.6rem 0; font-size:var(--type-14); line-height:var(--leading-14); display:block; overflow-x:auto; }
 .help-doc th, .help-doc td { text-align:left; vertical-align:top; padding:.35rem .6rem; border-bottom:1px solid var(--line); }
 .help-doc th { color:var(--muted); font-weight:600; white-space:nowrap; }
 @media (max-width:48rem) { .help-viewer { padding:0; } .help-panel { max-height:100dvh; height:100dvh; border-radius:0; border:0; } }
@@ -411,7 +411,7 @@ body.help-open { overflow:hidden; }
 .doc-grid { gap:12px 6px; }
 .doc-grid .src.doc { width:96px; min-height:116px; padding:12px 4px 8px; gap:5px; position:relative; cursor:pointer; justify-content:flex-start; }
 .doc-grid .src.doc[aria-pressed="false"] { opacity:.8; }  /* documents start off like integrations, but a whole drawer at .55 reads as disabled */
-.doc-meta { flex:none; font-size:10.5px; line-height:1.2; color:var(--muted); }
+.doc-meta { flex:none; font-size:var(--type-12); line-height:var(--leading-12); color:var(--muted); }
 .src.doc[aria-pressed="true"] .doc-meta { color:var(--dt-ask-ink); opacity:.78; }
 .src.doc .src-label { padding:0 2px; }
 /* The icon family: one portrait paper shape; the paper is paper in every theme (so it reads on the dark panel and on the composer-surface selection), the band takes the type's colour and the letters are white on it.
@@ -430,7 +430,7 @@ body.help-open { overflow:hidden; }
 /* a pinned view's card marks a document source with its paper icon where an integration shows a logo */
 .view-mark.view-mark-doc { width:20px; height:26px; background:transparent; box-shadow:none; }
 .view-mark-doc .doc-icon { width:18px; height:23px; }
-.interp-doc { margin-left:.35rem; padding:0 .4rem; border:1px solid var(--dt-edge, var(--line)); border-radius:999px; font-size:.7rem; color:var(--muted); }
+.interp-doc { margin-left:.35rem; padding:0 .4rem; border:1px solid var(--dt-edge, var(--line)); border-radius:999px; font-size:var(--type-12); line-height:var(--leading-12); color:var(--muted); }
 /* the upload interface: the help viewer's dialog, narrower */
 .upload-panel { max-width:34rem; }
 .upload-body { padding:1rem 1.25rem 1.4rem; display:flex; flex-direction:column; gap:.9rem; overflow:auto; }
@@ -443,8 +443,8 @@ body.help-open { overflow:hidden; }
 .upload-bar { height:1.8rem; border:1px solid var(--dt-edge); border-radius:2px; background:var(--dt-track); overflow:hidden; }
 .upload-bar-fill { height:100%; background:var(--dt-accent); }
 .upload-gauge[data-low] .upload-bar-fill { background:var(--dt-bad); }
-.upload-free { font-size:.85rem; color:var(--dt-mut); font-feature-settings:"tnum"; }
-.upload-results { list-style:none; margin:0; padding:0; display:flex; flex-direction:column; gap:.3rem; font-size:.85rem; }
+.upload-free { font-size:var(--type-14); line-height:var(--leading-14); color:var(--dt-mut); font-feature-settings:"tnum"; }
+.upload-results { list-style:none; margin:0; padding:0; display:flex; flex-direction:column; gap:.3rem; font-size:var(--type-14); line-height:var(--leading-14); }
 .upload-results .upload-ok { color:var(--dt-accent); }
 .upload-results .upload-error { color:var(--danger); }
 .upload-results .upload-working { color:var(--muted); }
@@ -542,7 +542,7 @@ body.help-open { overflow:hidden; }
   box-shadow: 0 8px 20px var(--shadow-ink);
   background: var(--panel);
   color: var(--text);
-  font-size: 13px;
+  font-size:var(--type-14); line-height:var(--leading-14);
 }
 .chart-hover[hidden] { display: none; }
 .chart-hover > span:first-child { width: 10px; height: 10px; border-radius: 3px; background: var(--accent); }

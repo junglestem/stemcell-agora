@@ -898,6 +898,19 @@ class ShellBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
             expect(baseline).to_have_attribute("aria-pressed", "true")
             expect(baseline.locator(".src-label")).to_have_css("font-size", "12px")
             expect(baseline.locator(".src-label")).to_have_css("line-height", "16px")
+            expect(tag).to_have_css("font-size", "14px")
+            expect(tag).to_have_css("line-height", "20px")
+            scope.locator("#scope-pins summary").click()
+            scope.locator("#pinned-views").evaluate("""shelf => {
+                shelf.insertAdjacentHTML("afterbegin", `
+                    <span class="view" data-key="scale" data-state="ok">
+                        <span class="view-label" role="button">Saved revenue</span>
+                    </span>
+                `);
+            }""")
+            pinned_label = scope.locator("#pinned-views .view-label")
+            expect(pinned_label).to_have_css("font-size", "12px")
+            expect(pinned_label).to_have_css("line-height", "16px")
             self.assertTrue(baseline.locator("img").get_attribute("src").endswith("suite-agora.png"))
             expect(baseline).to_have_css("opacity", "1")
             expect(scope.get_by_text("Apps", exact=True)).to_be_visible()
@@ -944,6 +957,8 @@ class ShellBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
                     <section id="board-cascade-fixture">
                         <header class="moab-b-section-head"><h2>Board section</h2></header>
                         <header class="moab-b-card-head"><h3>Card</h3><p>Description</p></header>
+                        <p class="board-description">Board copy</p>
+                        <section class="guide-system"><h4>Fields</h4></section>
                         <select class="moab-b-select"><option>All sites</option></select>
                         <table class="moab-table"><thead><tr><th>Site</th></tr></thead></table>
                         <details class="moab-chart-table" open>
@@ -963,7 +978,12 @@ class ShellBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
             expect(board.locator(".moab-table th")).to_have_css("line-height", "20px")
             expect(board.locator(".moab-b-card-head p")).to_have_css("font-size", "12px")
             expect(board.locator(".moab-b-card-head p")).to_have_css("line-height", "16px")
+            expect(board.locator(".board-description")).to_have_css("font-size", "14px")
+            expect(board.locator(".board-description")).to_have_css("line-height", "20px")
+            expect(board.locator(".guide-system h4")).to_have_css("font-size", "12px")
+            expect(board.locator(".guide-system h4")).to_have_css("line-height", "16px")
             expect(board.locator(".moab-chart-table table")).to_have_css("font-size", "14px")
+            expect(board.locator(".moab-chart-table table")).to_have_css("line-height", "20px")
             expect(board.locator(".moab-chart-table th")).to_have_css("padding-top", "1.6px")
             expect(board.locator("h2")).to_have_css("font-size", "18px")
             browser.close()

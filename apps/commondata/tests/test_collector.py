@@ -374,13 +374,16 @@ class SchedulerTests(TestCase):
 
         registry = {"proxmox": SimpleNamespace(poll=poll)}
         with patch.object(socket.socket, "connect", side_effect=AssertionError("unexpected dial-out")):
-            cycle(connection, now=self.now, environ={}, registry=registry, transport=transport)
+            cycle(connection, now=self.now, environ={}, registry=registry, transport=transport, completed=lambda: self.now)
             due, failures, success, error = self._state("proxmox")
             self.assertEqual(error, "HTTP_429")
             self.assertEqual(failures, 1)
             self.assertIsNone(success)
             self.assertEqual(due, self.now + timedelta(seconds=900))
-            cycle(connection, now=self.now + timedelta(seconds=899), environ={}, registry=registry, transport=transport)
+            cycle(
+                connection, now=self.now + timedelta(seconds=899), environ={}, registry=registry,
+                transport=transport, completed=lambda: self.now,
+            )
             self.assertEqual(self._state("proxmox")[0], due)
             with connection.cursor() as cursor:
                 cursor.execute("SELECT count(*) FROM collector_run WHERE integration_key = 'proxmox'")
@@ -400,7 +403,7 @@ class SchedulerTests(TestCase):
         waits = []
         with patch.object(socket.socket, "connect", side_effect=AssertionError("unexpected dial-out")):
             for _ in range(3):
-                cycle(connection, now=moment, environ={}, registry=registry, transport=transport)
+                cycle(connection, now=moment, environ={}, registry=registry, transport=transport, completed=lambda: moment)
                 due, failures, _, _ = self._state("proxmox")
                 waits.append(int((due - moment).total_seconds()))
                 moment = due
@@ -424,14 +427,57 @@ class SchedulerTests(TestCase):
         moment = self.now
         with patch.object(socket.socket, "connect", side_effect=AssertionError("unexpected dial-out")):
             for _ in range(2):
-                cycle(connection, now=moment, environ={}, registry=registry, transport=transport)
+                cycle(connection, now=moment, environ={}, registry=registry, transport=transport, completed=lambda: moment)
                 moment = self._state("proxmox")[0]
-            cycle(connection, now=moment, environ={}, registry=registry, transport=transport)
+            cycle(connection, now=moment, environ={}, registry=registry, transport=transport, completed=lambda: moment)
         due, failures, success, error = self._state("proxmox")
         self.assertEqual(failures, 0)
         self.assertEqual(success, moment)
         self.assertEqual(due, moment + timedelta(seconds=300))
         self.assertIsNone(error)
+
+    def test_a_429_after_elapsed_polling_waits_from_the_response(self):
+        """A 429 that arrives after the tick started stays closed for the whole server wait."""
+        self._only("proxmox")
+        recorded = {"at": self.now}
+
+        def sleep(seconds):
+            recorded["at"] += timedelta(seconds=seconds)
+
+        def poll(credentials, settings, **kwargs):
+            sleep(120)
+            kwargs["http"].request("GET", "https://api.example.test/v1/domains/example/records")
+
+        def transport(method, url, **kwargs):
+            return Response(429, b"", {"Retry-After": "600"})
+
+        registry = {"proxmox": SimpleNamespace(poll=poll)}
+        with patch.object(socket.socket, "connect", side_effect=AssertionError("unexpected dial-out")):
+            dispatch_due(
+                connection, now=self.now, environ={}, registry=registry, transport=transport,
+                sleep=sleep, completed=lambda: recorded["at"],
+            )
+            due, failures, success, error = self._state("proxmox")
+            self.assertEqual(error, "HTTP_429")
+            self.assertEqual(failures, 1)
+            self.assertIsNone(success)
+            self.assertEqual(due, self.now + timedelta(seconds=720))
+            for tick in (self.now + timedelta(seconds=600), due - timedelta(seconds=1)):
+                dispatch_due(
+                    connection, now=tick, environ={}, registry=registry, transport=transport,
+                    sleep=sleep, completed=lambda: recorded["at"],
+                )
+                self.assertEqual(self._state("proxmox")[0], due)
+            with connection.cursor() as cursor:
+                cursor.execute("SELECT count(*) FROM collector_run WHERE integration_key = 'proxmox'")
+                self.assertEqual(cursor.fetchone()[0], 1)
+            dispatch_due(
+                connection, now=due, environ={}, registry=registry, transport=transport,
+                sleep=sleep, completed=lambda: recorded["at"],
+            )
+            with connection.cursor() as cursor:
+                cursor.execute("SELECT count(*) FROM collector_run WHERE integration_key = 'proxmox'")
+                self.assertEqual(cursor.fetchone()[0], 2)
 
     def test_a_configured_rate_spreads_the_calls_in_the_cycle(self):
         self._only("proxmox", rate=30)

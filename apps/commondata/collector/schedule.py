@@ -6,16 +6,17 @@ failure does not stop the others. ``target_scope`` is the upstream account, site
 row may publish; staging drops anything else before it assigns visibility. Tokens and session
 cookies issued during the poll join the environment credentials in the persistence guard.
 
-A 429 waits. ``due_at`` is at least the server's ``Retry-After`` or ``RateLimit-Reset``, and that
-wait doubles while the streak continues, instead of the row returning at ``cadence_seconds``.
-``rate_limit_per_minute``, when set, is the minimum gap between requests inside the cycle.
-Requests stay serial. ``concurrency_limit`` is a ceiling the poll already meets by doing one
-request at a time; it is not a fan-out.
+A 429 waits. ``due_at`` is at least the server's ``Retry-After`` or ``RateLimit-Reset``, counted
+from when that failure is recorded, and that wait doubles while the streak continues, instead of
+the row returning at ``cadence_seconds``. Time already spent in the poll does not come out of the
+server's hint. ``rate_limit_per_minute``, when set, is the minimum gap between requests inside
+the cycle. Requests stay serial. ``concurrency_limit`` is a ceiling the poll already meets by
+doing one request at a time; it is not a fan-out.
 """
 import inspect
 import json
 import math
-from datetime import timedelta
+from datetime import datetime, timedelta, timezone
 
 from django.db import transaction
 from psycopg.types.json import Jsonb
@@ -59,7 +60,17 @@ def backoff_seconds(cadence, failures, retry_after):
     return min(grown, max(BACKOFF_CAP_SECONDS, base))
 
 
-def cycle(connection, *, now, environ, registry, transport=None, sleep=None, prober=None, log=None, clock=None):
+def _recorded_at(now, completed):
+    """When the attempt finishes. A throttle is counted from here, not from the tick that started it."""
+    moment = datetime.now(timezone.utc) if completed is None else completed()
+    if not isinstance(moment, datetime):
+        return now
+    if moment.tzinfo is None:
+        moment = moment.replace(tzinfo=timezone.utc)
+    return moment if moment > now else now
+
+
+def cycle(connection, *, now, environ, registry, transport=None, sleep=None, prober=None, log=None, clock=None, completed=None):
     """Poll every due integration once. Returns whether any integration was attempted."""
     with connection.cursor() as cursor:
         cursor.execute(LOAD)
@@ -75,7 +86,7 @@ def cycle(connection, *, now, environ, registry, transport=None, sleep=None, pro
         try:
             _attempt(
                 connection, row, now=now, environ=environ, registry=registry, transport=transport,
-                sleep=sleep, prober=prober, log=log, clock=clock,
+                sleep=sleep, prober=prober, log=log, clock=clock, completed=completed,
             )
         except Exception as exc:
             # Recording the failure can itself fail. The other rows and the heartbeat still run.
@@ -133,7 +144,7 @@ def _credentials(names, environ):
     return found
 
 
-def _attempt(connection, row, *, now, environ, registry, transport, sleep, prober, log, clock):
+def _attempt(connection, row, *, now, environ, registry, transport, sleep, prober, log, clock, completed):
     key = row["key"]
     with transaction.atomic(using=connection.alias):
         with connection.cursor() as cursor:
@@ -154,7 +165,7 @@ def _attempt(connection, row, *, now, environ, registry, transport, sleep, probe
     try:
         poller = registry[key]
     except KeyError:
-        _fail(connection, row, run_id, now, PollError("unknown_integration"), log)
+        _fail(connection, row, run_id, now, PollError("unknown_integration"), log, completed=completed)
         return
     try:
         outcome = _call_poll(
@@ -163,16 +174,17 @@ def _attempt(connection, row, *, now, environ, registry, transport, sleep, probe
             **({"connection": connection} if key == "quickbooks" else {}),
         )
     except NotConfigured:
-        _finish(connection, row, run_id, now, outcome="skipped", error_class=None, failures=row["failures"],
-                success_at=None, store_success=False, cursor_value=None, store_cursor=False, store_error=False)
+        _finish(connection, row, run_id, now, completed=completed, outcome="skipped", error_class=None,
+                failures=row["failures"], success_at=None, store_success=False, cursor_value=None,
+                store_cursor=False, store_error=False)
         if log:
             log(f"collector {key} skipped")
         return
     except PollError as exc:
-        _fail(connection, row, run_id, now, exc, log)
+        _fail(connection, row, run_id, now, exc, log, completed=completed)
         return
     except Exception as exc:
-        _fail(connection, row, run_id, now, PollError(type(exc).__name__), log)
+        _fail(connection, row, run_id, now, PollError(type(exc).__name__), log, completed=completed)
         return
     if not isinstance(outcome, Outcome):
         outcome = Outcome(outcome)
@@ -197,12 +209,13 @@ def _attempt(connection, row, *, now, environ, registry, transport, sleep, probe
                     # Failed polls still append history. Only a settled run records what it staged.
                     staged_observations=staged if not failed and isinstance(staged, int) else None,
                     retry_after=throttle_after(error_class, getattr(outcome, "retry_after", None)) if failed else None,
+                    completed=completed,
                 )
     except Exception as exc:
         _finish(
-            connection, row, run_id, now, outcome="failed", error_class=type(exc).__name__,
-            failures=row["failures"] + 1, success_at=None, store_success=False,
-            cursor_value=None, store_cursor=False, store_error=True,
+            connection, row, run_id, now, completed=completed, outcome="failed",
+            error_class=type(exc).__name__, failures=row["failures"] + 1, success_at=None,
+            store_success=False, cursor_value=None, store_cursor=False, store_error=True,
         )
         if log:
             log(f"collector {key} failed {type(exc).__name__}")
@@ -218,7 +231,7 @@ def _call_poll(poller, credentials, settings, **kwargs):
     return poller.poll(credentials, settings, **kwargs)
 
 
-def _fail(connection, row, run_id, now, exc, log):
+def _fail(connection, row, run_id, now, exc, log, *, completed=None):
     record = Record("_attempt", "poll", state="failed", error_class=exc.error_class)
     with transaction.atomic(using=connection.alias):
         with connection.cursor() as cursor:
@@ -228,20 +241,22 @@ def _fail(connection, row, run_id, now, exc, log):
                 failures=row["failures"] + 1, success_at=None, store_success=False,
                 cursor_value=None, store_cursor=False, store_error=True,
                 retry_after=throttle_after(exc.error_class, exc.retry_after),
+                completed=completed,
             )
     if log:
         log(f"collector {row['key']} failed {exc.error_class}")
 
 
-def _finish(connection, row, run_id, now, **fields):
+def _finish(connection, row, run_id, now, *, completed=None, **fields):
     with transaction.atomic(using=connection.alias):
         with connection.cursor() as cursor:
-            _finish_cursor(cursor, row, run_id, now, **fields)
+            _finish_cursor(cursor, row, run_id, now, completed=completed, **fields)
 
 
-def _finish_cursor(cursor, row, run_id, now, *, outcome, error_class, failures, success_at, store_success, cursor_value, store_cursor, store_error, staged_observations=None, retry_after=None):
+def _finish_cursor(cursor, row, run_id, now, *, outcome, error_class, failures, success_at, store_success, cursor_value, store_cursor, store_error, staged_observations=None, retry_after=None, completed=None):
     secrets = row.get("secrets") or []
-    due = now + timedelta(seconds=backoff_seconds(row["cadence"], failures, retry_after))
+    anchor = _recorded_at(now, completed) if retry_after is not None else now
+    due = anchor + timedelta(seconds=backoff_seconds(row["cadence"], failures, retry_after))
     if error_class:
         error_class = guard_text(error_class, secrets) or "redacted"
     if store_cursor:

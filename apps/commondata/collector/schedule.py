@@ -146,8 +146,7 @@ def _attempt(connection, row, *, now, environ, registry, transport, sleep, probe
     try:
         with transaction.atomic(using=connection.alias):
             with connection.cursor() as cursor:
-                if outcome.records:
-                    stage_records(cursor, row, outcome.records, now)
+                staged = stage_records(cursor, row, outcome.records, now) if outcome.records else 0
                 _finish_cursor(
                     cursor, row, run_id, now,
                     outcome="failed" if failed else "settled",
@@ -158,6 +157,8 @@ def _attempt(connection, row, *, now, environ, registry, transport, sleep, probe
                     cursor_value=outcome.cursor,
                     store_cursor=not failed and outcome.cursor is not None,
                     store_error=True,
+                    # Failed polls still append history. Only a settled run records what it staged.
+                    staged_observations=staged if not failed and isinstance(staged, int) else None,
                 )
     except Exception as exc:
         _finish(
@@ -199,16 +200,18 @@ def _finish(connection, row, run_id, now, **fields):
             _finish_cursor(cursor, row, run_id, now, **fields)
 
 
-def _finish_cursor(cursor, row, run_id, now, *, outcome, error_class, failures, success_at, store_success, cursor_value, store_cursor, store_error):
+def _finish_cursor(cursor, row, run_id, now, *, outcome, error_class, failures, success_at, store_success, cursor_value, store_cursor, store_error, staged_observations=None):
     secrets = row.get("secrets") or []
     due = now + timedelta(seconds=row["cadence"])
     if error_class:
         error_class = guard_text(error_class, secrets) or "redacted"
     if store_cursor:
         cursor_value = guard(cursor_value, secrets)
+    if staged_observations is not None and (not isinstance(staged_observations, int) or staged_observations < 0):
+        staged_observations = None
     cursor.execute(
-        "UPDATE public.collector_run SET finished_at = %s, outcome = %s, error_class = %s WHERE id = %s",
-        (now, outcome, error_class, run_id),
+        "UPDATE public.collector_run SET finished_at = %s, outcome = %s, error_class = %s, staged_observations = %s WHERE id = %s",
+        (now, outcome, error_class, staged_observations, run_id),
     )
     cursor.execute("""
         INSERT INTO public.collector_state

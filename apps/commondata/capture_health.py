@@ -29,9 +29,10 @@ CAPTURE_MODE_NOTE = (
     "Capture mode is stored on the collector row for the promotion worker. "
     "It does not change what the collector writes. Choosing Off, Shadow, or On pins the integration. "
     "Automatic applies when the mode is left unchanged, and hands it back to the worker. "
-    "An enabled integration whose settled cycles leave the data-record count and data history unchanged "
-    "reads as staging nothing. Poll-attempt rows are not data, and that reading holds until a later "
-    "settled cycle stages data. Consecutive failures and last success are the collector's own state."
+    "An enabled integration reads as staging nothing when its latest settled run inserted no data "
+    "observations. Poll-attempt rows are not data. History appended by a failed poll, or removed by "
+    "retention, does not change that reading. It changes when a later settled run inserts data. "
+    "Consecutive failures and last success are the collector's own state."
 )
 CAPTURE_TOTALS_NOTE = (
     "Totals of the collector's staged snapshot. Staged-read latency is the latest sample, not a sum. "
@@ -43,13 +44,14 @@ _KEY = re.compile(r"[a-z][a-z0-9_]{0,63}")
 
 _REFRESH = """
     INSERT INTO public.collector_capture_stat AS stat (
-        integration_key, measured_at, captures, changes, records, history_rows
+        integration_key, measured_at, captures, changes, records, history_rows, staged_observations
     )
     SELECT i.integration_key, %s,
            COALESCE(runs.captures, 0),
            COALESCE(facts.changes, 0),
            COALESCE(pointers.records, 0),
-           COALESCE(facts.history_rows, 0)
+           COALESCE(facts.history_rows, 0),
+           settled.staged_observations
     FROM public.collector_integration AS i
     LEFT JOIN (
         SELECT integration_key, count(*) AS captures
@@ -57,6 +59,16 @@ _REFRESH = """
         WHERE outcome = 'settled'
         GROUP BY integration_key
     ) AS runs ON runs.integration_key = i.integration_key
+    LEFT JOIN LATERAL (
+        -- Written once, when that run finished. Copying it again on refresh does not
+        -- follow live history: a failed poll can append, and retention can prune.
+        SELECT staged_observations
+        FROM public.collector_run
+        WHERE integration_key = i.integration_key
+          AND outcome = 'settled'
+        ORDER BY finished_at DESC NULLS LAST, id DESC
+        LIMIT 1
+    ) AS settled ON true
     LEFT JOIN (
         -- ``_attempt`` is a poll marker, not a data observation. Counting it as history
         -- made QuickBooks look staged when the fleet audit found only those rows.
@@ -78,24 +90,11 @@ _REFRESH = """
     ) AS pointers ON pointers.integration_key = i.integration_key
     ON CONFLICT (integration_key) DO UPDATE SET
         measured_at = EXCLUDED.measured_at,
-        -- Hold the baseline from before the latest settled-cycle increase. A refresh
-        -- with no new settled run then keeps that cycle's staging result.
-        prior_captures = CASE
-            WHEN EXCLUDED.captures IS DISTINCT FROM stat.captures THEN stat.captures
-            ELSE stat.prior_captures
-        END,
-        prior_records = CASE
-            WHEN EXCLUDED.captures IS DISTINCT FROM stat.captures THEN stat.records
-            ELSE stat.prior_records
-        END,
-        prior_history_rows = CASE
-            WHEN EXCLUDED.captures IS DISTINCT FROM stat.captures THEN stat.history_rows
-            ELSE stat.prior_history_rows
-        END,
         captures = EXCLUDED.captures,
         changes = EXCLUDED.changes,
         records = EXCLUDED.records,
-        history_rows = EXCLUDED.history_rows
+        history_rows = EXCLUDED.history_rows,
+        staged_observations = EXCLUDED.staged_observations
 """
 
 
@@ -157,7 +156,7 @@ def list_capture_health():
             SELECT i.integration_key, i.enabled, i.capture_mode, i.capture_pinned,
                    i.capture_set_by, i.capture_set_kind, i.capture_set_at, i.capture_reason,
                    s.measured_at, s.captures, s.changes, s.records, s.history_rows,
-                   s.prior_captures, s.prior_records, s.prior_history_rows,
+                   s.staged_observations,
                    s.read_latency_ms, s.read_measured_at, s.dedup_active, s.dittos, s.volatile_fields,
                    (state.integration_key IS NOT NULL),
                    state.consecutive_failures, state.last_success_at, state.last_error_class
@@ -260,13 +259,13 @@ def _operator(actor):
 
 def _present(row, names):
     (key, enabled, mode, pinned, set_by, set_kind, set_at, reason,
-     measured_at, captures, changes, records, history, prior_captures, prior_records, prior_history,
+     measured_at, captures, changes, records, history, staged_observations,
      latency_ms, latency_at, dedup_active, dittos, volatile,
      has_state, failures, last_success, error_class) = row
     measured = measured_at is not None
     dedup_active = bool(dedup_active)
     has_state = bool(has_state)
-    staging = _staging(enabled, measured, captures, records, history, prior_captures, prior_records, prior_history)
+    staging = _staging(enabled, measured, captures, records, history, staged_observations)
     failure = _failures(has_state, failures, error_class)
     success = _success(has_state, last_success)
     return {
@@ -325,28 +324,26 @@ def _figure(slug, label, value, quiet, *, warn=False, when=None, lead=""):
     return {"slug": slug, "label": label, "value": value, "quiet": quiet and not warn, "warn": warn, "when": when, "lead": lead}
 
 
-def _staging(enabled, measured, captures, records, history, prior_captures, prior_records, prior_history):
-    """Whether the last settled cycle wrote a data observation.
+def _staging(enabled, measured, captures, records, history, staged_observations):
+    """Whether the latest settled run inserted a data observation.
 
-    ``records`` and ``history`` exclude ``_attempt`` rows. ``prior_*`` stay at the
-    counts from before the latest increase in settled cycles, so a refresh with
-    no new settled run keeps that cycle's result. Re-observing the same record
-    grows history and stays "Settled and staging" even though the pointer count
-    does not.
+    ``staged_observations`` is the count stored on that run. Live record and history
+    counts keep moving after it: a failed poll can append, and retention can prune
+    an expired row as it appends a new one. A run from before the column existed
+    leaves the count null; zero data rows still read as staging nothing, because
+    poll-attempt rows are already excluded from those counts.
     """
     if not measured:
         return "Not staged", True, False
     if not enabled:
         return "Disabled", True, False
-    captures = int(captures or 0)
-    records = int(records or 0)
-    history = int(history or 0)
-    if captures == 0:
+    if int(captures or 0) == 0:
         return "No settled cycle", True, False
-    if prior_captures is not None and captures > int(prior_captures):
-        if records == int(prior_records or 0) and history == int(prior_history or 0):
+    if staged_observations is not None:
+        if int(staged_observations) == 0:
             return "Settled, staging nothing", False, True
-    if records == 0 and history == 0:
+        return "Settled and staging", False, False
+    if int(records or 0) == 0 and int(history or 0) == 0:
         return "Settled, staging nothing", False, True
     return "Settled and staging", False, False
 

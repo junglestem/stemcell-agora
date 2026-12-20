@@ -183,6 +183,17 @@ def _figure(row, slug):
     return next(item for item in row["figures"] if item["slug"] == slug)
 
 
+def _latest_staged(key):
+    with connection.cursor() as cursor:
+        cursor.execute("""
+            SELECT staged_observations FROM collector_run
+            WHERE integration_key = %s AND outcome = 'settled'
+            ORDER BY finished_at DESC NULLS LAST, id DESC
+            LIMIT 1
+        """, [key])
+        return cursor.fetchone()[0]
+
+
 class CaptureSignalTests(TestCase):
     """Settled-but-empty cycles, and the failure count already stored on collector_state."""
 
@@ -242,6 +253,86 @@ class CaptureSignalTests(TestCase):
         self.assertTrue(held["warn"])
         self.assertEqual(_github()["captures_n"], 2)
         self.assertEqual(_github()["records_n"], 1)
+
+    def test_a_failed_poll_that_appends_history_keeps_the_empty_settled_result(self):
+        """Websites and GitHub still stage rows when the run fails.
+
+        That history is not a new settled cycle. The empty settled run stays
+        "staging nothing", including on the collector total.
+        """
+        phase = {"failed": False}
+
+        def poll(credentials, settings, **kwargs):
+            if not phase["failed"]:
+                return Outcome([])
+            return Outcome(
+                [Record("row", "one", state="failed", error_class="HTTP_500", scope={"account": "junglestem"})],
+                failed=True, error_class="HTTP_500",
+            )
+
+        self._enable("github")
+        registry = {"github": SimpleNamespace(poll=poll)}
+        cycle(connection, now=self.now, environ={}, registry=registry)
+        self.assertEqual(_figure(_github(), "staging")["value"], "Settled, staging nothing")
+        self.assertEqual(_github()["history_n"], 0)
+        phase["failed"] = True
+        cycle(connection, now=self.now + timedelta(minutes=2), environ={}, registry=registry)
+        row = _github()
+        staging = _figure(row, "staging")
+        self.assertEqual(staging["value"], "Settled, staging nothing")
+        self.assertTrue(staging["warn"])
+        self.assertEqual(row["captures_n"], 1)
+        self.assertEqual(row["history_n"], 1)
+        self.assertEqual(row["records_n"], 0)
+        self.assertEqual(_latest_staged("github"), 0)
+        self.assertFalse(cycle(
+            connection, now=self.now + timedelta(minutes=2, seconds=30), environ={}, registry=registry,
+        ))
+        held = _github()
+        self.assertEqual(_figure(held, "staging")["value"], "Settled, staging nothing")
+        self.assertEqual(held["history_n"], 1)
+        self.assertEqual(held["captures_n"], 1)
+        total = _figure({"figures": capture_totals(list_capture_health())["figures"]}, "staging")
+        self.assertEqual(total["value"], "1")
+        self.assertTrue(total["warn"])
+
+    def test_a_settled_append_and_prune_that_holds_history_size_still_stages(self):
+        """Websites retention deletes an expired row as it appends a new one.
+
+        The history count can stay put. The run still inserted a data observation,
+        so the label stays "Settled and staging".
+        """
+        calls = {"n": 0}
+
+        def poll(credentials, settings, **kwargs):
+            calls["n"] += 1
+            now = kwargs["now"]
+            scope = {"account": "junglestem"}
+            if calls["n"] == 1:
+                return Outcome([
+                    Record("row", "one", {"ok": True}, observed_at=now - timedelta(days=31), scope=scope),
+                    Record("row", "one", {"ok": True}, scope=scope),
+                ])
+            return Outcome([
+                Record("row", "one", {"ok": True}, scope=scope, prune_before=now - timedelta(days=30)),
+            ])
+
+        self._enable("github")
+        registry = {"github": SimpleNamespace(poll=poll)}
+        cycle(connection, now=self.now, environ={}, registry=registry)
+        before = _github()
+        self.assertEqual(_figure(before, "staging")["value"], "Settled and staging")
+        self.assertEqual(before["history_n"], 2)
+        self.assertEqual(before["records_n"], 1)
+        self.assertEqual(_latest_staged("github"), 2)
+        cycle(connection, now=self.now + timedelta(minutes=2), environ={}, registry=registry)
+        after = _github()
+        self.assertEqual(_figure(after, "staging")["value"], "Settled and staging")
+        self.assertFalse(_figure(after, "staging")["warn"])
+        self.assertEqual(after["captures_n"], 2)
+        self.assertEqual(after["history_n"], before["history_n"])
+        self.assertEqual(after["records_n"], before["records_n"])
+        self.assertEqual(_latest_staged("github"), 1)
 
     def test_attempt_history_does_not_read_as_staging_and_holds_across_a_tick(self):
         """Audited QuickBooks: historical ``_attempt`` rows and zero data records.

@@ -98,6 +98,114 @@
     return node;
   }
 
+  // The dashboard stage (#202). The board fills the Analytics pane; this frame is what presents it.
+  // Expand and Close are bare glyphs (the shell's plain-glyph rule). Fullscreen is the browser's,
+  // so Escape leaves it. A pinned view's present mode is the kiosk: the same stage, the composer
+  // subtracted, and — once the board has more than one page — the existing switch to rotate them.
+  const ROTATE_MS = 20000;
+  const EXPAND_PATH = "M8 3H5a2 2 0 0 0-2 2v3M21 8V5a2 2 0 0 0-2-2h-3M16 21h3a2 2 0 0 0 2-2v-3M3 16v3a2 2 0 0 0 2 2h3";
+
+  function svgButton(cls, label, path) {
+    const button = el("button", cls);
+    button.type = "button";
+    button.setAttribute("aria-label", label);
+    button.title = label;
+    const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+    svg.setAttribute("viewBox", "0 0 24 24");
+    svg.setAttribute("aria-hidden", "true");
+    svg.setAttribute("fill", "none");
+    svg.setAttribute("stroke", "currentColor");
+    svg.setAttribute("stroke-width", "1.8");
+    svg.setAttribute("stroke-linecap", "round");
+    svg.setAttribute("stroke-linejoin", "round");
+    const shape = document.createElementNS("http://www.w3.org/2000/svg", "path");
+    shape.setAttribute("d", path);
+    svg.append(shape);
+    button.append(svg);
+    return button;
+  }
+
+  function presentedStage() {
+    const full = document.fullscreenElement;
+    if (full && full.classList.contains("board-stage")) return full;
+    return document.querySelector(".board-stage.board-stage-present");
+  }
+
+  function syncKiosk() {
+    const stage = presentedStage();
+    document.body.classList.toggle("board-kiosk", Boolean(stage && stage.hasAttribute("data-kiosk")));
+  }
+
+  function presentStage(stage) {
+    const request = typeof stage.requestFullscreen === "function" ? stage.requestFullscreen() : null;
+    if (request && typeof request.catch === "function") request.catch(() => { stage.classList.add("board-stage-present"); syncKiosk(); });
+    else { stage.classList.add("board-stage-present"); syncKiosk(); }
+  }
+
+  function dismissStage(stage) {
+    stage.classList.remove("board-stage-present");
+    if (document.fullscreenElement === stage && document.exitFullscreen) document.exitFullscreen();
+    syncKiosk();
+  }
+
+  function releaseStages(root) {
+    if (!root) return;
+    for (const stage of root.querySelectorAll(".board-stage")) stage.dispatchEvent(new Event("board-unmount"));
+  }
+
+  function mountStage(canvas, { kiosk = false } = {}) {
+    if (!canvas || canvas.closest(".board-stage")) return;
+    const stage = el("div", "board-stage");
+    stage.tabIndex = 0;
+    stage.setAttribute("role", "region");
+    stage.setAttribute("aria-label", "Board");
+    if (kiosk) stage.setAttribute("data-kiosk", "");
+    const frame = el("div", "board-stage-frame");
+    const expand = svgButton("shell-dismiss board-expand", "Present full screen", EXPAND_PATH);
+    const close = el("button", "shell-dismiss board-close", "×");
+    close.type = "button";
+    close.setAttribute("aria-label", "Close");
+    close.title = "Close (Esc)";
+    canvas.replaceWith(stage);
+    frame.append(expand, close, canvas);
+    stage.append(frame);
+    expand.addEventListener("click", () => presentStage(stage));
+    close.addEventListener("click", () => dismissStage(stage));
+    stage.addEventListener("pointerdown", (event) => {
+      if (event.target.closest("input, textarea, select, button, a, abos-dropdown")) return;
+      stage.focus({ preventScroll: true });
+    });
+    if (!kiosk) return;
+    const rotate = el("div", "board-rotate shell-switch-row");
+    rotate.hidden = true;
+    const rotateSwitch = el("button", "shell-switch");
+    rotateSwitch.type = "button";
+    rotateSwitch.setAttribute("role", "switch");
+    rotateSwitch.setAttribute("aria-label", "Rotate pages");
+    rotateSwitch.setAttribute("aria-checked", "false");
+    rotateSwitch.append(el("span", "shell-switch-track"));
+    rotate.append(el("span", "", "Rotate pages"), rotateSwitch);
+    stage.append(rotate);
+    let timer = 0;
+    const stopRotate = () => { if (timer) clearInterval(timer); timer = 0; };
+    rotateSwitch.addEventListener("click", () => {
+      const on = rotateSwitch.getAttribute("aria-checked") !== "true";
+      rotateSwitch.setAttribute("aria-checked", String(on));
+      stopRotate();
+      if (!on) return;
+      timer = setInterval(() => {
+        if (presentedStage() !== stage) return;
+        stage.querySelector(".moab-board")?.dispatchEvent(new CustomEvent("board-page", { detail: { delta: 1, wrap: true } }));
+      }, ROTATE_MS);
+    });
+    const syncPager = () => {
+      rotate.hidden = Number(stage.querySelector(".moab-board")?.dataset.pages || 1) < 2;
+    };
+    const watch = new MutationObserver(syncPager);
+    watch.observe(stage, { subtree: true, childList: true, attributes: true, attributeFilter: ["data-pages"] });
+    stage.addEventListener("board-unmount", () => { stopRotate(); watch.disconnect(); }, { once: true });
+  }
+
   const results = $("analytics-results");
   const atLatest = () => !results || results.scrollHeight - results.clientHeight - results.scrollTop <= 1;
   let following = true;
@@ -249,6 +357,7 @@
     if (payload.help && payload.help.suggestions.length) a.append(helpChips(payload.help.suggestions));
     updateThread(() => {
       slot.replaceWith(a);
+      if (payload.shape === "board" && !payload.board) mountStage(canvas);
       draw(canvas, payload);
     });
     // The board on screen is the one the viewer's next words may steer (#362, WS10): the newest answer decides, so a question asked after it is about that answer, not about a board further up.
@@ -348,6 +457,7 @@
     if (pinnedResult.hidden) return;
     pinEpoch += 1;
     $("pinned-views").querySelector("[aria-current]")?.removeAttribute("aria-current");
+    releaseStages(pinnedResult);
     const previous = pinnedResult.querySelector(".board-view");
     if (previous) window.MoabCanvas.unmount(previous);
     pinnedResult.replaceChildren();
@@ -382,6 +492,7 @@
       }
       window.MoabPins.mark(id, "ok");
       canvas.textContent = "";
+      if (payload.shape === "board" && !payload.board) mountStage(canvas, { kiosk: true });
       draw(canvas, payload);
     } catch {
       if (mine === pinEpoch) canvas.textContent = "That pinned view could not be opened.";
@@ -405,6 +516,7 @@
   function clear() {
     closePin();
     epoch += 1;
+    releaseStages(thread);
     for (const canvas of Array.from(thread.querySelectorAll(".canvas"))) window.MoabCanvas.unmount(canvas);
     for (const message of Array.from(thread.querySelectorAll(".msg"))) message.remove();
     if (welcome && !welcome.parentNode) thread.appendChild(welcome);
@@ -423,6 +535,24 @@
     historySource = source;
   });
   input.addEventListener("input", () => { historyPosition = null; });
+  document.addEventListener("fullscreenchange", syncKiosk);
+  document.addEventListener("keydown", (event) => {
+    if (event.key === "Escape" && !document.fullscreenElement) {
+      const stage = document.querySelector(".board-stage.board-stage-present");
+      if (stage) { event.preventDefault(); dismissStage(stage); }
+      return;
+    }
+    // Plain arrows already move through the question box (history and context). They turn a
+    // board's pages only while the board itself has focus, and never while an input does.
+    if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+    if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
+    const active = document.activeElement;
+    if (!active || active.closest("input, textarea, select, #ask")) return;
+    const stage = active.closest(".board-stage");
+    if (!stage) return;
+    event.preventDefault();
+    stage.querySelector(".moab-board")?.dispatchEvent(new CustomEvent("board-page", { detail: event.key === "ArrowRight" ? 1 : -1 }));
+  });
   input.addEventListener("keydown", (e) => {
     if (e.isComposing || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
     if (e.key === "ArrowLeft" || e.key === "ArrowRight") {

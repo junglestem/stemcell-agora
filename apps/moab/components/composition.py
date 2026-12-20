@@ -19,7 +19,7 @@ from dataclasses import dataclass
 from . import descriptors, lang
 
 VERSION = 1
-BOARD_VERSION = 1  # the board rules (#362) are their own set beside the five: they govern a Dashboard-rooted answer, the five a Stack-rooted one
+BOARD_VERSION = 2  # the board rules (#362) are their own set beside the five: they govern a Dashboard-rooted answer, the five a Stack-rooted one
 TIERS = descriptors.TIERS  # the fixed reading order: a composition lists its components in this order
 FREE = descriptors.FREE_TIER  # a title or a control: it sits with what it labels or governs, so it has no place in the order
 BOARD = descriptors.BOARD_TIER  # a board component: the board's grid places it (the board rules), not the reading order
@@ -27,6 +27,7 @@ SPANS = {"quarter": 3, "third": 4, "half": 6, "two-thirds": 8, "three-quarters":
 ROW_COLUMNS = 12
 DEFAULT_WIDTH = "half"
 MAX_SECTIONS, MAX_KPIS, MAX_ROW_CARDS, MAX_CARDS = 4, 6, 4, 8  # what one board holds
+PAGE_ROWS = 3  # the canonical page the composer plans (#202). The screen may show more rows on a larger canvas; frontend/src/stage.js keeps the same budget.
 PIE_MAX_PARTS = 5  # a pie or donut shows parts of a whole only while there are few of them (the renderer's own cut is eight; the instruction is stricter)
 TIER_MEANING = {
     "headline": "the answer in one number: the hero",
@@ -104,6 +105,13 @@ BOARD_RULE_SET = (
         "when there are few ({pie_parts} or fewer), a TimeSeries only over a date field with several dates, Bars for a comparison across categories, and a Leaderboard for a ranking.",
         "prompt",
     ),
+    Rule(
+        "board-pages", "Pages have a row budget",
+        "Plan every board against a canonical grid that is the same for every viewer: at most {page_rows} rows on a page. A Kpis strip counts as a row. A FilterBar does not. "
+        "Rows past that budget are the next page, laid out on purpose, never a taller scrolling page. The screen scales a page to the pane it is in. A larger canvas, such as fullscreen, "
+        "may show more than one of these planned pages at once.",
+        "prompt",
+    ),
 )
 
 
@@ -133,7 +141,7 @@ def rules() -> list[Rule]:
 
 def board_rules() -> list[Rule]:
     """The board rule set with the numbers filled in."""
-    fill = {"sections": MAX_SECTIONS, "kpis": MAX_KPIS, "row_cards": MAX_ROW_CARDS, "cards": MAX_CARDS, "pie_parts": PIE_MAX_PARTS}
+    fill = {"sections": MAX_SECTIONS, "kpis": MAX_KPIS, "row_cards": MAX_ROW_CARDS, "cards": MAX_CARDS, "pie_parts": PIE_MAX_PARTS, "page_rows": PAGE_ROWS}
     return [Rule(r.id, r.title, r.statement.format(**fill), r.enforced_by) for r in BOARD_RULE_SET]
 
 
@@ -145,8 +153,8 @@ def board_prompt_block() -> str:
     """The board rules for the integration prompt (the composer's facts surface composes no boards, so its prompt does not carry them)."""
     return (
         f"## Board rules (version {BOARD_VERSION})\n"
-        "A board is one Dashboard, a grid of widgets that read the queries of this answer. The system rejects a board that breaks the first two "
-        "and asks you to write it again; the others are yours to keep.\n"
+        "A board is one Dashboard on a canonical grid: the same layout for every viewer, scaled to the pane it is shown in. "
+        "The system rejects a board that breaks the first two and asks you to write it again; the others are yours to keep.\n"
         f"{board_rules_text()}"
     )
 

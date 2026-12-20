@@ -38,7 +38,9 @@ def editor(request):
     error = None
     text = ""
     saved = None
-    if request.method == "POST":
+    # A version field without policy text is the dropdown. Saving text is the other POST.
+    choosing = request.method == "POST" and "version" in request.POST and "text" not in request.POST
+    if request.method == "POST" and not choosing:
         text = request.POST.get("text", "").replace("\r\n", "\n")
         if not text.strip() or len(text) > MAX_POLICY_LENGTH or "\x00" in text:
             error = f"Enter policy text of up to {MAX_POLICY_LENGTH:,} characters."
@@ -46,22 +48,29 @@ def editor(request):
             saved = tenancy.save_setting(tenant, tenancy.SMART_BOARD_POLICY, text, actor_id=request.user.pk)
     current = saved or versions.first()
     owner = str(request.user.pk)
-    if request.method == "GET" and (version := request.GET.get("version")):
-        if not version.isascii() or not version.isdecimal() or len(version) > 9:
-            raise Http404
-        selected = versions.filter(version=int(version)).first()
-        if selected is None:
-            raise Http404
-        # The dropdown change is the selection. Viewing a revision writes it,
-        # whether or not the viewer then edits or saves.
+    if choosing:
+        # The dropdown posts the choice. A URL is not a choice, so GET never writes.
+        selected = _named_revision(versions, request.POST.get("version", ""))
         policy_selection.remember(owner, selected.version)
     elif saved is not None:
         # Show the revision just written. Leave the cached choice alone, so a
         # viewer whose cache is an earlier revision returns to it on the next open.
         selected = saved
+    elif request.method == "GET" and (version := request.GET.get("version")):
+        selected = _named_revision(versions, version)
     else:
         selected = _cached_revision(owner, versions)
     return _render_editor(request, versions, current, selected, text=text, error=error, saved=saved)
+
+
+def _named_revision(versions, raw):
+    """The revision a dropdown or a read-only URL names, or 404."""
+    if not raw.isascii() or not raw.isdecimal() or len(raw) > 9:
+        raise Http404
+    selected = versions.filter(version=int(raw)).first()
+    if selected is None:
+        raise Http404
+    return selected
 
 
 def _cached_revision(owner, versions):

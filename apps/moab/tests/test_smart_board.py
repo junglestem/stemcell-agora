@@ -170,6 +170,21 @@ class SmartBoardTests(TestCase):
         self.client.force_login(self.admin)
         self.assertContains(self.client.get(POLICY), 'value="2" selected')
 
+    def test_a_stale_cached_revision_renders_newest_without_writing(self):
+        # After the Agora delete commits and before release() runs, the cache can
+        # still name the deleted revision. A plain open must show the newest
+        # survivor and leave that row alone so another tab's choice is not lost.
+        self.client.force_login(self.admin)
+        self.client.post(POLICY, {"text": "Second policy."})
+        self.client.post(POLICY, {"text": "Third policy."})
+        owner = str(self.admin.pk)
+        SelectedPolicyVersion.objects.create(owner_sub=owner, version=3)
+        self.assertTrue(tenancy.delete_smart_board_revision(self.world.acme, 3))
+        opened = self.client.get(POLICY)
+        self.assertContains(opened, 'value="2" selected')
+        self.assertNotContains(opened, 'value="3"')
+        self.assertEqual(SelectedPolicyVersion.objects.get(owner_sub=owner).version, 3)
+
     def test_deleting_a_revision_leaves_a_different_cached_selection(self):
         self.client.force_login(self.admin)
         self.client.post(POLICY, {"text": "Second policy."})

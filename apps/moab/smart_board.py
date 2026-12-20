@@ -74,7 +74,13 @@ def _named_revision(versions, raw):
 
 
 def _cached_revision(owner, versions):
-    """The viewer's cached revision, or the newest when they have none or it is gone."""
+    """The viewer's cached revision, or the newest when they have none or it is gone.
+
+    A stale cache (the named revision was deleted) renders the newest survivor
+    without writing. The delete POST updates caches that named the deleted
+    revision; a plain open must not race that write and overwrite another tab's
+    choice.
+    """
     newest = versions.first()
     cached = policy_selection.read(owner)
     if cached is None or newest is None:
@@ -82,7 +88,6 @@ def _cached_revision(owner, versions):
     selected = versions.filter(version=cached).first()
     if selected is not None:
         return selected
-    policy_selection.remember(owner, newest.version)
     return newest
 
 

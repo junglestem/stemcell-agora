@@ -9,7 +9,7 @@ from functools import wraps
 
 from django.apps import apps
 from django.contrib.auth.decorators import login_required
-from django.http import Http404, HttpResponseRedirect, JsonResponse
+from django.http import Http404, HttpResponse, HttpResponseRedirect, JsonResponse
 from django.shortcuts import redirect, render
 from django.urls import reverse
 from django.utils.http import url_has_allowed_host_and_scheme
@@ -27,7 +27,6 @@ from apps.commondata.services import (
     list_capture_health,
     set_capture_mode,
 )
-from apps.core.logo_color import MAX_BYTES, LogoImageError, NoUsableColor
 from apps.locations import services as locations
 from apps.logs import services as logs
 from apps.tenancy import services as tenancy
@@ -35,6 +34,7 @@ from apps.units import services as units
 
 from . import logo_theme
 from .forms import ContainerEditForm, ContainerForm, CustomerSiteForm, InviteForm, PatternForm, RenameForm, SiteForm, UnitEditForm, UnitForm
+from .logo_theme import MAX_BYTES, LogoImageError, NoUsableColor
 
 
 # --- plumbing -------------------------------------------------------------------------------------------------------------------
@@ -360,7 +360,7 @@ def company(request, node_id):
     row = logo_theme.saved(request.tenant)
     return render(request, "console/company.html", base_context(
         request, company=node, label=logo_theme.theme_label(request.tenant),
-        saved=row is not None, primary_hex=row.primary if row else "",
+        saved=row is not None, primary_hex=row["primary"] if row else "",
     ))
 
 
@@ -399,19 +399,48 @@ def company_logo_derive(request, node_id):
     return JsonResponse(_logo_body(derived, label, f"Preview is on. Save to add {label} to Settings."))
 
 
+def _accepted_logo(request):
+    """The PNG sent with a save, or None when this save only adjusts the primary. Too-large is an error string."""
+    upload = request.FILES.get("file")
+    if upload is None:
+        return None, None
+    data = upload.read(MAX_BYTES + 1)
+    if len(data) > MAX_BYTES:
+        return None, "That file is too large."
+    return data, None
+
+
 @tenant_scope
 @require_POST
 def company_logo_save(request, node_id):
+    """Save the generated theme. The logo file is stored only on this request, and only when the owner sends it."""
     _tenant_company(request, node_id)
+    png, file_error = _accepted_logo(request)
+    if file_error:
+        return JsonResponse({"error": file_error}, status=400)
     try:
-        primary = json.loads(request.body).get("primary")
-        derived = logo_theme.save_primary(request.tenant, primary)
+        if png is None:
+            primary = json.loads(request.body or b"{}").get("primary")
+        else:
+            primary = request.POST.get("primary")
+        derived = logo_theme.save_primary(request.tenant, primary, png)
     except NoUsableColor as exc:
         return JsonResponse({"error": str(exc)}, status=400)
     except (LogoImageError, ValueError, TypeError, AttributeError):
         return JsonResponse({"error": "Choose a color."}, status=400)
     label = logo_theme.theme_label(request.tenant)
     return JsonResponse({**_logo_body(derived, label, f"Saved. {label} is in Settings."), "saved": True})
+
+
+@tenant_scope
+@require_safe
+@never_cache
+def tenant_logo_file(request):
+    """The deployment tenant's saved PNG. Signed-in only; another tenant's file is never this response."""
+    data = logo_theme.stored_file(request.tenant)
+    if not data:
+        raise Http404("Not found.")
+    return HttpResponse(data, content_type="image/png")
 
 
 @tenant_scope

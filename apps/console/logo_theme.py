@@ -1,53 +1,61 @@
-"""The one generated theme for the deployment's tenant: derived tokens plus the picked primary.
+"""The one generated theme for the deployment's tenant.
 
-The color math stays in apps.core. This module is outside the kernel because it reads the deployment tenant.
+Color math and the stored rows are reached through apps.core.services. This module stays outside the kernel
+because it is the one that reads the deployment tenant.
 """
-from apps.core.logo_color import GRAY_MESSAGE, LOGO_MESSAGE, derive, extract_primary, theme_css, theme_label as label_for
-from apps.core.models import LogoTheme
+from apps.core import services as core
 from apps.tenancy import services as tenancy
+
+MAX_BYTES = core.MAX_BYTES
+LogoImageError = core.LogoImageError
+NoUsableColor = core.NoUsableColor
 
 
 def theme_label(tenant):
-    return label_for(tenant.name)
+    return core.theme_label(tenant.name)
 
 
 def deployment_style():
     """CSS and the Settings label for the deployment tenant, or empty when it has no generated theme."""
     tenant = tenancy.deployment_tenant()
-    row = LogoTheme.objects.filter(tenant=tenant).first() if tenant is not None else None
+    row = core.logo_theme_for(tenant)
     if row is None:
         return "", ""
-    return theme_css(row.light, row.dark), theme_label(tenant)
+    return core.theme_css(row["light"], row["dark"]), theme_label(tenant)
 
 
 def deployment_has_logo_theme():
     tenant = tenancy.deployment_tenant()
-    return tenant is not None and LogoTheme.objects.filter(tenant=tenant).exists()
+    return core.logo_theme_for(tenant) is not None
 
 
 def preview_file(data):
     """Tokens for an upload. Nothing is written."""
-    return derive(extract_primary(data), empty_message=LOGO_MESSAGE)
+    return core.derive(core.extract_primary(data), empty_message=core.LOGO_MESSAGE)
 
 
 def preview_primary(primary):
     """Re-derive from an adjusted primary. Nothing is written."""
-    return derive(primary, empty_message=GRAY_MESSAGE)
+    return core.derive(primary, empty_message=core.GRAY_MESSAGE)
 
 
-def save_primary(tenant, primary):
-    """Replace the tenant's one generated theme with a fresh derivation of `primary`."""
-    derived = derive(primary, empty_message=GRAY_MESSAGE)
-    LogoTheme.objects.update_or_create(
-        tenant=tenant,
-        defaults={"primary": derived["primary_hex"], "light": derived["light"], "dark": derived["dark"]},
-    )
+def save_primary(tenant, primary, png=None):
+    """Replace the tenant's one generated theme. When `png` is the accepted logo, store that file with it."""
+    if png is not None:
+        core.extract_primary(png)
+    derived = core.derive(primary, empty_message=core.GRAY_MESSAGE)
+    core.save_generated_logo(tenant, derived["primary_hex"], derived["light"], derived["dark"], png)
     return derived
 
 
 def remove(tenant):
-    LogoTheme.objects.filter(tenant=tenant).delete()
+    core.remove_generated_logo(tenant)
 
 
 def saved(tenant):
-    return LogoTheme.objects.filter(tenant=tenant).first()
+    return core.logo_theme_for(tenant)
+
+
+def stored_file(tenant):
+    """This tenant's saved PNG, or None. Preview does not reach this row."""
+    return core.tenant_logo_bytes(tenant)

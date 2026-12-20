@@ -13,6 +13,7 @@
   const save = document.getElementById("logo-save");
   const remove = document.getElementById("logo-remove");
   let pending = 0;
+  let chosen = null;
 
   function line(text, tone) {
     results.replaceChildren();
@@ -62,6 +63,7 @@
     pending = 0;
     if (!result) { line("The upload could not be sent.", "error"); return; }
     if (!result.ok) { line(result.data.error || "The upload failed.", "error"); return; }
+    chosen = file;
     show(result.data);
   }
 
@@ -97,7 +99,16 @@
 
   save.addEventListener("click", async () => {
     let result = null;
-    try { result = await post(panel.dataset.save, { primary: primary.value }); } catch (error) { /* offline */ }
+    try {
+      if (chosen) {
+        const form = new FormData();
+        form.append("primary", primary.value);
+        form.append("file", chosen, chosen.name || "logo.png");
+        result = await post(panel.dataset.save, form);
+      } else {
+        result = await post(panel.dataset.save, { primary: primary.value });
+      }
+    } catch (error) { /* offline */ }
     if (!result) { line("The save could not be sent.", "error"); return; }
     if (!result.ok) { line(result.data.error || "Nothing was saved.", "error"); return; }
     show(result.data);
@@ -116,6 +127,7 @@
     if (theme) document.documentElement.dataset.palette = theme.palette() === "logo" ? "standard" : theme.palette();
     preview.hidden = true;
     remove.hidden = true;
+    chosen = null;
     line(result.data.message, "ok");
   });
 })();

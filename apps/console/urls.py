@@ -23,6 +23,7 @@ urlpatterns = [
     path("organizations/companies/<uuid:node_id>/logo/derive/", views.company_logo_derive, name="company_logo_derive"),
     path("organizations/companies/<uuid:node_id>/logo/save/", views.company_logo_save, name="company_logo_save"),
     path("organizations/companies/<uuid:node_id>/logo/remove/", views.company_logo_remove, name="company_logo_remove"),
+    path("tenant-logo/", views.tenant_logo_file, name="tenant_logo_file"),
     legacy_path("sites-and-companies/", "console:companies"),
     path("organizations/companies/create/", views.company_create, name="company_create"),
     legacy_path("sites-and-companies/create/", "console:company_create"),

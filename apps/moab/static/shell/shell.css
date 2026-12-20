@@ -223,14 +223,16 @@
 .moab-b-row[data-height="short"] .moab-b-card { min-height:12rem; } .moab-b-row[data-height="standard"] .moab-b-card { min-height:18rem; } .moab-b-row[data-height="tall"] .moab-b-card { min-height:26rem; }
 @container (max-width:44rem) { .moab-b-cell[data-width="quarter"], .moab-b-cell[data-width="third"] { grid-column:span 6; } .moab-b-cell[data-width="two-thirds"], .moab-b-cell[data-width="three-quarters"] { grid-column:span 12; } }  /* a narrow board: the small cards pair up, the wide ones take the line */
 @container (max-width:32rem) { .moab-b-cell, .moab-b-cell[data-width] { grid-column:span 12; } }  /* a phone, or a board beside two drawers: every card is a line of its own */
-.msg.a.board { width:min(86rem, calc(100vw - 2.5rem)); max-width:none; align-self:center; }  /* a board answer breaks out of the 56rem reading column: a dashboard wants the screen (full-screen boards are WS11) */
+/* Size the answer against the Analytics column. Wide content scrolls within its card or canvas. */
+.msg.a.board { width:min(86rem, 100%); max-width:100%; min-width:0; align-self:center; overflow-wrap:anywhere; }
+.msg.a.board .canvas, .moab-b-card-body, .moab-board .moab-chart-table, .msg.a.board .moab-errors { overflow-x:auto; }
 .moab-b-card { display:flex; flex-direction:column; gap:.4rem; }
 .moab-b-card-head h3 { margin:0; font-size:calc(var(--dt-title-size) * .78); font-weight:var(--dt-title-weight); font-family:var(--dt-display); letter-spacing:var(--dt-title-track); color:var(--dt-ink); }
 .moab-b-card-head p { margin:.1rem 0 0; font-size:.82rem; font-style:var(--dt-sub-style); }
 .moab-b-card-body { flex:1; min-width:0; }
 .moab-b-widget { display:flex; flex-direction:column; gap:.3rem; }
 .moab-b-empty { padding:.6rem 0; }
-.moab-b-kpis { display:grid; grid-template-columns:repeat(auto-fit, minmax(13rem, 1fr)); gap:var(--dt-gap); }
+.moab-b-kpis { display:grid; grid-template-columns:repeat(auto-fit, minmax(min(13rem, 100%), 1fr)); gap:var(--dt-gap); }
 .moab-b-kpi { display:flex; flex-direction:column; gap:.15rem; background:var(--dt-tile); border-color:var(--dt-tile-bd); padding:var(--dt-tile-pad); }
 .moab-b-kpi-label { display:flex; flex-wrap:wrap; align-items:baseline; gap:.1rem .6rem; font-size:.9rem; } .moab-b-kpi-label .moab-muted { font-size:.78rem; }
 .moab-b-kpi-figures { display:flex; flex-direction:column; gap:.2rem; }

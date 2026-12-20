@@ -53,6 +53,7 @@ def stage_records(cursor, integration, records, now):
     secrets = integration.get("secrets") or []
     target_scope = integration.get("target_scope") or {}
     touched = {}
+    measurements = []
     for record in records:
         if not scope_allows(
             target_scope, record.scope, attempt=record.dataset == "_attempt", payload=record.payload,
@@ -62,6 +63,24 @@ def stage_records(cursor, integration, records, now):
         endpoint_id = _endpoint(cursor, integration, record)
         _insert_fact(cursor, endpoint_id, record, observed, secrets)
         touched[endpoint_id] = record
+        if integration["key"] == "prism" and record.dataset == "prism_sensor" and record.state == "settled":
+            point = guard(record.payload, secrets)
+            if isinstance(point.get("value"), (int, float)):
+                measurements.append({
+                    "device": point["device"], "metric": point["field"].lower(),
+                    "ts": observed.isoformat(), "value": point["value"],
+                })
+    if measurements:
+        # The scanner name is the enrolled device identifier. Preserve the registry's
+        # sensor and twin identities so Canopy can find the same measurements.
+        cursor.execute("""
+            INSERT INTO public.telemetry_measurement (sensor_id, metric, ts, twin_id, value)
+            SELECT sensor.id, point.metric, point.ts, sensor.twin_id, point.value
+            FROM jsonb_to_recordset(%s) AS point(device text, metric text, ts timestamptz, value double precision)
+            JOIN public.registry_device AS device ON device.identifier = point.device
+            JOIN public.registry_sensor AS sensor ON sensor.device_id = device.id AND sensor.key = point.metric
+            ON CONFLICT DO NOTHING
+        """, (Jsonb(measurements),))
     for endpoint_id, record in touched.items():
         cursor.execute("""
             UPDATE public.facts_endpoint AS endpoint

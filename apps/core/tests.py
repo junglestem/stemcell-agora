@@ -143,10 +143,10 @@ class StatTableTests(SimpleTestCase):
         guide_h4 = moab.split(".guide-system h4 {", 1)[1].split("}", 1)[0]
         self.assertIn("font-size:var(--type-12)", guide_h4)
         self.assertIn("line-height:var(--leading-12)", guide_h4)
-        # Reading text comes from the shared tokens. The two leftovers are icon paint:
-        # a saved-view monogram scales with its mark, and the document-type letters sit in the paper band.
+        # Reading text comes from the shared tokens. The document-type letters
+        # sit in the paper band, so that one graphic stays 7.4px.
         reading = re.findall(r"font-size:\s*(?!var\()[^;}]+", moab)
-        self.assertEqual(reading, ["font-size:calc(var(--m) * .4)"])
+        self.assertEqual(reading, [])
         self.assertEqual(moab.count("font:700 7.4px/1 var(--font-ui)"), 1)
 
 
@@ -283,6 +283,47 @@ class SkeletonBootTests(TestCase):
         ).group(1)
         self.assertIn("color-mix(in srgb, var(--accent) 20%, var(--sel-bg))", trigger)
         self.assertNotIn("outline", trigger)
+
+    def test_dismiss_glyphs_stay_bare_in_rest_hover_focus_and_active(self):
+        from django.contrib.staticfiles import finders
+
+        css = open(finders.find("core/shell.css")).read()
+        bare = re.search(
+            r"\.app-frame \.shell-dismiss,\s*\.app-signed-in \.abos-dropdown-close \{([^}]*)\}",
+            css,
+        ).group(1)
+        self.assertIn("border: 0", bare)
+        self.assertNotIn("outline", bare)
+        self.assertIn("box-shadow: none", bare)
+        self.assertIn("background: transparent", bare)
+        self.assertIn("appearance: none", bare)
+        glyphs = re.search(
+            r"\.app-frame \.shell-dismiss:not\(\[data-policy-back\]\),\s*"
+            r"\.app-signed-in \.abos-dropdown-close \{([^}]*)\}",
+            css,
+        ).group(1)
+        self.assertIn("outline: none", glyphs)
+        pointer = re.search(
+            r"\.app-frame \.shell-dismiss:is\(:hover, :active\),\s*"
+            r"\.app-signed-in \.abos-dropdown-close:is\(:hover, :active\) \{([^}]*)\}",
+            css,
+        ).group(1)
+        self.assertIn("border: 0", pointer)
+        self.assertIn("background: transparent", pointer)
+        self.assertIn("box-shadow: none", pointer)
+        self.assertIn("color: var(--accent)", pointer)
+        self.assertNotIn("outline", pointer)
+        states = re.search(
+            r"\.app-frame \.shell-dismiss:not\(\[data-policy-back\]\):focus-visible,\s*"
+            r"\.app-signed-in \.abos-dropdown-close:focus-visible \{([^}]*)\}",
+            css,
+        ).group(1)
+        self.assertIn("border: 0", states)
+        self.assertIn("outline: none", states)
+        self.assertIn("box-shadow: none", states)
+        self.assertIn("background: transparent", states)
+        self.assertIn("color: var(--accent)", states)
+        self.assertNotIn("outline-offset", states)
 
     def test_the_stack_instance_name_sits_under_the_product_name_and_is_optional(self):
         with self.settings(AGORA_INSTANCE_NAME="jungleSTEM"):

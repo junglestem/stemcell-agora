@@ -45,12 +45,29 @@ SCOPE_SETTINGS = {
     "render": ("account", "RENDER_OWNER_ID"),
     "prism": ("project", "INFLUX_PRISM_BUCKET"),
 }
+# junglestem.grafana.net airport folders, enumerated Dec 20, 2026. The poller binds
+# "<folder>/<group>", and every airport folder reuses the group "PRISM Alerts", so the
+# folder UID is the stable half. GrafanaCloud (G9n53gO4z) and PRISM Dashboards
+# (-L-tI0O4z) are not alert folders and are not listed.
+PRISM_ALERT_GROUPS = (
+    "a19016ec-cda5-4722-92b2-84832321e167/PRISM Alerts",  # Americus Airport
+    "c15e31f0-2c74-4014-958a-70891dcf0aa3/PRISM Alerts",  # Athens Airport
+    "b94fecfd-ae4d-4070-8009-8e11fb33da9d/PRISM Alerts",  # Carrollton Airport
+    "bds90qawzvxtsd/PRISM Alerts",  # Douglas Airport
+    "0uKmZ9c4z/PRISM Alerts",  # Eastman Airport
+    "c3f25a8f-7e2d-443c-8829-19a65d720afe/PRISM Alerts",  # Perry Airport
+    "dc009938-714e-49b7-9276-3df313f4d1bb/PRISM Alerts",  # Rome Airport
+    "vicvW9cVz/PRISM Alerts",  # Thomaston Airport
+    "f08a015a-798d-4ed7-b979-8a89dfd87d55/PRISM Alerts",  # Tifton Airport
+)
 
 
 def bind_scope(key, document, current=None):
     scope = dict(current or {})
     if key == "github" and not scope_values(scope, "account"):
         scope["account"] = ["junglestem"]
+    if key == "prism":
+        return _bind_prism_scope(scope, document)
     if key not in SCOPE_SETTINGS:
         return scope
     dimension, name = SCOPE_SETTINGS[key]
@@ -58,15 +75,31 @@ def bind_scope(key, document, current=None):
     if not isinstance(value, str) or not value.strip():
         return scope
     existing = scope_values(scope, dimension)
-    if key == "prism":
-        # Preserve Grafana selectors while authorizing the configured Influx bucket.
-        if value not in existing:
-            scope[dimension] = [*existing, value]
-    elif not existing:
+    if not existing:
         identities = value.split(",") if key == "square" else [value]
         identities = list(dict.fromkeys(item.strip() for item in identities if item.strip()))
         if identities:
             scope[dimension] = identities
+    return scope
+
+
+def _bind_prism_scope(scope, document):
+    """Airport alert groups, plus the configured Influx bucket when one is set.
+
+    An existing selector is kept, including one an operator already wrote. The bucket
+    is not a Grafana folder. Missing groups are appended, so a second reconcile does
+    not duplicate them. Groups are added even when the bucket setting is absent.
+    """
+    dimension, name = SCOPE_SETTINGS["prism"]
+    existing = scope_values(scope, dimension)
+    additions = [group for group in PRISM_ALERT_GROUPS if group not in existing]
+    bucket = document.get(name)
+    if isinstance(bucket, str):
+        bucket = bucket.strip()
+        if bucket and bucket not in existing and bucket not in additions:
+            additions.append(bucket)
+    if additions:
+        scope[dimension] = [*existing, *additions]
     return scope
 
 

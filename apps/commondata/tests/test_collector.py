@@ -22,8 +22,34 @@ from apps.commondata.collector.http import Response
 from apps.commondata.collector.pollers import quickbooks
 from apps.commondata.collector.schedule import cycle
 from apps.commondata.collector.stage import Outcome, Record
+from apps.commondata.management.commands.seed_collector_config import PRISM_ALERT_GROUPS, bind_scope
 from config.db_router import ModuleRouter
 from config.testkit import World
+
+
+class PrismBindingTests(SimpleTestCase):
+    def test_bind_scope_adds_airport_groups_to_the_bucket_only_row(self):
+        scope = bind_scope("prism", {"INFLUX_PRISM_BUCKET": "stemcell-moab-prism"},
+                           {"project": ["stemcell-moab-prism"]})
+        self.assertEqual(scope["project"], ["stemcell-moab-prism", *PRISM_ALERT_GROUPS])
+        again = bind_scope("prism", {"INFLUX_PRISM_BUCKET": "stemcell-moab-prism"}, scope)
+        self.assertEqual(again, scope)
+
+    def test_bind_scope_keeps_an_operator_selector_and_appends_the_bucket(self):
+        scope = bind_scope("prism", {"INFLUX_PRISM_BUCKET": "production-prism"},
+                           {"project": ["Home/PRISM Alerts"]})
+        self.assertEqual(scope["project"], ["Home/PRISM Alerts", *PRISM_ALERT_GROUPS, "production-prism"])
+
+    def test_bind_scope_adds_groups_when_the_influx_bucket_is_absent(self):
+        self.assertEqual(bind_scope("prism", {}, None), {"project": list(PRISM_ALERT_GROUPS)})
+
+    def test_alert_groups_are_the_nine_airport_folders(self):
+        self.assertEqual(len(PRISM_ALERT_GROUPS), 9)
+        self.assertTrue(all(group.endswith("/PRISM Alerts") for group in PRISM_ALERT_GROUPS))
+        joined = " ".join(PRISM_ALERT_GROUPS)
+        self.assertNotIn("G9n53gO4z", joined)
+        self.assertNotIn("-L-tI0O4z", joined)
+        self.assertNotIn("PRISM Alerts/PRISM Alerts", joined)
 
 
 class SeedTests(TestCase):
@@ -36,7 +62,7 @@ class SeedTests(TestCase):
         expected = {
             "quickbooks": {"account": ["1234"]}, "plaid": {"account": ["item-home"]},
             "square": {"site": ["LOC1", "LOC2"]}, "render": {"account": ["tea-home"]},
-            "prism": {"project": ["production-prism"]},
+            "prism": {"project": [*PRISM_ALERT_GROUPS, "production-prism"]},
         }
 
         def bindings():
@@ -61,9 +87,24 @@ class SeedTests(TestCase):
         world.acme.save(update_fields=["slug"])
         with patch.dict(os.environ, {"PLAID_ITEM_ID": "item-home"}):
             call_command("reconcile_junglestem_moab", stdout=StringIO())
-            self.assertEqual(bindings(), expected | {"prism": {"project": ["Home/PRISM Alerts", "production-prism"]}})
+            self.assertEqual(bindings(), expected | {
+                "prism": {"project": ["Home/PRISM Alerts", *PRISM_ALERT_GROUPS, "production-prism"]},
+            })
             call_command("reconcile_junglestem_moab", stdout=StringIO())
-        self.assertEqual(bindings(), expected | {"prism": {"project": ["Home/PRISM Alerts", "production-prism"]}})
+        self.assertEqual(bindings(), expected | {
+            "prism": {"project": ["Home/PRISM Alerts", *PRISM_ALERT_GROUPS, "production-prism"]},
+        })
+        with connection.cursor() as cursor:
+            cursor.execute("""
+                UPDATE collector_integration
+                SET target_scope = '{"project":["stemcell-moab-prism"]}'::jsonb,
+                    settings = jsonb_set(settings, '{INFLUX_PRISM_BUCKET}', '"stemcell-moab-prism"')
+                WHERE integration_key = 'prism'
+            """)
+        call_command("reconcile_junglestem_moab", stdout=StringIO())
+        self.assertEqual(bindings()["prism"], {"project": ["stemcell-moab-prism", *PRISM_ALERT_GROUPS]})
+        call_command("reconcile_junglestem_moab", stdout=StringIO())
+        self.assertEqual(bindings()["prism"], {"project": ["stemcell-moab-prism", *PRISM_ALERT_GROUPS]})
 
     def test_seed_inserts_fifteen_disabled_rows_and_leaves_existing_rows_unchanged(self):
         node_id = str(World().north.pk)
@@ -105,7 +146,7 @@ class SeedTests(TestCase):
             self.assertFalse(by_key["cpanel"][1])
             cursor.execute("SELECT integration_key, target_scope FROM collector_integration")
             scopes = {key: json.loads(raw) if isinstance(raw, str) else raw for key, raw in cursor.fetchall()}
-            self.assertEqual(scopes["prism"], {"project": ["stemcell-moab-prism"]})
+            self.assertEqual(scopes["prism"], {"project": [*PRISM_ALERT_GROUPS, "stemcell-moab-prism"]})
             self.assertEqual(scopes["github"], {"account": ["junglestem"]})
             self.assertTrue(all(value == {} for key, value in scopes.items() if key not in {"prism", "github"}))
 

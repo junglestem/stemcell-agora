@@ -34,7 +34,6 @@ INTEGRATIONS = (
     ("cpanel", ("CPANEL_TOKEN",), ("CPANEL_HOST", "CPANEL_USER"), "operations"),
 )
 DEFAULT_SETTINGS = {
-    "INFLUX_PRISM_BUCKET": "stemcell-moab-prism",
     "GRAFANA_URL": "https://junglestem.grafana.net/",
     "QBO_ENVIRONMENT": "sandbox",
 }
@@ -43,14 +42,33 @@ SCOPE_SETTINGS = {
     "plaid": ("account", "PLAID_ITEM_ID"),
     "square": ("site", "SQUARE_LOCATION_IDS"),
     "render": ("account", "RENDER_OWNER_ID"),
-    "prism": ("project", "INFLUX_PRISM_BUCKET"),
 }
+# The pre-#239 project value. It matches no Grafana folder. Seed does not write it, and
+# reconcile removes it from project scope instead of authorizing an Influx read.
+LEGACY_PRISM_BUCKET = "stemcell-moab-prism"
+# junglestem.grafana.net airport folders, enumerated Dec 20, 2026. The poller binds
+# "<folder>/<group>", and every airport folder reuses the group "PRISM Alerts", so the
+# folder UID is the stable half. GrafanaCloud (G9n53gO4z) and PRISM Dashboards
+# (-L-tI0O4z) are not alert folders and are not listed.
+PRISM_ALERT_GROUPS = (
+    "a19016ec-cda5-4722-92b2-84832321e167/PRISM Alerts",  # Americus Airport
+    "c15e31f0-2c74-4014-958a-70891dcf0aa3/PRISM Alerts",  # Athens Airport
+    "b94fecfd-ae4d-4070-8009-8e11fb33da9d/PRISM Alerts",  # Carrollton Airport
+    "bds90qawzvxtsd/PRISM Alerts",  # Douglas Airport
+    "0uKmZ9c4z/PRISM Alerts",  # Eastman Airport
+    "c3f25a8f-7e2d-443c-8829-19a65d720afe/PRISM Alerts",  # Perry Airport
+    "dc009938-714e-49b7-9276-3df313f4d1bb/PRISM Alerts",  # Rome Airport
+    "vicvW9cVz/PRISM Alerts",  # Thomaston Airport
+    "f08a015a-798d-4ed7-b979-8a89dfd87d55/PRISM Alerts",  # Tifton Airport
+)
 
 
 def bind_scope(key, document, current=None):
     scope = dict(current or {})
     if key == "github" and not scope_values(scope, "account"):
         scope["account"] = ["junglestem"]
+    if key == "prism":
+        return _bind_prism_scope(scope, document)
     if key not in SCOPE_SETTINGS:
         return scope
     dimension, name = SCOPE_SETTINGS[key]
@@ -58,15 +76,36 @@ def bind_scope(key, document, current=None):
     if not isinstance(value, str) or not value.strip():
         return scope
     existing = scope_values(scope, dimension)
-    if key == "prism":
-        # Preserve Grafana selectors while authorizing the configured Influx bucket.
-        if value not in existing:
-            scope[dimension] = [*existing, value]
-    elif not existing:
+    if not existing:
         identities = value.split(",") if key == "square" else [value]
         identities = list(dict.fromkeys(item.strip() for item in identities if item.strip()))
         if identities:
             scope[dimension] = identities
+    return scope
+
+
+def _prism_buckets(document):
+    """Bucket names that are not Grafana selectors and must not stay in project scope."""
+    dropped = {LEGACY_PRISM_BUCKET}
+    bucket = document.get("INFLUX_PRISM_BUCKET") if isinstance(document, dict) else None
+    if isinstance(bucket, str) and bucket.strip():
+        dropped.add(bucket.strip())
+    return dropped
+
+
+def _bind_prism_scope(scope, document):
+    """Nine airport alert groups. The Influx bucket is not a project binding.
+
+    A Grafana selector already on the row is kept. The legacy bucket and any configured
+    bucket are removed, so a bucket-only row becomes the groups and a second reconcile
+    does not put the bucket back. Missing groups are appended and are not duplicated.
+    """
+    dropped = _prism_buckets(document)
+    existing = [value for value in scope_values(scope, "project") if value not in dropped]
+    additions = [group for group in PRISM_ALERT_GROUPS if group not in existing]
+    project = [*existing, *additions]
+    if project != scope_values(scope, "project"):
+        scope["project"] = project
     return scope
 
 

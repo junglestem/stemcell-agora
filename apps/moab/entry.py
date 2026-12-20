@@ -57,7 +57,7 @@ def preferences(request):
     allowed = {}
     if values.get("theme") in ("system", "light", "dark"):
         allowed["theme"] = values["theme"]
-    if isinstance(values.get("display_theme"), str) and values["display_theme"] in DISPLAY_THEMES:
+    if isinstance(values.get("display_theme"), str) and values["display_theme"] in _palette_keys():
         allowed["display_theme"] = values["display_theme"]
     if isinstance(values.get("smart_board"), bool):
         allowed["smart_board"] = values["smart_board"]
@@ -91,6 +91,15 @@ ABOS_MARK = {"name": "ABOS", "icon": "core/img/suite-agora.png", "on_dark": True
 
 
 DISPLAY_THEMES = {"standard": "Standard", "showcase": "Showcase", "editorial": "Editorial", "compact": "Compact", "junglestem": "jungleSTEM"}
+
+
+def _palette_keys():
+    """Stock keys, plus `logo` only when this deployment's tenant has a generated theme."""
+    keys = set(DISPLAY_THEMES)
+    from apps.core.logo_theme import deployment_has_logo_theme
+    if deployment_has_logo_theme():
+        keys.add("logo")
+    return keys
 
 
 @require_entry

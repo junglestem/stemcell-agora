@@ -1,0 +1,29 @@
+{% extends "console/base.html" %}
+{% load static %}
+{% block title %}{{ company.name }} · Companies{% endblock %}
+{% block content %}
+<h1>{{ company.name }}</h1>
+<p class="muted">Tenant company</p>
+<h2>Logo</h2>
+<p>Upload a PNG logo. Its strongest color becomes the theme “{{ label }}” in Settings.</p>
+<div class="upload-panel" id="logo-panel"
+     data-upload="{% url 'console:company_logo_upload' company.pk %}"
+     data-derive="{% url 'console:company_logo_derive' company.pk %}"
+     data-save="{% url 'console:company_logo_save' company.pk %}"
+     data-remove="{% url 'console:company_logo_remove' company.pk %}">
+  {% csrf_token %}
+  <div id="logo-drop" class="upload-drop" tabindex="0" role="button" aria-label="Drop a logo here, or press Enter to choose a file">
+    <strong>Drop a logo here</strong><span>or</span><button type="button" id="logo-choose" class="primary">Choose file</button>
+    <input type="file" id="logo-input" accept="image/png,.png" hidden>
+  </div>
+  <ul id="logo-results" class="upload-results" aria-live="polite"></ul>
+  <div id="logo-preview" class="stack"{% if not saved %} hidden{% endif %}>
+    <label>Primary <input type="color" id="logo-primary" value="{{ primary_hex|default:'#156ef5' }}"></label>
+    <div class="row">
+      <button type="button" id="logo-save" class="primary">Save theme</button>
+      <button type="button" id="logo-remove"{% if not saved %} hidden{% endif %}>Remove</button>
+    </div>
+  </div>
+</div>
+<script src="{% static 'core/logo-theme.js' %}" defer></script>
+{% endblock %}

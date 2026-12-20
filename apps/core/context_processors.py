@@ -5,6 +5,14 @@ def instance(request):
     return {"instance_name": settings.AGORA_INSTANCE_NAME}
 
 
+def logo_theme(request):
+    """The deployment tenant's generated accent family, when it has one. Empty for every other tenant."""
+    from apps.core.logo_theme import deployment_style
+
+    css, label = deployment_style()
+    return {"logo_theme_css": css, "logo_theme_label": label}
+
+
 def favicon(request):
     return {"door_favicon": {
         "href": "core/img/favicon-32.png", "type": "image/png",

@@ -45,13 +45,13 @@ class ShellBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
             tag = tile.locator(".ctx-label")
             page.locator("#clear-board").focus()
             page.keyboard.press("ArrowRight")
-            expect(tag).to_have_text("ABOS data")
+            expect(tag).to_have_text("ABOS")
             tile_width = tile.evaluate("(tile) => tile.getBoundingClientRect().width")
             question.press("ArrowLeft")
             expect(tag).to_have_text("history.csv")
             self.assertEqual(tile.evaluate("(tile) => tile.getBoundingClientRect().width"), tile_width)
             question.press("ArrowRight")
-            expect(tag).to_have_text("ABOS data")
+            expect(tag).to_have_text("ABOS")
 
             def submit(text):
                 question.fill(text)
@@ -75,13 +75,13 @@ class ShellBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
             question.press("Home")
             question.press("ArrowRight")
             self.assertEqual(question.evaluate("(input) => input.selectionStart"), 1)
-            expect(tag).to_have_text("ABOS data")
+            expect(tag).to_have_text("ABOS")
             question.press("ArrowDown")
             expect(question).to_have_value("draft")
             question.press("End")
             question.press("ArrowLeft")
             self.assertEqual(question.evaluate("(input) => input.selectionStart"), 4)
-            expect(tag).to_have_text("ABOS data")
+            expect(tag).to_have_text("ABOS")
             question.fill("")
             question.press("ArrowRight")
             expect(tag).to_have_text("GitHub")
@@ -96,7 +96,7 @@ class ShellBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
             question.press("ArrowRight")
             expect(tag).to_have_text("history.csv")
             question.press("ArrowRight")
-            expect(tag).to_have_text("ABOS data")
+            expect(tag).to_have_text("ABOS")
             expect(question).to_be_focused()
             browser.close()
 
@@ -124,7 +124,6 @@ class ShellBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
             scope_button = account.get_by_role("button", name="Scope", exact=True)
             expect(scope_button).to_have_text("")
             expect(scope_button.locator("svg")).to_have_count(1)
-            expect(scope_button).to_have_css("border-radius", "50%")
             scope_button.click()
             scope = account.get_by_role("dialog", name="Scope")
             switch = scope.get_by_role("switch", name="Smart Board")
@@ -531,48 +530,6 @@ class ShellBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
             account.goto(f"{self.live_server_url}/monitor/analytics/")
             account.evaluate("document.documentElement.dataset.theme = 'light'")
 
-            def segment_styles():
-                return account.locator("#scope-select").evaluate("""select => {
-                    const swatch = (color) => {
-                        const probe = document.createElement("div");
-                        probe.style.background = color;
-                        select.append(probe);
-                        const value = getComputedStyle(probe).backgroundColor;
-                        probe.remove();
-                        return value;
-                    };
-                    const paint = (el) => {
-                        if (!el) return null;
-                        const style = getComputedStyle(el);
-                        return {
-                            background: style.backgroundColor,
-                            border: style.borderTopColor,
-                            width: style.borderTopWidth,
-                            shadow: style.boxShadow,
-                            radius: style.borderTopLeftRadius,
-                        };
-                    };
-                    const box = getComputedStyle(select);
-                    return {
-                        container: box.backgroundColor,
-                        radius: box.borderTopLeftRadius,
-                        pale: swatch("var(--bubble)"),
-                        panel: swatch("var(--panel)"),
-                        ring: swatch("var(--focus-ring)"),
-                        pressed: paint(select.querySelector('.moab-btn[aria-pressed="true"]')),
-                        idle: paint(select.querySelector('.moab-btn[aria-pressed="false"]')),
-                    };
-                }""")
-
-            def assert_shared_segment(styles):
-                self.assertEqual(styles["container"], styles["pale"])
-                self.assertEqual(styles["radius"], "9px")
-                self.assertEqual(styles["pressed"]["background"], styles["panel"])
-                self.assertEqual(styles["pressed"]["border"], styles["ring"])
-                self.assertEqual(styles["pressed"]["width"], "1px")
-                self.assertEqual(styles["pressed"]["radius"], "999px")
-                self.assertNotEqual(styles["pressed"]["shadow"], "none")
-
             expect(account.locator("#scope-select")).to_have_count(0)
             tags = account.locator("#context-tiles")
             def assert_tag_ink(kind, token):
@@ -585,7 +542,7 @@ class ShellBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
                     return matches;
                 }""", token))
 
-            expect(tags.locator('[data-cat="suite"]')).to_have_text("ABOS data")
+            expect(tags.locator('[data-cat="suite"]')).to_have_text("ABOS")
             assert_tag_ink("suite", "--ok")
             self.assertLess(
                 tags.bounding_box()["x"], account.locator("#ask").bounding_box()["x"]
@@ -602,7 +559,8 @@ class ShellBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
             account.locator("#open-scope").click()
             scope = account.get_by_role("dialog", name="Scope")
             integrations = scope.locator("#selector-integrations")
-            expect(integrations.get_by_role("button")).to_have_count(4)
+            expect(integrations.get_by_role("button")).to_have_count(5)
+            expect(integrations.get_by_role("button").first).to_have_text("ABOS")
             websites = integrations.locator('[data-key="websites"]')
             expect(websites.locator("img")).to_have_css("filter", "none")
             expect(websites).to_have_css("opacity", "0.45")
@@ -629,10 +587,8 @@ class ShellBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
             close_scope.click()
             expect(scope).not_to_be_visible()
             account.locator("#open-scope").click()
-            self.assertTrue(scope.locator("#selector").evaluate(
-                "integrations => integrations.nextElementSibling.id === 'documents'"
-            ))
-            csrf = account.locator('meta[name="csrf-token"]').get_attribute("content")
+            expect(scope.locator("details.scope-section > summary")).to_have_text(["Apps", "Documents", "Pinned Views"])
+            expect(scope.locator("details.scope-section[open]")).to_have_attribute("id", "scope-apps")
             upload_documents = account.locator("#ask").get_by_role("button", name="Upload documents", exact=True)
             upload_style = upload_documents.evaluate("""el => {
                 const style = getComputedStyle(el);
@@ -654,11 +610,20 @@ class ShellBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
                 )
             uploaded = upload.value
             self.assertEqual(uploaded.status, 201)
-            document_key = uploaded.json()["uploaded"]["key"]
             close_upload = upload_dialog.get_by_role("button", name="Close", exact=True)
             plain_glyph(close_upload)
             close_upload.click()
             account.locator("#open-scope").click()
+            docs_group = scope.locator("#scope-documents")
+            expect(docs_group.locator("#documents-files")).to_be_hidden()
+            chevron = docs_group.locator(".shell-chevron svg")
+            expect(chevron).to_have_css("transform", "none")
+            docs_group.locator("summary").press("Enter")
+            expect(docs_group.locator("#documents-files")).to_be_visible()
+            expect(chevron).to_have_css("transform", "matrix(-1, 0, 0, -1, 0, 0)")
+            docs_group.locator("summary").click()
+            expect(docs_group.locator("#documents-files")).to_be_hidden()
+            docs_group.locator("summary").click()
             expect(account.locator("#documents-files")).to_contain_text("private.csv")
             expect(account.get_by_role("meter", name="Free storage space")).to_be_visible()
             document = account.locator("#documents-files .src.doc")
@@ -666,6 +631,10 @@ class ShellBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
             document.locator(".src-label").click()
             expect(document).to_have_attribute("aria-pressed", "true")
             expect(baseline).to_have_attribute("aria-pressed", "false")
+            account.keyboard.press("Escape")
+            account.locator("#open-scope").click()
+            expect(scope.locator("details.scope-section[open]")).to_have_attribute("id", "scope-documents")
+            scope.locator("#scope-apps summary").click()
             integrations.locator('[data-key="github"]').click()
             expect(tags.locator('[data-cat="app"]')).to_have_count(1)
             expect(tags.locator('[data-cat="doc"] .ctx-label')).to_have_text("private.csv")
@@ -678,7 +647,7 @@ class ShellBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
             remove_doc.click()
             expect(tags.locator('[data-cat="doc"]')).to_have_count(0)
             tags.locator('[data-cat="app"] button').click()
-            expect(tags.locator('[data-cat="suite"]')).to_have_text("ABOS data")
+            expect(tags.locator('[data-cat="suite"]')).to_have_text("ABOS")
             self.assertEqual(account.evaluate("MoabSelection.keys()"), [])
             expect(account.locator("#question")).to_be_focused()
             account.locator("#open-scope").click()
@@ -689,47 +658,40 @@ class ShellBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
             expect(scope).not_to_be_visible()
 
             account.goto(f"{self.live_server_url}/monitor/pinned-views/")
-            expect(account.locator("h1")).to_have_text("Pinned views")
-            expect(account.locator("#ask, #thread")).to_have_count(0)
-            account.evaluate("document.documentElement.dataset.theme = 'light'")
-            pinned_select = account.locator("#scope-select")
-            expect(pinned_select.locator(".moab-btn")).to_have_count(1)
-            expect(pinned_select.locator("#open-scope")).to_have_text("Pinned views")
-            expect(pinned_select.locator("#open-scope")).to_have_attribute("aria-pressed", "true")
-            expect(pinned_select.get_by_text("ABOS data")).to_have_count(0)
-            assert_shared_segment(segment_styles())
+            self.assertEqual(account.url, f"{self.live_server_url}/monitor/analytics/")
             account.locator("#open-scope").click()
-            shelf = account.get_by_role("dialog", name="Pinned views")
+            scope.locator("#scope-pins summary").click()
+            shelf = scope.locator("#pinned-views")
             expect(shelf.get_by_text("No saved views")).to_be_visible()
-            expect(shelf.get_by_text("ABOS data")).to_have_count(0)
-            plain_glyph(shelf.get_by_role("button", name="Close scope"))
 
-            interaction = "browser-pin"
+            scope.locator("#scope-documents summary").click()
+            document.click()
+            account.keyboard.press("Escape")
             completion = Completion(json.dumps({
                 "interpretation": "Revenue by region.",
                 "queries": [{"id": "sales", "entity": "data", "select": ["region", "total", "expires"]}],
                 "lang": 'root = Stack([d])\nd = DataTable("Sales", "sales", ["region", "total", "expires"])',
             }), "test/model", 0, 0, 0, None)
             with patch("apps.moab.composer_client.complete", return_value=completion) as model:
-                answer = account.request.post(
-                    f"{self.live_server_url}/monitor/analytics/ask/query", headers={"X-CSRFToken": csrf},
-                    data={"question": "Show revenue by region.", "interaction": interaction,
-                          "integration": document_key},
-                )
-                self.assertEqual(answer.status, 200)
-                pin = account.request.post(
-                    f"{self.live_server_url}/monitor/pinned-views/pins", headers={"X-CSRFToken": csrf},
-                    data={"answer": answer.json()["feedback_token"], "interaction": interaction},
-                )
-                self.assertEqual(pin.status, 201)
+                question = account.locator("#question")
+                question.fill("Show revenue by region.")
+                question.press("Enter")
+                account.get_by_role("button", name="Pin this view", exact=True).click()
+                expect(account.get_by_role("button", name="Unpin this view", exact=True)).to_be_enabled()
+                account.locator("#open-scope").click()
+                scope.locator("#scope-pins summary").click()
+                expect(shelf.get_by_role("button", name="Show revenue by region.", exact=True)).to_be_visible()
                 account.reload()
                 account.locator("#open-scope").click()
+                scope.locator("#scope-pins summary").click()
                 shelf.get_by_role("button", name="Show revenue by region.", exact=True).click()
                 result = account.locator("#pinned-result")
                 expect(result.get_by_role("cell", name="North")).to_be_visible()
                 expect(result.get_by_role("cell", name=re.compile(r"^Mar 6, 2027, 6:18\sPM$"))).to_be_visible()
                 expect(result.get_by_role("cell", name="Mar 7, 2027", exact=True)).to_be_visible()
                 account.locator("#open-scope").click()
+                expect(scope.locator("details.scope-section[open]")).to_have_attribute("id", "scope-pins")
+                expect(shelf.get_by_role("button", name="Show revenue by region.", exact=True)).to_have_attribute("aria-current", "true")
                 remove_pin = shelf.get_by_role("button", name="Remove saved view: Show revenue by region.")
                 plain_glyph(remove_pin)
                 remove_pin.click()
@@ -740,6 +702,7 @@ class ShellBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
 
             account.goto(f"{self.live_server_url}/monitor/analytics/")
             account.locator("#open-scope").click()
+            scope.locator("#scope-documents summary").click()
             with account.expect_response(lambda response: response.url.endswith("/remove")) as removal:
                 remove = scope.get_by_role("button", name="Delete document: private.csv", exact=True)
                 remove.hover()
@@ -788,6 +751,29 @@ class ShellBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
             }"""))
 
             scope = account.locator("#scope-card")
+            expect(account.locator(".shell-navigation").get_by_text("Pinned Views", exact=True)).to_have_count(0)
+            expect(account.locator(".app-frame")).not_to_contain_text("ABOS data")
+            opener = account.locator("#open-scope")
+            expect(opener).to_have_text("")
+            expect(opener.locator("svg")).to_have_count(1)
+            expect(account.locator(".ask-row > #context-tiles + #open-scope + #ask")).to_have_count(1)
+            tag = account.locator("#context-tiles .ctx-tile")
+            expect(opener).to_have_css("background-color", "rgb(255, 255, 255)")
+            expect(opener).to_have_css("border-top-style", "solid")
+            expect(opener).to_have_css("border-top-width", tag.evaluate("tag => getComputedStyle(tag).borderTopWidth"))
+            expect(opener).to_have_css("border-top-left-radius", tag.evaluate("tag => getComputedStyle(tag).borderTopLeftRadius"))
+            size = opener.bounding_box()
+            self.assertEqual(size["width"], size["height"])
+            for viewport in ({"width": 1280, "height": 800}, {"width": 390, "height": 844}):
+                account.set_viewport_size(viewport)
+                self.assertGreater(account.locator("#question").bounding_box()["width"], 0)
+                self.assertTrue(account.locator(".ask-row").evaluate("""row => {
+                    const box = row.getBoundingClientRect();
+                    const dock = row.parentElement.getBoundingClientRect();
+                    return Math.abs(box.left - dock.left - (dock.right - box.right)) < 1 &&
+                        Math.abs(box.left - dock.left - (dock.bottom - box.bottom)) < 1;
+                }"""))
+            account.set_viewport_size({"width": 1280, "height": 800})
             title_before_scope = title.bounding_box()
             account.locator("#open-scope").click()
             self.assertEqual(title.bounding_box(), title_before_scope)
@@ -796,26 +782,27 @@ class ShellBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
                 Math.min(innerWidth, Math.max(30 * parseFloat(getComputedStyle(document.documentElement).fontSize), innerWidth * 0.42)),
             ]""")
             self.assertAlmostEqual(width, shared_width, delta=1)
-            baseline = scope.get_by_role("button", name="ABOS data")
+            baseline = scope.get_by_role("button", name="ABOS")
             expect(baseline).to_have_attribute("aria-current", "true")
             expect(baseline).to_have_attribute("aria-pressed", "true")
             self.assertTrue(baseline.locator("img").get_attribute("src").endswith("suite-agora.png"))
             expect(baseline).to_have_css("opacity", "1")
-            expect(scope.get_by_text("App Integrations")).to_be_visible()
+            expect(scope.get_by_text("Apps", exact=True)).to_be_visible()
             expect(scope.get_by_text("Documents", exact=True)).to_be_visible()
-            expect(scope.get_by_text("Pinned views", exact=True)).to_have_count(0)
+            expect(scope.get_by_text("Pinned Views", exact=True)).to_be_visible()
+            scope.locator("#scope-documents summary").click()
             expect(scope.get_by_role("button", name="Add document", exact=True)).to_have_count(0)
             expect(scope.get_by_role("button", name="Upload documents", exact=True)).to_have_count(0)
             gauge = scope.evaluate("""card => {
                 const list = card.querySelector("#documents-files");
                 const gauge = card.querySelector("#upload-gauge");
-                const bottom = gauge.getBoundingClientRect().bottom;
                 for (let i = 0; i < 50; i++) {
                     const row = document.createElement("div");
                     row.className = "src doc";
                     row.textContent = "Document " + i;
                     list.append(row);
                 }
+                const bottom = gauge.getBoundingClientRect().bottom;
                 list.scrollTop = list.scrollHeight;
                 return {scrollTop: list.scrollTop, before: bottom, after: gauge.getBoundingClientRect().bottom,
                     listBottom: list.getBoundingClientRect().bottom, gaugeTop: gauge.getBoundingClientRect().top};

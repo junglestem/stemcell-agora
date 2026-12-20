@@ -1,9 +1,8 @@
-// Analytics conversation and the live renderer shared with Pinned views.
+// Analytics conversation and saved views.
 (function () {
   const $ = (id) => document.getElementById(id);
   const csrf = document.querySelector('meta[name="csrf-token"]').content;
   const form = $("ask"), input = $("question"), thread = $("thread"), status = $("status");
-  const actions = form || $("pinned-views");
   const pinnedResult = $("pinned-result");
   const welcome = $("welcome");
   // The data sources switched on in the selector panel (#229, selector.js): the viewer's set. None on is the question box as it always was (saved views, pins, boards, the composer);
@@ -75,7 +74,7 @@
     return async (params, opts) => {
       const mine = epoch;
       const refresh = Boolean(opts && opts.refresh);  // the timer's re-run is not a choice: the server keeps no state from it
-      const { ok, status, data } = await post(actions.dataset.rerun, { ...binding, ...(params == null ? {} : { params }), timezone: localZone(), ...(refresh ? { refresh: true } : {}) });  // no `params` is an open (Expand): the server draws the state it holds and writes nothing; `{}` is the viewer's clear
+      const { ok, status, data } = await post(form.dataset.rerun, { ...binding, ...(params == null ? {} : { params }), timezone: localZone(), ...(refresh ? { refresh: true } : {}) });  // no `params` is an open (Expand): the server draws the state it holds and writes nothing; `{}` is the viewer's clear
       if (mine !== epoch) return { error: "" };
       return ok ? data : { error: data.error || "Could not re-run this view.", status };
     };
@@ -288,6 +287,7 @@
 
   // Network and parse failures take the same path as an HTTP error: the pending bubble is replaced, never left spinning.
   async function ask(text, correction = {}) {
+    closePin();
     const helping = HELP.test(text);
     const mine = epoch;
     // The sources a question is asked across: everything switched on (one is the single-integration path, several are answered together, #285), or the ones a correction re-asks against.
@@ -318,8 +318,11 @@
     else window.MoabCanvas.mount(canvas, payload, { checkNow, rerun: rerunFor(payload, options) });
   }
 
+  let pinEpoch = 0;
   function closePin() {
-    epoch += 1;
+    if (pinnedResult.hidden) return;
+    pinEpoch += 1;
+    $("pinned-views").querySelector("[aria-current]")?.removeAttribute("aria-current");
     const previous = pinnedResult.querySelector(".board-view");
     if (previous) window.MoabCanvas.unmount(previous);
     pinnedResult.replaceChildren();
@@ -329,23 +332,24 @@
 
   async function openPin(id, title) {
     closePin();
-    const mine = epoch;
+    const mine = ++pinEpoch;
     const heading = el("h2", "", title.trim());
     const canvas = el("div", "board-view");
     pinnedResult.append(heading, canvas);
     pinnedResult.dataset.pin = id;
+    $("pinned-views").querySelector(`.view[data-key="${id}"] .view-label`)?.setAttribute("aria-current", "true");
     pinnedResult.hidden = false;
     canvas.textContent = "Opening…";
     try {
       const zone = encodeURIComponent(localZone());
-      const response = await fetch(`${actions.dataset.pins}/${id}${zone ? `?timezone=${zone}` : ""}`);
-      if (mine !== epoch) return;
+      const response = await fetch(`${form.dataset.pins}/${id}${zone ? `?timezone=${zone}` : ""}`);
+      if (mine !== pinEpoch) return;
       if (response.status === 404) {
         canvas.textContent = "That pinned answer is not available to your role.";
         return;
       }
       const payload = await response.json();
-      if (mine !== epoch) return;
+      if (mine !== pinEpoch) return;
       if (!response.ok) {
         if (payload.state && payload.state !== "unavailable") window.MoabPins.mark(id, payload.state);
         canvas.textContent = payload.error || "That pinned view could not be opened.";
@@ -355,7 +359,7 @@
       canvas.textContent = "";
       draw(canvas, payload);
     } catch {
-      if (mine === epoch) canvas.textContent = "That pinned view could not be opened.";
+      if (mine === pinEpoch) canvas.textContent = "That pinned view could not be opened.";
     }
   }
 
@@ -372,8 +376,9 @@
     frame.show(shown, (canvas) => draw(canvas, shown, { board: true }), "Expanded from the conversation · the answer above is unchanged");
   }
 
-  // Erase (the typed command) empties the conversation stream and nothing else (staged facts and the pinned rail are untouched); it also closes the board's training interaction.
+  // Erase clears the displayed board and closes its training interaction while keeping sources and saved views.
   function clear() {
+    closePin();
     epoch += 1;
     for (const canvas of Array.from(thread.querySelectorAll(".canvas"))) window.MoabCanvas.unmount(canvas);
     for (const message of Array.from(thread.querySelectorAll(".msg"))) message.remove();

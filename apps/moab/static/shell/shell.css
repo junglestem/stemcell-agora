@@ -12,32 +12,34 @@
 .board-embed { width:100%; height:min(34rem, 70vh); border:1px solid var(--line); border-radius:10px; background:var(--panel); }
 /* the conversation */
 .analytics-page { display:flex; flex-direction:column; }
-.analytics-page > #open-scope { align-self:flex-start; }
 #edit-smart-board { align-self:flex-start; }
-.analytics-page .ask-row { flex-wrap:wrap; }
-.analytics-page .ask { min-width:min(100%, 13rem); }
+.analytics-page .ask { min-width:0; }
 .thread { flex:1; width:100%; max-width:56rem; margin:0 auto; padding:1rem 1.25rem 1.5rem; display:flex; flex-direction:column; gap:1.1rem; }
 /* the question box, anchored at the bottom */
-.dock { position:sticky; bottom:0; background:linear-gradient(to top, var(--bg) 70%, transparent); padding:0 1.25rem calc(.9rem + env(safe-area-inset-bottom)); }
-.ask-row { max-width:56rem; margin:0 auto; display:flex; align-items:center; gap:.6rem; }
-.ask-row .ask { flex:1 1 auto; max-width:none; margin:0; }
+.dock { container:composer / inline-size; position:sticky; bottom:0; background:linear-gradient(to top, var(--bg) 70%, transparent); --composer-margin:1.25rem; padding:0 var(--composer-margin) calc(var(--composer-margin) + env(safe-area-inset-bottom)); }
+.ask-row { --context-radius:10px; --context-border:1px; margin:0 auto; display:flex; align-items:center; gap:.6rem; }
+.ask-row .ask { flex:1 1 0; max-width:none; margin:0; }
 #clear-board { flex:none; min-height:3.5rem; padding:0 .9rem; border:1px solid var(--line); border-radius:10px; background:var(--panel); color:var(--text); }
 #scope-card { overflow:auto; scrollbar-gutter:stable; }
-#scope-card .scope-baseline { margin-bottom:8px; cursor:pointer; }
+.scope-button { flex:none; width:2.75rem; height:2.75rem; display:grid; place-items:center; padding:0; border:var(--context-border) solid #1b242d; border-radius:var(--context-radius); background:#fff; color:#1b242d; }
+.scope-button svg, .scope-section .shell-chevron svg { width:20px; height:20px; display:block; }
+.scope-section > summary { list-style:none; }
+.scope-section > summary::-webkit-details-marker { display:none; }
+.scope-section > summary:hover { background:var(--bubble); }
 #scope-card .selector-grid { display:flex; flex-flow:column nowrap; align-items:stretch; gap:2px; padding:0 0 12px; }
 #scope-card .src { width:100%; max-width:none; flex-direction:row; justify-content:flex-start; align-items:center; gap:12px; min-height:44px; padding:8px 12px; border-radius:8px; text-align:start; cursor:pointer; }
-:root:not([data-theme="dark"]) :is(#selector-integrations .src, #scope-card .scope-baseline) img.on-dark { filter:var(--on-dark-ink); }
+:root:not([data-theme="dark"]) #selector-integrations .src img.on-dark { filter:var(--on-dark-ink); }
 #scope-card .src[aria-pressed] { border-color:var(--line); background:var(--panel); box-shadow:none; }
 #scope-card .src[aria-pressed="true"] .src-label { color:var(--text); }
 #scope-card .src[aria-pressed="false"]:hover:not(.unavail) { background:var(--bubble); }
 #scope-card .src img, #scope-card .src .mono, #scope-card .src .doc-icon { width:24px; height:24px; }
-.ctx-tile { position:relative; flex:none; box-sizing:border-box; width:10rem; max-width:100%; min-height:2.75rem; margin:0; padding:.4rem 2rem; display:flex; align-items:center; justify-content:center; text-align:center; border-radius:10px; background:var(--ctx-fill); color:var(--ctx-ink); font-size:.85rem; line-height:1.25; }
+.ctx-tile { position:relative; flex:none; box-sizing:border-box; width:10rem; max-width:100%; min-height:2.75rem; margin:0; padding:.4rem 2rem; display:flex; align-items:center; justify-content:center; text-align:center; border:var(--context-border) solid transparent; border-radius:var(--context-radius); background:var(--ctx-fill); color:var(--ctx-ink); font-size:.85rem; line-height:1.25; }
 .ctx-tile[data-cat="suite"] { --ctx-fill:var(--success-surface); --ctx-ink:var(--ok); padding-inline:.65rem; }
 .ctx-tile[data-cat="app"] { --ctx-fill:var(--warning-surface); --ctx-ink:var(--warn); }
 .ctx-tile[data-cat="doc"] { --ctx-fill:var(--sel-bg); --ctx-ink:var(--blue-ink); }
 .ctx-label { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }  /* a long name is cut with an ellipsis; the tile's title carries the whole of it */
 #context-tiles .ctx-x { position:absolute; top:50%; right:.35rem; width:1.4rem; height:1.4rem; translate:0 -50%; }
-.status { max-width:56rem; margin:0 auto .9rem; min-height:1.2rem; padding:0 .4rem; font-size:.82rem; color:var(--muted); }  /* #293: .9rem (14.4px, the dock's own bottom padding) of air between the status line and the top of the composer box, for every status message and in every display theme and width; spacing only */
+.status { max-width:56rem; margin:0 auto .9rem; min-height:1.2rem; padding:0 .4rem; font-size:.82rem; color:var(--muted); }  /* #293: .9rem (14.4px, the mobile dock's bottom padding) of air between the status line and the top of the composer box, for every status message and in every display theme and width; spacing only */
 .status.ok { color:var(--dt-accent); }  /* #279: a confirmation ("Thanks, recorded.", "Pin removed.") is the theme's accent, not the semantic --ok green; warn and bad keep their suite tokens (they say something is wrong) */
 .status.warn { color:var(--warn); } .status.bad { color:var(--danger); }
 /* The composer box (owner direction, #143): a roomy 56px pill. No green: the edge is a neutral hairline that brightens a little on focus (the box's only focus
@@ -103,7 +105,7 @@
 .view { display:inline-flex; align-items:center; gap:8px; max-width:100%; padding:7px 8px 7px 13px; border-radius:999px; cursor:pointer; font-size:12.5px; line-height:1.3; color:var(--text);
         background:color-mix(in srgb, var(--accent) 13%, transparent); border:1px solid color-mix(in srgb, var(--accent) 45%, transparent); }
 .selector-views .view { position:relative; display:flex; flex-direction:column; align-items:center; gap:7px; width:86px; padding:10px 4px 8px; border-radius:12px; border:1px solid transparent; background:transparent; color:var(--text); font-size:12px; line-height:1.3; text-align:center; }  /* #444: a pinned view is a link that paints a saved view, not a toggled selector, and a filled card reads as selected in this drawer: icon + label only, no card (the tile's footprint is kept, so the pins stay on the tiles' grid). Hover is the drawer's ordinary link hover, an underline on the title (below), never a fill. */
-.selector-views .view:hover .view-label { text-decoration:underline; }
+.selector-views .view:hover .view-label, .view-label[aria-current="true"] { text-decoration:underline; }
 .view-marks { --m:40px; display:flex; flex-wrap:wrap; align-content:center; justify-content:center; gap:3px; width:100%; height:40px; overflow:hidden; }  /* the icon area: the tile's 40px; a view with no logo keeps its blank so every card is the tile's height */
 .view-marks:has(> :nth-child(2)) { --m:22px; }  /* two or three logos: one row of 22px marks (3 x 22 + gaps fit the tile) */
 .view-marks:has(> :nth-child(4)) { --m:16px; }  /* four to eight: two rows of 16px marks inside the same 40px */
@@ -260,7 +262,7 @@
 
 @media (max-width:600px) {
   .thread { padding-left:.9rem; padding-right:.9rem; }
-  .dock { padding-left:.9rem; padding-right:.9rem; }
+  .dock { --composer-margin:.9rem; }
   .msg.q { max-width:92%; }
   .brand-tagline { display:none; } /* no room beside the logo, the name and the buttons */
   .brand-name { display:none; } /* nor for the name beside the logo: the icon bar's current tile says which app this is */
@@ -496,8 +498,18 @@ body.help-open { overflow:hidden; }
 #dock .ask { border-radius: 10px; box-shadow: none; margin: 0; }
 #dock .ask:focus-within { outline: 1px solid var(--focus-ring); }
 #dock .ask input { border: 0; outline: 0; }
-#thread { width: auto; max-width: none; margin: 0 0 16px; padding: 0; }
-#thread:empty { display: none; }
+@container composer (width < 26rem) {
+  .ask-row { display:grid; grid-template-columns:minmax(0, 35%) auto minmax(0, 1fr); }
+  #dock .ctx-stack { max-width:100%; }
+  #clear-board { grid-column:1 / -1; justify-self:end; }
+}
+@container composer (width < 14rem) {
+  .ask-row { grid-template-columns:minmax(0, 1fr) auto; }
+  #dock .ask { grid-column:1 / -1; gap:.25rem; padding-inline:.4rem; }
+  #dock .ask :is(.add, .send) { width:1.75rem; height:1.75rem; padding:.25rem; }
+}
+:is(#thread, #pinned-result) { width: auto; max-width: none; margin: 0 0 16px; padding: 0; }
+#thread:empty, #pinned-result[hidden], #pinned-result:not([hidden]) + #thread { display:none; }
 .board-screen { z-index: 20; }
 .ask .send { background: var(--accent-fill); color: var(--on-accent); padding: 8px; display: flex; }
 .ask .send:hover { background: var(--accent-fill-hover); }
@@ -531,16 +543,8 @@ body.help-open { overflow:hidden; }
 .chart-hover > span:first-child { width: 10px; height: 10px; border-radius: 3px; background: var(--accent); }
 .chart-hover > strong { margin-inline-start: auto; }
 
-#scope-card[open]:has(#documents) { display:flex; flex-direction:column; }
-#scope-card:has(#documents) > :is(header, h2),
-#scope-card:has(#documents) .scope-baseline { flex:none; }
-#scope-options:not([hidden]) { display:contents; }
-#scope-card:has(#documents) #selector { flex:0 1 auto; max-height:40%; overflow:auto; }
-#documents { flex:1; min-height:10rem; display:flex; flex-direction:column; }
-#documents-panel { flex:1; min-height:0; display:flex; flex-direction:column; gap:8px; }
-#documents-panel > :is(h3, .registry-add, .upload-gauge) { flex:none; }
-#documents-panel > .registry-add { align-self:start; }
-#documents-files { flex:1; min-height:0; overflow:auto; }
+#documents-panel { display:flex; flex-direction:column; gap:8px; }
+#documents-files { max-height:30dvh; overflow:auto; }
 #documents-files > .doc { flex:none; }
 #upload-dialog { width:100%; height:100%; max-width:none; max-height:none; margin:0; border:0; }
 #upload-dialog:not([open]) { display:none; }

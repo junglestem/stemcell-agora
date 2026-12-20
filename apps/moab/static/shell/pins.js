@@ -1,8 +1,8 @@
-// Pin controls on Analytics answers and saved-view management on Pinned views.
+// Pin controls on Analytics answers and saved-view management in Scope.
 (function () {
   const meta = document.querySelector('meta[name="csrf-token"]');
   if (!meta) return;  // a page that cannot post (no CSRF token) has no pins to make
-  const pinsUrl = (document.getElementById("ask") || document.getElementById("pinned-views")).dataset.pins;
+  const pinsUrl = document.getElementById("ask").dataset.pins;
   const csrf = meta.content;
   const controls = new Set();  // the pin controls on the board, so a pin removed from the panel reads as unpinned on the view that showed it
 
@@ -98,7 +98,7 @@
           if (result.ok) {
             render(result.data.pins || []);
             state.id = result.data.pin.id;
-            say(result.data.created ? "Saved to Pinned views. It reopens live, under your own scope." : "Already saved to Pinned views.", "ok");  // one home for every pin (#425)
+            say(result.data.created ? "Saved to Pinned Views. It reopens live, under your own scope." : "Already saved to Pinned Views.", "ok");  // one home for every pin (#425)
           } else {
             say(result.data.error || "Could not pin that view.", "bad");
           }

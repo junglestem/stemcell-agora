@@ -8,8 +8,8 @@ from . import document_views, entry, query_views, smart_board
 monitor_routes = [
     path("monitor/analytics/", entry.index, name="index"),
     legacy_path("orient/boards/", "shell:index"),
-    path("monitor/pinned-views/", entry.index, {"panel": "pinned"}, name="pinned"),
-    legacy_path("orient/boards/pinned/", "shell:pinned"),
+    legacy_path("monitor/pinned-views/", "shell:index"),
+    legacy_path("orient/boards/pinned/", "shell:index"),
     path("monitor/analytics/ask/", entry.index, {"panel": "ask"}, name="composer"),
     legacy_path("orient/ask/", "shell:composer"),
     path("monitor/analytics/sources/<slug:source>/", entry.index, {"panel": "source"}, name="source"),

@@ -8,8 +8,8 @@
 {% block pageclass %}analytics-page{% endblock %}
 {% block content %}
 <h1>{{ board_title }}</h1>
-{% if selector or documents %}<button type="button" class="list-icon-button" id="open-scope" aria-label="Scope" aria-haspopup="dialog" aria-controls="scope-card">{% include "core/icon.html" with icon="scope" only %}</button>{% endif %}
 
+  <section id="pinned-result" class="thread" aria-live="polite" hidden></section>
   <section id="thread" class="thread" aria-live="polite">
   </section>
 
@@ -18,6 +18,7 @@
     <div id="status" class="status" role="status"></div>
     <div class="ask-row">
     {% if selector or documents %}<ul id="context-tiles" class="ctx-stack" aria-label="Selected context" hidden></ul>{% endif %}
+    {% if selector or documents %}<button type="button" class="scope-button" id="open-scope" aria-label="Scope" aria-haspopup="dialog" aria-controls="scope-card">{% include "core/icon.html" with icon="scope" only %}</button>{% endif %}
     <form id="ask" class="ask" autocomplete="off" data-url="{% url 'shell:ask' %}" data-rerun="{% url 'shell:rerun' %}" data-pins="{% url 'shell:pin_create' %}" data-vote="{% url 'shell:vote' %}" data-history-baseline="{{ history_baseline }}" data-history-limit="{{ history_limit }}">
       {% if documents.can_upload %}<button type="button" class="add" id="add-document" aria-label="Upload documents" title="Upload documents"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button>{% endif %}
       <input id="question" name="question" maxlength="500" placeholder="Question" aria-label="Question">
@@ -32,7 +33,6 @@
   <header><form method="dialog"><button type="submit" class="shell-dismiss" aria-label="Close scope">×</button></form></header>
   <h2 id="scope-card-title">Scope</h2>
   <div id="scope-options">
-  <button type="button" id="scope-baseline" class="src scope-baseline"{% if scope_baseline %} aria-current="true" aria-pressed="true"{% else %} aria-pressed="false"{% endif %}><img src="{% static 'core/img/suite-agora.png' %}" alt="" class="on-dark" width="24" height="24" draggable="false"><span class="src-label">ABOS data</span></button>
   {% url 'moab_settings:preferences' as preferences_url %}
   {% include "core/switch.html" with id="smart-board" label="Smart Board" checked=smart_board_enabled url=preferences_url only %}
   {% if can_edit_smart_board %}
@@ -42,6 +42,8 @@
   {% endif %}
   <p id="smart-board-status" role="status" hidden></p>
 {% if selector %}
+<details class="scope-section" id="scope-apps" open>
+  {% include "shell/_scope_summary.html" with id="selector-integrations-label" label="Apps" only %}
 <div id="selector" class="selector" data-initial-panel="{{ board_panel }}" data-open="true"{% if selector.cap %} data-cap="{{ selector.cap }}"{% endif %}>
   <div class="selector-clip" id="selector-clip">
     <div class="selector-assembly">
@@ -49,8 +51,9 @@
         <div class="drawer-body">
 
         <section class="selector-tray">
-        <p class="selector-label" id="selector-integrations-label">App Integrations</p>
-        <div class="selector-grid" id="selector-integrations" data-group="integrations" role="group" aria-labelledby="selector-integrations-label">{% for i in selector.integrations %}
+        <div class="selector-grid" id="selector-integrations" data-group="integrations" role="group" aria-labelledby="selector-integrations-label">
+          <button type="button" id="scope-baseline" class="src scope-baseline"{% if scope_baseline %} aria-current="true" aria-pressed="true"{% else %} aria-pressed="false"{% endif %}><img src="{% static 'core/img/suite-agora.png' %}" alt="" class="on-dark" width="24" height="24" draggable="false"><span class="src-label">ABOS</span></button>
+          {% for i in selector.integrations %}
           <button type="button" class="src{% if i.state != 'ready' %} unavail{% endif %}" draggable="{% if i.state == 'ready' %}true{% else %}false{% endif %}" data-key="{{ i.key }}" data-state="{{ i.state }}"{% if i.state != "ready" %} aria-disabled="true"{% endif %} aria-pressed="{{ i.selected|yesno:'true,false' }}" data-hue="{{ i.hue }}"{% if i.demo %} data-demo="true"{% else %} data-default-name="{{ i.default_name }}"{% endif %} title="{{ i.title }}">{% if i.icon %}<img src="{% static i.icon %}" alt="" width="40" height="40"{% if i.on_dark %} class="on-dark"{% endif %} draggable="false">{% else %}<span class="mono" aria-hidden="true">{{ i.monogram }}</span>{% endif %}{% if i.demo %}<span class="demo-overlay" aria-hidden="true">Demo</span>{% endif %}<span class="src-label">{{ i.name }}</span></button>{% endfor %}
         </div>
         </section>
@@ -59,8 +62,22 @@
     </div>
   </div>
 </div>
+</details>
 {% endif %}
-{% if documents %}{% include "shell/_documents.html" %}{% endif %}
+{% if documents %}
+<details class="scope-section" id="scope-documents">
+  {% include "shell/_scope_summary.html" with id="documents-label" label="Documents" only %}
+  {% include "shell/_documents.html" %}
+</details>
+{% endif %}
+<details class="scope-section" id="scope-pins">
+  {% include "shell/_scope_summary.html" with id="pinned-views-label" label="Pinned Views" only %}
+  <div id="pinned-views" class="selector-views" role="group" aria-labelledby="pinned-views-label">
+    {% for v in pins %}{% include "shell/_view_card.html" %}{% endfor %}
+    {% include "core/empty_state.html" with id="views-empty" hidden=pins icon="dashboard" heading="No saved views" body="Pin a view from an Analytics board to find it here." only %}
+    <template id="pin-card-template">{% include "shell/_view_card.html" with v=None only %}</template>
+  </div>
+</details>
   </div>
   <section id="smart-board-policy" aria-labelledby="smart-board-policy-title" hidden></section>
 </dialog>

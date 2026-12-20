@@ -3,7 +3,7 @@
   const drawers = [];  // every drawer on the page: the selector, and (#321) the Documents drawer
   const MAX_NAME = 60;  // the longest name a tile may be given (services.MAX_NAME)
   const HOLD_MS = 550, HOLD_SLOP = 4;  // how long a still press on a saved view's label takes to begin a rename, and how far a press may drift and still count as still
-  const SRC = ".src";
+  const SRC = ".src[data-key]";
   const within = (event, selector) => (event.target && event.target.closest ? event.target.closest(selector) : null);
   const ready = (item) => item.dataset.state === "ready";
   const on = (item) => item.getAttribute("aria-pressed") === "true";
@@ -92,7 +92,7 @@
         panel.inert = !open;
       }
       if (card && typeof card.showModal === "function") {
-        if (next && !card.open) card.showModal();
+        if (next && !card.open) openScope(card);
         else if (!next && card.open) card.close();
       }
     }
@@ -122,6 +122,7 @@
         const others = sources().filter((other) => other !== item && ready(other) && on(other));
         for (const other of others.slice(0, Math.max(0, others.length - (CAPS - 1)))) other.setAttribute("aria-pressed", "false");
       }
+      window.MoabShell?.closePin();
       item.setAttribute("aria-pressed", String(turnOn));
       save();
     });
@@ -397,22 +398,39 @@
     viewHandlers();
 
     pins().subscribe((shelf) => {
-      const byId = new Map(shelf.map((pin) => [String(pin.id), pin]));
-      for (const view of views.querySelectorAll(".view")) {
-        const pin = byId.get(view.dataset.key);
-        if (!pin) { view.remove(); continue; }
+      const existing = new Map(Array.from(views.querySelectorAll(".view"), view => [view.dataset.key, view]));
+      const template = document.getElementById("pin-card-template");
+      for (const pin of shelf) {
+        const key = String(pin.id);
+        let view = existing.get(key);
+        existing.delete(key);
+        if (!view) {
+          view = template.content.firstElementChild.cloneNode(true);
+          view.dataset.key = key;
+          views.insertBefore(view, emptyNote);
+        }
         view.dataset.state = pin.state;
         if (pin.note) view.title = pin.note;
         else view.removeAttribute("title");
         if (!viewIsEditing(view)) labelOf(view).textContent = pin.title;
         view.querySelector(".view-x").setAttribute("aria-label", "Remove saved view: " + pin.title);
       }
-      emptyNote.hidden = Boolean(views.querySelector(".view"));
+      for (const view of existing.values()) view.remove();
+      emptyNote.hidden = shelf.length > 0;
       const result = document.getElementById("pinned-result");
-      const active = byId.get(result.dataset.pin);
+      const active = shelf.find(pin => String(pin.id) === result.dataset.pin);
       if (active) result.querySelector("h2").textContent = active.title;
       else if (!result.hidden) window.MoabShell.closePin();
     });
+  }
+
+  function openScope(card) {
+    const active = sources().filter(item => ready(item) && on(item)).at(-1);
+    const selected = document.getElementById("pinned-result").dataset.pin
+      ? document.getElementById("scope-pins")
+      : active?.closest(".scope-section") || document.getElementById("scope-apps");
+    for (const section of card.querySelectorAll(".scope-section")) section.open = section === selected;
+    card.showModal();
   }
 
   mountPinnedViews();
@@ -422,9 +440,10 @@
   if (panel === "source") (selector || documents)?.setOpen(true);
   const opener = document.getElementById("open-scope");
   const card = document.getElementById("scope-card");
-  if (opener && card) opener.addEventListener("click", () => { if (!card.open) card.showModal(); });
+  if (opener && card) opener.addEventListener("click", () => { if (!card.open) openScope(card); });
   const baseline = document.getElementById("scope-baseline");
   function selectOnly(target) {
+    window.MoabShell.closePin();
     for (const item of sources()) item.setAttribute("aria-pressed", String(item === target));
     save();
   }

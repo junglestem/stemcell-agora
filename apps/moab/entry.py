@@ -103,12 +103,10 @@ def guide_viewer(request, *, overview=False):
 @require_entry
 @require_safe
 def index(request, panel="board", source=None):
-    scope = document_views.scope_for(request.user, enabled_integrations_only=panel != "pinned")
-    if panel == "pinned":
-        pins = query_views.shelf(scope.owner_sub)
-        for pin in pins:
-            pin["marks"] = [integration_mark(key) for key in pin["sources"] if key in scope.integration_keys and key in INTEGRATION_NAMES]
-        return render(request, "shell/pinned.html", {"pins": pins})
+    scope = document_views.scope_for(request.user, enabled_integrations_only=True)
+    pins = query_views.shelf(scope.owner_sub)
+    for pin in pins:
+        pin["marks"] = [integration_mark(key) for key in pin["sources"] if key in scope.integration_keys and key in INTEGRATION_NAMES]
     offered = {item["key"]: item for item in integrations.available(scope)}
     if source is not None and (source not in INTEGRATION_NAMES or source not in scope.integration_keys):
         raise Http404
@@ -133,6 +131,7 @@ def index(request, panel="board", source=None):
         "smart_board_enabled": smart_board.enabled(request.user),
         "can_edit_smart_board": access.is_tenant_operator(request.user, tenancy.deployment_tenant()),
         "documents": documents,
+        "pins": pins,
         "query_history": query_history.read(scope.owner_sub, history_sources),
         "history_baseline": query_history.BASELINE,
         "history_limit": query_history.LIMIT,

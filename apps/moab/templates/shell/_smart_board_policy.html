@@ -3,8 +3,9 @@
   <h3 id="smart-board-policy-title" tabindex="-1">Smart Board policy</h3>
   <button type="button" class="shell-dismiss" data-policy-back aria-label="Back to scope" title="Back to scope">{% include "core/icon.html" with icon="back" only %}</button>
 </header>
-<form method="get" hx-get="{% url 'shell:smart_board_policy' %}" hx-target="#smart-board-policy"
+<form method="post" hx-post="{% url 'shell:smart_board_policy' %}" hx-target="#smart-board-policy"
       hx-trigger="change" hx-sync="#smart-board-policy:drop" hx-disabled-elt="find select">
+  {% csrf_token %}
   <label for="smart-board-version">Policy version</label>
   <abos-dropdown>
   <select id="smart-board-version" name="version">

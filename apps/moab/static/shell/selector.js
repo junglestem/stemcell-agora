@@ -56,6 +56,7 @@
       if (stack.children[at] !== li) stack.insertBefore(li, stack.children[at] || null);
     });
     stack.hidden = picked.length === 0;
+    stack.dispatchEvent(new Event("contextchange"));
   }
   if (stack) stack.addEventListener("click", (event) => {  // a tile's x: the same deselection as un-picking it in its drawer
     const x = within(event, ".ctx-x"), li = within(event, ".ctx-tile");
@@ -423,11 +424,18 @@
   const card = document.getElementById("scope-card");
   if (opener && card) opener.addEventListener("click", () => { if (!card.open) card.showModal(); });
   const baseline = document.getElementById("scope-baseline");
-  if (baseline) baseline.addEventListener("click", () => {
-    for (const item of sources()) if (on(item)) item.setAttribute("aria-pressed", "false");
+  function selectOnly(target) {
+    for (const item of sources()) item.setAttribute("aria-pressed", String(item === target));
     save();
-  });
+  }
+  baseline?.addEventListener("click", () => selectOnly(baseline));
+  function cycle(step) {
+    if (!baseline) return;
+    const options = [baseline, ...sources().filter(ready)];
+    const current = options.findLastIndex(on);
+    selectOnly(options[(current + step + options.length) % options.length]);
+  }
   renderTiles();
   const nameOf = (key, fallback) => { const item = sources().find((i) => i.dataset.key === key); const label = item && item.querySelector(".src-label"); return label ? label.textContent : fallback !== undefined ? fallback : key; };
-  window.MoabSelection = { keys, cap: () => Math.max(0, ...drawers.map((d) => d.cap)), nameOf, replaceGroup, renderTiles, drawer: (prefix) => drawers.find((d) => d.prefix === prefix) || null };
+  window.MoabSelection = { keys, cycle, cap: () => Math.max(0, ...drawers.map((d) => d.cap)), nameOf, replaceGroup, renderTiles, drawer: (prefix) => drawers.find((d) => d.prefix === prefix) || null };
 })();

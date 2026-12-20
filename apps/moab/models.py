@@ -61,3 +61,17 @@ class AnswerVote(models.Model):
 
     def __str__(self):
         return f"{self.vote} by {self.owner_sub}"
+
+
+class QueryHistory(models.Model):
+    """The most recent submitted questions for one viewer and source, oldest first."""
+
+    owner_sub = models.CharField(max_length=64)
+    source = models.CharField(max_length=64)
+    questions = models.JSONField(default=list)
+
+    class Meta:
+        db_table = '"moab_local"."shell_queryhistory"'
+        constraints = [
+            models.UniqueConstraint(fields=["owner_sub", "source"], name="one_query_history_per_user_source"),
+        ]

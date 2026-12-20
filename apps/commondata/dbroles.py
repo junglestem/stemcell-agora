@@ -65,7 +65,7 @@ def relation_grants(table):
         "moab_local.documents_document", "moab_local.documents_documenttable",
         "moab_local.leaderboard_boardstate", "moab_local.leaderboard_player",
         "moab_local.leaderboard_scoreevent", "moab_local.leaderboard_standing",
-        "moab_local.shell_answervote", "moab_local.shell_pin", "moab_local.shell_boardstate", "moab_local.shell_userpreference",
+        "moab_local.shell_answervote", "moab_local.shell_queryhistory", "moab_local.shell_pin", "moab_local.shell_boardstate", "moab_local.shell_userpreference",
         # Kept through the expand/contract overlap: the previous web build still reads it on /login.
         "moab_local.access_kiosksetting", "moab_local.shell_chessgame",
     }:

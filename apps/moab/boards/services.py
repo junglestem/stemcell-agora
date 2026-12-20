@@ -15,6 +15,11 @@ def board_state(sub: str, key: str) -> tuple[dict, list]:
     return (dict(row.params), list(row.layout)) if row is not None else ({}, [])
 
 
+def clear_board_state(sub: str, key: str) -> bool:
+    """Drop this user's saved state for the board `key`. Nothing saved is no row, the same write as saving a state with nothing in it."""
+    return save_board_state(sub, key, {}, [])
+
+
 def save_board_state(sub: str, key: str, params: dict, layout: list) -> bool:
     """Keep the board `key`'s state for this user: a state with nothing in it is no row (the board as saved). The caller has validated both (the server accepted the params, the layout passed the
     board's gate): this only bounds them. Rewriting the same state writes nothing, so a live refresh that re-sends what is kept is not a write. Returns whether the stored state changed."""

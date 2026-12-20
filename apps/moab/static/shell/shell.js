@@ -253,8 +253,10 @@
       draw(canvas, payload);
     });
     // The board on screen is the one the viewer's next words may steer (#362, WS10): the newest answer decides, so a question asked after it is about that answer, not about a board further up.
-    const steerable = payload.shape === "board" && !payload.board && window.MoabCanvas.adopt ? bindingFor(payload) : null;
-    onBoard = steerable ? { canvas, binding: steerable } : null;
+    const binding = payload.shape === "board" && !payload.board ? bindingFor(payload) : null;
+    const steerable = binding && window.MoabCanvas.adopt ? { canvas, binding } : null;
+    onBoard = steerable;
+    if (binding) rememberBoard(binding);
     if (window.MoabTraining) window.MoabTraining.answered(payload, a);  // the thumbs first: the pin control (#229) goes into their row, so each response carries its own, side by side
     if (window.MoabPins) window.MoabPins.offer(payload, a);
     if (window.MoabBoardView && payload.pin && payload.pin.pinnable && !payload.board) expandControl(payload, a, asked);
@@ -280,6 +282,21 @@
   // The board whose state the conversation can drive (#362, WS10): the newest answer, when it is a board the viewer can re-run (a signed-in viewer's answer or pin). Words said while it is on screen
   // travel with its binding (the server's own handle for it, never a query); the server reads them as an instruction to the board, and a message that is not one is answered as any question is.
   let onBoard = null;
+  // Every board drawn since the last Clear. Clear drops each one's saved filters and layout; the selection is not one of them.
+  const boardStates = [];
+  let clearing = Promise.resolve();
+  function rememberBoard(binding) {
+    const serial = JSON.stringify(binding);
+    if (boardStates.every((kept) => JSON.stringify(kept) !== serial)) boardStates.push(binding);
+  }
+  function dropBoardState(bindings) {
+    if (!bindings.length || !form || !form.dataset.clear) return;
+    const pending = post(form.dataset.clear, { boards: bindings }, true).then(
+      (result) => { if (!result || !result.ok) bindings.forEach(rememberBoard); },
+      () => { bindings.forEach(rememberBoard); },
+    );
+    clearing = pending;
+  }
 
   // The reply to words that steered the board: its own sentence in the flow (composed by the server from the edits it accepted), and, when the state changed, the fresh board drawn in place.
   function steered(data, slot) {
@@ -313,6 +330,7 @@
 
   // Network and parse failures take the same path as an HTTP error: the pending bubble is replaced, never left spinning.
   async function ask(text, correction = {}) {
+    await clearing;  // a Clear that is still dropping saved board state finishes first, so this question cannot redraw it
     closePin();
     const helping = HELP.test(text);
     const mine = epoch;
@@ -402,8 +420,11 @@
     frame.show(shown, (canvas) => draw(canvas, shown, { board: true }), "Expanded from the conversation · the answer above is unchanged");
   }
 
-  // Erase clears the displayed board and closes its training interaction while keeping sources and saved views.
+  // Erase clears the displayed board and closes its training interaction. Sources and saved views stay.
+  // The boards just cleared also drop their saved state (#244): the next identical question reads that store, so a
+  // filter or layout edit would otherwise come back. The selected sources are a different store and are left as they are.
   function clear() {
+    const dropping = boardStates.splice(0);
     closePin();
     epoch += 1;
     for (const canvas of Array.from(thread.querySelectorAll(".canvas"))) window.MoabCanvas.unmount(canvas);
@@ -413,6 +434,7 @@
     boardId = null;  // the next board is a new interaction: whatever the server held open for this one is no longer addressed
     say("");
     if (window.MoabTraining) window.MoabTraining.cleared();
+    dropBoardState(dropping);
   }
 
   window.MoabShell = { openPin, closePin, say, interaction };

@@ -102,6 +102,43 @@ def ask(request):
 
 
 @require_POST
+def clear_board(request):
+    """Drop saved state for the boards Clear just removed. The viewer's selected sources are a different store and stay."""
+    scope = scope_for(request.user)
+    if not scope.owner_sub:
+        return JsonResponse({"error": "Sign in to clear a board."}, status=403)
+    body = _body(request)
+    items = body.get("boards")
+    if not isinstance(items, list) or len(items) > 40 or any(not isinstance(item, dict) for item in items):
+        return JsonResponse({"error": "Send the cleared boards."}, status=400)
+    cleared = 0
+    seen = set()
+    for item in items:
+        spec = _cleared_spec(scope.owner_sub, item)
+        if spec is None:
+            continue
+        key = _board_identity(spec)
+        if key in seen:
+            continue
+        seen.add(key)
+        if boards.clear_board_state(scope.owner_sub, key):
+            cleared += 1
+    return JsonResponse({"cleared": cleared})
+
+
+def _cleared_spec(sub, item):
+    """The board a Clear binding names, or None when it is not this viewer's."""
+    try:
+        if "answer" in item:
+            return _answer(item, sub)["spec"]
+        if "pin" in item:
+            return _owned_pin(sub, item["pin"]).spec
+    except Http404:
+        return None
+    return None
+
+
+@require_POST
 def rerun(request):
     scope = scope_for(request.user)
     if not scope.owner_sub:

@@ -150,8 +150,8 @@ input:focus-visible, select:focus-visible, textarea:focus-visible { border-color
 
 /* Saved display palettes change color roles only. */
 :root[data-palette="showcase"] { --accent: oklch(50% .215 287); --sel-bg: oklch(95% .035 287); }
-:root[data-palette="editorial"] { --accent: oklch(45% .11 73); --sel-bg: oklch(96% .032 80); }
+:root[data-palette="editorial"] { --accent: oklch(52% .105 95); --sel-bg: oklch(96% .04 95); }
 :root[data-palette="compact"] { --accent: oklch(45% .10 220); --sel-bg: oklch(95% .03 220); }
 :root[data-theme="dark"][data-palette="showcase"] { --accent: oklch(78% .14 287); --sel-bg: oklch(30% .06 287); }
-:root[data-theme="dark"][data-palette="editorial"] { --accent: oklch(83% .10 80); --sel-bg: oklch(30% .045 80); }
+:root[data-theme="dark"][data-palette="editorial"] { --accent: oklch(86% .16 95); --sel-bg: oklch(30% .05 95); }
 :root[data-theme="dark"][data-palette="compact"] { --accent: oklch(80% .10 220); --sel-bg: oklch(30% .045 220); }

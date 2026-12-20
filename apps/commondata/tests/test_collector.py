@@ -885,7 +885,8 @@ class CollectorTests(SimpleTestCase):
     def test_collector_routes_are_pinned_only_when_alias_exists(self):
         router = ModuleRouter()
         for table in ("collector_integration", "collector_state", "collector_run", "facts_endpoint",
-                      "facts_fact", "telemetry_measurement", '"collector_secret"."oauth_token"', "registry_device_seen"):
+                      "facts_fact", "facts_record_current", "telemetry_measurement",
+                      '"collector_secret"."oauth_token"', "registry_device_seen"):
             model = SimpleNamespace(_meta=SimpleNamespace(app_label="commondata", db_table=table))
             self.assertEqual(router.db_for_read(model), settings.AGORA_DB_ALIAS)
             with patch.dict(settings.DATABASES, {"agora_collector": {}}):

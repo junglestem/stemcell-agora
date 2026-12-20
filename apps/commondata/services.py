@@ -158,7 +158,12 @@ def moab_website_facts(*, dataset, since, read_nodes):
 
 
 def moab_staged_facts(*, integration, dataset, domain, grants):
-    """Read the latest settled observation of each source record in scope."""
+    """Read the latest settled observation of each source record in scope.
+
+    Current rows come from ``v_shared_current_facts`` (per-source-record pointers
+    maintained at stage time). Reading history through ``v_shared_facts`` with
+    ``DISTINCT ON`` times out at Home Assistant production volume (#193).
+    """
     if "moab_ro" not in connections:
         return []
     tenant = tenancy.deployment_tenant()
@@ -174,12 +179,11 @@ def moab_staged_facts(*, integration, dataset, domain, grants):
     with transaction.atomic(using="moab_ro"), connections["moab_ro"].cursor() as cursor:
         bind_fact_grants(cursor, claims)
         cursor.execute("""
-            SELECT DISTINCT ON (endpoint_id, source_record)
-                   source_record, observed_at, staged_at, payload, rbac_domain
-            FROM public.v_shared_facts
+            SELECT source_record, observed_at, staged_at, payload, rbac_domain
+            FROM public.v_shared_current_facts
             WHERE integration_key = %s AND dataset = %s
               AND org_node_id = ANY(%s::uuid[])
-            ORDER BY endpoint_id, source_record, observed_at DESC, id DESC
+            ORDER BY endpoint_id, source_record
         """, (integration, dataset, sorted(nodes)))
         by_domain = {}
         for record, observed, staged, payload, stored_domain in cursor.fetchall():

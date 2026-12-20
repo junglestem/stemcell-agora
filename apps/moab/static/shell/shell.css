@@ -251,7 +251,7 @@
 .moab-b-pager { display:flex; align-items:center; justify-content:flex-end; gap:.6rem; font-size:var(--type-12); line-height:var(--leading-12); }
 /* A dashboard fills the Analytics pane (#202) only while it is the active answer (.board-stage-active).
    A retained earlier stage must not freeze the conversation: a later ordinary answer still scrolls.
-   Fullscreen (and the fallback present class) is a 16:9 stage; the contained board keeps the pane's own shape.
+   The canvas scrolls on Smart Board results and in fullscreen. Pinned inline boards fit the pane.
    The pager reuses E14: pale chevrons around .list-page-current. Expand and Close are bare glyphs. */
 #analytics-results:has(.board-stage-active),
 #analytics-results:has(> #pinned-result:not([hidden]) .board-stage) { overflow: hidden; }
@@ -268,20 +268,37 @@
 }
 .board-stage { flex: 1 1 auto; min-height: 0; min-width: 0; display: flex; flex-direction: column; outline: none; }
 .board-stage-frame { position: relative; flex: 1 1 auto; min-height: 0; min-width: 0; display: flex; flex-direction: column; }
-.msg.a.board:has(.board-stage-active) .canvas,
 :is(.board-stage-active, .board-stage:fullscreen, .board-stage.board-stage-present) :is(.canvas, .board-view) {
   flex: 1 1 auto; min-height: 0; min-width: 0; display: flex; flex-direction: column; overflow: hidden;
 }
 :is(.board-stage-active, .board-stage:fullscreen, .board-stage.board-stage-present) .moab-board {
   flex: 1 1 auto; min-height: 0; min-width: 0; display: flex; flex-direction: column; overflow: hidden;
 }
-:is(.board-stage-active, .board-stage:fullscreen, .board-stage.board-stage-present) .moab-b-pages { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; overflow: hidden; gap: var(--dt-gap); }
-:is(.board-stage-active, .board-stage:fullscreen, .board-stage.board-stage-present) .moab-b-pages > .moab-b-section {
+/* Carry the stage height through the OpenUI renderer wrappers so board pagination
+   measures the available space. The canvas scrolls when natural card sizes exceed it. */
+:is(.board-stage-active:not([data-kiosk]), .board-stage:fullscreen, .board-stage.board-stage-present) :is(.canvas, .board-view) {
+  overflow: auto;
+}
+:is(.board-stage-active:not([data-kiosk]), .board-stage:fullscreen, .board-stage.board-stage-present)
+  :is(.canvas, .board-view) div:has(.moab-board) {
+  flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column;
+}
+:is(.board-stage-active:not([data-kiosk]), .board-stage:fullscreen, .board-stage.board-stage-present) .moab-board {
+  overflow: visible;
+}
+:is(.board-stage-active, .board-stage:fullscreen, .board-stage.board-stage-present) .moab-b-pages {
+  display: flex; flex-direction: column; gap: var(--dt-gap);
+}
+.board-stage-active[data-kiosk]:not(:fullscreen, .board-stage-present) .moab-b-pages {
+  flex: 1 1 auto; min-height: 0; overflow: hidden;
+}
+.board-stage-active[data-kiosk]:not(:fullscreen, .board-stage-present) .moab-b-pages > .moab-b-section {
   flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; overflow: hidden;
 }
-:is(.board-stage-active, .board-stage:fullscreen, .board-stage.board-stage-present) .moab-b-section > .moab-b-row,
-:is(.board-stage-active, .board-stage:fullscreen, .board-stage.board-stage-present) .moab-b-section > .moab-b-kpis { flex: 1 1 0; min-height: 0; }
-:is(.board-stage-active, .board-stage:fullscreen, .board-stage.board-stage-present) .moab-b-row[data-height] .moab-b-card { min-height: 0; }
+.board-stage-active[data-kiosk]:not(:fullscreen, .board-stage-present) .moab-b-section > :is(.moab-b-row, .moab-b-kpis) {
+  flex: 1 1 0; min-height: 0;
+}
+.board-stage-active[data-kiosk]:not(:fullscreen, .board-stage-present) .moab-b-row[data-height] .moab-b-card { min-height: 0; }
 .board-stage .board-expand, .board-stage .board-close { position: absolute; top: 4px; right: 4px; z-index: 3; }
 /* .app-frame .shell-dismiss is the same specificity and loads later, so the hide has to name the frame. */
 .app-frame .board-stage .board-close { display: none; }
@@ -299,10 +316,7 @@
 .board-stage .board-rotate { display: none; }
 .board-stage:fullscreen, .board-stage.board-stage-present {
   position: fixed; inset: 0; z-index: 40; box-sizing: border-box; width: 100%; height: 100%; margin: 0; padding: 0;
-  display: flex; align-items: center; justify-content: center; background: var(--bg); overflow: hidden;
-}
-.board-stage:fullscreen .board-stage-frame, .board-stage.board-stage-present .board-stage-frame {
-  flex: none; width: min(100%, calc(100vh * 16 / 9)); height: auto; aspect-ratio: 16 / 9; max-height: 100%;
+  background: var(--bg); overflow: hidden;
 }
 .app-frame .board-stage:fullscreen .board-expand, .app-frame .board-stage.board-stage-present .board-expand { display: none; }
 .app-frame .board-stage:fullscreen .board-close, .app-frame .board-stage.board-stage-present .board-close { display: inline-grid; }

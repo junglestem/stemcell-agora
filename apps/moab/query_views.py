@@ -68,10 +68,12 @@ def ask(request):
             changed = _steer(scope, question, binding)
             if changed is not None:
                 return changed
+        template, explicit = _applied_template(request, body, scope, keys)
         generated = integrations.generate(
             question, keys, scope, policy=smart_board.generation_policy(request.user),
             correction=body.get("amendment", "") if isinstance(body.get("amendment"), str) else "",
             previous=body.get("previous", "") if isinstance(body.get("previous"), str) else "",
+            template=template, explicit=explicit,
         )
         payload = integrations.payload(generated, scope)
         if generated.ok and scope.owner_sub:
@@ -87,6 +89,8 @@ def ask(request):
                 "sub": scope.owner_sub, "interaction": body.get("interaction"), "spec": spec, "question": question,
             }, salt=SALT, compress=True)
             payload["pin"] = _offer(scope.owner_sub, _board_identity(spec))
+    except Http404:
+        raise
     except Exception as exc:
         logger.exception("ask failed")
         selected = [keys] if isinstance(keys, str) else keys
@@ -120,6 +124,26 @@ def rerun(request):
         boards.save_board_state(scope.owner_sub, key, accepted, layout)
     return JsonResponse(payload)
 
+
+
+def _applied_template(request, body, scope, keys):
+    """The template constraining this ask, and whether the viewer's ask outranks it.
+
+    No `template` in the body leaves both empty, so generation is the path it was before templates.
+    A template the viewer may not load is a 404, raised here as Http404.
+    """
+    named = body.get("template")
+    if not isinstance(named, str) or not named:
+        return None, False
+    from . import dashboard_templates as templates
+
+    frame = templates.frame_for(request.user, named)
+    if frame is None:
+        raise Http404
+    explicit = body.get("override") is True
+    if not explicit and frame.get("binding") == templates.OPEN:
+        frame = {**frame, "spec": {**frame["spec"], "keys": list(keys) if isinstance(keys, list) else [keys]}}
+    return (None if explicit else frame), explicit
 
 
 def _answer_key(token):

@@ -13,7 +13,7 @@ from django.views.decorators.http import require_POST, require_http_methods, req
 from apps.access import services as access
 from apps.tenancy import services as tenancy
 
-from . import composer_client, document_views, integrations, query_history, query_views, selected_context, smart_board
+from . import composer_client, dashboard_templates, document_views, integrations, query_history, query_views, selected_context, smart_board
 from .boards.models import UserPreference
 from .services import INTEGRATION_NAMES, entitled
 
@@ -189,6 +189,9 @@ def index(request, panel="board", source=None):
         "signed_in": True,
         "smart_board_enabled": smart_board.enabled(request.user),
         "can_edit_smart_board": access.is_tenant_operator(request.user, tenancy.deployment_tenant()),
+        "can_author_templates": dashboard_templates.author(request.user),
+        "templates": dashboard_templates.library(request.user, scope),
+        "template_nodes": dashboard_templates.audience_choices(request.user),
         "documents": documents,
         "pins": pins,
         "query_history": query_history.read(scope.owner_sub, history_sources),

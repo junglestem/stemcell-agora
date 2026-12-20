@@ -388,6 +388,7 @@
     onBoard = steerable ? { canvas, binding: steerable } : null;
     if (window.MoabTraining) window.MoabTraining.answered(payload, a);  // the thumbs first: the pin control (#229) goes into their row, so each response carries its own, side by side
     if (window.MoabPins) window.MoabPins.offer(payload, a);
+    if (window.MoabTemplates) window.MoabTemplates.offer(payload, a);
     if (window.MoabBoardView && payload.pin && payload.pin.pinnable && !payload.board) expandControl(payload, a, asked);
   }
 
@@ -439,7 +440,13 @@
 
   // Network and parse failures take the same path as an HTTP error: the pending bubble is replaced, never left spinning.
   async function ask(text, correction = {}) {
+    // closePin drops the board on screen. An applied template stays applied until clear, another view, or a source change.
+    const appliedId = pinnedResult?.dataset.template || "";
     closePin();
+    if (appliedId) {
+      pinnedResult.dataset.template = appliedId;
+      document.querySelector(`#template-views .view[data-key="${CSS.escape(appliedId)}"] .view-label`)?.setAttribute("aria-current", "true");
+    }
     const helping = HELP.test(text);
     const mine = epoch;
     // The sources a question is asked across: everything switched on (one is the single-integration path, several are answered together, #285), or the ones a correction re-asks against.
@@ -451,8 +458,10 @@
     const slot = add(el("div", "msg pending", helping ? "Finding help…" : sources.length ? "Generating…" : "Composing…"));
     const help = helping ? { selection: picked(), recent: window.MoabTraining ? window.MoabTraining.recent() : [] } : {};  // what the help answer is drawn from: the sources on, and the board's recent answers (signed handles)
     const steer = !helping && onBoard && !Object.keys(correction).length ? { steer: onBoard.binding } : {};  // a board is on screen: these words may be an instruction to it
+    // A template still applied constrains this generation to its layout. Help is not a data question, so it does not send the template.
+    const applied = !helping && appliedId ? { template: appliedId } : {};
     let result = null;
-    try { result = await post(form.dataset.url, { question: text, timezone: localZone(), interaction: interaction(), ...scope, ...help, ...steer, ...(helping ? {} : correction) }); } catch (e) { /* fetch rejected: offline, aborted */ }
+    try { result = await post(form.dataset.url, { question: text, timezone: localZone(), interaction: interaction(), ...scope, ...help, ...steer, ...applied, ...(helping ? {} : correction) }); } catch (e) { /* fetch rejected: offline, aborted */ }
     if (mine !== epoch) return;  // the board was erased: its chalk is already silenced
     const data = result?.data;
     // A 400 names the mistake in result.data.error (choose a source, the length limit). Show that sentence and leave the board in place. Any other failure is the empty state.
@@ -481,6 +490,9 @@
 
   let pinEpoch = 0;
   function closePin() {
+    // The applied template ends here even when the board is already hidden (clear, a pin, a source change).
+    delete pinnedResult.dataset.template;
+    document.getElementById("template-views")?.querySelector("[aria-current]")?.removeAttribute("aria-current");
     if (pinnedResult.hidden) return;
     pinEpoch += 1;
     $("pinned-views").querySelector("[aria-current]")?.removeAttribute("aria-current");
@@ -490,6 +502,7 @@
     pinnedResult.replaceChildren();
     pinnedResult.hidden = true;
     delete pinnedResult.dataset.pin;
+    delete pinnedResult.dataset.template;
   }
 
   async function openPin(id, title) {
@@ -522,6 +535,7 @@
       canvas.textContent = "";
       if (payload.shape === "board" && !payload.board) mountStage(canvas, { kiosk: true });
       draw(canvas, payload);
+      if (window.MoabTemplates) window.MoabTemplates.offer(payload, pinnedResult, { pin: id });
     } catch {
       if (mine === pinEpoch) {
         canvas.textContent = "";
@@ -560,7 +574,45 @@
     if (window.MoabTraining) window.MoabTraining.cleared();
   }
 
-  window.MoabShell = { openPin, closePin, say, interaction };
+  async function openTemplate(id, title) {
+    closePin();
+    const mine = ++pinEpoch;
+    const heading = el("h2", "", title.trim());
+    const canvas = el("div", "board-view");
+    pinnedResult.append(heading, canvas);
+    pinnedResult.dataset.template = id;
+    const current = document.querySelector(`#template-views .view[data-key="${id}"] .view-label`);
+    if (current) current.setAttribute("aria-current", "true");
+    pinnedResult.hidden = false;
+    canvas.textContent = "Opening…";
+    const selected = picked();
+    const query = selected.length === 1 ? `?integration=${encodeURIComponent(selected[0])}` : "";
+    try {
+      const response = await fetch(`${form.dataset.templates}/${id}${query}`);
+      if (mine !== pinEpoch) return;
+      if (response.status === 404) {
+        canvas.textContent = "That template is not available to you.";
+        return;
+      }
+      const payload = await response.json();
+      if (mine !== pinEpoch) return;
+      if (!response.ok) {
+        canvas.textContent = payload.error || "That template could not be opened.";
+        return;
+      }
+      canvas.textContent = "";
+      if (payload.shape === "board" && !payload.board) mountStage(canvas, { kiosk: true });
+      draw(canvas, payload);
+      if (window.MoabTemplates) window.MoabTemplates.offer(payload, pinnedResult, { template: id });
+    } catch {
+      if (mine === pinEpoch) {
+        canvas.textContent = "";
+        draw(canvas, { outcome: "unavailable" });
+      }
+    }
+  }
+
+  window.MoabShell = { openPin, closePin, openTemplate, say, interaction };
   if (!form) return;
 
   // One write for every context change (scope card, cycling, dismiss). The first paint does not post:

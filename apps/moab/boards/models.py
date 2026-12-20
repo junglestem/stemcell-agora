@@ -16,17 +16,23 @@ class Pin(models.Model):
       board  `board_id` is a published Grafana board's id. Never its URL: opening re-resolves the current embed URL from the latest staged record, so a rotated link does not break
              the pin, and a board unpublished in Canopy says it no longer resolves.
 
-    A row with no `spec_key` and no `board_id` is a view saved before #126 (Lang only): it opens as it always did, through scope validation."""
+    A row with no `spec_key` and no `board_id` is a view saved before #126 (Lang only): it opens as it always did, through scope validation.
 
-    VIEW, BOARD, INTEGRATION = "view", "board", "integration"
+    A template (#259) is the same row, not a second store: `kind` is `template`, `template_key` is stable across edits, and each edit appends a new row with the next `version` (the policy's append-only versions). `audience` is the org nodes allowed to load it. The spec holds layout and query shapes only, never staged rows."""
+
+    VIEW, BOARD, INTEGRATION, TEMPLATE = "view", "board", "integration", "template"
 
     title = models.CharField(max_length=120)
     lang = models.TextField(blank=True)
     curated = models.BooleanField(default=False)
     owner_sub = models.CharField(max_length=64, blank=True, default="", db_index=True, help_text="the owner's Agora `sub`")
     created_at = models.DateTimeField(auto_now_add=True)
-    kind = models.CharField(max_length=12, default=VIEW, choices=[(VIEW, "view"), (BOARD, "board"), (INTEGRATION, "integration")])
+    kind = models.CharField(max_length=12, default=VIEW, choices=[(VIEW, "view"), (BOARD, "board"), (INTEGRATION, "integration"), (TEMPLATE, "template")])
     sources = models.JSONField(default=list, blank=True, help_text="The data-source selection set the question was asked under (integration keys); empty for a view asked of the composer")
+    template_key = models.CharField(max_length=64, blank=True, default="", db_index=True, help_text="Stable id of a dashboard template across versions; empty on a personal pin")
+    version = models.PositiveIntegerField(default=0, help_text="Template revision, counting up from 1 the way a policy version does; 0 on a personal pin")
+    binding = models.CharField(max_length=8, blank=True, default="", help_text="exact: the saved queries stay bound; open: the dataset is chosen when the template is loaded")
+    audience = models.JSONField(default=list, blank=True, help_text="Org node ids that may load this template. Empty on a personal pin")
     spec = models.JSONField(default=dict, blank=True, help_text="A view's durable query spec: {v, entities, refs, plan}. No scope, no values")
     spec_key = models.CharField(max_length=64, blank=True, help_text="The interpretation the view was served from (its eviction is what 'no longer resolves' reads)")
     claimed = models.BooleanField(default=True, help_text="The view rests on a model's claim (proposed, cached or matched), so the claim gate judges it on every open; False: the resolver proved it")
@@ -39,6 +45,7 @@ class Pin(models.Model):
         constraints = [
             models.UniqueConstraint(fields=["owner_sub", "spec_key"], condition=~Q(spec_key="") & ~Q(owner_sub=""), name="one_pin_per_owner_per_spec"),
             models.UniqueConstraint(fields=["owner_sub", "board_id"], condition=~Q(board_id="") & ~Q(owner_sub=""), name="one_pin_per_owner_per_board"),
+            models.UniqueConstraint(fields=["template_key", "version"], condition=~Q(template_key=""), name="one_template_version"),
         ]
 
     def __str__(self):

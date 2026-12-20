@@ -394,16 +394,40 @@
 
   // One write for every context change (scope card, cycling, dismiss). The first paint does not post:
   // selector.js renders before this listener exists, and the script already holds what the server drew.
-  let savedContext = JSON.stringify(JSON.parse($("selected-context")?.textContent || "[]"));
+  // Saves run one at a time, in the order the viewer made them, so a slow earlier save cannot land last.
+  // `acknowledged` is the last serial the server accepted. `desired` is the selection on screen, and a
+  // failed save does not change it: an earlier failure must not pretend a newer selection was never made.
+  let acknowledged = JSON.stringify(JSON.parse($("selected-context")?.textContent || "[]"));
+  let desired = acknowledged;
+  let writing = false;
+  let lastSaveFailed = false;
   function persistContext() {
     const sources = picked().length ? picked() : [baseline];
     const serial = JSON.stringify(sources);
-    if (!form.dataset.context || serial === savedContext) return;
-    const previous = savedContext;
-    savedContext = serial;
-    post(form.dataset.context, { sources }).then((result) => {
-      if (!result.ok) savedContext = previous;
-    }).catch(() => { savedContext = previous; });
+    if (!form.dataset.context || (serial === desired && !lastSaveFailed)) return;
+    if (serial !== desired) lastSaveFailed = false;
+    desired = serial;
+    writeContext();
+  }
+  function writeContext() {
+    if (writing || desired === acknowledged) return;
+    const serial = desired;
+    writing = true;
+    lastSaveFailed = false;
+    const finish = (ok) => {
+      writing = false;
+      if (!ok) {
+        if (serial === desired) lastSaveFailed = true;
+        else writeContext();
+        return;
+      }
+      acknowledged = serial;
+      writeContext();
+    };
+    post(form.dataset.context, { sources: JSON.parse(serial) }).then(
+      (result) => finish(Boolean(result && result.ok)),
+      () => finish(false),
+    );
   }
   $("context-tiles")?.addEventListener("contextchange", () => {
     const source = activeSource();

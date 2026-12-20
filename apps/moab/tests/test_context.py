@@ -1,14 +1,23 @@
 """The Analytics context is one row per viewer, the same owner_sub key as QueryHistory."""
+import json
+import os
+import subprocess
+from importlib.util import find_spec
 from io import StringIO
+from pathlib import Path
+from shutil import which
+from unittest import skipUnless
 from unittest.mock import patch
 
+from django.conf import settings
+from django.contrib.staticfiles.testing import StaticLiveServerTestCase
 from django.core.management import call_command
-from django.db import connection
+from django.db import connection, connections
 from django.test import TestCase, override_settings
 
 from apps.moab.documents.services import key_of, upload
 from apps.moab.models import SelectedContext
-from config.testkit import PASSWORD, World, member
+from config.testkit import PASSWORD, RealCommitTestCase, World, member
 
 HOST = "agora.junglestem.jstem.io"
 MOAB = "moab.junglestem.jstem.io"
@@ -153,3 +162,155 @@ class SelectedContextTests(TestCase):
         with connection.cursor() as cursor:
             cursor.execute("UPDATE collector_integration SET enabled = true WHERE integration_key = 'homeassistant'")
         self.assert_open(self.open_board(), "homeassistant")
+
+    def test_rapid_selections_reopen_on_a_fresh_board_in_selection_order(self):
+        # shell.js posts one save at a time. This runs that writer with the later response arriving first
+        # whenever two saves are in flight, then replays the committed sources and reopens the board.
+        if which("node") is None:
+            self.skipTest("node is required to run the context writer")
+        script = Path(__file__).resolve().parent / "context_writer_race.mjs"
+        env = os.environ.copy()
+        env.pop("FORCE_COLOR", None)
+        env.pop("NO_COLOR", None)
+        completed = subprocess.run(["node", str(script)], check=True, capture_output=True, text=True, env=env)
+        saved = json.loads(completed.stdout)
+        self.assertEqual(saved["ordering"], [["homeassistant"], ["abos"]])
+        self.assertEqual(saved["failedOlder"], [["github"], ["abos"]])
+        for sources in saved["ordering"]:
+            self.assertEqual(self.post_context(sources).status_code, 200, sources)
+        self.client.post("/logout/", HTTP_HOST=HOST)
+        self.client.force_login(self.owner)
+        self.assert_open(self.open_board())
+        with connection.cursor() as cursor:
+            cursor.execute("UPDATE collector_integration SET enabled = true WHERE integration_key = 'github'")
+        ready = [
+            {"key": "homeassistant", "description": "Test integration"},
+            {"key": "github", "description": "Test integration"},
+        ]
+        with patch("apps.moab.integrations.available", return_value=ready):
+            for sources in saved["failedOlder"]:
+                self.assertEqual(self.post_context(sources).status_code, 200, sources)
+        self.client.post("/logout/", HTTP_HOST=HOST)
+        self.client.force_login(self.owner)
+        self.assert_open(self.open_board())
+
+
+@skipUnless(find_spec("playwright"), "Playwright is required for the browser regression")
+@override_settings(ALLOWED_HOSTS=["localhost"], SESSION_COOKIE_SECURE=False, CSRF_COOKIE_SECURE=False)
+class SelectedContextBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
+    """Rapid scope clicks on the real page. A later save must be what a fresh board reopens."""
+
+    def setUp(self):
+        super().setUp()
+        self.world = World()
+        call_command("seed_collector_config", org_node_id=self.world.acme_root.pk, verbosity=0)
+        with connections[settings.AGORA_DB_ALIAS].cursor() as cursor:
+            cursor.execute(
+                "UPDATE collector_integration SET enabled = true WHERE integration_key IN ('homeassistant', 'github')",
+            )
+        ready = [
+            {"key": "homeassistant", "description": "Test integration"},
+            {"key": "github", "description": "Test integration"},
+        ]
+        self.enterContext(patch("apps.moab.integrations.available", return_value=ready))
+        self.client.force_login(self.world.olive)
+
+    def tearDown(self):
+        # This table lives in moab_local, which the test flush does not empty, so a committed row would leak into the next run.
+        SelectedContext.objects.filter(owner_sub=str(self.world.olive.pk)).delete()
+        super().tearDown()
+
+    def open_analytics(self, playwright):
+        from playwright.sync_api import expect
+
+        session = self.client.cookies[settings.SESSION_COOKIE_NAME]
+        browser = playwright.chromium.launch(executable_path=which("google-chrome"), args=["--no-sandbox"])
+        page = browser.new_page()
+        page.context.add_cookies([{"name": session.key, "value": session.value, "url": self.live_server_url}])
+        pending = []
+
+        def hold(route):
+            if route.request.method != "POST":
+                route.continue_()
+                return
+            pending.append(route)
+
+        page.route("**/monitor/analytics/context", hold)
+        page.goto(f"{self.live_server_url}/monitor/analytics/")
+        page.wait_for_timeout(300)
+        self.assertEqual(pending, [])
+        return browser, page, pending, expect
+
+    def wait_posts(self, page, pending, count):
+        waited = 0
+        while len(pending) < count and waited < 3000:
+            page.wait_for_timeout(50)
+            waited += 50
+        return len(pending)
+
+    def complete(self, route):
+        response = route.fetch()
+        route.fulfill(response=response)
+        self.assertLess(response.status, 400)
+        return response.status
+
+    def test_a_slow_earlier_selection_does_not_replace_the_later_one(self):
+        from playwright.sync_api import sync_playwright
+
+        with sync_playwright() as playwright:
+            browser, page, pending, expect = self.open_analytics(playwright)
+            try:
+                page.locator("#open-scope").click()
+                page.locator("#selector-integrations [data-key='homeassistant']").click()
+                self.assertEqual(self.wait_posts(page, pending, 1), 1)
+                page.locator("#scope-baseline").click()
+                page.wait_for_timeout(300)
+                if len(pending) >= 2:
+                    # The later ABOS save is already on the wire. Deliver it first, then the earlier one.
+                    self.complete(pending[1])
+                    self.complete(pending[0])
+                else:
+                    self.complete(pending[0])
+                    self.assertEqual(self.wait_posts(page, pending, 2), 2)
+                    self.complete(pending[1])
+                page.wait_for_timeout(200)
+                page.goto(f"{self.live_server_url}/monitor/analytics/")
+                expect(page.locator("#context-tiles .ctx-label")).to_have_text("ABOS")
+                expect(page.locator("#scope-baseline")).to_have_attribute("aria-pressed", "true")
+                expect(page.locator("#selector-integrations [data-key='homeassistant']")).to_have_attribute("aria-pressed", "false")
+            finally:
+                browser.close()
+        self.assertEqual(SelectedContext.objects.get(owner_sub=str(self.world.olive.pk)).sources, ["abos"])
+
+    def test_a_failed_earlier_save_does_not_drop_the_later_selection(self):
+        from playwright.sync_api import sync_playwright
+
+        with sync_playwright() as playwright:
+            browser, page, pending, expect = self.open_analytics(playwright)
+            try:
+                page.locator("#open-scope").click()
+                page.locator("#selector-integrations [data-key='homeassistant']").click()
+                self.assertEqual(self.wait_posts(page, pending, 1), 1)
+                page.locator("#selector-integrations [data-key='github']").click()
+                page.wait_for_timeout(300)
+                if len(pending) >= 2:
+                    pending[0].fulfill(status=500, content_type="application/json", body="{}")
+                    self.complete(pending[1])
+                else:
+                    pending[0].fulfill(status=500, content_type="application/json", body="{}")
+                    self.assertEqual(self.wait_posts(page, pending, 2), 2)
+                    self.complete(pending[1])
+                page.wait_for_timeout(200)
+                sent = len(pending)
+                page.locator("#scope-baseline").click()
+                page.wait_for_timeout(300)
+                self.assertGreater(len(pending), sent)
+                self.complete(pending[-1])
+                page.wait_for_timeout(200)
+                page.goto(f"{self.live_server_url}/monitor/analytics/")
+                expect(page.locator("#context-tiles .ctx-tile")).to_have_count(1)
+                expect(page.locator("#context-tiles .ctx-label")).to_have_text("ABOS")
+                expect(page.locator("#scope-baseline")).to_have_attribute("aria-pressed", "true")
+            finally:
+                browser.close()
+        self.assertEqual(SelectedContext.objects.get(owner_sub=str(self.world.olive.pk)).sources, ["abos"])

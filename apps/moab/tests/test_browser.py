@@ -234,6 +234,13 @@ class ShellBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
             back.hover()
             expect(back).to_have_css("border-top-width", "0px")
             expect(back).to_have_css("background-color", "rgba(0, 0, 0, 0)")
+            account.mouse.move(2, 2)
+            back.evaluate("el => el.focus({focusVisible: true})")
+            expect(back).to_be_focused()
+            self.assertTrue(back.evaluate("el => el.matches(':focus-visible')"))
+            expect(back).to_have_css("outline-style", "solid")
+            expect(back).to_have_css("outline-width", "2px")
+            expect(back).to_have_css("outline-offset", "2px")
             back.click()
             expect(scope).to_be_visible()
             expect(editor).to_have_count(0)
@@ -289,6 +296,14 @@ class ShellBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
                     el.addEventListener("click", event => {
                         event.preventDefault();
                         event.stopPropagation();
+                    }, {capture: true, once: true});
+                    // A saved-view × removes on pointerup, before click (selector.js). Cancel that press, then stop the release.
+                    el.addEventListener("pointerup", event => {
+                        event.stopPropagation();
+                        el.dispatchEvent(new PointerEvent("pointercancel", {
+                            bubbles: true, cancelable: true, pointerId: event.pointerId,
+                            pointerType: event.pointerType, isPrimary: event.isPrimary,
+                        }));
                     }, {capture: true, once: true});
                 }""")
                 box = button.bounding_box()
@@ -775,7 +790,17 @@ class ShellBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
                 expect(scope.locator("details.scope-section[open]")).to_have_attribute("id", "scope-pins")
                 expect(shelf.get_by_role("button", name="Show revenue by region.", exact=True)).to_have_attribute("aria-current", "true")
                 remove_pin = shelf.get_by_role("button", name="Remove saved view: Show revenue by region.")
+                pin_removals = []
+
+                def note_pin_removal(request):
+                    if request.method == "POST" and request.url.endswith("/remove"):
+                        pin_removals.append(request.url)
+
+                account.on("request", note_pin_removal)
                 plain_glyph(remove_pin)
+                account.wait_for_timeout(500)
+                self.assertEqual(pin_removals, [])
+                account.remove_listener("request", note_pin_removal)
                 remove_pin.click()
                 expect(result).to_be_hidden()
                 expect(account.get_by_text("No saved views")).to_be_visible()

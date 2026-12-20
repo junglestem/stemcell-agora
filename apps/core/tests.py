@@ -243,13 +243,29 @@ class SkeletonBootTests(TestCase):
             css,
         ).group(1)
         self.assertIn("border: 0", bare)
-        self.assertIn("outline: none", bare)
+        self.assertNotIn("outline", bare)
         self.assertIn("box-shadow: none", bare)
         self.assertIn("background: transparent", bare)
         self.assertIn("appearance: none", bare)
+        glyphs = re.search(
+            r"\.app-frame \.shell-dismiss:not\(\[data-policy-back\]\),\s*"
+            r"\.app-signed-in \.abos-dropdown-close \{([^}]*)\}",
+            css,
+        ).group(1)
+        self.assertIn("outline: none", glyphs)
+        pointer = re.search(
+            r"\.app-frame \.shell-dismiss:is\(:hover, :active\),\s*"
+            r"\.app-signed-in \.abos-dropdown-close:is\(:hover, :active\) \{([^}]*)\}",
+            css,
+        ).group(1)
+        self.assertIn("border: 0", pointer)
+        self.assertIn("background: transparent", pointer)
+        self.assertIn("box-shadow: none", pointer)
+        self.assertIn("color: var(--accent)", pointer)
+        self.assertNotIn("outline", pointer)
         states = re.search(
-            r"\.app-frame \.shell-dismiss:is\(:hover, :focus-visible, :active\),\s*"
-            r"\.app-signed-in \.abos-dropdown-close:is\(:hover, :focus-visible, :active\) \{([^}]*)\}",
+            r"\.app-frame \.shell-dismiss:not\(\[data-policy-back\]\):focus-visible,\s*"
+            r"\.app-signed-in \.abos-dropdown-close:focus-visible \{([^}]*)\}",
             css,
         ).group(1)
         self.assertIn("border: 0", states)

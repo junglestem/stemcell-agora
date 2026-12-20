@@ -332,15 +332,16 @@
     try { result = await post(form.dataset.url, { question: text, timezone: localZone(), interaction: interaction(), ...scope, ...help, ...steer, ...(helping ? {} : correction) }); } catch (e) { /* fetch rejected: offline, aborted */ }
     if (mine !== epoch) return;  // the board was erased: its chalk is already silenced
     const data = result?.data;
-    if (result?.status === 400 && data?.error) {
+    // A 400 names the mistake in result.data.error (choose a source, the length limit). Show that sentence and leave the board in place. Any other failure is the empty state.
+    if (result && result.status === 400 && result.data && result.data.error) {
       const notice = el("article", "msg a");
       notice.setAttribute("role", "status");
-      notice.append(el("p", "", data.error));
+      notice.append(el("p", "", result.data.error));
       updateThread(() => slot.replaceWith(notice));
       return;
     }
     if (result?.ok && data?.steer) { steered(data, slot); return; }
-    if (result?.ok && data && !data.error
+    if (result?.ok && data && !result.data.error
         && (data.lang || data.board || data.needs_selection?.length || window.MoabCanvas.isEmptyAnswer(data))) {
       answer(data, slot, text);
       return;

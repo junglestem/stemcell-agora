@@ -25,7 +25,7 @@ class ModuleRouter:
         if (label == "commondata" and "agora_collector" in settings.DATABASES
                 and model._meta.db_table in COLLECTOR_TABLES):
             return "agora_collector"
-        if label in AGORA_APPS:
+        if label in AGORA_APPS or model._meta.label_lower == "moab.pinnedviewshare":
             return settings.AGORA_DB_ALIAS
         if label == "moab_shared":
             return "moab_ro"

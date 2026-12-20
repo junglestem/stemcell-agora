@@ -25,7 +25,7 @@ PATHS = {
 }
 
 KERNEL = """
-    access_grant accounts_user accounts_membership accounts_resetcode
+    access_grant moab_pinnedviewshare accounts_user accounts_membership accounts_resetcode
     auth_group auth_group_permissions auth_permission django_content_type django_session
     oauth2_provider_accesstoken oauth2_provider_application oauth2_provider_grant
     oauth2_provider_idtoken oauth2_provider_refreshtoken oauth2_provider_devicegrant breakglass_breakglassaccount

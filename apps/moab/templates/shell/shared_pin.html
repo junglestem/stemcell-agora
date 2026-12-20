@@ -1,0 +1,25 @@
+{% load static %}<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Shared view · Agora</title>
+  <link rel="stylesheet" href="{% static 'core/base.css' %}">
+  <link rel="stylesheet" href="{% static 'shell/display-themes.css' %}">
+  <link rel="stylesheet" href="{% static 'shell/shell.css' %}">
+  <link rel="stylesheet" href="{% static 'canopy/registry.css' %}">
+  <script src="{% static 'core/vendor/htmx.min.js' %}" defer></script>
+  <script src="{% static 'shell/canvas.js' %}" defer></script>
+  <script src="{% static 'shell/shared-pin.js' %}" defer></script>
+</head>
+<body class="board-kiosk">
+  <main class="board-stage board-stage-present" data-kiosk>
+    <div class="board-stage-frame">
+      <div id="shared-data" hx-get="{{ refresh_url }}" hx-trigger="every 30s" hx-swap="innerHTML">
+        {% include "shell/_shared_data.html" %}
+      </div>
+      <div id="shared-canvas" class="board-view"></div>
+    </div>
+  </main>
+</body>
+</html>

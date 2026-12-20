@@ -3,9 +3,11 @@ from django.urls import path
 
 from config.route_compat import legacy_path
 
-from . import document_views, entry, query_views, smart_board, template_views
+from . import document_views, entry, query_views, share_views, smart_board, template_views
 
 monitor_routes = [
+    path("s/<str:token>/", share_views.public, name="shared_pin"),
+    path("monitor/pinned-views/pins/<int:pk>/share", entry.require_entry(share_views.manage), name="pin_share"),
     path("monitor/analytics/", entry.index, name="index"),
     legacy_path("orient/boards/", "shell:index"),
     legacy_path("monitor/pinned-views/", "shell:index"),

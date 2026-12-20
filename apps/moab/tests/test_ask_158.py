@@ -22,7 +22,7 @@ from apps.moab.read_models import staged
 from apps.moab.scope import Scope
 from config.testkit import PASSWORD, World, member
 
-HOST = "moab.ci.jstem.io"
+HOST = "agora.junglestem.jstem.io"
 ROOT = Path(__file__).resolve().parents[3]
 
 
@@ -55,7 +55,7 @@ def _stage(key, records, target_scope=None):
         }, records, timezone.now())
 
 
-@override_settings(MOAB_HOST=HOST, ALLOWED_HOSTS=[HOST], COMPOSER_API_KEY="test-key", COMPOSER_MODEL="test/model")
+@override_settings(ALLOWED_HOSTS=[HOST], COMPOSER_API_KEY="test-key", COMPOSER_MODEL="test/model")
 class AskReadTests(TestCase):
     @classmethod
     def setUpTestData(cls):
@@ -322,7 +322,7 @@ class AskReadTests(TestCase):
         self.assertEqual(post({"vote": "up"}).status_code, 404)
 
     def test_the_page_offers_ink_thumbs_and_a_caused_failure(self):
-        response = self.client.get("/", HTTP_HOST=HOST)
+        response = self.client.get("/monitor/analytics/", HTTP_HOST=HOST)
         self.assertContains(response, 'id="answer-feedback"')
         self.assertContains(response, 'aria-label="Thumbs up"')
         self.assertContains(response, 'aria-label="Thumbs down"')

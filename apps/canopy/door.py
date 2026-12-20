@@ -1,4 +1,4 @@
-"""Observe routes and the retained Canopy-host compatibility paths."""
+"""Canopy routes mounted in the Agora shell."""
 from django.urls import path
 
 from config.route_compat import legacy_path
@@ -17,35 +17,6 @@ registry_routes = [
     path("registry/sensors/", views.create_sensor, name="create_sensor"),
     legacy_path("registry/<slug:section>/view", "canopy_registry"),
     legacy_path("registry/<slug:section>/<int:pk>/", "canopy_registry_detail"),
-]
-
-# Names that also exist on observe_routes are prefixed. The paths stay. Bare
-# reverse() on the Canopy host then resolves the Observe registration.
-legacy_routes = [
-    path("administration/gateways/view", registry.browse, {"section": "gateways"}, name="legacy_admin_gateways_view"),
-    path("registry/device-types/", views.create_device_type, name="legacy_create_device_type"),
-    path("registry/device-types/<int:pk>/edit", views.update_device_type, name="legacy_update_device_type"),
-    path("registry/gateways/", views.create_gateway, name="legacy_create_gateway"),
-    path("registry/devices/", views.create_device, name="legacy_create_device"),
-    path("registry/devices/<int:pk>/edit", views.update_device, name="legacy_update_device"),
-    path("registry/devices/<int:pk>/rebind", views.rebind_sensor, name="legacy_rebind_sensor"),
-    path("registry/twins/", views.create_twin, name="legacy_create_twin"),
-    path("registry/twins/<int:pk>/edit", views.update_twin, name="legacy_update_twin"),
-    path("registry/sensors/", views.create_sensor, name="legacy_create_sensor"),
-    path("registry/<slug:section>/view", registry.browse, name="legacy_canopy_registry"),
-    path("registry/<slug:section>/<int:pk>/", registry.browse, name="legacy_canopy_registry_detail"),
-    path("registry/metrics/", views.create_metric, name="legacy_create_metric"),
-    path("registry/thresholds/", views.set_threshold, name="legacy_set_threshold"),
-    path("registry/targets/", views.create_notification_target, name="legacy_create_notification_target"),
-    path("registry/routes/", views.route_threshold, name="legacy_route_threshold"),
-    path("registry/credentials/", views.issue_credential, name="legacy_issue_credential"),
-    path("registry/webhooks/", views.create_webhook, name="legacy_create_webhook"),
-    path("control/endpoints/", views.declare_endpoint, name="declare_endpoint"),
-    path("control/drafts/", views.draft_command, name="draft_command"),
-    path("control/publish/", views.publish_command, name="publish_command"),
-    path("control/cancel/", views.cancel_command, name="cancel_command"),
-    path("grafana/", views.grafana, name="legacy_grafana"),
-    path("broker/", views.broker, name="legacy_broker"),
 ]
 
 shell_routes = [

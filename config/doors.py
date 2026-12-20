@@ -1,31 +1,17 @@
-"""Shared-session parent for the Agora, Canopy, and Moab doors (OQ-G1)."""
+"""Redirect retired ABOS entry hosts to Agora."""
+from django.http import HttpResponsePermanentRedirect
+from django.http.request import split_domain_port
+
+AGORA_HOST = "agora.junglestem.jstem.io"
+CLOSED_DOOR_HOSTS = ("moab.junglestem.jstem.io", "canopy.junglestem.jstem.io")
 
 
-def shared_cookie_domain(module_host: str, issuer_host: str) -> str:
-    """Return `.<stack>.jstem.io` when both doors sit on that stack, otherwise "".
+class ClosedDoorRedirect:
+    def __init__(self, get_response):
+        self.get_response = get_response
 
-    A parent of only `jstem.io` is refused: that cookie would cross stacks.
-    Local hosts never share a parent.
-    """
-    left = _labels(module_host)
-    right = _labels(issuer_host)
-    if not left or not right or left == right:
-        return ""
-    shared = []
-    for a, b in zip(reversed(left), reversed(right)):
-        if a != b:
-            break
-        shared.append(a)
-    shared.reverse()
-    if shared[-2:] != ["jstem", "io"] or len(shared) < 3:
-        return ""
-    if len(left) <= len(shared) or len(right) <= len(shared):
-        return ""
-    return "." + ".".join(shared)
-
-
-def _labels(host: str) -> list[str]:
-    host = (host or "").strip().lower()
-    if not host or " " in host or host.startswith("["):
-        return []
-    return host.split(":")[0].strip(".").split(".")
+    def __call__(self, request):
+        host, _ = split_domain_port(request.get_host())
+        if host in CLOSED_DOOR_HOSTS:
+            return HttpResponsePermanentRedirect(f"https://{AGORA_HOST}{request.get_full_path()}")
+        return self.get_response(request)

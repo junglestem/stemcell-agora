@@ -17,7 +17,7 @@ from apps.moab.read_models import staged, websites
 from apps.outbox.models import OutboxMessage
 from config.testkit import World
 
-HOST = "moab.ci.jstem.io"
+HOST = "agora.junglestem.jstem.io"
 DOMAINS = {
     "finance": {"plaid", "quickbooks", "square"},
     "sales_marketing": {"analytics"},
@@ -26,7 +26,7 @@ DOMAINS = {
         "proxmox", "render", "unifi_home", "websites",
     },
 }
-@override_settings(MOAB_HOST=HOST, ALLOWED_HOSTS=[HOST])
+@override_settings(ALLOWED_HOSTS=[HOST])
 class JungleSTEMPortTests(TestCase):
     @classmethod
     def setUpTestData(cls):
@@ -74,7 +74,7 @@ class JungleSTEMPortTests(TestCase):
 
     def test_owner_drawer_and_read_only_domain_claims(self):
         self.client.force_login(self.owner)
-        response = self.client.get("/", HTTP_HOST=HOST)
+        response = self.client.get("/monitor/analytics/", HTTP_HOST=HOST)
         self.assertEqual(response.status_code, 200)
         # #143: the scope selector lists enabled integrations. setUp enables analytics only.
         self.assertEqual({tile["key"] for tile in response.context["selector"]["integrations"]},
@@ -145,7 +145,7 @@ class JungleSTEMPortTests(TestCase):
             patch.object(staged.shared, "connections", {"default": connection, "moab_ro": connection}),
             patch("django.db.transaction.connections", {"default": connection, "moab_ro": connection}),
         ):
-            response = self.client.get("/", HTTP_HOST=HOST)
+            response = self.client.get("/monitor/analytics/", HTTP_HOST=HOST)
             self.assertEqual(response.status_code, 200)
             tiles = response.context["selector"]["integrations"]
             self.assertEqual({tile["state"] for tile in tiles}, {"ready"})
@@ -227,7 +227,7 @@ class JungleSTEMPortTests(TestCase):
                 "UPDATE collector_integration SET enabled = true WHERE integration_key = 'cpanel'"
             )
         with patch.object(staged.shared, "moab_read_grants", return_value=operations):
-            response = self.client.get("/", HTTP_HOST=HOST)
+            response = self.client.get("/monitor/analytics/", HTTP_HOST=HOST)
             self.assertEqual(response.status_code, 200)
             # Enabled cpanel is in the operations grant. Enabled analytics is not, and the
             # other operations rows stay disabled, so the selector shows cpanel alone.

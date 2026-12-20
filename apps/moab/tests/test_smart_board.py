@@ -6,6 +6,7 @@ from django.db import IntegrityError, transaction
 from django.test import SimpleTestCase, TestCase, override_settings
 
 from apps.moab.composer_client import Completion
+from apps.moab.models import SelectedPolicyVersion
 from apps.tenancy import services as tenancy
 from config.testkit import World, member
 
@@ -87,6 +88,70 @@ class SmartBoardTests(TestCase):
         self.assertEqual(response.context["selected"], 1)
         self.assertEqual(response.context["current"], 3)
         self.assertNotContains(response, 'value="2"')
+
+    def test_version_selection_persists_across_navigation_and_sessions(self):
+        self.client.force_login(self.admin)
+        self.client.post(POLICY, {"text": "Second policy."})
+        self.assertContains(self.client.get(f"{POLICY}?version=1"), 'value="1" selected')
+        self.client.get(ANALYTICS)
+        self.assertContains(self.client.get(POLICY), 'value="1" selected')
+        self.assertNotContains(self.client.get(POLICY), 'value="2" selected')
+        self.client.logout()
+        self.client.force_login(self.admin)
+        self.assertContains(self.client.get(POLICY), 'value="1" selected')
+        self.client.force_login(self.world.olive)
+        self.assertContains(self.client.get(POLICY), 'value="2" selected')
+        self.assertFalse(SelectedPolicyVersion.objects.filter(owner_sub=str(self.world.olive.pk)).exists())
+
+    def test_opening_without_a_cached_version_selects_the_newest(self):
+        self.client.force_login(self.admin)
+        self.client.post(POLICY, {"text": "Second policy."})
+        opened = self.client.get(POLICY)
+        self.assertContains(opened, 'value="2" selected')
+        self.assertNotContains(opened, 'value="1" selected')
+        self.assertFalse(SelectedPolicyVersion.objects.filter(owner_sub=str(self.admin.pk)).exists())
+
+    def test_saving_a_version_leaves_an_earlier_cached_selection(self):
+        self.client.force_login(self.admin)
+        self.client.post(POLICY, {"text": "Second policy."})
+        self.client.get(f"{POLICY}?version=1")
+        saved = self.client.post(POLICY, {"text": "Third policy."})
+        self.assertContains(saved, "Saved version 3.")
+        self.assertContains(saved, 'value="3" selected')
+        self.assertEqual(SelectedPolicyVersion.objects.get(owner_sub=str(self.admin.pk)).version, 1)
+        self.client.get(ANALYTICS)
+        again = self.client.get(POLICY)
+        self.assertContains(again, 'value="1" selected')
+        self.assertContains(again, 'value="3"')
+        self.assertNotContains(again, 'value="3" selected')
+
+    def test_deleting_the_cached_revision_stores_the_highest_remaining(self):
+        self.client.force_login(self.admin)
+        self.client.post(POLICY, {"text": "Second policy."})
+        self.client.post(POLICY, {"text": "Third policy."})
+        self.client.get(f"{POLICY}?version=3")
+        self.client.force_login(self.world.olive)
+        self.client.get(f"{POLICY}?version=3")
+        response = self.client.post(f"{POLICY}/3/delete", {"selected": 3})
+        self.assertEqual(response.context["selected"], 2)
+        self.assertContains(response, 'value="2" selected')
+        self.assertEqual(SelectedPolicyVersion.objects.get(owner_sub=str(self.world.olive.pk)).version, 2)
+        self.assertEqual(SelectedPolicyVersion.objects.get(owner_sub=str(self.admin.pk)).version, 2)
+        self.client.get(ANALYTICS)
+        self.assertContains(self.client.get(POLICY), 'value="2" selected')
+        self.client.force_login(self.admin)
+        self.assertContains(self.client.get(POLICY), 'value="2" selected')
+
+    def test_deleting_a_revision_leaves_a_different_cached_selection(self):
+        self.client.force_login(self.admin)
+        self.client.post(POLICY, {"text": "Second policy."})
+        self.client.post(POLICY, {"text": "Third policy."})
+        self.client.get(f"{POLICY}?version=1")
+        response = self.client.post(f"{POLICY}/2/delete", {"selected": 1})
+        self.assertEqual(response.context["selected"], 1)
+        self.assertEqual(response.context["current"], 3)
+        self.assertEqual(SelectedPolicyVersion.objects.get(owner_sub=str(self.admin.pk)).version, 1)
+        self.assertContains(self.client.get(POLICY), 'value="1" selected')
 
     def test_viewer_cannot_open_save_or_delete_policy(self):
         tenancy.save_setting(self.world.acme, tenancy.SMART_BOARD_POLICY, "Second policy.", actor_id=self.admin.pk)

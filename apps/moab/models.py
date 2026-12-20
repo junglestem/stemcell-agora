@@ -7,7 +7,8 @@ from .leaderboard.models import BoardState, Player, ScoreEvent, Standing
 
 __all__ = [
     "AnswerVote", "BoardState", "Document", "DocumentTable", "Pin", "Player",
-    "SavedBoardState", "ScoreEvent", "SelectedContext", "Standing", "UserPreference",
+    "SavedBoardState", "ScoreEvent", "SelectedContext", "SelectedPolicyVersion",
+    "Standing", "UserPreference",
 ]
 
 
@@ -96,3 +97,24 @@ class SelectedContext(models.Model):
 
     def __str__(self):
         return f"context of {self.owner_sub}"
+
+
+class SelectedPolicyVersion(models.Model):
+    """The Smart Board policy revision one viewer last chose. One row per viewer, same key as QueryHistory.
+
+    The Analytics context selection persists the same way: one `moab_local` row keyed by `owner_sub`,
+    written when the viewer chooses and read on the next open. This row is that mechanism for the
+    policy dropdown.
+    """
+
+    owner_sub = models.CharField(max_length=64)
+    version = models.PositiveIntegerField()
+
+    class Meta:
+        db_table = '"moab_local"."shell_selectedpolicyversion"'
+        constraints = [
+            models.UniqueConstraint(fields=["owner_sub"], name="one_selected_policy_version_per_user"),
+        ]
+
+    def __str__(self):
+        return f"policy version {self.version} of {self.owner_sub}"

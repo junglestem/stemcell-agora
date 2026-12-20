@@ -10,6 +10,7 @@ from django.views.decorators.http import require_http_methods, require_POST
 from apps.access import services as access
 from apps.tenancy import services as tenancy
 
+from . import policy_selection
 from .boards.models import UserPreference
 
 MAX_POLICY_LENGTH = 12000
@@ -44,12 +45,36 @@ def editor(request):
         else:
             saved = tenancy.save_setting(tenant, tenancy.SMART_BOARD_POLICY, text, actor_id=request.user.pk)
     current = saved or versions.first()
-    selected = current
+    owner = str(request.user.pk)
     if request.method == "GET" and (version := request.GET.get("version")):
         if not version.isascii() or not version.isdecimal() or len(version) > 9:
             raise Http404
         selected = versions.filter(version=int(version)).first()
+        if selected is None:
+            raise Http404
+        # The dropdown change is the selection. Viewing a revision writes it,
+        # whether or not the viewer then edits or saves.
+        policy_selection.remember(owner, selected.version)
+    elif saved is not None:
+        # Show the revision just written. Leave the cached choice alone, so a
+        # viewer whose cache is an earlier revision returns to it on the next open.
+        selected = saved
+    else:
+        selected = _cached_revision(owner, versions)
     return _render_editor(request, versions, current, selected, text=text, error=error, saved=saved)
+
+
+def _cached_revision(owner, versions):
+    """The viewer's cached revision, or the newest when they have none or it is gone."""
+    newest = versions.first()
+    cached = policy_selection.read(owner)
+    if cached is None or newest is None:
+        return newest
+    selected = versions.filter(version=cached).first()
+    if selected is not None:
+        return selected
+    policy_selection.remember(owner, newest.version)
+    return newest
 
 
 def _render_editor(request, versions, current, selected, *, text="", error=None, saved=None, deleted=None):
@@ -65,21 +90,27 @@ def _render_editor(request, versions, current, selected, *, text="", error=None,
 
 @never_cache
 @require_POST
-@transaction.atomic(using=settings.AGORA_DB_ALIAS)
 def delete_revision(request, version):
     tenant = tenancy.deployment_tenant()
     if not access.is_tenant_operator(request.user, tenant) or version < 2:
         raise PermissionDenied
-    if not tenancy.delete_smart_board_revision(tenant, version):
-        raise Http404
-    access.record_audit(
-        "smart_board_policy.delete", actor=request.user, tenant=tenant, detail={"version": version},
-    )
-    versions = tenancy.setting_versions(tenant, tenancy.SMART_BOARD_POLICY)
-    current = versions.first()
-    selected = request.POST.get("selected", "")
-    if selected.isascii() and selected.isdecimal() and len(selected) <= 9:
-        selected = versions.filter(version=int(selected)).first()
-    else:
-        selected = None
-    return _render_editor(request, versions, current, selected or current, deleted=version)
+    # The policy row and its audit live on the Agora database. The cached
+    # selection lives on moab_app, so it is written after this transaction
+    # commits rather than inside it.
+    with transaction.atomic(using=settings.AGORA_DB_ALIAS):
+        if not tenancy.delete_smart_board_revision(tenant, version):
+            raise Http404
+        access.record_audit(
+            "smart_board_policy.delete", actor=request.user, tenant=tenant, detail={"version": version},
+        )
+        versions = tenancy.setting_versions(tenant, tenancy.SMART_BOARD_POLICY)
+        current = versions.first()
+        selected = request.POST.get("selected", "")
+        if selected.isascii() and selected.isdecimal() and len(selected) <= 9:
+            selected = versions.filter(version=int(selected)).first()
+        else:
+            selected = None
+        selected = selected or current
+    if current is not None:
+        policy_selection.release(version, current.version)
+    return _render_editor(request, versions, current, selected, deleted=version)

@@ -110,14 +110,15 @@ def derive(primary, *, empty_message=GRAY_MESSAGE):
 
 
 def theme_css(light, dark):
-    """The same attribute override the stock palettes use, for the reserved `logo` key."""
+    """Accent overlay on the jungleSTEM theme. Surfaces stay the stock theme's; this only replaces the accent family."""
     light_block = _block(_with_tenant_badge(light))
     dark_block = _block(_with_tenant_badge(dark))
+    mark = '[data-palette="junglestem"][data-logo-palette="1"]'
     css = (
-        f':root[data-palette="logo"]{{{light_block}}}'
-        f':root[data-palette="logo"] .app-signed-in{{{light_block}}}'
-        f':root[data-theme="dark"][data-palette="logo"]{{{dark_block}}}'
-        f':root[data-theme="dark"][data-palette="logo"] .app-signed-in{{{dark_block}}}'
+        f":root{mark}{{{light_block}}}"
+        f":root{mark} .app-signed-in{{{light_block}}}"
+        f':root[data-theme="dark"]{mark}{{{dark_block}}}'
+        f':root[data-theme="dark"]{mark} .app-signed-in{{{dark_block}}}'
     )
     if any(character in css for character in "<>&"):
         raise NoUsableColor(LOGO_MESSAGE)

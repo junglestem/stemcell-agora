@@ -17,6 +17,8 @@ class Tenant(models.Model):
     is_active = models.BooleanField(default=True)
     created_at = models.DateTimeField(auto_now_add=True)
     smart_board_deleted_version = models.PositiveIntegerField(db_default=0)
+    # The tenant owner's theme. Offer list and fallback: apps.core.themes. Not a per-user preference.
+    theme = models.CharField(max_length=32, default="junglestem", db_default="junglestem")
 
     def __str__(self):
         return self.name

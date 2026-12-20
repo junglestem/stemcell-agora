@@ -1,4 +1,4 @@
-"""The tenant owner generates one theme from the tenant company's logo. Settings only lists it."""
+"""The tenant owner generates one accent palette from the tenant company's logo."""
 import json
 import re
 import struct
@@ -96,8 +96,9 @@ class LogoThemeTests(TestCase):
         uploaded = self.olive.post(self.record + "logo/", {"file": SimpleUploadedFile("green.png", green)})
         self.assertEqual(uploaded.status_code, 200, uploaded.content)
         body = uploaded.json()
-        self.assertIn("Preview is on. Save to add Acme Logo to Settings.", body["message"])
-        self.assertIn('data-palette="logo"', body["css"])
+        self.assertIn("Preview is on. Save to keep this palette.", body["message"])
+        self.assertIn('data-logo-palette="1"', body["css"])
+        self.assertIn('[data-palette="junglestem"]', body["css"])
         self.assertNotIn("--bg:", body["css"])
         self.assertEqual(LogoTheme.objects.count(), 0)
         self.assertEqual(TenantLogo.objects.count(), 0)
@@ -112,22 +113,25 @@ class LogoThemeTests(TestCase):
         self.assertEqual(LogoTheme.objects.get(tenant=self.w.acme).primary, body["primary_hex"])
 
         settings = self.olive.get("/settings/").content.decode()
-        self.assertIn(">Acme Logo<", settings)
-        self.assertIn('value="logo"', settings)
-        for label in (">Blue<", ">Violet<", ">Amber<", ">Teal<"):
-            self.assertIn(label, settings)
-        self.assertIn('data-palette="logo"', settings)
+        self.assertNotIn(">Acme Logo<", settings)
+        self.assertNotIn('id="display-palette"', settings)
+        self.assertIn('id="appearance"', settings)
+        self.assertIn('data-logo-palette="1"', settings)
         self.assertIn('data-logo-theme="1"', settings)
 
         preferences = self.olive.post("/settings/moab/preferences", json.dumps({"values": {"display_theme": "logo"}}), content_type="application/json")
-        self.assertEqual(preferences.json()["preferences"]["display_theme"], "logo")
+        self.assertNotIn("display_theme", preferences.json()["preferences"])
 
         globex, gina, root = self.w.second_tenant()
         LogoTheme.objects.create(tenant=globex, primary="#ff00aa", light={"accent": "oklch(40% 0.2 330)"}, dark={"accent": "oklch(80% 0.1 330)"})
         acme_settings = self.olive.get("/settings/").content.decode()
         self.assertNotIn("Globex Logo", acme_settings)
         self.assertNotIn("#ff00aa", acme_settings)
-        self.assertIn(">Acme Logo<", acme_settings)
+        self.assertNotIn(">Acme Logo<", acme_settings)
+        company = self.olive.get(self.record).content.decode()
+        self.assertIn(">Acme Logo<", company)
+        self.assertNotIn("Globex Logo", company)
+        self.assertNotIn("#ff00aa", company)
 
         again = self.olive.post(self.record + "logo/save/", json.dumps({"primary": "#2244cc"}), content_type="application/json")
         self.assertEqual(again.status_code, 200, again.content)
@@ -150,9 +154,10 @@ class LogoThemeTests(TestCase):
         self.assertEqual(refused.status_code, 400)
         self.assertEqual(LogoTheme.objects.get(tenant=self.w.acme).primary, "#226622")
 
-    def test_logo_is_not_a_preference_until_the_tenant_has_one(self):
-        before = self.olive.post("/settings/moab/preferences", json.dumps({"values": {"display_theme": "logo"}}), content_type="application/json")
-        self.assertNotEqual(before.json()["preferences"].get("display_theme"), "logo")
+    def test_logo_is_not_a_personal_preference(self):
+        before = self.olive.post("/settings/moab/preferences", json.dumps({"values": {"display_theme": "logo", "theme": "dark"}}), content_type="application/json")
+        self.assertEqual(before.json()["preferences"].get("theme"), "dark")
+        self.assertNotIn("display_theme", before.json()["preferences"])
 
     def _save_logo(self, primary, pixel, name="logo.png"):
         payload = png(pixel)
@@ -252,10 +257,14 @@ class LogoThemeTests(TestCase):
                 save_primary(self.w.acme, "#226622", png((46, 140, 30, 255)))
                 rendered = shell_logo(None)
                 self.assertEqual(rendered["logo_theme_label"], "Acme Logo")
-                self.assertIn('data-palette="logo"', rendered["logo_theme_css"])
+                self.assertIn('data-logo-palette="1"', rendered["logo_theme_css"])
                 self.assertTrue(tenancy.tenant_logo(self.w.acme).startswith("/tenant-logo/?v="))
                 remove(self.w.acme)
-                self.assertEqual(shell_logo(None), {"logo_theme_css": "", "logo_theme_label": ""})
+                cleared = shell_logo(None)
+                self.assertEqual(cleared["logo_theme_css"], "")
+                self.assertEqual(cleared["logo_theme_label"], "")
+                self.assertEqual(cleared["tenant_palette"], "junglestem")
+                self.assertFalse(cleared["tenant_logo_palette"])
                 self.assertIsNone(tenancy.tenant_logo(self.w.acme))
                 cursor.execute("RESET ROLE")
             except Exception:
@@ -488,10 +497,11 @@ class LogoThemeBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
             with page.expect_response(lambda response: response.request.method == "POST" and response.url.endswith("/logo/save/")):
                 page.locator("#logo-save").click()
             page.evaluate("""() => {
-              document.documentElement.dataset.palette = "logo";
-              localStorage.setItem("agora-palette", "logo");
+              document.documentElement.dataset.palette = "junglestem";
+              document.documentElement.dataset.logoPalette = "1";
             }""")
-            expect(page.locator("html")).to_have_attribute("data-palette", "logo")
+            expect(page.locator("html")).to_have_attribute("data-palette", "junglestem")
+            expect(page.locator("html")).to_have_attribute("data-logo-palette", "1")
             expect(page.locator(".shell-avatar-tenant")).to_be_visible()
 
             def badge_pair(theme):

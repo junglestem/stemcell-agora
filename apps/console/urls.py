@@ -19,6 +19,7 @@ urlpatterns = [
     legacy_path("sites-and-companies/sites/<str:location_id>/retire/", "console:site_retire"),
     path("organizations/companies/", views.companies, name="companies"),
     path("organizations/companies/<uuid:node_id>/", views.company, name="company"),
+    path("organizations/companies/<uuid:node_id>/theme/", views.company_theme, name="company_theme"),
     path("organizations/companies/<uuid:node_id>/logo/", views.company_logo_upload, name="company_logo_upload"),
     path("organizations/companies/<uuid:node_id>/logo/derive/", views.company_logo_derive, name="company_logo_derive"),
     path("organizations/companies/<uuid:node_id>/logo/save/", views.company_logo_save, name="company_logo_save"),

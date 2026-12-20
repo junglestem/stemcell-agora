@@ -52,6 +52,58 @@ def logo_theme_for(tenant):
     return {"primary": row.primary, "light": row.light, "dark": row.dark}
 
 
+def resolve_tenant_theme(tenant):
+    """The stored theme this tenant actually renders, after the registry and the logo fallback.
+
+    The same answer for the main UI and for Analytics. `logo` means the jungleSTEM theme with the
+    generated accent family; `present_theme` turns that into the attributes on `<html>`.
+    """
+    from apps.core import themes
+
+    if tenant is None:
+        return themes.FALLBACK
+    return themes.resolve(getattr(tenant, "theme", ""), slug=tenant.slug, logo_available=logo_theme_for(tenant) is not None)
+
+
+def present_theme(choice):
+    """`(data-palette value, whether the logo accent overlay is on)`."""
+    from apps.core import themes
+
+    return themes.present(choice)
+
+
+def set_tenant_theme(tenant, theme_id):
+    """Store a theme the registry offers this tenant. jungleSTEM is always one of them."""
+    from apps.core import themes
+
+    offered = themes.offer_ids(tenant.slug, logo_available=logo_theme_for(tenant) is not None)
+    if theme_id not in offered:
+        raise themes.ThemeError("That theme is not offered.")
+    if tenant.theme != theme_id:
+        tenant.theme = theme_id
+        tenant.save(update_fields=["theme"])
+    return theme_id
+
+
+def theme_choices(tenant):
+    """The owner's picker: id, label, and which one is selected. Labels only."""
+    from apps.core import themes
+
+    if tenant is None:
+        return [{"id": themes.FALLBACK, "label": themes.CATALOG[themes.FALLBACK], "selected": True}]
+    logo = logo_theme_for(tenant) is not None
+    selected = resolve_tenant_theme(tenant)
+    labels = {themes.LOGO: theme_label(tenant.name)}
+    return [
+        {
+            "id": theme_id,
+            "label": labels.get(theme_id) or themes.CATALOG[theme_id],
+            "selected": theme_id == selected,
+        }
+        for theme_id in themes.offer_ids(tenant.slug, logo_available=logo)
+    ]
+
+
 def tenant_logo_stamp(tenant):
     """When this tenant's saved PNG last changed, or None when the company record has no logo."""
     if tenant is None:
@@ -106,6 +158,12 @@ def remove_generated_logo(tenant):
 
     from apps.core.models import LogoTheme, TenantLogo
 
+    from apps.core import themes
+
     with transaction.atomic(using=settings.AGORA_DB_ALIAS):
         LogoTheme.objects.filter(tenant=tenant).delete()
         TenantLogo.objects.filter(tenant=tenant).delete()
+        # The logo entry is a palette of jungleSTEM. Without the file, that choice is the stock palette.
+        if getattr(tenant, "theme", "") == themes.LOGO:
+            tenant.theme = themes.FALLBACK
+            tenant.save(update_fields=["theme"])

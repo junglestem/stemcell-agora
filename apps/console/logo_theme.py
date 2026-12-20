@@ -52,6 +52,15 @@ def remove(tenant):
     core.remove_generated_logo(tenant)
 
 
+def set_theme(tenant, theme_id):
+    """The company-record choice. The registry decides what this tenant is offered."""
+    return core.set_tenant_theme(tenant, theme_id)
+
+
+def choices(tenant):
+    return core.theme_choices(tenant)
+
+
 def saved(tenant):
     return core.logo_theme_for(tenant)
 

@@ -69,6 +69,20 @@ class PartnerIntegrationTests(TestCase):
         self.assertEqual(rows["unifi_home"]["value"], "Partial")
         self.assertEqual(rows["github"]["value"], "Connected")
         self.assertContains(page, 'class="lv-badge lv-badge--warning" aria-label="API | Partial"')
+        html = page.content.decode()
+
+        def header(key):
+            start = html.index(f'id="{key}"')
+            return html[start:html.index("</header>", start)]
+
+        github_card = header("github")
+        self.assertLess(github_card.index('aria-label="API | Connected"'), github_card.index(">Enabled<"))
+        self.assertLess(github_card.index(">Enabled<"), github_card.index('role="switch"'))
+        self.assertIn('aria-checked="true"', github_card)
+        nodered_card = header("nodered")
+        self.assertNotIn("lv-badge", nodered_card)
+        self.assertLess(nodered_card.index(">Enabled<"), nodered_card.index('role="switch"'))
+        self.assertIn('aria-checked="false"', nodered_card)
         health = self.client.get(reverse("console:integration_health"))
         self.assertContains(health, 'id="capture-dataset-issues-unifi_home"')
         self.assertContains(health, "client (never staged)")

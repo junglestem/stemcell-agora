@@ -238,6 +238,8 @@ class CaptureHealthBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
                 "src", "/static/shell/img/integrations/domains.svg",
             )
             expect(page.locator('#github .list-heading [aria-label="API | Broken"]')).to_be_visible()
+            expect(page.locator("#github").get_by_role("switch", name="Enabled")).to_have_attribute("aria-checked", "true")
+            expect(page.locator("#nodered").get_by_role("switch", name="Enabled")).to_have_attribute("aria-checked", "false")
             for choice, scheme in (("system", "light"), ("system", "dark"), ("light", "light"), ("dark", "dark")):
                 page.emulate_media(color_scheme=scheme)
                 page.evaluate("(choice) => window.AgoraTheme.set(choice)", choice)
@@ -250,16 +252,29 @@ class CaptureHealthBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
                         self.assertTrue(logo.evaluate("(img) => img.complete && img.naturalWidth > 0"))
                         heading = header.locator("h2").bounding_box()
                         logo_box = logo.bounding_box()
+                        header_box = header.bounding_box()
                         self.assertAlmostEqual(logo_box["y"], heading["y"], delta=1)
+                        toggle = card.get_by_role("switch", name="Enabled").bounding_box()
+                        label = card.get_by_text("Enabled", exact=True).bounding_box()
+                        self.assertLess(heading["x"] + heading["width"], label["x"])
+                        self.assertAlmostEqual(label["y"] + label["height"] / 2, heading["y"] + heading["height"] / 2, delta=1)
+                        self.assertAlmostEqual(toggle["y"] + toggle["height"] / 2, label["y"] + label["height"] / 2, delta=1)
+                        self.assertLessEqual(toggle["x"] - (label["x"] + label["width"]), 10)
+                        self.assertGreaterEqual(toggle["x"], label["x"] + label["width"])
+                        self.assertAlmostEqual(toggle["x"] + toggle["width"], header_box["x"] + header_box["width"], delta=1)
                         badge = header.locator(".lv-badge")
                         if badge.count():
                             status = badge.bounding_box()
-                            header_box = header.bounding_box()
-                            self.assertAlmostEqual(status["x"] + status["width"], header_box["x"] + header_box["width"], delta=1)
+                            self.assertLess(heading["x"] + heading["width"], status["x"])
+                            self.assertGreaterEqual(label["x"], status["x"] + status["width"])
+                            self.assertLessEqual(label["x"] - (status["x"] + status["width"]), 12)
                             self.assertAlmostEqual(status["y"] + status["height"] / 2, heading["y"] + heading["height"] / 2, delta=1)
-
-                        toggle = card.get_by_role("switch", name="Enabled").bounding_box()
-                        label = card.get_by_text("Enabled", exact=True).bounding_box()
-                        self.assertAlmostEqual(toggle["y"] + toggle["height"] / 2, label["y"] + label["height"] / 2, delta=1)
-                        self.assertLessEqual(toggle["x"] - (label["x"] + label["width"]), 10)
+                        slack = card.evaluate("""(el) => {
+                            const header = el.querySelector(".list-heading");
+                            const style = getComputedStyle(el);
+                            const pad = parseFloat(style.paddingTop) + parseFloat(style.paddingBottom);
+                            const border = parseFloat(style.borderTopWidth) + parseFloat(style.borderBottomWidth);
+                            return el.getBoundingClientRect().height - header.getBoundingClientRect().height - pad - border;
+                        }""")
+                        self.assertAlmostEqual(slack, 0, delta=1)
             browser.close()

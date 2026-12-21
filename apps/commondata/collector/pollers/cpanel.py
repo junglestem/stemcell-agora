@@ -34,6 +34,7 @@ READ_FUNCTIONS = (
     "SSL/list_certs",
     "ResourceUsage/get_usages",
 )
+DATASETS = frozenset({"domain", "domain_detail", "dns_zone", "dns_record", "ssl_cert", "account_usage"})
 DOMAIN_KEYS = (
     ("main", "main_domain"),
     ("addon", "addon_domains"),
@@ -48,14 +49,6 @@ DOMAIN_DETAIL_DATASET = "domain_detail"
 DNS_RECORD_DATASET = "dns_record"
 SSL_CERT_DATASET = "ssl_cert"
 ACCOUNT_USAGE_DATASET = "account_usage"
-
-DATASETS = (
-    DOMAIN_DATASET,
-    DOMAIN_DETAIL_DATASET,
-    DNS_RECORD_DATASET,
-    SSL_CERT_DATASET,
-    ACCOUNT_USAGE_DATASET,
-)
 DNS_ZONE_FAILURE = "dns_zone"
 FAILURE_MARKERS = {DNS_RECORD_DATASET: DNS_ZONE_FAILURE}
 

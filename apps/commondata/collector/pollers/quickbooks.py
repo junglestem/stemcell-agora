@@ -21,8 +21,6 @@ PAGE_SIZE = 1000
 PAYMENT_DAYS = 30
 HOSTS = {"sandbox": "sandbox-quickbooks.api.intuit.com"}
 REALM = re.compile(r"[0-9]{1,32}")
-
-
 ENTITY_QUERIES = (("Invoice", "Id"), ("Payment", "Id"), ("Account", "Name"))
 DATASETS = tuple(entity.lower() for entity, _ in ENTITY_QUERIES)
 

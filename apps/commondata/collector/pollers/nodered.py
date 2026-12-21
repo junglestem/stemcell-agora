@@ -17,7 +17,6 @@ TOKEN_PATH = "/auth/token"
 FLOWS_PATH, SETTINGS_PATH, FLOWS_STATE_PATH, DIAGNOSTICS_PATH = "/flows", "/settings", "/flows/state", "/diagnostics"
 OPTIONAL_PATHS = (FLOWS_STATE_PATH, DIAGNOSTICS_PATH)
 KEEP_FACTS = 12
-
 SETTINGS_DATASET = "settings"
 FLOWS_REVISION_DATASET = "flows_revision"
 FLOW_NODE_DATASET = "flow_node"

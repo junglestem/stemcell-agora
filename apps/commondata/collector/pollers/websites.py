@@ -40,8 +40,8 @@ def poll(credentials, settings, *, now, timeout, state_cursor, http, sleep=None,
             for level in DATASETS:
                 records.append(Record(level, slug, state="failed", error_class=error_class, prune_before=prune_before))
             continue
-        for level, payload in levels.items():
-            records.append(Record(level, slug, payload, prune_before=prune_before))
+        for level in LEVELS:
+            records.append(Record(level, slug, levels[level], prune_before=prune_before))
         records.append(Record(VERDICT, slug, _verdict(levels), prune_before=prune_before))
     return Outcome(records, failed=failed, error_class=error_class)
 

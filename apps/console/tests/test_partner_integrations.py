@@ -70,7 +70,7 @@ class PartnerIntegrationTests(TestCase):
         self.assertEqual(rows["github"]["value"], "Connected")
         self.assertContains(page, 'class="lv-badge lv-badge--warning" aria-label="API | Partial"')
         health = self.client.get(reverse("console:integration_health"))
-        self.assertContains(health, 'id="capture-datasets-unifi_home"')
+        self.assertContains(health, 'id="capture-dataset-issues-unifi_home"')
         self.assertContains(health, "client (never staged)")
         self.assertContains(health, "device (never staged)")
 

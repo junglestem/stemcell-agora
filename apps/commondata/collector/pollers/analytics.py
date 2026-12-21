@@ -33,11 +33,9 @@ REPORTS = (
     ("top_page", ("pagePath",), ("screenPageViews", "totalUsers"), {"metric": {"metricName": "screenPageViews"}, "desc": True}, ROW_LIMIT),
     ("traffic_source", ("sessionSource", "sessionMedium"), ("sessions", "totalUsers"), {"metric": {"metricName": "sessions"}, "desc": True}, ROW_LIMIT),
 )
-
-
-DATASETS = tuple(report[0] for report in REPORTS)
 PROPERTY_FAILURE = "property"
-FAILURE_MARKERS = dict.fromkeys(DATASETS, PROPERTY_FAILURE)
+DATASETS = frozenset(kind for kind, *_rest in REPORTS) | {PROPERTY_FAILURE}
+FAILURE_MARKERS = dict.fromkeys((kind for kind, *_rest in REPORTS), PROPERTY_FAILURE)
 
 
 def poll(credentials, settings, *, now, timeout, state_cursor, http, sleep=None, prober=None, allow_legacy_path=True):

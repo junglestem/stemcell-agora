@@ -38,6 +38,10 @@ MAX_ROWS = 100_000
 HISTORY_LIMIT = 100
 PAGE_CAP = 20
 BUCKET_SECONDS = 300
+DATASETS = frozenset({
+    "influx_readings", "influx_newest", "prism_sensor",
+    "grafana_rules", "grafana_states", "grafana_history",
+})
 RETENTION_DAYS = 7
 _BUCKET = re.compile(r"[A-Za-z0-9_.-]+")
 _ORG_ID = re.compile(r"[0-9a-f]{16}")

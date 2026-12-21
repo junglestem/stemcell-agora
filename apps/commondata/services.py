@@ -156,6 +156,36 @@ def moab_integration_keys(grants, *, actor=None, enabled_only=False):
         )
 
 
+def collector_datasets():
+    """Datasets each registered poller declares in ``DATASETS``."""
+    from apps.commondata.collector.catalog import datasets
+
+    return datasets()
+
+
+def collector_emission():
+    """What each poller emits, next to the datasets it declares.
+
+    ``emitted`` is every dataset name ``poll`` can pass to ``Record``.
+    ``declared`` is that poller's ``DATASETS``. ``unread`` lists dataset
+    expressions the scan could not resolve.
+    """
+    from apps.commondata.collector.catalog import datasets
+    from apps.commondata.collector.emitted import emitted_datasets
+    from apps.commondata.collector.pollers import REGISTRY
+
+    declared = datasets()
+    found = {}
+    for key, module in REGISTRY.items():
+        emitted, unread = emitted_datasets(module)
+        found[key] = {
+            "emitted": frozenset(emitted),
+            "declared": frozenset(declared.get(key, ())),
+            "unread": tuple(unread),
+        }
+    return found
+
+
 def moab_website_facts(*, dataset, since, grants):
     """Read the Website probe series through the shared role.
 

@@ -9,7 +9,6 @@ from .common import base_url, request_json, require_credentials, require_setting
 
 STATES_PATH = "/api/states"
 CONFIG_PATH = "/api/config"
-
 CONFIG_DATASET = "config"
 STATE_DATASET = "state"
 

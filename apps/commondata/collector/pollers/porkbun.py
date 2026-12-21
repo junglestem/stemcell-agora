@@ -19,13 +19,14 @@ ACCESS_DISABLED = "API_ACCESS_DISABLED"
 ERROR_CODE = re.compile(r"[A-Z][A-Z0-9_]{2,63}")
 REJECTED = ("INVALID_API", "API_KEY_", "INVALID_USER")
 NAME = re.compile(r"[A-Za-z0-9](?:[A-Za-z0-9.-]{0,251}[A-Za-z0-9])?")
+DATASETS = frozenset({"domain", "dns_access", "dns_record"})
 
 DOMAIN_DATASET = "domain"
 DNS_ACCESS_DATASET = "dns_access"
 DNS_RECORD_DATASET = "dns_record"
 
 # dns_access is a diagnostic emitted only when a DNS read is refused.
-DATASETS = (DOMAIN_DATASET, DNS_RECORD_DATASET)
+DIAGNOSTIC_DATASETS = frozenset({DNS_ACCESS_DATASET})
 
 
 def poll(credentials, settings, *, now, timeout, state_cursor, http, sleep=None, prober=None):

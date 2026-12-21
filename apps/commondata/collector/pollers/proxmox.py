@@ -19,7 +19,6 @@ ENDPOINTS = (
 BACKUP_WINDOW_SECONDS = 7 * 24 * 3600
 BACKUP_LIMIT = 100
 _NODE = r"[A-Za-z0-9][A-Za-z0-9_.-]*"
-
 CLUSTER_STATUS_DATASET = "cluster_status"
 NODE_STATUS_DATASET = "node_status"
 QEMU_DATASET = "qemu"

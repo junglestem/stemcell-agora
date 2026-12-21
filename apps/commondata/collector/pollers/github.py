@@ -24,7 +24,6 @@ NAMED_CHECKS = {
     "junglestem/stemcell-canopy": FACTORY_FIVE,
     "junglestem/stemcell-moab": FACTORY_FIVE,
 }
-
 REPOSITORY_DATASET = "repository"
 PULL_DATASET = "pull"
 OPEN_COUNT_DATASET = "open_count"

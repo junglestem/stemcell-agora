@@ -200,14 +200,18 @@ def dataset_health(cursor, keys):
     for key, document, declared, cadence, stored, resolved, _ in configurations:
         poller = REGISTRY.get(key)
         catalog = getattr(poller, "expected_datasets", None)
+        markers = getattr(poller, "FAILURE_MARKERS", {})
         if catalog is None:
-            datasets = getattr(poller, "DATASETS", ())
+            # DATASETS is every name poll() can emit, including a failure record
+            # or a diagnostic that a healthy run does not stage.
+            withheld = set(markers.values()) | set(getattr(poller, "DIAGNOSTIC_DATASETS", ()))
+            datasets = tuple(name for name in getattr(poller, "DATASETS", ()) if name not in withheld)
         else:
             present = set(stored).union(resolved or ())
             credentials = dict.fromkeys(set(declared) & present, True)
             datasets = catalog(json.loads(document) if isinstance(document, str) else document, credentials)
         expected[key] = sorted(set(datasets))
-        failure_markers[key] = getattr(poller, "FAILURE_MARKERS", {})
+        failure_markers[key] = markers
         cutoff = now - timedelta(seconds=cadence)
         reads = {*expected[key], *failure_markers[key].values(), "_attempt"}
         requested.extend((key, dataset, cutoff) for dataset in reads)

@@ -206,16 +206,32 @@ class ThemePackTests(SimpleTestCase):
         self.assertEqual(elevation["shadow-board"], "var(--elev-m1)")
         self.assertEqual(elevation["shadow-dialog"], "var(--elev-m3)")
         self.assertEqual(elevation["shadow-tooltip"], "var(--elev-m2)")
+        self.assertEqual(elevation["shadow-badge"], "var(--elev-m2)")
         self.assertEqual(stock["shadow-dialog"], "var(--elev-dialog)")
         self.assertEqual(stock["shadow-tooltip"], "var(--elev-tooltip)")
+        self.assertEqual(stock["shadow-badge"], "var(--elev-badge)")
         dialog = "--elev-dialog: 0 18px 50px rgba(0,0,0,.28);"
         tooltip = "--elev-tooltip: 0 8px 20px var(--shadow-ink);"
+        badge = "--elev-badge: 0 1px 2px var(--shadow-ink), 0 8px 16px var(--shadow-ink);"
+        light_badge = (
+            "--elev-badge:\n"
+            "    inset 0 1px 0 #ffffff,\n"
+            "    inset 0 -6px 10px rgba(230, 230, 255, .4),\n"
+            "    0 1px 2px rgba(4, 60, 103, .12),\n"
+            "    0 8px 16px rgba(0, 23, 46, .15);"
+        )
         self.assertIn(dialog, self.base)
         self.assertIn(tooltip, self.base)
+        self.assertIn(badge, self.base)
         self.assertIn(dialog, self.shell)
         self.assertIn(tooltip, self.shell)
+        self.assertIn(badge, self.shell)
+        self.assertIn(light_badge, self.shell)
         self.assertIn("--shadow-dialog: var(--elev-dialog);", self.shell)
         self.assertIn("--shadow-tooltip: var(--elev-tooltip);", self.shell)
+        self.assertIn("--shadow-badge: var(--elev-badge);", self.shell)
+        self.assertIn("box-shadow: var(--shadow-badge);", self.shell)
+        self.assertNotIn("empty-state-badge-shadow", self.shell)
         self.assertIn("box-shadow:var(--shadow-dialog)", self.moab)
         self.assertIn("box-shadow: var(--shadow-tooltip)", self.moab)
         self.assertNotIn("0 18px 50px rgba(0,0,0,.28)", self.moab)

@@ -28,8 +28,9 @@ from config.testkit import RealCommitTestCase, member
 PW = testkit.PASSWORD
 
 
-def png(pixel):
-    raw = bytearray(b"\x00" + bytes(pixel) * 8)
+def png(pixel, secondary=None):
+    row = bytes(pixel) * 8 if secondary is None else bytes(pixel) * 6 + bytes(secondary) * 2
+    raw = bytearray(b"\x00" + row)
     raw = raw * 8
     compressed = zlib.compress(bytes(raw))
 
@@ -304,7 +305,7 @@ FETCH_GATE = """
     if (method === "POST" && window.__holdUpload && target.endsWith("/logo/")) return hold(window.__uploads);
     if (method === "POST" && target.endsWith("/logo/save/")) {
       const body = init && init.body;
-      window.__savePrimaries.push(body instanceof FormData ? String(body.get("primary")) : String(body));
+      window.__savePrimaries.push(body instanceof FormData ? body.get("primary") : JSON.parse(body).primary);
     }
     return real(url, init);
   };
@@ -609,6 +610,38 @@ class LogoThemeBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
         self.assertEqual(world.acme.theme, "junglestem")
         self.assertFalse(LogoTheme.objects.filter(tenant=world.acme).exists())
         self.assertFalse(TenantLogo.objects.filter(tenant=world.acme).exists())
+
+    def test_low_contrast_upload_offers_an_alternate_and_keeps_the_owners_choice(self):
+        def scenario(page, expect):
+            preview = page.locator("#company-logo-plate")
+            choice = page.locator("#logo-plate-choice")
+            sidebar = page.locator(".shell-tenant-logo")
+            notice = page.locator("#logo-contrast-notice")
+            expect(preview).to_have_css("background-color", "rgb(0, 0, 0)")
+            expect(notice).to_be_hidden()
+            page.locator("#logo-save").click()
+            expect(sidebar).to_have_css("background-color", "rgb(0, 0, 0)")
+            for mode in ("dark", "light"):
+                page.evaluate("(mode) => { document.documentElement.dataset.theme = mode; }", mode)
+                expect(sidebar).to_have_css("background-color", "rgb(0, 0, 0)")
+                expect(preview).to_have_css("background-color", "rgb(0, 0, 0)")
+
+            mixed = png((118, 118, 118, 255), (34, 68, 204, 255))
+            page.locator("#logo-input").set_input_files({"name": "mixed.png", "mimeType": "image/png", "buffer": mixed})
+            expect(notice).to_contain_text("Try the light plate.")
+            expect(choice).to_have_value("dark")
+            choice.select_option("light")
+            expect(preview).to_have_css("background-color", "rgb(255, 255, 255)")
+            expect(sidebar).to_have_css("background-color", "rgb(0, 0, 0)")
+            page.locator("#logo-save").click()
+            expect(sidebar).to_have_css("background-color", "rgb(255, 255, 255)")
+            page.reload()
+            expect(choice).to_have_value("light")
+            expect(notice).to_contain_text("Try the light plate.")
+            expect(sidebar).to_have_css("background-color", "rgb(255, 255, 255)")
+            expect(preview).to_have_css("background-color", "rgb(255, 255, 255)")
+
+        self._run(scenario)
 
     def test_save_replace_and_remove_refresh_the_sidebar_logo_without_a_reload(self):
         """The company page updates .shell-tenant-logo from the save and remove responses. The document stays put."""

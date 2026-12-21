@@ -13,15 +13,17 @@
         <img src="{% static row.mark.icon %}" alt="" width="24" height="24"{% if row.mark.on_dark %} class="on-dark"{% endif %}>
         {{ row.name }}
       </a></h2>
-      {% if row.api %}{% include "core/labeled_value_badge.html" with badge=row.api only %}{% endif %}
+      <div class="capture-card-actions">
+        {% if row.api %}{% include "core/labeled_value_badge.html" with badge=row.api only %}{% endif %}
+        <form method="{% if row.enabled %}post{% else %}get{% endif %}" action="{% url 'console:partner_integrations' %}#{{ row.key }}">
+          {% if row.enabled %}{% csrf_token %}<input type="hidden" name="action" value="disable">{% endif %}
+          <input type="hidden" name="integration" value="{{ row.key }}">
+          {% with switch_id="enable-"|add:row.key %}
+            {% include "core/switch.html" with id=switch_id label="Enabled" checked=row.enabled type="submit" only %}
+          {% endwith %}
+        </form>
+      </div>
     </header>
-    <form method="{% if row.enabled %}post{% else %}get{% endif %}" action="{% url 'console:partner_integrations' %}#{{ row.key }}">
-      {% if row.enabled %}{% csrf_token %}<input type="hidden" name="action" value="disable">{% endif %}
-      <input type="hidden" name="integration" value="{{ row.key }}">
-      {% with switch_id="enable-"|add:row.key %}
-        {% include "core/switch.html" with id=switch_id label="Enabled" checked=row.enabled type="submit" only %}
-      {% endwith %}
-    </form>
     {% if row.key == selected %}
       <form method="post" id="configure-{{ row.key }}" class="stack">
         {% csrf_token %}

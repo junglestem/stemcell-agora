@@ -50,6 +50,7 @@ class Generation:
     usage: dict = field(default_factory=dict)
     graduated: bool = False  # the dashboard is the BOARD form of the Stack the view was saved as (#362, WS11): the saved Lang is untouched, the board is derived when it is opened
     outcome: str = ""  # unsupported or unavailable on a refusal; a successful read's outcome is derived in payload
+    assist_applied: bool = False  # this board came from an assisted ask; a literal ask, a Lang profile, or a failed assisted ask stays false
 
 
 def refuse(integration, text: str, **more) -> Generation:
@@ -325,6 +326,7 @@ def _generate(question: str, key, scope: Scope, *, correction: str = "", previou
                 return Generation(
                     integration=integration, integrations=selected, ok=True, lang=lang, queries=queries, usage=usage,
                     summary=str(reply.get("interpretation") or "").strip()[:300], datasets=datasets,
+                    assist_applied=assisted,
                 )
         messages += [{"role": "assistant", "content": completion.text}, {"role": "user", "content": prompt.repair(problems)}]
     logger.info("integrations: no valid dashboard for %s after %d tries: %s", [i.key for i in selected], ATTEMPTS, problems[:3])

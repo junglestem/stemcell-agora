@@ -277,10 +277,14 @@ def _dataset_status(key, datasets, facts, failures, markers):
     _, attempt, _, _ = facts[key, "_attempt"]
     unreachable = failures > 0 and attempt is not None and (latest_data is None or attempt >= latest_data)
     if unreachable or not fresh_count:
-        return _badge("api", "API", "Broken", "negative"), issues
-    if issues:
-        return _badge("api", "API", "Partial", "warning"), issues
-    return _badge("api", "API", "Connected", "positive"), issues
+        verdict = _badge("api", "API", "Broken", "negative")
+    elif issues:
+        verdict = _badge("api", "API", "Partial", "warning")
+    else:
+        verdict = _badge("api", "API", "Connected", "positive")
+    # ``latest_data`` is the newest staged_at this freshness pass already compared
+    # to the cadence window. Callers report it; they do not compute another one.
+    return verdict, issues, latest_data
 
 
 def capture_totals(rows):
@@ -382,7 +386,10 @@ def _present(row, names, coverage):
     staging = _staging(enabled, measured, captures, records, history, staged_observations)
     failure = _failures(has_state, failures, error_class)
     success = _success(has_state, last_success)
-    badge, issues = coverage or (None, [])
+    if coverage:
+        badge, issues, latest_capture_at = coverage
+    else:
+        badge, issues, latest_capture_at = None, [], None
     return {
         "key": key,
         "name": names.get(key, key),
@@ -410,6 +417,7 @@ def _present(row, names, coverage):
         "last_success_at": last_success if has_state else None,
         "badges": _status_badges(mode, badge, measured, records, history),
         "dataset_issues": issues,
+        "latest_capture_at": latest_capture_at,
         "figures": [
             _figure("captures", "Captures", _count(measured, captures), not measured),
             _figure("changes", "Full-append changes", _count(measured, changes), not measured),

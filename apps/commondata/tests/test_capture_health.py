@@ -505,6 +505,7 @@ class DatasetCoverageTests(TestCase):
         row = _github()
         self.assertEqual(row["badges"][0], _badge("api", "API", "Connected", "positive"))
         self.assertEqual(row["dataset_issues"], [])
+        self.assertIsNotNone(row["latest_capture_at"])
 
     def test_classic_unifi_names_client_and_device_when_they_never_stage(self):
         expected = unifi_home.expected_datasets({}, {})

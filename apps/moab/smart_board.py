@@ -40,12 +40,16 @@ def profile_document(text: str) -> dict | None:
     return None
 
 
-def generation_policy(user):
-    """The prompt profile used to assist, or None when the toggle is off or the current profile is Lang.
+def generation_policy(user, *, assisted=None):
+    """The prompt profile used to assist, or None when that mode is off or the current profile is Lang.
 
     Lang is a system board, not an enrichment of a question, so it never replaces the literal policy.
+    Pass ``assisted`` to select the mode in-process. Omit it and the viewer's Smart Board
+    toggle is the mode, which is what an Analytics ask does.
     """
-    if not enabled(user):
+    if assisted is None:
+        assisted = enabled(user)
+    if not assisted:
         return None
     current = tenancy.setting_versions(tenancy.deployment_tenant(), tenancy.SMART_BOARD_POLICY).first()
     if current is None:

@@ -266,6 +266,22 @@ def generate(question: str, key, scope: Scope, *, correction: str = "", previous
         return refuse(None, f"The source could not be read ({type(exc).__name__}).", outcome="unavailable")
 
 
+def _same_read(proposed, leads) -> str | None:
+    """The lead id when `proposed` is that read under a different id (same entity, select, where, and limit)."""
+    for lead in leads:
+        if proposed.id != lead.id and replace(proposed, id=lead.id) == lead:
+            return lead.id
+    return None
+
+
+def _point_at_lead(source: str, aliases: dict[str, str]) -> str:
+    """Rewrite quoted dataset ids onto the lead. Ids are letters and underscores, so the quotes bound the token."""
+    text = source
+    for alias, lead_id in aliases.items():
+        text = text.replace(f'"{alias}"', f'"{lead_id}"')
+    return text
+
+
 def _enrich(question, key, scope, literal, policy, correction, previous, reads):
     extra = _generate(question, key, scope, correction=correction, previous=previous, policy=policy, lead=literal)
     if not extra.ok:
@@ -273,10 +289,19 @@ def _enrich(question, key, scope, literal, policy, correction, previous, reads):
     existing = {q.id: q for q in literal.queries}
     if any(q.id in existing and q != existing[q.id] for q in extra.queries):
         return literal
-    added = [q for q in extra.queries if q.id not in existing]
-    if any(replace(q, id=lead_query.id) == lead_query for q in added for lead_query in literal.queries):
-        return literal
-    merged = assist.merge_lang(literal.lang, extra.lang, [*literal.queries, *added])
+    # A new id for the same read is the lead query. Point the additions at that id and keep
+    # anything whose scope or component still differs. A repeated chart then drops in the merge.
+    added = []
+    aliases = {}
+    for proposed in extra.queries:
+        if proposed.id in existing:
+            continue
+        lead_id = _same_read(proposed, literal.queries)
+        if lead_id is None:
+            added.append(proposed)
+        else:
+            aliases[proposed.id] = lead_id
+    merged = assist.merge_lang(literal.lang, _point_at_lead(extra.lang, aliases), [*literal.queries, *added])
     if merged.strip() == literal.lang.strip():
         return literal
     used = assist.bound_queries(merged)

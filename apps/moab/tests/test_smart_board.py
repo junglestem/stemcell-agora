@@ -264,16 +264,26 @@ class SmartBoardTests(TestCase):
             self.assertNotIn("controls", answer)
             self.assertEqual(answer["datasets"]["sales"]["rows"], [{"region": "North", "total": 10}])
 
-            for alias, fields in (("other", ["region", "total"]), ("sales", ["region"])):
-                with self.subTest(assist_alias=alias, fields=fields):
-                    enriched["queries"] = [{"id": alias, "entity": "data", "select": fields}]
-                    enriched["lang"] = (
-                        'root = Stack([t, b])\nt = SectionTitle("Regional totals")\n'
-                        f'b = BarChart("Totals", "{alias}", "region", "count")'
-                    )
-                    answer = self.post_json(f"{ANALYTICS}ask/query", question).json()
-                    self.assertNotIn("BarChart", answer["lang"])
-                    self.assertEqual(list(answer["datasets"]), ["sales"])
+            # The same read under a new id is the lead query, so the chart stays and the copy is not run.
+            enriched["queries"] = [{"id": "other", "entity": "data", "select": ["region", "total"]}]
+            enriched["lang"] = (
+                'root = Stack([t, b])\nt = SectionTitle("Regional totals")\n'
+                'b = BarChart("Totals", "other", "region", "count")'
+            )
+            answer = self.post_json(f"{ANALYTICS}ask/query", question).json()
+            self.assertIn('BarChart("Totals", "sales", "region", "count")', answer["lang"])
+            self.assertLess(answer["lang"].index('DataTable("Sales"'), answer["lang"].index("BarChart("))
+            self.assertEqual(list(answer["datasets"]), ["sales"])
+
+            # A different select under the lead id redefines the read, so the lead stands.
+            enriched["queries"] = [{"id": "sales", "entity": "data", "select": ["region"]}]
+            enriched["lang"] = (
+                'root = Stack([t, b])\nt = SectionTitle("Regional totals")\n'
+                'b = BarChart("Totals", "sales", "region", "count")'
+            )
+            answer = self.post_json(f"{ANALYTICS}ask/query", question).json()
+            self.assertNotIn("BarChart", answer["lang"])
+            self.assertEqual(list(answer["datasets"]), ["sales"])
 
             self.post_json(PREFERENCES, {"values": {"smart_board": False}})
             answer = self.post_json(f"{ANALYTICS}ask/query", question).json()

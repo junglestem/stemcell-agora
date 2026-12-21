@@ -258,6 +258,7 @@ class AskReadTests(TestCase):
                 'chart = PieChart("Accounts by type", "accounts", "type", "count")'
             ),
         }
+        # A wider select is a different read. Chart dedup still drops the restated pie.
         detail = {
             "queries": [
                 accounts,
@@ -272,6 +273,15 @@ class AskReadTests(TestCase):
                 'picker = TableFilter("Account type", "details", "type")\n'
                 'details = DataTable("Accounts", "details", ["name", "type"])'
             ),
+        }
+        # The same read under a new id: select, where, and limit match the lead query.
+        copied = {
+            "queries": [
+                accounts,
+                {**accounts, "id": "restated"},
+                {**accounts, "id": "details", "select": ["name", "type"], "limit": 20},
+            ],
+            "lang": detail["lang"],
         }
 
         def ask(question, lead, additions):
@@ -310,12 +320,17 @@ class AskReadTests(TestCase):
                 )
                 self.assertEqual(first["datasets"]["accounts"]["rows"], [{"type": "depository"}])
                 if enabled:
-                    self.assertIn("Stack([title, chart, heading, picker, details])", first["lang"])
-                    self.assertEqual(first["lang"].count("PieChart("), 1)
-                    self.assertNotIn("restated", first["datasets"])
-                    self.assertIn('TableFilter("Account type", "details", "type")', first["lang"])
-                    self.assertIn('DataTable("Accounts", "details"', first["lang"])
-                    self.assertEqual(first["datasets"]["details"]["rows"], [{"name": "Checking", "type": "depository"}])
+                    def enriched(answer):
+                        self.assertIn("Stack([title, chart, heading, picker, details])", answer["lang"])
+                        self.assertEqual(answer["lang"].count("PieChart("), 1)
+                        self.assertNotIn("restated", answer["datasets"])
+                        self.assertIn('TableFilter("Account type", "details", "type")', answer["lang"])
+                        self.assertIn('DataTable("Accounts", "details"', answer["lang"])
+                        self.assertEqual(answer["datasets"]["details"]["rows"], [{"name": "Checking", "type": "depository"}])
+                        self.assertEqual(set(answer["datasets"]), {"accounts", "details"})
+
+                    enriched(first)
+                    enriched(ask("How do accounts break down by type?", narrow, copied))
                     with self._patched()[0], self._patched()[1], self._patched()[2]:
                         filtered = self.client.post(
                             "/monitor/analytics/rerun",

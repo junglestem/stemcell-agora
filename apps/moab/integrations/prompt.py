@@ -66,6 +66,19 @@ INTEGRATIONS YOU CAN SEE BUT THAT ARE NOT SELECTED (never read them; name them o
 
 LITERAL_POLICY = "Follow the user's query literally. Use a dashboard only if requested. Add controls only when requested."
 
+# Platform text for every assisted ask. Not tenant policy and not the user's words.
+ASSIST_DIVIDER = (
+    "The user request above is the primary response and is required — it is the minimum that must be painted. "
+    "Everything that follows is nice-to-have, best-effort expansion. "
+    "It may add views around the user request; it must not supersede, replace, restate, move, or crowd out the user request. "
+    "Where anything that follows conflicts with the user request, the user request wins."
+)
+
+
+def assisted(question: str, policy: str) -> str:
+    """One assisted prompt: the ask, the fixed divider, then the Smart Board policy."""
+    return f"## Required\n{question.strip()}\n\n{ASSIST_DIVIDER}\n\n## Expansion\n{policy.strip()}\n"
+
 BOARD = """OpenUI Lang also supports `root = Dashboard([...])`. Its component signatures and nesting rules follow.
 BOARD COMPONENTS, in the order of their arguments:
 {components}

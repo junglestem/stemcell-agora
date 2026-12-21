@@ -1,8 +1,7 @@
-"""Smart Board assist (#294).
+"""Prefix-append of two Lang stacks.
 
-The asked board is built literally and stays a complete prefix. A prompt profile may only
-append components after that lead. Adding nothing is the result when the addition would
-pass the stack cap or is already in the ask. A Lang profile never reaches this module.
+Smart Board assist does not call this. An assisted ask is one generation: the question,
+the fixed divider, and the policy, in that order (`prompt.assisted`).
 """
 from __future__ import annotations
 

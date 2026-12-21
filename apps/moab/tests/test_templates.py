@@ -10,7 +10,7 @@ from django.utils import timezone
 from apps.locations import services as locations
 from apps.moab import dashboard_templates as templates
 from apps.moab.boards.models import Pin
-from apps.moab.integrations import generation, query
+from apps.moab.integrations import generation, prompt, query
 from apps.moab.query_views import SALT, shelf
 from apps.moab.scope import Scope
 from apps.commondata.services import assign_integration_department, configure_disabled_integration
@@ -29,8 +29,20 @@ SPEC = {
 class PrecedenceTests(SimpleTestCase):
     def test_a_lang_profile_stays_exact_and_a_prompt_assists(self):
         template = {"lang": LANG, "spec": SPEC}
-        self.assertEqual(generation.generation_frame(question="show status", template=None, policy=None).source, "literal")
-        self.assertEqual(generation.generation_frame(question="show status", template=None, policy="Be brief").source, "assist")
+        literal = generation.generation_frame(question="show status", template=None, policy=None)
+        assisted = generation.generation_frame(question="show status", template=None, policy="Be brief")
+        self.assertEqual(literal.source, "literal")
+        self.assertEqual(literal.directive, prompt.LITERAL_POLICY)
+        self.assertEqual(assisted.source, "assist")
+        self.assertLess(assisted.directive.index("show status"), assisted.directive.index(prompt.ASSIST_DIVIDER))
+        self.assertLess(assisted.directive.index(prompt.ASSIST_DIVIDER), assisted.directive.index("Be brief"))
+        self.assertEqual(
+            prompt.ASSIST_DIVIDER,
+            "The user request above is the primary response and is required — it is the minimum that must be painted. "
+            "Everything that follows is nice-to-have, best-effort expansion. "
+            "It may add views around the user request; it must not supersede, replace, restate, move, or crowd out the user request. "
+            "Where anything that follows conflicts with the user request, the user request wins.",
+        )
         framed = generation.generation_frame(question="show status", template=template, policy="Be brief", explicit=False)
         self.assertEqual((framed.source, framed.lang), ("template", LANG))
         self.assertEqual(
@@ -38,7 +50,7 @@ class PrecedenceTests(SimpleTestCase):
             "template",
         )
 
-    def test_no_template_keeps_the_literal_lead_and_a_template_stays_exact(self):
+    def test_assist_is_one_generation_and_a_template_stays_exact(self):
         scope = Scope("owner", frozenset())
         template = {"lang": LANG, "spec": SPEC}
         with (
@@ -50,15 +62,15 @@ class PrecedenceTests(SimpleTestCase):
             held = generation.generate("show status", "websites", scope, policy="Be brief", template=template)
             asked = generation.generate("show status", "websites", scope, policy="Be brief", template=template, explicit=True)
         self.assertEqual(untouched.lang, "MODEL")
-        self.assertIsNone(plain.call_args_list[0].kwargs["policy"])
+        self.assertEqual(plain.call_args_list[0].kwargs["directive"], prompt.LITERAL_POLICY)
         self.assertEqual(prompted.lang, "MODEL")
-        self.assertIsNone(plain.call_args_list[1].kwargs["policy"])
-        self.assertEqual(plain.call_args_list[2].kwargs["policy"], "Be brief")
-        self.assertIs(plain.call_args_list[2].kwargs["execute"], False)
+        assisted = plain.call_args_list[1].kwargs["directive"]
+        self.assertLess(assisted.index("show status"), assisted.index(prompt.ASSIST_DIVIDER))
+        self.assertLess(assisted.index(prompt.ASSIST_DIVIDER), assisted.index("Be brief"))
         self.assertEqual(held.lang, LANG)
         self.assertEqual(asked.lang, LANG)
         self.assertEqual(framed.call_count, 2)
-        self.assertEqual(plain.call_count, 3)
+        self.assertEqual(plain.call_count, 2)
 
     def test_an_applied_template_keeps_its_layout_and_does_not_call_the_model(self):
         scope = Scope("owner", frozenset({"devops"}))

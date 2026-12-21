@@ -6,6 +6,7 @@ from django.test import SimpleTestCase
 
 from apps.moab import integrations
 from apps.moab.composer_client import Completion
+from apps.moab.integrations.prompt import ASSIST_DIVIDER
 from apps.moab.scope import Scope
 
 
@@ -41,17 +42,13 @@ class HomeAssistantComposerTests(SimpleTestCase):
         self.assertTrue(answer.ok, answer.refusal)
         reader.assert_called_once_with("state", scope)
         self.assertEqual(answer.datasets["devices"]["rows"], rows)
+        model.assert_called_once()
+        system = model.call_args.args[0][0]["content"]
+        self.assertEqual(model.call_args.args[0][1]["content"], "Show devices")
         if policy is None:
-            model.assert_called_once()
-            system = model.call_args.args[0][0]["content"]
             self.assertIn("Follow the user's query literally", system)
             self.assertNotIn("Build a concise dashboard", system)
+            self.assertNotIn("nice-to-have, best-effort expansion", system)
             return
-        self.assertEqual(model.call_count, 2)
-        first, second = (call.args[0][0]["content"] for call in model.call_args_list)
-        self.assertIn("Follow the user's query literally", first)
-        self.assertNotIn(policy, first)
-        self.assertIn("Follow the user's query literally", second)
-        self.assertIn(policy, second)
-        self.assertEqual(model.call_args_list[0].args[0][1]["content"], "Show devices")
-        self.assertEqual(model.call_args_list[1].args[0][1]["content"], "Show devices")
+        self.assertLess(system.index("Show devices"), system.index(ASSIST_DIVIDER))
+        self.assertLess(system.index(ASSIST_DIVIDER), system.index(policy))

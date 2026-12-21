@@ -20,6 +20,7 @@ from apps.commondata.services import assign_integration_department
 from apps.moab import document_views, integrations
 from apps.moab.composer_client import Completion
 from apps.moab.integrations.generation import Generation, payload
+from apps.moab.integrations.prompt import ASSIST_DIVIDER
 from apps.moab.documents.services import upload
 from apps.moab.query_views import SALT
 from apps.moab.read_models import staged, websites
@@ -238,6 +239,113 @@ class AskReadTests(TestCase):
         self.assertEqual(proxmox.rows[0]["name"], "pve")
         self.assertEqual(proxmox.source["outcome"], "matched")
 
+    def test_plaid_show_data_keeps_rows_one_chart_and_distinct_additions(self):
+        """Assisted Show data paints Items, Accounts, and Transactions once, then distinct views.
+
+        A second ask is a fresh question (Clear Board drops any steer binding). Literal mode
+        stays the full board, without the divider or the added chart.
+        """
+        _stage("plaid", [
+            Record("item", "item-1", {"item_id": "item-1", "institution_id": "ins_1"}, scope={"account": "item-1"}),
+            Record("account", "account-1", {
+                "account_id": "account-1", "name": "Checking", "type": "depository",
+                "balances": {"iso_currency_code": "USD"},
+            }, scope={"account": "item-1"}),
+            Record("transaction", "tx-1", {
+                "transaction_id": "tx-1", "account_id": "account-1", "name": "Coffee",
+                "date": "2026-12-01", "amount": 4.5, "pending": False, "iso_currency_code": "USD",
+            }, scope={"account": "item-1"}),
+        ], {"account": ["item-1"]})
+        policy = "Add an account-type filter and keep the records."
+        response = self.client.post(
+            "/monitor/analytics/smart-board-policy", {"text": policy, "department": "operations"}, HTTP_HOST=HOST,
+        )
+        self.assertLess(response.status_code, 400)
+        queries = [
+            {"id": "items", "entity": "item", "select": ["item_id", "institution_id"]},
+            {"id": "accounts", "entity": "account", "select": ["name", "type"]},
+            {"id": "transactions", "entity": "transaction", "select": ["name", "date"]},
+        ]
+        literal = {
+            "interpretation": "Plaid items, accounts, and transactions.",
+            "queries": queries,
+            "lang": (
+                'root = Stack([title, items, accounts, txns])\n'
+                'title = SectionTitle("Show data")\n'
+                'items = DataTable("Items", "items", ["item_id", "institution_id"])\n'
+                'accounts = DataTable("Accounts", "accounts", ["name", "type"])\n'
+                'txns = DataTable("Transactions", "transactions", ["name", "date"])'
+            ),
+        }
+        assisted = {
+            "interpretation": "Plaid items, accounts, and transactions, with one type chart and a filter.",
+            "queries": queries,
+            "lang": (
+                'root = Stack([title, chart, picker, items, accounts, txns])\n'
+                'title = SectionTitle("Show data")\n'
+                'chart = PieChart("Accounts by type", "accounts", "type", "count")\n'
+                'picker = TableFilter("Account type", "accounts", "type")\n'
+                'items = DataTable("Items", "items", ["item_id", "institution_id"])\n'
+                'accounts = DataTable("Accounts", "accounts", ["name", "type"])\n'
+                'txns = DataTable("Transactions", "transactions", ["name", "date"])'
+            ),
+        }
+        expected = {
+            "items": [{"item_id": "item-1", "institution_id": "ins_1"}],
+            "accounts": [{"name": "Checking", "type": "depository"}],
+            "transactions": [{"name": "Coffee", "date": "2026-12-01"}],
+        }
+
+        def rows(answer):
+            return {key: dataset["rows"] for key, dataset in answer["datasets"].items()}
+
+        def ask(question, enabled):
+            calls = []
+
+            def complete(messages):
+                system, user = messages
+                text = system["content"]
+                calls.append(text)
+                self.assertEqual(user["content"], question)
+                if enabled:
+                    self.assertLess(text.index(question), text.index(ASSIST_DIVIDER))
+                    self.assertLess(text.index(ASSIST_DIVIDER), text.index(policy))
+                    reply = assisted
+                else:
+                    self.assertIn("Follow the user's query literally", text)
+                    self.assertNotIn(ASSIST_DIVIDER, text)
+                    self.assertNotIn(policy, text)
+                    reply = literal
+                return Completion(json.dumps(reply), "test/model", 0, 0, 0, None)
+
+            answer = self._ask(question, "plaid", literal, complete=complete).json()
+            self.assertEqual(len(calls), 1)
+            self.assertEqual(answer["outcome"], "matched", answer)
+            return answer
+
+        for enabled in (False, True):
+            with self.subTest(smart_board=enabled):
+                preference = self.client.post(
+                    "/settings/moab/preferences", {"values": {"smart_board": enabled}},
+                    content_type="application/json", HTTP_HOST=HOST,
+                )
+                self.assertEqual(preference.status_code, 200)
+                first = ask("Show data", enabled)
+                second = ask("Show data", enabled)
+                self.assertEqual(rows(first), expected)
+                self.assertEqual(first["lang"], second["lang"])
+                self.assertEqual(rows(first), rows(second))
+                self.assertIn('SectionTitle("Show data")', first["lang"])
+                self.assertLess(first["lang"].index("SectionTitle"), first["lang"].index("DataTable"))
+                if enabled:
+                    self.assertEqual(first["lang"].count("PieChart("), 1)
+                    self.assertIn('PieChart("Accounts by type", "accounts", "type", "count")', first["lang"])
+                    self.assertIn('TableFilter("Account type", "accounts", "type")', first["lang"])
+                    self.assertIn('DataTable("Accounts", "accounts", ["name", "type"])', first["lang"])
+                else:
+                    self.assertNotIn("PieChart", first["lang"])
+                    self.assertNotIn("TableFilter", first["lang"])
+
     def test_every_collector_integration_has_an_analytics_schema(self):
         for key in REGISTRY:
             with self.subTest(key=key):
@@ -301,11 +409,14 @@ class AskReadTests(TestCase):
                 def complete(messages):
                     system, user = messages
                     self.assertEqual(user["content"], question)
-                    self.assertIn("Follow the user's query literally", system["content"])
                     if "Prefer a concise overview." in system["content"]:
                         seen["policy"] += 1
+                        self.assertLess(system["content"].index(question), system["content"].index(ASSIST_DIVIDER))
+                        self.assertLess(system["content"].index(ASSIST_DIVIDER), system["content"].index("Prefer a concise overview."))
                     else:
                         seen["literal"] += 1
+                        self.assertIn("Follow the user's query literally", system["content"])
+                        self.assertNotIn(ASSIST_DIVIDER, system["content"])
                     for query in reply["queries"]:
                         self.assertIn(f'"name": "{query["entity"]}"', system["content"])
                     return Completion(json.dumps(reply), "test/model", 0, 0, 0, None)
@@ -320,8 +431,8 @@ class AskReadTests(TestCase):
                     self.assertEqual({
                         key: dataset["rows"] for key, dataset in answer["datasets"].items()
                     }, expected)
-                # Off is one literal call. On is a literal lead plus one enrichment call that carries the profile.
-                self.assertEqual(seen, {"policy": 2, "literal": 2} if enabled else {"policy": 0, "literal": 2})
+                # Off is one literal call per ask. On is one assisted call per ask.
+                self.assertEqual(seen, {"policy": 2, "literal": 0} if enabled else {"policy": 0, "literal": 2})
                 self.assertEqual(answers[0]["lang"], answers[1]["lang"])
 
     def test_exposure_gaps_bind_collector_records_in_fresh_asks_in_both_modes(self):
@@ -377,18 +488,24 @@ class AskReadTests(TestCase):
                         def complete(messages):
                             system, user = messages
                             self.assertEqual(user["content"], question)
-                            self.assertIn("Follow the user's query literally", system["content"])
                             if "Prefer a concise overview." in system["content"]:
                                 seen["policy"] += 1
+                                self.assertLess(system["content"].index(question), system["content"].index(ASSIST_DIVIDER))
+                                self.assertLess(
+                                    system["content"].index(ASSIST_DIVIDER),
+                                    system["content"].index("Prefer a concise overview."),
+                                )
                             else:
                                 seen["literal"] += 1
+                                self.assertIn("Follow the user's query literally", system["content"])
+                                self.assertNotIn(ASSIST_DIVIDER, system["content"])
                             self.assertIn(f'"name": "{entity}"', system["content"])
                             return Completion(json.dumps(reply), "test/model", 0, 0, 0, None)
 
                         answer = self._ask(question, key, reply, complete=complete).json()
                         self.assertEqual(answer["outcome"], "matched", answer)
                         self.assertEqual(answer["datasets"]["results"]["rows"], [expected])
-                        self.assertEqual(seen, {"policy": 1, "literal": 1} if enabled else {"policy": 0, "literal": 1})
+                        self.assertEqual(seen, {"policy": 1, "literal": 0} if enabled else {"policy": 0, "literal": 1})
 
     @staticmethod
     def _exposure_ask(entity, fields):

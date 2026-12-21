@@ -184,14 +184,14 @@ class TenantLogoSidebarTests(ConsoleBase):
         self.assertIsNone(self.olive_c.get("/").context["shell_logo"])
         self.assertNotIn("shell-tenant-logo", aside)
         self.assertNotIn("<img", aside)
-        self.assertRegex(aside, r"</nav>\n  <button id=\"shell-collapse\"")
+        self.assertRegex(aside, r"</nav>\s*<div class=\"shell-sidebar-footer\">\s*<button id=\"shell-collapse\"")
         button = self.collapse(aside)
         self.assertIn(">Collapse<", button)
         self.assertIn('aria-label="Collapse"', button)
         self.assertIn('title="Collapse"', button)
         self.assertNotIn("shell-tenant-logo", self.html(Client(), "/login/"))
 
-    def test_uploaded_logo_renders_above_collapse_on_every_shell_page(self):
+    def test_uploaded_logo_renders_below_collapse_on_every_shell_page(self):
         def reader(tenant):
             self.assertEqual(tenant.slug, "acme")
             return "/tenant-logos/acme.png"
@@ -202,9 +202,10 @@ class TenantLogoSidebarTests(ConsoleBase):
             aside = self.aside(body)
             self.assertRegex(
                 aside,
-                r'</nav>\s*<div class="shell-tenant-logo">\s*'
-                r'<img src="/tenant-logos/acme.png" alt="Acme logo">\s*'
-                r'</div>\s*<button id="shell-collapse"',
+                r'(?s)</nav>\s*<div class="shell-sidebar-footer">\s*'
+                r'<button id="shell-collapse"[^>]*>.*?</button>\s*'
+                r'<div class="shell-tenant-logo logo-plate">\s*'
+                r'<img src="/tenant-logos/acme.png" alt="Acme logo">',
             )
             button = self.collapse(aside)
             self.assertIn(">Collapse<", button)
@@ -233,7 +234,7 @@ class TenantLogoSidebarTests(ConsoleBase):
                     aside = self.aside(self.html(self.olive_c, "/organizations/companies/"))
                 self.assertNotIn("shell-tenant-logo", aside)
                 self.assertNotIn("<img", aside)
-                self.assertRegex(aside, r"</nav>\n  <button id=\"shell-collapse\"")
+                self.assertRegex(aside, r"</nav>\s*<div class=\"shell-sidebar-footer\">\s*<button id=\"shell-collapse\"")
 
     def test_collapsed_sidebar_hides_the_logo_and_keeps_the_rail(self):
         from django.contrib.staticfiles import finders
@@ -258,10 +259,10 @@ class TenantLogoSidebarTests(ConsoleBase):
 
     def _logo_src(self, body):
         aside = self.aside(body)
-        found = re.search(r'<div class="shell-tenant-logo">\s*<img src="([^"]+)" alt="Acme logo">', aside)
+        found = re.search(r'<div class="shell-tenant-logo logo-plate">\s*<img src="([^"]+)" alt="Acme logo">', aside)
         self.assertIsNotNone(found, aside)
         self.assertTrue(found.group(1).startswith("/tenant-logo/?v="), found.group(1))
-        self.assertRegex(aside, r"</div>\s*<button id=\"shell-collapse\"")
+        self.assertRegex(aside, r"</button>\s*<div class=\"shell-tenant-logo logo-plate\"")
         return found.group(1)
 
     def test_the_shell_renders_the_logo_saved_by_the_company_upload(self):
@@ -347,7 +348,7 @@ class TenantLogoSidebarTests(ConsoleBase):
         page = self.html(self.olive_c, record)
         self.assertRegex(
             page,
-            r'<div id="logo-preview" class="stack" hidden>\s*'
+            r'(?s)<div id="logo-preview" class="stack" hidden>.*?'
             r'<label>Primary <input type="color" id="logo-primary"[^>]*></label>\s*'
             r'<div class="row">\s*'
             r'<button type="button" id="logo-save" class="primary"(?: disabled)?>Save theme</button>\s*'
@@ -370,7 +371,7 @@ class TenantLogoSidebarTests(ConsoleBase):
 class TenantLogoLayoutTests(StaticLiveServerTestCase, testkit.RealCommitTestCase):
     """The logo stays inside the sidebar, clear of Collapse, and leaves the 76px rail when collapsed."""
 
-    def test_the_logo_fits_above_collapse_and_hides_when_the_rail_collapses(self):
+    def test_the_logo_fits_below_collapse_and_hides_when_the_rail_collapses(self):
         from playwright.sync_api import expect, sync_playwright
 
         from django.conf import settings
@@ -429,7 +430,7 @@ class TenantLogoLayoutTests(StaticLiveServerTestCase, testkit.RealCommitTestCase
                     self.assertAlmostEqual(rendered, natural, delta=0.05, msg=path)
                     self.assertGreaterEqual(box["image"]["left"], box["sideLeft"], path)
                     self.assertLessEqual(box["image"]["right"], box["sideRight"], path)
-                    self.assertLessEqual(box["image"]["bottom"], box["collapseTop"], path)
+                    self.assertLessEqual(box["collapseBottom"], box["image"]["top"], path)
                     self.assertAlmostEqual(box["collapseLeft"], box["sideLeft"], delta=1, msg=path)
                     self.assertAlmostEqual(box["collapseRight"], box["sideRight"], delta=1, msg=path)
                     self.assertLessEqual(box["collapseBottom"], box["sideBottom"] + 1, path)
@@ -443,6 +444,7 @@ class TenantLogoLayoutTests(StaticLiveServerTestCase, testkit.RealCommitTestCase
                 expect(page.locator(".app-frame")).to_have_attribute("data-collapsed", "")
                 collapsed = measure(page)
                 self.assertTrue(collapsed["collapsed"])
+                self.assertEqual(collapsed["collapseTop"], box["collapseTop"])
                 self.assertAlmostEqual(collapsed["sideWidth"], 76, delta=1)
                 self.assertAlmostEqual(collapsed["collapseLeft"], collapsed["sideLeft"], delta=1)
                 self.assertAlmostEqual(collapsed["collapseRight"], collapsed["sideRight"], delta=1)
@@ -457,8 +459,9 @@ class TenantLogoLayoutTests(StaticLiveServerTestCase, testkit.RealCommitTestCase
                 expect(page.locator(".shell-tenant-logo img")).to_be_visible()
                 opened = measure(page)
                 self.assertFalse(opened["collapsed"])
+                self.assertEqual(opened["collapseTop"], home["collapseTop"])
                 self.assertAlmostEqual(opened["sideWidth"], 260, delta=1)
-                self.assertLessEqual(opened["image"]["bottom"], opened["collapseTop"])
+                self.assertLessEqual(opened["collapseBottom"], opened["image"]["top"])
             finally:
                 browser.close()
 

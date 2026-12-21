@@ -1,13 +1,14 @@
 """Logo primary extraction and the one accent-family derivation used for every tenant.
 
 Sampling quantizes the image in OKLab and ignores transparent and near-neutral near-white or near-black
-pixels. Derivation starts from that one primary and only moves the accent family. Neutrals and the
-semantic status colors are not part of the result.
+pixels for the accent family. Plate analysis includes neutrals and estimates contrast from visible
+pixel colors. The accent family and logo plate leave semantic status colors untouched.
 """
 import math
 import re
 import struct
 import zlib
+from collections import Counter
 
 NEUTRAL_CHROMA = 0.04
 MIN_RATIO = 4.5
@@ -25,6 +26,7 @@ TOKEN_ORDER = (
     "tenant-tile", "tenant-initial",
 )
 _HEX = re.compile(r"#[0-9a-fA-F]{6}")
+PLATES = {"dark": "#000000", "light": "#ffffff"}
 _PNG = b"\x89PNG\r\n\x1a\n"
 
 
@@ -43,14 +45,22 @@ def contrast(foreground, background):
     return (lighter + 0.05) / (darker + 0.05)
 
 
-def extract_primary(data):
-    """Hex of the strongest non-neutral cluster, or NoUsableColor."""
+def _read_pixels(data):
     if not isinstance(data, (bytes, bytearray)):
         raise LogoImageError("That file is not a PNG logo.")
     if len(data) > MAX_BYTES:
         raise LogoImageError("That file is too large.")
+    return _png_pixels(data)
+
+
+def extract_primary(data):
+    """Hex of the strongest non-neutral cluster, or NoUsableColor."""
+    return _primary(_read_pixels(data))
+
+
+def _primary(pixels):
     samples = []
-    for red, green, blue, alpha in _png_pixels(data):
+    for red, green, blue, alpha in pixels:
         if alpha < 128:
             continue
         lab = _srgb_oklab(red, green, blue)
@@ -67,7 +77,53 @@ def extract_primary(data):
     return _hex(_oklch_srgb(*chosen))
 
 
-def derive(primary, *, empty_message=GRAY_MESSAGE):
+def analyze_logo(data):
+    pixels = _read_pixels(data)
+    return _primary(pixels), _plate_analysis(pixels)
+
+
+def analyze_plate(data):
+    return _plate_analysis(_read_pixels(data))
+
+
+def _plate_analysis(pixels):
+    # Quantize visible pixels so antialiasing and small color variations do not split a lettering color.
+    step = max(1, len(pixels) // 20000)
+    colors = Counter(pixel for pixel in pixels[::step] if pixel[3] >= 128)
+    if not colors:
+        visible = next((pixel for pixel in pixels if pixel[3] >= 128), None)
+        if visible is None:
+            raise LogoImageError("This logo has no visible lettering.")
+        colors[visible] = 1
+    buckets = Counter()
+    for color, count in colors.items():
+        buckets[tuple(channel // 16 for channel in color)] += count
+    dominant_bucket, _ = buckets.most_common(1)[0]
+    dominant = max(
+        (color for color in colors if tuple(channel // 16 for channel in color) == dominant_bucket),
+        key=colors.get,
+    )
+    total = colors.total()
+    ratios = {}
+    failures = {}
+    for name, value in PLATES.items():
+        background = _parse_hex(value)
+
+        def ratio(color):
+            alpha = color[3] / 255
+            visible = tuple(alpha * channel + (1 - alpha) * base for channel, base in zip(color, background))
+            return contrast(visible, background)
+
+        ratios[name] = ratio(dominant)
+        # Ignore isolated edge pixels, but check substantial secondary parts of the mark too.
+        low_contrast = sum(count for color, count in colors.items() if ratio(color) < MIN_RATIO)
+        failures[name] = ratios[name] < MIN_RATIO or low_contrast >= total * 0.10
+    recommended = max(ratios, key=ratios.get)
+    alternate = "light" if recommended == "dark" else "dark"
+    return {"recommended": recommended, "alternate": alternate, "failures": failures}
+
+
+def derive(primary, *, empty_message=GRAY_MESSAGE, plate="dark"):
     """Accent family for light and dark from one primary hex. The same function for every tenant."""
     red, green, blue = _parse_hex(primary)
     lightness, chroma, hue = _srgb_oklch(red, green, blue)
@@ -84,6 +140,7 @@ def derive(primary, *, empty_message=GRAY_MESSAGE):
     # tile to --accent (and a 46% dark derivative), which fails for a bright filled primary such
     # as jungleSTEM #8dc63f. The generated palette pins the badge to the filled-accent pair.
     light = {
+        "logo-plate": PLATES[plate],
         "accent": light_accent.css,
         "accent-hover": _hover(light_accent, light_surfaces, -0.08).css,
         "sel-bg": light_sel.css,
@@ -94,6 +151,7 @@ def derive(primary, *, empty_message=GRAY_MESSAGE):
         "tenant-initial": on_css,
     }
     dark = {
+        "logo-plate": PLATES[plate],
         "accent": dark_accent.css,
         "accent-hover": _hover(dark_accent, dark_surfaces, 0.06).css,
         "sel-bg": dark_sel.css,
@@ -107,6 +165,18 @@ def derive(primary, *, empty_message=GRAY_MESSAGE):
     _require_pairs(dark, dark_surfaces, on_fill)
     primary_hex = "#{:02x}{:02x}{:02x}".format(red, green, blue)
     return {"primary_hex": primary_hex, "light": light, "dark": dark, "css": theme_css(light, dark)}
+
+
+def plate_choice(tokens):
+    return next((name for name, value in PLATES.items() if value == tokens.get("logo-plate")), "dark")
+
+
+def plate_css(light, dark):
+    # The saved plate accompanies the tenant mark even when a stock accent pack is selected.
+    return (
+        f':root{{--logo-plate:{PLATES[plate_choice(light)]};}}'
+        f':root[data-theme="dark"]{{--logo-plate:{PLATES[plate_choice(dark)]};}}'
+    )
 
 
 def theme_css(light, dark):

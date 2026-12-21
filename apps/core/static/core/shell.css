@@ -386,7 +386,10 @@ details[open] > summary > .shell-chevron svg { transform: rotate(180deg); }
 .shell-search footer { padding: 8px 16px; color: var(--muted); }
 .shell-search footer { border-top: 1px solid var(--line); }
 .shell-search kbd { margin-inline-start: 8px; font-weight: 600; }
-/* The uploaded tenant logo (#211), under the nav and above Collapse. Shown only when #209 stored one. The image keeps its own colors and aspect. */
+/* The fixed footer slot keeps Collapse at the same height in both sidebar states. */
+.shell-sidebar-footer { flex: none; margin-block-start: auto; }
+.shell-sidebar-footer:has(.shell-tenant-logo) { --shell-logo-height: 68px; }
+[data-collapsed] .shell-sidebar-footer { padding-block-end: var(--shell-logo-height, 0px); }
 .shell-tenant-logo {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
@@ -394,6 +397,7 @@ details[open] > summary > .shell-chevron svg { transform: rotate(180deg); }
   align-items: center;
   flex: none;
   min-width: 0;
+  block-size: var(--shell-logo-height);
   padding: 4px 16px 8px;
 }
 .shell-tenant-logo img {

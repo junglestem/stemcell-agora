@@ -356,7 +356,10 @@ def _tenant_company(request, node_id):
 
 
 def _logo_body(derived, label, message):
-    return {"primary_hex": derived["primary_hex"], "css": derived["css"], "label": label, "message": message}
+    return {
+        "primary_hex": derived["primary_hex"], "css": derived["css"], "label": label, "message": message,
+        **{key: derived[key] for key in ("plate", "contrast", "plate_css") if key in derived},
+    }
 
 
 @tenant_scope
@@ -369,7 +372,9 @@ def company(request, node_id):
     return render(request, "console/company.html", base_context(
         request, company=node, label=logo_theme.theme_label(request.tenant),
         saved=row is not None,
-        logo_stored=logo_theme.stored_file(request.tenant) is not None,
+        logo_url=tenancy.tenant_logo(request.tenant),
+        logo_plate=logo_theme.saved_plate(row),
+        logo_contrast=logo_theme.saved_contrast(request.tenant),
         primary_hex=row["primary"] if row else "",
         theme_choices=logo_theme.choices(request.tenant),
     ))
@@ -448,10 +453,10 @@ def company_logo_save(request, node_id):
         return JsonResponse({"error": file_error}, status=400)
     try:
         if png is None:
-            primary = json.loads(request.body or b"{}").get("primary")
+            values = json.loads(request.body or b"{}")
         else:
-            primary = request.POST.get("primary")
-        derived = logo_theme.save_primary(request.tenant, primary, png)
+            values = request.POST
+        derived = logo_theme.save_primary(request.tenant, values.get("primary"), png, values.get("plate"))
     except NoUsableColor as exc:
         return JsonResponse({"error": str(exc)}, status=400)
     except LogoImageError as exc:

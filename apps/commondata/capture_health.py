@@ -34,7 +34,8 @@ CAPTURE_MODE_NOTE = (
     "An enabled integration reads as staging nothing when its latest settled run inserted no data "
     "observations. Poll-attempt rows are not data. History appended by a failed poll, or removed by "
     "retention, does not change that reading. It changes when a later settled run inserts data. "
-    "API status checks which configured datasets staged during the last polling interval. "
+    "API status checks which configured datasets staged during the last polling interval, "
+    "one collector wake, and the poll timeout. "
     "Consecutive failures and last success are the collector's own state."
 )
 CAPTURE_TOTALS_NOTE = (
@@ -179,13 +180,19 @@ def dataset_health(cursor, keys):
     Facts from one staging transaction share a staging time. A failed record in
     that transaction makes the dataset's latest cycle failed even if other records
     in that cycle succeeded. Staging time also covers backdated source observations.
+
+    A dataset stays fresh for its cadence, one collector wake, and the row's poll
+    timeout. The wake is the deployed Huey minute: the next poll cannot start until
+    a wake falls on or after ``due_at``, and ``staged_at`` is the insert clock after
+    that poll returns.
     """
+    from apps.commondata.collector.dispatch import DISPATCH_INTERVAL
     from apps.commondata.collector.pollers import REGISTRY
 
     if not keys:
         return {}
     cursor.execute("""
-        SELECT i.integration_key, i.settings, i.credential_env, i.cadence_seconds,
+        SELECT i.integration_key, i.settings, i.credential_env, i.cadence_seconds, i.timeout_seconds,
                ARRAY(SELECT name FROM public.collector_credential WHERE integration_key = i.integration_key),
                s.resolved_credential_names, COALESCE(s.consecutive_failures, 0)
         FROM public.collector_integration AS i
@@ -197,7 +204,7 @@ def dataset_health(cursor, keys):
     expected = {}
     failure_markers = {}
     requested = []
-    for key, document, declared, cadence, stored, resolved, _ in configurations:
+    for key, document, declared, cadence, timeout, stored, resolved, _ in configurations:
         poller = REGISTRY.get(key)
         catalog = getattr(poller, "expected_datasets", None)
         markers = getattr(poller, "FAILURE_MARKERS", {})
@@ -212,7 +219,9 @@ def dataset_health(cursor, keys):
             datasets = catalog(json.loads(document) if isinstance(document, str) else document, credentials)
         expected[key] = sorted(set(datasets))
         failure_markers[key] = markers
-        cutoff = now - timedelta(seconds=cadence)
+        # due_at is the tick that started the poll, plus cadence. The following wake
+        # can be a full minute later, and the poll then runs until its timeout.
+        cutoff = now - (timedelta(seconds=int(cadence) + int(timeout)) + DISPATCH_INTERVAL)
         reads = {*expected[key], *failure_markers[key].values(), "_attempt"}
         requested.extend((key, dataset, cutoff) for dataset in reads)
     if not requested:
@@ -242,7 +251,7 @@ def dataset_health(cursor, keys):
              for key, dataset, ever, latest, state, fresh in cursor.fetchall()}
     return {
         key: _dataset_status(key, expected[key], facts, failures, failure_markers[key])
-        for key, _, _, _, _, _, failures in configurations
+        for key, _, _, _, _, _, _, failures in configurations
     }
 
 

@@ -6,13 +6,19 @@ network read. A second tick that arrives while this one is still running does no
 poll. The lock ends when the database session ends, so a killed worker does not leave it held.
 """
 import os
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 from apps.commondata.collector.pollers import REGISTRY
 from apps.commondata.collector.schedule import cycle
 
 # Stable key for pg_try_advisory_lock. One collector dispatch at a time.
 LOCK_KEY = 118102
+
+# ``tasks.dispatch_due_polls`` is ``crontab(minute="*")``. Huey enqueues that
+# periodic task once a minute, so a row due just after a wake waits for the next
+# one. Dataset health keeps this gap in the freshness window. The web role
+# imports this module and does not import ``tasks``, which is what loads Huey.
+DISPATCH_INTERVAL = timedelta(minutes=1)
 
 
 def dispatch_due(connection, *, now=None, environ=None, registry=None, log=None, transport=None, sleep=None, prober=None, clock=None, completed=None):

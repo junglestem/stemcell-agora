@@ -1,6 +1,7 @@
 """Capture mode is stored and ignored by dispatch. Stats are a collector snapshot."""
 from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
+from unittest.mock import patch
 
 from django.core.exceptions import PermissionDenied
 from django.core.management import call_command
@@ -17,6 +18,7 @@ from apps.commondata.capture_health import (
     refresh_capture_stats,
     set_capture_mode,
 )
+from apps.commondata.collector.dispatch import DISPATCH_INTERVAL, dispatch_due
 from apps.commondata.collector.pollers import github, unifi_home
 from apps.commondata.collector.schedule import LOAD, cycle
 from apps.commondata.collector.stage import Outcome, Record, stage_records
@@ -547,3 +549,90 @@ class DatasetCoverageTests(TestCase):
         with connection.cursor() as cursor:
             cursor.execute("INSERT INTO collector_state (integration_key, consecutive_failures) VALUES ('github', 1)")
         self.assertEqual(_github()["badges"][0], _badge("api", "API", "Broken", "negative"))
+
+    def test_a_healthy_poll_stays_connected_across_the_minute_wake_and_breaks_when_a_cycle_is_missed(self):
+        """GitHub starts at 12:00:02 and stages at 12:00:03. Cadence 300 puts due at 12:05:02.
+
+        The 12:05:00 wake is early, so the next poll starts at 12:06:02 and may run until
+        the row's timeout before it stages. Both health surfaces read this coverage.
+        ``staged_at`` is the database insert clock, which this test's dispatch clock is not,
+        so each settled poll is stamped at one second after its tick.
+        """
+        start = datetime(2026, 12, 21, 12, 0, 2, tzinfo=timezone.utc)
+        completion = timedelta(seconds=1)
+        clock = {"now": start}
+        with connection.cursor() as cursor:
+            cursor.execute("UPDATE collector_integration SET enabled = false")
+            cursor.execute("""
+                UPDATE collector_integration SET enabled = true
+                WHERE integration_key = 'github'
+                RETURNING cadence_seconds, timeout_seconds
+            """)
+            cadence, timeout = cursor.fetchone()
+        self.assertEqual(DISPATCH_INTERVAL, timedelta(minutes=1))
+        self.assertEqual((cadence, timeout), (300, 30))
+
+        def poll(credentials, settings, **kwargs):
+            return Outcome([
+                Record(dataset, "one", {"ok": True}, scope={"account": "junglestem"})
+                for dataset in github.DATASETS
+            ])
+
+        def settled_runs():
+            with connection.cursor() as cursor:
+                cursor.execute("""
+                    SELECT count(*) FROM collector_run
+                    WHERE integration_key = 'github' AND outcome = 'settled'
+                """)
+                return cursor.fetchone()[0]
+
+        def dispatch_at(moment):
+            clock["now"] = moment
+            dispatch_due(connection, now=moment, environ={}, registry={"github": SimpleNamespace(poll=poll)})
+            with connection.cursor() as cursor:
+                cursor.execute("""
+                    UPDATE facts_fact AS fact SET staged_at = %s
+                    FROM facts_endpoint AS endpoint
+                    WHERE endpoint.id = fact.endpoint_id
+                      AND endpoint.integration_key = 'github'
+                      AND fact.observed_at = %s
+                """, [moment + completion, moment])
+
+        def expect(moment, badge, issues=()):
+            clock["now"] = moment
+            row = _github()
+            self.assertEqual(row["badges"][0], badge)
+            self.assertEqual(row["dataset_issues"], list(issues))
+
+        connected = _badge("api", "API", "Connected", "positive")
+        broken = _badge("api", "API", "Broken", "negative")
+        stale = [f"{dataset} (stale)" for dataset in sorted(github.DATASETS)]
+        with patch("apps.commondata.capture_health.utcnow", lambda: clock["now"]):
+            dispatch_at(start)
+            expect(start + completion, connected)
+            self.assertEqual(settled_runs(), 1)
+            with connection.cursor() as cursor:
+                cursor.execute("SELECT due_at FROM collector_state WHERE integration_key = 'github'")
+                self.assertEqual(cursor.fetchone()[0], start + timedelta(seconds=cadence))
+
+            early = datetime(2026, 12, 21, 12, 5, 0, tzinfo=timezone.utc)
+            clock["now"] = early
+            self.assertFalse(dispatch_due(
+                connection, now=early, environ={}, registry={"github": SimpleNamespace(poll=poll)},
+            ))
+            self.assertEqual(settled_runs(), 1)
+            # staged_at plus cadence, the old expiry, while the row is not due yet.
+            expect(datetime(2026, 12, 21, 12, 5, 3, tzinfo=timezone.utc), connected)
+
+            late = datetime(2026, 12, 21, 12, 6, 2, tzinfo=timezone.utc)
+            # The 12:06 wake has started the poll and it has not staged. Timeout is still open.
+            expect(late + timedelta(seconds=timeout - 1), connected)
+            dispatch_at(late)
+            expect(late + completion, connected)
+            self.assertEqual(settled_runs(), 2)
+
+            # Due again at 12:11:02. The 12:12:02 wake may run until the timeout. No third poll.
+            second_staged = late + completion
+            held = second_staged + timedelta(seconds=cadence + timeout) + DISPATCH_INTERVAL
+            expect(held, connected)
+            expect(held + timedelta(seconds=1), broken, stale)

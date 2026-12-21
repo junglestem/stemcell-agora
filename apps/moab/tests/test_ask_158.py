@@ -393,7 +393,7 @@ class AskReadTests(TestCase):
 
     def test_new_staged_reads_use_the_viewers_own_fact_grants(self):
         w = self.world
-        north_reader = member(w.olive, w.acme, "north@acme.example", (w.north, "department.operations.view"))
+        north_reader = member(w.olive, w.acme, "north@acme.example", (w.north, "department.finance.view"))
         no_grants = member(w.olive, w.acme, "ungranted@acme.example")
         # The catalog permits the north reader to query, but the fact view must still filter
         # each row. Stage both sites under one integration by moving the fixture's collector.
@@ -408,7 +408,7 @@ class AskReadTests(TestCase):
                     cursor.execute("UPDATE collector_integration SET org_node_id = %s WHERE integration_key = %s",
                                    [node.pk, key])
                 _stage(key, [record])
-            assign_integration_department(actor=w.olive, tenant=w.acme, integration_key=key, code="operations")
+            assign_integration_department(actor=w.olive, tenant=w.acme, integration_key=key, code="finance")
             field = "uptime" if key == "proxmox" else "latency_ms"
             with self._patched()[0], self._patched()[1], self._patched()[2], patch.object(
                 websites, "connections", {"moab_ro": connection},
@@ -417,6 +417,11 @@ class AskReadTests(TestCase):
                     with self.subTest(key=key, viewer=viewer.email):
                         result = integrations.get(key).read(entity, document_views.scope_for(viewer))
                         self.assertEqual(sorted(row[field] for row in result.rows), expected)
+
+            self.client.force_login(north_reader)
+            question, reply = self._exposure_ask(entity, [field])
+            answer = self._ask(question, key, reply).json()
+            self.assertEqual(answer["datasets"]["results"]["rows"], [{field: 10}])
 
     def test_home_assistant_ask_reads_staged_entity_states(self):
         _stage("homeassistant", [Record("state", "binary_sensor.hall", {

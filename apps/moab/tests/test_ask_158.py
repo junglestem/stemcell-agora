@@ -640,15 +640,9 @@ class AskReadTests(TestCase):
                         observed_policies.add(assisted)
                         if not assisted:
                             self.assertIn("Follow the user's query literally", system)
-                        model_reply = reply
-                        if assisted and key == "plaid":
-                            # Model #301's over-narrowed assisted answer. The
-                            # literal ask still reads the staged Plaid item.
-                            query = dict(reply["queries"][0], where=[
-                                {"field": "item_id", "op": "eq", "value": "unmatched-item"},
-                            ])
-                            model_reply = dict(reply, queries=[query])
-                        return Completion(json.dumps(model_reply), "test/model", 0, 0, 0, None)
+                        # One completion is the board (#310). Both modes return the
+                        # canonical Show data query; a planted empty filter is not the ask.
+                        return Completion(json.dumps(reply), "test/model", 0, 0, 0, None)
 
                     response = self._ask("Show data", key, reply, complete=complete)
                     self.assertEqual(response.status_code, 200, response.content)

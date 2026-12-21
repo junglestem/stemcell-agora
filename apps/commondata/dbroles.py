@@ -32,7 +32,7 @@ KERNEL = """
     core_loginattempt core_logotheme core_tenantlogo locations_location logs_logentry
     notifications_notificationevent notifications_notificationoptin
     oidc_clientprofile outbox_outboxmessage
-    rules_decisiondefinition tenancy_orgnode tenancy_tenant units_container units_pattern units_unit
+    rules_decisiondefinition tenant_department tenancy_orgnode tenancy_tenant units_container units_pattern units_unit
     workflow_processdefinition workflow_processinstance
 """.split()
 AUDIT = "access_auditentry breakglass_breakglassevent workflow_advancereceipt tenancy_tenantsettingversion".split()
@@ -92,6 +92,9 @@ def relation_grants(table):
     if table == "collector_integration":
         give("agora_app", *DML)
         give("agora_collector", "SELECT")
+    if table == "collector_credential":
+        give("agora_app", "SELECT", "INSERT", "UPDATE")
+        give("agora_collector", "SELECT", "INSERT", "DELETE")
     if table == "collector_capture_stat":
         give("agora_app", "SELECT", "INSERT", "UPDATE")
         give("agora_collector", *DML)
@@ -261,7 +264,7 @@ def verify_catalog(connection):
         required = {
             *KERNEL, *AUDIT, *REGISTRY, *CREDENTIALS, *CONTACTS, *FACTS, *COLLECTOR_STATE, *VIEWS,
             "django_migrations", "registry_device_seen", "collector_integration", "collector_capture_stat",
-            "collector_secret.oauth_token",
+            "collector_secret.oauth_token", "collector_credential",
             "telemetry_measurement", "control_endpoint", "control_command", "control_command_audit",
         }
         require(required <= names, f"Missing relations: {sorted(required - names)}")

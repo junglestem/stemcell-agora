@@ -99,7 +99,8 @@ def _row(entity: str, site: site_table.Site, value: dict) -> dict:
 
 
 def readable(scope):
-    return "moab_ro" in connections and bool(scope.operations_read_nodes)
+    return ("moab_ro" in connections and "websites" in scope.integration_keys
+            and bool(scope.operations_read_nodes))
 
 
 def read(entity, scope):

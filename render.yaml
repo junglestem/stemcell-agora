@@ -59,6 +59,8 @@ services:
       - fromGroup: agora-shared
       - key: AGORA_APP_DATABASE_URL # agora_app login
         sync: false
+      - key: COLLECTOR_VAULT_KEY # same bootstrap key as agora-collector
+        sync: false
       - key: MOAB_RO_DATABASE_URL
         sync: false
       - key: MOAB_APP_DATABASE_URL

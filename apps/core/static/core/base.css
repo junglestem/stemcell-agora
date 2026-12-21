@@ -77,6 +77,9 @@
   --elev-m1: 0 1px 2px var(--shadow-ink), 0 1px 3px var(--shadow-ink);
   --elev-m2: 0 2px 4px var(--shadow-ink), 0 4px 8px var(--shadow-ink);
   --elev-m3: 0 4px 8px var(--shadow-ink), 0 12px 24px var(--shadow-ink);
+  /* The Analytics dialog and chart tooltip, kept as the jungleSTEM and logo shadows. */
+  --elev-dialog: 0 18px 50px rgba(0,0,0,.28);
+  --elev-tooltip: 0 8px 20px var(--shadow-ink);
   /* Spacing steps. The rem steps are the board and panel lengths already in use. */
   --space-2: 2px; --space-4: 4px; --space-6: 6px; --space-8: 8px; --space-10: 10px; --space-12: 12px;
   --space-16: 16px; --space-20: 20px; --space-24: 24px; --space-32: 32px;
@@ -106,6 +109,8 @@
   --shadow-raise: var(--elev-raise);
   --shadow-board: var(--elev-0);
   --shadow-ask: var(--elev-ask);
+  --shadow-dialog: var(--elev-dialog);
+  --shadow-tooltip: var(--elev-tooltip);
   --font-ui: var(--font-inter);
   --pad-button-y: var(--space-8);
   --pad-button-x: var(--space-16);
@@ -265,6 +270,8 @@ input:focus-visible, select:focus-visible, textarea:focus-visible { border-color
   --shadow-raise: var(--elev-raise);
   --shadow-board: var(--elev-0);
   --shadow-ask: var(--elev-ask);
+  --shadow-dialog: var(--elev-dialog);
+  --shadow-tooltip: var(--elev-tooltip);
   --font-ui: var(--font-inter);
   --pad-button-y: var(--space-8);
   --pad-button-x: var(--space-16);
@@ -320,6 +327,8 @@ input:focus-visible, select:focus-visible, textarea:focus-visible { border-color
   --shadow-raise: var(--elev-raise);
   --shadow-board: var(--elev-0);
   --shadow-ask: var(--elev-ask);
+  --shadow-dialog: var(--elev-dialog);
+  --shadow-tooltip: var(--elev-tooltip);
   --font-ui: var(--font-inter);
   --pad-button-y: var(--space-8);
   --pad-button-x: var(--space-16);
@@ -384,6 +393,8 @@ input:focus-visible, select:focus-visible, textarea:focus-visible { border-color
   --shadow-raise: var(--elev-0);
   --shadow-board: var(--elev-0);
   --shadow-ask: var(--elev-0);
+  --shadow-dialog: var(--elev-0);
+  --shadow-tooltip: var(--elev-0);
   --font-ui: var(--font-console);
   --pad-button-y: var(--space-4);
   --pad-button-x: var(--space-10);
@@ -443,6 +454,8 @@ input:focus-visible, select:focus-visible, textarea:focus-visible { border-color
   --shadow-raise: var(--elev-0);
   --shadow-board: var(--elev-0);
   --shadow-ask: var(--elev-0);
+  --shadow-dialog: var(--elev-0);
+  --shadow-tooltip: var(--elev-0);
   --font-ui: var(--font-console);
   --pad-button-y: var(--space-4);
   --pad-button-x: var(--space-10);
@@ -505,6 +518,8 @@ input:focus-visible, select:focus-visible, textarea:focus-visible { border-color
   --shadow-raise: var(--elev-m2);
   --shadow-board: var(--elev-m1);
   --shadow-ask: var(--elev-m2);
+  --shadow-dialog: var(--elev-m3);
+  --shadow-tooltip: var(--elev-m2);
   --font-ui: var(--font-system);
   --pad-button-y: var(--space-12);
   --pad-button-x: var(--space-20);
@@ -564,6 +579,8 @@ input:focus-visible, select:focus-visible, textarea:focus-visible { border-color
   --shadow-raise: var(--elev-m2);
   --shadow-board: var(--elev-m1);
   --shadow-ask: var(--elev-m2);
+  --shadow-dialog: var(--elev-m3);
+  --shadow-tooltip: var(--elev-m2);
   --font-ui: var(--font-system);
   --pad-button-y: var(--space-12);
   --pad-button-x: var(--space-20);
@@ -635,6 +652,8 @@ input:focus-visible, select:focus-visible, textarea:focus-visible { border-color
   --shadow-raise: var(--elev-raise);
   --shadow-board: var(--elev-0);
   --shadow-ask: var(--elev-ask);
+  --shadow-dialog: var(--elev-dialog);
+  --shadow-tooltip: var(--elev-tooltip);
   --font-ui: var(--font-inter);
   --pad-button-y: var(--space-8);
   --pad-button-x: var(--space-16);
@@ -702,6 +721,8 @@ input:focus-visible, select:focus-visible, textarea:focus-visible { border-color
   --shadow-raise: var(--elev-raise);
   --shadow-board: var(--elev-0);
   --shadow-ask: var(--elev-ask);
+  --shadow-dialog: var(--elev-dialog);
+  --shadow-tooltip: var(--elev-tooltip);
   --font-ui: var(--font-inter);
   --pad-button-y: var(--space-8);
   --pad-button-x: var(--space-16);

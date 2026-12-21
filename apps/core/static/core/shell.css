@@ -44,6 +44,8 @@
   --elev-m1: 0 1px 2px var(--shadow-ink), 0 1px 3px var(--shadow-ink);
   --elev-m2: 0 2px 4px var(--shadow-ink), 0 4px 8px var(--shadow-ink);
   --elev-m3: 0 4px 8px var(--shadow-ink), 0 12px 24px var(--shadow-ink);
+  --elev-dialog: 0 18px 50px rgba(0,0,0,.28);
+  --elev-tooltip: 0 8px 20px var(--shadow-ink);
   --shadow-card: var(--elev-1);
   --shadow-button: var(--elev-button);
   --shadow-overlay: var(--elev-2);
@@ -52,6 +54,8 @@
   --shadow-raise: var(--elev-raise);
   --shadow-board: var(--elev-0);
   --shadow-ask: var(--elev-ask);
+  --shadow-dialog: var(--elev-dialog);
+  --shadow-tooltip: var(--elev-tooltip);
   --card-shadow: var(--shadow-card);
   --button-shadow: var(--shadow-button);
   /* Person tile stays pale in every theme. Its hue is the active accent; the tenant tile keeps the accent fill. */

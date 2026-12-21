@@ -18,7 +18,8 @@
   --warning-surface: #fff0e0;
   --shadow-ink: rgba(8, 19, 30, .08);
   --button-shadow-ink: rgba(8, 19, 30, .04);
-  --empty-state-badge-shadow:
+  /* Light signed-in badge. More specific than the two-drop restatement below. */
+  --elev-badge:
     inset 0 1px 0 #ffffff,
     inset 0 -6px 10px rgba(230, 230, 255, .4),
     0 1px 2px rgba(4, 60, 103, .12),
@@ -46,6 +47,7 @@
   --elev-m3: 0 4px 8px var(--shadow-ink), 0 12px 24px var(--shadow-ink);
   --elev-dialog: 0 18px 50px rgba(0,0,0,.28);
   --elev-tooltip: 0 8px 20px var(--shadow-ink);
+  --elev-badge: 0 1px 2px var(--shadow-ink), 0 8px 16px var(--shadow-ink);
   --shadow-card: var(--elev-1);
   --shadow-button: var(--elev-button);
   --shadow-overlay: var(--elev-2);
@@ -56,6 +58,7 @@
   --shadow-ask: var(--elev-ask);
   --shadow-dialog: var(--elev-dialog);
   --shadow-tooltip: var(--elev-tooltip);
+  --shadow-badge: var(--elev-badge);
   --card-shadow: var(--shadow-card);
   --button-shadow: var(--shadow-button);
   /* Person tile stays pale in every theme. Its hue is the active accent; the tenant tile keeps the accent fill. */
@@ -1033,7 +1036,7 @@ details.list-create > summary::-webkit-details-marker { display: none; }
   border-radius: var(--radius-round);
   background: var(--bubble);
   color: var(--muted);
-  box-shadow: var(--empty-state-badge-shadow, 0 1px 2px var(--shadow-ink), 0 8px 16px var(--shadow-ink));
+  box-shadow: var(--shadow-badge);
 }
 .empty-state[hidden] { display: none; }
 .empty-state-badge svg { width: 24px; height: 24px; }

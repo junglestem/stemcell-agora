@@ -47,6 +47,7 @@ RADIUS_ROLES = frozenset({
 ELEVATION_ROLES = frozenset({
     "shadow-card", "shadow-button", "shadow-overlay", "shadow-pop", "shadow-drawer",
     "shadow-raise", "shadow-board", "shadow-ask", "shadow-dialog", "shadow-tooltip",
+    "shadow-badge",
 })
 DENSITY_ROLES = frozenset({
     "pad-button-y", "pad-button-x", "pad-compact-y", "pad-compact-x", "pad-field-y", "pad-field-x",
@@ -62,7 +63,7 @@ RADIUS_STEPS = frozenset({
 })
 ELEVATION_STEPS = frozenset({
     "elev-0", "elev-1", "elev-2", "elev-3", "elev-4", "elev-button", "elev-raise", "elev-ask",
-    "elev-m1", "elev-m2", "elev-m3", "elev-dialog", "elev-tooltip",
+    "elev-m1", "elev-m2", "elev-m3", "elev-dialog", "elev-tooltip", "elev-badge",
 })
 SPACE_STEPS = frozenset({
     "space-2", "space-4", "space-6", "space-8", "space-10", "space-12", "space-16", "space-20",

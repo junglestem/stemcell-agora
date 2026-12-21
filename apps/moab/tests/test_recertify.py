@@ -151,9 +151,12 @@ class RecertifyTests(TestCase):
             seen.append("## Enrichment\n" in messages[0]["content"])
             return _complete(messages)
 
+        _save_preferences(self.world.olive, {"smart_board": False})
+        preferences = _stored(self.world.olive)
+        self.assertIsNone(smart_board.generation_policy(self.world.olive))
         before = self._facts()
         prompt = smart_board.generation_policy(self.world.olive, assisted=True)
-        self.assertIsNone(_stored(self.world.olive))
+        self.assertEqual(_stored(self.world.olive), preferences)
         report, policies = self._run(complete)
         text = render(report)
         names = {check.name: check for check in report.rows[0].checks}
@@ -172,7 +175,7 @@ class RecertifyTests(TestCase):
         self.assertEqual(report.owner_email, self.world.olive.email)
         self.assertTrue(report.rows[0].certified, text)
         self.assertEqual(self._facts(), before)
-        self.assertIsNone(_stored(self.world.olive))
+        self.assertEqual(_stored(self.world.olive), preferences)
         self.assertIn("| github | PASS | PASS | PASS | PASS | CERTIFIED |", text)
         self.assertIn("Latest capture", text)
         self.assertNotIn("none", text.split("Latest capture", 1)[1].split(".", 1)[0])
@@ -184,7 +187,7 @@ class RecertifyTests(TestCase):
         ):
             call_command("recertify_integrations", stdout=out)
         self.assertIn("| github | PASS | PASS | PASS | PASS | CERTIFIED |", out.getvalue())
-        self.assertIsNone(_stored(self.world.olive))
+        self.assertEqual(_stored(self.world.olive), preferences)
 
     def test_no_staged_rows_fail_the_staging_check(self):
         report, _policies = self._run(lambda messages: _complete(messages))
@@ -259,34 +262,21 @@ class RecertifyTests(TestCase):
         self.assertFalse(names["assisted"].passed)
         self.assertEqual(_stored(self.world.olive), before)
 
-    def test_a_literal_fallback_cannot_produce_an_assisted_pass(self):
+    def test_no_policy_leaves_assisted_unexercised(self):
         _stage("github", _github_records())
-        tenancy.setting_versions(tenancy.deployment_tenant(), tenancy.SMART_BOARD_POLICY).update(
-            text=json.dumps({"profile": "lang", "template": "board", "version": 1}),
-        )
-        _save_preferences(self.world.olive, {"theme": "dark", "smart_board": True})
-        before = _stored(self.world.olive)
-        self.assertIsNone(smart_board.generation_policy(self.world.olive, assisted=True))
-
-        report, policies = self._run(lambda messages: _complete(messages))
-        names = {check.name: check for check in report.rows[0].checks}
+        versions = tenancy.setting_versions(tenancy.deployment_tenant(), tenancy.SMART_BOARD_POLICY)
+        with patch.object(tenancy, "setting_versions", return_value=versions.none()):
+            report, policies = self._run(_complete)
+        row, = report.rows
+        assisted = next(check for check in row.checks if check.name == "assisted")
+        self.assertEqual(policies, [None])
+        self.assertIsNone(assisted.passed)
+        self.assertFalse(row.certified)
+        self.assertEqual(report.failed, 0)
         text = render(report)
-        assisted_line = next(line for line in text.splitlines() if line.startswith("- assisted:"))
-
-        self.assertEqual(policies, [None, None])
-        self.assertTrue(names["literal"].passed, names["literal"].evidence)
-        self.assertGreater(names["assisted"].evidence["rows"], 0)
-        self.assertEqual(names["assisted"].evidence["policy_source"], "literal")
-        self.assertEqual(names["assisted"].evidence["policy_id"], "literal")
-        self.assertFalse(names["assisted"].evidence["policy_applied"])
-        self.assertFalse(names["assisted"].evidence["smart_board"])
-        self.assertFalse(names["assisted"].passed)
-        self.assertFalse(report.rows[0].certified)
-        self.assertIn("FAIL", assisted_line)
-        self.assertIn("Smart Board off", assisted_line)
-        self.assertIn("Policy literal", assisted_line)
-        self.assertNotIn("Smart Board on", text)
-        self.assertEqual(_stored(self.world.olive), before)
+        self.assertIn("| github | PASS | PASS | NOT EXERCISED | PASS | INCOMPLETE |", text)
+        self.assertIn("- assisted: NOT EXERCISED. No policy configured", text)
+        self.assertIn("Certified 0 of 1.", text)
 
     def test_an_enrichment_failure_after_literal_rows_cannot_produce_an_assisted_pass(self):
         _stage("github", _github_records())
@@ -315,14 +305,13 @@ class RecertifyTests(TestCase):
         self.assertEqual(names["assisted"].evidence["policy_source"], "literal")
         self.assertEqual(names["assisted"].evidence["policy_id"], _policy_id(prompt))
         self.assertFalse(names["assisted"].evidence["policy_applied"])
-        self.assertFalse(names["assisted"].evidence["smart_board"])
+        self.assertTrue(names["assisted"].evidence["smart_board"])
         self.assertFalse(names["assisted"].passed)
         self.assertFalse(report.rows[0].certified)
         self.assertIn("| github | PASS | PASS | FAIL | PASS | FAIL |", text)
         self.assertIn("FAIL", assisted_line)
-        self.assertIn("Smart Board off", assisted_line)
-        self.assertIn("Policy literal", assisted_line)
-        self.assertNotIn("Smart Board on", text)
+        self.assertIn("Smart Board on", assisted_line)
+        self.assertIn(f"Policy assist {_policy_id(prompt)} (enrichment not applied)", assisted_line)
         self.assertEqual(_stored(self.world.olive), before)
 
         out = StringIO()

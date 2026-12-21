@@ -10,6 +10,10 @@
   const input = document.getElementById("logo-input");
   const results = document.getElementById("logo-results");
   const preview = document.getElementById("logo-preview");
+  const plate = document.getElementById("company-logo-plate");
+  const image = document.getElementById("company-logo-image");
+  const plateChoice = document.getElementById("logo-plate-choice");
+  const contrastNotice = document.getElementById("logo-contrast-notice");
   const primary = document.getElementById("logo-primary");
   const save = document.getElementById("logo-save");
   const remove = document.getElementById("logo-remove");
@@ -21,6 +25,33 @@
   let open = false;
   let savedPrimary = "";
   let savedCss = "";
+  let savedLogo = image.getAttribute("src") || "";
+  let savedPlate = plateChoice.value;
+  let savedContrast = JSON.parse(document.getElementById("logo-saved-contrast").textContent);
+  let objectUrl = "";
+
+  function showMark(src) {
+    if (objectUrl) URL.revokeObjectURL(objectUrl);
+    objectUrl = src instanceof File ? URL.createObjectURL(src) : "";
+    if (src) image.src = objectUrl || src;
+    else image.removeAttribute("src");
+    plate.hidden = !src;
+  }
+
+  function showPlate() {
+    plate.dataset.plate = plateChoice.value;
+    const analysis = ready?.contrast;
+    contrastNotice.hidden = !analysis?.failures[analysis.recommended];
+    if (!contrastNotice.hidden) {
+      const alternate = analysis.failures[analysis.alternate]
+        ? "The alternate also has low contrast. Preview either plate before saving."
+        : "Try the " + analysis.alternate + " plate.";
+      contrastNotice.textContent = "The generated " + analysis.recommended
+        + " plate has low logo contrast in light and dark modes. " + alternate;
+    }
+  }
+
+  plateChoice.addEventListener("change", () => showPlate());
 
   function line(text, tone) {
     results.replaceChildren();
@@ -85,7 +116,9 @@
   }
 
   function accept(data, file) {
-    ready = { primary: data.primary_hex, file: file || null };
+    ready = { primary: data.primary_hex, file, contrast: data.contrast ?? ready?.contrast };
+    if (data.plate) plateChoice.value = data.plate;
+    showPlate();
     show(data);
   }
 
@@ -104,24 +137,40 @@
     return logo;
   }
 
-  function showSidebarLogo(value) {
+  function showSidebarLogo(src) {
     // The shell omits .shell-tenant-logo until a file is stored. The first save inserts that same mark.
-    const src = sidebarLogoSrc(value);
     const collapse = document.getElementById("shell-collapse");
     if (!src || !collapse) return;
     let mark = document.querySelector(".shell-sidebar .shell-tenant-logo");
-    let image = mark && mark.querySelector("img");
-    if (!image) {
+    let logoImage = mark && mark.querySelector("img");
+    if (!logoImage) {
       mark = document.createElement("div");
-      mark.className = "shell-tenant-logo";
-      image = document.createElement("img");
+      mark.className = "shell-tenant-logo logo-plate";
+      logoImage = document.createElement("img");
       const name = document.querySelector(".shell-account strong");
       const label = name && name.textContent.trim();
-      image.alt = label ? label + " logo" : "logo";
-      mark.appendChild(image);
-      collapse.before(mark);
+      logoImage.alt = label ? label + " logo" : "logo";
+      mark.appendChild(logoImage);
+      collapse.after(mark);
     }
-    image.src = src;
+    logoImage.src = src;
+  }
+
+  function rememberSave(data) {
+    remove.hidden = false;
+    rememberSaved(data.primary_hex, data.css);
+    offerLogo(data.label);
+    savedLogo = sidebarLogoSrc(data.logo);
+    savedPlate = data.plate;
+    savedContrast = data.contrast;
+    let style = document.getElementById("logo-plate-tokens");
+    if (!style) {
+      style = document.createElement("style");
+      style.id = "logo-plate-tokens";
+      document.head.appendChild(style);
+    }
+    style.textContent = data.plate_css;
+    showSidebarLogo(savedLogo);
   }
 
   function clearSidebarLogo() {
@@ -156,6 +205,7 @@
     if (!current(id)) return;
     if (!result) { line("The upload could not be sent.", "error"); setPicker(false); return; }
     if (!result.ok) { line(result.data.error || "The upload failed.", "error"); setPicker(false); return; }
+    showMark(file);
     accept(result.data, file);
   }
 
@@ -203,29 +253,26 @@
       if (shot.file) {
         const form = new FormData();
         form.append("primary", shot.primary);
+        form.append("plate", plateChoice.value);
         form.append("file", shot.file, shot.file.name || "logo.png");
         result = await post(panel.dataset.save, form);
       } else {
-        result = await post(panel.dataset.save, { primary: shot.primary });
+        result = await post(panel.dataset.save, { primary: shot.primary, plate: plateChoice.value });
       }
     } catch (error) { /* offline */ }
     if (!current(id) || ready !== shot) {
       if (result && result.ok) {
-        remove.hidden = false;
-        rememberSaved(result.data.primary_hex, result.data.css);
-        offerLogo(result.data.label);
-        showSidebarLogo(result.data.logo);
+        rememberSave(result.data);
         if (!open) restoreRow.hidden = false;
       }
       return;
     }
     if (!result) { line("The save could not be sent.", "error"); return; }
     if (!result.ok) { line(result.data.error || "Nothing was saved.", "error"); return; }
-    remove.hidden = false;
-    rememberSaved(result.data.primary_hex, result.data.css);
-    offerLogo(result.data.label);
-    showSidebarLogo(result.data.logo);
-    ready = { primary: result.data.primary_hex, file: shot.file };
+    rememberSave(result.data);
+    showMark(savedLogo);
+    ready = { primary: result.data.primary_hex, file: null, contrast: savedContrast };
+    showPlate();
     if (primary.value.toLowerCase() === ready.primary.toLowerCase()) show(result.data);
     else line(result.data.message, "ok");
     bindSave();
@@ -234,7 +281,10 @@
   restore.addEventListener("click", () => {
     if (!savedPrimary) return;
     begin();
-    ready = { primary: savedPrimary, file: null };
+    ready = { primary: savedPrimary, file: null, contrast: savedContrast };
+    plateChoice.value = savedPlate;
+    showMark(savedLogo);
+    showPlate();
     primary.value = savedPrimary;
     if (savedCss) apply(savedCss);
     setPicker(true);
@@ -247,6 +297,7 @@
     if (!result) { line("The removal could not be sent.", "error"); return; }
     if (!result.ok) { line(result.data.error || "Nothing was removed.", "error"); return; }
     if (result.data.removed) clearSidebarLogo();
+    document.getElementById("logo-plate-tokens")?.remove();
     document.getElementById("logo-theme")?.remove();
     document.getElementById("logo-theme-preview")?.remove();
     const root = document.documentElement;
@@ -260,13 +311,17 @@
     remove.hidden = true;
     savedPrimary = "";
     savedCss = "";
+    savedLogo = "";
+    savedContrast = null;
+    showMark("");
     ready = null;
     setPicker(false);
     line(result.data.message, "ok");
   });
 
   if (!preview.hidden && primary.value) {
-    ready = { primary: primary.value, file: null };
+    ready = { primary: primary.value, file: null, contrast: savedContrast };
+    showPlate();
     rememberSaved(primary.value, document.getElementById("logo-theme")?.textContent || "");
     setPicker(true);
   } else setPicker(false);

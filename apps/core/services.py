@@ -17,8 +17,13 @@ from apps.core.logo_color import (
     MAX_BYTES,
     LogoImageError,
     NoUsableColor,
+    analyze_logo,
+    analyze_plate,
     derive,
     extract_primary,
+    plate_choice,
+    plate_css,
+    PLATES,
     theme_css,
     theme_label,
 )

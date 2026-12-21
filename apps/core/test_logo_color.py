@@ -6,7 +6,7 @@ from pathlib import Path
 from django.test import SimpleTestCase
 
 from apps.core.logo_color import (
-    LOGO_MESSAGE, MIN_RATIO, NoUsableColor, contrast, derive, extract_primary, theme_css, theme_label,
+    LOGO_MESSAGE, MIN_RATIO, NoUsableColor, analyze_logo, contrast, derive, extract_primary, theme_css, theme_label,
 )
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -87,9 +87,13 @@ class LogoColorTests(SimpleTestCase):
 
     def test_the_junglestem_logo_is_the_brand_green_family(self):
         data = (ROOT / "apps/core/static/core/img/junglestem-logo.png").read_bytes()
-        primary = extract_primary(data)
+        primary, plate = analyze_logo(data)
         self.assertEqual(primary, "#8dc63f")
-        derived = derive(primary)
+        self.assertEqual(plate["recommended"], "dark")
+        self.assertFalse(plate["failures"]["dark"])
+        derived = derive(primary, plate=plate["recommended"])
+        self.assertEqual(derived["light"]["logo-plate"], "#000000")
+        self.assertEqual(derived["dark"]["logo-plate"], "#000000")
         self.assertGreater(hue_of(primary), 110)
         self.assertLess(hue_of(primary), 150)
         self._passes(derived)

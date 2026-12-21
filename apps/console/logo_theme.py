@@ -31,7 +31,11 @@ def deployment_has_logo_theme():
 
 def preview_file(data):
     """Tokens for an upload. Nothing is written."""
-    return core.derive(core.extract_primary(data), empty_message=core.LOGO_MESSAGE)
+    primary, analysis = core.analyze_logo(data)
+    return {
+        **core.derive(primary, empty_message=core.LOGO_MESSAGE, plate=analysis["recommended"]),
+        "plate": analysis["recommended"], "contrast": analysis,
+    }
 
 
 def preview_primary(primary):
@@ -39,13 +43,37 @@ def preview_primary(primary):
     return core.derive(primary, empty_message=core.GRAY_MESSAGE)
 
 
-def save_primary(tenant, primary, png=None):
+def save_primary(tenant, primary, png=None, plate=None):
     """Replace the tenant's one generated theme. When `png` is the accepted logo, store that file with it."""
     if png is not None:
-        core.extract_primary(png)
-    derived = core.derive(primary, empty_message=core.GRAY_MESSAGE)
+        _, analysis = core.analyze_logo(png)
+    else:
+        analysis = saved_contrast(tenant)
+    if plate is None:
+        row = saved(tenant) if png is None else None
+        plate = core.plate_choice(row["light"]) if row else (analysis or {}).get("recommended", "dark")
+    if not isinstance(plate, str) or plate not in core.PLATES:
+        raise LogoImageError("Choose a light or dark logo plate.")
+    derived = core.derive(primary, empty_message=core.GRAY_MESSAGE, plate=plate)
     core.save_generated_logo(tenant, derived["primary_hex"], derived["light"], derived["dark"], png)
-    return derived
+    return {
+        **derived, "plate": plate, "contrast": analysis,
+        "plate_css": core.plate_css(derived["light"], derived["dark"]),
+    }
+
+
+def saved_contrast(tenant):
+    png = stored_file(tenant)
+    if png:
+        try:
+            return core.analyze_plate(png)
+        except LogoImageError:
+            return None
+    return None
+
+
+def saved_plate(row):
+    return core.plate_choice(row["light"]) if row else "dark"
 
 
 def remove(tenant):

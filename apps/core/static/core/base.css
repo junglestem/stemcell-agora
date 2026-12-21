@@ -17,6 +17,7 @@
 /* Color roles and shape roles for the shared interface. A pack assigns shape roles to the steps
    below. It does not write its own lengths, shadows, or font stacks. */
 :root {
+  --logo-plate: #000000; /* Shared stock default across accent packs. */
   --primary-button-radius: var(--radius-button);
   /* Plaid measured type scale, size / line-height. Dense product text is 14/20. */
   --type-12: 12px; --leading-12: 16px;
@@ -142,6 +143,7 @@
   --pad-board-cell-x: var(--space-5rem);
 }
 :root[data-theme="dark"] {
+  --logo-plate: #000000;
   color-scheme: dark;
   --bg: oklch(17% .013 258);
   --panel: oklch(21% .015 258);
@@ -176,6 +178,11 @@ button:hover { border-color:var(--accent); }
 button.primary { border-radius:var(--primary-button-radius); background:var(--accent-fill); color:var(--on-accent); border-color:var(--accent-fill); }
 button.primary:hover { background:var(--accent-fill-hover); border-color:var(--accent-fill-hover); }
 
+.logo-plate { background: var(--logo-plate); }
+.logo-plate[data-plate="dark"] { --logo-plate: #000000; }
+.logo-plate[data-plate="light"] { --logo-plate: #ffffff; }
+#company-logo-plate { width: fit-content; max-width: 100%; padding: 8px 16px; }
+#company-logo-plate img { display: block; max-width: 100%; max-height: 80px; object-fit: contain; }
 .logo-dark { display:none; }
 @media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) .logo-dark { display:inline; } :root:not([data-theme="light"]) .logo-light { display:none; } }
 :root[data-theme="dark"] .logo-dark { display:inline; }

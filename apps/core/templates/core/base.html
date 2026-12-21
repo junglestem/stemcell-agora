@@ -11,6 +11,7 @@
   {% block head %}{% endblock %}
   <link rel="stylesheet" href="{% static 'core/base.css' %}">
   <link rel="stylesheet" href="{% static 'core/shell.css' %}">
+  {% if logo_plate_css %}<style id="logo-plate-tokens">{{ logo_plate_css|safe }}</style>{% endif %}
   {% if logo_theme_css %}<style id="logo-theme">{{ logo_theme_css|safe }}</style>{% endif %}
   <script src="{% static 'core/vendor/htmx.min.js' %}" defer></script>
   <script src="{% static 'core/local-time.js' %}" defer></script>

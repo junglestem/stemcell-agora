@@ -92,6 +92,7 @@ EXPOSURE_CASES = (
          "item": ("item", {"item_id": "item-1", "institution_id": "ins_1"}),
      }),
     ("square", {"SQUARE_ACCESS_TOKEN": "test-token"}, {"SQUARE_ENVIRONMENT": "sandbox"}, {}, {
+        "/v2/locations": {"locations": []},
         "/v2/customers": {"customers": [{"id": "cust-1", "given_name": "Jane", "email_address": "private@test"}]},
         "/v2/payments": {"payments": []},
         "/v2/subscriptions/search": {"subscriptions": []},

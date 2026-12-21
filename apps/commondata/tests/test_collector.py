@@ -1152,14 +1152,24 @@ def _prism_handler(method, url, kwargs):
     raise AssertionError(url)
 
 
+def _square_rows(kwargs, key, home, guest):
+    rows = [home, guest]
+    location = (kwargs.get("params") or {}).get("location_id")
+    if location:
+        rows = [row for row in rows if row["location_id"] == location]
+    return 200, {key: rows}, None
+
+
 def _square_handler(method, url, kwargs):
+    if url.endswith("/v2/locations"):
+        return 200, {"locations": [{"id": "LOC1"}, {"id": "LOC2"}]}, None
     if url.endswith("/v2/customers"):
         return 200, {"customers": [{"id": "cust-1", "email_address": "a@example.test"}]}, None
     if url.endswith("/v2/payments"):
-        return 200, {"payments": [
+        return _square_rows(kwargs, "payments",
             {"id": "pay-home", "location_id": "LOC1", "amount_money": {"amount": 100, "currency": "USD"}},
             {"id": "pay-guest", "location_id": "LOC2", "amount_money": {"amount": 200, "currency": "USD"}},
-        ]}, None
+        )
     if url.endswith("/v2/orders/search"):
         wanted = set(kwargs["json"]["location_ids"])
         orders = []
@@ -1176,10 +1186,10 @@ def _square_handler(method, url, kwargs):
     if url.endswith("/v2/bank-accounts"):
         return 200, {"bank_accounts": [{"id": "ba-1", "account_number_suffix": "12"}]}, None
     if url.endswith("/v2/payouts"):
-        return 200, {"payouts": [
+        return _square_rows(kwargs, "payouts",
             {"id": "po-home", "location_id": "LOC1"},
             {"id": "po-guest", "location_id": "LOC2"},
-        ]}, None
+        )
     raise AssertionError(url)
 
 

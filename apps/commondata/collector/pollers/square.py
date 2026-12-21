@@ -1,10 +1,17 @@
 """Read-only Square poll. GET lists and two POST searches. The demo twin is not polled.
 
-Payments, orders, and payouts keep the adapter's 30-day request window. Each returned object is staged whole.
-A payment, order, subscription, or payout declares its ``location_id`` as the site. An object that
-names no location stays untagged. A location-scoped object with no location is rejected.
+List payments and list payouts treat an omitted ``begin_time`` as now minus one year, and an
+omitted ``location_id`` as the seller's main location. Search orders will not run without
+location ids. None of those defaults is an owner-recorded intake subset. This poll reads every
+location ``/v2/locations`` returns, including inactive ones, and asks each location for payments
+and payouts from ``OPEN_BEGIN`` through now (an omitted ``end_time``). Orders are searched for
+those same ids, in chunks of ten, with no date filter. Customers, subscriptions, and bank
+accounts stay unfiltered merchant lists. Hitting the page cap raises ``PollError("too_many")``
+instead of returning a partial catalog.
+
+A payment, order, subscription, or payout declares its ``location_id`` as the site. An object
+that names no location stays untagged. A location-scoped object with no location is rejected.
 """
-from datetime import timedelta
 
 from apps.commondata.collector.errors import PollError
 from apps.commondata.collector.http import status_error
@@ -18,7 +25,8 @@ PAGE_SIZE = 100
 SEARCH_PAGE_SIZE = 500
 LOCATIONS_PER_SEARCH = 10
 MAX_PAGES = 500
-WINDOW_DAYS = 30
+# Earlier than any Square payment. Sent so the list endpoints do not apply their one-year default.
+OPEN_BEGIN = "1970-01-01T00:00:00Z"
 CUSTOMERS_DATASET = "customers"
 PAYMENTS_DATASET = "payments"
 ORDERS_DATASET = "orders"
@@ -51,28 +59,59 @@ def poll(credentials, settings, *, now, timeout, state_cursor, http, sleep=None,
         "Accept": "application/json",
         "Content-Type": "application/json",
     }
-    stamp = lambda moment: moment.strftime("%Y-%m-%dT%H:%M:%SZ")
-    since = now - timedelta(days=WINDOW_DAYS)
+    locations = _location_ids(http, host, headers)
+    history = {"begin_time": OPEN_BEGIN, "sort_order": "ASC", "limit": PAGE_SIZE}
     records = []
     records += _pages(http, host, headers, "GET", "/v2/customers", CUSTOMERS_DATASET, params={"limit": PAGE_SIZE})
-    payments = _pages(http, host, headers, "GET", "/v2/payments", PAYMENTS_DATASET, params={
-        "begin_time": stamp(since), "end_time": stamp(now), "sort_order": "ASC", "limit": PAGE_SIZE,
-    })
-    records += payments
-    locations = sorted({row.payload.get("location_id") for row in payments if isinstance(row.payload, dict) and row.payload.get("location_id")})
+    records += _by_location(http, host, headers, "GET", "/v2/payments", PAYMENTS_DATASET, locations, params=history)
+    records += _orders(http, host, headers, locations)
+    records += _pages(http, host, headers, "POST", "/v2/subscriptions/search", SUBSCRIPTIONS_DATASET, body={})
+    records += _pages(http, host, headers, "GET", "/v2/bank-accounts", BANK_ACCOUNTS_DATASET)
+    records += _by_location(http, host, headers, "GET", "/v2/payouts", PAYOUTS_DATASET, locations, params=history)
+    return Outcome(records)
+
+
+def _location_ids(http, host, headers):
+    """Every location the credential can see. The list has no cursor; a bad row fails the poll."""
+    page = _read(http, "GET", host + "/v2/locations", headers)
+    if not isinstance(page, dict) or page.get("errors"):
+        raise PollError("invalid_response")
+    rows = page.get("locations") or []
+    if not isinstance(rows, list):
+        raise PollError("invalid_response")
+    found = []
+    seen = set()
+    for row in rows:
+        if not isinstance(row, dict):
+            raise PollError("invalid_response")
+        identity = row.get("id")
+        if not isinstance(identity, str) or not identity or identity in seen:
+            raise PollError("invalid_response")
+        seen.add(identity)
+        found.append(identity)
+    return found
+
+
+def _by_location(http, host, headers, method, path, dataset, locations, *, params):
+    """One complete read per location. No locations means the endpoint's own default location."""
+    records = []
+    for location in locations or [None]:
+        query = dict(params)
+        if location is not None:
+            query["location_id"] = location
+        records += _pages(http, host, headers, method, path, dataset, params=query)
+    return records
+
+
+def _orders(http, host, headers, locations):
+    """Search every account location. The endpoint rejects an empty location list."""
+    records = []
     for start in range(0, len(locations), LOCATIONS_PER_SEARCH):
         records += _pages(http, host, headers, "POST", "/v2/orders/search", ORDERS_DATASET, body={
             "location_ids": locations[start:start + LOCATIONS_PER_SEARCH],
             "limit": SEARCH_PAGE_SIZE,
-            "query": {"filter": {"date_time_filter": {"created_at": {"start_at": stamp(since)}}}},
         })
-    records += _pages(http, host, headers, "POST", "/v2/subscriptions/search", SUBSCRIPTIONS_DATASET, body={})
-    records += _pages(http, host, headers, "GET", "/v2/bank-accounts", BANK_ACCOUNTS_DATASET)
-    payout_since = now - timedelta(days=WINDOW_DAYS)
-    records += _pages(http, host, headers, "GET", "/v2/payouts", PAYOUTS_DATASET, params={
-        "begin_time": stamp(payout_since), "end_time": stamp(now), "sort_order": "ASC", "limit": PAGE_SIZE,
-    })
-    return Outcome(records)
+    return records
 
 
 def _pages(http, host, headers, method, path, key, *, params=None, body=None):

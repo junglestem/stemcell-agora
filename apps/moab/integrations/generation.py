@@ -282,8 +282,9 @@ def _enrich(question, key, scope, literal, policy, correction, previous, reads):
     if merged.strip() == literal.lang.strip():
         return literal
     target = literal.integrations if many else literal.integration
+    # Each pass was composed separately. Preserve the lead-first order at their boundary.
     result = registry.validate(
-        merged, scope=scope, surface="integration", datasets=_columns(queries, target), compose=True,
+        merged, scope=scope, surface="integration", datasets=_columns(queries, target), compose=False,
         row_limits={q.id: q.limit for q in queries},
     )
     if result.errors:

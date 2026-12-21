@@ -274,6 +274,8 @@ def _enrich(question, key, scope, literal, policy, correction, previous, reads):
     if any(q.id in existing and q != existing[q.id] for q in extra.queries):
         return literal
     added = [q for q in extra.queries if q.id not in existing]
+    if any(replace(q, id=lead_query.id) == lead_query for q in added for lead_query in literal.queries):
+        return literal
     queries = [*literal.queries, *added]
     many = len(literal.integrations) > 1
     if len(queries) > (query.MULTI_MAX_QUERIES if many else query.MAX_QUERIES):

@@ -396,7 +396,8 @@ class AskReadTests(TestCase):
         north_reader = member(w.olive, w.acme, "north@acme.example", (w.north, "department.finance.view"))
         no_grants = member(w.olive, w.acme, "ungranted@acme.example")
         # The catalog permits the north reader to query, but the fact view must still filter
-        # each row. Stage both sites under one integration by moving the fixture's collector.
+        # each row. Assign the collector to Operations for member access, then move
+        # it between sites to stage rows under different fact grants.
         for key, entity, north_record, south_record in (
             ("proxmox", "node_status", Record("node_status", "north", {"uptime": 10}),
              Record("node_status", "south", {"uptime": 20})),

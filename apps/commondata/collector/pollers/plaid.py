@@ -22,6 +22,7 @@ PAGE_SIZE = 500
 MAX_PAGES = 500
 RESTARTS = 3
 MUTATION = "TRANSACTIONS_SYNC_MUTATION_DURING_PAGINATION"
+DATASETS = frozenset({"item", "account", "transaction"})
 
 
 class _Mutated(Exception):

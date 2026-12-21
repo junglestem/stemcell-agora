@@ -36,6 +36,7 @@ from apps.commondata.services import (
 )
 from apps.locations import services as locations
 from apps.logs import services as logs
+from apps.moab.services import dataset_badges
 from apps.tenancy import services as tenancy
 from apps.units import services as units
 
@@ -970,8 +971,13 @@ def integration_health(request):
             error, error_key, status = exc.message, key, 400
         else:
             return redirect(f"{reverse('console:integration_health')}#{key}")
+    rows = list_capture_health()
+    badges = dataset_badges()
+    missing = {"slug": "datasets", "label": "Datasets", "value": "—", "tone": "neutral"}
+    for row in rows:
+        row["badges"].append(badges.get(row["key"], missing))
     return render(request, "console/integration_health.html", {
-        "rows": list_capture_health(), "error": error, "error_key": error_key, "note": CAPTURE_MODE_NOTE,
+        "rows": rows, "error": error, "error_key": error_key, "note": CAPTURE_MODE_NOTE,
     }, status=status)
 
 

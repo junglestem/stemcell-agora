@@ -17,6 +17,7 @@ TOKEN_PATH = "/auth/token"
 FLOWS_PATH, SETTINGS_PATH, FLOWS_STATE_PATH, DIAGNOSTICS_PATH = "/flows", "/settings", "/flows/state", "/diagnostics"
 OPTIONAL_PATHS = (FLOWS_STATE_PATH, DIAGNOSTICS_PATH)
 KEEP_FACTS = 12
+DATASETS = frozenset({"settings", "flows_revision", "flow_node", "flows_state", "diagnostics"})
 
 
 def poll(credentials, settings, *, now, timeout, state_cursor, http, sleep=None, prober=None):

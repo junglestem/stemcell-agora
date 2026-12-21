@@ -21,6 +21,7 @@ MAX_PAGES = 500
 WINDOW_DAYS = 30
 # These datasets are one location's rows. Customers and bank accounts are the merchant's.
 LOCATION_DATASETS = {"payments", "orders", "subscriptions", "payouts"}
+DATASETS = frozenset(LOCATION_DATASETS | {"customers", "bank_accounts"})
 
 
 def poll(credentials, settings, *, now, timeout, state_cursor, http, sleep=None, prober=None):

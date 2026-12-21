@@ -33,6 +33,7 @@ REPORTS = (
     ("top_page", ("pagePath",), ("screenPageViews", "totalUsers"), {"metric": {"metricName": "screenPageViews"}, "desc": True}, ROW_LIMIT),
     ("traffic_source", ("sessionSource", "sessionMedium"), ("sessions", "totalUsers"), {"metric": {"metricName": "sessions"}, "desc": True}, ROW_LIMIT),
 )
+DATASETS = frozenset(kind for kind, *_rest in REPORTS) | {"property"}
 
 
 def poll(credentials, settings, *, now, timeout, state_cursor, http, sleep=None, prober=None, allow_legacy_path=True):

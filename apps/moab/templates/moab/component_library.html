@@ -1,0 +1,41 @@
+{% extends "core/base.html" %}
+{% block title %}Component library · Agora{% endblock %}
+{% block content %}
+<h1>Component library</h1>
+<p>{{ count }} OpenUI components in registry version {{ version }}.</p>
+{% for surface, components in groups.items %}
+{% if components %}
+<section>
+  <h2>{{ surface|capfirst }}</h2>
+  {% for component in components %}
+  <section>
+    <h3>{{ component.name }}</h3>
+    <p>{{ component.summary }}</p>
+    <p>{{ component.semantics.purpose }}</p>
+    <p>Surfaces: {{ component.surfaces|join:", " }}{% if component.composition.tier %} · Tier: {{ component.composition.tier }}{% endif %}</p>
+    {% if component.composition.caps %}
+    <p>Caps: {% for name, limit in component.composition.caps.items %}{{ name }} {{ limit }}{% if not forloop.last %}, {% endif %}{% endfor %}</p>
+    {% endif %}
+    <h4>When to use</h4>
+    <ul>
+      {% for guidance in component.semantics.use_when %}<li>{{ guidance }}</li>{% endfor %}
+    </ul>
+    <h4>When to avoid</h4>
+    <ul>
+      {% for guidance in component.semantics.avoid_when %}<li>{{ guidance }}</li>{% endfor %}
+    </ul>
+    <div class="list-card"><div class="list-table">
+      <table>
+        <caption>Props for {{ component.name }}</caption>
+        <tr><th scope="col">Name</th><th scope="col">Type</th><th scope="col">Required</th><th scope="col">Description</th></tr>
+        {% for prop in component.props %}
+        <tr><td><code>{{ prop.name }}</code></td><td>{{ prop.type }}</td><td>{{ prop.required|yesno:"Yes,No" }}</td><td>{{ prop.description }}</td></tr>
+        {% endfor %}
+      </table>
+    </div></div>
+  </section>
+  {% endfor %}
+</section>
+{% endif %}
+{% endfor %}
+{% endblock %}

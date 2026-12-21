@@ -226,6 +226,11 @@ def _derive(components: list[dict]) -> list[str]:
 
 @lru_cache(maxsize=1)
 def load() -> dict:
+    """Return the process-cached registry used by the composer."""
+    return read_registry()
+
+
+def read_registry() -> dict:
     """All descriptors: {'version', 'structure', 'components': [..] in file order}. Raises on any contract problem."""
     meta = json.loads((DESCRIPTOR_DIR / "_registry.json").read_text())
     structure = json.loads((DESCRIPTOR_DIR / "_structure.json").read_text())

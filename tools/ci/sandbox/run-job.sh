@@ -2,7 +2,12 @@
 # Run the tests job inside a per-job container (the container-tier CI standard, jstem-devops #54).
 #
 # One invocation = one disposable sandbox:
-#   - a private Docker network, named for this job, with nothing published to the host (no host ports);
+#   - a private Docker network, named for this job, with nothing published to the host (no host ports).
+#     Docker's built-in local pools only yield about 31 networks when each one takes a /16 or /20, so a
+#     runner that still holds networks from cancelled jobs fails the next create with "all predefined
+#     address pools have been fully subnetted". Engine 29 accepts --subnet 0.0.0.0/24 to take a /24 from
+#     those same pools. A subnet outside them (tried: 10.88.0.0/16) cannot reach the daemon DNS at
+#     172.17.0.1, so pip fails with "Temporary failure in name resolution".
 #   - a Postgres 16 sidecar on that network, reachable only as `postgres:5432`, data on tmpfs;
 #   - a Redis sidecar on that network, reachable only as `redis:6379`, for the collector Huey worker;
 #   - a job container on the same network: non-root, all capabilities dropped, no docker socket, no host mounts,
@@ -53,7 +58,26 @@ trap 'exit 143' TERM
 
 echo "::group::Sandbox: private network and Postgres"
 echo "host=$(hostname) machine-id=$(cat /etc/machine-id)"
-docker network create "${labels[@]}" "$net" >/dev/null
+# Drop sandboxes whose job container already exited, so a kill -9 does not hold their subnet
+# until the age sweep. A job still starting (no job container yet) or still running is left alone.
+bash "$here/reap.sh" --finished-only
+errf=$(mktemp)
+if ! docker network create --subnet 0.0.0.0/24 "${labels[@]}" "$net" >/dev/null 2>"$errf"; then
+  echo "$(cat "$errf")" >&2
+  bash "$here/reap.sh" --finished-only
+  if ! docker network create --subnet 0.0.0.0/24 "${labels[@]}" "$net" >/dev/null 2>"$errf"; then
+    echo "$(cat "$errf")" >&2
+    # Engine without the unspecified-address form cannot honor 0.0.0.0/24. A default subnet
+    # still resolves through 172.17.0.1. Reap above has freed slots held by finished jobs.
+    if ! docker network create "${labels[@]}" "$net" >/dev/null 2>"$errf"; then
+      echo "$(cat "$errf")" >&2
+      rm -f "$errf"
+      exit 1
+    fi
+  fi
+fi
+rm -f "$errf"
+echo "subnet=$(docker network inspect -f '{{range .IPAM.Config}}{{.Subnet}}{{end}}' "$net")"
 lap network
 docker run -d --name "$pg" --network "$net" --network-alias postgres "${labels[@]}" \
   --cap-drop ALL --cap-add CHOWN --cap-add DAC_OVERRIDE --cap-add FOWNER --cap-add SETGID --cap-add SETUID \

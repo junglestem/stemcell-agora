@@ -1322,7 +1322,23 @@ class ShellBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
             integrations.locator('[data-key="github"]').click()
             expect(tags.locator('[data-cat="app"]')).to_have_count(1)
             expect(tags.locator('[data-cat="doc"] .ctx-label')).to_have_text("private.csv")
-            assert_tag_ink("app", "--warn")
+            def assert_tag_fill(kind, token):
+                self.assertTrue(tags.locator(f'[data-cat="{kind}"]').evaluate("""(tag, token) => {
+                    const sample = document.createElement("span");
+                    sample.style.backgroundColor = `var(${token})`;
+                    tag.append(sample);
+                    const matches = getComputedStyle(tag).backgroundColor === getComputedStyle(sample).backgroundColor;
+                    sample.remove();
+                    return matches;
+                }""", token))
+            assert_tag_ink("app", "--ctx-app-ink")
+            assert_tag_fill("app", "--ctx-app-fill")
+            account.evaluate("document.documentElement.dataset.theme = 'dark'")
+            assert_tag_ink("app", "--ctx-app-ink")
+            assert_tag_fill("app", "--ctx-app-fill")
+            assert_tag_ink("suite", "--ok")
+            assert_tag_ink("doc", "--blue-ink")
+            account.evaluate("document.documentElement.dataset.theme = 'light'")
             assert_tag_ink("doc", "--blue-ink")
             account.keyboard.press("Escape")
             expect(scope).not_to_be_visible()

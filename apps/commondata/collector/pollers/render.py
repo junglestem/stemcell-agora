@@ -15,6 +15,7 @@ API = "https://api.render.com/v1"
 PAGE_SIZE = 100
 MAX_PAGES = 20
 OWNER = re.compile(r"[a-z]{2,8}-[a-z0-9]{4,64}")
+DATASETS = frozenset({"service", "deploy"})
 
 
 def poll(credentials, settings, *, now, timeout, state_cursor, http, sleep=None, prober=None):

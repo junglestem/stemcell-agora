@@ -24,6 +24,7 @@ NAMED_CHECKS = {
     "junglestem/stemcell-canopy": FACTORY_FIVE,
     "junglestem/stemcell-moab": FACTORY_FIVE,
 }
+DATASETS = frozenset({"repository", "pull", "open_count", "workflow_job", "gate", "main_ci", "merges"})
 
 
 def poll(credentials, settings, *, now, timeout, state_cursor, http, sleep=None, prober=None):

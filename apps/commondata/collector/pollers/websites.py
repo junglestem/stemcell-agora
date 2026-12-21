@@ -13,7 +13,8 @@ from apps.commondata.collector.stage import Outcome, Record
 from .hosts import WEBSITE_SITES as SITES
 
 LEVELS = ("dns", "tls", "http", "app")
-DATASETS = frozenset((*LEVELS, "verdict"))
+VERDICT = "verdict"
+DATASETS = (*LEVELS, VERDICT)
 RETRY_DELAY_SECONDS = 2
 RETENTION_DAYS = 30
 SLOW_MS = 3000
@@ -36,12 +37,12 @@ def poll(credentials, settings, *, now, timeout, state_cursor, http, sleep=None,
                 levels = _probe(probe, host, url)
         except Exception as exc:
             failed, error_class = True, type(exc).__name__
-            for level in (*LEVELS, "verdict"):
+            for level in DATASETS:
                 records.append(Record(level, slug, state="failed", error_class=error_class, prune_before=prune_before))
             continue
         for level in LEVELS:
             records.append(Record(level, slug, levels[level], prune_before=prune_before))
-        records.append(Record("verdict", slug, _verdict(levels), prune_before=prune_before))
+        records.append(Record(VERDICT, slug, _verdict(levels), prune_before=prune_before))
     return Outcome(records, failed=failed, error_class=error_class)
 
 

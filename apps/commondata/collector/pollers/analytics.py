@@ -33,7 +33,9 @@ REPORTS = (
     ("top_page", ("pagePath",), ("screenPageViews", "totalUsers"), {"metric": {"metricName": "screenPageViews"}, "desc": True}, ROW_LIMIT),
     ("traffic_source", ("sessionSource", "sessionMedium"), ("sessions", "totalUsers"), {"metric": {"metricName": "sessions"}, "desc": True}, ROW_LIMIT),
 )
-DATASETS = frozenset(kind for kind, *_rest in REPORTS) | {"property"}
+PROPERTY_FAILURE = "property"
+DATASETS = frozenset(kind for kind, *_rest in REPORTS) | {PROPERTY_FAILURE}
+FAILURE_MARKERS = dict.fromkeys((kind for kind, *_rest in REPORTS), PROPERTY_FAILURE)
 
 
 def poll(credentials, settings, *, now, timeout, state_cursor, http, sleep=None, prober=None, allow_legacy_path=True):
@@ -54,7 +56,7 @@ def poll(credentials, settings, *, now, timeout, state_cursor, http, sleep=None,
             records.extend(_property(http, token, property_id))
         except PollError as exc:
             propagate_throttle(exc)
-            records.append(Record("property", property_id, state="failed", error_class=exc.error_class, scope={"account": property_id}))
+            records.append(Record(PROPERTY_FAILURE, property_id, state="failed", error_class=exc.error_class, scope={"account": property_id}))
             failed, error_class = True, exc.error_class
     return Outcome(records, failed=failed, error_class=error_class, secrets=[private_key, token, assertion])
 
@@ -173,4 +175,4 @@ def _report(http, token, property_id, dimensions, metrics, order, limit):
 
 
 def _failed(ids, error_class):
-    return [Record("property", property_id, state="failed", error_class=error_class, scope={"account": property_id}) for property_id in ids]
+    return [Record(PROPERTY_FAILURE, property_id, state="failed", error_class=error_class, scope={"account": property_id}) for property_id in ids]

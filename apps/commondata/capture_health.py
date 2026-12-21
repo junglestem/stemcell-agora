@@ -10,8 +10,10 @@ clears the pin. #198's promotion worker is the writer that will set ``capture_se
 to ``worker``; this module only records manual choices. Dedup counters stay null and
 ``dedup_active`` stays false until that engine fills them.
 """
+import json
 import logging
 import re
+from datetime import timedelta
 
 from django.conf import settings
 from django.core.exceptions import PermissionDenied
@@ -32,6 +34,8 @@ CAPTURE_MODE_NOTE = (
     "An enabled integration reads as staging nothing when its latest settled run inserted no data "
     "observations. Poll-attempt rows are not data. History appended by a failed poll, or removed by "
     "retention, does not change that reading. It changes when a later settled run inserts data. "
+    "API status checks which configured datasets staged during the last polling interval, "
+    "one collector wake, and the poll timeout. "
     "Consecutive failures and last success are the collector's own state."
 )
 CAPTURE_TOTALS_NOTE = (
@@ -166,7 +170,117 @@ def list_capture_health():
             ORDER BY i.integration_key
         """)
         stored = cursor.fetchall()
-    return [_present(row, INTEGRATION_NAMES) for row in stored]
+        coverage = dataset_health(cursor, [row[0] for row in stored if row[1]])
+    return [_present(row, INTEGRATION_NAMES, coverage.get(row[0])) for row in stored]
+
+
+def dataset_health(cursor, keys):
+    """Read coverage for the same integration rows used by both health surfaces.
+
+    Facts from one staging transaction share a staging time. A failed record in
+    that transaction makes the dataset's latest cycle failed even if other records
+    in that cycle succeeded. Staging time also covers backdated source observations.
+
+    A dataset stays fresh for its cadence, one collector wake, and the row's poll
+    timeout. The wake is the deployed Huey minute: the next poll cannot start until
+    a wake falls on or after ``due_at``, and ``staged_at`` is the insert clock after
+    that poll returns.
+    """
+    from apps.commondata.collector.dispatch import DISPATCH_INTERVAL
+    from apps.commondata.collector.pollers import REGISTRY
+
+    if not keys:
+        return {}
+    cursor.execute("""
+        SELECT i.integration_key, i.settings, i.credential_env, i.cadence_seconds, i.timeout_seconds,
+               ARRAY(SELECT name FROM public.collector_credential WHERE integration_key = i.integration_key),
+               s.resolved_credential_names, COALESCE(s.consecutive_failures, 0)
+        FROM public.collector_integration AS i
+        LEFT JOIN public.collector_state AS s ON s.integration_key = i.integration_key
+        WHERE i.enabled AND i.integration_key = ANY(%s)
+    """, (list(keys),))
+    configurations = cursor.fetchall()
+    now = utcnow()
+    expected = {}
+    failure_markers = {}
+    requested = []
+    for key, document, declared, cadence, timeout, stored, resolved, _ in configurations:
+        poller = REGISTRY.get(key)
+        catalog = getattr(poller, "expected_datasets", None)
+        markers = getattr(poller, "FAILURE_MARKERS", {})
+        if catalog is None:
+            # DATASETS is every name poll() can emit, including a failure record
+            # or a diagnostic that a healthy run does not stage.
+            withheld = set(markers.values()) | set(getattr(poller, "DIAGNOSTIC_DATASETS", ()))
+            datasets = tuple(name for name in getattr(poller, "DATASETS", ()) if name not in withheld)
+        else:
+            present = set(stored).union(resolved or ())
+            credentials = dict.fromkeys(set(declared) & present, True)
+            datasets = catalog(json.loads(document) if isinstance(document, str) else document, credentials)
+        expected[key] = sorted(set(datasets))
+        failure_markers[key] = markers
+        # due_at is the tick that started the poll, plus cadence. The following wake
+        # can be a full minute later, and the poll then runs until its timeout.
+        cutoff = now - (timedelta(seconds=int(cadence) + int(timeout)) + DISPATCH_INTERVAL)
+        reads = {*expected[key], *failure_markers[key].values(), "_attempt"}
+        requested.extend((key, dataset, cutoff) for dataset in reads)
+    if not requested:
+        return {}
+    keys, datasets, cutoffs = zip(*requested)
+    cursor.execute("""
+        SELECT wanted.integration_key, wanted.dataset, e.latest_settled_fact_id IS NOT NULL,
+               latest.staged_at, latest.state,
+               EXISTS (
+                   SELECT 1 FROM public.facts_fact AS f
+                   WHERE f.endpoint_id = e.id AND f.staged_at >= wanted.cutoff AND f.state = 'settled'
+               )
+        FROM unnest(%s::text[], %s::text[], %s::timestamptz[])
+            AS wanted(integration_key, dataset, cutoff)
+        JOIN public.collector_integration AS i ON i.integration_key = wanted.integration_key
+        LEFT JOIN public.facts_endpoint AS e ON e.integration_key = i.integration_key
+            AND e.dataset = wanted.dataset AND e.org_node_id = i.org_node_id AND e.rbac_domain = i.rbac_domain
+        LEFT JOIN LATERAL (
+            SELECT staged_at, state
+            FROM public.facts_fact
+            WHERE endpoint_id = e.id
+            ORDER BY staged_at DESC, state
+            LIMIT 1
+        ) AS latest ON true
+    """, (list(keys), list(datasets), list(cutoffs)))
+    facts = {(key, dataset): (ever, latest, state, fresh)
+             for key, dataset, ever, latest, state, fresh in cursor.fetchall()}
+    return {
+        key: _dataset_status(key, expected[key], facts, failures, failure_markers[key])
+        for key, _, _, _, _, _, _, failures in configurations
+    }
+
+
+def _dataset_status(key, datasets, facts, failures, markers):
+    issues = []
+    fresh_count = 0
+    latest_data = None
+    for dataset in datasets:
+        ever, latest, state, fresh = facts[key, dataset]
+        if dataset in markers:
+            _, marked_at, marker_state, _ = facts[key, markers[dataset]]
+            if marker_state == "failed" and (latest is None or marked_at >= latest):
+                latest, state = marked_at, marker_state
+        fresh_count += fresh
+        if latest is not None and (latest_data is None or latest > latest_data):
+            latest_data = latest
+        if state == "failed":
+            issues.append(f"{dataset} (failed)" if ever else f"{dataset} (failed, never staged)")
+        elif not ever:
+            issues.append(f"{dataset} (never staged)")
+        elif not fresh:
+            issues.append(f"{dataset} (stale)")
+    _, attempt, _, _ = facts[key, "_attempt"]
+    unreachable = failures > 0 and attempt is not None and (latest_data is None or attempt >= latest_data)
+    if unreachable or not fresh_count:
+        return _badge("api", "API", "Broken", "negative"), issues
+    if issues:
+        return _badge("api", "API", "Partial", "warning"), issues
+    return _badge("api", "API", "Connected", "positive"), issues
 
 
 def capture_totals(rows):
@@ -257,7 +371,7 @@ def _operator(actor):
         raise PermissionDenied
 
 
-def _present(row, names):
+def _present(row, names, coverage):
     (key, enabled, mode, pinned, set_by, set_kind, set_at, reason,
      measured_at, captures, changes, records, history, staged_observations,
      latency_ms, latency_at, dedup_active, dittos, volatile,
@@ -268,6 +382,7 @@ def _present(row, names):
     staging = _staging(enabled, measured, captures, records, history, staged_observations)
     failure = _failures(has_state, failures, error_class)
     success = _success(has_state, last_success)
+    badge, issues = coverage or (None, [])
     return {
         "key": key,
         "name": names.get(key, key),
@@ -293,7 +408,8 @@ def _present(row, names):
         "failures_n": None if not has_state else int(failures or 0),
         "error_class": error_class or "",
         "last_success_at": last_success if has_state else None,
-        "badges": _status_badges(mode, has_state, failures, measured, records, history),
+        "badges": _status_badges(mode, badge, measured, records, history),
+        "dataset_issues": issues,
         "figures": [
             _figure("captures", "Captures", _count(measured, captures), not measured),
             _figure("changes", "Full-append changes", _count(measured, changes), not measured),
@@ -415,9 +531,7 @@ def _ratio(measured, records, history):
     return f"{(history or 0) / records:.1f}"
 
 
-# Owner pairs (E8c): Shadow is warning, Off is neutral. On is the compressing
-# state, so it takes the positive pair. Connected and Broken need a collector_state
-# row; without one, neither label is known and the API badge is omitted.
+# Owner pairs (E8c).
 _MODE_BADGES = {
     "off": ("Off", "neutral"),
     "shadow": ("Shadow", "warning"),
@@ -425,20 +539,12 @@ _MODE_BADGES = {
 }
 
 
-def _status_badges(mode, has_state, failures, measured, records, history):
-    badges = []
-    if has_state:
-        badges.append(api_health_badge(failures))
+def _status_badges(mode, api, measured, records, history):
+    badges = [api] if api else []
     value, tone = _MODE_BADGES.get(mode, (mode, "neutral"))
     badges.append(_badge("mode", "Mode", value, tone))
     badges.append(_compression_badge(measured, records, history))
     return badges
-
-
-def api_health_badge(failures):
-    broken = int(failures or 0) > 0
-    return _badge("api", "API", "Broken" if broken else "Connected",
-                  "negative" if broken else "positive")
 
 
 def _badge(slug, label, value, tone):

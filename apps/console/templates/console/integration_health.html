@@ -53,6 +53,12 @@
       </div>
       {% endif %}
       {% endfor %}
+      {% if row.dataset_issues %}
+      <div class="capture-dataset-issues">
+        <dt>Dataset issues</dt>
+        <dd class="capture-warn" id="capture-dataset-issues-{{ row.key }}">{{ row.dataset_issues|join:", " }}</dd>
+      </div>
+      {% endif %}
     </dl>
   </article>
   {% endfor %}

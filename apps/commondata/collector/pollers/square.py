@@ -19,9 +19,24 @@ SEARCH_PAGE_SIZE = 500
 LOCATIONS_PER_SEARCH = 10
 MAX_PAGES = 500
 WINDOW_DAYS = 30
+CUSTOMERS_DATASET = "customers"
+PAYMENTS_DATASET = "payments"
+ORDERS_DATASET = "orders"
+SUBSCRIPTIONS_DATASET = "subscriptions"
+BANK_ACCOUNTS_DATASET = "bank_accounts"
+PAYOUTS_DATASET = "payouts"
+
+DATASETS = (
+    CUSTOMERS_DATASET,
+    PAYMENTS_DATASET,
+    ORDERS_DATASET,
+    SUBSCRIPTIONS_DATASET,
+    BANK_ACCOUNTS_DATASET,
+    PAYOUTS_DATASET,
+)
+
 # These datasets are one location's rows. Customers and bank accounts are the merchant's.
-LOCATION_DATASETS = {"payments", "orders", "subscriptions", "payouts"}
-DATASETS = frozenset(LOCATION_DATASETS | {"customers", "bank_accounts"})
+LOCATION_DATASETS = {PAYMENTS_DATASET, ORDERS_DATASET, SUBSCRIPTIONS_DATASET, PAYOUTS_DATASET}
 
 
 def poll(credentials, settings, *, now, timeout, state_cursor, http, sleep=None, prober=None):
@@ -39,22 +54,22 @@ def poll(credentials, settings, *, now, timeout, state_cursor, http, sleep=None,
     stamp = lambda moment: moment.strftime("%Y-%m-%dT%H:%M:%SZ")
     since = now - timedelta(days=WINDOW_DAYS)
     records = []
-    records += _pages(http, host, headers, "GET", "/v2/customers", "customers", params={"limit": PAGE_SIZE})
-    payments = _pages(http, host, headers, "GET", "/v2/payments", "payments", params={
+    records += _pages(http, host, headers, "GET", "/v2/customers", CUSTOMERS_DATASET, params={"limit": PAGE_SIZE})
+    payments = _pages(http, host, headers, "GET", "/v2/payments", PAYMENTS_DATASET, params={
         "begin_time": stamp(since), "end_time": stamp(now), "sort_order": "ASC", "limit": PAGE_SIZE,
     })
     records += payments
     locations = sorted({row.payload.get("location_id") for row in payments if isinstance(row.payload, dict) and row.payload.get("location_id")})
     for start in range(0, len(locations), LOCATIONS_PER_SEARCH):
-        records += _pages(http, host, headers, "POST", "/v2/orders/search", "orders", body={
+        records += _pages(http, host, headers, "POST", "/v2/orders/search", ORDERS_DATASET, body={
             "location_ids": locations[start:start + LOCATIONS_PER_SEARCH],
             "limit": SEARCH_PAGE_SIZE,
             "query": {"filter": {"date_time_filter": {"created_at": {"start_at": stamp(since)}}}},
         })
-    records += _pages(http, host, headers, "POST", "/v2/subscriptions/search", "subscriptions", body={})
-    records += _pages(http, host, headers, "GET", "/v2/bank-accounts", "bank_accounts")
+    records += _pages(http, host, headers, "POST", "/v2/subscriptions/search", SUBSCRIPTIONS_DATASET, body={})
+    records += _pages(http, host, headers, "GET", "/v2/bank-accounts", BANK_ACCOUNTS_DATASET)
     payout_since = now - timedelta(days=WINDOW_DAYS)
-    records += _pages(http, host, headers, "GET", "/v2/payouts", "payouts", params={
+    records += _pages(http, host, headers, "GET", "/v2/payouts", PAYOUTS_DATASET, params={
         "begin_time": stamp(payout_since), "end_time": stamp(now), "sort_order": "ASC", "limit": PAGE_SIZE,
     })
     return Outcome(records)

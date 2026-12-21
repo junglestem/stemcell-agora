@@ -16,7 +16,10 @@ HOST = "https://api.godaddy.com"
 PAGE_SIZE = 1000
 PACE_SECONDS = 1.1
 NAME = re.compile(r"[A-Za-z0-9](?:[A-Za-z0-9.-]{0,251}[A-Za-z0-9])?")
-DATASETS = frozenset({"domain", "dns_record"})
+DOMAIN_DATASET = "domain"
+DNS_RECORD_DATASET = "dns_record"
+
+DATASETS = (DOMAIN_DATASET, DNS_RECORD_DATASET)
 
 
 def poll(credentials, settings, *, now, timeout, state_cursor, http, sleep=None, prober=None):
@@ -27,7 +30,7 @@ def poll(credentials, settings, *, now, timeout, state_cursor, http, sleep=None,
     }
     pause = sleep or _pause
     domains = _domains(http, headers)
-    records = [Record("domain", row["domain"].lower(), row) for row in domains]
+    records = [Record(DOMAIN_DATASET, row["domain"].lower(), row) for row in domains]
     for row in domains:
         pause(PACE_SECONDS)
         name = row["domain"].lower()
@@ -36,7 +39,7 @@ def poll(credentials, settings, *, now, timeout, state_cursor, http, sleep=None,
         for item_index, item in enumerate(_get(http, headers, f"/v1/domains/{quote(name, safe='')}/records", missing_ok=True)):
             if not isinstance(item, dict):
                 raise PollError("invalid_response")
-            records.append(Record("dns_record", f"{name}:{item.get('type')}:{item.get('name')}:{item_index}", item))
+            records.append(Record(DNS_RECORD_DATASET, f"{name}:{item.get('type')}:{item.get('name')}:{item_index}", item))
     return Outcome(records)
 
 

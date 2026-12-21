@@ -1296,9 +1296,11 @@ os.environ.setdefault("DJANGO_SETTINGS_MODULE", "config.settings")
 import django
 django.setup()
 from django.conf import settings
+from datetime import datetime, timezone
 from huey.api import PeriodicTask
 from huey.contrib import djhuey
 import apps.commondata.tasks as tasks
+from apps.commondata.collector.dispatch import DISPATCH_INTERVAL
 assert "huey.contrib.djhuey" in settings.INSTALLED_APPS
 assert type(djhuey.HUEY).__name__ == "RedisHuey"
 assert djhuey.HUEY.immediate is False
@@ -1306,7 +1308,10 @@ assert isinstance(tasks.dispatch_due_polls.s(), PeriodicTask)
 names = tasks.dispatch_due_polls.func.__code__.co_names
 assert "dispatch_due" in names
 assert "acquire_dispatch_lock" not in names and "lock_task" not in names
-assert any(type(task).__name__ == "dispatch_due_polls" for task in djhuey.HUEY._registry.periodic_tasks)
+wake = next(task for task in djhuey.HUEY._registry.periodic_tasks if type(task).__name__ == "dispatch_due_polls")
+noon = datetime(2026, 12, 21, 12, 0, tzinfo=timezone.utc)
+assert DISPATCH_INTERVAL.total_seconds() == 60
+assert all(wake.validate_datetime(noon.replace(minute=minute)) for minute in range(60))
 print("huey-ok")
 """
 

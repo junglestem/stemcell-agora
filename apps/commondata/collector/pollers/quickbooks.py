@@ -21,7 +21,8 @@ PAGE_SIZE = 1000
 PAYMENT_DAYS = 30
 HOSTS = {"sandbox": "sandbox-quickbooks.api.intuit.com"}
 REALM = re.compile(r"[0-9]{1,32}")
-DATASETS = frozenset({"invoice", "payment", "account"})
+ENTITY_QUERIES = (("Invoice", "Id"), ("Payment", "Id"), ("Account", "Name"))
+DATASETS = tuple(entity.lower() for entity, _ in ENTITY_QUERIES)
 
 
 def poll(credentials, settings, *, now, timeout, state_cursor, http, sleep=None, prober=None, connection=None):
@@ -45,9 +46,8 @@ def poll(credentials, settings, *, now, timeout, state_cursor, http, sleep=None,
     headers = {"Authorization": f"Bearer {pair['access_token']}", "Accept": "application/json"}
     url = f"https://{host}/v3/company/{realm}/query"
     records = []
-    records += _query(http, url, headers, "Invoice", "Id", realm=realm)
-    records += _query(http, url, headers, "Payment", "Id", window, realm=realm)
-    records += _query(http, url, headers, "Account", "Name", realm=realm)
+    for entity, order in ENTITY_QUERIES:
+        records.extend(_query(http, url, headers, entity, order, window if entity == "Payment" else "", realm=realm))
     return Outcome(records, secrets=[pair["access_token"], pair["refresh_token"]])
 
 

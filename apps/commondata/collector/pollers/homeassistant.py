@@ -9,7 +9,10 @@ from .common import base_url, request_json, require_credentials, require_setting
 
 STATES_PATH = "/api/states"
 CONFIG_PATH = "/api/config"
-DATASETS = frozenset({"config", "state"})
+CONFIG_DATASET = "config"
+STATE_DATASET = "state"
+
+DATASETS = (CONFIG_DATASET, STATE_DATASET)
 
 
 def poll(credentials, settings, *, now, timeout, state_cursor, http, sleep=None, prober=None):
@@ -26,9 +29,9 @@ def poll(credentials, settings, *, now, timeout, state_cursor, http, sleep=None,
     states = get(STATES_PATH)
     if not isinstance(config, dict) or not isinstance(states, list):
         raise PollError("invalid_response")
-    records = [Record("config", "config", config)]
+    records = [Record(CONFIG_DATASET, "config", config)]
     for index, item in enumerate(states):
         if not isinstance(item, dict):
             raise PollError("invalid_response")
-        records.append(Record("state", source_id(item, index, "entity_id"), item))
+        records.append(Record(STATE_DATASET, source_id(item, index, "entity_id"), item))
     return Outcome(records)

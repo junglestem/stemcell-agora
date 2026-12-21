@@ -19,7 +19,21 @@ ENDPOINTS = (
 BACKUP_WINDOW_SECONDS = 7 * 24 * 3600
 BACKUP_LIMIT = 100
 _NODE = r"[A-Za-z0-9][A-Za-z0-9_.-]*"
-DATASETS = frozenset({"cluster_status", "node_status", "qemu", "lxc", "storage", "tasks"})
+CLUSTER_STATUS_DATASET = "cluster_status"
+NODE_STATUS_DATASET = "node_status"
+QEMU_DATASET = "qemu"
+LXC_DATASET = "lxc"
+STORAGE_DATASET = "storage"
+TASKS_DATASET = "tasks"
+
+DATASETS = (
+    CLUSTER_STATUS_DATASET,
+    NODE_STATUS_DATASET,
+    QEMU_DATASET,
+    LXC_DATASET,
+    STORAGE_DATASET,
+    TASKS_DATASET,
+)
 
 
 def poll(credentials, settings, *, now, timeout, state_cursor, http, sleep=None, prober=None):
@@ -50,14 +64,14 @@ def poll(credentials, settings, *, now, timeout, state_cursor, http, sleep=None,
     for index, item in enumerate(cluster):
         if not isinstance(item, dict):
             raise PollError("invalid_response")
-        records.append(Record("cluster_status", f"{index}:{item.get('name', index)}", item))
+        records.append(Record(CLUSTER_STATUS_DATASET, f"{index}:{item.get('name', index)}", item))
         if item.get("type") == "node" and item.get("online") in (1, True) and isinstance(item.get("name"), str):
             online.append(segment(item["name"], _NODE))
     since = int(now.timestamp()) - BACKUP_WINDOW_SECONDS
     for node in online:
         status = get("/nodes/{node}/status", node=node)
-        records.append(Record("node_status", node, status if isinstance(status, dict) else {"data": status}))
-        for dataset, template in (("qemu", "/nodes/{node}/qemu"), ("lxc", "/nodes/{node}/lxc"), ("storage", "/nodes/{node}/storage")):
+        records.append(Record(NODE_STATUS_DATASET, node, status if isinstance(status, dict) else {"data": status}))
+        for dataset, template in ((QEMU_DATASET, "/nodes/{node}/qemu"), (LXC_DATASET, "/nodes/{node}/lxc"), (STORAGE_DATASET, "/nodes/{node}/storage")):
             rows = get(template, node=node)
             if not isinstance(rows, list):
                 raise PollError("invalid_response")
@@ -67,7 +81,7 @@ def poll(credentials, settings, *, now, timeout, state_cursor, http, sleep=None,
         if not isinstance(tasks, list):
             raise PollError("invalid_response")
         for index, item in enumerate(tasks):
-            records.append(Record("tasks", f"{node}:{_item_id(item, index)}", item))
+            records.append(Record(TASKS_DATASET, f"{node}:{_item_id(item, index)}", item))
     return Outcome(records)
 
 

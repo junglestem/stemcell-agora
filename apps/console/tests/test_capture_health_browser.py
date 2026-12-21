@@ -10,6 +10,8 @@ from django.db import connection
 from django.test import override_settings
 
 from apps.commondata.capture_health import note_staged_read, refresh_capture_stats
+from apps.commondata.collector.pollers import github
+from apps.commondata.collector.stage import Record, stage_records
 from apps.core.services import utcnow
 from config.testkit import PASSWORD, RealCommitTestCase, World
 
@@ -24,7 +26,7 @@ class CaptureHealthBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
         call_command("seed_collector_config", org_node_id=world.north.pk, verbosity=0)
         now = utcnow()
         with connection.cursor() as cursor:
-            cursor.execute("UPDATE collector_integration SET enabled = true WHERE integration_key = 'quickbooks'")
+            cursor.execute("UPDATE collector_integration SET enabled = true WHERE integration_key IN ('quickbooks', 'godaddy')")
             cursor.execute("""
                 INSERT INTO collector_run (integration_key, started_at, finished_at, outcome)
                 VALUES ('quickbooks', %s, %s, 'settled')
@@ -33,6 +35,13 @@ class CaptureHealthBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
                 INSERT INTO collector_state (integration_key, consecutive_failures, last_error_class)
                 VALUES ('godaddy', 797, 'HTTP_429')
             """)
+            cursor.execute("UPDATE collector_integration SET enabled = true WHERE integration_key = 'github'")
+            integration = {"key": "github", "org_node_id": world.north.pk, "rbac_domain": "operations",
+                           "target_scope": {"account": ["junglestem"]}, "public": False}
+            stage_records(cursor, integration, [
+                Record(dataset, "one", {"ok": True}, scope={"account": "junglestem"})
+                for dataset in github.DATASETS
+            ], now)
             cursor.execute("""
                 INSERT INTO collector_state (integration_key, consecutive_failures)
                 VALUES ('github', 0)

@@ -22,11 +22,14 @@ PAGE_SIZE = 500
 MAX_PAGES = 500
 RESTARTS = 3
 MUTATION = "TRANSACTIONS_SYNC_MUTATION_DURING_PAGINATION"
-DATASETS = frozenset({"item", "account", "transaction"})
-
-
 class _Mutated(Exception):
     pass
+
+ITEM_DATASET = "item"
+ACCOUNT_DATASET = "account"
+TRANSACTION_DATASET = "transaction"
+
+DATASETS = (ITEM_DATASET, ACCOUNT_DATASET, TRANSACTION_DATASET)
 
 
 def poll(credentials, settings, *, now, timeout, state_cursor, http, sleep=None, prober=None):
@@ -53,7 +56,7 @@ def poll(credentials, settings, *, now, timeout, state_cursor, http, sleep=None,
         raise PollError("missing_scope")
     scope = {"account": item_id}
     account_ids = set()
-    records = [Record("item", source_id(item, "item", "item_id"), item, scope=scope)]
+    records = [Record(ITEM_DATASET, source_id(item, "item", "item_id"), item, scope=scope)]
     for index, row in enumerate(rows):
         if not isinstance(row, dict):
             raise PollError("invalid_response")
@@ -61,14 +64,14 @@ def poll(credentials, settings, *, now, timeout, state_cursor, http, sleep=None,
         if not isinstance(account_id, str) or not account_id:
             raise PollError("missing_scope")
         account_ids.add(account_id)
-        records.append(Record("account", source_id(row, index, "account_id"), row, scope=scope))
+        records.append(Record(ACCOUNT_DATASET, source_id(row, index, "account_id"), row, scope=scope))
     for index, row in enumerate(_sync(http, host, headers, token)):
         account_id = row.get("account_id")
         if not isinstance(account_id, str) or not account_id:
             raise PollError("missing_scope")
         if account_id not in account_ids:
             continue
-        records.append(Record("transaction", source_id(row, index, "transaction_id"), row, scope=scope))
+        records.append(Record(TRANSACTION_DATASET, source_id(row, index, "transaction_id"), row, scope=scope))
     return Outcome(records)
 
 

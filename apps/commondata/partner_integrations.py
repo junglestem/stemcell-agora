@@ -10,7 +10,7 @@ from django.views.decorators.debug import sensitive_variables
 from psycopg.types.json import Jsonb
 
 from apps.access import services as access
-from apps.commondata.capture_health import api_health_badge
+from apps.commondata.capture_health import dataset_health
 from apps.commondata.collector import vault
 from apps.commondata.collector.errors import PollError
 from apps.commondata.collector.pollers.analytics import parse_service_account
@@ -53,10 +53,9 @@ def _owner(actor, node):
 def _rows(cursor, tenant):
     cursor.execute("""
         SELECT i.integration_key, i.enabled, i.department_code, i.credential_env, i.settings,
-               s.consecutive_failures, i.target_scope
+               i.target_scope
         FROM public.collector_integration i
         JOIN public.tenancy_orgnode n ON n.id = i.org_node_id
-        LEFT JOIN public.collector_state s ON s.integration_key = i.integration_key
         WHERE n.tenant_id = %s AND n.is_active
     """, (tenant.pk,))
     return {row[0]: row[1:] for row in cursor.fetchall()}
@@ -77,15 +76,16 @@ def partner_catalog(*, actor, node, selected=None):
     _owner(actor, node)
     with connections[settings.AGORA_DB_ALIAS].cursor() as cursor:
         current = _rows(cursor, node.tenant)
+        coverage = dataset_health(cursor, current)
         departments = _departments(cursor, node.tenant)
         rows = []
         for key, (credentials, fields, _) in CATALOG.items():
-            enabled, department, declared, document, failures, scope = current.get(
-                key, (False, None, credentials, settings_document(fields, {}), None, {}),
+            enabled, department, declared, document, scope = current.get(
+                key, (False, None, credentials, settings_document(fields, {}), {}),
             )
             row = {
                 "key": key, "name": NAMES.get(key, key.title()), "enabled": enabled, "department": department,
-                "api": api_health_badge(failures) if enabled and failures is not None else None,
+                "api": coverage.get(key, (None, ()))[0],
             }
             if key == selected:
                 names = vault.credential_names(declared)

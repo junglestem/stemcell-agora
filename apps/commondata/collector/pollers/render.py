@@ -15,7 +15,10 @@ API = "https://api.render.com/v1"
 PAGE_SIZE = 100
 MAX_PAGES = 20
 OWNER = re.compile(r"[a-z]{2,8}-[a-z0-9]{4,64}")
-DATASETS = frozenset({"service", "deploy"})
+SERVICE_DATASET = "service"
+DEPLOY_DATASET = "deploy"
+
+DATASETS = (SERVICE_DATASET, DEPLOY_DATASET)
 
 
 def poll(credentials, settings, *, now, timeout, state_cursor, http, sleep=None, prober=None):
@@ -44,7 +47,7 @@ def poll(credentials, settings, *, now, timeout, state_cursor, http, sleep=None,
             service_id = service.get("id")
             if not isinstance(service_id, str) or not service_id:
                 raise PollError("invalid_response")
-            records.append(_owned("service", service_id, service, owner))
+            records.append(_owned(SERVICE_DATASET, service_id, service, owner))
         if len(page) < PAGE_SIZE:
             break
         cursor = page[-1]["cursor"]
@@ -60,7 +63,7 @@ def poll(credentials, settings, *, now, timeout, state_cursor, http, sleep=None,
         if not isinstance(deploy, dict):
             raise PollError("invalid_response")
         deploy_id = deploy.get("id") or record.source_record
-        records.append(_owned("deploy", f"{record.source_record}:{deploy_id}", deploy, owner))
+        records.append(_owned(DEPLOY_DATASET, f"{record.source_record}:{deploy_id}", deploy, owner))
     return Outcome(records)
 
 

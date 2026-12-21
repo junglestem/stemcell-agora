@@ -1,6 +1,7 @@
 """Capture mode is stored and ignored by dispatch. Stats are a collector snapshot."""
 from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
+from unittest.mock import patch
 
 from django.core.exceptions import PermissionDenied
 from django.core.management import call_command
@@ -17,6 +18,8 @@ from apps.commondata.capture_health import (
     refresh_capture_stats,
     set_capture_mode,
 )
+from apps.commondata.collector.dispatch import DISPATCH_INTERVAL, dispatch_due
+from apps.commondata.collector.pollers import github, unifi_home
 from apps.commondata.collector.schedule import LOAD, cycle
 from apps.commondata.collector.stage import Outcome, Record, stage_records
 from apps.core.services import utcnow
@@ -403,6 +406,7 @@ class CaptureSignalTests(TestCase):
 
     def test_failure_count_and_last_success_come_from_collector_state(self):
         with connection.cursor() as cursor:
+            cursor.execute("UPDATE collector_integration SET enabled = true WHERE integration_key IN ('github', 'godaddy')")
             cursor.execute("""
                 INSERT INTO collector_state (integration_key, consecutive_failures, last_error_class)
                 VALUES ('godaddy', 797, 'HTTP_429')
@@ -419,13 +423,14 @@ class CaptureSignalTests(TestCase):
         self.assertEqual(_figure(github, "failures")["value"], "0")
         self.assertEqual(_figure(github, "success")["when"], self.now)
         self.assertEqual(godaddy["badges"][0], _badge("api", "API", "Broken", "negative"))
-        self.assertEqual(github["badges"][0], _badge("api", "API", "Connected", "positive"))
+        self.assertEqual(github["badges"][0], _badge("api", "API", "Broken", "negative"))
         totals = capture_totals(list_capture_health())
         self.assertEqual(_figure({"figures": totals["figures"]}, "failures")["value"], "797 · HTTP_429")
         self.assertEqual(_figure({"figures": totals["figures"]}, "success")["lead"], "GitHub")
 
     def test_badges_present_api_mode_and_the_live_ratio(self):
         with connection.cursor() as cursor:
+            cursor.execute("UPDATE collector_integration SET enabled = true WHERE integration_key IN ('github', 'godaddy')")
             cursor.execute("UPDATE collector_integration SET capture_mode = 'on' WHERE integration_key = 'github'")
             cursor.execute("UPDATE collector_integration SET capture_mode = 'shadow' WHERE integration_key = 'quickbooks'")
             cursor.execute("""
@@ -445,7 +450,7 @@ class CaptureSignalTests(TestCase):
         godaddy = next(item for item in list_capture_health() if item["key"] == "godaddy")
         square = next(item for item in list_capture_health() if item["key"] == "square")
         self.assertEqual(github["badges"], [
-            _badge("api", "API", "Connected", "positive"),
+            _badge("api", "API", "Broken", "negative"),
             _badge("mode", "Mode", "On", "positive"),
             _badge("ratio", "Compression", "10×", "info"),
         ])
@@ -471,3 +476,163 @@ class CaptureSignalTests(TestCase):
         totals = capture_totals(list_capture_health())
         self.assertNotIn("badges", totals)
         self.assertEqual(_figure({"figures": totals["figures"]}, "ratio")["label"], "History per record")
+
+
+class DatasetCoverageTests(TestCase):
+    def setUp(self):
+        self.now = utcnow()
+        self.world = World()
+        call_command("seed_collector_config", org_node_id=self.world.north.pk, verbosity=0)
+
+    def _stage(self, key, records, *, age=0):
+        when = self.now - timedelta(seconds=age)
+        integration = {"key": key, "org_node_id": self.world.north.pk, "rbac_domain": "operations",
+                       "public": False}
+        with connection.cursor() as cursor:
+            cursor.execute("UPDATE collector_integration SET enabled = true WHERE integration_key = %s", [key])
+            stage_records(cursor, integration, records, when)
+            cursor.execute("""
+                UPDATE facts_fact SET staged_at = %s
+                WHERE endpoint_id IN (SELECT id FROM facts_endpoint WHERE integration_key = %s)
+                  AND observed_at = %s
+            """, [when, key, when])
+
+    def _records(self, datasets):
+        return [Record(dataset, "one", {"ok": True}) for dataset in datasets]
+
+    def test_github_is_connected_when_all_configured_datasets_land(self):
+        self._stage("github", self._records(github.DATASETS))
+        row = _github()
+        self.assertEqual(row["badges"][0], _badge("api", "API", "Connected", "positive"))
+        self.assertEqual(row["dataset_issues"], [])
+
+    def test_classic_unifi_names_client_and_device_when_they_never_stage(self):
+        expected = unifi_home.expected_datasets({}, {})
+        self._stage("unifi_home", self._records(set(expected) - {"client", "device"}))
+        row = next(row for row in list_capture_health() if row["key"] == "unifi_home")
+        self.assertEqual(row["badges"][0], _badge("api", "API", "Partial", "warning"))
+        self.assertEqual(row["dataset_issues"], ["client (never staged)", "device (never staged)"])
+
+    def test_unifi_uses_the_worker_catalog_for_a_legacy_api_key(self):
+        with connection.cursor() as cursor:
+            cursor.execute("UPDATE collector_integration SET enabled = true WHERE integration_key = 'unifi_home'")
+
+        def poll(credentials, settings, **kwargs):
+            return Outcome(self._records(unifi_home.expected_datasets(settings, credentials)))
+
+        cycle(connection, now=self.now, environ={unifi_home.API_KEY: "fixture"},
+              registry={"unifi_home": SimpleNamespace(poll=poll)})
+        row = next(row for row in list_capture_health() if row["key"] == "unifi_home")
+        self.assertEqual(row["badges"][0], _badge("api", "API", "Connected", "positive"))
+        with connection.cursor() as cursor:
+            cursor.execute("SELECT resolved_credential_names FROM collector_state WHERE integration_key = 'unifi_home'")
+            self.assertEqual(cursor.fetchone()[0], [unifi_home.API_KEY])
+
+    def test_latest_dataset_failure_overrides_recent_success(self):
+        self._stage("github", self._records(github.DATASETS), age=60)
+        self._stage("github", [Record("repository", "one", state="failed", error_class="HTTP_403"),
+                               Record("repository", "two", {"ok": True})])
+        row = _github()
+        self.assertEqual(row["badges"][0], _badge("api", "API", "Partial", "warning"))
+        self.assertEqual(row["dataset_issues"], ["repository (failed)"])
+
+    def test_only_expired_observations_and_attempt_markers_are_broken(self):
+        self._stage("github", self._records(github.DATASETS), age=600)
+        self._stage("github", self._records(["_attempt"]))
+        row = _github()
+        self.assertEqual(row["badges"][0], _badge("api", "API", "Broken", "negative"))
+        self.assertIn("repository (stale)", row["dataset_issues"])
+
+    def test_poll_failure_is_broken_even_with_fresh_data(self):
+        self._stage("github", self._records(github.DATASETS), age=60)
+        self._stage("github", [Record("_attempt", "poll", state="failed", error_class="HTTP_503")])
+        with connection.cursor() as cursor:
+            cursor.execute("INSERT INTO collector_state (integration_key, consecutive_failures) VALUES ('github', 1)")
+        self.assertEqual(_github()["badges"][0], _badge("api", "API", "Broken", "negative"))
+
+    def test_a_healthy_poll_stays_connected_across_the_minute_wake_and_breaks_when_a_cycle_is_missed(self):
+        """GitHub starts at 12:00:02 and stages at 12:00:03. Cadence 300 puts due at 12:05:02.
+
+        The 12:05:00 wake is early, so the next poll starts at 12:06:02 and may run until
+        the row's timeout before it stages. Both health surfaces read this coverage.
+        ``staged_at`` is the database insert clock, which this test's dispatch clock is not,
+        so each settled poll is stamped at one second after its tick.
+        """
+        start = datetime(2026, 12, 21, 12, 0, 2, tzinfo=timezone.utc)
+        completion = timedelta(seconds=1)
+        clock = {"now": start}
+        with connection.cursor() as cursor:
+            cursor.execute("UPDATE collector_integration SET enabled = false")
+            cursor.execute("""
+                UPDATE collector_integration SET enabled = true
+                WHERE integration_key = 'github'
+                RETURNING cadence_seconds, timeout_seconds
+            """)
+            cadence, timeout = cursor.fetchone()
+        self.assertEqual(DISPATCH_INTERVAL, timedelta(minutes=1))
+        self.assertEqual((cadence, timeout), (300, 30))
+
+        def poll(credentials, settings, **kwargs):
+            return Outcome([
+                Record(dataset, "one", {"ok": True}, scope={"account": "junglestem"})
+                for dataset in github.DATASETS
+            ])
+
+        def settled_runs():
+            with connection.cursor() as cursor:
+                cursor.execute("""
+                    SELECT count(*) FROM collector_run
+                    WHERE integration_key = 'github' AND outcome = 'settled'
+                """)
+                return cursor.fetchone()[0]
+
+        def dispatch_at(moment):
+            clock["now"] = moment
+            dispatch_due(connection, now=moment, environ={}, registry={"github": SimpleNamespace(poll=poll)})
+            with connection.cursor() as cursor:
+                cursor.execute("""
+                    UPDATE facts_fact AS fact SET staged_at = %s
+                    FROM facts_endpoint AS endpoint
+                    WHERE endpoint.id = fact.endpoint_id
+                      AND endpoint.integration_key = 'github'
+                      AND fact.observed_at = %s
+                """, [moment + completion, moment])
+
+        def expect(moment, badge, issues=()):
+            clock["now"] = moment
+            row = _github()
+            self.assertEqual(row["badges"][0], badge)
+            self.assertEqual(row["dataset_issues"], list(issues))
+
+        connected = _badge("api", "API", "Connected", "positive")
+        broken = _badge("api", "API", "Broken", "negative")
+        stale = [f"{dataset} (stale)" for dataset in sorted(github.DATASETS)]
+        with patch("apps.commondata.capture_health.utcnow", lambda: clock["now"]):
+            dispatch_at(start)
+            expect(start + completion, connected)
+            self.assertEqual(settled_runs(), 1)
+            with connection.cursor() as cursor:
+                cursor.execute("SELECT due_at FROM collector_state WHERE integration_key = 'github'")
+                self.assertEqual(cursor.fetchone()[0], start + timedelta(seconds=cadence))
+
+            early = datetime(2026, 12, 21, 12, 5, 0, tzinfo=timezone.utc)
+            clock["now"] = early
+            self.assertFalse(dispatch_due(
+                connection, now=early, environ={}, registry={"github": SimpleNamespace(poll=poll)},
+            ))
+            self.assertEqual(settled_runs(), 1)
+            # staged_at plus cadence, the old expiry, while the row is not due yet.
+            expect(datetime(2026, 12, 21, 12, 5, 3, tzinfo=timezone.utc), connected)
+
+            late = datetime(2026, 12, 21, 12, 6, 2, tzinfo=timezone.utc)
+            # The 12:06 wake has started the poll and it has not staged. Timeout is still open.
+            expect(late + timedelta(seconds=timeout - 1), connected)
+            dispatch_at(late)
+            expect(late + completion, connected)
+            self.assertEqual(settled_runs(), 2)
+
+            # Due again at 12:11:02. The 12:12:02 wake may run until the timeout. No third poll.
+            second_staged = late + completion
+            held = second_staged + timedelta(seconds=cadence + timeout) + DISPATCH_INTERVAL
+            expect(held, connected)
+            expect(held + timedelta(seconds=1), broken, stale)

@@ -168,6 +168,9 @@ def _attempt(connection, row, *, now, environ, registry, transport, sleep, probe
     try:
         credentials = vault.resolve(connection, key, names, environ)
         row["secrets"] = secret_values(credentials)
+        # The web process cannot see the worker's legacy environment. Store names
+        # only, so health can select the same credential-dependent catalog.
+        row["resolved_credential_names"] = sorted(name for name, value in credentials.items() if value and value.strip())
         outcome = _call_poll(
             poller, credentials, row["settings"], now=now, timeout=timeout, state_cursor=row["cursor"],
             http=http, sleep=sleep, prober=prober, target_scope=row["target_scope"],
@@ -275,16 +278,17 @@ def _finish_cursor(cursor, row, run_id, now, *, outcome, error_class, failures, 
     cursor.execute("""
         INSERT INTO public.collector_state
             (integration_key, due_at, cursor, last_success_at, consecutive_failures, last_error_class,
-             throttle_streak)
-        VALUES (%s, %s, %s, %s, %s, %s, %s)
+             throttle_streak, resolved_credential_names)
+        VALUES (%s, %s, %s, %s, %s, %s, %s, %s)
         ON CONFLICT (integration_key) DO UPDATE SET
             due_at = EXCLUDED.due_at,
             cursor = CASE WHEN %s THEN EXCLUDED.cursor ELSE collector_state.cursor END,
             last_success_at = CASE WHEN %s THEN EXCLUDED.last_success_at ELSE collector_state.last_success_at END,
             consecutive_failures = EXCLUDED.consecutive_failures,
             last_error_class = CASE WHEN %s THEN EXCLUDED.last_error_class ELSE collector_state.last_error_class END,
-            throttle_streak = EXCLUDED.throttle_streak
+            throttle_streak = EXCLUDED.throttle_streak,
+            resolved_credential_names = COALESCE(EXCLUDED.resolved_credential_names, collector_state.resolved_credential_names)
     """, (
         row["key"], due, Jsonb(cursor_value) if cursor_value is not None else None, success_at, failures, error_class,
-        next_streak, store_cursor, store_success, store_error,
+        next_streak, row.get("resolved_credential_names"), store_cursor, store_success, store_error,
     ))

@@ -44,6 +44,14 @@ DOMAIN_KEYS = (
 HOSTNAME = re.compile(r"[A-Za-z0-9](?:[A-Za-z0-9.-]{0,251}[A-Za-z0-9])?")
 NAME = re.compile(r"[A-Za-z0-9](?:[A-Za-z0-9.-]{0,251}[A-Za-z0-9])?")
 
+DOMAIN_DATASET = "domain"
+DOMAIN_DETAIL_DATASET = "domain_detail"
+DNS_RECORD_DATASET = "dns_record"
+SSL_CERT_DATASET = "ssl_cert"
+ACCOUNT_USAGE_DATASET = "account_usage"
+DNS_ZONE_FAILURE = "dns_zone"
+FAILURE_MARKERS = {DNS_RECORD_DATASET: DNS_ZONE_FAILURE}
+
 
 def poll(credentials, settings, *, now, timeout, state_cursor, http, sleep=None, prober=None):
     require_credentials(credentials, "CPANEL_TOKEN")
@@ -57,14 +65,14 @@ def poll(credentials, settings, *, now, timeout, state_cursor, http, sleep=None,
     headers = {"Authorization": f"cpanel {user}:{credentials['CPANEL_TOKEN'].strip()}", "Accept": "application/json"}
     base = f"https://{host}:{PORT}"
     domains = _domains(_required(http, base, headers, "DomainInfo/list_domains"))
-    records = [_scoped("domain", row["name"].lower(), row, scope, user) for row in domains]
+    records = [_scoped(DOMAIN_DATASET, row["name"].lower(), row, scope, user) for row in domains]
     records.extend(_details(http, base, headers, scope, user))
     for row in domains:
         if row["kind"] == "subdomain":
             continue
         records.extend(_zone(http, base, headers, row["name"].lower(), scope, user))
-    records.extend(_objects(http, base, headers, "SSL/list_certs", "ssl_cert", "id", scope, user))
-    records.extend(_objects(http, base, headers, "ResourceUsage/get_usages", "account_usage", "id", scope, user))
+    records.extend(_objects(http, base, headers, "SSL/list_certs", SSL_CERT_DATASET, "id", scope, user))
+    records.extend(_objects(http, base, headers, "ResourceUsage/get_usages", ACCOUNT_USAGE_DATASET, "id", scope, user))
     return Outcome(records)
 
 
@@ -152,20 +160,20 @@ def _details(http, base, headers, scope, user):
         propagate_throttle(exc)
         if exc.error_class in ("HTTP_401", "HTTP_403"):
             raise
-        return [_scoped("domain_detail", "domains_data", None, scope, user, state="failed", error_class=exc.error_class)]
+        return [_scoped(DOMAIN_DETAIL_DATASET, "domains_data", None, scope, user, state="failed", error_class=exc.error_class)]
     if data is None:
-        return [_scoped("domain_detail", "domains_data", None, scope, user, state="failed", error_class="invalid_response")]
+        return [_scoped(DOMAIN_DETAIL_DATASET, "domains_data", None, scope, user, state="failed", error_class="invalid_response")]
     entries = _entries(data)
     if entries is None:
-        return [_scoped("domain_detail", "domains_data", None, scope, user, state="failed", error_class="invalid_response")]
+        return [_scoped(DOMAIN_DETAIL_DATASET, "domains_data", None, scope, user, state="failed", error_class="invalid_response")]
     records = []
     for index, item in enumerate(entries):
         if not isinstance(item, dict):
-            records.append(_scoped("domain_detail", str(index), None, scope, user, state="failed", error_class="invalid_response"))
+            records.append(_scoped(DOMAIN_DETAIL_DATASET, str(index), None, scope, user, state="failed", error_class="invalid_response"))
             continue
         name = item.get("domain")
         source = f"{name.lower()}:{index}" if isinstance(name, str) and name.strip() else str(index)
-        records.append(_scoped("domain_detail", source, item, scope, user))
+        records.append(_scoped(DOMAIN_DETAIL_DATASET, source, item, scope, user))
     return records
 
 
@@ -190,14 +198,14 @@ def _zone(http, base, headers, zone, scope, user):
         propagate_throttle(exc)
         if exc.error_class in ("HTTP_401", "HTTP_403"):
             raise
-        return [_scoped("dns_zone", zone, None, scope, user, state="failed", error_class=exc.error_class)]
+        return [_scoped(DNS_ZONE_FAILURE, zone, None, scope, user, state="failed", error_class=exc.error_class)]
     if not isinstance(data, list):
-        return [_scoped("dns_zone", zone, None, scope, user, state="failed", error_class="invalid_response")]
+        return [_scoped(DNS_ZONE_FAILURE, zone, None, scope, user, state="failed", error_class="invalid_response")]
     records = []
     for index, item in enumerate(data):
         if not isinstance(item, dict):
-            return [_scoped("dns_zone", zone, None, scope, user, state="failed", error_class="invalid_response")]
-        records.append(_scoped("dns_record", f"{zone}:{index}", item, scope, user))
+            return [_scoped(DNS_ZONE_FAILURE, zone, None, scope, user, state="failed", error_class="invalid_response")]
+        records.append(_scoped(DNS_RECORD_DATASET, f"{zone}:{index}", item, scope, user))
     return records
 
 

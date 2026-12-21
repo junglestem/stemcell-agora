@@ -49,7 +49,10 @@
       document.head.appendChild(style);
     }
     style.textContent = css;
-    document.documentElement.dataset.palette = "logo";
+    // The logo palette is jungleSTEM's accent family, shown over the stock surfaces while the owner previews.
+    const root = document.documentElement;
+    root.dataset.palette = "junglestem";
+    root.dataset.logoPalette = "1";
   }
 
   function bindSave() {
@@ -89,6 +92,21 @@
   function rememberSaved(primaryHex, css) {
     savedPrimary = primaryHex;
     if (css) savedCss = css;
+  }
+
+  function offerLogo(label) {
+    // The company record paints #tenant-theme on GET. The logo palette exists only after a save.
+    const select = document.getElementById("tenant-theme");
+    if (!select || !label) return;
+    let option = select.querySelector('option[value="logo"]');
+    if (!option) {
+      option = document.createElement("option");
+      option.value = "logo";
+      const stock = select.querySelector('option[value="junglestem"]');
+      if (stock) stock.insertAdjacentElement("afterend", option);
+      else select.prepend(option);
+    }
+    option.textContent = label;
   }
 
   async function take(file) {
@@ -161,6 +179,7 @@
       if (result && result.ok) {
         remove.hidden = false;
         rememberSaved(result.data.primary_hex, result.data.css);
+        offerLogo(result.data.label);
         if (!open) restoreRow.hidden = false;
       }
       return;
@@ -169,6 +188,7 @@
     if (!result.ok) { line(result.data.error || "Nothing was saved.", "error"); return; }
     remove.hidden = false;
     rememberSaved(result.data.primary_hex, result.data.css);
+    offerLogo(result.data.label);
     ready = { primary: result.data.primary_hex, file: shot.file };
     if (primary.value.toLowerCase() === ready.primary.toLowerCase()) show(result.data);
     else line(result.data.message, "ok");
@@ -192,9 +212,14 @@
     if (!result.ok) { line(result.data.error || "Nothing was removed.", "error"); return; }
     document.getElementById("logo-theme")?.remove();
     document.getElementById("logo-theme-preview")?.remove();
-    delete document.documentElement.dataset.logoTheme;
-    const theme = window.AgoraTheme;
-    if (theme) document.documentElement.dataset.palette = theme.palette() === "logo" ? "standard" : theme.palette();
+    const root = document.documentElement;
+    delete root.dataset.logoTheme;
+    delete root.dataset.logoPalette;
+    const select = document.getElementById("tenant-theme");
+    select?.querySelector('option[value="logo"]')?.remove();
+    const choice = select && select.value && select.value !== "logo" ? select.value : "junglestem";
+    if (select) select.value = choice;
+    root.dataset.palette = choice;
     remove.hidden = true;
     savedPrimary = "";
     savedCss = "";
@@ -208,4 +233,9 @@
     rememberSaved(primary.value, document.getElementById("logo-theme")?.textContent || "");
     setPicker(true);
   } else setPicker(false);
+
+  const themeSelect = document.getElementById("tenant-theme");
+  themeSelect?.form?.addEventListener("change", event => {
+    if (event.target === themeSelect) themeSelect.form.requestSubmit();
+  });
 })();

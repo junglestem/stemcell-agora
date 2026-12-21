@@ -112,7 +112,8 @@ class LogoColorTests(SimpleTestCase):
         self.assertIn('[data-palette="editorial"]', css)
         self.assertNotIn('[data-palette="logo"]', css)
         generated = theme_css(derive("#226622")["light"], derive("#226622")["dark"])
-        self.assertIn('[data-palette="logo"]', generated)
+        self.assertIn('[data-logo-palette="1"]', generated)
+        self.assertNotIn('[data-palette="logo"]', generated)
         self.assertNotIn("[data-palette=\"editorial\"]", generated)
 
     def test_theme_css_fills_a_tenant_badge_pair_for_older_rows(self):

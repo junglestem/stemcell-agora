@@ -1059,6 +1059,12 @@ details.list-create > summary::-webkit-details-marker { display: none; }
   --switch-knob: #181819;
 }
 
+/* Kind's category scale (base.css --s0..--s7) on the context chips. Suite, app, and document
+   use the same variables as series badge 0–2 and board block 0–2. Status badges stay on --ok/--warn/--danger. */
+:root[data-palette="kind"] .ctx-tile[data-cat="suite"] { --ctx-fill: color-mix(in srgb, var(--s0) 16%, var(--panel)); --ctx-ink: var(--s0); }
+:root[data-palette="kind"] .ctx-tile[data-cat="app"] { --ctx-fill: color-mix(in srgb, var(--s1) 16%, var(--panel)); --ctx-ink: var(--s1); }
+:root[data-palette="kind"] .ctx-tile[data-cat="doc"] { --ctx-fill: color-mix(in srgb, var(--s2) 16%, var(--panel)); --ctx-ink: var(--s2); }
+
 /* Capture health. Tokens only, so light and dark stay on the shell surfaces. */
 .capture-card { padding: 16px; }
 .capture-card h2 { margin: 0; font-size: var(--type-18); line-height: var(--leading-18); }

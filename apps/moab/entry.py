@@ -42,7 +42,7 @@ def _sequence(value):
 
 def _preferences(user):
     values = UserPreference.objects.filter(user_sub=str(user.pk)).values_list("values", flat=True).first() or {}
-    return {key: values[key] for key in ("theme", "display_theme", "smart_board") if key in values}
+    return {key: values[key] for key in ("theme", "smart_board") if key in values}
 
 
 @never_cache
@@ -62,8 +62,6 @@ def preferences(request):
     allowed = {}
     if values.get("theme") in ("system", "light", "dark"):
         allowed["theme"] = values["theme"]
-    if isinstance(values.get("display_theme"), str) and values["display_theme"] in _palette_keys():
-        allowed["display_theme"] = values["display_theme"]
     if isinstance(values.get("smart_board"), bool):
         allowed["smart_board"] = values["smart_board"]
     alias = router.db_for_write(UserPreference)
@@ -71,6 +69,7 @@ def preferences(request):
         row, _ = UserPreference.objects.select_for_update().get_or_create(user_sub=str(request.user.pk))
         if only_unset:
             allowed = {key: value for key, value in allowed.items() if key not in row.values}
+        row.values.pop("display_theme", None)
         row.values.update(allowed)
         row.save(update_fields=["values", "updated_at"])
     return JsonResponse({"preferences": _preferences(request.user)})
@@ -114,18 +113,6 @@ def integration_mark(key):
 
 
 ABOS_MARK = {"name": "ABOS", "icon": "core/img/suite-agora.png", "on_dark": True}
-
-
-DISPLAY_THEMES = {"standard": "Standard", "showcase": "Showcase", "editorial": "Editorial", "compact": "Compact", "junglestem": "jungleSTEM"}
-
-
-def _palette_keys():
-    """Stock keys, plus `logo` only when this deployment's tenant has a generated theme."""
-    keys = set(DISPLAY_THEMES)
-    from apps.console import services as console
-    if console.deployment_has_logo_theme():
-        keys.add("logo")
-    return keys
 
 
 @require_entry

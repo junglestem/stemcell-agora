@@ -274,9 +274,10 @@
   const appearanceSettings = document.getElementById("appearance-settings");
   if (!appearanceSettings) return;
   const theme = window.AgoraTheme;
+  const appearance = document.getElementById("appearance");
+  if (!appearance) return;
   const fields = [
-    { name: "theme", control: document.getElementById("appearance"), read: theme.choice, apply: theme.set },
-    { name: "display_theme", control: document.getElementById("display-palette"), read: theme.palette, apply: theme.setPalette },
+    { name: "theme", control: appearance, read: theme.choice, apply: theme.set },
   ];
   const edited = new Set();
   const url = appearanceSettings.dataset.url;

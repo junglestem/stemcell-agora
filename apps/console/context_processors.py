@@ -10,18 +10,31 @@ from .views import base_context, open_tenant
 
 
 def logo_theme(request):
-    """The deployment tenant's generated accent family, when it has one.
+    """The deployment tenant's theme, and its generated accent family when it has one.
 
-    SimpleTestCase forbids queries, and this processor runs on those pages too. They render with no generated theme.
+    One resolution for every surface, including Analytics: tenant choice, then the registry, then mode
+    (mode is the viewer's, applied in theme.js). SimpleTestCase forbids queries, and this processor runs
+    on those pages too. They render the stock theme with no generated accent.
     """
     from django.db import connections
 
+    stock = {"logo_theme_css": "", "logo_theme_label": "", "tenant_palette": "junglestem", "tenant_logo_palette": False}
     if type(connections["default"].cursor).__name__ == "_DatabaseFailure":
-        return {"logo_theme_css": "", "logo_theme_label": ""}
-    from .logo_theme import deployment_style
+        return stock
+    from apps.core import services as core
+    from apps.tenancy import services as tenancy
 
-    css, label = deployment_style()
-    return {"logo_theme_css": css, "logo_theme_label": label}
+    tenant = tenancy.deployment_tenant()
+    row = core.logo_theme_for(tenant)
+    if row is None:
+        css, label = "", ""
+    else:
+        css, label = core.theme_css(row["light"], row["dark"]), core.theme_label(tenant.name)
+    palette, logo_on = core.present_theme(core.resolve_tenant_theme(tenant))
+    return {
+        "logo_theme_css": css, "logo_theme_label": label,
+        "tenant_palette": palette, "tenant_logo_palette": logo_on,
+    }
 
 
 def shell(request):

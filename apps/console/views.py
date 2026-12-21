@@ -355,13 +355,28 @@ def _logo_body(derived, label, message):
 @never_cache
 @require_safe
 def company(request, node_id):
-    """The tenant company's record. The logo theme is edited here; Settings only selects it."""
+    """The tenant company's record. The owner picks the theme here, beside the logo."""
     node = _tenant_company(request, node_id)
     row = logo_theme.saved(request.tenant)
     return render(request, "console/company.html", base_context(
         request, company=node, label=logo_theme.theme_label(request.tenant),
         saved=row is not None, primary_hex=row["primary"] if row else "",
+        theme_choices=logo_theme.choices(request.tenant),
     ))
+
+
+@tenant_scope
+@require_POST
+def company_theme(request, node_id):
+    """Store the owner's theme. Anyone else gets the same 404 as the record itself."""
+    _tenant_company(request, node_id)
+    from apps.core.themes import ThemeError
+
+    try:
+        logo_theme.set_theme(request.tenant, request.POST.get("theme", ""))
+    except ThemeError as exc:
+        return JsonResponse({"error": str(exc)}, status=400)
+    return redirect("console:company", node_id)
 
 
 @tenant_scope
@@ -381,7 +396,7 @@ def company_logo_upload(request, node_id):
     except LogoImageError as exc:
         return JsonResponse({"error": str(exc)}, status=400)
     label = logo_theme.theme_label(request.tenant)
-    return JsonResponse(_logo_body(derived, label, f"Preview is on. Save to add {label} to Settings."))
+    return JsonResponse(_logo_body(derived, label, "Preview is on. Save to keep this palette."))
 
 
 @tenant_scope
@@ -396,7 +411,7 @@ def company_logo_derive(request, node_id):
     except (LogoImageError, ValueError, TypeError, AttributeError):
         return JsonResponse({"error": "Choose a color."}, status=400)
     label = logo_theme.theme_label(request.tenant)
-    return JsonResponse(_logo_body(derived, label, f"Preview is on. Save to add {label} to Settings."))
+    return JsonResponse(_logo_body(derived, label, "Preview is on. Save to keep this palette."))
 
 
 def _accepted_logo(request):
@@ -434,7 +449,7 @@ def company_logo_save(request, node_id):
     except (ValueError, TypeError, AttributeError):
         return JsonResponse({"error": "Choose a color."}, status=400)
     label = logo_theme.theme_label(request.tenant)
-    return JsonResponse({**_logo_body(derived, label, f"Saved. {label} is in Settings."), "saved": True})
+    return JsonResponse({**_logo_body(derived, label, f"Saved. {label} is the logo palette."), "saved": True})
 
 
 @tenant_scope
@@ -452,9 +467,8 @@ def tenant_logo_file(request):
 @require_POST
 def company_logo_remove(request, node_id):
     _tenant_company(request, node_id)
-    label = logo_theme.theme_label(request.tenant)
     logo_theme.remove(request.tenant)
-    return JsonResponse({"removed": True, "message": f"Removed. {label} is no longer in Settings."})
+    return JsonResponse({"removed": True, "message": "Removed."})
 
 
 # --- people ---------------------------------------------------------------------------------------------------------------------

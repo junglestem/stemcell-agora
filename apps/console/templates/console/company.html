@@ -4,8 +4,15 @@
 {% block content %}
 <h1>{{ company.name }}</h1>
 <p class="muted">Tenant company</p>
+<form method="post" action="{% url 'console:company_theme' company.pk %}" id="tenant-theme-form" class="row">{% csrf_token %}
+  <label for="tenant-theme">Theme
+    <select id="tenant-theme" name="theme">
+      {% for choice in theme_choices %}<option value="{{ choice.id }}"{% if choice.selected %} selected{% endif %}>{{ choice.label }}</option>{% endfor %}
+    </select>
+  </label>
+</form>
 <h2>Logo</h2>
-<p>Upload a PNG logo. Its strongest color becomes the theme “{{ label }}” in Settings.</p>
+<p>Upload a PNG logo. Its strongest color becomes the “{{ label }}” palette.</p>
 <div class="upload-panel" id="logo-panel"
      data-upload="{% url 'console:company_logo_upload' company.pk %}"
      data-derive="{% url 'console:company_logo_derive' company.pk %}"

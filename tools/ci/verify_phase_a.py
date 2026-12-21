@@ -203,12 +203,11 @@ def main():
         "from apps.commondata.services import moab_read_grants, moab_website_facts; "
         "since = now()-timedelta(days=1); "
         "grants = moab_read_grants(get_by_email('owner@example.test')); "
-        "nodes = {node for domain, verb, node in grants if (domain, verb) == ('operations', 'read')}; "
         "assert [row[0] for row in moab_website_facts(dataset='http', since=since, "
-        "read_nodes=nodes)] == ['public']; "
+        "grants=grants)] == ['public']; "
         "assert [row[0] for row in moab_website_facts(dataset='verdict', since=since, "
-        "read_nodes=nodes)] == ['private operations']; "
-        "assert moab_website_facts(dataset='verdict', since=since, read_nodes=()) == []"
+        "grants=grants)] == ['private operations']; "
+        "assert moab_website_facts(dataset='verdict', since=since, grants=()) == []"
     ), env=web)
 
     with psycopg.connect(administrator_url, autocommit=True) as connection:

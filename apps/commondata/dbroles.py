@@ -338,11 +338,11 @@ def verify_view_dependencies(cursor, oid, name):
     """, (oid,))
     allowed = {name}
     if name in {"v_shared_facts", "v_operational_facts"}:
-        allowed.update((*FACTS, "v_shared_facts", "tenancy_orgnode", "tenancy_tenant"))
+        allowed.update((*FACTS, "v_shared_facts", "collector_integration", "tenancy_orgnode", "tenancy_tenant"))
     elif name in {"v_shared_current_facts", "v_operational_current_facts"}:
         allowed.update((
             *FACTS, "v_shared_current_facts", "facts_record_current",
-            "tenancy_orgnode", "tenancy_tenant",
+            "collector_integration", "tenancy_orgnode", "tenancy_tenant",
         ))
     else:
         allowed.add(name.removeprefix("v_"))

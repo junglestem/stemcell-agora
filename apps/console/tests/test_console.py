@@ -88,7 +88,6 @@ class ChromeTests(ConsoleBase):
             "tags": "Tags",
             "workflows": "Workflows",
             "rules": "Rules",
-            "departments": "Departments",
         }
         for name, title in placeholders.items():
             with self.subTest(surface=title):

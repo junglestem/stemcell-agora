@@ -24,3 +24,29 @@
   <button class="primary" type="submit">Grant</button>
 </form>
 {% endif %}
+{% if department_groups %}
+<h3>Department access</h3>
+{% for node, departments in department_groups %}
+{% if departments %}
+<details{% if forloop.first %} open{% endif %}>
+  <summary>{{ node.name }}</summary>
+  {% for code, name, selected in departments %}
+  <form method="post" class="row" action="{% url 'console:department_tier' person.pk %}" hx-post="{% url 'console:department_tier' person.pk %}" hx-target="#grants-panel" hx-swap="innerHTML">
+    {% csrf_token %}
+    <input type="hidden" name="node" value="{{ node.pk }}">
+    <input type="hidden" name="department" value="{{ code }}">
+    <label>{{ name }}
+      <select name="tier">
+        <option value="">No Access</option>
+        {% for key, tier in department_tiers.items %}
+        <option value="{{ key }}"{% if key == selected %} selected{% endif %}>{{ tier.0 }}</option>
+        {% endfor %}
+      </select>
+    </label>
+    <button type="submit">Save</button>
+  </form>
+  {% endfor %}
+</details>
+{% endif %}
+{% endfor %}
+{% endif %}

@@ -12,6 +12,7 @@ from apps.moab.boards.models import Pin
 from apps.moab.integrations import generation
 from apps.moab.query_views import shelf
 from apps.moab.scope import Scope
+from apps.commondata.services import assign_integration_department, configure_disabled_integration
 from config.testkit import ADDRESS, World, member
 
 HOST = "agora.junglestem.jstem.io"
@@ -75,10 +76,14 @@ class TemplateTests(TestCase):
         cls.admin = member(cls.owner, cls.world.acme, "ada@acme.example", (cls.world.acme_root, "agora.tenant_admin"))
         cls.viewer = member(
             cls.owner, cls.world.acme, "vera@acme.example",
-            (cls.world.north, "agora.site_user"), (cls.world.north, "agora.right_operations_read"),
+            (cls.world.north, "agora.site_user"), (cls.world.north, "department.operations.view"),
         )
+        configure_disabled_integration(actor=cls.owner, node=cls.world.north, integration_key="websites",
+                                       rbac_domain="operations", target_scope={}, credential_env=None)
+        assign_integration_department(actor=cls.owner, tenant=cls.world.acme, integration_key="websites",
+                                      code="operations")
         # A tenant site user holds tenant-wide data.view, so they can load a template published to another site.
-        # The non-granted reader is a client user: data.view only at their own client site.
+        # A client may hold data.view at their own site without access to Analytics.
         company = locations.create_company(cls.owner, cls.world.acme, "Eagle Foods")
         dock = locations.create_client_site(cls.owner, company, name="Dock", **ADDRESS)
         cls.outsider = member(cls.owner, cls.world.acme, "sid@acme.example", (dock.node, "agora.client_site_user"))
@@ -117,7 +122,7 @@ class TemplateTests(TestCase):
         self.assertIs(generate.call_args_list[2].kwargs["explicit"], True)
         self.client.force_login(self.outsider)
         missing = self._ask({"question": "show status", "integration": "websites", "template": pin.template_key})
-        self.assertEqual(missing.status_code, 404)
+        self.assertEqual(missing.status_code, 403)
 
     def _ask(self, body):
         return self.client.post("/monitor/analytics/ask/query", body, content_type="application/json", HTTP_HOST=HOST)
@@ -188,18 +193,11 @@ class TemplateTests(TestCase):
 
         self.client.force_login(self.outsider)
         hidden = self.client.get("/monitor/analytics/", HTTP_HOST=HOST)
-        self.assertNotContains(hidden, "Website status")
-        self.assertEqual(self.client.get(f"/monitor/analytics/templates/{pin.template_key}", HTTP_HOST=HOST).status_code, 404)
-        listed = self.client.get("/monitor/analytics/templates", HTTP_HOST=HOST)
-        self.assertEqual(listed.json()["templates"], [])
+        self.assertEqual(hidden.status_code, 403)
+        self.assertEqual(self.client.get(f"/monitor/analytics/templates/{pin.template_key}", HTTP_HOST=HOST).status_code, 403)
+        self.assertEqual(self.client.get("/monitor/analytics/templates", HTTP_HOST=HOST).status_code, 403)
 
     def test_a_granted_viewer_gets_the_layout_and_only_their_own_rows(self):
-        with connections["default"].cursor() as cursor:
-            cursor.execute("""
-                INSERT INTO collector_integration
-                    (integration_key, enabled, org_node_id, rbac_domain, department_tenant_id, department_code)
-                VALUES ('websites', true, %s, 'operations', %s, 'operations')
-            """, (self.world.north.pk, self.world.acme.pk))
         pin = self.save()
         self.client.force_login(self.viewer)
         page = self.client.get("/monitor/analytics/", HTTP_HOST=HOST)

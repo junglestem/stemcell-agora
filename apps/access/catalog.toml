@@ -89,11 +89,11 @@ permissions = [
   "identity.view", "identity.invite", "identity.members.end", "identity.accounts.manage", "identity.sites.manage",
   "data.view", "data.update", "data.create", "data.delete", "data.export",
   "config.view", "config.manage", "config.export", "logs.view",
-  "units.view", "units.manage", "operations.read",
+  "units.view", "units.manage",
 ]
 can_grant = [
   "agora.tenant_admin", "agora.site_manager", "agora.site_user", "agora.client_manager", "agora.client_site_user",
-  "agora.right_view", "agora.right_update", "agora.right_create", "agora.right_delete", "agora.right_operations_read",
+  "agora.right_view", "agora.right_update", "agora.right_create", "agora.right_delete",
 ]
 
 # --- tenant tiers ------------------------------------------------------------------------------------------------------------------
@@ -157,14 +157,6 @@ placement = "tenant"
 label = "Right: read"
 permissions = ["data.view"]
 tenant_read = ["data.view"]
-can_grant = []
-
-[roles."agora.right_operations_read"]
-module = "agora"
-side = "tenant"
-placement = "tenant"
-label = "Right: read Operations"
-permissions = ["operations.read"]
 can_grant = []
 
 [roles."agora.right_update"]

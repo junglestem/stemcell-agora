@@ -10,6 +10,8 @@
 #     job writes lands in the runner's persistent workspace;
 #   - an EXIT/INT/TERM trap that removes all three, so teardown happens at job end whether the job passed, failed or was cancelled.
 # Two invocations on one host share nothing but the daemon: different networks, names, filesystems.
+# When the daemon's predefined address pools are fully subnetted, reclaim empty sandbox networks
+# left by a hard-killed job, then allocate an explicit /24 outside those pools.
 set -euo pipefail
 
 here=$(cd "$(dirname "$0")" && pwd)
@@ -51,9 +53,97 @@ trap 'exit 143' TERM
 # bash only runs a trap between commands, so long-running docker calls below are run as a background child and waited
 # on: `wait` is interrupted by a trapped signal, which is what makes cancelling the step tear the sandbox down at once.
 
+# Empty sandbox networks younger than this are a sibling job that has created its network
+# and not yet attached Postgres. Leave those alone.
+SANDBOX_NET_RECLAIM_AGE=${SANDBOX_NET_RECLAIM_AGE:-120}
+
+reclaim_stale_sandbox_networks() {
+  local id name created age attached now
+  now=$(date +%s)
+  for id in $(docker network ls -q --filter label=ci.sandbox=1); do
+    name=$(docker network inspect -f '{{.Name}}' "$id")
+    [ "$name" = "$net" ] && continue
+    created=$(date -d "$(docker network inspect -f '{{.Created}}' "$id")" +%s)
+    age=$((now - created))
+    [ "$age" -ge "$SANDBOX_NET_RECLAIM_AGE" ] || continue
+    attached=$(docker network inspect -f '{{len .Containers}}' "$id")
+    [ "$attached" = "0" ] || continue
+    echo "reclaiming stale sandbox network $name (${age}s, no containers)" >&2
+    docker network rm "$id" >/dev/null || true
+  done
+}
+
+free_sandbox_subnet() {
+  local ids="" used="" routes=""
+  ids=$(docker network ls -q)
+  if [ -n "$ids" ]; then
+    used=$(docker network inspect $ids --format '{{range .IPAM.Config}}{{.Subnet}}{{"\n"}}{{end}}')
+  fi
+  routes=$(ip -4 route show 2>/dev/null || true)
+  USED="$used" ROUTES="$routes" python3 - <<'PY'
+import ipaddress
+import os
+import sys
+
+nets = []
+for line in os.environ.get("USED", "").splitlines() + os.environ.get("ROUTES", "").splitlines():
+    token = line.split()[0] if line.split() else ""
+    if token in ("", "default", "null"):
+        continue
+    try:
+        net = ipaddress.ip_network(token, strict=False)
+    except ValueError:
+        continue
+    if net.version != 4 or net.prefixlen == 0:
+        continue
+    nets.append(net)
+for third in (250, 251, 252):
+    for host in range(256):
+        cand = ipaddress.ip_network(f"10.{third}.{host}.0/24")
+        if any(cand.overlaps(net) for net in nets):
+            continue
+        print(cand)
+        sys.exit(0)
+sys.exit(1)
+PY
+}
+
+create_sandbox_network() {
+  local errfile subnet
+  errfile=$(mktemp)
+  if docker network create "${labels[@]}" "$net" >/dev/null 2>"$errfile"; then
+    rm -f "$errfile"
+    return 0
+  fi
+  cat "$errfile" >&2
+  if ! grep -q "fully subnetted" "$errfile"; then
+    rm -f "$errfile"
+    return 1
+  fi
+  : >"$errfile"
+  echo "address pools are full; reclaiming empty sandbox networks older than ${SANDBOX_NET_RECLAIM_AGE}s" >&2
+  reclaim_stale_sandbox_networks
+  if docker network create "${labels[@]}" "$net" >/dev/null 2>"$errfile"; then
+    rm -f "$errfile"
+    return 0
+  fi
+  cat "$errfile" >&2
+  if ! grep -q "fully subnetted" "$errfile"; then
+    rm -f "$errfile"
+    return 1
+  fi
+  rm -f "$errfile"
+  subnet=$(free_sandbox_subnet) || {
+    echo "no free subnet for the sandbox network" >&2
+    return 1
+  }
+  echo "address pools are full; creating $net with subnet $subnet" >&2
+  docker network create "${labels[@]}" --subnet "$subnet" "$net" >/dev/null
+}
+
 echo "::group::Sandbox: private network and Postgres"
 echo "host=$(hostname) machine-id=$(cat /etc/machine-id)"
-docker network create "${labels[@]}" "$net" >/dev/null
+create_sandbox_network
 lap network
 docker run -d --name "$pg" --network "$net" --network-alias postgres "${labels[@]}" \
   --cap-drop ALL --cap-add CHOWN --cap-add DAC_OVERRIDE --cap-add FOWNER --cap-add SETGID --cap-add SETUID \

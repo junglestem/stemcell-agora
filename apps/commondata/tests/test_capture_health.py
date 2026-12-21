@@ -511,6 +511,21 @@ class DatasetCoverageTests(TestCase):
         self.assertEqual(row["badges"][0], _badge("api", "API", "Partial", "warning"))
         self.assertEqual(row["dataset_issues"], ["client (never staged)", "device (never staged)"])
 
+    def test_unifi_uses_the_worker_catalog_for_a_legacy_api_key(self):
+        with connection.cursor() as cursor:
+            cursor.execute("UPDATE collector_integration SET enabled = true WHERE integration_key = 'unifi_home'")
+
+        def poll(credentials, settings, **kwargs):
+            return Outcome(self._records(unifi_home.expected_datasets(settings, credentials)))
+
+        cycle(connection, now=self.now, environ={unifi_home.API_KEY: "fixture"},
+              registry={"unifi_home": SimpleNamespace(poll=poll)})
+        row = next(row for row in list_capture_health() if row["key"] == "unifi_home")
+        self.assertEqual(row["badges"][0], _badge("api", "API", "Connected", "positive"))
+        with connection.cursor() as cursor:
+            cursor.execute("SELECT resolved_credential_names FROM collector_state WHERE integration_key = 'unifi_home'")
+            self.assertEqual(cursor.fetchone()[0], [unifi_home.API_KEY])
+
     def test_latest_dataset_failure_overrides_recent_success(self):
         self._stage("github", self._records(github.DATASETS), age=60)
         self._stage("github", [Record("repository", "one", state="failed", error_class="HTTP_403"),

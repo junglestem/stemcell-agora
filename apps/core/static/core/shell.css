@@ -1103,6 +1103,8 @@ details.list-create > summary::-webkit-details-marker { display: none; }
 .capture-figures dd { margin: 2px 0 0; color: var(--text); font-size: var(--type-18); line-height: var(--leading-18); font-weight: 650; font-variant-numeric: tabular-nums; }
 .capture-figures dd.capture-quiet { color: var(--muted); font-size: var(--type-14); line-height: var(--leading-14); font-weight: 600; }
 .capture-figures dd.capture-warn { color: var(--danger); }
+.capture-figures .capture-dataset-issues { grid-column: 1 / -1; }
+.capture-figures .capture-dataset-issues dd { font-size: var(--type-14); line-height: var(--leading-14); overflow-wrap: anywhere; }
 .capture-coverage { margin: 0 0 8px; color: var(--muted); }
 /* E8c labeled-value badges. Existing pastel pairs only; display, not a control. */
 .capture-badges { display: flex; flex-wrap: wrap; gap: 8px; margin: 12px 0 0; }

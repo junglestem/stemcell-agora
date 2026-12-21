@@ -12,7 +12,6 @@ to ``worker``; this module only records manual choices. Dedup counters stay null
 """
 import json
 import logging
-import os
 import re
 from datetime import timedelta
 
@@ -182,14 +181,13 @@ def dataset_health(cursor, keys):
     in that cycle succeeded. Staging time also covers backdated source observations.
     """
     from apps.commondata.collector.pollers import REGISTRY
-    from apps.commondata.collector.vault import environment_value
 
     if not keys:
         return {}
     cursor.execute("""
         SELECT i.integration_key, i.settings, i.credential_env, i.cadence_seconds,
                ARRAY(SELECT name FROM public.collector_credential WHERE integration_key = i.integration_key),
-               COALESCE(s.consecutive_failures, 0)
+               s.resolved_credential_names, COALESCE(s.consecutive_failures, 0)
         FROM public.collector_integration AS i
         LEFT JOIN public.collector_state AS s ON s.integration_key = i.integration_key
         WHERE i.enabled AND i.integration_key = ANY(%s)
@@ -199,18 +197,14 @@ def dataset_health(cursor, keys):
     expected = {}
     failure_markers = {}
     requested = []
-    for key, document, declared, cadence, stored, _ in configurations:
+    for key, document, declared, cadence, stored, resolved, _ in configurations:
         poller = REGISTRY.get(key)
         catalog = getattr(poller, "expected_datasets", None)
         if catalog is None:
             datasets = getattr(poller, "DATASETS", ())
         else:
-            # The catalog needs presence only. The collector alone resolves values from
-            # the vault and its legacy environment when it runs a poll.
-            credentials = {
-                name: name in stored or bool(environment_value(name, os.environ))
-                for name in declared
-            }
+            present = set(stored).union(resolved or ())
+            credentials = dict.fromkeys(set(declared) & present, True)
             datasets = catalog(json.loads(document) if isinstance(document, str) else document, credentials)
         expected[key] = sorted(set(datasets))
         failure_markers[key] = getattr(poller, "FAILURE_MARKERS", {})
@@ -244,7 +238,7 @@ def dataset_health(cursor, keys):
              for key, dataset, ever, latest, state, fresh in cursor.fetchall()}
     return {
         key: _dataset_status(key, expected[key], facts, failures, failure_markers[key])
-        for key, _, _, _, _, failures in configurations
+        for key, _, _, _, _, _, failures in configurations
     }
 
 

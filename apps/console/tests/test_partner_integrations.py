@@ -47,7 +47,6 @@ class PartnerIntegrationTests(TestCase):
         self.assertEqual(self.client.get(self.url).status_code, 404)
         self.assertEqual(self.client.post(self.url, {"action": "reveal", "integration": "github"}).status_code, 404)
 
-    @patch.dict(os.environ, {"UNIFI_HOME_API_KEY": ""})
     def test_badges_and_health_use_the_staged_dataset_coverage(self):
         node = self.world.acme_root.pk
         call_command("seed_collector_config", org_node_id=node, stdout=StringIO())

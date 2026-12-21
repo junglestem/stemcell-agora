@@ -462,7 +462,7 @@ body.board-open { overflow:hidden; }
 /* the help guide viewer (#239): the generated Markdown rendered (helpguide.to_html), as a panel over the board (the only presentation: no download, new tab or print path) */
 .help-viewer { position:fixed; inset:0; z-index:20; display:flex; align-items:center; justify-content:center; padding:1rem; background:color-mix(in srgb, var(--bg) 55%, transparent); backdrop-filter:blur(3px); -webkit-backdrop-filter:blur(3px); }
 .help-viewer[hidden] { display:none; }
-.help-panel { display:flex; flex-direction:column; width:100%; max-width:62rem; max-height:calc(100dvh - 2rem); background:var(--panel); border:1px solid var(--line); border-radius:var(--radius-card); box-shadow:0 18px 50px rgba(0,0,0,.28); outline:none; }
+.help-panel { display:flex; flex-direction:column; width:100%; max-width:62rem; max-height:calc(100dvh - 2rem); background:var(--panel); border:1px solid var(--line); border-radius:var(--radius-card); box-shadow:var(--shadow-dialog); outline:none; }
 .help-bar { display:flex; align-items:center; gap:.9rem; padding:.6rem .9rem; border-bottom:1px solid var(--line); }
 .help-bar h2 { flex:1; margin:0; font-size:var(--type-16); line-height:var(--leading-16); }
 .help-body { overflow:auto; padding:.4rem 1.25rem 1.5rem; }
@@ -625,7 +625,7 @@ body.help-open { overflow:hidden; }
   padding: 10px 12px;
   border: 1px solid var(--line);
   border-radius: var(--radius-tile);
-  box-shadow: 0 8px 20px var(--shadow-ink);
+  box-shadow: var(--shadow-tooltip);
   background: var(--panel);
   color: var(--text);
   font-size:var(--type-14); line-height:var(--leading-14);

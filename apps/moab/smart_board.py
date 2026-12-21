@@ -3,7 +3,7 @@ import json
 
 from django.conf import settings
 from django.core.exceptions import PermissionDenied
-from django.db import transaction
+from django.db import router, transaction
 from django.http import Http404
 from django.shortcuts import render
 from django.views.decorators.cache import never_cache
@@ -38,6 +38,41 @@ def profile_document(text: str) -> dict | None:
     if isinstance(parsed, dict) and parsed.get("profile") in ("lang", "prompt"):
         return parsed
     return None
+
+
+def preference_document(user):
+    """The stored preference document, or None when this viewer has no row."""
+    values = UserPreference.objects.filter(user_sub=str(user.pk)).values_list("values", flat=True).first()
+    return None if values is None else dict(values)
+
+
+def apply_preferences(user, values, *, only_unset=False):
+    """Write preference keys the way the settings endpoint does.
+
+    ``only_unset`` leaves a key that is already stored. ``display_theme`` is the
+    retired name and is dropped on every write.
+    """
+    alias = router.db_for_write(UserPreference)
+    with transaction.atomic(using=alias):
+        row, _ = UserPreference.objects.select_for_update().get_or_create(user_sub=str(user.pk))
+        chosen = dict(values)
+        if only_unset:
+            chosen = {key: value for key, value in chosen.items() if key not in row.values}
+        row.values.pop("display_theme", None)
+        row.values.update(chosen)
+        row.save(update_fields=["values", "updated_at"])
+
+
+def restore_preferences(user, document):
+    """Put the preference document back, including deleting a row this process created."""
+    alias = router.db_for_write(UserPreference)
+    with transaction.atomic(using=alias):
+        if document is None:
+            UserPreference.objects.filter(user_sub=str(user.pk)).delete()
+            return
+        row, _ = UserPreference.objects.select_for_update().get_or_create(user_sub=str(user.pk))
+        row.values = dict(document)
+        row.save(update_fields=["values", "updated_at"])
 
 
 def generation_policy(user):

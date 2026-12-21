@@ -187,6 +187,30 @@ def is_owner(user, tenant: Tenant) -> bool:
     return Grant.objects.filter(user=user, node=tenancy.root_of(tenant), role=cat.TENANT_OWNER).exists()
 
 
+def deployment_owner():
+    """The active member who holds this deployment's tenant-owner grant.
+
+    The seat is the data: the owner role on the corporate root, plus an active
+    membership. No caller names a person.
+    """
+    tenant = tenancy.deployment_tenant()
+    if tenant is None or not tenant.is_active:
+        return None
+    root = tenancy.root_of(tenant)
+    holder = (
+        Grant.objects.filter(
+            role=cat.TENANT_OWNER, node=root,
+            user__is_active=True,
+            user__memberships__tenant=tenant,
+            user__memberships__is_active=True,
+        )
+        .order_by("created_at", "user_id")
+        .values_list("user_id", flat=True)
+        .first()
+    )
+    return accounts.get_user(holder) if holder else None
+
+
 def is_tenant_operator(user, tenant: Tenant) -> bool:
     """Whether the user holds an active tenant owner or administrator seat here."""
     return Grant.objects.filter(

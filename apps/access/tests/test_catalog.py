@@ -82,7 +82,7 @@ class CatalogInvariantTests(SimpleTestCase):
 
     def test_every_right_override_is_a_narrow_tenant_side_role(self):
         rights = {k: r for k, r in self.catalog.roles.items() if k.startswith("agora.right_")}
-        self.assertEqual({k.split("_", 1)[1] for k in rights}, {"view", "update", "create", "delete", "operations_read"})
+        self.assertEqual({k.split("_", 1)[1] for k in rights}, {"view", "update", "create", "delete"})
         for key, role in rights.items():
             self.assertEqual(role.side, "tenant", key)
             self.assertFalse(role.can_grant, key)

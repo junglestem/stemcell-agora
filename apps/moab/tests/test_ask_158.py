@@ -92,15 +92,17 @@ EXPOSURE_CASES = (
          "item": ("item", {"item_id": "item-1", "institution_id": "ins_1"}),
      }),
     ("square", {"SQUARE_ACCESS_TOKEN": "test-token"}, {"SQUARE_ENVIRONMENT": "sandbox"}, {}, {
-        "/v2/locations": {"locations": []},
+        "/v2/locations": {"locations": [{"id": "LOC1", "name": "North", "status": "ACTIVE", "currency": "USD"}]},
         "/v2/customers": {"customers": [{"id": "cust-1", "given_name": "Jane", "email_address": "private@test"}]},
         "/v2/payments": {"payments": []},
+        "/v2/orders/search": {"orders": []},
         "/v2/subscriptions/search": {"subscriptions": []},
         "/v2/bank-accounts": {"bank_accounts": [
             {"id": "bank-1", "bank_name": "Example Bank", "creditable": True, "account_number_suffix": "1234"},
         ]},
         "/v2/payouts": {"payouts": []},
     }, {
+        "location": ("locations", {"id": "LOC1", "name": "North", "status": "ACTIVE"}),
         "customer": ("customers", {"id": "cust-1", "given_name": "Jane"}),
         "bank_account": ("bank_accounts", {"id": "bank-1", "bank_name": "Example Bank", "creditable": True}),
     }),

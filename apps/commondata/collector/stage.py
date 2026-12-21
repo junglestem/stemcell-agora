@@ -24,7 +24,8 @@ class Record:
         self.observed_at = observed_at
         self.keep = keep
         self.prune_before = prune_before
-        # Upstream account, site, or project this observation belongs to. Staging drops it unless
+        # Upstream account, site, or project this observation belongs to. Square keeps the
+        # declaration and stages the row. Every other integration drops it unless
         # collector_integration.target_scope names that identity.
         self.scope = scope
 
@@ -45,10 +46,13 @@ class Outcome:
 
 
 def stage_records(cursor, integration, records, now):
-    """Insert in-scope facts and point each touched endpoint at its newest settled fact.
+    """Insert admitted facts and point each touched endpoint at its newest settled fact.
 
-    Visibility (org node, domain, public) is assigned here and only to records whose upstream
-    identity matches ``target_scope``. Out-of-scope records are not inserted.
+    Visibility (org node, domain, public) is assigned here. A reader sees a fact only when
+    that visibility admits them. Square stages every returned row: an empty binding and a
+    site binding are not intake cuts. Its declared site still has to match the payload, and
+    a location's declared site has to be that location's id. Every other integration still
+    drops a row whose upstream identity is outside ``target_scope``.
 
     Returns how many settled data observations this call inserted. ``_attempt`` rows and
     rows the unique key already held are not counted. A settled run stores that count so
@@ -60,9 +64,7 @@ def stage_records(cursor, integration, records, now):
     staged = 0
     measurements = []
     for record in records:
-        if not scope_allows(
-            target_scope, record.scope, attempt=record.dataset == "_attempt", payload=record.payload,
-        ):
+        if not _admits(integration, target_scope, record):
             continue
         observed = record.observed_at or now
         endpoint_id = _endpoint(cursor, integration, record)
@@ -100,6 +102,28 @@ def stage_records(cursor, integration, records, now):
         """, (endpoint_id,))
         _prune(cursor, endpoint_id, record)
     return staged
+
+
+def _admits(integration, target_scope, record):
+    """Whether this observation is inserted.
+
+    Square does not consult ``target_scope``. Passing the record's own declaration as the
+    binding keeps the payload check and accepts a site the integration did not list. A
+    location row is that location: its id and its declared site are the same identity.
+    """
+    attempt = record.dataset == "_attempt"
+    if attempt or integration.get("key") != "square":
+        return scope_allows(
+            target_scope, record.scope, attempt=attempt, payload=record.payload,
+        )
+    if not scope_allows(record.scope or {}, record.scope, payload=record.payload):
+        return False
+    if record.dataset != "locations" or record.state != "settled":
+        return True
+    payload = record.payload if isinstance(record.payload, dict) else {}
+    identity = payload.get("id")
+    site = record.scope.get("site") if isinstance(record.scope, dict) else None
+    return isinstance(identity, str) and bool(identity) and site == identity
 
 
 def _counts_as_staged(record):

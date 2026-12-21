@@ -385,6 +385,11 @@ class SquareTests(SimpleTestCase):
 
         outcome, calls = run(square.poll, {"SQUARE_ACCESS_TOKEN": "token"}, {"SQUARE_ENVIRONMENT": "sandbox"}, handler)
         by_id = {record.source_record: record for record in outcome.records}
+        self.assertEqual(by_id["LOC1"].dataset, square.LOCATIONS_DATASET)
+        self.assertEqual(by_id["LOC1"].payload, {"id": "LOC1", "status": "ACTIVE"})
+        self.assertEqual(by_id["LOC1"].scope, {"site": "LOC1"})
+        self.assertEqual(by_id["LOC_QUIET"].payload, {"id": "LOC_QUIET", "status": "INACTIVE"})
+        self.assertEqual(by_id["LOC_QUIET"].scope, {"site": "LOC_QUIET"})
         self.assertEqual(by_id["pay-1"].scope, {"site": "LOC1"})
         self.assertEqual(by_id["ord-1"].scope, {"site": "LOC1"})
         self.assertEqual(by_id["ord-quiet"].scope, {"site": "LOC_QUIET"})

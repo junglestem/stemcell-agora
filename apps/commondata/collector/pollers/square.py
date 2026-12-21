@@ -3,14 +3,16 @@
 List payments and list payouts treat an omitted ``begin_time`` as now minus one year, and an
 omitted ``location_id`` as the seller's main location. Search orders will not run without
 location ids. None of those defaults is an owner-recorded intake subset. This poll reads every
-location ``/v2/locations`` returns, including inactive ones, and asks each location for payments
-and payouts from ``OPEN_BEGIN`` through now (an omitted ``end_time``). Orders are searched for
-those same ids, in chunks of ten, with no date filter. Customers, subscriptions, and bank
-accounts stay unfiltered merchant lists. Hitting the page cap raises ``PollError("too_many")``
-instead of returning a partial catalog.
+location ``/v2/locations`` returns, including inactive ones, stages each location object, and
+asks each location for payments and payouts from ``OPEN_BEGIN`` through now (an omitted
+``end_time``). Orders are searched for those same ids, in chunks of ten, with no date filter.
+Customers, subscriptions, and bank accounts stay unfiltered merchant lists. Hitting the page
+cap raises ``PollError("too_many")`` instead of returning a partial catalog.
 
-A payment, order, subscription, or payout declares its ``location_id`` as the site. An object
-that names no location stays untagged. A location-scoped object with no location is rejected.
+A location's id is its site. A payment, order, subscription, or payout declares its
+``location_id`` as the site. An object that names no location stays untagged. A location-scoped
+object with no location is rejected. Staging keeps every returned row; the integration's org
+node, domain, and public flag decide who can read it.
 """
 
 from apps.commondata.collector.errors import PollError
@@ -27,6 +29,7 @@ LOCATIONS_PER_SEARCH = 10
 MAX_PAGES = 500
 # Earlier than any Square payment. Sent so the list endpoints do not apply their one-year default.
 OPEN_BEGIN = "1970-01-01T00:00:00Z"
+LOCATIONS_DATASET = "locations"
 CUSTOMERS_DATASET = "customers"
 PAYMENTS_DATASET = "payments"
 ORDERS_DATASET = "orders"
@@ -35,6 +38,7 @@ BANK_ACCOUNTS_DATASET = "bank_accounts"
 PAYOUTS_DATASET = "payouts"
 
 DATASETS = (
+    LOCATIONS_DATASET,
     CUSTOMERS_DATASET,
     PAYMENTS_DATASET,
     ORDERS_DATASET,
@@ -59,37 +63,40 @@ def poll(credentials, settings, *, now, timeout, state_cursor, http, sleep=None,
         "Accept": "application/json",
         "Content-Type": "application/json",
     }
-    locations = _location_ids(http, host, headers)
+    locations = _locations(http, host, headers)
+    location_ids = [record.scope["site"] for record in locations]
     history = {"begin_time": OPEN_BEGIN, "sort_order": "ASC", "limit": PAGE_SIZE}
-    records = []
+    records = list(locations)
     records += _pages(http, host, headers, "GET", "/v2/customers", CUSTOMERS_DATASET, params={"limit": PAGE_SIZE})
-    records += _by_location(http, host, headers, "GET", "/v2/payments", PAYMENTS_DATASET, locations, params=history)
-    records += _orders(http, host, headers, locations)
+    records += _by_location(http, host, headers, "GET", "/v2/payments", PAYMENTS_DATASET, location_ids, params=history)
+    records += _orders(http, host, headers, location_ids)
     records += _pages(http, host, headers, "POST", "/v2/subscriptions/search", SUBSCRIPTIONS_DATASET, body={})
     records += _pages(http, host, headers, "GET", "/v2/bank-accounts", BANK_ACCOUNTS_DATASET)
-    records += _by_location(http, host, headers, "GET", "/v2/payouts", PAYOUTS_DATASET, locations, params=history)
+    records += _by_location(http, host, headers, "GET", "/v2/payouts", PAYOUTS_DATASET, location_ids, params=history)
     return Outcome(records)
 
 
-def _location_ids(http, host, headers):
-    """Every location the credential can see. The list has no cursor; a bad row fails the poll."""
+def _locations(http, host, headers):
+    """Every location the credential can see, kept as its own record. A bad row fails the poll."""
     page = _read(http, "GET", host + "/v2/locations", headers)
     if not isinstance(page, dict) or page.get("errors"):
         raise PollError("invalid_response")
     rows = page.get("locations") or []
     if not isinstance(rows, list):
         raise PollError("invalid_response")
-    found = []
+    records = []
     seen = set()
-    for row in rows:
+    for index, row in enumerate(rows):
         if not isinstance(row, dict):
             raise PollError("invalid_response")
         identity = row.get("id")
         if not isinstance(identity, str) or not identity or identity in seen:
             raise PollError("invalid_response")
         seen.add(identity)
-        found.append(identity)
-    return found
+        records.append(Record(
+            LOCATIONS_DATASET, source_id(row, index, "id"), row, scope={"site": identity},
+        ))
+    return records
 
 
 def _by_location(http, host, headers, method, path, dataset, locations, *, params):

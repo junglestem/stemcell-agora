@@ -109,7 +109,7 @@ def catalog_for(scope: Scope | None) -> dict:
 def validate(
     source: str, *, scope: Scope | None, endpoint: Callable[[str], object | None] | None = None, check_kinds: bool = True,
     surface: str = "composer", datasets: dict[str, dict[str, str]] | None = None, hidden: frozenset = frozenset(), compose: bool = False,
-    row_limits: dict[str, int] | None = None, dataset_columns: dict[str, str] | None = None,
+    row_limits: dict[str, int] | None = None, dataset_columns: dict[str, str] | None = None, allow_trailing_evidence: bool = False,
 ) -> Validation:
     """`endpoint(key)` returns an object with .domain .public .kind .active .is_family, or None. With endpoint=None
     (descriptor examples) only the key shape and domain are checked.
@@ -123,7 +123,8 @@ def validate(
 
     `compose` holds the composition to the rules of `composition.py` (#253), a violation being an error like any other, so the generator's repair loop sends it back. It is on where a model writes
     the Lang (the composer, the explorer, an integration's generation) and off for Lang that is only being re-checked (a pin, a saved view, a hand-authored template), which a rule added
-    later must not turn into an error. `row_limits` is each query alias's limit (the integration surface), for the table row cap."""
+    later must not turn into an error. `allow_trailing_evidence` is that repair for an assisted ask: a chart may follow the records the question asked for, and is not sent back to be moved
+    in front of them. `row_limits` is each query alias's limit (the integration surface), for the table row cap."""
     result = Validation()
     err = result.errors.append
     if len(source) > MAX_CHARS:
@@ -354,7 +355,9 @@ def validate(
         err(f"{len(result.logs)} logs (outage histories, status rosters or problems rollups) in one composition; the render cap is {MAX_LOGS}")
     _digit_contract(source, result)
     if compose and not result.errors:  # the order of a composition that is not even valid would be noise on top of what is wrong
-        result.errors.extend(composition.violations(program, components, structure["name"], row_limits))
+        result.errors.extend(composition.violations(
+            program, components, structure["name"], row_limits, allow_trailing_evidence=allow_trailing_evidence,
+        ))
     return result
 
 

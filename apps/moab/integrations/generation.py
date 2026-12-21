@@ -112,9 +112,10 @@ def _columns(queries: list[query.Query], integration) -> dict[str, dict[str, str
     return out
 
 
-def _check(reply: dict, integration, scope: Scope, *, compose: bool = True) -> tuple[list[query.Query], str, list[str]]:
+def _check(reply: dict, integration, scope: Scope, *, compose: bool = True, allow_trailing_evidence: bool = False) -> tuple[list[query.Query], str, list[str]]:
     """(queries, lang, problems) for one model reply. Nothing runs here: it is only checked. `integration` is the one integration, or the list of the selected ones (#285: each query then
-    names its integration and is checked against that one's schema). `compose` holds the dashboard to the composition rules (#253): on for a model's reply, off for a stored one."""
+    names its integration and is checked against that one's schema). `compose` holds the dashboard to the composition rules (#253): on for a model's reply, off for a stored one.
+    `allow_trailing_evidence` is an assisted ask: a chart appended after the requested records is kept, so the repair does not move it in front of them."""
     selected = _many(integration)
     try:
         queries = query.parse(reply.get("queries"), {i.key: i.schema for i in selected} if isinstance(integration, (list, tuple)) else integration.schema,
@@ -126,7 +127,7 @@ def _check(reply: dict, integration, scope: Scope, *, compose: bool = True) -> t
         return queries, "", ["`lang` must be the dashboard as OpenUI Lang"]
     result = registry.validate(
         lang.strip() + "\n", scope=scope, surface="integration", datasets=_columns(queries, integration), compose=compose,
-        row_limits={q.id: q.limit for q in queries},
+        row_limits={q.id: q.limit for q in queries}, allow_trailing_evidence=allow_trailing_evidence,
     )
     return queries, lang.strip() + "\n", [f"dashboard: {e}" for e in result.errors]
 
@@ -265,13 +266,13 @@ def generate(question: str, key, scope: Scope, *, correction: str = "", previous
         frame = generation_frame(question=question, template=template, policy=policy, explicit=explicit)
         if frame.source == "template":
             return _apply_template(template, scope)
-        return _generate(question, key, scope, correction=correction, previous=previous, directive=frame.directive)
+        return _generate(question, key, scope, correction=correction, previous=previous, directive=frame.directive, assisted=frame.source == "assist")
     except Exception as exc:
         logger.exception("integrations: ask failed")
         return refuse(None, f"The source could not be read ({type(exc).__name__}).", outcome="unavailable")
 
 
-def _generate(question: str, key, scope: Scope, *, correction: str = "", previous: str = "", directive: str | None = None) -> Generation:
+def _generate(question: str, key, scope: Scope, *, correction: str = "", previous: str = "", directive: str | None = None, assisted: bool = False) -> Generation:
     selected = _selected(key, scope)
     if selected is None:
         # The same answer whether it does not exist or is not the viewer's: a viewer cannot learn what is registered outside their scope.
@@ -315,7 +316,7 @@ def _generate(question: str, key, scope: Scope, *, correction: str = "", previou
         elif isinstance(reply.get("cannot_answer"), str) and reply["cannot_answer"].strip():
             return refuse(integration, reply["cannot_answer"].strip()[:300], usage=usage, integrations=selected)
         else:
-            queries, lang, problems = _check(reply, selected if many else integration, scope)
+            queries, lang, problems = _check(reply, selected if many else integration, scope, allow_trailing_evidence=assisted)
             if not problems:
                 try:
                     datasets = _execute(queries, selected if many else integration, scope)

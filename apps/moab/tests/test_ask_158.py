@@ -9,7 +9,7 @@ from urllib.parse import urlsplit
 from django.core import signing
 from django.core.management import call_command
 from django.db import connection
-from django.test import TestCase, override_settings
+from django.test import SimpleTestCase, TestCase, override_settings
 from django.utils import timezone
 from psycopg.types.json import Jsonb
 
@@ -18,6 +18,8 @@ from apps.commondata.collector.stage import Record, stage_records
 from apps.commondata.tests.test_collector_pollers import run
 from apps.commondata.services import assign_integration_department
 from apps.moab import document_views, integrations
+from apps.moab.components import descriptors, lang
+from apps.moab.components.composition import violations
 from apps.moab.composer_client import Completion
 from apps.moab.integrations.generation import Generation, payload
 from apps.moab.integrations.prompt import ASSIST_DIVIDER
@@ -156,6 +158,21 @@ def _finish(key, outcome="settled", *, age=None, error_class=None):
         """, (key, finished, finished, outcome, error_class))
 
 
+def _stack_views(source: str) -> list[tuple[str, str]]:
+    """The rendered Stack, in child order: component and its label.
+
+    Statement order in the Lang source is not the order the Stack paints.
+    """
+    program = lang.parse(source if source.endswith("\n") else source + "\n")
+    root = program.by_name()["root"].expr
+    views = []
+    for item in root.args[0].items:
+        call = program.by_name()[item.name].expr
+        label = next(arg.value for arg in call.args if isinstance(arg, lang.Str))
+        views.append((call.name, label))
+    return views
+
+
 def _stage(key, records, target_scope=None):
     with connection.cursor() as cursor:
         if target_scope is not None:
@@ -174,6 +191,28 @@ def _stage(key, records, target_scope=None):
             "key": key, "org_node_id": node, "rbac_domain": domain, "public": public,
             "target_scope": scope or {}, "secrets": [],
         }, records, timezone.now())
+
+
+class AssistedReadingOrderTests(SimpleTestCase):
+    def test_an_assisted_chart_may_follow_the_requested_tables(self):
+        components = {item["name"]: item for item in descriptors.load()["components"]}
+        trailing = lang.parse(
+            'root = Stack([table, chart])\n'
+            'table = DataTable("Records", "rows", ["name"])\n'
+            'chart = PieChart("By type", "rows", "name", "count")\n'
+        )
+        crowded = violations(trailing, components, "Stack")
+        self.assertTrue(any("fixed-reading-order" in problem for problem in crowded), crowded)
+        self.assertFalse(any("fixed-reading-order" in problem for problem in violations(
+            trailing, components, "Stack", allow_trailing_evidence=True,
+        )))
+        headline_after = lang.parse(
+            'root = Stack([table, total])\n'
+            'table = DataTable("Records", "rows", ["name"])\n'
+            'total = StatTile("Total", "rows", "count")\n'
+        )
+        still = violations(headline_after, components, "Stack", allow_trailing_evidence=True)
+        self.assertTrue(any("fixed-reading-order" in problem and "StatTile" in problem for problem in still), still)
 
 
 @override_settings(ALLOWED_HOSTS=[HOST], COMPOSER_API_KEY="test-key", COMPOSER_MODEL="test/model")
@@ -281,13 +320,13 @@ class AskReadTests(TestCase):
             "interpretation": "Plaid items, accounts, and transactions, with one type chart and a filter.",
             "queries": queries,
             "lang": (
-                'root = Stack([title, chart, picker, items, accounts, txns])\n'
+                'root = Stack([title, items, accounts, txns, chart, picker])\n'
                 'title = SectionTitle("Show data")\n'
-                'chart = PieChart("Accounts by type", "accounts", "type", "count")\n'
-                'picker = TableFilter("Account type", "accounts", "type")\n'
                 'items = DataTable("Items", "items", ["item_id", "institution_id"])\n'
                 'accounts = DataTable("Accounts", "accounts", ["name", "type"])\n'
-                'txns = DataTable("Transactions", "transactions", ["name", "date"])'
+                'txns = DataTable("Transactions", "transactions", ["name", "date"])\n'
+                'chart = PieChart("Accounts by type", "accounts", "type", "count")\n'
+                'picker = TableFilter("Account type", "accounts", "type")'
             ),
         }
         expected = {
@@ -335,14 +374,23 @@ class AskReadTests(TestCase):
                 self.assertEqual(rows(first), expected)
                 self.assertEqual(first["lang"], second["lang"])
                 self.assertEqual(rows(first), rows(second))
-                self.assertIn('SectionTitle("Show data")', first["lang"])
-                self.assertLess(first["lang"].index("SectionTitle"), first["lang"].index("DataTable"))
+                required = [
+                    ("SectionTitle", "Show data"),
+                    ("DataTable", "Items"),
+                    ("DataTable", "Accounts"),
+                    ("DataTable", "Transactions"),
+                ]
+                additions = [
+                    ("PieChart", "Accounts by type"),
+                    ("TableFilter", "Account type"),
+                ]
+                views = _stack_views(first["lang"])
                 if enabled:
-                    self.assertEqual(first["lang"].count("PieChart("), 1)
-                    self.assertIn('PieChart("Accounts by type", "accounts", "type", "count")', first["lang"])
-                    self.assertIn('TableFilter("Account type", "accounts", "type")', first["lang"])
-                    self.assertIn('DataTable("Accounts", "accounts", ["name", "type"])', first["lang"])
+                    self.assertEqual(views, [*required, *additions])
+                    self.assertEqual(sum(kind == "PieChart" for kind, _label in views), 1)
+                    self.assertEqual([kind for kind, _label in views].count("DataTable"), len(required) - 1)
                 else:
+                    self.assertEqual(views, required)
                     self.assertNotIn("PieChart", first["lang"])
                     self.assertNotIn("TableFilter", first["lang"])
 

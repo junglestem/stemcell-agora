@@ -216,9 +216,12 @@ def _arg(call: lang.Call, props: list[dict], name: str):
     return call.args[at] if at is not None and at < len(call.args) else None
 
 
-def violations(program: lang.Program, components: dict[str, dict], root_name: str, row_limits: dict[str, int] | None = None) -> list[str]:
+def violations(program: lang.Program, components: dict[str, dict], root_name: str, row_limits: dict[str, int] | None = None, *, allow_trailing_evidence: bool = False) -> list[str]:
     """The mechanical composition problems of one parsed program, worded as a repair for the model: one hero, the fixed reading order, the table caps.
-    `components` maps a component name to its descriptor; `row_limits` maps a query alias to the limit of its query (the integration surface), when known."""
+    `components` maps a component name to its descriptor; `row_limits` maps a query alias to the limit of its query (the integration surface), when known.
+
+    `allow_trailing_evidence` is the assisted ask (#310). Expansion may append a chart after the records the question asked for. The repair must not
+    move that chart in front of those records: the divider forbids crowding the ask out. A headline still may not follow them. Literal asks leave this off."""
     statements = program.by_name()
     root = statements["root"].expr if "root" in statements else None
     if isinstance(root, lang.Call) and root.name == "Dashboard" and "Dashboard" in components:  # a board (#362): the grid's own rules, and the table caps as for any table
@@ -246,10 +249,11 @@ def violations(program: lang.Program, components: dict[str, dict], root_name: st
             continue
         rank = TIERS.index(tier)
         if furthest is not None and rank < furthest[0]:
-            problems.append(
-                f"composition rule fixed-reading-order: `{label}` ({call.name}, {tier}) comes after `{furthest[1]}` ({furthest[2]}); an answer reads headline, evidence, detail, notes, "
-                f"so move it before the {furthest[2]} components"
-            )
+            if not (allow_trailing_evidence and tier == "evidence"):
+                problems.append(
+                    f"composition rule fixed-reading-order: `{label}` ({call.name}, {tier}) comes after `{furthest[1]}` ({furthest[2]}); an answer reads headline, evidence, detail, notes, "
+                    f"so move it before the {furthest[2]} components"
+                )
         elif furthest is None or rank > furthest[0]:
             furthest = (rank, label, tier)
 

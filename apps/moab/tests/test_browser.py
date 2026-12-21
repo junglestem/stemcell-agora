@@ -144,6 +144,64 @@ class ShellBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
             expect(question).to_be_focused()
             browser.close()
 
+    def test_the_integration_tile_fill_is_gold_in_both_themes(self):
+        # #284: computed backgroundColor of the painted pill. A token literal can stay gold
+        # while a broken background binding or a later rule leaves the visible fill mustard.
+        from playwright.sync_api import expect, sync_playwright
+
+        from apps.core.logo_color import _srgb_oklch
+
+        world = World()
+        call_command("seed_collector_config", org_node_id=world.acme_root.pk, verbosity=0)
+        with connections[settings.AGORA_DB_ALIAS].cursor() as cursor:
+            cursor.execute("UPDATE collector_integration SET enabled = true WHERE integration_key = 'github'")
+        self.enterContext(patch("apps.moab.entry.integrations.available", return_value=[
+            {"key": "github", "description": "Test integration"},
+        ]))
+        self.client.force_login(world.olive)
+        session = self.client.cookies[settings.SESSION_COOKIE_NAME]
+
+        def near_hue(hue, target=95, window=8):
+            return abs((hue - target + 180) % 360 - 180) <= window
+
+        with sync_playwright() as playwright:
+            browser = playwright.chromium.launch(executable_path=which("google-chrome"), args=["--no-sandbox"])
+            page = browser.new_page()
+            page.context.add_cookies([{"name": session.key, "value": session.value, "url": self.live_server_url}])
+            page.goto(f"{self.live_server_url}/monitor/analytics/sources/github/")
+            tile = page.locator('#context-tiles .ctx-tile[data-cat="app"]')
+            expect(tile).to_be_visible()
+            expect(tile.locator(".ctx-label")).to_have_text("GitHub")
+
+            def painted(theme):
+                page.evaluate("(theme) => { document.documentElement.dataset.theme = theme; }", theme)
+                sample = tile.evaluate("""el => {
+                    const color = getComputedStyle(el).backgroundColor;
+                    const canvas = document.createElement("canvas");
+                    canvas.width = canvas.height = 1;
+                    const ctx = canvas.getContext("2d", {willReadFrequently: true});
+                    ctx.fillStyle = color;
+                    ctx.fillRect(0, 0, 1, 1);
+                    const [red, green, blue, alpha] = ctx.getImageData(0, 0, 1, 1).data;
+                    return {color, red, green, blue, alpha};
+                }""")
+                lightness, chroma, hue = _srgb_oklch(sample["red"], sample["green"], sample["blue"])
+                return sample, lightness, chroma, hue
+
+            light, light_l, light_c, light_h = painted("light")
+            self.assertEqual(light["alpha"], 255, light)
+            self.assertTrue(near_hue(light_h), (light, light_l, light_c, light_h))
+            self.assertGreaterEqual(light_l, 0.90, (light, light_l, light_c, light_h))
+            self.assertLess(light_c, 0.08, (light, light_l, light_c, light_h))
+
+            dark, dark_l, dark_c, dark_h = painted("dark")
+            self.assertEqual(dark["alpha"], 255, dark)
+            self.assertTrue(near_hue(dark_h), (dark, dark_l, dark_c, dark_h))
+            self.assertGreaterEqual(dark_l, 0.77, (dark, dark_l, dark_c, dark_h))
+            self.assertLessEqual(dark_l, 0.85, (dark, dark_l, dark_c, dark_h))
+            self.assertGreaterEqual(dark_c, 0.12, (dark, dark_l, dark_c, dark_h))
+            browser.close()
+
     def test_new_query_results_scroll_only_the_analytics_thread(self):
         from playwright.sync_api import expect, sync_playwright
 

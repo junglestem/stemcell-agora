@@ -1,10 +1,10 @@
-"""The selected integration tag uses the Amber gold, not the warning pair (#271)."""
+"""The selected integration tag uses the Amber gold, not the warning pair (#271, #284)."""
 import re
 from pathlib import Path
 
 from django.test import SimpleTestCase
 
-from apps.core.logo_color import MIN_RATIO, _css_rgb, contrast
+from apps.core.logo_color import MIN_RATIO, _css_rgb, _srgb_oklch, contrast
 
 ROOT = Path(__file__).resolve().parents[3]
 MOAB = ROOT / "apps/moab/static/shell/shell.css"
@@ -25,6 +25,15 @@ def _decl(body, name):
     raise AssertionError(f"{name} is not set")
 
 
+def _rendered(css):
+    """Lightness, chroma, and hue of the sRGB color an oklch() token paints."""
+    return _srgb_oklch(*_css_rgb(css))
+
+
+def _near_hue(hue, target, window=8):
+    return abs((hue - target + 180) % 360 - 180) <= window
+
+
 class IntegrationTagGoldTests(SimpleTestCase):
     @classmethod
     def setUpClass(cls):
@@ -43,11 +52,8 @@ class IntegrationTagGoldTests(SimpleTestCase):
         dark = self._rule(':root[data-theme="dark"] .ctx-tile[data-cat="app"]')
         editorial = dict(self.base)
         light_gold = editorial[':root[data-palette="editorial"]']
-        dark_gold = editorial[':root[data-theme="dark"][data-palette="editorial"]']
         self.assertEqual(_decl(light, "--ctx-app-ink"), _decl(light_gold, "--accent"))
         self.assertEqual(_decl(light, "--ctx-app-fill"), _decl(light_gold, "--sel-bg"))
-        self.assertEqual(_decl(dark, "--ctx-app-ink"), _decl(dark_gold, "--accent"))
-        self.assertEqual(_decl(dark, "--ctx-app-fill"), _decl(dark_gold, "--sel-bg"))
         self.assertEqual(_decl(light, "--ctx-ink"), "var(--ctx-app-ink)")
         self.assertEqual(_decl(light, "--ctx-fill"), "var(--ctx-app-fill)")
         for body in (light, dark):
@@ -67,6 +73,24 @@ class IntegrationTagGoldTests(SimpleTestCase):
         self.assertEqual(_decl(suite, "--ctx-fill"), "var(--success-surface)")
         self.assertEqual(_decl(doc, "--ctx-ink"), "var(--blue-ink)")
         self.assertEqual(_decl(doc, "--ctx-fill"), "var(--sel-bg)")
+
+    def test_app_tag_fill_renders_gold_in_both_themes(self):
+        # Token equality with the editorial dark selection is what let the mustard fill ship (#272).
+        light = self._rule('.ctx-tile[data-cat="app"]')
+        dark = self._rule(':root[data-theme="dark"] .ctx-tile[data-cat="app"]')
+        light_l, light_c, light_h = _rendered(_decl(light, "--ctx-app-fill"))
+        dark_l, dark_c, dark_h = _rendered(_decl(dark, "--ctx-app-fill"))
+        self.assertTrue(_near_hue(light_h, 95))
+        self.assertGreaterEqual(light_l, 0.90)
+        self.assertLess(light_c, 0.08)
+        self.assertTrue(_near_hue(dark_h, 95))
+        self.assertGreaterEqual(dark_l, 0.77)
+        self.assertLessEqual(dark_l, 0.85)
+        self.assertGreaterEqual(dark_c, 0.12)
+        ink_l, ink_c, ink_h = _rendered(_decl(dark, "--ctx-app-ink"))
+        self.assertTrue(_near_hue(ink_h, 95))
+        self.assertLessEqual(ink_l, 0.50)
+        self.assertGreaterEqual(ink_c, 0.06)
 
     def test_gold_ink_clears_its_fill_in_both_themes(self):
         light = self._rule('.ctx-tile[data-cat="app"]')

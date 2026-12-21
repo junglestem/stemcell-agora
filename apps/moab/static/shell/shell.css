@@ -40,9 +40,10 @@
 #scope-card .src img, #scope-card .src .mono, #scope-card .src .doc-icon, #scope-card .view-marks > :is(img, .mono, .doc-icon) { width:24px; height:24px; }
 .ctx-tile { position:relative; flex:none; box-sizing:border-box; width:10rem; max-width:100%; min-height:2.75rem; margin:0; padding:.4rem 2rem; display:flex; align-items:center; justify-content:center; text-align:center; border:var(--context-border) solid transparent; border-radius:var(--context-radius); background:var(--ctx-fill); color:var(--ctx-ink); font-size:var(--type-14); line-height:var(--leading-14); }
 .ctx-tile[data-cat="suite"] { --ctx-fill:var(--success-surface); --ctx-ink:var(--ok); padding-inline:.65rem; }
-/* #271: integration tags use the Amber gold (editorial accent and selection, #205). --warn stays the status color. */
+/* #271: integration tags use the Amber gold (editorial hue 95, #205). --warn stays the status color. */
 .ctx-tile[data-cat="app"] { --ctx-app-fill:oklch(96% .04 95); --ctx-app-ink:oklch(52% .105 95); --ctx-fill:var(--ctx-app-fill); --ctx-ink:var(--ctx-app-ink); }
-:root[data-theme="dark"] .ctx-tile[data-cat="app"] { --ctx-app-fill:oklch(30% .05 95); --ctx-app-ink:oklch(86% .16 95); }
+/* #284: dark fill is a luminous gold pill. The editorial dark selection (30% L) is the mustard brown, so this fill is not that token. Ink is the deep gold that stays legible on it. */
+:root[data-theme="dark"] .ctx-tile[data-cat="app"] { --ctx-app-fill:oklch(82% .15 95); --ctx-app-ink:oklch(42% .10 95); }
 .ctx-tile[data-cat="doc"] { --ctx-fill:var(--sel-bg); --ctx-ink:var(--blue-ink); }
 .ctx-label { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }  /* a long name is cut with an ellipsis; the tile's title carries the whole of it */
 #context-tiles .ctx-x { position:absolute; top:50%; right:.35rem; width:1.4rem; height:1.4rem; translate:0 -50%; }

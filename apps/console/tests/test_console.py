@@ -1,7 +1,11 @@
 """The one HTMX management UI, at tenant scope only (there is no platform scope). Out-of-scope controls are ABSENT from the page (not disabled, not greyed), the tenant
 boundary answers 404, and the shell chrome follows the suite standard (icon bar on signed-in surfaces only)."""
 import re
+from importlib.util import find_spec
+from shutil import which
+from unittest import mock, skipUnless
 
+from django.contrib.staticfiles.testing import StaticLiveServerTestCase
 from django.test import Client, TestCase, override_settings
 from django.urls import reverse
 
@@ -165,6 +169,298 @@ class ChromeTests(ConsoleBase):
     def test_there_is_no_django_admin(self):
         for path in ("/admin/", "/admin/login/", "/django-admin/"):
             self.assertEqual(self.olive_c.get(path).status_code, 404, path)
+
+
+class TenantLogoSidebarTests(ConsoleBase):
+    """The uploaded tenant logo (#211) sits above Collapse. #209's `tenant_logo` is the only source."""
+
+    def aside(self, body):
+        return body[body.index('<aside class="shell-sidebar"'):body.index("</aside>") + len("</aside>")]
+
+    def collapse(self, body):
+        return re.search(r'<button id="shell-collapse".*?</button>', body, re.S).group(0)
+
+    def test_no_uploaded_logo_leaves_the_sidebar_markup_unchanged(self):
+        body = self.html(self.olive_c, "/")
+        aside = self.aside(body)
+        self.assertIsNone(self.olive_c.get("/").context["shell_logo"])
+        self.assertNotIn("shell-tenant-logo", aside)
+        self.assertNotIn("<img", aside)
+        self.assertRegex(aside, r"</nav>\n  <button id=\"shell-collapse\"")
+        button = self.collapse(aside)
+        self.assertIn(">Collapse<", button)
+        self.assertIn('aria-label="Collapse"', button)
+        self.assertIn('title="Collapse"', button)
+        self.assertNotIn("shell-tenant-logo", self.html(Client(), "/login/"))
+
+    def test_uploaded_logo_renders_above_collapse_on_every_shell_page(self):
+        def reader(tenant):
+            self.assertEqual(tenant.slug, "acme")
+            return "/tenant-logos/acme.png"
+
+        with mock.patch("apps.tenancy.services.tenant_logo", side_effect=reader):
+            pages = [self.html(self.olive_c, path) for path in ("/", "/settings/", "/help/user-guide/")]
+        for body in pages:
+            aside = self.aside(body)
+            self.assertRegex(
+                aside,
+                r'</nav>\s*<div class="shell-tenant-logo">\s*'
+                r'<img src="/tenant-logos/acme.png" alt="Acme logo">\s*'
+                r'</div>\s*<button id="shell-collapse"',
+            )
+            button = self.collapse(aside)
+            self.assertIn(">Collapse<", button)
+            self.assertNotIn("shell-tenant-logo", button)
+            self.assertNotIn("Globex", aside)
+        self.assertEqual(self.collapse(pages[0]), self.collapse(self.html(self.olive_c, "/")))
+
+    def test_the_logo_is_the_open_tenants_and_a_non_url_is_omitted(self):
+        globex, _, _ = self.w.second_tenant()
+
+        def reader(tenant):
+            if tenant.pk == globex.pk:
+                return "/tenant-logos/globex.png"
+            if tenant.slug == "acme":
+                return "/tenant-logos/acme.png"
+            return "/tenant-logos/other.png"
+
+        with mock.patch("apps.tenancy.services.tenant_logo", side_effect=reader):
+            aside = self.aside(self.html(self.olive_c, "/"))
+        self.assertIn('src="/tenant-logos/acme.png"', aside)
+        self.assertNotIn("globex.png", aside)
+
+        for value in ("", "   ", "javascript:alert(1)", "data:image/png;base64,aaaa", "//cdn.example/logo.png", 12):
+            with self.subTest(value=value):
+                with mock.patch("apps.tenancy.services.tenant_logo", return_value=value):
+                    aside = self.aside(self.html(self.olive_c, "/organizations/companies/"))
+                self.assertNotIn("shell-tenant-logo", aside)
+                self.assertNotIn("<img", aside)
+                self.assertRegex(aside, r"</nav>\n  <button id=\"shell-collapse\"")
+
+    def test_collapsed_sidebar_hides_the_logo_and_keeps_the_rail(self):
+        from django.contrib.staticfiles import finders
+
+        css = open(finders.find("core/shell.css")).read()
+        self.assertIn(".app-frame[data-collapsed] { grid-template-columns: 76px minmax(0, 1fr); }", css)
+        self.assertIn("[data-collapsed] .shell-tenant-logo { display: none; }", css)
+        block = css[css.index(".shell-tenant-logo {"):css.index(".app-frame[data-collapsed]")]
+        image = re.search(r"\.shell-tenant-logo img \{([^}]*)\}", block).group(1)
+        self.assertIn("max-width: 100%", image)
+        self.assertIn("max-height: 56px", image)
+        self.assertIn("width: auto", image)
+        self.assertIn("height: auto", image)
+        self.assertIn("object-fit: contain", image)
+        self.assertIn("minmax(0, 1fr)", block)
+        self.assertIn("flex: none", block)
+        for banned in ("filter", "mask", "background", "object-fit: fill", "object-fit: cover"):
+            self.assertNotIn(banned, block)
+        script = open(finders.find("core/shell.js")).read()
+        self.assertNotIn("shell-tenant-logo", script)
+        self.assertIn('collapsed ? "Expand" : "Collapse"', script)
+
+    def _logo_src(self, body):
+        aside = self.aside(body)
+        found = re.search(r'<div class="shell-tenant-logo">\s*<img src="([^"]+)" alt="Acme logo">', aside)
+        self.assertIsNotNone(found, aside)
+        self.assertTrue(found.group(1).startswith("/tenant-logo/?v="), found.group(1))
+        self.assertRegex(aside, r"</div>\s*<button id=\"shell-collapse\"")
+        return found.group(1)
+
+    def test_the_shell_renders_the_logo_saved_by_the_company_upload(self):
+        """The signed-in shell shows the PNG the company save stored. The accessor is not mocked."""
+        from django.core.files.uploadedfile import SimpleUploadedFile
+
+        from apps.console.tests.test_logo_theme import png
+        from apps.core.models import LogoTheme, TenantLogo
+
+        record = f"/organizations/companies/{self.w.acme_root.pk}/"
+        gray = self.olive_c.post(record + "logo/", {"file": SimpleUploadedFile("gray.png", png((140, 140, 140, 255)))})
+        self.assertEqual(gray.status_code, 400)
+        self.assertFalse(TenantLogo.objects.filter(tenant=self.w.acme).exists())
+        self.assertNotIn("shell-tenant-logo", self.aside(self.html(self.olive_c, "/")))
+        refused = self.sid_c.post(record + "logo/", {"file": SimpleUploadedFile("green.png", png((46, 140, 30, 255)))})
+        self.assertEqual(refused.status_code, 404)
+        self.assertFalse(TenantLogo.objects.filter(tenant=self.w.acme).exists())
+
+        data = png((46, 140, 30, 255))
+        uploaded = self.olive_c.post(record + "logo/", {"file": SimpleUploadedFile("green.png", data)})
+        self.assertEqual(uploaded.status_code, 200, uploaded.content)
+        self.assertFalse(TenantLogo.objects.filter(tenant=self.w.acme).exists())
+        self.assertFalse(LogoTheme.objects.filter(tenant=self.w.acme).exists())
+        self.assertNotIn("shell-tenant-logo", self.aside(self.html(self.olive_c, "/")))
+
+        saved = self.olive_c.post(
+            record + "logo/save/",
+            {"primary": uploaded.json()["primary_hex"], "file": SimpleUploadedFile("green.png", data)},
+        )
+        self.assertEqual(saved.status_code, 200, saved.content)
+        self.assertEqual(bytes(TenantLogo.objects.get(tenant=self.w.acme).content), data)
+
+        src = None
+        for path in ("/", "/settings/"):
+            src = self._logo_src(self.html(self.olive_c, path))
+        image = self.olive_c.get(src)
+        self.assertEqual(image.status_code, 200)
+        self.assertEqual(image["Content-Type"], "image/png")
+        self.assertEqual(image.content, data)
+        self.assertEqual(Client().get(src).status_code, 302)
+
+        page = self.html(self.olive_c, record)
+        self.assertIn('id="logo-remove">', page)
+        self.assertNotIn('id="logo-remove" hidden>', page)
+        globex, _, _ = self.w.second_tenant()
+        TenantLogo.objects.create(tenant=globex, content=png((10, 20, 200, 255)))
+        self.assertEqual(self.olive_c.get(src).content, data)
+
+        removed = self.olive_c.post(re.search(r'data-remove="([^"]+)"', page).group(1))
+        self.assertEqual(removed.status_code, 200)
+        self.assertFalse(TenantLogo.objects.filter(tenant=self.w.acme).exists())
+        self.assertFalse(LogoTheme.objects.filter(tenant=self.w.acme).exists())
+        self.assertTrue(TenantLogo.objects.filter(tenant=globex).exists())
+        cleared = self.aside(self.html(self.olive_c, "/"))
+        self.assertNotIn("shell-tenant-logo", cleared)
+        self.assertNotIn("<img", cleared)
+        self.assertEqual(self.olive_c.get(src.split("?", 1)[0]).status_code, 404)
+
+    def test_the_owner_removes_a_logo_stored_without_a_saved_theme(self):
+        """Remove stays on the company record when a logo is stored and the theme row is not.
+
+        A preview upload does not publish the sidebar. Once a file is stored without a saved theme,
+        the owner sees Remove outside the hidden preview and the next shell page has no logo.
+        """
+        from django.core.files.uploadedfile import SimpleUploadedFile
+
+        from apps.console.tests.test_logo_theme import png
+        from apps.core.models import LogoTheme, TenantLogo
+
+        record = f"/organizations/companies/{self.w.acme_root.pk}/"
+        data = png((46, 140, 30, 255))
+        uploaded = self.olive_c.post(record + "logo/", {"file": SimpleUploadedFile("green.png", data)})
+        self.assertEqual(uploaded.status_code, 200, uploaded.content)
+        self.assertFalse(TenantLogo.objects.filter(tenant=self.w.acme).exists())
+        self.assertNotIn("shell-tenant-logo", self.aside(self.html(self.olive_c, "/")))
+        self.assertIn('id="logo-remove" hidden>', self.html(self.olive_c, record))
+
+        TenantLogo.objects.create(tenant=self.w.acme, content=data)
+        self.assertFalse(LogoTheme.objects.filter(tenant=self.w.acme).exists())
+        src = self._logo_src(self.html(self.olive_c, "/"))
+        page = self.html(self.olive_c, record)
+        self.assertRegex(
+            page,
+            r'<div id="logo-preview" class="stack" hidden>\s*'
+            r'<label>Primary <input type="color" id="logo-primary"[^>]*></label>\s*'
+            r'<div class="row">\s*'
+            r'<button type="button" id="logo-save" class="primary"(?: disabled)?>Save theme</button>\s*'
+            r"</div>\s*</div>\s*"
+            r'<div class="row">\s*'
+            r'<button type="button" id="logo-remove">Remove</button>',
+        )
+        removed = self.olive_c.post(re.search(r'data-remove="([^"]+)"', page).group(1))
+        self.assertEqual(removed.status_code, 200, removed.content)
+        self.assertFalse(TenantLogo.objects.filter(tenant=self.w.acme).exists())
+        cleared = self.aside(self.html(self.olive_c, "/"))
+        self.assertNotIn("shell-tenant-logo", cleared)
+        self.assertNotIn("<img", cleared)
+        self.assertEqual(self.olive_c.get(src.split("?", 1)[0]).status_code, 404)
+        self.assertIn('id="logo-remove" hidden>', self.html(self.olive_c, record))
+
+
+@skipUnless(find_spec("playwright") and which("google-chrome"), "Playwright and Chrome measure the logo layout")
+@override_settings(ALLOWED_HOSTS=["localhost"], SESSION_COOKIE_SECURE=False, CSRF_COOKIE_SECURE=False)
+class TenantLogoLayoutTests(StaticLiveServerTestCase, testkit.RealCommitTestCase):
+    """The logo stays inside the sidebar, clear of Collapse, and leaves the 76px rail when collapsed."""
+
+    def test_the_logo_fits_above_collapse_and_hides_when_the_rail_collapses(self):
+        from playwright.sync_api import expect, sync_playwright
+
+        from django.conf import settings
+
+        world = testkit.World()
+        self.client.force_login(world.olive)
+        session = self.client.cookies[settings.SESSION_COOKIE_NAME]
+        logo = "/static/core/img/junglestem-logo-light.png"
+
+        def reader(tenant):
+            return logo if tenant.pk == world.acme.pk else None
+
+        def measure(page):
+            return page.evaluate("""() => {
+                const side = document.querySelector(".shell-sidebar").getBoundingClientRect();
+                const collapse = document.getElementById("shell-collapse").getBoundingClientRect();
+                const image = document.querySelector(".shell-tenant-logo img");
+                const box = image ? image.getBoundingClientRect() : null;
+                const style = image ? getComputedStyle(image) : null;
+                const root = document.documentElement;
+                return {
+                    sideWidth: side.width, sideLeft: side.left, sideRight: side.right, sideBottom: side.bottom,
+                    collapseLeft: collapse.left, collapseRight: collapse.right,
+                    collapseTop: collapse.top, collapseBottom: collapse.bottom,
+                    image: box && {
+                        left: box.left, right: box.right, top: box.top, bottom: box.bottom,
+                        width: box.width, height: box.height,
+                        naturalWidth: image.naturalWidth, naturalHeight: image.naturalHeight,
+                        filter: style.filter, mask: style.maskImage, objectFit: style.objectFit,
+                    },
+                    scrollWidth: root.scrollWidth, clientWidth: root.clientWidth,
+                    collapsed: document.querySelector(".app-frame").hasAttribute("data-collapsed"),
+                };
+            }""")
+
+        with mock.patch("apps.tenancy.services.tenant_logo", side_effect=reader), sync_playwright() as playwright:
+            browser = playwright.chromium.launch(executable_path=which("google-chrome"), args=["--no-sandbox"])
+            page = browser.new_page(viewport={"width": 1280, "height": 800})
+            page.context.add_cookies([{"name": session.key, "value": session.value, "url": self.live_server_url}])
+            try:
+                for path in ("/", "/settings/"):
+                    page.goto(self.live_server_url + path)
+                    page.evaluate("document.documentElement.dataset.theme = 'light'")
+                    image = page.locator(".shell-tenant-logo img")
+                    expect(image).to_be_visible()
+                    expect(image).to_have_attribute("src", logo)
+                    box = measure(page)
+                    self.assertFalse(box["collapsed"], path)
+                    self.assertAlmostEqual(box["sideWidth"], 260, delta=1, msg=path)
+                    self.assertEqual(box["image"]["naturalWidth"], 1024, path)
+                    self.assertEqual(box["image"]["naturalHeight"], 333, path)
+                    self.assertLessEqual(box["image"]["height"], 56.5, path)
+                    self.assertGreater(box["image"]["width"], 0, path)
+                    rendered = box["image"]["width"] / box["image"]["height"]
+                    natural = box["image"]["naturalWidth"] / box["image"]["naturalHeight"]
+                    self.assertAlmostEqual(rendered, natural, delta=0.05, msg=path)
+                    self.assertGreaterEqual(box["image"]["left"], box["sideLeft"], path)
+                    self.assertLessEqual(box["image"]["right"], box["sideRight"], path)
+                    self.assertLessEqual(box["image"]["bottom"], box["collapseTop"], path)
+                    self.assertAlmostEqual(box["collapseLeft"], box["sideLeft"], delta=1, msg=path)
+                    self.assertAlmostEqual(box["collapseRight"], box["sideRight"], delta=1, msg=path)
+                    self.assertLessEqual(box["collapseBottom"], box["sideBottom"] + 1, path)
+                    self.assertEqual(box["image"]["filter"], "none", path)
+                    self.assertEqual(box["image"]["objectFit"], "contain", path)
+                    self.assertIn(box["image"]["mask"], ("none", ""), path)
+                    self.assertLessEqual(box["scrollWidth"], box["clientWidth"] + 1, path)
+
+                page.get_by_role("button", name="Collapse", exact=True).click()
+                expect(page.locator(".shell-tenant-logo")).to_be_hidden()
+                expect(page.locator(".app-frame")).to_have_attribute("data-collapsed", "")
+                collapsed = measure(page)
+                self.assertTrue(collapsed["collapsed"])
+                self.assertAlmostEqual(collapsed["sideWidth"], 76, delta=1)
+                self.assertAlmostEqual(collapsed["collapseLeft"], collapsed["sideLeft"], delta=1)
+                self.assertAlmostEqual(collapsed["collapseRight"], collapsed["sideRight"], delta=1)
+                self.assertLessEqual(collapsed["scrollWidth"], collapsed["clientWidth"] + 1)
+                page.goto(self.live_server_url + "/")
+                expect(page.locator(".shell-tenant-logo")).to_be_hidden()
+                home = measure(page)
+                self.assertTrue(home["collapsed"])
+                self.assertAlmostEqual(home["sideWidth"], 76, delta=1)
+                self.assertLessEqual(home["scrollWidth"], home["clientWidth"] + 1)
+                page.get_by_role("button", name="Expand", exact=True).click()
+                expect(page.locator(".shell-tenant-logo img")).to_be_visible()
+                opened = measure(page)
+                self.assertFalse(opened["collapsed"])
+                self.assertAlmostEqual(opened["sideWidth"], 260, delta=1)
+                self.assertLessEqual(opened["image"]["bottom"], opened["collapseTop"])
+            finally:
+                browser.close()
 
 
 class MySettingsShellTests(ConsoleBase):

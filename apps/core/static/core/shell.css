@@ -355,6 +355,24 @@ details[open] > summary > .shell-chevron svg { transform: rotate(180deg); }
 .shell-search footer { padding: 8px 16px; color: var(--muted); }
 .shell-search footer { border-top: 1px solid var(--line); }
 .shell-search kbd { margin-inline-start: 8px; font-weight: 600; }
+/* The uploaded tenant logo (#211), under the nav and above Collapse. Shown only when #209 stored one. The image keeps its own colors and aspect. */
+.shell-tenant-logo {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  justify-items: center;
+  align-items: center;
+  flex: none;
+  min-width: 0;
+  padding: 4px 16px 8px;
+}
+.shell-tenant-logo img {
+  display: block;
+  max-width: 100%;
+  max-height: 56px;
+  width: auto;
+  height: auto;
+  object-fit: contain;
+}
 .app-frame[data-collapsed] { grid-template-columns: 76px minmax(0, 1fr); }
 /* Keep the header height constant when a rail group opens the full sidebar. */
 [data-collapsed] .shell-heading { margin-inline: 0; gap: 0; padding-inline: 4px; }
@@ -362,6 +380,7 @@ details[open] > summary > .shell-chevron svg { transform: rotate(180deg); }
 [data-collapsed] .shell-icon-button { padding: 6px; }
 [data-collapsed] .shell-account strong, [data-collapsed] .shell-chevron,
 [data-collapsed] :is(summary.shell-link, #shell-collapse) > span, [data-collapsed] .shell-navigation details > ul { display: none; }
+[data-collapsed] .shell-tenant-logo { display: none; }
 [data-collapsed] .shell-identity strong { display: inline; }
 [data-collapsed] .shell-link { justify-content: center; padding-inline: 4px; }
 [data-collapsed] #shell-collapse svg { transform: rotate(180deg); }

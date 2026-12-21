@@ -4,8 +4,10 @@ The integration list is the enabled rows of ``collector_integration``. Staging
 uses the capture-health verdict (#288). Exposure uses the emission catalog
 (#277). Both Analytics reads ask ``Show data`` through ``integrations.generate``.
 The mode is selected in-process: ``generation_policy`` resolves the prompt for
-an explicit assisted flag, and ``generation_frame`` names the policy that read
-used. The owner's preference row is not read or written.
+an explicit assisted flag. A read is assisted only when that generation merged
+the enrichment into the result. A literal fallback, including an enrichment
+that fails after the literal rows were read, does not. The owner's preference
+row is not read or written.
 """
 import hashlib
 from dataclasses import dataclass
@@ -14,7 +16,6 @@ from apps.access import services as access
 from apps.commondata.services import list_capture_health
 
 from . import document_views, integrations, smart_board
-from .integrations.generation import generation_frame
 from .read_models.exposure import coverage_map, exposure_problems
 
 SHOW_DATA = "Show data"
@@ -114,37 +115,35 @@ def _reads(owner, key):
 
 
 def _ask(user, key, *, assisted):
-    """One ``Show data`` ask. The mode is the policy ``generation_frame`` names."""
+    """One ``Show data`` ask. Assisted passes only when the result merged the enrichment."""
     name = "assisted" if assisted else "literal"
     policy = None
-    frame = None
     try:
         scope = document_views.scope_for(user)
         policy = smart_board.generation_policy(user, assisted=assisted)
-        frame = generation_frame(question=SHOW_DATA, template=None, policy=policy)
         generated = integrations.generate(SHOW_DATA, key, scope, policy=policy)
         body = integrations.payload(generated, scope)
     except Exception as exc:
         return _read_check(
-            name, False, assisted=assisted, policy=policy, frame=frame,
+            name, False, assisted=assisted, policy=policy, applied=False,
             rows=0, outcome="error", error=type(exc).__name__,
         )
     rows, counts = _row_counts(body.get("datasets"))
     refusal = body.get("refusal_text") or body.get("error") or ""
     return _read_check(
-        name, rows > 0, assisted=assisted, policy=policy, frame=frame,
+        name, rows > 0, assisted=assisted, policy=policy, applied=bool(generated.assist_applied),
         rows=rows, outcome=body.get("outcome") or "",
         datasets=counts, refusal=str(refusal).replace("\n", " ")[:200],
     )
 
 
-def _read_check(name, rows_ok, *, assisted, policy, frame, **evidence):
-    source = frame.source if frame is not None else "literal"
+def _read_check(name, rows_ok, *, assisted, policy, applied, **evidence):
+    source = "assist" if applied else "literal"
     expects = "assist" if assisted else "literal"
     return Check(name, bool(rows_ok) and source == expects, {
         "question": SHOW_DATA,
         "smart_board": source == "assist",
-        "policy_applied": source == "assist",
+        "policy_applied": applied,
         "policy_source": source,
         "policy_id": _policy_id(policy),
         **evidence,

@@ -13,7 +13,7 @@ from apps.commondata.collector.pollers import github
 from apps.commondata.collector.stage import Record, stage_records
 from apps.moab import integrations, smart_board
 from apps.moab.boards.models import UserPreference
-from apps.moab.composer_client import Completion
+from apps.moab.composer_client import Completion, ProviderError
 from apps.moab.read_models import staged
 from apps.moab.recertify import _policy_id, certify, render
 from apps.tenancy import services as tenancy
@@ -32,6 +32,15 @@ NARROW = {
         "where": [{"field": "name", "op": "eq", "value": "missing"}],
     }],
 }
+ENRICHED = {
+    **REPLY,
+    "lang": (
+        'root = Stack([title, table])\n'
+        'title = SectionTitle("Overview")\n'
+        'table = DataTable("Repositories", "results", ["name", "full_name"])'
+    ),
+}
+NARROW_ENRICHED = {**NARROW, "lang": ENRICHED["lang"]}
 
 
 def _stage(key, records):
@@ -88,7 +97,12 @@ def _complete(messages, *, assisted_reply=None):
     else:
         assert "Follow the user's query literally" in content
         assert "## Enrichment\n" not in content
-    reply = assisted_reply if assisted and assisted_reply is not None else REPLY
+    if assisted and assisted_reply is not None:
+        reply = assisted_reply
+    elif assisted:
+        reply = ENRICHED
+    else:
+        reply = REPLY
     return Completion(json.dumps(reply), "test/model", 0, 0, 0, None)
 
 
@@ -195,8 +209,11 @@ class RecertifyTests(TestCase):
             enrichment = "## Enrichment\n" in content
             calls.append(enrichment)
             # Each certification asks literal, then assisted. The assisted data
-            # read is the second literal prompt; a narrow reply empties only that check.
-            if not enrichment and calls.count(False) % 2 == 0:
+            # read is the second literal prompt; the enrichment keeps those queries
+            # and appends a view, so only the empty rows fail that check.
+            if enrichment:
+                return Completion(json.dumps(NARROW_ENRICHED), "test/model", 0, 0, 0, None)
+            if calls.count(False) % 2 == 0:
                 return Completion(json.dumps(NARROW), "test/model", 0, 0, 0, None)
             return _complete(messages)
 
@@ -269,4 +286,51 @@ class RecertifyTests(TestCase):
         self.assertIn("Smart Board off", assisted_line)
         self.assertIn("Policy literal", assisted_line)
         self.assertNotIn("Smart Board on", text)
+        self.assertEqual(_stored(self.world.olive), before)
+
+    def test_an_enrichment_failure_after_literal_rows_cannot_produce_an_assisted_pass(self):
+        _stage("github", _github_records())
+        _save_preferences(self.world.olive, {"theme": "dark", "smart_board": True})
+        before = _stored(self.world.olive)
+        prompt = smart_board.generation_policy(self.world.olive, assisted=True)
+        self.assertIn("smart dashboard", prompt)
+
+        def complete(messages):
+            if "## Enrichment\n" in messages[0]["content"]:
+                raise ProviderError("HTTPError", status=502)
+            return _complete(messages)
+
+        report, policies = self._run(complete)
+        names = {check.name: check for check in report.rows[0].checks}
+        text = render(report)
+        assisted_line = next(line for line in text.splitlines() if line.startswith("- assisted:"))
+
+        self.assertEqual(policies, [None, prompt])
+        self.assertTrue(names["literal"].passed, names["literal"].evidence)
+        self.assertTrue(names["staging"].passed)
+        self.assertTrue(names["exposure"].passed)
+        self.assertGreater(names["assisted"].evidence["rows"], 0)
+        self.assertEqual(names["assisted"].evidence["outcome"], "matched")
+        self.assertEqual(names["assisted"].evidence["refusal"], "")
+        self.assertEqual(names["assisted"].evidence["policy_source"], "literal")
+        self.assertEqual(names["assisted"].evidence["policy_id"], _policy_id(prompt))
+        self.assertFalse(names["assisted"].evidence["policy_applied"])
+        self.assertFalse(names["assisted"].evidence["smart_board"])
+        self.assertFalse(names["assisted"].passed)
+        self.assertFalse(report.rows[0].certified)
+        self.assertIn("| github | PASS | PASS | FAIL | PASS | FAIL |", text)
+        self.assertIn("FAIL", assisted_line)
+        self.assertIn("Smart Board off", assisted_line)
+        self.assertIn("Policy literal", assisted_line)
+        self.assertNotIn("Smart Board on", text)
+        self.assertEqual(_stored(self.world.olive), before)
+
+        out = StringIO()
+        with self._open_reads()[0], self._open_reads()[1], self._open_reads()[2], patch(
+            "apps.moab.composer_client.complete", side_effect=complete,
+        ):
+            with self.assertRaises(CommandError) as caught:
+                call_command("recertify_integrations", stdout=out)
+        self.assertIn("failed certification", str(caught.exception))
+        self.assertIn("| github | PASS | PASS | FAIL | PASS | FAIL |", out.getvalue())
         self.assertEqual(_stored(self.world.olive), before)

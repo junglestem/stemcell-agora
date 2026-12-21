@@ -34,7 +34,7 @@ class DashboardEditorTests(TestCase):
         cls.admin = member(owner, tenant, "ada@acme.example", (cls.world.acme_root, "agora.tenant_admin"))
         cls.viewer = member(
             owner, tenant, "vera@acme.example",
-            (cls.world.north, "agora.site_user"), (cls.world.north, "agora.right_operations_read"),
+            (cls.world.north, "agora.site_user"), (cls.world.north, "department.operations.view"),
         )
 
     def setUp(self):

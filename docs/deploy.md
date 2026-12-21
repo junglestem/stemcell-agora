@@ -91,6 +91,26 @@ Add `--breakglass` (with `BREAKGLASS_PASSWORD` set) to also exercise the break-g
 
 Everything is stored in UTC; pages render `<time datetime=…Z>` and the browser localizes. No deployment time zone is assumed.
 
+## Partner integration credential backport
+
+Provision the same existing `COLLECTOR_VAULT_KEY` for `agora-web` and `agora-collector`
+from the deployment vault. Keep it with the backup recovery configuration. The application
+stores encrypted credentials by integration and by the names already declared in
+`credential_env`. The collector uses each stored value before consulting its environment.
+
+From the collector service, run `python manage.py backport_collector_credentials <integration>`.
+The command preserves existing vault values and keeps the environment in place. Verify the
+integration settles a poll using the vault before removing its legacy environment credentials.
+To reverse the backport, first ensure the original environment credentials are available in the
+collector, then run the same command with `--rollback`. This removes only backported
+values and preserves credentials entered or rotated by the tenant owner. For Google Analytics,
+backport reads the service-account JSON file named by the environment variable and encrypts
+its contents. Keep the file and its environment entry available for rollback.
+
+For a new QuickBooks sandbox integration, enter the OAuth access and refresh tokens and
+their timezone-qualified expirations during onboarding. The collector continues to own refreshes
+in the existing encrypted token store. Render onboarding accepts the collector’s read-only key.
+
 ## QuickBooks sandbox token cutover
 
 After merging #108, have Rexy stop the old Moab QuickBooks refresh job before reading its final pair. Keep the Agora collector as the only refresh writer for the sandbox company.

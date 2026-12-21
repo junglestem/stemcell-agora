@@ -46,7 +46,7 @@ NAME = re.compile(r"[A-Za-z0-9](?:[A-Za-z0-9.-]{0,251}[A-Za-z0-9])?")
 
 def poll(credentials, settings, *, now, timeout, state_cursor, http, sleep=None, prober=None):
     require_credentials(credentials, "CPANEL_TOKEN")
-    host = _host(require_setting(settings, "CPANEL_HOST"))
+    host = normalize_host(require_setting(settings, "CPANEL_HOST"))
     user = require_setting(settings, "CPANEL_USER")
     if not isinstance(user, str) or not user.strip() or any(char.isspace() for char in user):
         raise PollError("invalid_settings")
@@ -76,7 +76,7 @@ def _scoped(dataset, source, payload, scope, user, *, state="settled", error_cla
     return Record(dataset, source, payload, state=state, error_class=error_class, scope=scope)
 
 
-def _host(value):
+def normalize_host(value):
     text = str(value).strip()
     lowered = text.lower()
     if lowered.startswith("http://"):

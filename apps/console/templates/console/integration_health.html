@@ -12,9 +12,13 @@
     <p class="capture-enabled">{{ row.enabled_label }}</p>
     <div class="capture-badges">
       {% for badge in row.badges %}
-      <span class="lv-badge lv-badge--{{ badge.tone }}" aria-label="{{ badge.label }} | {{ badge.value }}"{% if badge.slug == "ratio" %} id="capture-ratio-{{ row.key }}"{% elif badge.slug == "api" %} id="capture-api-{{ row.key }}"{% endif %}>
-        <span class="lv-badge-label">{{ badge.label }}</span><span class="lv-badge-value">{{ badge.value }}</span>
-      </span>
+      {% with badge_id="capture-"|add:badge.slug|add:"-"|add:row.key %}
+        {% if badge.slug == "ratio" or badge.slug == "api" %}
+          {% include "core/labeled_value_badge.html" with badge_id=badge_id %}
+        {% else %}
+          {% include "core/labeled_value_badge.html" with badge=badge only %}
+        {% endif %}
+      {% endwith %}
       {% endfor %}
     </div>
     {% if error and error_key == row.key %}<p class="errorlist" role="alert">{{ error }}</p>{% endif %}

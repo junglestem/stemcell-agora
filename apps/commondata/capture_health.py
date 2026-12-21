@@ -428,16 +428,17 @@ _MODE_BADGES = {
 def _status_badges(mode, has_state, failures, measured, records, history):
     badges = []
     if has_state:
-        broken = int(failures or 0) > 0
-        badges.append(_badge(
-            "api", "API",
-            "Broken" if broken else "Connected",
-            "negative" if broken else "positive",
-        ))
+        badges.append(api_health_badge(failures))
     value, tone = _MODE_BADGES.get(mode, (mode, "neutral"))
     badges.append(_badge("mode", "Mode", value, tone))
     badges.append(_compression_badge(measured, records, history))
     return badges
+
+
+def api_health_badge(failures):
+    broken = int(failures or 0) > 0
+    return _badge("api", "API", "Broken" if broken else "Connected",
+                  "negative" if broken else "positive")
 
 
 def _badge(slug, label, value, tone):

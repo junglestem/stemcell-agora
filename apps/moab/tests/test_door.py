@@ -90,6 +90,12 @@ class DoorTests(TestCase):
         w = self.world
         viewer = member(w.olive, w.acme, "operations@example.test",
                         (w.north, "agora.site_user"), (w.north, "agora.right_operations_read"))
+        with connections["default"].cursor() as cursor:
+            cursor.execute("""
+                INSERT INTO collector_integration
+                    (integration_key, enabled, org_node_id, rbac_domain, department_tenant_id, department_code)
+                VALUES ('websites', true, %s, 'operations', %s, 'operations')
+            """, (w.north.pk, w.acme.pk))
         self.client.force_login(viewer)
         reply = {
             "interpretation": "Website status.",

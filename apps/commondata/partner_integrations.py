@@ -1,0 +1,253 @@
+"""Owner configuration for the collector catalog."""
+import json
+import os
+
+from django.conf import settings
+from django.core.exceptions import PermissionDenied
+from django.db import connections, transaction
+from django.utils import timezone
+from django.views.decorators.debug import sensitive_variables
+from psycopg.types.json import Jsonb
+
+from apps.access import services as access
+from apps.commondata.capture_health import api_health_badge
+from apps.commondata.collector import vault
+from apps.commondata.collector.errors import PollError
+from apps.commondata.collector.pollers.analytics import parse_service_account
+from apps.commondata.collector.pollers.cpanel import normalize_host
+from apps.commondata.collector.pollers.qbo_auth import expires_at, validate
+from apps.commondata.collector.pollers.quickbooks import HOSTS, REALM
+from apps.commondata.collector.scope import scope_values
+from apps.commondata.management.commands.seed_collector_config import (
+    INTEGRATIONS, SCOPE_SETTINGS, bind_scope, settings_document,
+)
+
+CATALOG = {
+    key: (credentials, (*fields, "UNIFI_HOME_SITE_IDS") if key == "unifi_home" else fields, domain)
+    for key, credentials, fields, domain in INTEGRATIONS
+}
+ONBOARDING_SCOPE_SETTINGS = {
+    **SCOPE_SETTINGS, "unifi_home": ("site", "UNIFI_HOME_SITE_IDS"),
+    "analytics": ("account", "GA_PROPERTY_IDS"),
+}
+OPTIONAL_SETTINGS = {"NODERED_URL", "QBO_TIME_ZONE", "INFLUX_URL", "INFLUX_ORG", "INFLUX_PRISM_BUCKET"}
+NAMES = {"unifi_home": "UniFi Home", "cpanel": "cPanel", "quickbooks": "QuickBooks",
+         "github": "GitHub", "nodered": "Node-RED", "godaddy": "GoDaddy", "prism": "PRISM",
+         "analytics": "Google Analytics"}
+
+
+QBO_TOKENS = (("access_token", "Access token"), ("refresh_token", "Refresh token"))
+QBO_EXPIRIES = (("access_expires_at", "Access token expiration"), ("refresh_expires_at", "Refresh token expiration"))
+
+
+class PartnerError(ValueError):
+    pass
+
+
+def _owner(actor, node):
+    if not (actor.is_authenticated and actor.is_active and node.is_active and node.tenant.is_active
+            and access.is_owner(actor, node.tenant)):
+        raise PermissionDenied
+
+
+def _rows(cursor, tenant):
+    cursor.execute("""
+        SELECT i.integration_key, i.enabled, i.department_code, i.credential_env, i.settings,
+               s.consecutive_failures, i.target_scope
+        FROM public.collector_integration i
+        JOIN public.tenancy_orgnode n ON n.id = i.org_node_id
+        LEFT JOIN public.collector_state s ON s.integration_key = i.integration_key
+        WHERE n.tenant_id = %s AND n.is_active
+    """, (tenant.pk,))
+    return {row[0]: row[1:] for row in cursor.fetchall()}
+
+
+def _departments(cursor, tenant):
+    cursor.execute("""
+        SELECT code, name FROM public.tenant_department WHERE tenant_id = %s ORDER BY name
+    """, (tenant.pk,))
+    return cursor.fetchall()
+
+
+def _document(value):
+    return json.loads(value) if isinstance(value, str) else value
+
+
+def partner_catalog(*, actor, node, selected=None):
+    _owner(actor, node)
+    with connections[settings.AGORA_DB_ALIAS].cursor() as cursor:
+        current = _rows(cursor, node.tenant)
+        departments = _departments(cursor, node.tenant)
+        rows = []
+        for key, (credentials, fields, _) in CATALOG.items():
+            enabled, department, declared, document, failures, scope = current.get(
+                key, (False, None, credentials, settings_document(fields, {}), None, {}),
+            )
+            row = {
+                "key": key, "name": NAMES.get(key, key.title()), "enabled": enabled, "department": department,
+                "api": api_health_badge(failures) if enabled and failures is not None else None,
+            }
+            if key == selected:
+                names = vault.credential_names(declared)
+                stored = vault.stored_credentials(cursor, key, names)
+                row["credentials"] = [
+                    {"name": name, "stored": name in stored, "required": _credential_required(key, name),
+                     "multiline": name == vault.ANALYTICS_KEY,
+                     "label": "Service-account JSON" if name == vault.ANALYTICS_KEY else
+                              "Read-only Render API key" if name == "RENDER_API_KEY" else name}
+                    for name in names
+                ]
+                field_values = _settings_for_form(key, _document(document), _document(scope))
+                row["settings"] = [] if enabled or department else [
+                    {"name": name, "value": field_values.get(name), "required": name not in OPTIONAL_SETTINGS}
+                    for name in fields
+                ]
+                if key == "quickbooks" and not enabled and not department and not _qbo_seeded(cursor):
+                    row["qbo_tokens"] = QBO_TOKENS
+                    row["qbo_expiries"] = QBO_EXPIRIES
+            rows.append(row)
+    return rows, departments
+
+
+@sensitive_variables("data", "value", "values")
+def change_partner(*, actor, node, key, action, data):
+    _owner(actor, node)
+    if key not in CATALOG:
+        raise PartnerError("Unknown integration.")
+    credentials, fields, domain = CATALOG[key]
+    alias = settings.AGORA_DB_ALIAS
+    with transaction.atomic(using=alias), connections[alias].cursor() as cursor:
+        if action == "save":
+            department = data.get("department")
+            if department not in dict(_departments(cursor, node.tenant)):
+                raise PartnerError("Select a department.")
+            cursor.execute("""
+                INSERT INTO public.collector_integration
+                    (integration_key, org_node_id, rbac_domain, credential_env, settings)
+                VALUES (%s, %s, %s, %s, %s) ON CONFLICT DO NOTHING
+            """, (key, node.pk, domain, list(credentials), Jsonb(settings_document(fields, {}))))
+        cursor.execute("""
+            SELECT i.enabled, i.credential_env, i.settings, i.target_scope, i.department_code
+            FROM public.collector_integration i JOIN public.tenancy_orgnode n ON n.id = i.org_node_id
+            WHERE i.integration_key = %s AND n.tenant_id = %s AND n.is_active FOR UPDATE OF i
+        """, (key, node.tenant_id))
+        row = cursor.fetchone()
+        if row is None:
+            raise PartnerError("Integration is unavailable.")
+        enabled, declared, current, scope, assigned = row
+        current, scope = _document(current), _document(scope)
+        if action == "disable":
+            cursor.execute("UPDATE public.collector_integration SET enabled = false WHERE integration_key = %s", (key,))
+            return
+        name = data.get("credential_name")
+        names = vault.credential_names(declared)
+        stored = vault.stored_credentials(cursor, key, names)
+        if action == "reveal" and name in stored:
+            return vault.decrypt(os.environ, stored[name])
+        if action == "rotate" and name in stored:
+            value = vault.environment_value(name, data)
+            if not value:
+                raise PartnerError("Enter the replacement credential.")
+            _write_credentials(cursor, key, {name: value})
+            return
+        if action != "save":
+            raise PartnerError("Credential is unavailable.")
+        values = {name: vault.environment_value(name, data) for name in names}
+        document = current
+        if not enabled and not assigned:
+            available = set(stored) | {name for name, value in values.items() if value}
+            if any(_credential_required(key, name) and name not in available for name in names):
+                raise PartnerError("Enter the required credentials.")
+            if key == "unifi_home" and "UNIFI_HOME_API_KEY" not in available and not {
+                "UNIFI_HOME_USERNAME", "UNIFI_HOME_PASSWORD",
+            } <= available:
+                raise PartnerError("Enter the UniFi API key or both the username and password.")
+            document = {**current, **{name: data.get(name, "").strip() for name in fields}}
+            if any(not document[name] for name in fields if name not in OPTIONAL_SETTINGS):
+                raise PartnerError("Enter the required settings.")
+            scope = _onboarding_scope(key, document, current, scope)
+            if key == "quickbooks":
+                _seed_qbo(cursor, document, current, data)
+        _write_credentials(cursor, key, {name: value for name, value in values.items() if value})
+        cursor.execute("""
+            UPDATE public.collector_integration SET enabled = true, department_tenant_id = %s,
+                department_code = %s, settings = %s, target_scope = %s WHERE integration_key = %s
+        """, (node.tenant_id, department, Jsonb(document), Jsonb(scope), key))
+
+
+def _credential_required(key, name):
+    return key != "unifi_home" and name != "INFLUX_PRISM_READ_TOKEN"
+
+
+def _settings_for_form(key, document, scope):
+    if key == "unifi_home":
+        return {**document, "UNIFI_HOME_SITE_IDS": ", ".join(scope_values(scope, "site"))}
+    return document
+
+
+def _onboarding_scope(key, document, current, scope):
+    if key in ONBOARDING_SCOPE_SETTINGS:
+        dimension, setting = ONBOARDING_SCOPE_SETTINGS[key]
+        if document[setting] != current.get(setting) or not scope_values(scope, dimension):
+            items = document[setting].split(",") if key in {"analytics", "square", "unifi_home"} else [document[setting]]
+            identities = list(dict.fromkeys(item.strip() for item in items if item.strip()))
+            if not identities:
+                raise PartnerError("Enter at least one source identifier.")
+            scope[dimension] = identities
+    if key == "cpanel":
+        try:
+            host = normalize_host(document["CPANEL_HOST"])
+        except PollError:
+            raise PartnerError("Enter a valid cPanel host.") from None
+        user = document["CPANEL_USER"]
+        if any(char.isspace() for char in user):
+            raise PartnerError("Enter a valid cPanel account name.")
+        scope["account"] = [f"{user}@{host}"]
+    return bind_scope(key, document, scope)
+
+
+def _qbo_seeded(cursor):
+    cursor.execute("SELECT 1 FROM collector_secret.oauth_token WHERE integration_key = 'quickbooks'")
+    return cursor.fetchone() is not None
+
+
+@sensitive_variables("data", "pair")
+def _seed_qbo(cursor, document, current, data):
+    realm = document["QBO_REALM_ID"]
+    if not REALM.fullmatch(realm) or document["QBO_ENVIRONMENT"] not in HOSTS:
+        raise PartnerError("Enter a valid QuickBooks sandbox realm.")
+    if _qbo_seeded(cursor):
+        if realm != current.get("QBO_REALM_ID"):
+            raise PartnerError("Use the realm of the existing QuickBooks OAuth pair.")
+        return
+    pair = {name: data.get(name, "").strip() for name, _ in (*QBO_TOKENS, *QBO_EXPIRIES)}
+    pair["system"] = f"sandbox-{realm}"
+    try:
+        validate(pair)
+        if not pair["access_token"] or expires_at(pair, "refresh_expires_at") <= timezone.now():
+            raise ValueError
+    except (ValueError, OverflowError):
+        raise PartnerError("Enter both QuickBooks tokens and ISO 8601 expirations with a timezone. The refresh token must still be valid.") from None
+    ciphertext = vault.cipher(os.environ).encrypt(json.dumps(pair).encode())
+    cursor.execute("""
+        INSERT INTO collector_secret.oauth_token (integration_key, ciphertext)
+        VALUES ('quickbooks', %s) ON CONFLICT DO NOTHING
+    """, (ciphertext,))
+
+
+@sensitive_variables("values", "value", "cipher")
+def _write_credentials(cursor, key, values):
+    if not values:
+        return
+    cipher = vault.cipher(os.environ)
+    for name, value in values.items():
+        if name == vault.ANALYTICS_KEY:
+            try:
+                parse_service_account(value)
+            except ValueError:
+                raise PartnerError("Enter valid Google Analytics service-account JSON.") from None
+        cursor.execute("""
+            INSERT INTO public.collector_credential (integration_key, name, ciphertext)
+            VALUES (%s, %s, %s)
+            ON CONFLICT (integration_key, name) DO UPDATE SET ciphertext = EXCLUDED.ciphertext, backported = false
+        """, (key, name, cipher.encrypt(value.encode())))

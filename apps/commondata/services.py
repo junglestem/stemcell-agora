@@ -142,7 +142,7 @@ def moab_integration_keys(grants, *, enabled_only=False):
 
 def moab_website_facts(*, dataset, since, read_nodes):
     """Read the deployment's Website facts through the dedicated shared role."""
-    if dataset not in {"http", "verdict"} or "moab_ro" not in connections:
+    if dataset not in {"dns", "tls", "http", "app", "verdict"} or "moab_ro" not in connections:
         return []
     tenant = tenancy.deployment_tenant()
     if tenant is None or not tenant.is_active:

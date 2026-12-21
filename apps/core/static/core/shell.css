@@ -1087,6 +1087,12 @@ details.list-create > summary::-webkit-details-marker { display: none; }
 /* Capture health. Tokens only, so light and dark stay on the shell surfaces. */
 .capture-card { padding: 16px; }
 .capture-card h2 { margin: 0; font-size: var(--type-18); line-height: var(--leading-18); }
+.capture-card > .list-heading { margin: 0; }
+.capture-card > .list-heading h2 a { display: flex; align-items: center; gap: 8px; }
+.capture-card > .list-heading img { flex: none; object-fit: contain; }
+:root:not([data-theme="dark"]) .capture-card > .list-heading img.on-dark { filter: var(--on-dark-ink); }
+.capture-card > .list-heading .lv-badge { margin-inline-start: auto; }
+.capture-card > .list-heading + form .shell-switch-row { justify-content: flex-start; min-height: 32px; }
 .capture-card .capture-id { color: var(--muted); font-weight: 500; }
 .capture-card .capture-enabled { margin: 4px 0 0; color: var(--muted); }
 .capture-card .row { align-items: end; }

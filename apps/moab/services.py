@@ -13,6 +13,23 @@ INTEGRATION_NAMES = {
     "square": "Square", "unifi_home": "UniFi Home", "websites": "Websites",
 }
 
+
+ICON_NAMES = {"godaddy": "domains", "cpanel": "hosting", "porkbun": "registrar", "unifi_home": "unifi"}
+ON_DARK_ICONS = {"prism", "square", "github", "render", "godaddy", "plaid", "proxmox"}
+
+
+def integration_mark(key):
+    name = ICON_NAMES.get(key, key)
+    extension = "png" if key == "prism" else "svg"
+    return {
+        "key": key,
+        "name": INTEGRATION_NAMES[key],
+        "icon": f"shell/img/integrations/{name}.{extension}",
+        "on_dark": key in ON_DARK_ICONS,
+        "hue": 7,
+    }
+
+
 def entitled(user):
     tenant = tenancy.deployment_tenant()
     if not tenant or not tenant.is_active or not user.is_authenticated or not user.is_active:

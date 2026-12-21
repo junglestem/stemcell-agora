@@ -1,4 +1,4 @@
-"""Rendered Integration health and Collector state, light and dark."""
+"""Rendered integration cards, health and Collector state."""
 from importlib.util import find_spec
 from shutil import which
 from unittest import skipUnless
@@ -8,6 +8,7 @@ from django.contrib.staticfiles.testing import StaticLiveServerTestCase
 from django.core.management import call_command
 from django.db import connection
 from django.test import override_settings
+from django.urls import reverse
 
 from apps.commondata.capture_health import note_staged_read, refresh_capture_stats
 from apps.commondata.collector.pollers import github
@@ -212,4 +213,53 @@ class CaptureHealthBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
             self.assertNotEqual(light_state["color"], dark_state["color"])
             expect(account.locator("#capture-total-dittos")).to_have_text("Not active")
             self.assertEqual(errors, [])
+            browser.close()
+
+    def test_partner_card_layout_across_themes(self):
+        from playwright.sync_api import expect, sync_playwright
+
+        world = World()
+        call_command("seed_collector_config", org_node_id=world.north.pk, verbosity=0)
+        with connection.cursor() as cursor:
+            cursor.execute("UPDATE collector_integration SET enabled = true WHERE integration_key = 'github'")
+        self.client.force_login(world.olive)
+        session = self.client.cookies[settings.SESSION_COOKIE_NAME]
+
+        with sync_playwright() as playwright:
+            browser = playwright.chromium.launch(executable_path=which("google-chrome"), args=["--no-sandbox"])
+            page = browser.new_page()
+            page.context.add_cookies([{
+                "name": session.key, "value": session.value, "url": self.live_server_url,
+            }])
+            page.goto(self.live_server_url + reverse("console:partner_integrations"))
+            cards = page.locator("article.capture-card")
+            expect(cards).to_have_count(15)
+            expect(page.locator("#godaddy .list-heading img")).to_have_attribute(
+                "src", "/static/shell/img/integrations/domains.svg",
+            )
+            expect(page.locator('#github .list-heading [aria-label="API | Broken"]')).to_be_visible()
+            for choice, scheme in (("system", "light"), ("system", "dark"), ("light", "light"), ("dark", "dark")):
+                page.emulate_media(color_scheme=scheme)
+                page.evaluate("(choice) => window.AgoraTheme.set(choice)", choice)
+                expect(page.locator("html")).to_have_attribute("data-theme", scheme)
+                for card in cards.all():
+                    with self.subTest(theme=choice, scheme=scheme, card=card.get_attribute("id")):
+                        header = card.locator(".list-heading")
+                        logo = header.locator("h2 img")
+                        expect(logo).to_be_visible()
+                        self.assertTrue(logo.evaluate("(img) => img.complete && img.naturalWidth > 0"))
+                        heading = header.locator("h2").bounding_box()
+                        logo_box = logo.bounding_box()
+                        self.assertAlmostEqual(logo_box["y"], heading["y"], delta=1)
+                        badge = header.locator(".lv-badge")
+                        if badge.count():
+                            status = badge.bounding_box()
+                            header_box = header.bounding_box()
+                            self.assertAlmostEqual(status["x"] + status["width"], header_box["x"] + header_box["width"], delta=1)
+                            self.assertAlmostEqual(status["y"] + status["height"] / 2, heading["y"] + heading["height"] / 2, delta=1)
+
+                        toggle = card.get_by_role("switch", name="Enabled").bounding_box()
+                        label = card.get_by_text("Enabled", exact=True).bounding_box()
+                        self.assertAlmostEqual(toggle["y"] + toggle["height"] / 2, label["y"] + label["height"] / 2, delta=1)
+                        self.assertLessEqual(toggle["x"] - (label["x"] + label["width"]), 10)
             browser.close()

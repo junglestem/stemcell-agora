@@ -8,8 +8,13 @@
 <div class="capture-grid">
 {% for row in rows %}
   <article class="list-card capture-card" id="{{ row.key }}">
-    <h2><a href="?integration={{ row.key }}#{{ row.key }}">{{ row.name }}</a></h2>
-    {% if row.api %}{% include "core/labeled_value_badge.html" with badge=row.api only %}{% endif %}
+    <header class="list-heading">
+      <h2><a href="?integration={{ row.key }}#{{ row.key }}">
+        <img src="{% static row.mark.icon %}" alt="" width="24" height="24"{% if row.mark.on_dark %} class="on-dark"{% endif %}>
+        {{ row.name }}
+      </a></h2>
+      {% if row.api %}{% include "core/labeled_value_badge.html" with badge=row.api only %}{% endif %}
+    </header>
     <form method="{% if row.enabled %}post{% else %}get{% endif %}" action="{% url 'console:partner_integrations' %}#{{ row.key }}">
       {% if row.enabled %}{% csrf_token %}<input type="hidden" name="action" value="disable">{% endif %}
       <input type="hidden" name="integration" value="{{ row.key }}">

@@ -36,7 +36,7 @@ from apps.commondata.services import (
 )
 from apps.locations import services as locations
 from apps.logs import services as logs
-from apps.moab.services import dataset_badges
+from apps.moab.services import dataset_badges, integration_mark
 from apps.tenancy import services as tenancy
 from apps.units import services as units
 
@@ -1021,6 +1021,8 @@ def partner_integrations(request):
                 return redirect(destination)
             return HttpResponseRedirect(f"{destination}?integration={selected}")
     rows, departments = partner_catalog(actor=request.user, node=request.root, selected=selected)
+    for row in rows:
+        row["mark"] = integration_mark(row["key"])
     return render(request, "console/partner_integrations.html", {
         "rows": rows, "selected": selected, "departments": departments, "error": error,
     }, status=400 if error else 200)

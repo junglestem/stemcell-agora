@@ -6,6 +6,9 @@ from django.db import IntegrityError, transaction
 from django.test import Client, SimpleTestCase, TestCase, override_settings
 
 from apps.moab.composer_client import Completion
+from apps.moab.integrations import steering
+from apps.moab.integrations.prompt import ASSIST_DIVIDER
+from apps.moab.tests.test_ask_158 import _assert_provider_reading_order
 from apps.moab.models import SelectedPolicyVersion
 from apps.moab.smart_board import profile_document
 from apps.tenancy import services as tenancy
@@ -238,57 +241,56 @@ class SmartBoardTests(TestCase):
             return Completion(json.dumps(reply), "test/model", 0, 0, 0, None)
 
         with patch("apps.moab.composer_client.complete", side_effect=complete) as model:
-            self.post_json(f"{ANALYTICS}ask/query", question)
-            self.assertEqual(model.call_count, 2)
-            lead, extra = model.call_args_list
-            self.assertIn("Follow the user's query literally", lead.args[0][0]["content"])
-            self.assertNotIn(SEED_OPENING, lead.args[0][0]["content"])
-            self.assertIn(SEED_OPENING, extra.args[0][0]["content"])
-            self.assertIn("Follow the user's query literally", extra.args[0][0]["content"])
+            answer = self.post_json(f"{ANALYTICS}ask/query", question).json()
+            self.assertEqual(model.call_count, 1)
+            system = model.call_args.args[0][0]["content"]
+            self.assertLess(system.index(question["question"]), system.index(ASSIST_DIVIDER))
+            self.assertLess(system.index(ASSIST_DIVIDER), system.index(SEED_OPENING))
+            _assert_provider_reading_order(self, system, assisted_ask=True)
+            self.assertNotIn(revised, system)
+            self.assertNotIn("BarChart", answer["lang"])
+            self.assertEqual(answer["datasets"]["sales"]["rows"], [{"region": "North", "total": 10}])
 
             self.client.post(POLICY, {"text": revised, "department": "operations"})
             answer = self.post_json(f"{ANALYTICS}ask/query", question).json()
-            self.assertEqual(model.call_count, 4)
-            lead, extra = model.call_args_list[2:]
-            self.assertIn("Follow the user's query literally", lead.args[0][0]["content"])
-            self.assertNotIn(revised, lead.args[0][0]["content"])
-            self.assertNotIn(SEED_OPENING, lead.args[0][0]["content"])
-            self.assertIn(revised, extra.args[0][0]["content"])
-            self.assertIn("Follow the user's query literally", extra.args[0][0]["content"])
-            self.assertNotIn(SEED_OPENING, extra.args[0][0]["content"])
-            self.assertIn("Stack([t, d, b])", answer["lang"])
-            self.assertLess(answer["lang"].index('DataTable("Sales"'), answer["lang"].index('BarChart("Totals"'))
+            self.assertEqual(model.call_count, 2)
+            system = model.call_args.args[0][0]["content"]
+            self.assertLess(system.index(question["question"]), system.index(ASSIST_DIVIDER))
+            self.assertLess(system.index(ASSIST_DIVIDER), system.index(revised))
+            _assert_provider_reading_order(self, system, assisted_ask=True)
+            self.assertNotIn(SEED_OPENING, system)
+            self.assertEqual(answer["lang"].count('BarChart('), 1)
             self.assertIn('SectionTitle("Regional totals")', answer["lang"])
             self.assertIn('DataTable("Sales", "sales", ["region", "total"])', answer["lang"])
             self.assertEqual(answer["shape"], "stack")
             self.assertNotIn("controls", answer)
             self.assertEqual(answer["datasets"]["sales"]["rows"], [{"region": "North", "total": 10}])
 
-            for alias, fields in (("other", ["region", "total"]), ("sales", ["region"])):
-                with self.subTest(assist_alias=alias, fields=fields):
-                    enriched["queries"] = [{"id": alias, "entity": "data", "select": fields}]
-                    enriched["lang"] = (
-                        'root = Stack([t, b])\nt = SectionTitle("Regional totals")\n'
-                        f'b = BarChart("Totals", "{alias}", "region", "count")'
-                    )
-                    answer = self.post_json(f"{ANALYTICS}ask/query", question).json()
-                    self.assertNotIn("BarChart", answer["lang"])
-                    self.assertEqual(list(answer["datasets"]), ["sales"])
-
             self.post_json(PREFERENCES, {"values": {"smart_board": False}})
             answer = self.post_json(f"{ANALYTICS}ask/query", question).json()
-            self.assertEqual(model.call_count, 9)
+            self.assertEqual(model.call_count, 3)
             system, user = model.call_args.args[0]
             self.assertIn("Follow the user's query literally", system["content"])
             self.assertIn("Add controls only when requested", system["content"])
+            _assert_provider_reading_order(self, system["content"], assisted_ask=False)
             self.assertNotIn(revised, system["content"])
             self.assertNotIn(SEED_OPENING, system["content"])
+            self.assertNotIn(ASSIST_DIVIDER, system["content"])
             self.assertNotIn("BarChart", answer["lang"])
             self.assertIn('DataTable("Sales"', answer["lang"])
             self.assertEqual(user["content"], question["question"])
             self.assertEqual(answer["shape"], "stack")
             self.assertNotIn("controls", answer)
             self.assertEqual(answer["datasets"]["sales"]["rows"], [{"region": "North", "total": 10}])
+
+
+class ShowDataSteeringTests(SimpleTestCase):
+    def test_a_plain_show_data_is_a_new_question(self):
+        self.assertIn(
+            'A plain request for data such as "Show data" is a new question even when a board is visible. '
+            "Only treat it as an edit when it asks to change a control or the layout of this board.",
+            steering.RULES,
+        )
 
 
 class BoardPageContractTests(SimpleTestCase):

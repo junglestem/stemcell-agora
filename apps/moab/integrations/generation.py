@@ -21,7 +21,7 @@ from apps.core.services import utcnow
 from ..scope import Scope
 from ..components import services as registry
 
-from . import assist, contract, prompt, query
+from . import contract, prompt, query
 from .. import integrations as services
 from .schema import Entity
 
@@ -50,7 +50,7 @@ class Generation:
     usage: dict = field(default_factory=dict)
     graduated: bool = False  # the dashboard is the BOARD form of the Stack the view was saved as (#362, WS11): the saved Lang is untouched, the board is derived when it is opened
     outcome: str = ""  # unsupported or unavailable on a refusal; a successful read's outcome is derived in payload
-    assist_applied: bool = False  # the enrichment was merged into this result; a literal fallback, including a failed enrichment, stays false
+    assist_applied: bool = False  # this board came from an assisted ask; a literal ask, a Lang profile, or a failed assisted ask stays false
 
 
 def refuse(integration, text: str, **more) -> Generation:
@@ -113,9 +113,10 @@ def _columns(queries: list[query.Query], integration) -> dict[str, dict[str, str
     return out
 
 
-def _check(reply: dict, integration, scope: Scope, *, compose: bool = True) -> tuple[list[query.Query], str, list[str]]:
+def _check(reply: dict, integration, scope: Scope, *, compose: bool = True, allow_trailing_evidence: bool = False) -> tuple[list[query.Query], str, list[str]]:
     """(queries, lang, problems) for one model reply. Nothing runs here: it is only checked. `integration` is the one integration, or the list of the selected ones (#285: each query then
-    names its integration and is checked against that one's schema). `compose` holds the dashboard to the composition rules (#253): on for a model's reply, off for a stored one."""
+    names its integration and is checked against that one's schema). `compose` holds the dashboard to the composition rules (#253): on for a model's reply, off for a stored one.
+    `allow_trailing_evidence` is an assisted ask: a chart appended after the requested records is kept, so the repair does not move it in front of them."""
     selected = _many(integration)
     try:
         queries = query.parse(reply.get("queries"), {i.key: i.schema for i in selected} if isinstance(integration, (list, tuple)) else integration.schema,
@@ -127,7 +128,7 @@ def _check(reply: dict, integration, scope: Scope, *, compose: bool = True) -> t
         return queries, "", ["`lang` must be the dashboard as OpenUI Lang"]
     result = registry.validate(
         lang.strip() + "\n", scope=scope, surface="integration", datasets=_columns(queries, integration), compose=compose,
-        row_limits={q.id: q.limit for q in queries},
+        row_limits={q.id: q.limit for q in queries}, allow_trailing_evidence=allow_trailing_evidence,
     )
     return queries, lang.strip() + "\n", [f"dashboard: {e}" for e in result.errors]
 
@@ -207,37 +208,37 @@ def _execute(queries: list[query.Query], integration, scope: Scope, reads: dict 
 
 @dataclass(frozen=True)
 class Frame:
-    """Which layer supplies the form of a generation (#294).
+    """Which layer supplies the form of a generation (#294, #310).
 
-    A Lang profile (`template`) is exact. A prompt profile (`policy`) assists: the ask is built
-    literally, then the profile may only append. No profile is the literal board.
+    A Lang profile (`template`) is exact. A prompt profile (`policy`) is one generation:
+    the ask, the fixed divider, then the policy. No profile is the literal board.
     """
 
     source: str
     lang: str | None = None
+    directive: str = ""  # the generation-policy block for a literal or assisted ask
 
 
-def _directive(policy: str | None) -> str:
-    """The generation policy block. The literal instruction is always present. A prompt profile only adds."""
+def _directive(policy: str | None, question: str) -> str:
+    """Smart Board off is the literal policy alone. On, the ask, the fixed divider, and the policy."""
     if not policy:
         return prompt.LITERAL_POLICY
-    return (
-        f"{prompt.LITERAL_POLICY}\n\n## Enrichment\n{policy}\n"
-        "The components the user asked for stay first and complete. "
-        "Add further views only after them. Never replace, move, or drop them. "
-        "If adding would crowd the board, add nothing."
-    )
+    return prompt.assisted(question, policy)
 
 
 def generation_frame(*, question: str, template: dict | None, policy: str | None, explicit: bool = False) -> Frame:
-    """Lang stays exact under either toggle. An explicit ask does not rewrite it. A prompt assists around the ask; no prompt is literal."""
-    del question, explicit
+    """Lang stays exact under either toggle. An explicit ask does not rewrite it.
+
+    A prompt assists in the same generation as a literal ask. The policy block states the
+    question, then the fixed divider, then the Smart Board policy. No prompt is literal."""
+    del explicit
+    asked = question.strip()[:MAX_QUESTION]
     lang_source = template.get("lang") if isinstance(template, dict) else None
     if isinstance(lang_source, str) and lang_source.strip():
         return Frame("template", lang_source)
     if policy:
-        return Frame("assist")
-    return Frame("literal")
+        return Frame("assist", directive=_directive(policy, asked))
+    return Frame("literal", directive=_directive(None, asked))
 
 
 def _apply_template(template: dict, scope: Scope) -> Generation:
@@ -259,38 +260,20 @@ def generate(question: str, key, scope: Scope, *, correction: str = "", previous
     """`key` is the one integration's key, or the list of keys the viewer has selected (#285). One key is the single-integration path exactly as it always was; two or more answer across
     all of them, each query naming the integration it reads. A failure while reading is a source-unavailable answer, not an uncaught error.
 
-    A Lang `template` is drawn exactly, and the toggle does not rewrite it. A prompt `policy` assists: the ask is
-    generated under the literal policy, then the profile may only append. `explicit` does not replace a Lang profile."""
+    A Lang `template` is drawn exactly, and the toggle does not rewrite it. A prompt `policy` is the same
+    single run as a literal ask: the prompt states the question, the fixed divider, then the policy.
+    The board is registry-validated in that run. `explicit` does not replace a Lang profile."""
     try:
         frame = generation_frame(question=question, template=template, policy=policy, explicit=explicit)
         if frame.source == "template":
             return _apply_template(template, scope)
-        literal = _generate(question, key, scope, correction=correction, previous=previous, policy=None)
-        if frame.source != "assist" or not literal.ok:
-            return literal
-        extra = _generate(question, key, scope, correction=correction, previous=previous, policy=policy, execute=False)
-        if not extra.ok or not extra.lang:
-            return literal
-        # Assist adds views of the literal result. Every proposed query must
-        # already have the same definition and a dataset in that result.
-        if any(q not in literal.queries or q.id not in literal.datasets for q in extra.queries):
-            return literal
-        merged = assist.merge_lang(literal.lang, extra.lang)
-        if merged.strip() == (literal.lang or "").strip():
-            return literal
-        target = literal.integrations if len(literal.integrations) > 1 else literal.integration
-        result = registry.validate(
-            merged.strip() + "\n", scope=scope, surface="integration",
-            datasets=_columns(literal.queries, target), compose=False,
-            row_limits={q.id: q.limit for q in literal.queries},
-        )
-        return literal if result.errors else replace(literal, lang=merged, assist_applied=True)
+        return _generate(question, key, scope, correction=correction, previous=previous, directive=frame.directive, assisted=frame.source == "assist")
     except Exception as exc:
         logger.exception("integrations: ask failed")
         return refuse(None, f"The source could not be read ({type(exc).__name__}).", outcome="unavailable")
 
 
-def _generate(question: str, key, scope: Scope, *, correction: str = "", previous: str = "", policy: str | None = None, execute: bool = True) -> Generation:
+def _generate(question: str, key, scope: Scope, *, correction: str = "", previous: str = "", directive: str | None = None, assisted: bool = False) -> Generation:
     selected = _selected(key, scope)
     if selected is None:
         # The same answer whether it does not exist or is not the viewer's: a viewer cannot learn what is registered outside their scope.
@@ -309,11 +292,12 @@ def _generate(question: str, key, scope: Scope, *, correction: str = "", previou
     manifest = registry.manifest_for(scope, surface="integration")
     if many:
         others = [i for i in services.catalog(scope, dynamic=True) if i.key not in {s.key for s in selected}]
-        system = prompt.system_multi(selected, others, manifest, today=utcnow().date(), max_queries=query.MULTI_MAX_QUERIES)
+        system = prompt.system_multi(selected, others, manifest, today=utcnow().date(), max_queries=query.MULTI_MAX_QUERIES, assisted=assisted)
     else:
-        system = prompt.system(integration.display_name, integration.schema, manifest, today=utcnow().date(), sample=integration.sample)
+        system = prompt.system(integration.display_name, integration.schema, manifest, today=utcnow().date(), sample=integration.sample, assisted=assisted)
+    block = prompt.LITERAL_POLICY if directive is None else directive
     messages = [
-        {"role": "system", "content": f"{system}\n\n## Generation policy\n{_directive(policy)}"},
+        {"role": "system", "content": f"{system}\n\n## Generation policy\n{block}"},
         {"role": "user", "content": prompt.user(question, correction=correction.strip()[:MAX_CORRECTION], previous=previous.strip()[:MAX_CORRECTION])},
     ]
     usage = {"calls": 0, "tokens_in": 0, "tokens_out": 0, "model": None}
@@ -333,13 +317,8 @@ def _generate(question: str, key, scope: Scope, *, correction: str = "", previou
         elif isinstance(reply.get("cannot_answer"), str) and reply["cannot_answer"].strip():
             return refuse(integration, reply["cannot_answer"].strip()[:300], usage=usage, integrations=selected)
         else:
-            queries, lang, problems = _check(reply, selected if many else integration, scope)
+            queries, lang, problems = _check(reply, selected if many else integration, scope, allow_trailing_evidence=assisted)
             if not problems:
-                if not execute:
-                    return Generation(
-                        integration=integration, integrations=selected, ok=True, lang=lang, queries=queries, usage=usage,
-                        summary=str(reply.get("interpretation") or "").strip()[:300],
-                    )
                 try:
                     datasets = _execute(queries, selected if many else integration, scope)
                 except contract.ShapeDrift as exc:
@@ -347,6 +326,7 @@ def _generate(question: str, key, scope: Scope, *, correction: str = "", previou
                 return Generation(
                     integration=integration, integrations=selected, ok=True, lang=lang, queries=queries, usage=usage,
                     summary=str(reply.get("interpretation") or "").strip()[:300], datasets=datasets,
+                    assist_applied=assisted,
                 )
         messages += [{"role": "assistant", "content": completion.text}, {"role": "user", "content": prompt.repair(problems)}]
     logger.info("integrations: no valid dashboard for %s after %d tries: %s", [i.key for i in selected], ATTEMPTS, problems[:3])

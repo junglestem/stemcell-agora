@@ -1467,7 +1467,7 @@ class ShellBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
                 remove_pin.click()
                 expect(result).to_be_hidden()
                 expect(account.get_by_text("No saved views")).to_be_visible()
-                self.assertEqual(model.call_count, 2)
+                self.assertEqual(model.call_count, 1)
 
 
             account.goto(f"{self.live_server_url}/monitor/analytics/")

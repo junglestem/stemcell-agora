@@ -4,10 +4,9 @@ The integration list is the enabled rows of ``collector_integration``. Staging
 uses the capture-health verdict (#288). Exposure uses the emission catalog
 (#277). Both Analytics reads ask ``Show data`` through ``integrations.generate``.
 The mode is selected in-process: ``generation_policy`` resolves the prompt for
-an explicit assisted flag. A read is assisted only when that generation merged
-the enrichment into the result. A literal fallback, including an enrichment
-that fails after the literal rows were read, does not. The owner's preference
-row is not read or written.
+an explicit assisted flag. A read is assisted only when that single generation
+produced the board. A literal ask, a Lang profile, or a failed assisted ask
+does not. The owner's preference row is not read or written.
 """
 import hashlib
 from dataclasses import dataclass
@@ -115,7 +114,7 @@ def _reads(owner, key):
 
 
 def _ask(user, key, *, assisted):
-    """One ``Show data`` ask. Assisted passes only when the result merged the enrichment."""
+    """One ``Show data`` ask. Assisted passes only when that generation produced the board."""
     name = "assisted" if assisted else "literal"
     policy = None
     try:

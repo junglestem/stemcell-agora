@@ -3,7 +3,8 @@
 This module is the one canonical place. Everything else derives from it, and a test fails when they drift (the help guide's single-source discipline, #239):
 
   * `docs/composition.md` carries `rules_markdown()` and `tiers_markdown()` verbatim between its markers (`test_composition.DocSyncTests`);
-  * the composer prompt and the integration prompt carry `prompt_block()` (the same statements, `test_composition.PromptSyncTests`);
+  * the composer prompt and a literal integration prompt carry `prompt_block()` (the same statements, `test_composition.PromptSyncTests`); an assisted
+    integration prompt carries `prompt_block(assisted=True)`, the same rules with the reading order the assisted validator enforces;
   * the validator enforces what is mechanical (`violations`): hero count, table caps, reading order. A violating composition is rejected with a repair, as an invalid
     component is. A judgment rule (a chart earns its place) is the prompt's instruction alone.
 
@@ -133,10 +134,24 @@ def caps() -> dict[str, int]:
     return out
 
 
-def rules() -> list[Rule]:
-    """The rule set with the catalog's numbers filled in."""
+# The assisted ask (#310) keeps every other rule and replaces only the reading order, so it matches `violations(..., allow_trailing_evidence=True)`:
+# the records the question asked for come first, an expansion chart may follow them, and that chart is not rejected. A headline after those records still is.
+ASSISTED_READING_ORDER = (
+    "An assisted answer paints the records the user asked for first. Those records are detail (tables and lists). "
+    "An evidence chart the expansion adds follows them. The system accepts a chart after those records and does not reject it for coming after detail or notes; "
+    "do not move that chart in front of the records. A headline after the records is rejected, and detail after notes is rejected. "
+    "A title may head any part and a control sits beside the chart or table it governs; neither changes this order."
+)
+
+
+def rules(*, assisted: bool = False) -> list[Rule]:
+    """The rule set with the catalog's numbers filled in. `assisted` replaces the fixed reading order with the trailing-evidence rule."""
     fill = {**caps(), "pie_parts": PIE_MAX_PARTS}
-    return [Rule(r.id, r.title, r.statement.format(**fill), r.enforced_by) for r in RULE_SET]
+    out = []
+    for rule in RULE_SET:
+        statement = ASSISTED_READING_ORDER if assisted and rule.id == "fixed-reading-order" else rule.statement.format(**fill)
+        out.append(Rule(rule.id, rule.title, statement, rule.enforced_by))
+    return out
 
 
 def board_rules() -> list[Rule]:
@@ -172,13 +187,25 @@ def tier_members() -> dict[str, list[str]]:
     return out
 
 
-def rules_text() -> str:
-    """The rule statements as the composer's prompt carries them."""
-    return "\n".join(f"{i}. {r.title}. {r.statement}" for i, r in enumerate(rules(), 1))
+def rules_text(*, assisted: bool = False) -> str:
+    """The rule statements as the composer's prompt carries them. `assisted` is the integration prompt for one assisted ask."""
+    return "\n".join(f"{i}. {r.title}. {r.statement}" for i, r in enumerate(rules(assisted=assisted), 1))
 
 
-def prompt_block() -> str:
-    """The rules for the prompt. It names no component: each component's own entry says its tier (`tier_line`), so a viewer is told only of the components they are offered."""
+def prompt_block(*, assisted: bool = False) -> str:
+    """The rules for the prompt. It names no component: each component's own entry says its tier (`tier_line`), so a viewer is told only of the components they are offered.
+
+    `assisted` qualifies the fourth rule for an assisted ask. The unconditional order (headline, then evidence, then detail, then notes) stays the literal and composer
+    prompt. An assisted prompt must not tell the model that a chart after the requested records will be rejected, and must not direct that chart in front of them."""
+    if assisted:
+        return (
+            f"## Composition rules (version {VERSION})\n"
+            "These rules decide how an answer is put together from the components below, on top of the rules above. The system rejects a composition that breaks the first and the third (columns and rows), "
+            "and asks you to write it again. The fourth rule is the assisted reading order: the records the user asked for come first, and an expansion chart may follow them. The system accepts that chart after the records. "
+            "It rejects a headline after those records. The other rules are yours to keep. Each component below names its tier: "
+            f"{', '.join(TIERS)} (or {FREE}: a title or a control, which sits beside what it labels or governs).\n"
+            f"{rules_text(assisted=True)}"
+        )
     return (
         f"## Composition rules (version {VERSION})\n"
         "These rules decide how an answer is put together from the components below, on top of the rules above. The system rejects a composition that breaks the first, third (columns and rows) "
@@ -216,9 +243,12 @@ def _arg(call: lang.Call, props: list[dict], name: str):
     return call.args[at] if at is not None and at < len(call.args) else None
 
 
-def violations(program: lang.Program, components: dict[str, dict], root_name: str, row_limits: dict[str, int] | None = None) -> list[str]:
+def violations(program: lang.Program, components: dict[str, dict], root_name: str, row_limits: dict[str, int] | None = None, *, allow_trailing_evidence: bool = False) -> list[str]:
     """The mechanical composition problems of one parsed program, worded as a repair for the model: one hero, the fixed reading order, the table caps.
-    `components` maps a component name to its descriptor; `row_limits` maps a query alias to the limit of its query (the integration surface), when known."""
+    `components` maps a component name to its descriptor; `row_limits` maps a query alias to the limit of its query (the integration surface), when known.
+
+    `allow_trailing_evidence` is the assisted ask (#310). Expansion may append a chart after the records the question asked for. The repair must not
+    move that chart in front of those records: the divider forbids crowding the ask out. A headline still may not follow them. Literal asks leave this off."""
     statements = program.by_name()
     root = statements["root"].expr if "root" in statements else None
     if isinstance(root, lang.Call) and root.name == "Dashboard" and "Dashboard" in components:  # a board (#362): the grid's own rules, and the table caps as for any table
@@ -246,10 +276,11 @@ def violations(program: lang.Program, components: dict[str, dict], root_name: st
             continue
         rank = TIERS.index(tier)
         if furthest is not None and rank < furthest[0]:
-            problems.append(
-                f"composition rule fixed-reading-order: `{label}` ({call.name}, {tier}) comes after `{furthest[1]}` ({furthest[2]}); an answer reads headline, evidence, detail, notes, "
-                f"so move it before the {furthest[2]} components"
-            )
+            if not (allow_trailing_evidence and tier == "evidence"):
+                problems.append(
+                    f"composition rule fixed-reading-order: `{label}` ({call.name}, {tier}) comes after `{furthest[1]}` ({furthest[2]}); an answer reads headline, evidence, detail, notes, "
+                    f"so move it before the {furthest[2]} components"
+                )
         elif furthest is None or rank > furthest[0]:
             furthest = (rank, label, tier)
 

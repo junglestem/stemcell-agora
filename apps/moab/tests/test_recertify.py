@@ -14,6 +14,7 @@ from apps.commondata.collector.stage import Record, stage_records
 from apps.moab import integrations, smart_board
 from apps.moab.boards.models import UserPreference
 from apps.moab.composer_client import Completion, ProviderError
+from apps.moab.integrations.prompt import ASSIST_DIVIDER
 from apps.moab.read_models import staged
 from apps.moab.recertify import _policy_id, certify, render
 from apps.tenancy import services as tenancy
@@ -40,7 +41,6 @@ ENRICHED = {
         'table = DataTable("Repositories", "results", ["name", "full_name"])'
     ),
 }
-NARROW_ENRICHED = {**NARROW, "lang": ENRICHED["lang"]}
 
 
 def _stage(key, records):
@@ -91,12 +91,13 @@ def _save_preferences(user, values):
 
 def _complete(messages, *, assisted_reply=None):
     content = messages[0]["content"]
-    assisted = "## Enrichment\n" in content
+    assisted = ASSIST_DIVIDER in content
     if assisted:
+        assert "## Expansion\n" in content
         assert "smart dashboard" in content
     else:
         assert "Follow the user's query literally" in content
-        assert "## Enrichment\n" not in content
+        assert ASSIST_DIVIDER not in content
     if assisted and assisted_reply is not None:
         reply = assisted_reply
     elif assisted:
@@ -148,7 +149,7 @@ class RecertifyTests(TestCase):
         seen = []
 
         def complete(messages):
-            seen.append("## Enrichment\n" in messages[0]["content"])
+            seen.append(ASSIST_DIVIDER in messages[0]["content"])
             return _complete(messages)
 
         before = self._facts()
@@ -158,7 +159,7 @@ class RecertifyTests(TestCase):
         text = render(report)
         names = {check.name: check for check in report.rows[0].checks}
 
-        self.assertEqual(seen, [False, False, True])
+        self.assertEqual(seen, [False, True])
         self.assertEqual(policies, [None, prompt])
         self.assertIn("smart dashboard", prompt)
         self.assertEqual(names["literal"].evidence["policy_source"], "literal")
@@ -205,15 +206,11 @@ class RecertifyTests(TestCase):
         self.assertIsNone(smart_board.generation_policy(self.world.olive))
 
         def complete(messages):
-            content = messages[0]["content"]
-            enrichment = "## Enrichment\n" in content
-            calls.append(enrichment)
-            # Each certification asks literal, then assisted. The assisted data
-            # read is the second literal prompt; the enrichment keeps those queries
-            # and appends a view, so only the empty rows fail that check.
-            if enrichment:
-                return Completion(json.dumps(NARROW_ENRICHED), "test/model", 0, 0, 0, None)
-            if calls.count(False) % 2 == 0:
+            assisted = ASSIST_DIVIDER in messages[0]["content"]
+            calls.append(assisted)
+            # Literal, then one assisted ask. The assisted reply names no staged
+            # repository, so only that check's empty rows fail.
+            if assisted:
                 return Completion(json.dumps(NARROW), "test/model", 0, 0, 0, None)
             return _complete(messages)
 
@@ -288,7 +285,7 @@ class RecertifyTests(TestCase):
         self.assertNotIn("Smart Board on", text)
         self.assertEqual(_stored(self.world.olive), before)
 
-    def test_an_enrichment_failure_after_literal_rows_cannot_produce_an_assisted_pass(self):
+    def test_a_failed_assisted_ask_does_not_pass(self):
         _stage("github", _github_records())
         _save_preferences(self.world.olive, {"theme": "dark", "smart_board": True})
         before = _stored(self.world.olive)
@@ -296,7 +293,7 @@ class RecertifyTests(TestCase):
         self.assertIn("smart dashboard", prompt)
 
         def complete(messages):
-            if "## Enrichment\n" in messages[0]["content"]:
+            if ASSIST_DIVIDER in messages[0]["content"]:
                 raise ProviderError("HTTPError", status=502)
             return _complete(messages)
 
@@ -309,9 +306,9 @@ class RecertifyTests(TestCase):
         self.assertTrue(names["literal"].passed, names["literal"].evidence)
         self.assertTrue(names["staging"].passed)
         self.assertTrue(names["exposure"].passed)
-        self.assertGreater(names["assisted"].evidence["rows"], 0)
-        self.assertEqual(names["assisted"].evidence["outcome"], "matched")
-        self.assertEqual(names["assisted"].evidence["refusal"], "")
+        self.assertEqual(names["assisted"].evidence["rows"], 0)
+        self.assertEqual(names["assisted"].evidence["outcome"], "unavailable")
+        self.assertIn("The model did not answer", names["assisted"].evidence["refusal"])
         self.assertEqual(names["assisted"].evidence["policy_source"], "literal")
         self.assertEqual(names["assisted"].evidence["policy_id"], _policy_id(prompt))
         self.assertFalse(names["assisted"].evidence["policy_applied"])

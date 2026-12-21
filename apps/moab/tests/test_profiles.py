@@ -166,7 +166,7 @@ class ProfileHomeTests(TestCase):
                         "question": "Show status" if enabled else "Show website status",
                         "integration": "websites",
                     }, content_type="application/json").json()
-                self.assertEqual(model.call_count, 2 if enabled else 1)
+                self.assertEqual(model.call_count, 1)
                 self.assertTrue(answer["pin"]["pinnable"])
                 changed = self.client.post(f"{ANALYTICS}context", {
                     "sources": [other_key],

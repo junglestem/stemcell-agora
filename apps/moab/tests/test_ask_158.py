@@ -9,7 +9,7 @@ from urllib.parse import urlsplit
 from django.core import signing
 from django.core.management import call_command
 from django.db import connection
-from django.test import TestCase, override_settings
+from django.test import SimpleTestCase, TestCase, override_settings
 from django.utils import timezone
 from psycopg.types.json import Jsonb
 
@@ -18,16 +18,43 @@ from apps.commondata.collector.stage import Record, stage_records
 from apps.commondata.tests.test_collector_pollers import run
 from apps.commondata.services import assign_integration_department
 from apps.moab import document_views, integrations
+from apps.moab.components import descriptors, lang
+from apps.moab.components.composition import violations
 from apps.moab.composer_client import Completion
-from apps.moab.integrations.generation import Generation, payload
+from apps.moab.integrations import Integration
+from apps.moab.integrations.generation import Generation, _generate, payload
+from apps.moab.integrations.prompt import ASSIST_DIVIDER, LITERAL_POLICY, assisted
+from apps.moab.integrations.schema import Entity, Field, Schema
+from apps.moab.scope import Scope
 from apps.moab.documents.services import upload
 from apps.moab.query_views import SALT
 from apps.moab.read_models import staged, websites
-from apps.moab.scope import Scope
 from config.testkit import PASSWORD, World, member
 
 HOST = "agora.junglestem.jstem.io"
 ROOT = Path(__file__).resolve().parents[3]
+UNCONDITIONAL_ORDER = "Every answer reads in one order: headline, then evidence (charts), then detail (tables and lists), then notes."
+UNCONDITIONAL_REJECTION = "breaks the first, third (columns and rows) and fourth"
+ASSISTED_ORDER = "An assisted answer paints the records the user asked for first."
+ASSISTED_ACCEPTS = "The system accepts a chart after those records and does not reject it"
+
+
+def _assert_provider_reading_order(test, text, *, assisted_ask):
+    """The composition block of the provider system message, above the generation policy. A mocked reply cannot satisfy this."""
+    if assisted_ask:
+        lead = text.index(ASSISTED_ORDER)
+        policy = text.index("## Generation policy")
+        test.assertLess(lead, policy)
+        test.assertLess(policy, text.index(ASSIST_DIVIDER))
+        test.assertIn(ASSISTED_ACCEPTS, text)
+        test.assertIn("do not move that chart in front of the records", text)
+        test.assertNotIn(UNCONDITIONAL_ORDER, text)
+        test.assertNotIn(UNCONDITIONAL_REJECTION, text)
+    else:
+        test.assertLess(text.index(UNCONDITIONAL_ORDER), text.index("## Generation policy"))
+        test.assertIn(UNCONDITIONAL_REJECTION, text)
+        test.assertNotIn(ASSISTED_ORDER, text)
+        test.assertNotIn(ASSIST_DIVIDER, text)
 
 
 # Each case describes upstream responses and one scalar projection per requested dataset.
@@ -155,6 +182,21 @@ def _finish(key, outcome="settled", *, age=None, error_class=None):
         """, (key, finished, finished, outcome, error_class))
 
 
+def _stack_views(source: str) -> list[tuple[str, str]]:
+    """The rendered Stack, in child order: component and its label.
+
+    Statement order in the Lang source is not the order the Stack paints.
+    """
+    program = lang.parse(source if source.endswith("\n") else source + "\n")
+    root = program.by_name()["root"].expr
+    views = []
+    for item in root.args[0].items:
+        call = program.by_name()[item.name].expr
+        label = next(arg.value for arg in call.args if isinstance(arg, lang.Str))
+        views.append((call.name, label))
+    return views
+
+
 def _stage(key, records, target_scope=None):
     with connection.cursor() as cursor:
         if target_scope is not None:
@@ -173,6 +215,75 @@ def _stage(key, records, target_scope=None):
             "key": key, "org_node_id": node, "rbac_domain": domain, "public": public,
             "target_scope": scope or {}, "secrets": [],
         }, records, timezone.now())
+
+
+class AssistedReadingOrderTests(SimpleTestCase):
+    def test_an_assisted_chart_may_follow_the_requested_tables(self):
+        components = {item["name"]: item for item in descriptors.load()["components"]}
+        trailing = lang.parse(
+            'root = Stack([table, chart])\n'
+            'table = DataTable("Records", "rows", ["name"])\n'
+            'chart = PieChart("By type", "rows", "name", "count")\n'
+        )
+        crowded = violations(trailing, components, "Stack")
+        self.assertTrue(any("fixed-reading-order" in problem for problem in crowded), crowded)
+        self.assertFalse(any("fixed-reading-order" in problem for problem in violations(
+            trailing, components, "Stack", allow_trailing_evidence=True,
+        )))
+        headline_after = lang.parse(
+            'root = Stack([table, total])\n'
+            'table = DataTable("Records", "rows", ["name"])\n'
+            'total = StatTile("Total", "rows", "count")\n'
+        )
+        still = violations(headline_after, components, "Stack", allow_trailing_evidence=True)
+        self.assertTrue(any("fixed-reading-order" in problem and "StatTile" in problem for problem in still), still)
+
+    @override_settings(COMPOSER_API_KEY="test-key", COMPOSER_MODEL="test/model")
+    def test_both_provider_prompts_follow_the_assisted_order(self):
+        """The messages sent to the provider, for one integration and for several. The reply is a refusal, so it cannot hide the instruction."""
+        schema = Schema(entities=(Entity("item", "An item.", (Field("name", "string", "Its name"),)),))
+
+        def unread(entity, scope):
+            raise AssertionError("the prompt check must not read staged rows")
+
+        plaid = Integration(key="plaid", display_name="Plaid", domain="finance", description="Accounts.", schema=schema, read=unread)
+        github = Integration(key="github", display_name="GitHub", domain="devops", description="Repositories.", schema=schema, read=unread)
+        by_key = {"plaid": plaid, "github": github}
+        scope = Scope(role="owner", read_domains=frozenset({"devops", "finance", "prism", "canopy"}))
+        sent = []
+
+        def selected(key, scope):
+            keys = [key] if isinstance(key, str) else list(key)
+            return [by_key[item] for item in keys]
+
+        def complete(messages):
+            sent.append(messages[0]["content"])
+            return Completion('{"cannot_answer": "stop"}', "test/model", 0, 0, 0, None)
+
+        cases = (
+            ("plaid", True),
+            (["plaid", "github"], True),
+            ("plaid", False),
+            (["plaid", "github"], False),
+        )
+        with patch("apps.moab.integrations.generation._selected", side_effect=selected), patch(
+            "apps.moab.integrations.generation.services.catalog", return_value=[],
+        ), patch("apps.moab.integrations.generation.composer.complete", side_effect=complete):
+            for key, assisted_ask in cases:
+                sent.clear()
+                directive = assisted("Show data", "Add a chart.") if assisted_ask else LITERAL_POLICY
+                _generate("Show data", key, scope, directive=directive, assisted=assisted_ask)
+                self.assertEqual(len(sent), 1, key)
+                text = sent[0]
+                with self.subTest(sources=key, assisted=assisted_ask):
+                    _assert_provider_reading_order(self, text, assisted_ask=assisted_ask)
+                    if isinstance(key, str):
+                        self.assertIn("SCHEMA of Plaid", text)
+                        self.assertNotIn("SELECTED INTEGRATIONS", text)
+                    else:
+                        self.assertIn("SELECTED INTEGRATIONS", text)
+                        self.assertIn("GitHub (key: github)", text)
+                        self.assertIn("Plaid (key: plaid)", text)
 
 
 @override_settings(ALLOWED_HOSTS=[HOST], COMPOSER_API_KEY="test-key", COMPOSER_MODEL="test/model")
@@ -238,6 +349,124 @@ class AskReadTests(TestCase):
         self.assertEqual(proxmox.rows[0]["name"], "pve")
         self.assertEqual(proxmox.source["outcome"], "matched")
 
+    def test_plaid_show_data_keeps_rows_one_chart_and_distinct_additions(self):
+        """Assisted Show data paints Items, Accounts, and Transactions once, then distinct views.
+
+        A second ask is a fresh question (Clear Board drops any steer binding). Literal mode
+        stays the full board, without the divider or the added chart.
+        """
+        _stage("plaid", [
+            Record("item", "item-1", {"item_id": "item-1", "institution_id": "ins_1"}, scope={"account": "item-1"}),
+            Record("account", "account-1", {
+                "account_id": "account-1", "name": "Checking", "type": "depository",
+                "balances": {"iso_currency_code": "USD"},
+            }, scope={"account": "item-1"}),
+            Record("transaction", "tx-1", {
+                "transaction_id": "tx-1", "account_id": "account-1", "name": "Coffee",
+                "date": "2026-12-01", "amount": 4.5, "pending": False, "iso_currency_code": "USD",
+            }, scope={"account": "item-1"}),
+        ], {"account": ["item-1"]})
+        policy = "Add an account-type filter and keep the records."
+        response = self.client.post(
+            "/monitor/analytics/smart-board-policy", {"text": policy, "department": "operations"}, HTTP_HOST=HOST,
+        )
+        self.assertLess(response.status_code, 400)
+        queries = [
+            {"id": "items", "entity": "item", "select": ["item_id", "institution_id"]},
+            {"id": "accounts", "entity": "account", "select": ["name", "type"]},
+            {"id": "transactions", "entity": "transaction", "select": ["name", "date"]},
+        ]
+        literal = {
+            "interpretation": "Plaid items, accounts, and transactions.",
+            "queries": queries,
+            "lang": (
+                'root = Stack([title, items, accounts, txns])\n'
+                'title = SectionTitle("Show data")\n'
+                'items = DataTable("Items", "items", ["item_id", "institution_id"])\n'
+                'accounts = DataTable("Accounts", "accounts", ["name", "type"])\n'
+                'txns = DataTable("Transactions", "transactions", ["name", "date"])'
+            ),
+        }
+        assisted = {
+            "interpretation": "Plaid items, accounts, and transactions, with one type chart and a filter.",
+            "queries": queries,
+            "lang": (
+                'root = Stack([title, items, accounts, txns, chart, picker])\n'
+                'title = SectionTitle("Show data")\n'
+                'items = DataTable("Items", "items", ["item_id", "institution_id"])\n'
+                'accounts = DataTable("Accounts", "accounts", ["name", "type"])\n'
+                'txns = DataTable("Transactions", "transactions", ["name", "date"])\n'
+                'chart = PieChart("Accounts by type", "accounts", "type", "count")\n'
+                'picker = TableFilter("Account type", "accounts", "type")'
+            ),
+        }
+        expected = {
+            "items": [{"item_id": "item-1", "institution_id": "ins_1"}],
+            "accounts": [{"name": "Checking", "type": "depository"}],
+            "transactions": [{"name": "Coffee", "date": "2026-12-01"}],
+        }
+
+        def rows(answer):
+            return {key: dataset["rows"] for key, dataset in answer["datasets"].items()}
+
+        def ask(question, enabled):
+            calls = []
+
+            def complete(messages):
+                system, user = messages
+                text = system["content"]
+                calls.append(text)
+                self.assertEqual(user["content"], question)
+                if enabled:
+                    self.assertLess(text.index(question), text.index(ASSIST_DIVIDER))
+                    self.assertLess(text.index(ASSIST_DIVIDER), text.index(policy))
+                    _assert_provider_reading_order(self, text, assisted_ask=True)
+                    reply = assisted
+                else:
+                    self.assertIn("Follow the user's query literally", text)
+                    self.assertNotIn(ASSIST_DIVIDER, text)
+                    self.assertNotIn(policy, text)
+                    _assert_provider_reading_order(self, text, assisted_ask=False)
+                    reply = literal
+                return Completion(json.dumps(reply), "test/model", 0, 0, 0, None)
+
+            answer = self._ask(question, "plaid", literal, complete=complete).json()
+            self.assertEqual(len(calls), 1)
+            self.assertEqual(answer["outcome"], "matched", answer)
+            return answer
+
+        for enabled in (False, True):
+            with self.subTest(smart_board=enabled):
+                preference = self.client.post(
+                    "/settings/moab/preferences", {"values": {"smart_board": enabled}},
+                    content_type="application/json", HTTP_HOST=HOST,
+                )
+                self.assertEqual(preference.status_code, 200)
+                first = ask("Show data", enabled)
+                second = ask("Show data", enabled)
+                self.assertEqual(rows(first), expected)
+                self.assertEqual(first["lang"], second["lang"])
+                self.assertEqual(rows(first), rows(second))
+                required = [
+                    ("SectionTitle", "Show data"),
+                    ("DataTable", "Items"),
+                    ("DataTable", "Accounts"),
+                    ("DataTable", "Transactions"),
+                ]
+                additions = [
+                    ("PieChart", "Accounts by type"),
+                    ("TableFilter", "Account type"),
+                ]
+                views = _stack_views(first["lang"])
+                if enabled:
+                    self.assertEqual(views, [*required, *additions])
+                    self.assertEqual(sum(kind == "PieChart" for kind, _label in views), 1)
+                    self.assertEqual([kind for kind, _label in views].count("DataTable"), len(required) - 1)
+                else:
+                    self.assertEqual(views, required)
+                    self.assertNotIn("PieChart", first["lang"])
+                    self.assertNotIn("TableFilter", first["lang"])
+
     def test_every_collector_integration_has_an_analytics_schema(self):
         for key in REGISTRY:
             with self.subTest(key=key):
@@ -301,11 +530,14 @@ class AskReadTests(TestCase):
                 def complete(messages):
                     system, user = messages
                     self.assertEqual(user["content"], question)
-                    self.assertIn("Follow the user's query literally", system["content"])
                     if "Prefer a concise overview." in system["content"]:
                         seen["policy"] += 1
+                        self.assertLess(system["content"].index(question), system["content"].index(ASSIST_DIVIDER))
+                        self.assertLess(system["content"].index(ASSIST_DIVIDER), system["content"].index("Prefer a concise overview."))
                     else:
                         seen["literal"] += 1
+                        self.assertIn("Follow the user's query literally", system["content"])
+                        self.assertNotIn(ASSIST_DIVIDER, system["content"])
                     for query in reply["queries"]:
                         self.assertIn(f'"name": "{query["entity"]}"', system["content"])
                     return Completion(json.dumps(reply), "test/model", 0, 0, 0, None)
@@ -320,8 +552,8 @@ class AskReadTests(TestCase):
                     self.assertEqual({
                         key: dataset["rows"] for key, dataset in answer["datasets"].items()
                     }, expected)
-                # Off is one literal call. On is a literal lead plus one enrichment call that carries the profile.
-                self.assertEqual(seen, {"policy": 2, "literal": 2} if enabled else {"policy": 0, "literal": 2})
+                # Off is one literal call per ask. On is one assisted call per ask.
+                self.assertEqual(seen, {"policy": 2, "literal": 0} if enabled else {"policy": 0, "literal": 2})
                 self.assertEqual(answers[0]["lang"], answers[1]["lang"])
 
     def test_exposure_gaps_bind_collector_records_in_fresh_asks_in_both_modes(self):
@@ -377,18 +609,24 @@ class AskReadTests(TestCase):
                         def complete(messages):
                             system, user = messages
                             self.assertEqual(user["content"], question)
-                            self.assertIn("Follow the user's query literally", system["content"])
                             if "Prefer a concise overview." in system["content"]:
                                 seen["policy"] += 1
+                                self.assertLess(system["content"].index(question), system["content"].index(ASSIST_DIVIDER))
+                                self.assertLess(
+                                    system["content"].index(ASSIST_DIVIDER),
+                                    system["content"].index("Prefer a concise overview."),
+                                )
                             else:
                                 seen["literal"] += 1
+                                self.assertIn("Follow the user's query literally", system["content"])
+                                self.assertNotIn(ASSIST_DIVIDER, system["content"])
                             self.assertIn(f'"name": "{entity}"', system["content"])
                             return Completion(json.dumps(reply), "test/model", 0, 0, 0, None)
 
                         answer = self._ask(question, key, reply, complete=complete).json()
                         self.assertEqual(answer["outcome"], "matched", answer)
                         self.assertEqual(answer["datasets"]["results"]["rows"], [expected])
-                        self.assertEqual(seen, {"policy": 1, "literal": 1} if enabled else {"policy": 0, "literal": 1})
+                        self.assertEqual(seen, {"policy": 1, "literal": 0} if enabled else {"policy": 0, "literal": 1})
 
     @staticmethod
     def _exposure_ask(entity, fields):

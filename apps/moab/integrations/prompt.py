@@ -66,6 +66,19 @@ INTEGRATIONS YOU CAN SEE BUT THAT ARE NOT SELECTED (never read them; name them o
 
 LITERAL_POLICY = "Follow the user's query literally. Use a dashboard only if requested. Add controls only when requested."
 
+# Platform text for every assisted ask. Not tenant policy and not the user's words.
+ASSIST_DIVIDER = (
+    "The user request above is the primary response and is required — it is the minimum that must be painted. "
+    "Everything that follows is nice-to-have, best-effort expansion. "
+    "It may add views around the user request; it must not supersede, replace, restate, move, or crowd out the user request. "
+    "Where anything that follows conflicts with the user request, the user request wins."
+)
+
+
+def assisted(question: str, policy: str) -> str:
+    """One assisted prompt: the ask, the fixed divider, then the Smart Board policy."""
+    return f"## Required\n{question.strip()}\n\n{ASSIST_DIVIDER}\n\n## Expansion\n{policy.strip()}\n"
+
 BOARD = """OpenUI Lang also supports `root = Dashboard([...])`. Its component signatures and nesting rules follow.
 BOARD COMPONENTS, in the order of their arguments:
 {components}
@@ -103,21 +116,23 @@ def _stack(manifest: dict) -> dict:
     return {**manifest, "components": [c for c in manifest["components"] if c.get("layer") != "board"]}
 
 
-def system(label: str, schema: Schema, manifest: dict, *, today: date, sample: dict | None = None) -> str:
+def system(label: str, schema: Schema, manifest: dict, *, today: date, sample: dict | None = None, assisted: bool = False) -> str:
+    """One integration's prompt. `assisted` uses the trailing-evidence composition rules; a literal ask keeps the unconditional reading order."""
     return RULES.format(
         label=label, max_queries=query.MAX_QUERIES, ops=", ".join(query.OPS), max_limit=query.MAX_LIMIT, today=today.isoformat(),
-        table_rows=registry.composition.caps()["rows"], composition=registry.composition.prompt_block(), components=component_block(_stack(manifest)), board=board_block(manifest), schema=json.dumps(schema.describe(sample), indent=1),
+        table_rows=registry.composition.caps()["rows"], composition=registry.composition.prompt_block(assisted=assisted), components=component_block(_stack(manifest)), board=board_block(manifest), schema=json.dumps(schema.describe(sample), indent=1),
     )
 
 
-def system_multi(selected: list, others: list, manifest: dict, *, today: date, max_queries: int) -> str:
+def system_multi(selected: list, others: list, manifest: dict, *, today: date, max_queries: int, assisted: bool = False) -> str:
     """The prompt for a question over several selected integrations (#285). `selected` are the Integration objects in play; `others` the readable ones that are not selected, offered by name
-    and one-line description only so the model can say a question points outside the selection (it is never given their schemas). Every selected schema travels under its key."""
+    and one-line description only so the model can say a question points outside the selection (it is never given their schemas). Every selected schema travels under its key.
+    `assisted` uses the same trailing-evidence composition rules as `system`."""
     schemas = "\n\n".join(f"{i.display_name} (key: {i.key}):\n{json.dumps(i.schema.describe(i.sample), indent=1)}" for i in selected)
     named = "\n".join(f"- {i.key}: {i.display_name}: {i.description}" for i in others) or "(none)"
     return MULTI_RULES.format(
         labels=", ".join(f"{i.display_name} ({i.key})" for i in selected), max_queries=max_queries, ops=", ".join(query.OPS), max_limit=query.MAX_LIMIT, today=today.isoformat(),
-        table_rows=registry.composition.caps()["rows"], composition=registry.composition.prompt_block(), components=component_block(_stack(manifest)), board=board_block(manifest), schemas=schemas, others=named,
+        table_rows=registry.composition.caps()["rows"], composition=registry.composition.prompt_block(assisted=assisted), components=component_block(_stack(manifest)), board=board_block(manifest), schemas=schemas, others=named,
     )
 
 

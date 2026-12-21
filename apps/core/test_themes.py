@@ -207,9 +207,13 @@ class ThemePackTests(SimpleTestCase):
         self.assertEqual(elevation["shadow-dialog"], "var(--elev-m3)")
         self.assertEqual(elevation["shadow-tooltip"], "var(--elev-m2)")
         self.assertEqual(elevation["shadow-badge"], "var(--elev-m2)")
+        self.assertEqual(elevation["shadow-switch"], "var(--elev-m1)")
+        self.assertEqual(elevation["shadow-switch-on"], "var(--elev-m1)")
         self.assertEqual(stock["shadow-dialog"], "var(--elev-dialog)")
         self.assertEqual(stock["shadow-tooltip"], "var(--elev-tooltip)")
         self.assertEqual(stock["shadow-badge"], "var(--elev-badge)")
+        self.assertEqual(stock["shadow-switch"], "var(--elev-switch)")
+        self.assertEqual(stock["shadow-switch-on"], "var(--elev-switch-on)")
         dialog = "--elev-dialog: 0 18px 50px rgba(0,0,0,.28);"
         tooltip = "--elev-tooltip: 0 8px 20px var(--shadow-ink);"
         badge = "--elev-badge: 0 1px 2px var(--shadow-ink), 0 8px 16px var(--shadow-ink);"
@@ -230,7 +234,18 @@ class ThemePackTests(SimpleTestCase):
         self.assertIn("--shadow-dialog: var(--elev-dialog);", self.shell)
         self.assertIn("--shadow-tooltip: var(--elev-tooltip);", self.shell)
         self.assertIn("--shadow-badge: var(--elev-badge);", self.shell)
+        self.assertIn("--shadow-switch: var(--elev-switch);", self.shell)
+        self.assertIn("--shadow-switch-on: var(--elev-switch-on);", self.shell)
+        switch_off = "--elev-switch: inset 0 0 2px rgba(3, 49, 86, .1);"
+        switch_on = "--elev-switch-on: inset 0 0 2px color-mix(in oklch, var(--accent) 80%, black);"
+        self.assertIn(switch_off, self.base)
+        self.assertIn(switch_on, self.base)
+        self.assertIn(switch_off, self.shell)
+        self.assertIn(switch_on, self.shell)
         self.assertIn("box-shadow: var(--shadow-badge);", self.shell)
+        self.assertIn("box-shadow: var(--shadow-switch);", self.shell)
+        self.assertIn("box-shadow: var(--shadow-switch-on);", self.shell)
+        self.assertNotIn("box-shadow: inset 0 0 2px", self.shell)
         self.assertNotIn("empty-state-badge-shadow", self.shell)
         self.assertIn("box-shadow:var(--shadow-dialog)", self.moab)
         self.assertIn("box-shadow: var(--shadow-tooltip)", self.moab)

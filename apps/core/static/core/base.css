@@ -77,11 +77,13 @@
   --elev-m1: 0 1px 2px var(--shadow-ink), 0 1px 3px var(--shadow-ink);
   --elev-m2: 0 2px 4px var(--shadow-ink), 0 4px 8px var(--shadow-ink);
   --elev-m3: 0 4px 8px var(--shadow-ink), 0 12px 24px var(--shadow-ink);
-  /* The Analytics dialog, chart tooltip, and empty-state badge, kept as the jungleSTEM and logo shadows.
-     Light signed-in restates the badge step as the inset recipe. */
+  /* The Analytics dialog, chart tooltip, empty-state badge, and Smart Board switch, kept as the
+     jungleSTEM and logo shadows. Light signed-in restates the badge step as the inset recipe. */
   --elev-dialog: 0 18px 50px rgba(0,0,0,.28);
   --elev-tooltip: 0 8px 20px var(--shadow-ink);
   --elev-badge: 0 1px 2px var(--shadow-ink), 0 8px 16px var(--shadow-ink);
+  --elev-switch: inset 0 0 2px rgba(3, 49, 86, .1);
+  --elev-switch-on: inset 0 0 2px color-mix(in oklch, var(--accent) 80%, black);
   /* Spacing steps. The rem steps are the board and panel lengths already in use. */
   --space-2: 2px; --space-4: 4px; --space-6: 6px; --space-8: 8px; --space-10: 10px; --space-12: 12px;
   --space-16: 16px; --space-20: 20px; --space-24: 24px; --space-32: 32px;
@@ -114,6 +116,8 @@
   --shadow-dialog: var(--elev-dialog);
   --shadow-tooltip: var(--elev-tooltip);
   --shadow-badge: var(--elev-badge);
+  --shadow-switch: var(--elev-switch);
+  --shadow-switch-on: var(--elev-switch-on);
   --font-ui: var(--font-inter);
   --pad-button-y: var(--space-8);
   --pad-button-x: var(--space-16);
@@ -276,6 +280,8 @@ input:focus-visible, select:focus-visible, textarea:focus-visible { border-color
   --shadow-dialog: var(--elev-dialog);
   --shadow-tooltip: var(--elev-tooltip);
   --shadow-badge: var(--elev-badge);
+  --shadow-switch: var(--elev-switch);
+  --shadow-switch-on: var(--elev-switch-on);
   --font-ui: var(--font-inter);
   --pad-button-y: var(--space-8);
   --pad-button-x: var(--space-16);
@@ -334,6 +340,8 @@ input:focus-visible, select:focus-visible, textarea:focus-visible { border-color
   --shadow-dialog: var(--elev-dialog);
   --shadow-tooltip: var(--elev-tooltip);
   --shadow-badge: var(--elev-badge);
+  --shadow-switch: var(--elev-switch);
+  --shadow-switch-on: var(--elev-switch-on);
   --font-ui: var(--font-inter);
   --pad-button-y: var(--space-8);
   --pad-button-x: var(--space-16);
@@ -401,6 +409,8 @@ input:focus-visible, select:focus-visible, textarea:focus-visible { border-color
   --shadow-dialog: var(--elev-0);
   --shadow-tooltip: var(--elev-0);
   --shadow-badge: var(--elev-0);
+  --shadow-switch: var(--elev-0);
+  --shadow-switch-on: var(--elev-0);
   --font-ui: var(--font-console);
   --pad-button-y: var(--space-4);
   --pad-button-x: var(--space-10);
@@ -463,6 +473,8 @@ input:focus-visible, select:focus-visible, textarea:focus-visible { border-color
   --shadow-dialog: var(--elev-0);
   --shadow-tooltip: var(--elev-0);
   --shadow-badge: var(--elev-0);
+  --shadow-switch: var(--elev-0);
+  --shadow-switch-on: var(--elev-0);
   --font-ui: var(--font-console);
   --pad-button-y: var(--space-4);
   --pad-button-x: var(--space-10);
@@ -528,6 +540,8 @@ input:focus-visible, select:focus-visible, textarea:focus-visible { border-color
   --shadow-dialog: var(--elev-m3);
   --shadow-tooltip: var(--elev-m2);
   --shadow-badge: var(--elev-m2);
+  --shadow-switch: var(--elev-m1);
+  --shadow-switch-on: var(--elev-m1);
   --font-ui: var(--font-system);
   --pad-button-y: var(--space-12);
   --pad-button-x: var(--space-20);
@@ -590,6 +604,8 @@ input:focus-visible, select:focus-visible, textarea:focus-visible { border-color
   --shadow-dialog: var(--elev-m3);
   --shadow-tooltip: var(--elev-m2);
   --shadow-badge: var(--elev-m2);
+  --shadow-switch: var(--elev-m1);
+  --shadow-switch-on: var(--elev-m1);
   --font-ui: var(--font-system);
   --pad-button-y: var(--space-12);
   --pad-button-x: var(--space-20);
@@ -664,6 +680,8 @@ input:focus-visible, select:focus-visible, textarea:focus-visible { border-color
   --shadow-dialog: var(--elev-dialog);
   --shadow-tooltip: var(--elev-tooltip);
   --shadow-badge: var(--elev-badge);
+  --shadow-switch: var(--elev-switch);
+  --shadow-switch-on: var(--elev-switch-on);
   --font-ui: var(--font-inter);
   --pad-button-y: var(--space-8);
   --pad-button-x: var(--space-16);
@@ -734,6 +752,8 @@ input:focus-visible, select:focus-visible, textarea:focus-visible { border-color
   --shadow-dialog: var(--elev-dialog);
   --shadow-tooltip: var(--elev-tooltip);
   --shadow-badge: var(--elev-badge);
+  --shadow-switch: var(--elev-switch);
+  --shadow-switch-on: var(--elev-switch-on);
   --font-ui: var(--font-inter);
   --pad-button-y: var(--space-8);
   --pad-button-x: var(--space-16);

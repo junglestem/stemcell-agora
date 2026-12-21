@@ -104,3 +104,10 @@ def add_pin(user, **fields) -> tuple["Pin", bool]:
     ident = {"spec_key": fields["spec_key"]} if fields.get("spec_key") else {"board_id": fields["board_id"]}
     with transaction.atomic(using=router.db_for_write(Pin)):
         return Pin.objects.get_or_create(owner_sub=sub, **ident, defaults=fields)
+
+
+class PinnedViewShare(models.Model):
+    """Share state on the audit connection, keyed by the pin's id across the database boundary."""
+
+    pin_id = models.BigIntegerField(primary_key=True)
+    token = models.CharField(max_length=43, unique=True, null=True)

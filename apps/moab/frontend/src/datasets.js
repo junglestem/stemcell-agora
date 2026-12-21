@@ -41,9 +41,19 @@ export function displayDate(value) {
   return globalThis.ABOSLocalTime?.format(value) ?? value;
 }
 
+// A public share of a figure-only tile sends the folded figures and no source rows (`share_payload.py`).
+// `scaled` is the scaled integer as a decimal string; revive it so compact format still divides it.
+function preparedFigures(dataset, key) {
+  const hit = dataset.figures && dataset.figures[key];
+  if (!hit) return null;
+  return hit.map((figure) => (figure.scaled == null ? figure : { ...figure, scaled: BigInt(figure.scaled) }));
+}
+
 // [{ currency, value (text), rows }] for a count / sum / max / min over a dataset. A dataset with a currency field yields one entry per currency present; otherwise one entry with
 // currency "". Count has no currency split (a count of rows is a count of rows).
 export function aggregate(dataset, kind, fieldName) {
+  const prepared = preparedFigures(dataset, `${kind}|${fieldName || ""}`);
+  if (prepared) return prepared;
   const rows = dataset.rows || [];
   if (kind === "count") return [{ currency: "", value: rows.length.toLocaleString("en-US"), rows: rows.length }];
   const field = (dataset.fields || []).find((f) => f.name === fieldName);
@@ -228,6 +238,8 @@ export function points(dataset, xName, yName) {
 // The sparkline inside a StatTile: the same figure (count, or the sum / largest / smallest of a field) per value of a date field, oldest to newest, one run per currency as the tile's
 // figures are. Fewer than two dates is no trend. [{ currency, values: [number] }].
 export function trend(dataset, kind, fieldName, dateName) {
+  const prepared = dataset.trends && dataset.trends[`${kind}|${fieldName || ""}|${dateName || ""}`];
+  if (prepared) return prepared;
   const dateField = (dataset.fields || []).find((f) => f.name === dateName);
   if (!dateField || dateField.type !== "date") return [];
   const field = kind === "count" ? null : (dataset.fields || []).find((f) => f.name === fieldName);

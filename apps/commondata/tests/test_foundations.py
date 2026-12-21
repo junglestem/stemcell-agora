@@ -8,6 +8,7 @@ from django.test import SimpleTestCase, TestCase, override_settings
 from django.utils.functional import SimpleLazyObject
 
 from apps.commondata.services import configure_disabled_integration
+from apps.moab.boards.models import PinnedViewShare
 from config.db_router import ModuleRouter
 from config.testkit import World, member
 
@@ -74,3 +75,10 @@ class RoutingTests(SimpleTestCase):
     @override_settings(AGORA_DB_ALIAS="agora_app")
     def test_canopy_stays_on_its_role_when_the_web_connection_is_split(self):
         self.assertEqual(ModuleRouter().db_for_read(self.model("canopy_registry")), "canopy_app")
+
+    def test_pinned_view_share_stays_on_the_audit_connection(self):
+        router = ModuleRouter()
+        self.assertEqual(router.db_for_read(PinnedViewShare), "default")
+        self.assertEqual(router.db_for_write(PinnedViewShare), "default")
+        with override_settings(AGORA_DB_ALIAS="agora_app"):
+            self.assertEqual(router.db_for_read(PinnedViewShare), "agora_app")

@@ -1,14 +1,14 @@
 from django.db import models
 
 from .boards.models import SavedBoardState
-from .boards.models import Pin, UserPreference
+from .boards.models import Pin, PinnedViewShare, UserPreference
 from .documents.models import Document, DocumentTable
 from .leaderboard.models import BoardState, Player, ScoreEvent, Standing
 
 __all__ = [
     "AnswerVote", "BoardState", "Document", "DocumentTable", "Pin", "Player",
-    "SavedBoardState", "ScoreEvent", "SelectedContext", "SelectedPolicyVersion",
-    "Standing", "UserPreference",
+    "PinnedViewShare", "SavedBoardState", "ScoreEvent", "SelectedContext",
+    "SelectedPolicyVersion", "Standing", "UserPreference",
 ]
 
 

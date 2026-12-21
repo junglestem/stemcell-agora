@@ -324,6 +324,10 @@
   display: flex; position: absolute; left: 16px; bottom: 16px; z-index: 3;
 }
 body.board-kiosk #dock { display: none; }
+#shared-data h1 { margin: 0; }
+#shared-canvas .moab-b-picker > .moab-muted:not(.moab-b-picker-label),
+#shared-canvas .moab-control > .moab-row > .moab-muted { display: none; }
+#shared-canvas:not(:has(.moab-board)) { overflow: auto; }
 .moab-b-tsbar { fill:var(--dt-series); } .moab-b-tsbar.moab-c0, .moab-b-tsbar.moab-c1, .moab-b-tsbar.moab-c2, .moab-b-tsbar.moab-c3 { fill:var(--c); }
 .moab-b-tsfill { fill:var(--c); opacity:.18; stroke:none; } .moab-b-tsfill-one { fill:var(--dt-series); }  /* an area asked for is drawn in every theme (the decorative fill under a plain line is Showcase's alone) */
 .moab-b-legend { flex-direction:row; flex-wrap:wrap; gap:.2rem 1rem; }

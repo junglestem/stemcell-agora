@@ -25,7 +25,9 @@ class ModuleRouter:
         if (label == "commondata" and "agora_collector" in settings.DATABASES
                 and model._meta.db_table in COLLECTOR_TABLES):
             return "agora_collector"
-        if label in AGORA_APPS:
+        # Share rows live on the audit connection. Routing stubs set app_label and
+        # label only, so a missing label_lower is not the share model.
+        if label in AGORA_APPS or getattr(model._meta, "label_lower", None) == "moab.pinnedviewshare":
             return settings.AGORA_DB_ALIAS
         if label == "moab_shared":
             return "moab_ro"

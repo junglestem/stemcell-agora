@@ -514,6 +514,7 @@
     pinnedResult.dataset.pin = id;
     $("pinned-views").querySelector(`.view[data-key="${id}"] .view-label`)?.setAttribute("aria-current", "true");
     pinnedResult.hidden = false;
+    window.MoabPins.share(id, heading);
     canvas.textContent = "Opening…";
     try {
       const zone = encodeURIComponent(localZone());

@@ -50,6 +50,7 @@ class Generation:
     usage: dict = field(default_factory=dict)
     graduated: bool = False  # the dashboard is the BOARD form of the Stack the view was saved as (#362, WS11): the saved Lang is untouched, the board is derived when it is opened
     outcome: str = ""  # unsupported or unavailable on a refusal; a successful read's outcome is derived in payload
+    assist_applied: bool = False  # the enrichment was merged into this result; a literal fallback, including a failed enrichment, stays false
 
 
 def refuse(integration, text: str, **more) -> Generation:
@@ -283,7 +284,7 @@ def generate(question: str, key, scope: Scope, *, correction: str = "", previous
             datasets=_columns(literal.queries, target), compose=False,
             row_limits={q.id: q.limit for q in literal.queries},
         )
-        return literal if result.errors else replace(literal, lang=merged)
+        return literal if result.errors else replace(literal, lang=merged, assist_applied=True)
     except Exception as exc:
         logger.exception("integrations: ask failed")
         return refuse(None, f"The source could not be read ({type(exc).__name__}).", outcome="unavailable")

@@ -119,8 +119,12 @@ def change_partner(*, actor, node, key, action, data):
     with transaction.atomic(using=alias), connections[alias].cursor() as cursor:
         if action == "save":
             department = data.get("department")
-            if department not in dict(_departments(cursor, node.tenant)):
-                raise PartnerError("Select a department.")
+            try:
+                access.lock_department(node.tenant, department)
+            except access.PolicyDenied as exc:
+                if exc.code != "unknown_department":
+                    raise
+                raise PartnerError("Select a department.") from exc
             cursor.execute("""
                 INSERT INTO public.collector_integration
                     (integration_key, org_node_id, rbac_domain, credential_env, settings)

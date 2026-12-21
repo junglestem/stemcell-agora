@@ -12,6 +12,7 @@ from django.db import connection
 from django.test import TestCase
 from django.urls import reverse
 
+from apps.access import services as access
 from apps.commondata import services as shared
 from apps.commondata.collector.pollers.qbo_auth import access_pair
 from apps.commondata.collector.schedule import cycle
@@ -52,6 +53,48 @@ class PartnerIntegrationTests(TestCase):
             "integration": "websites", "action": "save", "department": "operations",
         }).status_code, 302)
         self.assertIn("websites", shared.moab_integration_keys(grants, actor=self.operator))
+
+    def test_save_reports_department_removed_after_form_load(self):
+        actor, tenant = self.world.olive, self.world.acme
+        code = shared.add_department(actor=actor, tenant=tenant, name="Research")
+        self.assertContains(self.client.get(self.url + "?integration=github"), "Research")
+        lock_department = access.lock_department
+
+        def remove_before_validation(selected_tenant, selected_code):
+            with patch.object(access, "lock_department", lock_department):
+                shared.remove_department(actor=actor, tenant=tenant, code=code)
+            lock_department(selected_tenant, selected_code)
+
+        with patch.object(access, "lock_department", side_effect=remove_before_validation):
+            response = self.client.post(self.url, {
+                "integration": "github", "action": "save", "department": code,
+                "GITHUB_TOKEN": "fixture-original",
+            })
+        self.assertContains(response, "Select a department.", status_code=400)
+
+    def test_save_locks_department_in_transaction_before_touching_integration(self):
+        outer_depth = len(connection.atomic_blocks)
+        statements = []
+
+        def record_save_queries(execute, sql, params, many, context):
+            if len(connection.atomic_blocks) > outer_depth:
+                statements.append((" ".join(sql.split()), params))
+            return execute(sql, params, many, context)
+
+        with connection.execute_wrapper(record_save_queries):
+            response = self.client.post(self.url, {
+                "integration": "github", "action": "save", "department": "operations",
+                "GITHUB_TOKEN": "fixture-original",
+            })
+        self.assertEqual(response.status_code, 302)
+        lock_index = next(i for i, (sql, _) in enumerate(statements)
+                          if "FROM public.tenant_department" in sql and "FOR UPDATE" in sql)
+        self.assertEqual(statements[lock_index][1], (self.world.acme.pk, "operations"))
+        integration_index = next(i for i, (sql, _) in enumerate(statements) if "collector_integration" in sql)
+        self.assertLess(lock_index, integration_index)
+        self.assertContains(self.client.post(reverse("console:departments"), {
+            "action": "remove", "code": "operations",
+        }), "assigned integrations")
 
     def test_required_department_onboarding_rotation_and_poll(self):
         values = {"integration": "github", "action": "save", "GITHUB_TOKEN": "fixture-original"}

@@ -264,7 +264,7 @@ class AskReadTests(TestCase):
             for dataset, data in records
         ], {"site": ["default"]})
         response = self.client.post(
-            "/monitor/analytics/smart-board-policy", {"text": "Prefer a concise overview."}, HTTP_HOST=HOST,
+            "/monitor/analytics/smart-board-policy", {"text": "Prefer a concise overview.", "department": "operations"}, HTTP_HOST=HOST,
         )
         self.assertLess(response.status_code, 400)
         reply = {
@@ -296,13 +296,16 @@ class AskReadTests(TestCase):
                 )
                 self.assertEqual(preference.status_code, 200)
 
+                seen = {"policy": 0, "literal": 0}
+
                 def complete(messages):
                     system, user = messages
                     self.assertEqual(user["content"], question)
-                    self.assertIn(
-                        "Prefer a concise overview." if enabled else "Follow the user's query literally",
-                        system["content"],
-                    )
+                    self.assertIn("Follow the user's query literally", system["content"])
+                    if "Prefer a concise overview." in system["content"]:
+                        seen["policy"] += 1
+                    else:
+                        seen["literal"] += 1
                     for query in reply["queries"]:
                         self.assertIn(f'"name": "{query["entity"]}"', system["content"])
                     return Completion(json.dumps(reply), "test/model", 0, 0, 0, None)
@@ -317,6 +320,8 @@ class AskReadTests(TestCase):
                     self.assertEqual({
                         key: dataset["rows"] for key, dataset in answer["datasets"].items()
                     }, expected)
+                # Off is one literal call. On is a literal lead plus one enrichment call that carries the profile.
+                self.assertEqual(seen, {"policy": 2, "literal": 2} if enabled else {"policy": 0, "literal": 2})
                 self.assertEqual(answers[0]["lang"], answers[1]["lang"])
 
     def test_exposure_gaps_bind_collector_records_in_fresh_asks_in_both_modes(self):
@@ -353,7 +358,7 @@ class AskReadTests(TestCase):
             _stage(key, records, scope)
 
         response = self.client.post(
-            "/monitor/analytics/smart-board-policy", {"text": "Prefer a concise overview."}, HTTP_HOST=HOST,
+            "/monitor/analytics/smart-board-policy", {"text": "Prefer a concise overview.", "department": "operations"}, HTTP_HOST=HOST,
         )
         self.assertLess(response.status_code, 400)
         for enabled in (False, True):
@@ -367,19 +372,23 @@ class AskReadTests(TestCase):
                     with self.subTest(smart_board=enabled, integration=key, entity=entity):
                         question, reply = self._exposure_ask(entity, list(expected))
 
+                        seen = {"policy": 0, "literal": 0}
+
                         def complete(messages):
                             system, user = messages
                             self.assertEqual(user["content"], question)
-                            self.assertIn(
-                                "Prefer a concise overview." if enabled else "Follow the user's query literally",
-                                system["content"],
-                            )
+                            self.assertIn("Follow the user's query literally", system["content"])
+                            if "Prefer a concise overview." in system["content"]:
+                                seen["policy"] += 1
+                            else:
+                                seen["literal"] += 1
                             self.assertIn(f'"name": "{entity}"', system["content"])
                             return Completion(json.dumps(reply), "test/model", 0, 0, 0, None)
 
                         answer = self._ask(question, key, reply, complete=complete).json()
                         self.assertEqual(answer["outcome"], "matched", answer)
                         self.assertEqual(answer["datasets"]["results"]["rows"], [expected])
+                        self.assertEqual(seen, {"policy": 1, "literal": 1} if enabled else {"policy": 0, "literal": 1})
 
     @staticmethod
     def _exposure_ask(entity, fields):

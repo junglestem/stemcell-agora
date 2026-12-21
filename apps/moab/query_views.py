@@ -50,25 +50,28 @@ def ask(request):
         return JsonResponse({"error": "Enter a question of up to 500 characters."}, status=400)
     keys = body.get("integrations", body.get("integration"))
     has_source = "integrations" in body or "integration" in body
+    has_template = isinstance(body.get("template"), str) and bool(body["template"])
     # Help submissions carry the current scope in selection instead.
     selected = keys if has_source else body.get("selection", [])
     if isinstance(selected, str):
         selected = [selected]
     if not (isinstance(selected, list) and len(selected) <= 40
-            and (selected or not has_source)
+            and (selected or not has_source or has_template)
             and all(isinstance(key, str) and key for key in selected)):
         return JsonResponse({"error": "Choose a data source to ask about."}, status=400)
     try:
         scope = scope_for(request.user)
+        template, explicit = _applied_template(request, body)
+        if template:
+            keys = selected = template["spec"]["keys"]
         query_history.record(scope, selected, question)
-        if not has_source:
+        if not has_source and not template:
             return JsonResponse({"error": "Choose a data source to ask about."}, status=400)
         binding = body.get("steer")
         if isinstance(binding, dict) and scope.owner_sub:
             changed = _steer(scope, question, binding)
             if changed is not None:
                 return changed
-        template, explicit = _applied_template(request, body, scope, keys)
         generated = integrations.generate(
             question, keys, scope, policy=smart_board.generation_policy(request.user),
             correction=body.get("amendment", "") if isinstance(body.get("amendment"), str) else "",
@@ -85,10 +88,8 @@ def ask(request):
             if payload.get("shape") == "board" and (saved or layout):
                 _, state, _ = _render(spec, scope, params=saved, layout=layout)
                 payload = {**state, "usage": payload.get("usage", {})}
-            payload["feedback_token"] = signing.dumps({
-                "sub": scope.owner_sub, "interaction": body.get("interaction"), "spec": spec, "question": question,
-            }, salt=SALT, compress=True)
-            payload["pin"] = _offer(scope.owner_sub, _board_identity(spec))
+            payload["feedback_token"] = answer_token(scope, spec, question, body.get("interaction"))
+            payload["pin"] = _offer(scope.owner_sub, spec)
     except Http404:
         raise
     except Exception as exc:
@@ -110,8 +111,9 @@ def rerun(request):
     if not scope.owner_sub:
         return JsonResponse({"error": "Sign in to use a view's controls."}, status=403)
     body = _body(request)
-    spec = _owned_pin(scope.owner_sub, body["pin"]).spec if "pin" in body else _answer(body, scope.owner_sub)["spec"]
-    key = _board_identity(spec)
+    saved_pin = _owned_pin(scope.owner_sub, body["pin"]) if "pin" in body else None
+    spec = saved_pin.spec if saved_pin else _answer(body, scope.owner_sub)["spec"]
+    key = saved_pin.spec_key if saved_pin else _board_identity(spec)
     saved, layout = boards.board_state(scope.owner_sub, key)
     result, payload, accepted = _render(
         spec, scope, params=body.get("params", saved), layout=layout, board="pin" in body or body.get("board") is True,
@@ -126,7 +128,7 @@ def rerun(request):
 
 
 
-def _applied_template(request, body, scope, keys):
+def _applied_template(request, body):
     """The template constraining this ask, and whether the viewer's ask outranks it.
 
     No `template` in the body leaves both empty, so generation is the path it was before templates.
@@ -140,10 +142,9 @@ def _applied_template(request, body, scope, keys):
     frame = templates.frame_for(request.user, named)
     if frame is None:
         raise Http404
+    # A named Lang profile stays exact. The ask does not replace it, on either toggle.
     explicit = body.get("override") is True
-    if not explicit and frame.get("binding") == templates.OPEN:
-        frame = {**frame, "spec": {**frame["spec"], "keys": list(keys) if isinstance(keys, list) else [keys]}}
-    return (None if explicit else frame), explicit
+    return frame, explicit
 
 
 def _answer_key(token):
@@ -197,18 +198,41 @@ def _owned_pin(sub, pk):
     return found
 
 
-def _offer(sub, key):
-    pk = Pin.objects.filter(owner_sub=sub, spec_key=key).values_list("pk", flat=True).first()
+def answer_token(scope, spec, question, interaction=None):
+    return signing.dumps({
+        "sub": scope.owner_sub, "interaction": interaction, "spec": spec, "question": question,
+    }, salt=SALT, compress=True)
+
+
+def _offer(sub, spec):
+    from . import dashboard_templates as templates
+
+    pk = Pin.objects.filter(owner_sub=sub, spec_key=_board_identity(spec)).values_list("pk", flat=True).first()
+    if pk is None:
+        try:
+            templates.fixed_spec(spec)
+        except templates.TemplateError:
+            return {"pinnable": False, "id": None}
     return {"pinnable": True, "id": pk}
 
 
-def shelf(sub):
-    if not sub:
-        return []
-    return [
-        {"id": pin.pk, "title": pin.title, "kind": pin.kind, "state": "ready", "sources": pin.sources}
-        for pin in Pin.objects.filter(owner_sub=sub, kind=Pin.INTEGRATION)
-    ]
+def shelf(sub, user=None):
+    """The viewer's own saved views, then system boards assigned to an audience they belong to."""
+    rows = []
+    if sub:
+        rows.extend(
+            {"id": pin.pk, "title": pin.title, "kind": pin.kind, "state": "ready", "sources": pin.sources, "removable": True}
+            for pin in Pin.objects.filter(owner_sub=sub, kind=Pin.INTEGRATION)
+        )
+    if user is not None and getattr(user, "is_authenticated", False):
+        from . import dashboard_templates as templates
+        for item in templates.library(user):
+            rows.append({
+                "id": item["id"], "title": item["title"], "kind": "system", "system": True, "label": "System",
+                "state": item["state"], "sources": item["sources"], "removable": False,
+                "load_label": item.get("load_label") or "Load this template",
+            })
+    return rows
 
 
 @require_POST
@@ -218,17 +242,26 @@ def pin_create(request):
         return JsonResponse({"error": "Sign in to pin a view."}, status=403)
     token = _answer(_body(request), scope.owner_sub)
     spec = token["spec"]
-    checked = integrations.reopen(spec["keys"], spec["queries"], spec["lang"], spec["summary"], scope, execute=False)
+    from . import dashboard_templates as templates
+
+    try:
+        pinned_spec = templates.fixed_spec(spec)
+    except templates.TemplateError as exc:
+        return JsonResponse({"error": exc.message}, status=exc.status)
+    checked = integrations.reopen(
+        pinned_spec["keys"], pinned_spec["queries"], pinned_spec["lang"], pinned_spec["summary"], scope, execute=False,
+    )
     if not checked.ok:
         raise Http404
     title = token["question"][:120]
     pin, created = Pin.objects.get_or_create(owner_sub=scope.owner_sub, spec_key=_board_identity(spec), defaults={
         "title": title, "question": token["question"], "lang": spec["lang"], "kind": Pin.INTEGRATION,
-        "spec": spec, "sources": [item.key for item in checked.integrations], "claimed": False,
+        "spec": pinned_spec, "sources": pinned_spec["keys"], "binding": templates.EXACT,
+        "claimed": False,
     })
     return JsonResponse({
         "pin": {"id": pin.pk, "title": pin.title, "kind": pin.kind},
-        "created": created, "pins": shelf(scope.owner_sub),
+        "created": created, "pins": shelf(scope.owner_sub, request.user),
     }, status=201 if created else 200)
 
 
@@ -260,7 +293,7 @@ def pin_rename(request, pk):
         return JsonResponse({"error": "A name is one to 120 characters."}, status=400)
     saved.title = title
     saved.save(update_fields=["title"])
-    return JsonResponse({"renamed": pk, "pins": shelf(sub)})
+    return JsonResponse({"renamed": pk, "pins": shelf(sub, request.user)})
 
 
 @require_POST
@@ -268,16 +301,17 @@ def pin_remove(request, pk):
     sub = scope_for(request.user).owner_sub
     _owned_pin(sub, pk).delete()
     sharing.revoke_removed_pins(request.user, [pk])
-    return JsonResponse({"removed": pk, "pins": shelf(sub)})
+    return JsonResponse({"removed": pk, "pins": shelf(sub, request.user)})
 
 
 
 def _steer(scope, question, binding):
     try:
-        spec = _owned_pin(scope.owner_sub, binding["pin"]).spec if "pin" in binding else _answer(binding, scope.owner_sub)["spec"]
+        saved_pin = _owned_pin(scope.owner_sub, binding["pin"]) if "pin" in binding else None
+        spec = saved_pin.spec if saved_pin else _answer(binding, scope.owner_sub)["spec"]
     except Http404:
         return None
-    key = _board_identity(spec)
+    key = saved_pin.spec_key if saved_pin else _board_identity(spec)
     params, layout = boards.board_state(scope.owner_sub, key)
     result = integrations.steer(question, spec["keys"], spec["queries"], spec["lang"], spec["summary"], params, layout, scope)
     if result.status == "not_for_board":

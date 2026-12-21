@@ -4,7 +4,7 @@ A template is a `Pin` (`kind=template`) in the same `shell_pin` store as a saved
 
 Two checks gate a load, and neither is the author's grants:
 
-  * the view object — the viewer holds `data.view` at one of the template's audience nodes (or is the tenant owner);
+  * the view object — the tenant owner, a `department:<code>` member, a named `user:<id>`, or `data.view` at an audience node;
   * the data — queries run under the viewer's own scope, so a template cannot widen what they can read.
 """
 import hashlib
@@ -65,6 +65,28 @@ def audience_choices(user) -> list[dict]:
         return []
     auth = access.authority(user)
     return [{"id": str(node.pk), "name": node.name} for node in _nodes() if auth.has_permission(node, "data.view")]
+
+
+def department_audience(department: str) -> list[str]:
+    """One department, in the deployment's own department list. The profile home's audience control posts its code."""
+    if not isinstance(department, str) or not department or "." in department or ":" in department:
+        raise TemplateError("Choose a department.")
+    tenant = tenancy.deployment_tenant()
+    known = {code for code, _name in access.departments(tenant)} if tenant is not None else set()
+    if department not in known:
+        raise TemplateError("Choose a department.")
+    return [f"department:{department}"]
+
+
+def _profile_tokens(audience) -> list[str]:
+    if not isinstance(audience, list) or not audience or not all(isinstance(item, str) for item in audience):
+        raise TemplateError("Choose a department.")
+    chosen = list(dict.fromkeys(audience))
+    for item in chosen:
+        kind, _, value = item.partition(":")
+        if kind not in ("department", "user") or not value or "." in value:
+            raise TemplateError("Choose a department.")
+    return chosen
 
 
 def _audience(user, raw) -> list[str]:
@@ -153,6 +175,26 @@ def captured_spec(spec: dict, binding: str) -> dict:
     }
 
 
+def fixed_spec(spec: dict) -> dict:
+    """Capture the one integration and dataset actually read by a saved board."""
+    stored = captured_spec(spec, EXACT)
+    keys, queries = stored["keys"], stored["queries"]
+    default = keys[0] if len(keys) == 1 else None
+    bindings = set()
+    for item in queries:
+        key = item.get("integration", default)
+        if not isinstance(key, str) or key not in keys:
+            raise TemplateError("Choose the integration used by this board.")
+        bindings.add((key, item["entity"]))
+    if len(bindings) != 1:
+        raise TemplateError("A saved board must use one integration and dataset.")
+    key, _ = bindings.pop()
+    stored["keys"] = [key]
+    for item in queries:
+        item.pop("integration", None)
+    return stored
+
+
 def spec_of(pin: Pin) -> dict:
     spec = pin.spec if isinstance(pin.spec, dict) else {}
     keys = spec.get("keys")
@@ -171,8 +213,15 @@ def _spec_key(template_key: str, version: int) -> str:
     return hashlib.sha256(f"{template_key}:{version}".encode()).hexdigest()
 
 
-def _versions(template_key: str):
-    return Pin.objects.filter(template_key=template_key, kind=Pin.TEMPLATE).order_by("-version")
+def _versions(template_key: str, *, include_retired=False):
+    rows = Pin.objects.filter(template_key=template_key, kind=Pin.TEMPLATE).order_by("-version")
+    return rows if include_retired else rows.filter(retired=False)
+
+
+def profile_revision(template_key, version):
+    if not isinstance(template_key, str) or not _KEY.fullmatch(template_key) or type(version) is not int:
+        return None
+    return _versions(template_key, include_retired=True).filter(version=version).first()
 
 
 def current(template_key: str) -> Pin | None:
@@ -188,18 +237,45 @@ def _at(template_key: str, version: int | None) -> Pin | None:
     return _versions(template_key).filter(version=version).first()
 
 
+def _department_member(user, code: str) -> bool:
+    """A department audience member holds that department's role grant (#275). The owner's seat is not consulted here."""
+    tenant = tenancy.deployment_tenant()
+    if tenant is None or not code:
+        return False
+    return code in access.integration_department_claims(user, tenant)
+
+
 def can_load(user, pin: Pin) -> bool:
-    """Access to the view object. The author's data grants are not consulted."""
-    if pin is None or pin.kind != Pin.TEMPLATE:
+    """Access to the view object. The author's data grants are not consulted.
+
+    Audience entries are org node ids (templates saved before department audiences), `department:<code>`
+    role grants, or `user:<id>` named users. Data reads stay on the viewer's own grants either way.
+    """
+    if pin is None or pin.kind != Pin.TEMPLATE or pin.retired:
+        return False
+    return audience_allows(user, pin.audience)
+
+
+def audience_allows(user, audience):
+    if not user.is_authenticated:
         return False
     if author(user):
         return True
-    audience = {node for node in (pin.audience or []) if isinstance(node, str)}
+    audience = [node for node in audience if isinstance(node, str)] if isinstance(audience, list) else []
     if not audience:
+        return False
+    named = f"user:{user.pk}"
+    for item in audience:
+        if item == named:
+            return True
+        if item.startswith("department:") and _department_member(user, item.split(":", 1)[1]):
+            return True
+    nodes = {item for item in audience if not item.startswith(("department:", "user:"))}
+    if not nodes:
         return False
     auth = access.authority(user)
     for node in _nodes():
-        if str(node.pk) in audience and auth.has_permission(node, "data.view"):
+        if str(node.pk) in nodes and auth.has_permission(node, "data.view"):
             return True
     return False
 
@@ -229,7 +305,7 @@ def library(user, scope=None) -> list[dict]:
     """Current version of each template this viewer may load. `scope` is unused; the view grant is the audience."""
     del scope
     owner = author(user)
-    rows = Pin.objects.filter(kind=Pin.TEMPLATE).exclude(template_key="").order_by("template_key", "-version", "-id")
+    rows = Pin.objects.filter(kind=Pin.TEMPLATE, retired=False).exclude(template_key="").order_by("template_key", "-version", "-id")
     seen = {}
     for row in rows:
         seen.setdefault(row.template_key, row)
@@ -238,13 +314,13 @@ def library(user, scope=None) -> list[dict]:
     return [_describe(row, owner=owner) for row in visible]
 
 
-def _write(user, *, template_key, version, title, binding, audience, spec, question):
+def _write(user, *, template_key, version, title, audience, spec, question):
     lang = spec["lang"]
-    sources = [] if binding == OPEN else list(spec["keys"])
+    sources = list(spec["keys"])
     return Pin.objects.create(
         title=title, lang=lang, owner_sub=str(user.pk), kind=Pin.TEMPLATE, sources=sources,
         spec=spec, spec_key=_spec_key(template_key, version), claimed=False, question=question or "",
-        template_key=template_key, version=version, binding=binding, audience=audience,
+        template_key=template_key, version=version, binding=EXACT, audience=audience,
     )
 
 
@@ -259,13 +335,47 @@ def _audit(user, action, pin: Pin):
 
 def create(user, spec: dict, *, title, binding, audience, question="") -> Pin:
     _require_author(user)
-    binding = _binding(binding)
+    _binding(binding)
     title = _title(title)
     nodes = _audience(user, audience)
-    stored = captured_spec(spec, binding)
+    stored = fixed_spec(spec)
     template_key = uuid.uuid4().hex
     with transaction.atomic(using=router.db_for_write(Pin)):
-        pin = _write(user, template_key=template_key, version=1, title=title, binding=binding, audience=nodes, spec=stored, question=question)
+        pin = _write(user, template_key=template_key, version=1, title=title, audience=nodes, spec=stored, question=question)
+    _audit(user, "dashboard_template.save", pin)
+    return pin
+
+
+def create_profile(user, spec: dict, *, title, binding, audience, question="") -> Pin:
+    """A Lang profile written from the profile home. Only the owner can author it."""
+    _require_author(user)
+    _binding(binding)
+    title = _title(title)
+    tokens = _profile_tokens(audience)
+    stored = fixed_spec(spec)
+    template_key = uuid.uuid4().hex
+    with transaction.atomic(using=router.db_for_write(Pin)):
+        pin = _write(user, template_key=template_key, version=1, title=title, audience=tokens, spec=stored, question=question)
+    _audit(user, "dashboard_template.save", pin)
+    return pin
+
+
+def revise_profile(user, template_key: str, *, title, binding, audience, spec, question="") -> Pin:
+    """Append a Lang profile version. The previous row is left as it was."""
+    _require_author(user)
+    _binding(binding)
+    title = _title(title)
+    tokens = _profile_tokens(audience)
+    stored = fixed_spec(spec)
+    with transaction.atomic(using=router.db_for_write(Pin)):
+        _versions(template_key, include_retired=True).select_for_update().filter(version=1).first()
+        previous = _versions(template_key).first()
+        if previous is None:
+            raise TemplateError("That profile is not available.", status=404)
+        pin = _write(
+            user, template_key=template_key, version=previous.version + 1, title=title,
+            audience=tokens, spec=stored, question=question or previous.question,
+        )
     _audit(user, "dashboard_template.save", pin)
     return pin
 
@@ -273,7 +383,7 @@ def create(user, spec: dict, *, title, binding, audience, question="") -> Pin:
 def revise(user, template_key: str, *, title, binding, audience, spec=None, question=None, copy_version=None) -> Pin:
     """Append the next version. The previous row's spec is left as it was."""
     _require_author(user)
-    binding = _binding(binding)
+    _binding(binding)
     title = _title(title)
     nodes = _audience(user, audience)
     with transaction.atomic(using=router.db_for_write(Pin)):
@@ -286,22 +396,44 @@ def revise(user, template_key: str, *, title, binding, audience, spec=None, ques
                 raise TemplateError("That version is not available.", status=404)
             spec = spec_of(source)
             question = source.question if question is None else question
-        stored = captured_spec(spec, binding)
+        stored = fixed_spec(spec)
         pin = _write(
-            user, template_key=template_key, version=previous.version + 1, title=title, binding=binding,
+            user, template_key=template_key, version=previous.version + 1, title=title,
             audience=nodes, spec=stored, question=question if question is not None else previous.question,
         )
     _audit(user, "dashboard_template.save", pin)
     return pin
 
 
-def remove(user, template_key: str) -> None:
-    _require_author(user)
+def _profile_row(pin):
+    return any(isinstance(item, str) and item.startswith(("department:", "user:")) for item in pin.audience or [])
+
+
+def _drop(user, template_key: str) -> None:
     with transaction.atomic(using=router.db_for_write(Pin)):
         rows = list(_versions(template_key).select_for_update())
         if not rows:
             raise TemplateError("That template is not available to you.", status=404)
+        if any(_profile_row(row) for row in rows):
+            raise TemplateError("Retire this board from Smart Board policy to preserve its history.", status=409)
         Pin.objects.filter(pk__in=[row.pk for row in rows]).delete()
+    _audit(user, "dashboard_template.delete", rows[0])
+
+
+def remove(user, template_key: str) -> None:
+    _require_author(user)
+    _drop(user, template_key)
+
+
+def retire_profile(user, template_key: str) -> None:
+    """The profile home retires a system board. It leaves every list; the setting history stays."""
+    _require_author(user)
+    with transaction.atomic(using=router.db_for_write(Pin)):
+        _versions(template_key, include_retired=True).select_for_update().filter(version=1).first()
+        rows = list(_versions(template_key))
+        if not rows:
+            raise TemplateError("That profile is not available.", status=404)
+        Pin.objects.filter(pk__in=[row.pk for row in rows]).update(retired=True)
     _audit(user, "dashboard_template.delete", rows[0])
 
 
@@ -314,7 +446,10 @@ def remove_version(user, template_key: str, version: int) -> Pin:
         current_row = _versions(template_key).select_for_update().first()
         if current_row is None:
             raise TemplateError("That template is not available to you.", status=404)
-        deleted, _ = _versions(template_key).filter(version=version).delete()
+        rows = _versions(template_key)
+        if any(_profile_row(row) for row in rows):
+            raise TemplateError("Edit this board’s revisions from Smart Board policy.", status=409)
+        deleted, _ = rows.filter(version=version).delete()
         if not deleted:
             raise TemplateError("That version is not available.", status=404)
         survivor = _versions(template_key).first()
@@ -327,8 +462,11 @@ def frame_for(user, template_key: str) -> dict | None:
     pin = current(template_key)
     if not can_load(user, pin):
         return None
-    spec = spec_of(pin)
-    return {"lang": pin.lang, "spec": spec, "binding": pin.binding}
+    try:
+        spec = apply_spec(pin)
+    except TemplateError:
+        return None
+    return {"lang": pin.lang, "spec": spec, "binding": EXACT}
 
 
 def load_pin(user, template_key: str, version: int | None):
@@ -340,20 +478,12 @@ def load_pin(user, template_key: str, version: int | None):
     return pin
 
 
-def apply_spec(pin: Pin, scope, keys=None) -> dict:
-    """The spec a load renders. Exact binding keeps the saved dataset. Open binding takes the viewer's choice."""
-    spec = spec_of(pin)
-    if pin.binding == OPEN:
-        chosen = list(keys or [])
-        if not chosen or not all(isinstance(key, str) and key for key in chosen):
-            raise TemplateError("Choose a dataset to load this template.")
-        if any(key not in scope.integration_keys for key in chosen):
-            raise TemplateError("That dataset is not available to you.", status=404)
-        spec = {**spec, "keys": list(dict.fromkeys(chosen))}
-    elif keys:
-        # An exact template ignores a dataset chosen at load. The saved queries stay bound.
-        pass
-    return spec
+def apply_spec(pin: Pin) -> dict:
+    """Use the recorded context. Old open captures with no source must be republished."""
+    try:
+        return fixed_spec(spec_of(pin))
+    except TemplateError as exc:
+        raise TemplateError("The owner must save this board with a fixed dataset before it can be opened.", status=409) from exc
 
 
 def document_of(pin: Pin) -> dict:

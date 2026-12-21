@@ -94,10 +94,8 @@ def detail(request, key):
     if pin is None:
         raise Http404
     scope = scope_for(request.user)
-    chosen = request.GET.get("integration")
-    keys = [chosen] if chosen else []
     try:
-        spec = templates.apply_spec(pin, scope, keys)
+        spec = templates.apply_spec(pin)
         result = integrations.reopen(spec["keys"], spec["queries"], spec["lang"], spec["summary"], scope, execute=True, board=False)
     except templates.TemplateError as exc:
         return _error(exc)
@@ -106,16 +104,22 @@ def detail(request, key):
         return JsonResponse({
             "source": "template", "title": pin.title, "lang": spec["lang"], "datasets": {},
             "outcome": "unavailable", "refusal_text": result.refusal,
-            "template": {"id": pin.template_key, "version": pin.version, "binding": pin.binding},
+            "template": {"id": pin.template_key, "version": pin.version, "binding": templates.EXACT},
         })
     payload = integrations.payload(result, scope)
     if not result.ok:
         return JsonResponse({"error": result.refusal, "state": "refused"}, status=410)
     # The stored layout, exactly, including when a later check would have rewritten it.
     payload["lang"] = spec["lang"]
+    if scope.owner_sub:
+        payload["pin"] = {
+            **query_views._offer(scope.owner_sub, spec),
+            "target": query_views.answer_token(scope, spec, pin.title),
+            "interaction": None,
+        }
     return JsonResponse({
         **payload, "source": "template", "title": pin.title,
-        "template": {"id": pin.template_key, "version": pin.version, "binding": pin.binding},
+        "template": {"id": pin.template_key, "version": pin.version, "binding": templates.EXACT},
     })
 
 

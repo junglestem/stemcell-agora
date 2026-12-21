@@ -39,6 +39,19 @@ class HomeAssistantComposerTests(SimpleTestCase):
             answer = integrations.generate("Show devices", "homeassistant", scope, policy=policy)
 
         self.assertTrue(answer.ok, answer.refusal)
-        model.assert_called_once()
         reader.assert_called_once_with("state", scope)
         self.assertEqual(answer.datasets["devices"]["rows"], rows)
+        if policy is None:
+            model.assert_called_once()
+            system = model.call_args.args[0][0]["content"]
+            self.assertIn("Follow the user's query literally", system)
+            self.assertNotIn("Build a concise dashboard", system)
+            return
+        self.assertEqual(model.call_count, 2)
+        first, second = (call.args[0][0]["content"] for call in model.call_args_list)
+        self.assertIn("Follow the user's query literally", first)
+        self.assertNotIn(policy, first)
+        self.assertIn("Follow the user's query literally", second)
+        self.assertIn(policy, second)
+        self.assertEqual(model.call_args_list[0].args[0][1]["content"], "Show devices")
+        self.assertEqual(model.call_args_list[1].args[0][1]["content"], "Show devices")

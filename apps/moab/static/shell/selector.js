@@ -273,9 +273,15 @@
     function cancelHold() { if (hold) { clearTimeout(hold.timer); hold = null; } }
 
     function run(view) {
-      if (!window.MoabShell || !window.MoabShell.openPin) return;
+      if (!window.MoabShell) return;
+      const title = labelOf(view).textContent;
       views.closest("dialog").close();
-      window.MoabShell.openPin(view.dataset.key, labelOf(view).textContent);
+      if (view.dataset.system === "true" && window.MoabShell.openTemplate) {
+        window.MoabShell.openTemplate(view.dataset.key, title);
+        return;
+      }
+      if (!window.MoabShell.openPin) return;
+      window.MoabShell.openPin(view.dataset.key, title);
     }
 
     function selectAll(node) {
@@ -289,7 +295,7 @@
 
     // Inline rename: the label itself becomes editable. Enter or blur keeps it (when it changed and is not empty), Escape puts the old words back.
     function beginRename(view) {
-      if (viewIsEditing(view)) return;
+      if (view.dataset.system === "true" || viewIsEditing(view)) return;
       const label = labelOf(view), original = label.textContent;
       view.classList.add("renaming");
       label.contentEditable = "true";
@@ -349,7 +355,7 @@
           }
           return;
         }
-        if (!label || !view || viewIsEditing(view) || (event.button !== undefined && event.button !== 0)) return;
+        if (!label || !view || view.dataset.system === "true" || viewIsEditing(view) || (event.button !== undefined && event.button !== 0)) return;
         cancelHold();
         hold = { x: event.clientX, y: event.clientY, view, timer: setTimeout(() => { const held = hold && hold.view; hold = null; if (held) { held.dataset.held = "1"; beginRename(held); } }, HOLD_MS) };
       });
@@ -418,10 +424,25 @@
           views.insertBefore(view, emptyNote);
         }
         view.dataset.state = pin.state;
+        if (pin.system) view.dataset.system = "true";
+        else delete view.dataset.system;
         if (pin.note) view.title = pin.note;
         else view.removeAttribute("title");
         if (!viewIsEditing(view)) labelOf(view).textContent = pin.title;
-        view.querySelector(".view-x").setAttribute("aria-label", "Remove saved view: " + pin.title);
+        let badge = view.querySelector(".badge");
+        if (pin.system) {
+          if (!badge) {
+            badge = document.createElement("span");
+            badge.className = "badge";
+            labelOf(view).insertAdjacentElement("afterend", badge);
+          }
+          badge.textContent = pin.label || "System";
+          view.querySelector(".view-x")?.remove();
+        } else if (badge) {
+          badge.remove();
+        }
+        const remove = view.querySelector(".view-x");
+        if (remove) remove.setAttribute("aria-label", "Remove saved view: " + pin.title);
       }
       for (const view of existing.values()) view.remove();
       emptyNote.hidden = shelf.length > 0;

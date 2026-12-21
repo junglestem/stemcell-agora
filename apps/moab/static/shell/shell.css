@@ -643,6 +643,11 @@ body.help-open { overflow:hidden; }
 
 #smart-board-policy, #template-editor { flex:none; margin-block:.75rem; min-width:0; }
 .smart-board-editor-header { display:flex; justify-content:space-between; align-items:center; gap:.5rem; }
+.app-signed-in #profile-retire-dialog button.destructive {
+  background: var(--danger-surface);
+  color: var(--danger);
+  border-color: currentColor;
+}
 .smart-board-policy-actions { display:flex; flex-wrap:wrap; align-items:center; gap:.4rem; }
 #smart-board-policy form, #template-editor { display:grid; grid-template-columns:minmax(0, 1fr); gap:.4rem; margin-block-end:.6rem; }
 #smart-board-policy textarea, #template-editor input[type="text"], #template-title { width: 100%; }

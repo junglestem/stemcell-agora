@@ -1,0 +1,18 @@
+{% extends "core/base.html" %}
+{% block title %}Dashboard examples · Agora{% endblock %}
+{% block content %}
+<h1>Dashboard examples</h1>
+<p>Turn Smart Board off, then name the components, their order, and the dataset each one reads. That prompt steers one answer, and the layout is built only when its Lang matches the <a href="{% url 'component_library' %}">component library</a>. A dashboard template is how a layout stays locked: save the board as a template and load it.</p>
+<p>The dataset in these examples is a generic demo, <code>orders</code>. It is not this tenant's data. Name the dataset your question should read the same way.</p>
+{% for example in examples %}
+<section>
+  <h2>{{ example.goal }}</h2>
+  <h3>Prompt</h3>
+  <pre>{{ example.prompt }}</pre>
+  <h3>Lang</h3>
+  <pre>{{ example.lang }}</pre>
+  <h3>Why it lands that way</h3>
+  <p>{{ example.why }}</p>
+</section>
+{% endfor %}
+{% endblock %}

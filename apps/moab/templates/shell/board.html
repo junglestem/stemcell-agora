@@ -90,6 +90,7 @@
     {% endif %}
   </div>
   {% if can_author_templates %}
+  <a class="shell-ghost" href="{% url 'shell:dashboard_editor' %}">Dashboard template editor</a>
   <form id="template-editor">
     <label for="template-title">Name</label>
     <input id="template-title" name="title" maxlength="120" required>

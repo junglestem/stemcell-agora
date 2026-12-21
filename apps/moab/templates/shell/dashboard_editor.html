@@ -1,0 +1,52 @@
+{% extends "shell/base.html" %}
+{% load static %}
+{% block title %}Dashboard template editor · Agora{% endblock %}
+{% block content %}
+<a class="shell-ghost" href="{% url 'shell:index' %}">Analytics</a>
+<h1>Dashboard template editor</h1>
+<form method="get" id="dashboard-template-picker">
+  <label for="dashboard-template">Template</label>
+  <abos-dropdown><select id="dashboard-template" name="template">
+    <option value="">New template</option>
+    {% for item in library %}
+      <option value="{{ item.id }}"{% if item.id == editor_data.draft.key %} selected{% endif %}>{{ item.title }} · v{{ item.version }}</option>
+    {% endfor %}
+  </select></abos-dropdown>
+  <button type="submit" class="shell-ghost">Open</button>
+</form>
+{% if editor_data.draft and not editor_data.draft.tree %}
+  {% include "core/callout.html" with tone="neutral" headline="Build a dashboard layout for this version" body="This template uses a layout outside the dashboard catalog. Saving adds a version with the layout you build here." only %}
+{% endif %}
+<form id="dashboard-editor" method="post">
+  {% csrf_token %}
+  <label for="dashboard-name">Name</label>
+  <input id="dashboard-name" name="title" maxlength="120" value="{{ editor_data.draft.title }}" required>
+  <div class="moab-seg" role="group" aria-label="Dataset binding">
+    <button type="button" class="moab-btn" data-binding="exact" aria-pressed="true">Exact dataset</button>
+    <button type="button" class="moab-btn" data-binding="open" aria-pressed="false">Open binding</button>
+  </div>
+  <fieldset>
+    <legend>Who can load</legend>
+    {% for node in nodes %}
+      <label><input type="checkbox" name="audience" value="{{ node.id }}"{% if node.id in editor_data.draft.audience %} checked{% endif %}> {{ node.name }}</label>
+    {% endfor %}
+  </fieldset>
+  <button type="button" id="dashboard-components" class="shell-ghost">Components</button>
+  <button type="submit" class="primary" id="dashboard-save">{% if editor_data.draft %}Save as new version{% else %}Save{% endif %}</button>
+  <p id="dashboard-save-status" role="status"></p>
+</form>
+<h2>Preview</h2>
+<p id="dashboard-preview-status" role="status"></p>
+<div id="dashboard-preview" class="board-view"></div>
+<dialog class="shell-detail" id="dashboard-inspector" aria-labelledby="dashboard-inspector-heading">
+  <header><form method="dialog"><button class="shell-dismiss" aria-label="Close components">×</button></form></header>
+  <div class="shell-detail-content">
+    <h2 id="dashboard-inspector-heading">Components</h2>
+    <div id="dashboard-component-form"></div>
+  </div>
+</dialog>
+<template id="dashboard-palette-icon">{% include "core/icon.html" with icon="dashboard" only %}</template>
+{{ editor_data|json_script:"dashboard-editor-data" }}
+<script src="{% static 'shell/canvas.js' %}" defer></script>
+<script src="{% static 'shell/dashboard-editor.js' %}" defer></script>
+{% endblock %}

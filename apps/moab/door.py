@@ -3,7 +3,7 @@ from django.urls import path
 
 from config.route_compat import legacy_path
 
-from . import document_views, entry, query_views, share_views, smart_board, template_views
+from . import document_views, editor_views, entry, query_views, share_views, smart_board, template_views
 
 monitor_routes = [
     path("s/<str:token>/", share_views.public, name="shared_pin"),
@@ -27,6 +27,7 @@ monitor_routes = [
         entry.require_entry(smart_board.delete_revision), name="smart_board_policy_delete",
     ),
     path("monitor/analytics/templates", entry.require_entry(template_views.collection), name="templates"),
+    path("monitor/analytics/templates/editor/", entry.require_entry(editor_views.editor), name="dashboard_editor"),
     path("monitor/analytics/templates/import", entry.require_entry(template_views.import_file), name="template_import"),
     path("monitor/analytics/templates/<str:key>", entry.require_entry(template_views.detail), name="template"),
     path("monitor/analytics/templates/<str:key>/export", entry.require_entry(template_views.export), name="template_export"),

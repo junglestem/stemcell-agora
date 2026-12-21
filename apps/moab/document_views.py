@@ -16,11 +16,11 @@ from .scope import Scope
 
 def scope_for(user, *, enabled_integrations_only=False):
     grants = shared.moab_read_grants(user)
-    nodes = frozenset(node for domain, _, node in grants if domain == "operations")
+    nodes = frozenset(node for domain, _, node in grants if domain in ("operations", "*"))
     keys = shared.moab_integration_keys(grants, actor=user, enabled_only=enabled_integrations_only)
     return Scope(
         "owner" if user.is_authenticated else "anonymous",
-        frozenset({"devops"}) if nodes else frozenset(),
+        frozenset({"devops"}) if nodes or "websites" in keys else frozenset(),
         operations_read_nodes=nodes,
         integration_keys=keys,
         fact_grants=grants,

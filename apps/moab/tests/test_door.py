@@ -4,6 +4,7 @@ from django.core.files.uploadedfile import SimpleUploadedFile
 from django.db import connections
 from django.test import TestCase, override_settings
 
+from apps.commondata.services import assign_integration_department, configure_disabled_integration
 from config.testkit import PASSWORD, World, user
 
 AGORA = "agora.junglestem.jstem.io"
@@ -89,13 +90,10 @@ class DoorTests(TestCase):
 
         w = self.world
         viewer = member(w.olive, w.acme, "operations@example.test",
-                        (w.north, "agora.site_user"), (w.north, "agora.right_operations_read"))
-        with connections["default"].cursor() as cursor:
-            cursor.execute("""
-                INSERT INTO collector_integration
-                    (integration_key, enabled, org_node_id, rbac_domain, department_tenant_id, department_code)
-                VALUES ('websites', true, %s, 'operations', %s, 'operations')
-            """, (w.north.pk, w.acme.pk))
+                        (w.north, "agora.site_user"), (w.north, "department.operations.view"))
+        configure_disabled_integration(actor=w.olive, node=w.north, integration_key="websites", rbac_domain="operations",
+                                       target_scope={}, credential_env=None)
+        assign_integration_department(actor=w.olive, tenant=w.acme, integration_key="websites", code="operations")
         self.client.force_login(viewer)
         reply = {
             "interpretation": "Website status.",
@@ -119,8 +117,7 @@ class DoorTests(TestCase):
         self.assertEqual(payload["datasets"]["status"]["rows"], [{"site": "junglestem.com", "state": "up"}])
         transaction.atomic.assert_called_once_with(using="moab_ro")
         binding, query = cursor.execute.call_args_list
-        self.assertIn("app.fact_grants", binding.args[0])
-        self.assertIn("set_config('app.public_only', 'false', true)", binding.args[0])
+        self.assertIn("app.department_grants", binding.args[0])
         self.assertEqual(json.loads(binding.args[1][0]), {"operations": {"read": [str(w.north.pk)]}})
         self.assertIn("public.v_shared_facts", query.args[0])
         self.assertEqual(query.args[1][1], [w.north.pk])

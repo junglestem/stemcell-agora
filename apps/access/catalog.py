@@ -163,3 +163,20 @@ def invariant_problems(catalog: Catalog) -> list[str]:
 @lru_cache(maxsize=1)
 def load() -> Catalog:
     return parse(CATALOG_PATH.read_text())
+
+
+# Department keys are tenant-owned. The role suffix still comes from this catalog.
+DEPARTMENT_TIERS = {
+    "view": ("View", {"read"}),
+    "collaborator": ("Collaborator", {"read", "create", "update"}),
+    "manager": ("Manager", {"read", "create", "update", "delete"}),
+}
+
+
+def department_role(key: str) -> Role | None:
+    prefix, _, rest = key.partition(".")
+    code, _, tier = rest.partition(".")
+    if prefix != "department" or not code or tier not in DEPARTMENT_TIERS:
+        return None
+    label, verbs = DEPARTMENT_TIERS[tier]
+    return Role(key, "department", "tenant", False, label, frozenset(verbs), frozenset(), TENANT_SIDE)

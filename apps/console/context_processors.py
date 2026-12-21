@@ -168,7 +168,7 @@ def shell(request):
     organizations = []
     if ctx.get("can_see_people"):
         organizations.append(link("Users", "console:people", icon="users", active=ctx["nav_current"] == "people"))
-        organizations.append(link("Departments", "console:departments", icon="departments"))
+        organizations.append(link("Departments", "console:departments", icon="departments", active=ctx["nav_current"] == "departments"))
     if ctx.get("can_see_sites"):
         organizations.append(link("Sites", "console:sites", icon="factory", active=ctx["nav_current"] == "sites"))
         organizations.append(link("Companies", "console:companies", icon="store", active=ctx["nav_current"] == "companies"))

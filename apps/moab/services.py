@@ -19,6 +19,10 @@ def entitled(user):
         return False
     if not accounts.has_active_membership(user, tenant):
         return False
+    if access.account_side(user, tenant) == access.cat.CLIENT_SIDE:
+        return False
+    if access.integration_department_claims(user, tenant):
+        return True
     _, rights = access.access_resolver().access_for(user.pk)
     return bool(rights.get("view"))
 

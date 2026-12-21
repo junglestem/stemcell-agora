@@ -9,7 +9,8 @@ from django.test import TestCase, override_settings
 from django.utils import timezone
 from psycopg.types.json import Jsonb
 
-from apps.access.services import moab_domain_claims
+from apps.access.services import integration_department_claims
+from apps.commondata.services import assign_integration_department
 from apps.moab import document_views, integrations
 from apps.moab.boards.models import Pin
 from apps.moab.integrations.query import Condition, Query, run
@@ -79,10 +80,7 @@ class JungleSTEMPortTests(TestCase):
         # #143: the scope selector lists enabled integrations. setUp enables analytics only.
         self.assertEqual({tile["key"] for tile in response.context["selector"]["integrations"]},
                          {"analytics"})
-        claims = moab_domain_claims(self.owner)
-        self.assertEqual(set(claims), {*DOMAINS, "human_resources", "customer_service"})
-        self.assertTrue(all(set(verbs) == {"read"} and str(self.root.pk) in verbs["read"]
-                            for verbs in claims.values()))
+        self.assertEqual(integration_department_claims(self.owner, self.world.acme), {"*": {"read": [self.root.pk]}})
         self.assertContains(response, 'id="shell-search-trigger"')
         self.assertContains(response, 'href="/settings/"')
         self.assertNotContains(response, 'id="kiosk-item"')
@@ -246,6 +244,8 @@ class JungleSTEMPortTests(TestCase):
                        department_code = rbac_domain WHERE integration_key IN ('cpanel', 'analytics')""",
                 (self.world.acme.pk,),
             )
+        assign_integration_department(actor=self.owner, tenant=self.world.acme, integration_key="cpanel",
+                                      code="operations")
         with patch.object(staged.shared, "moab_read_grants", return_value=operations):
             response = self.client.get("/monitor/analytics/", HTTP_HOST=HOST)
             self.assertEqual(response.status_code, 200)

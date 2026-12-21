@@ -32,6 +32,7 @@ urlpatterns = [
     legacy_path("sites-and-companies/<uuid:node_id>/retire/", "console:company_retire"),
     path("organizations/users/", views.people, name="people"),
     legacy_path("users-and-access/", "console:people"),
+    path("organizations/users/<uuid:user_id>/department-tier/", views.department_tier, name="department_tier"),
     path("organizations/users/invite/", views.invite, name="invite"),
     legacy_path("users-and-access/invite/", "console:invite"),
     path("organizations/users/<uuid:user_id>/", views.person, name="person"),
@@ -80,7 +81,7 @@ urlpatterns = [
     path("configure/automations/workflows/", views.placeholder, {"title": "Workflows", "visibility": "operator"}, name="workflows"),
     path("configure/automations/rules/", views.placeholder, {"title": "Rules", "visibility": "operator"}, name="rules"),
     path("configure/partner-integrations/", views.partner_integrations, name="partner_integrations"),
-    path("organizations/departments/", views.placeholder, {"title": "Departments", "visibility": "people"}, name="departments"),
+    path("organizations/departments/", views.departments, name="departments"),
     re_path(r"^(?P<rest>(?:sites|companies|people|audit|logs)/.*)$", views.legacy_section),
     # Old tenant-prefixed bookmarks go through the same route mapping.
     re_path(r"^t/(?P<slug>[-\w]+)/(?P<rest>.*)$", views.legacy_tenant_prefix, name="legacy_tenant_prefix"),

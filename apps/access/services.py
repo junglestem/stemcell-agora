@@ -29,7 +29,7 @@ platform-layer migration retired (`restore_sole_tenant`, issue #32).
 from dataclasses import dataclass, field
 
 from django.conf import settings
-from django.db import transaction
+from django.db import connections, transaction
 from django.utils.text import slugify
 
 from apps.accounts import services as accounts
@@ -91,6 +91,8 @@ class Authority:
     def can_assign(self, node: OrgNode, role_key: str) -> bool:
         """May the actor assign (and so revoke) `role_key` at `node`: the ceiling of the roles they hold at or above it AND the
         envelope: the role carries nothing the actor does not hold at that node. Nobody can assign the tenant owner."""
+        if cat.department_role(role_key):
+            return not self.is_client and any(r.key == cat.TENANT_OWNER for r in self.roles_at(node))
         role = self.catalog.role(role_key)
         if role is None or role_key == cat.TENANT_OWNER or self.is_client:
             return False
@@ -132,7 +134,7 @@ def _held_roles(user, tenant: Tenant) -> list[tuple[OrgNode, cat.Role]]:
     """Every grant the user holds in the tenant (stored, whatever its node's state), for the side rules."""
     out = []
     for g in Grant.objects.filter(user=user, node__tenant=tenant).select_related("node__parent"):
-        role = cat.load().role(g.role)
+        role = cat.load().role(g.role) or cat.department_role(g.role)
         if role is not None:
             out.append((g.node, role))
     return out
@@ -249,7 +251,7 @@ def grant_role(actor, target, node: OrgNode, role_key: str) -> Grant:
         raise PolicyDenied("unknown_node", "That node does not exist.")
     if actor.pk == target.pk:
         raise PolicyDenied("self_change", "You cannot change your own access.")
-    role = cat.load().role(role_key)
+    role = cat.load().role(role_key) or cat.department_role(role_key)
     if role is None:
         raise PolicyDenied("unknown_role", "That role is not in the catalog.")
     # Authorization comes first: an actor with no authority here learns nothing about the node, the target or the role's placement
@@ -266,6 +268,11 @@ def grant_role(actor, target, node: OrgNode, role_key: str) -> Grant:
         raise PolicyDenied("inactive_target", "That user is deactivated.")
     if not accounts.has_active_membership(target, node.tenant):
         raise PolicyDenied("not_member", "That person is not a member of this tenant.")
+    if role.module == "department":
+        code = role_key.split(".")[1]
+        lock_department(node.tenant, code)
+        for old_key in _department_grants(target, node, code).exclude(role=role_key).values_list("role", flat=True):
+            revoke_role(actor, target, node, old_key)
     existing = Grant.objects.filter(user=target, node=node, role=role_key).first()
     if existing is not None:
         return existing  # idempotent: no change, no audit row
@@ -538,23 +545,6 @@ def effective_grants(user, module: str) -> dict:
     return Resolver(cat.load().roles_of_module(module)).grants_for(user.pk)
 
 
-DATA_DOMAINS = ("finance", "operations", "customer_service", "human_resources", "sales_marketing")
-
-
-def moab_domain_claims(actor) -> dict:
-    """Project active role grants onto the Moab D6 read surface."""
-    if not actor.is_authenticated or not actor.is_active:
-        return {}
-    roles = [key for key, role in cat.load().roles.items() if "operations.read" in role.permissions]
-    grants = Resolver(roles).grants_for(actor.pk)
-    nodes = sorted({node for granted_nodes in grants.values() for node in granted_nodes})
-    owner_nodes = grants.get("agora.tenant_owner", [])
-    claims = {domain: {"read": owner_nodes} for domain in DATA_DOMAINS} if owner_nodes else {}
-    if nodes:
-        claims["operations"] = {"read": nodes}
-    return claims
-
-
 def grant_resolver(module: str) -> Resolver:
     """A resolver for an audience module's roles: the claims builder and the sync feed share it, so token claims and the cache cannot disagree."""
     return Resolver(cat.load().roles_of_module(module))
@@ -757,3 +747,68 @@ def restore_sole_tenant(*, slug: str = "", owner_email: str = "") -> RestoreRepo
     if not _active_holders(cat.TENANT_OWNER, root):
         raise PolicyDenied("no_owner", "No owner could be restored: the record shows no first administrator. Name one with --owner-email.")
     return report
+
+
+DEPARTMENT_TIERS = cat.DEPARTMENT_TIERS
+
+
+def departments(tenant):
+    with connections[settings.AGORA_DB_ALIAS].cursor() as cursor:
+        cursor.execute("SELECT code, name FROM public.tenant_department WHERE tenant_id = %s ORDER BY name, code",
+                       (tenant.pk,))
+        return cursor.fetchall()
+
+
+def lock_department(tenant, code):
+    with connections[settings.AGORA_DB_ALIAS].cursor() as cursor:
+        cursor.execute("SELECT 1 FROM public.tenant_department WHERE tenant_id = %s AND code = %s FOR UPDATE",
+                       (tenant.pk, code))
+        if cursor.fetchone() is None:
+            raise PolicyDenied("unknown_department", "Choose an existing department.")
+
+
+def department_has_grants(tenant, code):
+    return Grant.objects.filter(node__tenant=tenant, role__startswith=f"department.{code}.").exists()
+
+
+def require_department_owner(actor, tenant):
+    _need_active_actor(actor)
+    if not tenant.is_active or not can(actor, tenant, "config.manage"):
+        raise PolicyDenied("no_permission", "Only the tenant owner can manage departments.")
+
+
+def _department_grants(target, node, code):
+    return Grant.objects.filter(user=target, node=node, role__startswith=f"department.{code}.")
+
+
+@transaction.atomic(using=settings.AGORA_DB_ALIAS)
+def set_department_tier(actor, target, node, code, tier):
+    require_department_owner(actor, node.tenant)
+    if "." in code or (tier and tier not in DEPARTMENT_TIERS):
+        raise PolicyDenied("invalid", "Choose a department and access tier.")
+    if tier:
+        grant_role(actor, target, node, f"department.{code}.{tier}")
+        return
+    lock_department(node.tenant, code)
+    for key in _department_grants(target, node, code).values_list("role", flat=True):
+        revoke_role(actor, target, node, key)
+
+
+def integration_department_claims(actor, tenant):
+    """D6 domain/verb/node anchors for tenant-side Analytics users."""
+    if not actor.is_authenticated or not actor.is_active or not accounts.has_active_membership(actor, tenant):
+        return {}
+    if account_side(actor, tenant) == cat.CLIENT_SIDE:
+        return {}
+    root = tenancy.root_of(tenant)
+    if root.is_active and is_owner(actor, tenant):
+        return {"*": {"read": [root.pk]}}
+    claims = {}
+    grants = Grant.objects.filter(user=actor, node__tenant=tenant, node__is_active=True,
+                                  role__startswith="department.")
+    for key, node in grants.values_list("role", "node_id"):
+        if role := cat.department_role(key):
+            domain = claims.setdefault(key.split(".")[1], {})
+            for verb in role.permissions:
+                domain.setdefault(verb, []).append(node)
+    return claims

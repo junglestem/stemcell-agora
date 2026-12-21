@@ -26,10 +26,12 @@ from apps.commondata.services import (
     CaptureModeError,
     PartnerError,
     VaultError,
+    add_department,
     change_partner,
     partner_catalog,
     capture_totals,
     list_capture_health,
+    remove_department,
     set_capture_mode,
 )
 from apps.locations import services as locations
@@ -83,7 +85,7 @@ _NAV_SECTION = {
     "company_logo_remove": "companies",
     "units": "units", "unit_create": "units", "unit_edit": "units", "unit_active": "units", "units_seed": "units",
     "container_create": "units", "container_edit": "units", "container_active": "units", "pattern_edit": "units", "pattern_delete": "units",
-    "tenant_audit": "audit", "logs": "logs",
+    "tenant_audit": "audit", "logs": "logs", "departments": "departments",
 }
 
 
@@ -522,20 +524,95 @@ def _grants_ctx(request, user, membership, *, error="", note=""):
     is_self = request.user.pk == user.pk
     immutable = access.is_owner(user, request.tenant)  # the tenant owner's access is read-only from everyone's perspective
     grants = access.grants_of_user(request.user, user, request.tenant)
-    # A key the catalog no longer defines is not listed. The resolver already ignores it, so a removed role cannot linger here as a raw key.
+    # Unknown role keys fail closed. Department roles take their labels from this tenant.
+    departments = dict(access.departments(request.tenant))
     catalog = access.cat.load()
-    rows = [
-        {"grant": g, "role_label": catalog.role(g.role).label, "can_revoke": (not is_self) and not immutable and auth.can_revoke(g.node, g.role)}
-        for g in grants if catalog.role(g.role) is not None
-    ]
+    rows = []
+    department_tiers = {}
+    for grant in grants:
+        role = catalog.role(grant.role)
+        if role is not None:
+            label = role.label
+        elif role := access.cat.department_role(grant.role):
+            _, code, tier = grant.role.split(".")
+            if code not in departments:
+                continue
+            department_tiers[code, grant.node_id] = tier
+            label = f"{departments[code]} · {role.label}"
+        else:
+            continue
+        rows.append({"grant": grant, "role_label": label,
+                     "can_revoke": not is_self and not immutable and auth.can_revoke(grant.node, grant.role)})
     options = []
     if membership.is_active and user.is_active and not is_self and not immutable and request.tenant.is_active:
         for node in tenancy.nodes_of(request.tenant):
             if node.is_active and access.grantable_to(request.user, user, node):
                 options.append(node)
     roles = access.grantable_to(request.user, user, options[0]) if options else []
-    return base_context(request, person=user, membership=membership, rows=rows, is_self=is_self, node_options=options, role_groups=role_groups(roles),
+    department_groups = _department_tier_groups(request, user, options, departments, department_tiers)
+    return base_context(request, department_groups=department_groups, department_tiers=access.DEPARTMENT_TIERS,
+                        person=user, membership=membership, rows=rows, is_self=is_self, node_options=options, role_groups=role_groups(roles),
                         side=access.account_side(user, request.tenant), is_owner=immutable, error=error, note=note)
+
+
+@tenant_scope
+@require_http_methods(["GET", "POST"])
+def departments(request):
+    if "identity.view" not in request.perms_anywhere:
+        raise Http404("Not found.")
+    can_manage = _is_tenant_owner(request)
+    error = ""
+    if request.method == "POST":
+        if not can_manage:
+            raise Http404("Not found.")
+        try:
+            action = request.POST.get("action")
+            if action == "add":
+                add_department(actor=request.user, tenant=request.tenant, name=request.POST.get("name", ""))
+            elif action == "remove":
+                remove_department(actor=request.user, tenant=request.tenant, code=request.POST.get("code", ""))
+            else:
+                raise Http404("Not found.")
+        except access.PolicyDenied as exc:
+            error = policy_message(exc)
+        else:
+            return redirect("console:departments")
+    return render(request, "console/departments.html", base_context(
+        request, departments=access.departments(request.tenant), can_manage=can_manage, error=error,
+    ))
+
+
+def _department_tier_groups(request, user, nodes, departments, tiers):
+    if not _is_tenant_owner(request) or access.account_side(user, request.tenant) == access.cat.CLIENT_SIDE:
+        return []
+    return [
+        (node, [(code, name, tiers.get((code, node.pk), "")) for code, name in departments.items()])
+        for node in nodes if tenancy.node_class(node) in access.cat.PLACEMENTS["tenant"]
+    ]
+
+
+@tenant_scope
+@require_POST
+def department_tier(request, user_id):
+    user, membership = _person(request, user_id)
+    node_id = request.POST.get("node", "")
+    node = tenancy.get_node(node_id) if _valid_uuid(node_id) else None
+    if node is None or node.tenant_id != request.tenant.pk:
+        raise Http404("Not found.")
+    error = ""
+    try:
+        access.set_department_tier(request.user, user, node, request.POST.get("department", ""),
+                                   request.POST.get("tier", ""))
+    except access.PolicyDenied as exc:
+        error = policy_message(exc)
+    if error and not is_htmx(request):
+        ctx = _grants_ctx(request, user, membership, error=error)
+        ctx["rename_form"] = RenameForm(initial={"name": user.name})
+        return render(request, "console/person.html", ctx, status=400)
+    return render_htmx_or_redirect(request, "console/_grants_panel.html",
+                                   _grants_ctx(request, user, membership, error=error),
+                                   reverse("console:person", args=[user.pk]))
+
 
 
 def role_groups(roles) -> list[tuple[str, list]]:

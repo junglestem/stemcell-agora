@@ -130,8 +130,7 @@ def _row(entity: str, site: site_table.Site, value: dict) -> dict:
 
 
 def readable(scope):
-    return ("moab_ro" in connections and "websites" in scope.integration_keys
-            and bool(scope.operations_read_nodes))
+    return "moab_ro" in connections and "websites" in scope.integration_keys
 
 
 def read(entity, scope):
@@ -151,7 +150,7 @@ def _project(entity, scope, dataset):
     now = utcnow()
     records = shared.moab_website_facts(
         dataset=dataset, since=now - timedelta(days=HISTORY_DAYS),
-        read_nodes=scope.operations_read_nodes,
+        grants=scope.fact_grants,
     )
     by_slug = {site.slug: site for site in site_table.SITES}
     rows = []

@@ -3,7 +3,7 @@ from collections import defaultdict
 from collections.abc import Mapping
 import json
 import time
-from uuid import UUID
+from uuid import UUID, uuid4
 
 from django.conf import settings
 from django.core.exceptions import PermissionDenied
@@ -113,38 +113,50 @@ def bind_fact_grants(cursor, claims):
 
 def moab_read_grants(actor):
     """Resolve the actor's Moab D6 claims within the deployment tenant."""
-    grants = resolve_grants(access.moab_domain_claims(actor))
-    if not grants:
-        return frozenset()
     tenant = tenancy.deployment_tenant()
     if tenant is None or not tenant.is_active:
         return frozenset()
-    nodes = {node for node, _, owner in tenancy.active_graph() if owner == tenant.pk}
-    return frozenset((domain, verb, node) for domain, verb, node in grants
-                     if verb == "read" and node in nodes)
+    claims = access.integration_department_claims(actor, tenant)
+    return resolve_grants({code: {"read": verbs.get("read", [])} for code, verbs in claims.items()})
 
 
-def moab_integration_keys(grants, *, actor, enabled_only=False):
-    """Read only catalog metadata, filtered by the viewer's D6 read units."""
+def _bind_department_grants(cursor, grants):
+    claims = {}
+    for domain, verb, node in grants:
+        if verb == "read":
+            claims.setdefault(domain, {"read": []})["read"].append(str(node))
+    cursor.execute("SELECT set_config('app.department_grants', %s, true)", (json.dumps(claims),))
+
+
+def moab_integration_keys(grants, *, actor=None, enabled_only=False):
+    """Read catalog metadata the viewer may see.
+
+    The tenant owner can read an integration that has no home department.
+    Anyone else needs a read grant for that home department at the integration's
+    node. ``actor`` is the owner check for callers that pass domain grants
+    instead of department claims.
+    """
     tenant = tenancy.deployment_tenant()
     if not tenant or not tenant.is_active:
         return frozenset()
     nodes = {node for node, _, owner in tenancy.active_graph() if owner == tenant.pk}
-    owner = actor.is_authenticated and actor.is_active and access.is_owner(actor, tenant)
+    owner = (
+        actor is not None and actor.is_authenticated and actor.is_active
+        and access.is_owner(actor, tenant)
+    )
     with connections[settings.AGORA_DB_ALIAS].cursor() as cursor:
         cursor.execute("""
-            SELECT integration_key, org_node_id, public.fact_domain_key(rbac_domain)
+            SELECT integration_key, org_node_id, department_code
             FROM public.collector_integration
             WHERE org_node_id = ANY(%s::uuid[]) AND (enabled OR NOT %s)
-              AND (%s OR department_tenant_id = %s)
-        """, (list(nodes), enabled_only, owner, tenant.pk))
+        """, (list(nodes), enabled_only))
         return frozenset(
-            key for key, node, domain in cursor.fetchall()
-            if owner or (domain, "read", node) in grants
+            key for key, node, department in cursor.fetchall()
+            if owner or ("*", "read", node) in grants or (department, "read", node) in grants
         )
 
 
-def moab_website_facts(*, dataset, since, read_nodes):
+def moab_website_facts(*, dataset, since, grants):
     """Read the deployment's Website facts through the dedicated shared role."""
     if dataset not in {"dns", "tls", "http", "app", "verdict"} or "moab_ro" not in connections:
         return []
@@ -152,18 +164,16 @@ def moab_website_facts(*, dataset, since, read_nodes):
     if tenant is None or not tenant.is_active:
         return []
     nodes = {node for node, _, owner in tenancy.active_graph() if owner == tenant.pk}
-    nodes.intersection_update(read_nodes)
-    anchors = sorted(nodes)
+    nodes.intersection_update(node for _, verb, node in grants if verb == "read")
     if not nodes:
         return []
     with transaction.atomic(using="moab_ro"), connections["moab_ro"].cursor() as cursor:
-        bind_fact_grants(cursor, {"operations": {"read": anchors}})
+        _bind_department_grants(cursor, grants)
         started = time.monotonic()
         cursor.execute(
             """SELECT source_record, observed_at, staged_at, payload
                FROM public.v_shared_facts
                WHERE integration_key = 'websites' AND dataset = %s
-                 AND rbac_domain = 'operations'
                  AND org_node_id = ANY(%s::uuid[]) AND observed_at >= %s
                ORDER BY observed_at, id""",
             (dataset, sorted(nodes), since),
@@ -188,14 +198,11 @@ def moab_staged_facts(*, integration, dataset, domain, grants):
     if tenant is None or not tenant.is_active:
         return []
     nodes = {node for node, _, owner in tenancy.active_graph() if owner == tenant.pk}
-    claims = {}
-    for key, verb, node in grants:
-        if verb == "read" and node in nodes:
-            claims.setdefault(key, {"read": []})["read"].append(node)
-    if not claims:
+    nodes.intersection_update(node for _, verb, node in grants if verb == "read")
+    if not nodes:
         return []
     with transaction.atomic(using="moab_ro"), connections["moab_ro"].cursor() as cursor:
-        bind_fact_grants(cursor, claims)
+        _bind_department_grants(cursor, grants)
         started = time.monotonic()
         cursor.execute("""
             SELECT source_record, observed_at, staged_at, payload, rbac_domain
@@ -287,3 +294,56 @@ def moab_has_settled_facts(integration, dataset=None):
         """, (integration, dataset, dataset))
         return bool(cursor.fetchone()[0])
 
+
+@transaction.atomic(using=settings.AGORA_DB_ALIAS)
+def add_department(*, actor, tenant, name):
+    access.require_department_owner(actor, tenant)
+    name = name.strip()
+    if not name:
+        raise access.PolicyDenied("invalid", "Enter a department name.")
+    code = uuid4().hex
+    with connections[settings.AGORA_DB_ALIAS].cursor() as cursor:
+        cursor.execute("INSERT INTO public.tenant_department (tenant_id, code, name) VALUES (%s, %s, %s)",
+                       (tenant.pk, code, name))
+    access.record_audit("department.add", actor=actor, tenant=tenant, after={"code": code, "name": name})
+    return code
+
+
+@transaction.atomic(using=settings.AGORA_DB_ALIAS)
+def remove_department(*, actor, tenant, code):
+    access.require_department_owner(actor, tenant)
+    access.lock_department(tenant, code)
+    users = access.department_has_grants(tenant, code)
+    with connections[settings.AGORA_DB_ALIAS].cursor() as cursor:
+        cursor.execute("""
+            SELECT EXISTS (SELECT FROM public.collector_integration
+                           WHERE department_tenant_id = %s AND department_code = %s)
+        """, (tenant.pk, code))
+        integrations, = cursor.fetchone()
+        if users or integrations:
+            assignments = "user grants and integrations" if users and integrations else (
+                "user grants" if users else "integrations"
+            )
+            raise access.PolicyDenied("department_in_use", f"This department still has assigned {assignments}.")
+        cursor.execute("DELETE FROM public.tenant_department WHERE tenant_id = %s AND code = %s RETURNING name",
+                       (tenant.pk, code))
+        name, = cursor.fetchone()
+    access.record_audit("department.remove", actor=actor, tenant=tenant, before={"code": code, "name": name})
+
+
+@transaction.atomic(using=settings.AGORA_DB_ALIAS)
+def assign_integration_department(*, actor, tenant, integration_key, code):
+    """Assign the home department of an existing integration within its tenant."""
+    access.require_department_owner(actor, tenant)
+    access.lock_department(tenant, code)
+    with connections[settings.AGORA_DB_ALIAS].cursor() as cursor:
+        cursor.execute("""
+            UPDATE public.collector_integration i
+            SET department_tenant_id = n.tenant_id, department_code = %s
+            FROM public.tenancy_orgnode n
+            WHERE n.id = i.org_node_id AND n.tenant_id = %s AND i.integration_key = %s
+        """, (code, tenant.pk, integration_key))
+        if not cursor.rowcount:
+            raise access.PolicyDenied("unknown_integration", "Choose an existing integration.")
+    access.record_audit("integration.department", actor=actor, tenant=tenant,
+                        after={"integration": integration_key, "department": code})

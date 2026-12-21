@@ -14,6 +14,7 @@ from django.test import TestCase, override_settings
 from django.urls import reverse
 from django.utils import timezone
 
+from apps.commondata.services import assign_integration_department
 from apps.moab.boards.models import Pin
 from config.testkit import RealCommitTestCase, World, member
 
@@ -34,7 +35,7 @@ class DashboardEditorTests(TestCase):
         cls.admin = member(owner, tenant, "ada@acme.example", (cls.world.acme_root, "agora.tenant_admin"))
         cls.viewer = member(
             owner, tenant, "vera@acme.example",
-            (cls.world.north, "agora.site_user"), (cls.world.north, "agora.right_operations_read"),
+            (cls.world.north, "agora.site_user"), (cls.world.north, "department.operations.view"),
         )
 
     def setUp(self):
@@ -73,6 +74,10 @@ class DashboardEditorTests(TestCase):
     def test_preview_save_load_and_revise(self):
         self.client.force_login(self.world.olive)
         call_command("seed_collector_config", org_node_id=self.world.north.pk, verbosity=0)
+        assign_integration_department(
+            actor=self.world.olive, tenant=self.world.acme,
+            integration_key="websites", code="operations",
+        )
         connection = MagicMock()
         cursor = connection.cursor.return_value.__enter__.return_value
         now = timezone.now()

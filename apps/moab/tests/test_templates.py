@@ -194,6 +194,12 @@ class TemplateTests(TestCase):
         self.assertEqual(listed.json()["templates"], [])
 
     def test_a_granted_viewer_gets_the_layout_and_only_their_own_rows(self):
+        with connections["default"].cursor() as cursor:
+            cursor.execute("""
+                INSERT INTO collector_integration
+                    (integration_key, enabled, org_node_id, rbac_domain, department_tenant_id, department_code)
+                VALUES ('websites', true, %s, 'operations', %s, 'operations')
+            """, (self.world.north.pk, self.world.acme.pk))
         pin = self.save()
         self.client.force_login(self.viewer)
         page = self.client.get("/monitor/analytics/", HTTP_HOST=HOST)

@@ -40,7 +40,9 @@
 #scope-card .src img, #scope-card .src .mono, #scope-card .src .doc-icon, #scope-card .view-marks > :is(img, .mono, .doc-icon) { width:24px; height:24px; }
 .ctx-tile { position:relative; flex:none; box-sizing:border-box; width:10rem; max-width:100%; min-height:2.75rem; margin:0; padding:.4rem 2rem; display:flex; align-items:center; justify-content:center; text-align:center; border:var(--context-border) solid transparent; border-radius:var(--context-radius); background:var(--ctx-fill); color:var(--ctx-ink); font-size:var(--type-14); line-height:var(--leading-14); }
 .ctx-tile[data-cat="suite"] { --ctx-fill:var(--success-surface); --ctx-ink:var(--ok); padding-inline:.65rem; }
-.ctx-tile[data-cat="app"] { --ctx-fill:var(--warning-surface); --ctx-ink:var(--warn); }
+/* #271: integration tags use the Amber gold (editorial accent and selection, #205). --warn stays the status color. */
+.ctx-tile[data-cat="app"] { --ctx-app-fill:oklch(96% .04 95); --ctx-app-ink:oklch(52% .105 95); --ctx-fill:var(--ctx-app-fill); --ctx-ink:var(--ctx-app-ink); }
+:root[data-theme="dark"] .ctx-tile[data-cat="app"] { --ctx-app-fill:oklch(30% .05 95); --ctx-app-ink:oklch(86% .16 95); }
 .ctx-tile[data-cat="doc"] { --ctx-fill:var(--sel-bg); --ctx-ink:var(--blue-ink); }
 .ctx-label { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }  /* a long name is cut with an ellipsis; the tile's title carries the whole of it */
 #context-tiles .ctx-x { position:absolute; top:50%; right:.35rem; width:1.4rem; height:1.4rem; translate:0 -50%; }
@@ -324,6 +326,10 @@
   display: flex; position: absolute; left: 16px; bottom: 16px; z-index: 3;
 }
 body.board-kiosk #dock { display: none; }
+#shared-data h1 { margin: 0; }
+#shared-canvas .moab-b-picker > .moab-muted:not(.moab-b-picker-label),
+#shared-canvas .moab-control > .moab-row > .moab-muted { display: none; }
+#shared-canvas:not(:has(.moab-board)) { overflow: auto; }
 .moab-b-tsbar { fill:var(--dt-series); } .moab-b-tsbar.moab-c0, .moab-b-tsbar.moab-c1, .moab-b-tsbar.moab-c2, .moab-b-tsbar.moab-c3 { fill:var(--c); }
 .moab-b-tsfill { fill:var(--c); opacity:.18; stroke:none; } .moab-b-tsfill-one { fill:var(--dt-series); }  /* an area asked for is drawn in every theme (the decorative fill under a plain line is Showcase's alone) */
 .moab-b-legend { flex-direction:row; flex-wrap:wrap; gap:.2rem 1rem; }

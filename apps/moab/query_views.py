@@ -8,7 +8,7 @@ from django.http import Http404, JsonResponse
 from django.views.decorators.http import require_POST, require_safe
 
 from . import integrations, query_history, smart_board
-from .boards import services as boards
+from .boards import services as boards, sharing
 from .boards.models import Pin
 from .document_views import scope_for
 from .services import INTEGRATION_NAMES
@@ -232,12 +232,17 @@ def pin_create(request):
     }, status=201 if created else 200)
 
 
+def render_pin(saved, scope):
+    params, layout = boards.board_state(scope.owner_sub, saved.spec_key)
+    generation, payload, _ = _render(saved.spec, scope, params=params, layout=layout, board=True)
+    return generation, payload
+
+
 @require_safe
 def pin(request, pk):
     scope = scope_for(request.user)
     saved = _owned_pin(scope.owner_sub, pk)
-    params, layout = boards.board_state(scope.owner_sub, saved.spec_key)
-    generation, payload, _ = _render(saved.spec, scope, params=params, layout=layout, board=True)
+    generation, payload = render_pin(saved, scope)
     if generation.integration is None:
         raise Http404
     if not generation.ok:
@@ -262,6 +267,7 @@ def pin_rename(request, pk):
 def pin_remove(request, pk):
     sub = scope_for(request.user).owner_sub
     _owned_pin(sub, pk).delete()
+    sharing.revoke_removed_pins(request.user, [pk])
     return JsonResponse({"removed": pk, "pins": shelf(sub)})
 
 

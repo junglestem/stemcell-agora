@@ -8,6 +8,7 @@ from django.views.decorators.http import require_POST
 
 from apps.commondata import services as shared
 
+from .boards import sharing
 from .boards.models import Pin
 from .documents import services as documents
 from .scope import Scope
@@ -16,7 +17,7 @@ from .scope import Scope
 def scope_for(user, *, enabled_integrations_only=False):
     grants = shared.moab_read_grants(user)
     nodes = frozenset(node for domain, _, node in grants if domain == "operations")
-    keys = shared.moab_integration_keys(grants, enabled_only=enabled_integrations_only)
+    keys = shared.moab_integration_keys(grants, actor=user, enabled_only=enabled_integrations_only)
     return Scope(
         "owner" if user.is_authenticated else "anonymous",
         frozenset({"devops"}) if nodes else frozenset(),
@@ -78,5 +79,8 @@ def remove(request, pk):
         key = documents.remove(owner, pk)
         if key is None:
             raise Http404
-        removed, _ = Pin.objects.filter(owner_sub=owner, kind=Pin.INTEGRATION, sources__contains=[key]).delete()
+        pins = Pin.objects.filter(owner_sub=owner, kind=Pin.INTEGRATION, sources__contains=[key])
+        pin_ids = list(pins.select_for_update().values_list("pk", flat=True))
+        removed, _ = pins.filter(pk__in=pin_ids).delete()
+    sharing.revoke_removed_pins(request.user, pin_ids)
     return _reply(request, {"removed": key, "views_removed": removed})

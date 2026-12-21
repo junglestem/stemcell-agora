@@ -15,7 +15,7 @@ from apps.moab.boards.models import Pin
 from apps.moab.integrations.query import Condition, Query, run
 from apps.moab.read_models import staged, websites
 from apps.outbox.models import OutboxMessage
-from config.testkit import World
+from config.testkit import World, member
 
 HOST = "agora.junglestem.jstem.io"
 DOMAINS = {
@@ -94,6 +94,22 @@ class JungleSTEMPortTests(TestCase):
             ("proxmox", "cluster_member"): (
                 "0:pve", {"name": "pve", "type": "node", "online": 1},
                 [{"name": "pve", "type": "node", "online": 1}],
+            ),
+            ("prism", "alert_state"): (
+                "prometheus",
+                {"data": {"groups": [{"name": "PRISM Alerts", "folderUid": "airport", "rules": [
+                    {"uid": "rule-1", "name": "Temperature", "state": "firing", "health": "ok"},
+                ]}]}},
+                [{"uid": "rule-1", "name": "Temperature", "group": "PRISM Alerts", "folder_uid": "airport",
+                  "state": "firing", "health": "ok", "last_evaluation": None}],
+            ),
+            ("prism", "alert_history"): (
+                "rule-1:0",
+                {"data": {"values": [
+                    [1797418800000], [{"previous": "Normal", "current": "Alerting"}],
+                ]}},
+                [{"uid": "rule-1", "timestamp_ms": 1797418800000,
+                  "previous_state": "Normal", "current_state": "Alerting"}],
             ),
             ("analytics", "daily_traffic"): (
                 "123:20261216",
@@ -220,11 +236,15 @@ class JungleSTEMPortTests(TestCase):
             ])
 
     def test_drawer_omits_integration_without_domain_grant(self):
-        self.client.force_login(self.owner)
+        viewer = member(self.owner, self.world.acme, "ops@acme.example",
+                        (self.root, "agora.tenant_admin"))
+        self.client.force_login(viewer)
         operations = frozenset({("operations", "read", self.root.pk)})
         with connection.cursor() as cursor:
             cursor.execute(
-                "UPDATE collector_integration SET enabled = true WHERE integration_key = 'cpanel'"
+                """UPDATE collector_integration SET enabled = true, department_tenant_id = %s,
+                       department_code = rbac_domain WHERE integration_key IN ('cpanel', 'analytics')""",
+                (self.world.acme.pk,),
             )
         with patch.object(staged.shared, "moab_read_grants", return_value=operations):
             response = self.client.get("/monitor/analytics/", HTTP_HOST=HOST)
@@ -233,7 +253,7 @@ class JungleSTEMPortTests(TestCase):
             # other operations rows stay disabled, so the selector shows cpanel alone.
             self.assertEqual({tile["key"] for tile in response.context["selector"]["integrations"]},
                              {"cpanel"})
-            scope = document_views.scope_for(self.owner)
+            scope = document_views.scope_for(viewer)
             reader = integrations.get("analytics")
             self.assertFalse(integrations.readable(reader, scope))
             self.assertEqual(reader.read("daily_traffic", scope).rows, [])

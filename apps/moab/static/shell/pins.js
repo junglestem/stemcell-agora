@@ -123,5 +123,34 @@
     for (const control of controls) if (control.id != null && !alive.has(String(control.id))) control.set(null);
   }
 
-  window.MoabPins = { offer, mark, render, sync, remove, rename, icon: () => icon("pin-icon", PIN_PATH), subscribe: (listener) => listeners.push(listener) };
+  function share(id, heading) {
+    const details = el("details");
+    details.append(el("summary", "", "Public sharing"));
+    const form = el("div");
+    form.setAttribute("hx-get", `${pinsUrl}/${id}/share`);
+    form.setAttribute("hx-trigger", "toggle once from:closest details");
+    form.setAttribute("hx-swap", "outerHTML");
+    details.append(form);
+    heading.after(details);
+    details.addEventListener("htmx:beforeSwap", (event) => {
+      if (event.detail.xhr.status === 400) {
+        event.detail.shouldSwap = true;
+        event.detail.isError = false;
+      }
+    });
+    details.addEventListener("click", async (event) => {
+      const copy = event.target.closest("[data-copy-share]");
+      if (!copy) return;
+      const status = copy.form.querySelector('[role="status"]');
+      try {
+        await navigator.clipboard.writeText(copy.form.querySelector("input[readonly]").value);
+        status.textContent = "Link copied.";
+      } catch {
+        status.textContent = "Could not copy the link.";
+      }
+    });
+    window.htmx.process(details);
+  }
+
+  window.MoabPins = { offer, share, mark, render, sync, remove, rename, icon: () => icon("pin-icon", PIN_PATH), subscribe: (listener) => listeners.push(listener) };
 })();

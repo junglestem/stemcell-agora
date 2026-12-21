@@ -88,7 +88,6 @@ class ChromeTests(ConsoleBase):
             "tags": "Tags",
             "workflows": "Workflows",
             "rules": "Rules",
-            "partner_integrations": "Partner integrations",
             "departments": "Departments",
         }
         for name, title in placeholders.items():
@@ -294,11 +293,13 @@ class TenantLogoSidebarTests(ConsoleBase):
             {"primary": uploaded.json()["primary_hex"], "file": SimpleUploadedFile("green.png", data)},
         )
         self.assertEqual(saved.status_code, 200, saved.content)
+        self.assertEqual(saved.json()["logo"], tenancy.tenant_logo(self.w.acme))
         self.assertEqual(bytes(TenantLogo.objects.get(tenant=self.w.acme).content), data)
 
         src = None
         for path in ("/", "/settings/"):
             src = self._logo_src(self.html(self.olive_c, path))
+            self.assertEqual(src, saved.json()["logo"])
         image = self.olive_c.get(src)
         self.assertEqual(image.status_code, 200)
         self.assertEqual(image["Content-Type"], "image/png")

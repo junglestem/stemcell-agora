@@ -86,8 +86,11 @@ class LogoThemeTests(TestCase):
         self.assertNotIn("Acme Logo", self.olive.get("/settings/").content.decode())
 
         self._save_logo("#226622", (46, 140, 30, 255))
+        before = tenancy.tenant_logo(self.w.acme)
         adjusted = self.olive.post(self.record + "logo/save/", json.dumps({"primary": "#2244cc"}), content_type="application/json")
         self.assertEqual(adjusted.status_code, 200, adjusted.content)
+        self.assertEqual(adjusted.json()["logo"], before)
+        self.assertEqual(tenancy.tenant_logo(self.w.acme), before)
         self.assertEqual(LogoTheme.objects.get(tenant=self.w.acme).primary, "#2244cc")
         self.assertEqual(TenantLogo.objects.filter(tenant=self.w.acme).count(), 1)
 
@@ -163,6 +166,9 @@ class LogoThemeTests(TestCase):
         payload = png(pixel)
         saved = self.olive.post(self.record + "logo/save/", {"primary": primary, "file": SimpleUploadedFile(name, payload)})
         self.assertEqual(saved.status_code, 200, saved.content)
+        logo = tenancy.tenant_logo(self.w.acme)
+        self.assertEqual(saved.json()["logo"], logo)
+        self.assertTrue(logo.startswith("/tenant-logo/?v="))
         return payload
 
     def test_save_stores_the_logo_and_preview_does_not(self):
@@ -204,8 +210,11 @@ class LogoThemeTests(TestCase):
         self.assertEqual(served, replaced)
         self.assertNotEqual(served, other)
 
+        current = tenancy.tenant_logo(self.w.acme)
         kept = self.olive.post(self.record + "logo/save/", json.dumps({"primary": "#115533"}), content_type="application/json")
         self.assertEqual(kept.status_code, 200, kept.content)
+        self.assertEqual(kept.json()["logo"], current)
+        self.assertEqual(tenancy.tenant_logo(self.w.acme), current)
         self.assertEqual(LogoTheme.objects.get(tenant=self.w.acme).primary, "#115533")
         self.assertEqual(bytes(TenantLogo.objects.get(tenant=self.w.acme).content), replaced)
 
@@ -598,5 +607,43 @@ class LogoThemeBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
         world, _logo = self._run(scenario, prepare)
         world.acme.refresh_from_db()
         self.assertEqual(world.acme.theme, "junglestem")
+        self.assertFalse(LogoTheme.objects.filter(tenant=world.acme).exists())
+        self.assertFalse(TenantLogo.objects.filter(tenant=world.acme).exists())
+
+    def test_save_replace_and_remove_refresh_the_sidebar_logo_without_a_reload(self):
+        """The company page updates .shell-tenant-logo from the save and remove responses. The document stays put."""
+
+        def scenario(page, expect):
+            expect(page.locator(".shell-tenant-logo")).to_have_count(0)
+            page.evaluate("() => { window.__stay = 1; }")
+            with page.expect_response(lambda response: response.request.method == "POST" and response.url.endswith("/logo/save/")) as saved:
+                page.locator("#logo-save").click()
+            first = saved.value.json()["logo"]
+            self.assertTrue(first.startswith("/tenant-logo/?v="))
+            image = page.locator(".shell-tenant-logo img")
+            expect(image).to_be_visible()
+            expect(image).to_have_attribute("alt", "Acme logo")
+            self.assertIn(first, image.get_attribute("src"))
+
+            page.locator("#logo-input").set_input_files({"name": "blue.png", "mimeType": "image/png", "buffer": png((20, 80, 180, 255))})
+            expect(page.locator("#logo-results li")).to_have_class("upload-ok")
+            expect(page.locator("#logo-save")).to_be_enabled()
+            self.assertIn(first, image.get_attribute("src"))
+            with page.expect_response(lambda response: response.request.method == "POST" and response.url.endswith("/logo/save/")) as replaced:
+                page.locator("#logo-save").click()
+            second = replaced.value.json()["logo"]
+            self.assertTrue(second.startswith("/tenant-logo/?v="))
+            self.assertNotEqual(second, first)
+            expect(image).to_be_visible()
+            self.assertIn(second, image.get_attribute("src"))
+            self.assertNotIn(first, image.get_attribute("src"))
+
+            with page.expect_response(lambda response: response.request.method == "POST" and response.url.endswith("/logo/remove/")) as removed:
+                page.locator("#logo-remove").click()
+            self.assertTrue(removed.value.json()["removed"])
+            expect(page.locator(".shell-tenant-logo")).to_have_count(0)
+            self.assertEqual(page.evaluate("() => window.__stay"), 1)
+
+        world, _logo = self._run(scenario)
         self.assertFalse(LogoTheme.objects.filter(tenant=world.acme).exists())
         self.assertFalse(TenantLogo.objects.filter(tenant=world.acme).exists())

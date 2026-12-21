@@ -12,7 +12,7 @@ SCHEMA_ROLES = {
     "people": {"agora_app", "moab_ro"},
     "moab_local": {"moab_app"},
     "canopy_local": {"canopy_app"},
-    "collector_secret": {"agora_collector"},
+    "collector_secret": {"agora_app", "agora_collector"},
 }
 PATHS = {
     "agora_app": "public, operational, financial, people",
@@ -25,14 +25,14 @@ PATHS = {
 }
 
 KERNEL = """
-    access_grant accounts_user accounts_membership accounts_resetcode
+    access_grant moab_pinnedviewshare accounts_user accounts_membership accounts_resetcode
     auth_group auth_group_permissions auth_permission django_content_type django_session
     oauth2_provider_accesstoken oauth2_provider_application oauth2_provider_grant
     oauth2_provider_idtoken oauth2_provider_refreshtoken oauth2_provider_devicegrant breakglass_breakglassaccount
     core_loginattempt core_logotheme core_tenantlogo locations_location logs_logentry
     notifications_notificationevent notifications_notificationoptin
     oidc_clientprofile outbox_outboxmessage
-    rules_decisiondefinition tenancy_orgnode tenancy_tenant units_container units_pattern units_unit
+    rules_decisiondefinition tenant_department tenancy_orgnode tenancy_tenant units_container units_pattern units_unit
     workflow_processdefinition workflow_processinstance
 """.split()
 AUDIT = "access_auditentry breakglass_breakglassevent workflow_advancereceipt tenancy_tenantsettingversion".split()
@@ -92,9 +92,14 @@ def relation_grants(table):
     if table == "collector_integration":
         give("agora_app", *DML)
         give("agora_collector", "SELECT")
+    if table == "collector_credential":
+        give("agora_app", "SELECT", "INSERT", "UPDATE")
+        give("agora_collector", "SELECT", "INSERT", "DELETE")
     if table == "collector_capture_stat":
         give("agora_app", "SELECT", "INSERT", "UPDATE")
         give("agora_collector", *DML)
+    if table == "collector_secret.oauth_token":
+        give("agora_app", "INSERT")
     if table in FACTS + COLLECTOR_STATE + ["registry_device_seen", "collector_secret.oauth_token"]:
         give("agora_collector", *DML)
     if table in REGISTRY + CREDENTIALS + ["control_endpoint", "control_command"]:
@@ -192,6 +197,7 @@ def apply_grants(connection):
         cursor.execute("GRANT SELECT ON TABLE public.django_migrations TO " + ", ".join(MIGRATION_CHECK_ROLES))
         for role, columns in COMMAND_UPDATES.items():
             cursor.execute(f"GRANT UPDATE ({', '.join(sorted(columns))}) ON public.control_command TO {role}")
+        cursor.execute("GRANT SELECT (integration_key) ON collector_secret.oauth_token TO agora_app")
         # Keep ownership for DDL while stripping the owner's ordinary secret-read privileges.
         cursor.execute("REVOKE ALL ON TABLE collector_secret.oauth_token FROM agora_migrate")
         cursor.execute("REVOKE ALL ON SCHEMA collector_secret FROM agora_migrate")
@@ -261,7 +267,7 @@ def verify_catalog(connection):
         required = {
             *KERNEL, *AUDIT, *REGISTRY, *CREDENTIALS, *CONTACTS, *FACTS, *COLLECTOR_STATE, *VIEWS,
             "django_migrations", "registry_device_seen", "collector_integration", "collector_capture_stat",
-            "collector_secret.oauth_token",
+            "collector_secret.oauth_token", "collector_credential",
             "telemetry_measurement", "control_endpoint", "control_command", "control_command_audit",
         }
         require(required <= names, f"Missing relations: {sorted(required - names)}")
@@ -312,6 +318,8 @@ def verify_columns(cursor, role, oid, key, table_privileges):
     """, (list(COLUMN_PRIVILEGES), oid, role))
     actual = {(column, privilege) for column, privilege in cursor.fetchall() if privilege not in table_privileges}
     expected = {(column, "UPDATE") for column in COMMAND_UPDATES.get(role, ())} if key == "control_command" else set()
+    if key == "collector_secret.oauth_token" and role == "agora_app":
+        expected.add(("integration_key", "SELECT"))
     require(actual == expected, f"Unexpected column ACL: {role} on {key}: {actual}")
 
 

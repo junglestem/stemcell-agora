@@ -18,9 +18,27 @@ KEY = "websites"
 STATES = ("up", "responding", "down")
 LEVEL_STATES = (*STATES, "unknown")
 HISTORY_DAYS = 3
+PROBE_FIELDS = (
+    integrations.Field("state", "enum", "Health of this probe level.", values=LEVEL_STATES),
+    integrations.Field("latency_ms", "integer", "Probe duration in milliseconds, when measured."),
+    integrations.Field("detail", "string", "The probe's one-line account of the result."),
+)
+PROBE_EXTRAS = {
+    "dns": (),
+    "tls": (integrations.Field("cert_days_left", "integer", "Days remaining on the TLS certificate at probe time."),),
+    "app": (integrations.Field("content_length", "integer", "Size in bytes of the HTML response, when supplied."),),
+}
 
 SCHEMA = integrations.Schema(
     entities=(
+        *(
+            integrations.Entity(
+                f"{level}_status", f"Latest {level.upper()} probe result per watched website.",
+                (integrations.Field("site", "string", "The watched website's public hostname."),
+                 *PROBE_FIELDS, *fields),
+            )
+            for level, fields in PROBE_EXTRAS.items()
+        ),
         integrations.Entity(
             "http_status", "One row per watched website: the HTTP level of its health, from the most recent probe: does the site answer, with what status and how fast.",
             (
@@ -65,18 +83,23 @@ SCHEMA = integrations.Schema(
         ),
     ),
     relationships=(
+        *(
+            integrations.Relationship(f"{level}_status.site", "verdict.site", "The same watched website.")
+            for level in PROBE_EXTRAS
+        ),
         integrations.Relationship("http_status.site", "verdict.site", "The same website: rows of http_status, verdict, http_latency and http_latency_history with an equal site describe one website."),
         integrations.Relationship("http_status.site", "http_latency.site", "The same website, as above."),
         integrations.Relationship("http_latency.site", "http_latency_history.site", "The same website: http_latency is the latest probe, http_latency_history every probe."),
     ),
     notes=(
-        "Staged for each website: a snapshot of its latest probe (http_status, verdict, http_latency) and a timestamped history of the HTTP level's probes (http_latency_history: latency and state, one row per probe). The snapshot is not a live check, and each answer shows how old the data is. Sites are probed every five minutes.",
+        "Staged for each website: a snapshot of its latest probe (dns_status, tls_status, http_status, app_status, verdict, http_latency) and a timestamped history of the HTTP level's probes (http_latency_history: latency and state, one row per probe). The snapshot is not a live check, and each answer shows how old the data is. Sites are probed every five minutes.",
         f"This history read covers the last {HISTORY_DAYS} days: a question reaching back further is answered only from those {HISTORY_DAYS} days, so say so.",
-        "Trends, ping time over time and HTTP uptime over a period are answerable from http_latency_history; for a long stretch use the limit and order rather than expecting a row per minute. Only the HTTP level has a history: DNS, TLS and application are answerable only as their latest states on the verdict entity.",
-        "Not staged, so not answerable: certificate expiry dates, page content, a history of the DNS, TLS or application level or of the overall verdict, past incident write-ups, and any website that is not on the watched list.",
+        "Trends, ping time over time and HTTP uptime over a period are answerable from http_latency_history; for a long stretch use the limit and order rather than expecting a row per minute. Use dns_status, tls_status and app_status for the latest standalone probes.",
+        "Not staged, so not answerable: absolute certificate expiry dates, page content, a history of the DNS, TLS or application level or of the overall verdict, past incident write-ups, and any website that is not on the watched list.",
     ),
 )
 
+PROBE_DATASETS = {f"{level}_status": level for level in PROBE_EXTRAS}
 STAGED_KEYS = {
     "http_status": {"state": "state", "up": "up", "responding": "responding", "latency_ms": "latency_ms", "detail": "detail", "status_code": "status_code"},
     "verdict": {"state": "state", "failing_level": "failing_level", "latency_ms": "latency_ms", "disagreement": "disagreement", "levels": None},
@@ -86,6 +109,14 @@ STAGED_KEYS = {
 
 def _row(entity: str, site: site_table.Site, value: dict) -> dict:
     name = site.name
+    if entity in PROBE_DATASETS:
+        fields = (*PROBE_FIELDS, *PROBE_EXTRAS[PROBE_DATASETS[entity]])
+        row = {"site": name}
+        for field in fields:
+            scalar = value.get(field.name)
+            expected = int if field.type == "integer" else str
+            row[field.name] = scalar if type(scalar) is expected else None
+        return row
     if entity == "http_status":
         return {"site": name, **{field: value.get(key) for key, field in STAGED_KEYS[entity].items() if field}}
     if entity == "verdict":
@@ -99,11 +130,12 @@ def _row(entity: str, site: site_table.Site, value: dict) -> dict:
 
 
 def readable(scope):
-    return "moab_ro" in connections and bool(scope.operations_read_nodes)
+    return ("moab_ro" in connections and "websites" in scope.integration_keys
+            and bool(scope.operations_read_nodes))
 
 
 def read(entity, scope):
-    dataset = "verdict" if entity == "verdict" else "http"
+    dataset = PROBE_DATASETS.get(entity, "verdict" if entity == "verdict" else "http")
     if not readable(scope):
         return integrations.EntityRead([], unavailable("websites", dataset, "Websites is not available."))
     try:

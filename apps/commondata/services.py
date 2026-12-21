@@ -20,6 +20,8 @@ from apps.commondata.capture_health import (
     note_staged_read,
     set_capture_mode,
 )
+from apps.commondata.collector.vault import VaultError
+from apps.commondata.partner_integrations import PartnerError, change_partner, partner_catalog
 from apps.tenancy import services as tenancy
 
 
@@ -122,27 +124,29 @@ def moab_read_grants(actor):
                      if verb == "read" and node in nodes)
 
 
-def moab_integration_keys(grants, *, enabled_only=False):
+def moab_integration_keys(grants, *, actor, enabled_only=False):
     """Read only catalog metadata, filtered by the viewer's D6 read units."""
     tenant = tenancy.deployment_tenant()
     if not tenant or not tenant.is_active:
         return frozenset()
     nodes = {node for node, _, owner in tenancy.active_graph() if owner == tenant.pk}
+    owner = actor.is_authenticated and actor.is_active and access.is_owner(actor, tenant)
     with connections[settings.AGORA_DB_ALIAS].cursor() as cursor:
         cursor.execute("""
             SELECT integration_key, org_node_id, public.fact_domain_key(rbac_domain)
             FROM public.collector_integration
             WHERE org_node_id = ANY(%s::uuid[]) AND (enabled OR NOT %s)
-        """, (list(nodes), enabled_only))
+              AND (%s OR department_tenant_id = %s)
+        """, (list(nodes), enabled_only, owner, tenant.pk))
         return frozenset(
             key for key, node, domain in cursor.fetchall()
-            if (domain, "read", node) in grants
+            if owner or (domain, "read", node) in grants
         )
 
 
 def moab_website_facts(*, dataset, since, read_nodes):
     """Read the deployment's Website facts through the dedicated shared role."""
-    if dataset not in {"http", "verdict"} or "moab_ro" not in connections:
+    if dataset not in {"dns", "tls", "http", "app", "verdict"} or "moab_ro" not in connections:
         return []
     tenant = tenancy.deployment_tenant()
     if tenant is None or not tenant.is_active:

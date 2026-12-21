@@ -3,6 +3,17 @@
 actually writes. An empty field stays None, as it is staged (a site that did not answer has no status code; a failing level is empty when every level is up)."""
 
 SAMPLE = {
+    "dns_status": (
+        {"site": "example-shop.test", "state": "up", "latency_ms": 6, "detail": "resolves to 1 address(es)"},
+    ),
+    "tls_status": (
+        {"site": "example-shop.test", "state": "up", "latency_ms": 37,
+         "detail": "certificate valid for 45 more days", "cert_days_left": 45},
+    ),
+    "app_status": (
+        {"site": "example-shop.test", "state": "up", "latency_ms": None,
+         "detail": "HTML page returned", "content_length": 1200},
+    ),
     "http_status": (
         {"site": "example-shop.test", "state": "up", "up": True, "responding": True, "latency_ms": 120, "detail": "status 200", "status_code": 200},
         {"site": "example-blog.test", "state": "responding", "up": False, "responding": True, "latency_ms": 90, "detail": "answered with status 503", "status_code": 503},

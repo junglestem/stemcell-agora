@@ -27,6 +27,7 @@ class RenderBlueprintStubTests(SimpleTestCase):
 
     def test_web_serves_core_and_checks_health(self):
         self.assertIn("startCommand: python manage.py migrate --check --database agora_app && gunicorn config.wsgi:application --bind 0.0.0.0:$PORT", CODE)
+        self.assertIn("--logger-class config.sharelog.ShareLogger", service_block("agora-web"))
         self.assertIn("healthCheckPath: /healthz", CODE)
         self.assertIn('autoDeployTrigger: "off"', service_block("agora-web"))
         self.assertRegex(CODE, r"- key: AGORA_APP_DATABASE_URL\n\s+sync: false")

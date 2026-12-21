@@ -21,7 +21,7 @@ class AgoraDatabaseBoundary:
             allowed = {"agora_app"}
             path = request.path_info
             moab_path = path.startswith((
-                "/orient/", "/monitor/analytics/", "/monitor/pinned-views/", "/help/moab/", "/settings/moab/",
+                "/orient/", "/monitor/analytics/", "/monitor/pinned-views/", "/s/", "/help/moab/", "/settings/moab/",
             ))
             if moab_path:
                 allowed.update({"moab_app", "moab_ro"})

@@ -24,12 +24,14 @@ SURFACES = {
         "traffic_source": ("traffic_source", "property_id source:dimensions.sessionSource medium:dimensions.sessionMedium sessions:i:metrics.sessions"),
     },
     "cpanel": {
+        "domain_detail": ("domain_detail", "domain domain_type"),
         "hosted_domain": ("domain", "name kind"),
         "dns_record": ("dns_record", "domain type name value ttl:i priority:i"),
         "ssl_cert": ("ssl_cert", "domain issuer expires days_to_expiry:i expiry_window"),
         "account_usage": ("account_usage", "id usage:n maximum:n"),
     },
     "github": {
+        "workflow_job": ("workflow_job", "id:i run_id:i name workflow_name head_sha status conclusion started_at completed_at"),
         "repository": ("repository", "name full_name description default_branch private:b"),
         "pull": ("pull", "number:i title state created_at merged_at"),
         "open_count": ("open_count", "number:i"),
@@ -41,25 +43,35 @@ SURFACES = {
         "dns_record": ("dns_record", "name type data ttl:i"),
     },
     "homeassistant": {
+        "config": ("config", "location_name version time_zone state length_unit:unit_system.length"),
         "state": ("state", "entity_id state name:attributes.friendly_name unit:attributes.unit_of_measurement last_changed"),
     },
     "nodered": {
+        "settings": ("settings", "version http_node_root:httpNodeRoot"),
+        "flows_state": ("flows_state", "state"),
+        "diagnostics": ("diagnostics", "runtime_version:runtime.version node_version:nodejs.version platform:os.platform architecture:os.arch"),
         "flow_node": ("flow_node", "id type name label flow:z disabled:b"),
         "flows_revision": ("flows_revision", "revision:rev"),
     },
     "plaid": {
+        "item": ("item", "item_id institution_id consent_expiration_time update_type error_code:error.error_code"),
         "account": ("account", "account_id name type subtype current:n:balances.current available:n:balances.available currency:balances.iso_currency_code"),
         "transaction": ("transaction", "transaction_id account_id name date amount:n pending:b currency:iso_currency_code"),
     },
     "porkbun": {
+        "dns_access": ("dns_access", "domain api_access:b"),
         "domain": ("domain", "domain status expiry_date:expireDate"),
         "dns_record": ("dns_record", "name type content ttl:i"),
     },
     "prism": {
+        "alert_state": ("grafana_states", "uid name group folder_uid state health last_evaluation:lastEvaluation"),
+        "alert_history": ("grafana_history", "uid timestamp_ms:i previous_state:previous current_state:current"),
         "sensor_reading": ("prism_sensor", "device field value:n time"),
         "alert_rule": ("grafana_rules", "uid title condition"),
     },
     "proxmox": {
+        "node_status": ("node_status", "cpu:n uptime:i memory_used:i:memory.used memory_total:i:memory.total swap_used:i:swap.used swap_total:i:swap.total"),
+        "task": ("tasks", "node type status start_time:i:starttime end_time:i:endtime"),
         "cluster_member": ("cluster_status", "name type online:i"),
         "virtual_machine": ("qemu", "vmid:i name status cpu:n mem:i maxmem:i"),
         "container": ("lxc", "vmid:i name status cpu:n mem:i maxmem:i"),
@@ -75,6 +87,8 @@ SURFACES = {
         "deploy": ("deploy", "id status created_at:createdAt finished_at:finishedAt commit:commit.id"),
     },
     "square": {
+        "customer": ("customers", "id given_name family_name company_name created_at updated_at"),
+        "bank_account": ("bank_accounts", "id bank_name account_type currency country status creditable:b debitable:b"),
         "payment": ("payments", "id status location_id created_at amount_minor:i:amount_money.amount currency:amount_money.currency"),
         "order": ("orders", "id state location_id created_at total_minor:i:total_money.amount currency:total_money.currency"),
         "subscription": ("subscriptions", "id status location_id start_date"),
@@ -84,6 +98,52 @@ SURFACES = {
         "site": ("site", "id name"),
         "device": ("device", "id name model state"),
         "client": ("client", "id name type"),
+        "device_detail": ("device_detail", "id name model state firmware_version:firmwareVersion"),
+        "device_statistics": ("device_statistics", "uptime_seconds:i:uptimeSec cpu_utilization:n:cpuUtilizationPct memory_utilization:n:memoryUtilizationPct"),
+        "site_status": ("stat_sites", "id:_id name description:desc"),
+        "site_health": ("stat_health", "subsystem status gateways:i:num_gw access_points:i:num_ap users:i:num_user guests:i:num_guest"),
+        "system_info": ("stat_sysinfo", "hostname version uptime:i"),
+        "network": ("rest_networkconf", "id:_id name purpose enabled:b vlan:i"),
+        "wireless_network": ("rest_wlanconf", "id:_id name enabled:b"),
+        "port_profile": ("list_portconf", "id:_id name"),
+        "device_basic": ("stat_device-basic", "id:_id name model type"),
+        "known_client": ("stat_alluser", "id:_id name hostname first_seen:i last_seen:i"),
+        "guest": ("stat_guest", "id:_id name hostname start:i end:i"),
+        "user": ("list_user", "id:_id name hostname"),
+        "session": ("stat_session", "id:_id start:i end:i bytes:n"),
+        "authorization": ("stat_authorization", "id:_id start:i end:i"),
+        "event": ("stat_event", "id:_id key message:msg time:i"),
+        "alarm": ("list_alarm", "id:_id key message:msg time:i archived:b"),
+        "alarm_count": ("cnt_alarm", "count:i"),
+        "intrusion_event": ("stat_ips_event", "id:_id key time:i"),
+        "rogue_access_point": ("stat_rogueap", "id:_id ssid channel:i"),
+        "known_rogue_access_point": ("rest_rogueknown", "id:_id ssid"),
+        "current_channel": ("stat_current-channel", "channel:i frequency:i"),
+        "country_code": ("stat_ccode", "code name"),
+        "traffic_category": ("stat_dpi", "category:cat application:app tx_bytes:n rx_bytes:n"),
+        "site_traffic_category": ("stat_sitedpi", "category:cat application:app tx_bytes:n rx_bytes:n"),
+        "dashboard_status": ("stat_dashboard", "subsystem status"),
+        "speed_test": ("stat_report_archive.speedtest", "time:i download:n:xput_download upload:n:xput_upload latency:n"),
+        "firewall_rule": ("rest_firewallrule", "id:_id name enabled:b action"),
+        "firewall_group": ("rest_firewallgroup", "id:_id name type:group_type"),
+        "route": ("rest_routing", "id:_id name enabled:b type"),
+        "port_forward": ("rest_portforward", "id:_id name enabled:b"),
+        "port_forward_list": ("list_portforward", "id:_id name enabled:b"),
+        "port_forward_status": ("stat_portforward", "id:_id name enabled:b"),
+        "dynamic_dns": ("rest_dynamicdns", "id:_id service"),
+        "tag": ("rest_tag", "id:_id name"),
+        "user_group_list": ("list_usergroup", "id:_id name"),
+        "wireless_group": ("list_wlangroup", "id:_id name"),
+        "extension": ("list_extension", "id:_id name"),
+        "user_group": ("rest_usergroup", "id:_id name"),
+        "voucher": ("stat_voucher", "id:_id status duration:i"),
+        "payment": ("stat_payment", "id:_id status amount:n currency"),
+        "firmware_update": ("stat_fwupdate_latest-version", "model version"),
+        **{
+            f"{period}_{entity}_report": (f"stat_report_{dataset_period}.{suffix}", "time:i bytes:n tx_bytes:n rx_bytes:n")
+            for period, dataset_period in (("five_minute", "5minutes"), ("hourly", "hourly"), ("daily", "daily"), ("monthly", "monthly"))
+            for entity, suffix in (("site", "site"), ("access_point", "ap"), ("client", "user"), ("gateway", "gw"))
+        },
     },
 }
 DOMAINS = {"analytics": "sales_marketing", "plaid": "finance", "quickbooks": "finance", "square": "finance"}
@@ -94,6 +154,24 @@ SCHEMA_NOTES = {
         "Filter source_record by the repository slug (the name without the owner) for either count. "
         "In a StatTile or Kpi, use sum on the numeric field, never count the rows. "
         "Use pull for individual PR details. It includes retained historical PRs and cannot answer either count.",
+    ),
+    "porkbun": (
+        "Each dns_access row identifies a zone whose DNS API access was disabled when collected.",
+    ),
+    "prism": (
+        "Use alert_state for the latest Grafana alert rules' states and alert_history for their recorded transitions.",
+        "In alert_history, timestamp_ms is the transition time in milliseconds since the Unix epoch.",
+    ),
+    "proxmox": (
+        "In node_status, source_record is the node name, uptime is in seconds, and memory and swap amounts are in bytes.",
+        "Task rows are recent backup jobs. Their start_time and end_time are seconds since the Unix epoch.",
+    ),
+    "unifi_home": (
+        "Site health rows are per subsystem and carry status and available device and client counts. "
+        "Device rows are the inventory with normalized connection state. Alarm rows are individual "
+        "alarms with a key, message, timestamp, and archived flag where supplied.",
+        "Dataset availability varies by controller and API. Device detail and device statistics are "
+        "from the integration API. Site health, alarms, and reports are from the classic API.",
     ),
     "homeassistant": (
         "Device-related readings are represented by state rows, one per Home Assistant entity. "
@@ -134,17 +212,23 @@ def _readable(key, scope):
 
 
 def _payload_rows(key, dataset, record, payload, now):
-    if key == "unifi_home" and dataset == "device" and isinstance(payload, dict):
-        # Both UniFi APIs stage raw device records under the same dataset.
-        state = _value(payload, "state", "string")
-        if state is not None:
-            state = state.strip().lower()
-            state = {"0": "offline", "1": "online"}.get(state, state)
-        return ({**payload, "id": payload.get("id") or payload.get("_id"), "state": state},)
+    if key == "unifi_home" and dataset in {"site", "device", "device_detail", "client"} and isinstance(payload, dict):
+        # Classic and integration API records use different identifiers.
+        row = {**payload, "id": payload.get("id") or payload.get("_id")}
+        if dataset in {"device", "device_detail"}:
+            state = _value(payload, "state", "string")
+            if state is not None:
+                state = state.strip().lower()
+                row["state"] = {"0": "offline", "1": "online"}.get(state, state)
+        return (row,)
     if key == "cpanel" and dataset == "dns_record":
         return cpanel.dns_rows(record, payload)
     if key == "cpanel" and dataset == "ssl_cert":
         return cpanel.cert_rows(payload, now.date())
+    if key == "prism" and dataset == "grafana_states":
+        return _grafana_state_rows(payload)
+    if key == "prism" and dataset == "grafana_history":
+        return _grafana_history_rows(record, payload)
     if dataset != "grafana_rules":
         return (payload,)
     if isinstance(payload, list):
@@ -155,6 +239,36 @@ def _payload_rows(key, dataset, record, payload, now):
         for rule in (group.get("rules") or ())
         if isinstance(rule, dict) and isinstance(rule.get("grafana_alert"), dict)
     )
+
+
+def _grafana_state_rows(payload):
+    data = payload.get("data") if isinstance(payload, dict) else None
+    groups = data.get("groups") if isinstance(data, dict) else None
+    for group in groups if isinstance(groups, list) else ():
+        rules = group.get("rules") if isinstance(group, dict) else None
+        for rule in rules if isinstance(rules, list) else ():
+            if isinstance(rule, dict):
+                yield {
+                    **rule, "group": group.get("name"),
+                    "folder_uid": rule.get("folderUid") or group.get("folderUid"),
+                }
+
+
+def _grafana_history_rows(record, payload):
+    data = payload.get("data") if isinstance(payload, dict) else None
+    columns = data.get("values") if isinstance(data, dict) else None
+    if not isinstance(columns, list) or len(columns) < 2:
+        return
+    timestamps, transitions = columns[:2]
+    if not isinstance(timestamps, list) or not isinstance(transitions, list):
+        return
+    uid = record.rsplit(":", 1)[0]
+    for timestamp, transition in zip(timestamps, transitions):
+        if type(timestamp) in (int, float) and isinstance(transition, dict):
+            yield {
+                "uid": uid, "timestamp_ms": timestamp,
+                "previous": transition.get("previous"), "current": transition.get("current"),
+            }
 
 
 def _stored(key, dataset, scope):
@@ -195,7 +309,7 @@ def _project(key, entity, scope, name, dataset):
     staged = max(staged for _, _, staged, _ in records)
     publication = shared.moab_publication(key)
     return integrations.EntityRead(rows, settled_source(
-        key, dataset, outcome="matched", observed_at=staged.isoformat(), staged_at=staged.isoformat(),
+        key, dataset, outcome="matched" if rows else "zero", observed_at=staged.isoformat(), staged_at=staged.isoformat(),
         age_seconds=max(0, int((now - staged).total_seconds())),
         cadence_seconds=publication["cadence_seconds"],
     ))

@@ -107,33 +107,28 @@ def _staged():
     return staged, problems
 
 
-def _schema_exposure():
-    """Datasets bound to an entity that is actually on the registered schema.
-
-    Websites keeps its own schema. A dataset counts only when one of that
-    schema's entities maps to it. Removing the entity drops the dataset even
-    if the mapping table still names it.
-    """
-    from apps.moab import integrations
+def entity_datasets(integration):
+    """Map registered entities to their collector dataset, if bound."""
     from apps.moab.read_models.staged import PROJECTIONS
     from apps.moab.read_models.websites import DATASET_OF, KEY as WEBSITES
+
+    if integration.key == WEBSITES:
+        return {entity.name: DATASET_OF.get(entity.name) for entity in integration.schema.entities}
+    book = PROJECTIONS.get(integration.key, {})
+    return {entity.name: book.get(entity.name, (None,))[0] for entity in integration.schema.entities}
+
+
+def _schema_exposure():
+    from apps.moab import integrations
 
     exposed = {}
     unmapped = []
     for integration in integrations.catalog():
         datasets = set()
-        book = None if integration.key == WEBSITES else PROJECTIONS.get(integration.key)
-        for entity in integration.schema.entities:
-            if integration.key == WEBSITES:
-                dataset = DATASET_OF.get(entity.name)
-            elif book is not None:
-                binding = book.get(entity.name)
-                dataset = binding[0] if binding else None
-            else:
-                dataset = None
-            if not dataset:
-                unmapped.append((integration.key, entity.name))
-            else:
+        for entity, dataset in entity_datasets(integration).items():
+            if dataset:
                 datasets.add(dataset)
+            else:
+                unmapped.append((integration.key, entity))
         exposed[integration.key] = datasets
     return exposed, unmapped

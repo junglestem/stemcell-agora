@@ -16,7 +16,7 @@ from psycopg.types.json import Jsonb
 from apps.commondata.collector.pollers import REGISTRY, prism, unifi_home
 from apps.commondata.collector.stage import Record, stage_records
 from apps.commondata.tests.test_collector_pollers import run
-from apps.commondata.services import assign_integration_department
+from apps.commondata.services import assign_integration_department, collector_datasets
 from apps.moab import document_views, integrations
 from apps.moab.components import descriptors, lang
 from apps.moab.components.composition import violations
@@ -29,6 +29,8 @@ from apps.moab.scope import Scope
 from apps.moab.documents.services import upload
 from apps.moab.query_views import SALT
 from apps.moab.read_models import staged, websites
+from apps.moab.read_models.exposure import EXCLUSIONS, entity_datasets, exposure_problems
+from apps.moab.read_models.outcomes import SCOPED_BINDINGS
 from config.testkit import PASSWORD, World, member
 
 HOST = "agora.junglestem.jstem.io"
@@ -556,7 +558,7 @@ class AskReadTests(TestCase):
                 self.assertEqual(seen, {"policy": 2, "literal": 0} if enabled else {"policy": 0, "literal": 2})
                 self.assertEqual(answers[0]["lang"], answers[1]["lang"])
 
-    def test_exposure_gaps_bind_collector_records_in_fresh_asks_in_both_modes(self):
+    def _collector_fixture_cases(self):
         cases = []
         for key, credentials, settings, scope, responses, bindings in EXPOSURE_CASES:
             def handler(method, url, kwargs):
@@ -579,6 +581,83 @@ class AskReadTests(TestCase):
             "app_status": ("app", {"state": "up", "content_length": 1200}),
         }))
 
+        return cases
+
+    def test_catalog_integrations_show_data_in_both_modes(self):
+        self.assertEqual(exposure_problems(), [])
+        fixtures = {key: (scope, records) for key, scope, records, _ in self._collector_fixture_cases()}
+        asks = {}
+        for key, datasets in sorted(collector_datasets().items()):
+            included = datasets - {dataset for (owner, dataset) in EXCLUSIONS if owner == key}
+            if not included:
+                continue
+            with self.subTest(integration=key):
+                integration = integrations.get(key)
+                self.assertIsNotNone(integration)
+                entities = {
+                    name: dataset for name, dataset in entity_datasets(integration).items()
+                    if dataset in included
+                }
+                self.assertTrue(entities, "No exposed datasets")
+                scope, records = fixtures.get(key, ({}, []))
+                settled = {record.dataset for record in records if record.state == "settled"}
+                candidates = {name: dataset for name, dataset in entities.items() if dataset in settled}
+                if not candidates:
+                    # A minimal settled fact exercises the same collector storage and
+                    # registered read binding when the richer poll fixture is absent.
+                    dimension = SCOPED_BINDINGS.get(key)
+                    identity = {dimension: "fixture"} if dimension else {}
+                    scope = {name: [value] for name, value in identity.items()}
+                    entity, dataset = next(iter(entities.items()))
+                    records = [Record(dataset, "fixture", {}, scope=identity)]
+                else:
+                    entity = next(iter(candidates))
+                _stage(key, records, scope)
+                field = integration.schema.entity(entity).fields[0].name
+                _, reply = self._exposure_ask(entity, [field])
+                reply["interpretation"] = "Show data"
+                asks[key] = reply
+
+        policy = "Prefer a concise overview."
+        response = self.client.post(
+            "/monitor/analytics/smart-board-policy", {"text": policy}, HTTP_HOST=HOST,
+        )
+        self.assertLess(response.status_code, 400)
+        for enabled in (False, True):
+            preference = self.client.post(
+                "/settings/moab/preferences", {"values": {"smart_board": enabled}},
+                content_type="application/json", HTTP_HOST=HOST,
+            )
+            self.assertEqual(preference.status_code, 200)
+            for key, reply in asks.items():
+                with self.subTest(integration=key, mode="Smart Board ON" if enabled else "Smart Board OFF"):
+                    observed_policies = set()
+
+                    def complete(messages):
+                        system = messages[0]["content"]
+                        assisted = policy in system
+                        observed_policies.add(assisted)
+                        if not assisted:
+                            self.assertIn("Follow the user's query literally", system)
+                        model_reply = reply
+                        if assisted and key == "plaid":
+                            # Model #301's over-narrowed assisted answer. The
+                            # literal ask still reads the staged Plaid item.
+                            query = dict(reply["queries"][0], where=[
+                                {"field": "item_id", "op": "eq", "value": "unmatched-item"},
+                            ])
+                            model_reply = dict(reply, queries=[query])
+                        return Completion(json.dumps(model_reply), "test/model", 0, 0, 0, None)
+
+                    response = self._ask("Show data", key, reply, complete=complete)
+                    self.assertEqual(response.status_code, 200, response.content)
+                    answer = response.json()
+                    self.assertEqual(answer["outcome"], "matched", answer)
+                    self.assertTrue(answer["datasets"]["results"]["rows"], answer)
+                    self.assertIn(enabled, observed_policies)
+
+    def test_exposure_gaps_bind_collector_records_in_fresh_asks_in_both_modes(self):
+        cases = self._collector_fixture_cases()
         for key, scope, records, bindings in cases:
             surface = websites.PROBE_DATASETS if key == "websites" else {
                 entity: dataset for entity, (dataset, _) in staged.SURFACES[key].items()

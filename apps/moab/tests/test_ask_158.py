@@ -4,6 +4,7 @@ from datetime import timedelta
 from io import StringIO
 from pathlib import Path
 from unittest.mock import patch
+from urllib.parse import urlsplit
 
 from django.core import signing
 from django.core.management import call_command
@@ -12,19 +13,136 @@ from django.test import TestCase, override_settings
 from django.utils import timezone
 from psycopg.types.json import Jsonb
 
-from apps.commondata.collector.pollers import REGISTRY, unifi_home
+from apps.commondata.collector.pollers import REGISTRY, prism, unifi_home
 from apps.commondata.collector.stage import Record, stage_records
+from apps.commondata.tests.test_collector_pollers import run
 from apps.moab import document_views, integrations
 from apps.moab.composer_client import Completion
 from apps.moab.integrations.generation import Generation, payload
 from apps.moab.documents.services import upload
 from apps.moab.query_views import SALT
-from apps.moab.read_models import staged
+from apps.moab.read_models import staged, websites
 from apps.moab.scope import Scope
 from config.testkit import PASSWORD, World, member
 
 HOST = "agora.junglestem.jstem.io"
 ROOT = Path(__file__).resolve().parents[3]
+
+
+# Each case describes upstream responses and one scalar projection per requested dataset.
+EXPOSURE_CASES = (
+    ("github", {"GITHUB_TOKEN": "test-token"}, {}, {"account": ["junglestem"]}, {
+        "/user/repos": [{"full_name": "junglestem/example"}],
+        "/repos/junglestem/example": {"default_branch": "main"},
+        "/repos/junglestem/example/pulls": [],
+        "/repos/junglestem/example/branches/main": {"commit": {"sha": "abc"}},
+        "/repos/junglestem/example/actions/runs": {"workflow_runs": [{"id": 7}]},
+        "/repos/junglestem/example/actions/runs/7/jobs": {
+            "jobs": [{"id": 10, "name": "tests", "conclusion": "success", "steps": [{"name": "raw"}]}],
+        },
+    }, {
+        "workflow_job": ("workflow_job", {"id": 10, "name": "tests", "conclusion": "success"}),
+    }),
+    ("proxmox", {"PROXMOX_TOKEN_ID": "test-id", "PROXMOX_TOKEN_SECRET": "test-secret"},
+     {"PROXMOX_HOST": "https://pve.example.test"}, {}, {
+         "/api2/json/cluster/status": {"data": [{"type": "node", "name": "pve", "online": 1}]},
+         "/api2/json/nodes/pve/status": {"data": {"cpu": 0.25, "memory": {"used": 256, "total": 512}}},
+         "/api2/json/nodes/pve/qemu": {"data": []},
+         "/api2/json/nodes/pve/lxc": {"data": []},
+         "/api2/json/nodes/pve/storage": {"data": []},
+         "/api2/json/nodes/pve/tasks": {"data": [{"node": "pve", "type": "vzdump", "status": "OK", "starttime": 100}]},
+     }, {
+         "node_status": ("node_status", {"cpu": 0.25, "memory_used": 256, "memory_total": 512}),
+         "task": ("tasks", {"node": "pve", "type": "vzdump", "status": "OK", "start_time": 100}),
+     }),
+    ("porkbun", {"PORKBUN_API_KEY": "test-id", "PORKBUN_SECRET_API_KEY": "test-secret"}, {}, {}, {
+        "/api/json/v3/domain/listAll": {"status": "SUCCESS", "domains": [{"domain": "shop.test"}]},
+        "/api/json/v3/dns/retrieve/shop.test": (403, {"code": "API_ACCESS_DISABLED"}),
+    }, {
+        "dns_access": ("dns_access", {"domain": "shop.test", "api_access": False}),
+    }),
+    ("prism", {"GRAFANA_READ_TOKEN": "test-token"}, {"GRAFANA_URL": "https://grafana.example.test"},
+     {"project": ["rule-1"]}, {
+         prism.RULER_PATH: {"Airport": [{"name": "PRISM Alerts", "rules": [{"grafana_alert": {"uid": "rule-1"}}]}]},
+         prism.STATES_PATH: {"data": {"groups": [{"name": "PRISM Alerts", "rules": [
+             {"uid": "rule-1", "name": "Temperature", "state": "firing", "health": "ok"},
+             {"uid": "other-rule", "state": "pending"},
+         ]}]}},
+         prism.HISTORY_PATH: {"data": {"values": [
+             [1797418800000], [{"previous": "Normal", "current": "Alerting", "labels": {"device": "raw"}}],
+         ]}},
+     }, {
+         "alert_state": ("grafana_states", {"uid": "rule-1", "group": "PRISM Alerts", "state": "firing"}),
+         "alert_history": ("grafana_history", {
+             "uid": "rule-1", "timestamp_ms": 1797418800000, "previous_state": "Normal", "current_state": "Alerting",
+         }),
+     }),
+    ("homeassistant", {"HOMEASSISTANT_TOKEN": "test-token"}, {"HOMEASSISTANT_URL": "https://ha.example.test"}, {}, {
+        "/api/config": {"version": "2026.10.0", "unit_system": {"length": "km"}, "latitude": 10.5},
+        "/api/states": [],
+    }, {
+        "config": ("config", {"version": "2026.10.0", "length_unit": "km"}),
+    }),
+    ("plaid", {"PLAID_CLIENT_ID": "test-id", "PLAID_SECRET": "test-secret", "PLAID_ACCESS_TOKEN": "test-token"},
+     {"PLAID_ENVIRONMENT": "sandbox"}, {"account": ["item-1"]}, {
+         "/accounts/get": {"accounts": [], "item": {"item_id": "item-1", "institution_id": "ins_1"}},
+         "/transactions/sync": {"added": [], "modified": [], "removed": [], "next_cursor": "done", "has_more": False},
+     }, {
+         "item": ("item", {"item_id": "item-1", "institution_id": "ins_1"}),
+     }),
+    ("square", {"SQUARE_ACCESS_TOKEN": "test-token"}, {"SQUARE_ENVIRONMENT": "sandbox"}, {}, {
+        "/v2/customers": {"customers": [{"id": "cust-1", "given_name": "Jane", "email_address": "private@test"}]},
+        "/v2/payments": {"payments": []},
+        "/v2/subscriptions/search": {"subscriptions": []},
+        "/v2/bank-accounts": {"bank_accounts": [
+            {"id": "bank-1", "bank_name": "Example Bank", "creditable": True, "account_number_suffix": "1234"},
+        ]},
+        "/v2/payouts": {"payouts": []},
+    }, {
+        "customer": ("customers", {"id": "cust-1", "given_name": "Jane"}),
+        "bank_account": ("bank_accounts", {"id": "bank-1", "bank_name": "Example Bank", "creditable": True}),
+    }),
+    ("cpanel", {"CPANEL_TOKEN": "test-token"}, {"CPANEL_USER": "reader", "CPANEL_HOST": "panel.example.test"},
+     {"account": ["reader@panel.example.test"]}, {
+         "/execute/DomainInfo/list_domains": {"status": 1, "data": {
+             "main_domain": "shop.test", "addon_domains": [], "sub_domains": [], "parked_domains": [],
+         }},
+         "/execute/DomainInfo/domains_data": {"status": 1, "data": [
+             {"domain": "shop.test", "domain_type": "main_domain", "documentroot": "/private/path"},
+         ]},
+         "/execute/DNS/parse_zone": {"status": 1, "data": []},
+         "/execute/SSL/list_certs": {"status": 1, "data": []},
+         "/execute/ResourceUsage/get_usages": {"status": 1, "data": []},
+     }, {
+         "domain_detail": ("domain_detail", {"domain": "shop.test", "domain_type": "main_domain"}),
+     }),
+    ("nodered", {"NODERED_USERNAME": "reader", "NODERED_PASSWORD": "test-secret"},
+     {"NODERED_URL": "https://nodered.example.test"}, {}, {
+         "/auth/token": {"access_token": "test-token"},
+         "/settings": {"version": "4.0.8"},
+         "/flows": {"rev": "1", "flows": []},
+         "/flows/state": {"state": "start"},
+         "/diagnostics": {"runtime": {"version": "4.0.8"}, "nodejs": {"version": "v22.0.0"}, "os": {"platform": "linux"}},
+     }, {
+         "settings": ("settings", {"version": "4.0.8"}),
+         "flows_state": ("flows_state", {"state": "start"}),
+         "diagnostics": ("diagnostics", {"runtime_version": "4.0.8", "node_version": "v22.0.0", "platform": "linux"}),
+     }),
+)
+
+
+class WebsiteProber:
+    def dns(self, host):
+        return {"state": "up", "latency_ms": 6, "detail": "resolves to 1 address(es)"}
+
+    def tls(self, host):
+        return {"state": "responding", "latency_ms": 37, "detail": "certificate valid for 4 more days", "cert_days_left": 4}
+
+    def http(self, url):
+        return (
+            {"state": "up", "latency_ms": 90, "detail": "status 200", "status_code": 200},
+            {"state": "up", "latency_ms": None, "detail": "HTML page returned", "content_length": 1200},
+        )
 
 
 def _finish(key, outcome="settled", *, age=None, error_class=None):
@@ -80,7 +198,9 @@ class AskReadTests(TestCase):
             return integrations.get(key).read(entity, scope)
 
     def _ask(self, question, key, reply, *, complete=None):
-        with self._patched()[0], self._patched()[1], self._patched()[2], patch(
+        with self._patched()[0], self._patched()[1], self._patched()[2], patch.object(
+            websites, "connections", {"moab_ro": connection},
+        ), patch(
             "apps.moab.composer_client.complete", side_effect=complete,
             return_value=Completion(json.dumps(reply), "test/model", 0, 0, 0, None),
         ):
@@ -197,6 +317,104 @@ class AskReadTests(TestCase):
                         key: dataset["rows"] for key, dataset in answer["datasets"].items()
                     }, expected)
                 self.assertEqual(answers[0]["lang"], answers[1]["lang"])
+
+    def test_exposure_gaps_bind_collector_records_in_fresh_asks_in_both_modes(self):
+        cases = []
+        for key, credentials, settings, scope, responses, bindings in EXPOSURE_CASES:
+            def handler(method, url, kwargs):
+                body = responses[urlsplit(url).path]
+                status, body = body if isinstance(body, tuple) else (200, body)
+                return status, body, None
+
+            with self.subTest(collector=key):
+                outcome, _ = run(REGISTRY[key].poll, credentials, settings, handler,
+                                 target_scope=scope if key == "prism" else None)
+                self.assertFalse(outcome.failed, outcome.error_class)
+                cases.append((key, scope, outcome.records, bindings))
+
+        outcome, _ = run(REGISTRY["websites"].poll, {}, {}, None, prober=WebsiteProber())
+        cases.append(("websites", {}, [
+            record for record in outcome.records if record.source_record == "junglestem-com"
+        ], {
+            "dns_status": ("dns", {"state": "up", "latency_ms": 6}),
+            "tls_status": ("tls", {"state": "responding", "cert_days_left": 4}),
+            "app_status": ("app", {"state": "up", "content_length": 1200}),
+        }))
+
+        for key, scope, records, bindings in cases:
+            surface = websites.PROBE_DATASETS if key == "websites" else {
+                entity: dataset for entity, (dataset, _) in staged.SURFACES[key].items()
+            }
+            self.assertEqual({entity: surface[entity] for entity in bindings},
+                             {entity: dataset for entity, (dataset, _) in bindings.items()})
+            emitted = {record.dataset for record in records if record.state == "settled"}
+            self.assertLessEqual({dataset for dataset, _ in bindings.values()}, emitted)
+            _stage(key, records, scope)
+
+        response = self.client.post(
+            "/monitor/analytics/smart-board-policy", {"text": "Prefer a concise overview."}, HTTP_HOST=HOST,
+        )
+        self.assertLess(response.status_code, 400)
+        for enabled in (False, True):
+            preference = self.client.post(
+                "/settings/moab/preferences", {"values": {"smart_board": enabled}},
+                content_type="application/json", HTTP_HOST=HOST,
+            )
+            self.assertEqual(preference.status_code, 200)
+            for key, _, _, bindings in cases:
+                for entity, (_, expected) in bindings.items():
+                    with self.subTest(smart_board=enabled, integration=key, entity=entity):
+                        question, reply = self._exposure_ask(entity, list(expected))
+
+                        def complete(messages):
+                            system, user = messages
+                            self.assertEqual(user["content"], question)
+                            self.assertIn(
+                                "Prefer a concise overview." if enabled else "Follow the user's query literally",
+                                system["content"],
+                            )
+                            self.assertIn(f'"name": "{entity}"', system["content"])
+                            return Completion(json.dumps(reply), "test/model", 0, 0, 0, None)
+
+                        answer = self._ask(question, key, reply, complete=complete).json()
+                        self.assertEqual(answer["outcome"], "matched", answer)
+                        self.assertEqual(answer["datasets"]["results"]["rows"], [expected])
+
+    @staticmethod
+    def _exposure_ask(entity, fields):
+        title = entity.replace("_", " ").capitalize()
+        question = f"Show {title.lower()} records"
+        return question, {
+            "interpretation": question,
+            "queries": [{"id": "results", "entity": entity, "select": fields}],
+            "lang": f'root = Stack([table])\ntable = DataTable("{title}", "results", {json.dumps(fields)})',
+        }
+
+    def test_new_staged_reads_use_the_viewers_own_fact_grants(self):
+        w = self.world
+        north_reader = member(w.olive, w.acme, "north@acme.example", (w.north, "agora.right_operations_read"))
+        no_grants = member(w.olive, w.acme, "ungranted@acme.example")
+        # The catalog permits the north reader to query, but the fact view must still filter
+        # each row. Stage both sites under one integration by moving the fixture's collector.
+        for key, entity, north_record, south_record in (
+            ("proxmox", "node_status", Record("node_status", "north", {"uptime": 10}),
+             Record("node_status", "south", {"uptime": 20})),
+            ("websites", "dns_status", Record("dns", "junglestem-com", {"latency_ms": 10, "state": "up"}),
+             Record("dns", "peachcounty-gov", {"latency_ms": 20, "state": "up"})),
+        ):
+            for node, record in ((w.south, south_record), (w.north, north_record)):
+                with connection.cursor() as cursor:
+                    cursor.execute("UPDATE collector_integration SET org_node_id = %s WHERE integration_key = %s",
+                                   [node.pk, key])
+                _stage(key, [record])
+            field = "uptime" if key == "proxmox" else "latency_ms"
+            with self._patched()[0], self._patched()[1], self._patched()[2], patch.object(
+                websites, "connections", {"moab_ro": connection},
+            ):
+                for viewer, expected in ((w.olive, [10, 20]), (north_reader, [10]), (no_grants, [])):
+                    with self.subTest(key=key, viewer=viewer.email):
+                        result = integrations.get(key).read(entity, document_views.scope_for(viewer))
+                        self.assertEqual(sorted(row[field] for row in result.rows), expected)
 
     def test_home_assistant_ask_reads_staged_entity_states(self):
         _stage("homeassistant", [Record("state", "binary_sensor.hall", {

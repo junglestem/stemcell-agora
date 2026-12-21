@@ -95,6 +95,22 @@ class JungleSTEMPortTests(TestCase):
                 "0:pve", {"name": "pve", "type": "node", "online": 1},
                 [{"name": "pve", "type": "node", "online": 1}],
             ),
+            ("prism", "alert_state"): (
+                "prometheus",
+                {"data": {"groups": [{"name": "PRISM Alerts", "folderUid": "airport", "rules": [
+                    {"uid": "rule-1", "name": "Temperature", "state": "firing", "health": "ok"},
+                ]}]}},
+                [{"uid": "rule-1", "name": "Temperature", "group": "PRISM Alerts", "folder_uid": "airport",
+                  "state": "firing", "health": "ok", "last_evaluation": None}],
+            ),
+            ("prism", "alert_history"): (
+                "rule-1:0",
+                {"data": {"values": [
+                    [1797418800000], [{"previous": "Normal", "current": "Alerting"}],
+                ]}},
+                [{"uid": "rule-1", "timestamp_ms": 1797418800000,
+                  "previous_state": "Normal", "current_state": "Alerting"}],
+            ),
             ("analytics", "daily_traffic"): (
                 "123:20261216",
                 {"property_id": "123", "dimensions": {"date": "20261216"},

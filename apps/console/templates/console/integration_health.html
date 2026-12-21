@@ -50,6 +50,9 @@
       <div>
         <dt>{{ item.label }}</dt>
         <dd id="capture-{{ item.slug }}-{{ row.key }}"{% if item.quiet %} class="capture-quiet"{% elif item.warn %} class="capture-warn"{% endif %}>{% if item.when %}{% utc_time item.when %}{% else %}{{ item.value }}{% endif %}</dd>
+        {% if item.slug == "staging" and row.dataset_issues %}
+        <dd class="capture-warn" id="capture-datasets-{{ row.key }}">{{ row.dataset_issues|join:", " }}</dd>
+        {% endif %}
       </div>
       {% endif %}
       {% endfor %}

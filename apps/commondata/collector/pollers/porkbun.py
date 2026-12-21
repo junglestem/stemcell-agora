@@ -20,6 +20,13 @@ ERROR_CODE = re.compile(r"[A-Z][A-Z0-9_]{2,63}")
 REJECTED = ("INVALID_API", "API_KEY_", "INVALID_USER")
 NAME = re.compile(r"[A-Za-z0-9](?:[A-Za-z0-9.-]{0,251}[A-Za-z0-9])?")
 
+DOMAIN_DATASET = "domain"
+DNS_ACCESS_DATASET = "dns_access"
+DNS_RECORD_DATASET = "dns_record"
+
+# dns_access is a diagnostic emitted only when a DNS read is refused.
+DATASETS = (DOMAIN_DATASET, DNS_RECORD_DATASET)
+
 
 def poll(credentials, settings, *, now, timeout, state_cursor, http, sleep=None, prober=None):
     require_credentials(credentials, "PORKBUN_API_KEY", "PORKBUN_SECRET_API_KEY")
@@ -29,7 +36,7 @@ def poll(credentials, settings, *, now, timeout, state_cursor, http, sleep=None,
     records = []
     for item in domains:
         payload = {key: value for key, value in item.items() if key not in auth}
-        records.append(Record("domain", item["domain"].lower(), payload))
+        records.append(Record(DOMAIN_DATASET, item["domain"].lower(), payload))
     for item in domains:
         name = item["domain"].lower()
         if name in external:
@@ -37,7 +44,7 @@ def poll(credentials, settings, *, now, timeout, state_cursor, http, sleep=None,
         pause(PACE_SECONDS)
         zone = _post(http, f"/dns/retrieve/{quote(name, safe='')}", auth, tolerate=ACCESS_DISABLED)
         if zone is None:
-            records.append(Record("dns_access", name, {"domain": name, "api_access": False}))
+            records.append(Record(DNS_ACCESS_DATASET, name, {"domain": name, "api_access": False}))
             continue
         zone_records = zone.get("records")
         if not isinstance(zone_records, list):
@@ -45,7 +52,7 @@ def poll(credentials, settings, *, now, timeout, state_cursor, http, sleep=None,
         for index, record in enumerate(zone_records):
             if not isinstance(record, dict):
                 raise PollError("invalid_response")
-            records.append(Record("dns_record", f"{name}:{record.get('type')}:{record.get('name')}:{index}", record))
+            records.append(Record(DNS_RECORD_DATASET, f"{name}:{record.get('type')}:{record.get('name')}:{index}", record))
     return Outcome(records)
 
 

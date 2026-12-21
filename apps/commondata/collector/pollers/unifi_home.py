@@ -20,6 +20,9 @@ PAGE_LIMIT = 200
 MAX_PAGES = 50
 UUID = r"[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}"
 SITE_REF = r"[A-Za-z0-9_-]{1,64}"
+SITE, DEVICE, CLIENT = "site", "device", "client"
+DEVICE_DETAIL, DEVICE_STATISTICS = "device_detail", "device_statistics"
+API_KEY = "UNIFI_HOME_API_KEY"
 API_ENDPOINTS = (
     "/v1/sites",
     "/v1/sites/{site}/devices",
@@ -72,17 +75,26 @@ WITHHELD = {
 CLASSIC_ENDPOINTS = CLASSIC_BASE + CLASSIC_SURFACE + UNSTAGED_READS
 
 
+def expected_datasets(settings, credentials):
+    if has_api_key(credentials):
+        return (SITE, DEVICE, CLIENT, DEVICE_DETAIL, DEVICE_STATISTICS)
+    return (SITE, DEVICE, CLIENT, *map(_dataset, CLASSIC_SURFACE + UNSTAGED_READS))
+
+
+def has_api_key(credentials):
+    return bool(str((credentials or {}).get(API_KEY) or "").strip())
+
+
 def poll(credentials, settings, *, now, timeout, state_cursor, http, sleep=None, prober=None, target_scope=None):
     sites = scope_values(target_scope, "site")
     if not sites:
         raise NotConfigured()
     root = base_url(require_setting(settings, "UNIFI_HOME_URL"))
     verify = tls_verify(settings, "UNIFI_HOME_CA_FILE", "UNIFI_HOME_VERIFY_TLS")
-    api_key = str((credentials or {}).get("UNIFI_HOME_API_KEY") or "").strip()
     username = str((credentials or {}).get("UNIFI_HOME_USERNAME") or "").strip()
     password = str((credentials or {}).get("UNIFI_HOME_PASSWORD") or "")
-    if api_key:
-        return _api_key(http, root, api_key, verify, sites)
+    if has_api_key(credentials):
+        return _api_key(http, root, credentials[API_KEY].strip(), verify, sites)
     if not username or not password.strip():
         raise NotConfigured()
     return _classic(http, root, username, password, verify, sites)
@@ -97,19 +109,19 @@ def _api_key(http, root, api_key, verify, sites):
         if site_id not in sites and str(site.get("name") or "") not in sites:
             continue
         scope = {"site": site_id}
-        records.append(Record("site", site_id, site, scope=scope))
+        records.append(Record(SITE, site_id, site, scope=scope))
         for device in _pages(http, base, headers, verify, "/v1/sites/{site}/devices", site=site_id):
             device_id = segment(device.get("id"), UUID)
-            records.append(Record("device", f"{site_id}:{device_id}", device, scope=scope))
+            records.append(Record(DEVICE, f"{site_id}:{device_id}", device, scope=scope))
             detail = _api_get(http, base, headers, verify, "/v1/sites/{site}/devices/{device}", site=site_id, device=device_id)
-            records.append(Record("device_detail", f"{site_id}:{device_id}", detail, scope=scope))
+            records.append(Record(DEVICE_DETAIL, f"{site_id}:{device_id}", detail, scope=scope))
             if str(device.get("state") or "").lower() == "online":
                 latest = _api_get(
                     http, base, headers, verify, "/v1/sites/{site}/devices/{device}/statistics/latest", site=site_id, device=device_id,
                 )
-                records.append(Record("device_statistics", f"{site_id}:{device_id}", latest, scope=scope))
+                records.append(Record(DEVICE_STATISTICS, f"{site_id}:{device_id}", latest, scope=scope))
         for index, client in enumerate(_pages(http, base, headers, verify, "/v1/sites/{site}/clients", site=site_id)):
-            records.append(Record("client", f"{site_id}:{source_id(client, index, 'id', 'mac')}", client, scope=scope))
+            records.append(Record(CLIENT, f"{site_id}:{source_id(client, index, 'id', 'mac')}", client, scope=scope))
     return Outcome(records)
 
 
@@ -168,13 +180,13 @@ def _classic(http, root, username, password, verify, allowed):
             if ref not in allowed and str(site.get("desc") or "") not in allowed:
                 continue
             scope = {"site": ref}
-            records.append(Record("site", ref, site, scope=scope))
+            records.append(Record(SITE, ref, site, scope=scope))
             devices = _classic_data(_classic_get(http, root, headers, cookies, verify, "/api/s/{site}/stat/device", site=ref))
             clients = _classic_data(_classic_get(http, root, headers, cookies, verify, "/api/s/{site}/stat/sta", site=ref))
             for index, item in enumerate(devices):
-                records.append(Record("device", f"{ref}:{source_id(item, index, '_id', 'mac', 'name')}", item, scope=scope))
+                records.append(Record(DEVICE, f"{ref}:{source_id(item, index, '_id', 'mac', 'name')}", item, scope=scope))
             for index, item in enumerate(clients):
-                records.append(Record("client", f"{ref}:{source_id(item, index, '_id', 'mac', 'name')}", item, scope=scope))
+                records.append(Record(CLIENT, f"{ref}:{source_id(item, index, '_id', 'mac', 'name')}", item, scope=scope))
             for template in CLASSIC_SURFACE + tuple(path for path in UNSTAGED_READS if "{site}" in path):
                 dataset = _dataset(template)
                 try:

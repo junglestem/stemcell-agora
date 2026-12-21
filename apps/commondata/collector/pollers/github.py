@@ -25,6 +25,24 @@ NAMED_CHECKS = {
     "junglestem/stemcell-moab": FACTORY_FIVE,
 }
 
+REPOSITORY_DATASET = "repository"
+PULL_DATASET = "pull"
+OPEN_COUNT_DATASET = "open_count"
+WORKFLOW_JOB_DATASET = "workflow_job"
+GATE_DATASET = "gate"
+MAIN_CI_DATASET = "main_ci"
+MERGES_DATASET = "merges"
+
+DATASETS = (
+    REPOSITORY_DATASET,
+    PULL_DATASET,
+    OPEN_COUNT_DATASET,
+    WORKFLOW_JOB_DATASET,
+    GATE_DATASET,
+    MAIN_CI_DATASET,
+    MERGES_DATASET,
+)
+
 
 def poll(credentials, settings, *, now, timeout, state_cursor, http, sleep=None, prober=None):
     require_credentials(credentials, "GITHUB_TOKEN")
@@ -102,14 +120,14 @@ def _repo(http, headers, repo, checks):
     if not isinstance(repository, dict) or not repository.get("default_branch"):
         raise PollError("invalid_response")
     branch = repository["default_branch"]
-    records = [Record("repository", slug, repository)]
+    records = [Record(REPOSITORY_DATASET, slug, repository)]
     pulls = _get(http, headers, f"/repos/{repo}/pulls", state="open", per_page=50)
     if not isinstance(pulls, list):
         raise PollError("invalid_response")
     for pull in pulls:
         if isinstance(pull, dict) and pull.get("number") is not None:
-            records.append(Record("pull", f"{slug}#{pull['number']}", pull))
-    records.append(Record("open_count", slug, {"number": len(pulls)}))
+            records.append(Record(PULL_DATASET, f"{slug}#{pull['number']}", pull))
+    records.append(Record(OPEN_COUNT_DATASET, slug, {"number": len(pulls)}))
     failed = False
     error_class = None
     try:
@@ -123,28 +141,28 @@ def _repo(http, headers, repo, checks):
         main_jobs = _jobs(http, headers, repo, head) if head else []
         for sha, jobs in jobs_by_sha.items():
             for index, job in enumerate(jobs):
-                records.append(Record("workflow_job", f"{slug}:{sha}:{(job or {}).get('id', index)}", job))
+                records.append(Record(WORKFLOW_JOB_DATASET, f"{slug}:{sha}:{(job or {}).get('id', index)}", job))
         for index, job in enumerate(main_jobs):
-            records.append(Record("workflow_job", f"{slug}:{head}:{(job or {}).get('id', index)}", job))
+            records.append(Record(WORKFLOW_JOB_DATASET, f"{slug}:{head}:{(job or {}).get('id', index)}", job))
         if checks:
             for check, state in _required(jobs_by_sha, pulls, checks).items():
-                records.append(Record("gate", f"{slug}:{check}", {"check": check, "pulls": state}))
-            records.append(Record("main_ci", slug, _main_ci(main_jobs)))
+                records.append(Record(GATE_DATASET, f"{slug}:{check}", {"check": check, "pulls": state}))
+            records.append(Record(MAIN_CI_DATASET, slug, _main_ci(main_jobs)))
     except PollError as exc:
         propagate_throttle(exc)
         failed, error_class = True, exc.error_class
         for check in checks:
-            records.append(Record("gate", f"{slug}:{check}", state="failed", error_class=exc.error_class))
-        records.append(Record("main_ci", slug, state="failed", error_class=exc.error_class))
+            records.append(Record(GATE_DATASET, f"{slug}:{check}", state="failed", error_class=exc.error_class))
+        records.append(Record(MAIN_CI_DATASET, slug, state="failed", error_class=exc.error_class))
     try:
         merged = _merged(http, headers, repo, branch)
         for pull in merged:
-            records.append(Record("pull", f"{slug}#{pull['number']}", pull))
-        records.append(Record("merges", slug, {"count": len(merged)}))
+            records.append(Record(PULL_DATASET, f"{slug}#{pull['number']}", pull))
+        records.append(Record(MERGES_DATASET, slug, {"count": len(merged)}))
     except PollError as exc:
         if exc.error_class != "MergeSearchExhausted":
             raise
-        records.append(Record("merges", slug, state="failed", error_class="MergeSearchExhausted"))
+        records.append(Record(MERGES_DATASET, slug, state="failed", error_class="MergeSearchExhausted"))
         failed, error_class = True, "MergeSearchExhausted"
     _assign_scope(records, repo, repository)
     return records, failed, error_class

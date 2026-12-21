@@ -35,6 +35,11 @@ REPORTS = (
 )
 
 
+DATASETS = tuple(report[0] for report in REPORTS)
+PROPERTY_FAILURE = "property"
+FAILURE_MARKERS = dict.fromkeys(DATASETS, PROPERTY_FAILURE)
+
+
 def poll(credentials, settings, *, now, timeout, state_cursor, http, sleep=None, prober=None, allow_legacy_path=True):
     require_credentials(credentials, "GOOGLE_APPLICATION_CREDENTIALS")
     ids = _property_ids(require_setting(settings, "GA_PROPERTY_IDS"))
@@ -53,7 +58,7 @@ def poll(credentials, settings, *, now, timeout, state_cursor, http, sleep=None,
             records.extend(_property(http, token, property_id))
         except PollError as exc:
             propagate_throttle(exc)
-            records.append(Record("property", property_id, state="failed", error_class=exc.error_class, scope={"account": property_id}))
+            records.append(Record(PROPERTY_FAILURE, property_id, state="failed", error_class=exc.error_class, scope={"account": property_id}))
             failed, error_class = True, exc.error_class
     return Outcome(records, failed=failed, error_class=error_class, secrets=[private_key, token, assertion])
 
@@ -172,4 +177,4 @@ def _report(http, token, property_id, dimensions, metrics, order, limit):
 
 
 def _failed(ids, error_class):
-    return [Record("property", property_id, state="failed", error_class=error_class, scope={"account": property_id}) for property_id in ids]
+    return [Record(PROPERTY_FAILURE, property_id, state="failed", error_class=error_class, scope={"account": property_id}) for property_id in ids]

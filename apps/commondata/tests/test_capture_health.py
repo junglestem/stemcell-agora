@@ -17,6 +17,7 @@ from apps.commondata.capture_health import (
     refresh_capture_stats,
     set_capture_mode,
 )
+from apps.commondata.collector.pollers import github, unifi_home
 from apps.commondata.collector.schedule import LOAD, cycle
 from apps.commondata.collector.stage import Outcome, Record, stage_records
 from apps.core.services import utcnow
@@ -403,6 +404,7 @@ class CaptureSignalTests(TestCase):
 
     def test_failure_count_and_last_success_come_from_collector_state(self):
         with connection.cursor() as cursor:
+            cursor.execute("UPDATE collector_integration SET enabled = true WHERE integration_key IN ('github', 'godaddy')")
             cursor.execute("""
                 INSERT INTO collector_state (integration_key, consecutive_failures, last_error_class)
                 VALUES ('godaddy', 797, 'HTTP_429')
@@ -419,13 +421,14 @@ class CaptureSignalTests(TestCase):
         self.assertEqual(_figure(github, "failures")["value"], "0")
         self.assertEqual(_figure(github, "success")["when"], self.now)
         self.assertEqual(godaddy["badges"][0], _badge("api", "API", "Broken", "negative"))
-        self.assertEqual(github["badges"][0], _badge("api", "API", "Connected", "positive"))
+        self.assertEqual(github["badges"][0], _badge("api", "API", "Broken", "negative"))
         totals = capture_totals(list_capture_health())
         self.assertEqual(_figure({"figures": totals["figures"]}, "failures")["value"], "797 · HTTP_429")
         self.assertEqual(_figure({"figures": totals["figures"]}, "success")["lead"], "GitHub")
 
     def test_badges_present_api_mode_and_the_live_ratio(self):
         with connection.cursor() as cursor:
+            cursor.execute("UPDATE collector_integration SET enabled = true WHERE integration_key IN ('github', 'godaddy')")
             cursor.execute("UPDATE collector_integration SET capture_mode = 'on' WHERE integration_key = 'github'")
             cursor.execute("UPDATE collector_integration SET capture_mode = 'shadow' WHERE integration_key = 'quickbooks'")
             cursor.execute("""
@@ -445,7 +448,7 @@ class CaptureSignalTests(TestCase):
         godaddy = next(item for item in list_capture_health() if item["key"] == "godaddy")
         square = next(item for item in list_capture_health() if item["key"] == "square")
         self.assertEqual(github["badges"], [
-            _badge("api", "API", "Connected", "positive"),
+            _badge("api", "API", "Broken", "negative"),
             _badge("mode", "Mode", "On", "positive"),
             _badge("ratio", "Compression", "10×", "info"),
         ])
@@ -471,3 +474,61 @@ class CaptureSignalTests(TestCase):
         totals = capture_totals(list_capture_health())
         self.assertNotIn("badges", totals)
         self.assertEqual(_figure({"figures": totals["figures"]}, "ratio")["label"], "History per record")
+
+
+class DatasetCoverageTests(TestCase):
+    def setUp(self):
+        self.now = utcnow()
+        self.world = World()
+        call_command("seed_collector_config", org_node_id=self.world.north.pk, verbosity=0)
+
+    def _stage(self, key, records, *, age=0):
+        when = self.now - timedelta(seconds=age)
+        integration = {"key": key, "org_node_id": self.world.north.pk, "rbac_domain": "operations",
+                       "public": False}
+        with connection.cursor() as cursor:
+            cursor.execute("UPDATE collector_integration SET enabled = true WHERE integration_key = %s", [key])
+            stage_records(cursor, integration, records, when)
+            cursor.execute("""
+                UPDATE facts_fact SET staged_at = %s
+                WHERE endpoint_id IN (SELECT id FROM facts_endpoint WHERE integration_key = %s)
+                  AND observed_at = %s
+            """, [when, key, when])
+
+    def _records(self, datasets):
+        return [Record(dataset, "one", {"ok": True}) for dataset in datasets]
+
+    def test_github_is_connected_when_all_configured_datasets_land(self):
+        self._stage("github", self._records(github.DATASETS))
+        row = _github()
+        self.assertEqual(row["badges"][0], _badge("api", "API", "Connected", "positive"))
+        self.assertEqual(row["dataset_issues"], [])
+
+    def test_classic_unifi_names_client_and_device_when_they_never_stage(self):
+        expected = unifi_home.expected_datasets({}, {})
+        self._stage("unifi_home", self._records(set(expected) - {"client", "device"}))
+        row = next(row for row in list_capture_health() if row["key"] == "unifi_home")
+        self.assertEqual(row["badges"][0], _badge("api", "API", "Partial", "warning"))
+        self.assertEqual(row["dataset_issues"], ["client (never staged)", "device (never staged)"])
+
+    def test_latest_dataset_failure_overrides_recent_success(self):
+        self._stage("github", self._records(github.DATASETS), age=60)
+        self._stage("github", [Record("repository", "one", state="failed", error_class="HTTP_403"),
+                               Record("repository", "two", {"ok": True})])
+        row = _github()
+        self.assertEqual(row["badges"][0], _badge("api", "API", "Partial", "warning"))
+        self.assertEqual(row["dataset_issues"], ["repository (failed)"])
+
+    def test_only_expired_observations_and_attempt_markers_are_broken(self):
+        self._stage("github", self._records(github.DATASETS), age=600)
+        self._stage("github", self._records(["_attempt"]))
+        row = _github()
+        self.assertEqual(row["badges"][0], _badge("api", "API", "Broken", "negative"))
+        self.assertIn("repository (stale)", row["dataset_issues"])
+
+    def test_poll_failure_is_broken_even_with_fresh_data(self):
+        self._stage("github", self._records(github.DATASETS), age=60)
+        self._stage("github", [Record("_attempt", "poll", state="failed", error_class="HTTP_503")])
+        with connection.cursor() as cursor:
+            cursor.execute("INSERT INTO collector_state (integration_key, consecutive_failures) VALUES ('github', 1)")
+        self.assertEqual(_github()["badges"][0], _badge("api", "API", "Broken", "negative"))

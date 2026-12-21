@@ -14,9 +14,12 @@ from django.urls import reverse
 
 from apps.access import services as access
 from apps.commondata import services as shared
+from apps.commondata.collector.pollers import github
 from apps.commondata.collector.pollers.qbo_auth import access_pair
 from apps.commondata.collector.schedule import cycle
+from apps.commondata.collector.stage import Record, stage_records
 from apps.commondata.collector.vault import ANALYTICS_KEY, KEY_ENV, resolve
+from apps.core.services import utcnow
 from config.testkit import World, member
 
 
@@ -43,6 +46,34 @@ class PartnerIntegrationTests(TestCase):
         self.assertNotContains(self.client.get("/"), self.url)
         self.assertEqual(self.client.get(self.url).status_code, 404)
         self.assertEqual(self.client.post(self.url, {"action": "reveal", "integration": "github"}).status_code, 404)
+
+    @patch.dict(os.environ, {"UNIFI_HOME_API_KEY": ""})
+    def test_badges_and_health_use_the_staged_dataset_coverage(self):
+        node = self.world.acme_root.pk
+        call_command("seed_collector_config", org_node_id=node, stdout=StringIO())
+        now = utcnow()
+        # Classic datasets observed for UniFi Home in the live diagnosis on #286.
+        unifi_staged = (
+            "stat_health", "stat_sites", "stat_sysinfo", "stat_dashboard", "stat_dpi", "stat_sitedpi",
+            "stat_session", "stat_ccode", "stat_current-channel", "stat_fwupdate_latest-version",
+            "rest_networkconf", "rest_usergroup", "list_usergroup", "list_wlangroup", "list_extension",
+            "cnt_alarm", "site",
+        )
+        with connection.cursor() as cursor:
+            cursor.execute("UPDATE collector_integration SET enabled = true WHERE integration_key IN ('github', 'unifi_home')")
+            for key, datasets in (("github", github.DATASETS), ("unifi_home", unifi_staged)):
+                integration = {"key": key, "org_node_id": node, "rbac_domain": "operations", "public": False}
+                stage_records(cursor, integration, [Record(dataset, "one", {"present": True}) for dataset in datasets], now)
+
+        page = self.client.get(self.url)
+        rows = {row["key"]: row["api"] for row in page.context["rows"]}
+        self.assertEqual(rows["unifi_home"]["value"], "Partial")
+        self.assertEqual(rows["github"]["value"], "Connected")
+        self.assertContains(page, 'class="lv-badge lv-badge--warning" aria-label="API | Partial"')
+        health = self.client.get(reverse("console:integration_health"))
+        self.assertContains(health, 'id="capture-datasets-unifi_home"')
+        self.assertContains(health, "client (never staged)")
+        self.assertContains(health, "device (never staged)")
 
     def test_unassigned_integration_is_owner_only(self):
         call_command("seed_collector_config", org_node_id=self.world.acme_root.pk, stdout=StringIO())

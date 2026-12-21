@@ -18,6 +18,20 @@ FLOWS_PATH, SETTINGS_PATH, FLOWS_STATE_PATH, DIAGNOSTICS_PATH = "/flows", "/sett
 OPTIONAL_PATHS = (FLOWS_STATE_PATH, DIAGNOSTICS_PATH)
 KEEP_FACTS = 12
 
+SETTINGS_DATASET = "settings"
+FLOWS_REVISION_DATASET = "flows_revision"
+FLOW_NODE_DATASET = "flow_node"
+FLOWS_STATE_DATASET = "flows_state"
+DIAGNOSTICS_DATASET = "diagnostics"
+
+DATASETS = (
+    SETTINGS_DATASET,
+    FLOWS_REVISION_DATASET,
+    FLOW_NODE_DATASET,
+    FLOWS_STATE_DATASET,
+    DIAGNOSTICS_DATASET,
+)
+
 
 def poll(credentials, settings, *, now, timeout, state_cursor, http, sleep=None, prober=None):
     require_credentials(credentials, "NODERED_USERNAME", "NODERED_PASSWORD")
@@ -33,15 +47,15 @@ def poll(credentials, settings, *, now, timeout, state_cursor, http, sleep=None,
     nodes = flows.get("flows") if isinstance(flows, dict) else flows
     if not isinstance(nodes, list) or not all(isinstance(node, dict) for node in nodes):
         raise PollError("invalid_response")
-    records = [Record("settings", "settings", runtime, keep=KEEP_FACTS)]
+    records = [Record(SETTINGS_DATASET, "settings", runtime, keep=KEEP_FACTS)]
     if isinstance(flows, dict) and flows.get("rev"):
-        records.append(Record("flows_revision", "rev", {"rev": flows.get("rev")}, keep=KEEP_FACTS))
+        records.append(Record(FLOWS_REVISION_DATASET, "rev", {"rev": flows.get("rev")}, keep=KEEP_FACTS))
     for index, node in enumerate(nodes):
-        records.append(Record("flow_node", str(node.get("id") or index), project_flow_node(node), keep=KEEP_FACTS))
+        records.append(Record(FLOW_NODE_DATASET, str(node.get("id") or index), project_flow_node(node), keep=KEEP_FACTS))
     if state is not None:
-        records.append(Record("flows_state", "state", state, keep=KEEP_FACTS))
+        records.append(Record(FLOWS_STATE_DATASET, "state", state, keep=KEEP_FACTS))
     if diagnostics is not None:
-        records.append(Record("diagnostics", "diagnostics", diagnostics, keep=KEEP_FACTS))
+        records.append(Record(DIAGNOSTICS_DATASET, "diagnostics", diagnostics, keep=KEEP_FACTS))
     return Outcome(records, secrets=[token])
 
 

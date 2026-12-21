@@ -114,7 +114,7 @@ def _submit(request, scope):
     if selected is None or generation._over_cap(selected):
         raise templates.TemplateError("Choose available integrations for the dashboard.")
     if binding == templates.OPEN and len(selected) != 1:
-        raise templates.TemplateError("An open template binds to one integration at load time.")
+        raise templates.TemplateError("Choose one integration for this open draft.")
     if binding == templates.OPEN:
         spec["queries"] = templates.captured_spec(spec, binding)["queries"]
     try:

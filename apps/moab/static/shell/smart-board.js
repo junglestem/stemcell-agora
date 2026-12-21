@@ -27,14 +27,8 @@
       editor.querySelector("h3").focus({ preventScroll: true });
     });
     editor.addEventListener("click", event => {
-      const binding = event.target.closest("[data-binding]");
-      if (binding && editor.contains(binding)) {
-        const form = binding.closest("form");
-        const field = form && form.querySelector("[name=binding]");
-        if (field) field.value = binding.dataset.binding;
-        form?.querySelectorAll("[data-binding]").forEach(button => {
-          button.setAttribute("aria-pressed", String(button === binding));
-        });
+      if (event.target.closest("[data-profile-retire]")) {
+        editor.querySelector("#profile-retire-dialog").showModal();
         return;
       }
       if (event.target.closest("[data-policy-back]")) leaveEditor();

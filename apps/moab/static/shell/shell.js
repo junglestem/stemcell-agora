@@ -586,10 +586,8 @@
     if (current) current.setAttribute("aria-current", "true");
     pinnedResult.hidden = false;
     canvas.textContent = "Opening…";
-    const selected = picked();
-    const query = selected.length === 1 ? `?integration=${encodeURIComponent(selected[0])}` : "";
     try {
-      const response = await fetch(`${form.dataset.templates}/${id}${query}`);
+      const response = await fetch(`${form.dataset.templates}/${id}`);
       if (mine !== pinEpoch) return;
       if (response.status === 404) {
         canvas.textContent = "That template is not available to you.";

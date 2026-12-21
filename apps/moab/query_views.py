@@ -50,25 +50,28 @@ def ask(request):
         return JsonResponse({"error": "Enter a question of up to 500 characters."}, status=400)
     keys = body.get("integrations", body.get("integration"))
     has_source = "integrations" in body or "integration" in body
+    has_template = isinstance(body.get("template"), str) and bool(body["template"])
     # Help submissions carry the current scope in selection instead.
     selected = keys if has_source else body.get("selection", [])
     if isinstance(selected, str):
         selected = [selected]
     if not (isinstance(selected, list) and len(selected) <= 40
-            and (selected or not has_source)
+            and (selected or not has_source or has_template)
             and all(isinstance(key, str) and key for key in selected)):
         return JsonResponse({"error": "Choose a data source to ask about."}, status=400)
     try:
         scope = scope_for(request.user)
+        template, explicit = _applied_template(request, body)
+        if template:
+            keys = selected = template["spec"]["keys"]
         query_history.record(scope, selected, question)
-        if not has_source:
+        if not has_source and not template:
             return JsonResponse({"error": "Choose a data source to ask about."}, status=400)
         binding = body.get("steer")
         if isinstance(binding, dict) and scope.owner_sub:
             changed = _steer(scope, question, binding)
             if changed is not None:
                 return changed
-        template, explicit = _applied_template(request, body, scope, keys)
         generated = integrations.generate(
             question, keys, scope, policy=smart_board.generation_policy(request.user),
             correction=body.get("amendment", "") if isinstance(body.get("amendment"), str) else "",
@@ -126,7 +129,7 @@ def rerun(request):
 
 
 
-def _applied_template(request, body, scope, keys):
+def _applied_template(request, body):
     """The template constraining this ask, and whether the viewer's ask outranks it.
 
     No `template` in the body leaves both empty, so generation is the path it was before templates.
@@ -142,8 +145,6 @@ def _applied_template(request, body, scope, keys):
         raise Http404
     # A named Lang profile stays exact. The ask does not replace it, on either toggle.
     explicit = body.get("override") is True
-    if frame.get("binding") == templates.OPEN:
-        frame = {**frame, "spec": {**frame["spec"], "keys": list(keys) if isinstance(keys, list) else [keys]}}
     return frame, explicit
 
 
@@ -232,10 +233,23 @@ def pin_create(request):
     checked = integrations.reopen(spec["keys"], spec["queries"], spec["lang"], spec["summary"], scope, execute=False)
     if not checked.ok:
         raise Http404
+    from . import dashboard_templates as templates
+
+    pinned_spec = spec
+    pin_binding = ""
+    sources = [item.key for item in checked.integrations]
+    if templates.author(request.user):
+        try:
+            pinned_spec = templates.fixed_spec(spec)
+            sources = pinned_spec["keys"]
+            pin_binding = templates.EXACT
+        except templates.TemplateError as exc:
+            return JsonResponse({"error": exc.message}, status=exc.status)
     title = token["question"][:120]
     pin, created = Pin.objects.get_or_create(owner_sub=scope.owner_sub, spec_key=_board_identity(spec), defaults={
         "title": title, "question": token["question"], "lang": spec["lang"], "kind": Pin.INTEGRATION,
-        "spec": spec, "sources": [item.key for item in checked.integrations], "claimed": False,
+        "spec": pinned_spec, "sources": sources, "binding": pin_binding,
+        "claimed": False,
     })
     return JsonResponse({
         "pin": {"id": pin.pk, "title": pin.title, "kind": pin.kind},

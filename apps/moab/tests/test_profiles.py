@@ -21,7 +21,6 @@ HOST = "agora.junglestem.jstem.io"
 ANALYTICS = "/monitor/analytics/"
 POLICY = f"{ANALYTICS}smart-board-policy"
 LANG = 'root = Stack([t, d])\nt = SectionTitle("Website status")\nd = DataTable("Status", "status", ["site", "state"])\n'
-QUERIES = [{"id": "status", "entity": "http_status", "select": ["site", "state"]}]
 ASKED = (
     'root = Stack([t, d])\n'
     't = SectionTitle("Regional totals")\n'
@@ -75,11 +74,12 @@ class ProfileHomeTests(TestCase):
 
     def setUp(self):
         self.client.defaults["HTTP_HOST"] = HOST
+        self.enterContext(patch("apps.moab.read_models.websites.connections", {"moab_ro": MagicMock()}))
 
     def save_lang(self, **over):
         body = {
             "lang": LANG, "title": "Website status", "binding": "exact", "department": "operations",
-            "dataset": "websites", "queries": json.dumps(QUERIES),
+            "dataset": "websites:http_status",
         }
         body.update(over)
         return self.client.post(POLICY, body)
@@ -89,7 +89,7 @@ class ProfileHomeTests(TestCase):
         versions = tenancy.setting_versions(self.world.acme, tenancy.SMART_BOARD_POLICY)
         before = versions.count()
         response = self.save_lang(
-            lang='root = Stack([n])\nn = NotAComponent("Nope")\n', title="Broken board", queries="[]",
+            lang='root = Stack([n])\nn = NotAComponent("Nope")\n', title="Broken board",
         )
         self.assertContains(response, "component `NotAComponent` is not available")
         self.assertEqual(versions.count(), before)
@@ -108,26 +108,24 @@ class ProfileHomeTests(TestCase):
         exact_pin = Pin.objects.get(title="Exact status", kind=Pin.TEMPLATE)
         self.assertEqual(exact_pin.spec["keys"], ["websites"])
         self.assertEqual(exact_pin.audience, ["department:operations"])
-        opened = self.save_lang(title="Open status", binding="open", dataset="")
-        self.assertContains(opened, "Saved version 4.")
-        open_pin = Pin.objects.get(title="Open status", kind=Pin.TEMPLATE)
-        self.assertEqual(open_pin.spec["keys"], [])
-        self.assertNotIn("integration", open_pin.spec["queries"][0])
+        self.assertContains(exact, '<select id="profile-dataset" name="dataset" required>')
+        self.assertNotContains(exact, 'name="queries"')
+        self.assertContains(exact, '<dialog id="profile-retire-dialog"')
+        self.assertEqual(exact_pin.spec["queries"][0]["select"], ["site", "state"])
+        self.assertEqual(exact_pin.binding, templates.EXACT)
+        self.assertContains(self.save_lang(dataset=""), "Choose an available dataset.")
         self.assertIsNone(smart_board.generation_policy(self.owner))
 
         self.client.force_login(self.viewer)
         with self._rows():
             exact_load = self.client.get(f"{ANALYTICS}templates/{exact_pin.template_key}")
-            missing = self.client.get(f"{ANALYTICS}templates/{open_pin.template_key}")
-            bound = self.client.get(f"{ANALYTICS}templates/{open_pin.template_key}", {"integration": "websites"})
+            bound = self.client.get(f"{ANALYTICS}templates/{exact_pin.template_key}", {"integration": "github"})
         self.assertEqual(exact_load.status_code, 200, exact_load.content)
         self.assertEqual(exact_load.json()["lang"], LANG)
         self.assertEqual(exact_load.json()["datasets"]["status"]["rows"], [{"site": "junglestem.com", "state": "up"}])
         binding = self.cursor.execute.call_args_list[0]
         self.assertEqual(json.loads(binding.args[1][0]), {"operations": {"read": [str(self.world.north.pk)]}})
         self.assertNotIn(str(self.world.south.pk), binding.args[1][0])
-        self.assertEqual(missing.status_code, 400)
-        self.assertEqual(missing.json()["error"], "Choose a dataset to load this template.")
         self.assertEqual(bound.status_code, 200, bound.content)
         self.assertEqual(bound.json()["lang"], LANG)
         self.assertEqual(bound.json()["datasets"]["status"]["rows"], [{"site": "junglestem.com", "state": "up"}])
@@ -157,13 +155,13 @@ class ProfileHomeTests(TestCase):
 
         self.client.force_login(self.owner)
         self.assertContains(self.save_lang(
-            template=pin.template_key, title="Revised layout", lang=changed_lang, binding="open", dataset="",
+            template=pin.template_key, title="Revised layout", lang=changed_lang, binding="open",
         ), "Saved version 3.")
         before = self.client.post(POLICY, {"version": "2"}).context["profile"]
         self.assertEqual(before["title"], "Original layout")
         self.assertEqual(before["lang"], LANG)
         self.assertEqual(before["binding"], "exact")
-        self.assertEqual(before["dataset"], "websites")
+        self.assertEqual(before["dataset"], "websites:http_status")
 
         self.assertEqual(self.client.post(f"{POLICY}/retire", {"template": pin.template_key}).status_code, 200)
         after = self.client.get(f"{POLICY}?version=2").context["profile"]

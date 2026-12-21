@@ -2,6 +2,7 @@
 import json
 from unittest.mock import MagicMock, patch
 
+from django.core import signing
 from django.db import connections
 from django.test import SimpleTestCase, TestCase, override_settings
 from django.utils import timezone
@@ -9,8 +10,8 @@ from django.utils import timezone
 from apps.locations import services as locations
 from apps.moab import dashboard_templates as templates
 from apps.moab.boards.models import Pin
-from apps.moab.integrations import generation
-from apps.moab.query_views import shelf
+from apps.moab.integrations import generation, query
+from apps.moab.query_views import SALT, shelf
 from apps.moab.scope import Scope
 from apps.commondata.services import assign_integration_department, configure_disabled_integration
 from config.testkit import ADDRESS, World, member
@@ -109,19 +110,21 @@ class TemplateTests(TestCase):
             patch("apps.moab.query_views.integrations.generate", return_value=generated) as generate,
             patch("apps.moab.query_views.integrations.payload", return_value={"lang": "MODEL", "datasets": {}}),
         ):
-            held = self._ask({"question": "show status", "integration": "websites", "template": pin.template_key})
+            held = self._ask({"question": "show status", "template": pin.template_key})
             plain = self._ask({"question": "show status", "integration": "websites"})
             override = self._ask({
-                "question": "show it as a table", "integration": "websites",
+                "question": "show it as a table", "integration": "github",
                 "template": pin.template_key, "override": True,
             })
         self.assertEqual(held.status_code, 200, held.content)
         self.assertEqual(generate.call_args_list[0].kwargs["template"]["lang"], LANG)
+        self.assertEqual(generate.call_args_list[0].args[1], ["websites"])
         self.assertIs(generate.call_args_list[0].kwargs["explicit"], False)
         self.assertIsNone(generate.call_args_list[1].kwargs["template"])
         self.assertIs(generate.call_args_list[1].kwargs["explicit"], False)
         self.assertEqual(generate.call_args_list[2].kwargs["template"]["lang"], LANG)
         self.assertIs(generate.call_args_list[2].kwargs["explicit"], True)
+        self.assertEqual(generate.call_args_list[2].args[1], ["websites"])
         self.client.force_login(self.outsider)
         missing = self._ask({"question": "show status", "integration": "websites", "template": pin.template_key})
         self.assertEqual(missing.status_code, 403)
@@ -131,7 +134,7 @@ class TemplateTests(TestCase):
 
     def test_save_exact_template_from_single_source_answer(self):
         self.client.force_login(self.owner)
-        generated = generation.Generation(ok=True, lang=LANG)
+        generated = generation.Generation(ok=True, lang=LANG, queries=[query.Query("status", "http_status", ("site", "state"))])
         with (
             patch("apps.moab.query_views.integrations.generate", return_value=generated),
             patch("apps.moab.query_views.integrations.payload", return_value={"lang": LANG, "datasets": {}}),
@@ -261,16 +264,40 @@ class TemplateTests(TestCase):
         )
         self.assertEqual(rejected.status_code, 400)
 
-    def test_open_binding_drops_the_dataset_until_load(self):
+    def test_owner_pin_captures_the_integration_and_dataset_used_by_the_answer(self):
+        self.client.force_login(self.owner)
+        spec = self.spec(keys=["websites", "github"])
+        spec["queries"][0]["integration"] = "websites"
+        token = signing.dumps({"sub": str(self.owner.pk), "interaction": None, "spec": spec,
+                               "question": "Which sites are up?"}, salt=SALT)
+        target = generation.Generation(ok=True)
+        with patch("apps.moab.query_views.integrations.reopen", return_value=target):
+            response = self.client.post(
+                "/monitor/pinned-views/pins", {"answer": token}, content_type="application/json", HTTP_HOST=HOST,
+            )
+        self.assertEqual(response.status_code, 201, response.content)
+        pin = Pin.objects.get(pk=response.json()["pin"]["id"])
+        self.assertEqual(pin.binding, templates.EXACT)
+        self.assertEqual(pin.spec["keys"], ["websites"])
+        self.assertEqual(pin.spec["queries"], SPEC["queries"])
+
+    def test_open_authoring_captures_a_fixed_binding_when_saved(self):
         pin = self.save(binding=templates.OPEN)
-        self.assertEqual(pin.spec["keys"], [])
-        self.assertNotIn("integration", pin.spec["queries"][0])
-        scope = Scope("owner", frozenset(), integration_keys=frozenset({"websites"}))
-        bound = templates.apply_spec(pin, scope, ["websites"])
-        self.assertEqual(bound["keys"], ["websites"])
-        self.assertEqual(bound["lang"], LANG)
-        with self.assertRaises(templates.TemplateError):
-            templates.apply_spec(pin, scope, ["github"])
+        self.assertEqual(pin.binding, templates.EXACT)
+        self.assertEqual(pin.spec["keys"], ["websites"])
+        self.assertEqual(templates.apply_spec(pin)["lang"], LANG)
+
+    def test_old_open_board_cannot_bind_to_viewer_selection(self):
+        pin = self.save()
+        pin.binding = templates.OPEN
+        pin.spec["keys"] = []
+        pin.sources = []
+        pin.save(update_fields=["binding", "spec", "sources"])
+        self.client.force_login(self.owner)
+        response = self.client.get(
+            f"/monitor/analytics/templates/{pin.template_key}", {"integration": "websites"}, HTTP_HOST=HOST,
+        )
+        self.assertEqual(response.status_code, 409)
 
     def _load(self, key):
         connection = MagicMock()

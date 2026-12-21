@@ -40,6 +40,7 @@ class Validation:
     components: list[str] = field(default_factory=list)
     series: list[tuple[str, str, str]] = field(default_factory=list)  # (endpoint key, window name, bucket or "") per series-bound component, in Lang order
     datasets: list[str] = field(default_factory=list)  # the query aliases the composition reads (integration surface), in first-use order
+    dataset_fields: dict[str, list[str]] = field(default_factory=dict)
     logs: list[tuple[str, str, dict]] = field(default_factory=list)  # (endpoint key, window name, options) per log-bound component (OutageHistory)
     program: lang.Program | None = None
 
@@ -108,7 +109,7 @@ def catalog_for(scope: Scope | None) -> dict:
 def validate(
     source: str, *, scope: Scope | None, endpoint: Callable[[str], object | None] | None = None, check_kinds: bool = True,
     surface: str = "composer", datasets: dict[str, dict[str, str]] | None = None, hidden: frozenset = frozenset(), compose: bool = False,
-    row_limits: dict[str, int] | None = None,
+    row_limits: dict[str, int] | None = None, dataset_columns: dict[str, str] | None = None,
 ) -> Validation:
     """`endpoint(key)` returns an object with .domain .public .kind .active .is_family, or None. With endpoint=None
     (descriptor examples) only the key shape and domain are checked.
@@ -269,7 +270,7 @@ def validate(
                         result.logs.append((arg.value, window, log_options(call, props)))
             elif kind == "dataset_ref":
                 alias = arg.value if isinstance(arg, lang.Str) else None
-                if datasets is None or alias not in datasets:
+                if alias is None or (dataset_columns is None and alias not in (datasets or {})):
                     err(f"line {call.line}: `{prop['name']}` must name one of this generation's queries ({sorted(datasets or {})}), got {alias!r}")
                 else:
                     named[prop["name"]] = alias
@@ -285,13 +286,17 @@ def validate(
                     err(f"line {call.line}: `{prop['name']}` lists more than {MAX_REFS_PER_PROP} fields")
                 for item in items:
                     column = item.value if isinstance(item, lang.Str) else None
-                    columns = (datasets or {}).get(alias, {})
+                    columns = dataset_columns if dataset_columns is not None else (datasets or {}).get(alias, {})
                     if alias is None:
                         err(f"line {call.line}: `{prop['name']}` needs a valid `{prop['of']}` first")
                     elif column not in columns:
                         err(f"line {call.line}: `{column}` is not a field of dataset `{alias}` (its fields: {sorted(columns)}); a field the integration's schema does not declare is never rendered")
                     elif prop.get("field_types") and columns[column] not in prop["field_types"]:
                         err(f"line {call.line}: `{prop['name']}` takes a field of type {prop['field_types']}; `{column}` is {columns[column]}")
+                    elif dataset_columns is not None:
+                        fields = result.dataset_fields.setdefault(alias, [])
+                        if column not in fields:
+                            fields.append(column)
             elif kind == "fact_ref_list":
                 if not isinstance(arg, lang.Arr):
                     err(f"line {call.line}: `{prop['name']}` needs an array of endpoint keys")

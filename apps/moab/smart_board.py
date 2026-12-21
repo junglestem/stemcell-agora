@@ -13,7 +13,7 @@ from apps.access import services as access
 from apps.tenancy import services as tenancy
 
 from . import dashboard_templates as templates
-from . import policy_selection
+from . import integrations, policy_selection
 from .boards.models import UserPreference
 from .components import validate as lang_validate
 from .document_views import scope_for
@@ -146,14 +146,17 @@ def _profile_fields(selected, lang_draft):
                 department = item.split(":", 1)[1]
                 break
     draft = lang_draft or {}
+    spec = templates.spec_of(pin) if pin is not None else {}
+    keys = spec.get("keys", [])
+    queries = spec.get("queries", [])
+    dataset = f"{keys[0]}:{queries[0]['entity']}" if len(keys) == 1 and queries else ""
     return {
         "mode": "lang" if pin is not None or draft else "prompt",
         "lang": draft.get("lang", pin.lang if pin is not None else ""),
         "title": draft.get("title", pin.title if pin is not None else ""),
         "binding": draft.get("binding", pin.binding if pin is not None else templates.EXACT),
         "department": draft.get("department", department),
-        "queries": draft.get("queries", json.dumps((pin.spec or {}).get("queries") or []) if pin is not None else ""),
-        "dataset": draft.get("dataset", ((pin.sources or [""])[0] if pin is not None and pin.binding == templates.EXACT else "")),
+        "dataset": draft.get("dataset", dataset),
         "template": draft.get("template", pin.template_key if pin is not None and not pin.retired else ""),
         "prompt": "" if (document and document.get("profile") == "lang") or pin is not None or draft else (document.get("text", "") if document else selected.text),
     }
@@ -170,6 +173,12 @@ def _render_editor(request, versions, current, selected, *, text="", error=None,
     else:
         shown = profile["prompt"]
     tenant = tenancy.deployment_tenant()
+    can_author = templates.author(request.user)
+    sources = integrations.catalog(scope_for(request.user), dynamic=True) if can_author else []
+    datasets = [
+        (f"{source.key}:{entity.name}", f"{source.display_name} · {entity.name}")
+        for source in sources for entity in source.schema.entities
+    ]
     return render(request, "shell/_smart_board_policy.html", {
         "current": current.version, "selected": selected.version,
         "text": shown, "error": error, "saved": saved,
@@ -177,68 +186,64 @@ def _render_editor(request, versions, current, selected, *, text="", error=None,
         "max_length": MAX_POLICY_LENGTH, "deleted": deleted,
         "lang_error": error if lang_draft else None,
         "prompt_error": error if lang_draft is None else None,
-        "can_author_lang": templates.author(request.user),
-        "profile": profile, "lang_limit": templates.MAX_LANG,
+        "can_author_lang": can_author,
+        "datasets": datasets,
+        "dataset_values": {value for value, _ in datasets},
+        "profile": profile, "lang_limit": lang_validate.MAX_CHARS,
         "departments": access.departments(tenant) if tenant is not None else [],
     })
 
 
-def _lang_problems(source: str, queries, *, binding: str, dataset: str, scope) -> list[str]:
-    """Registry validation at save. An unbuildable Lang is not stored."""
-    if not isinstance(source, str) or not source.strip() or len(source) > templates.MAX_LANG or "\x00" in source:
-        return [f"Enter a Lang profile of up to {templates.MAX_LANG:,} characters."]
-    program = source if source.endswith("\n") else source + "\n"
-    datasets = None
-    if binding == templates.EXACT and dataset:
-        selected = generation._selected(dataset, scope)
-        if selected:
-            try:
-                parsed = query.parse(queries, selected[0].schema)
-            except query.QueryError as exc:
-                return list(exc.problems)
-            datasets = generation._columns(parsed, selected[0])
-    if datasets is None and isinstance(queries, list):
-        datasets = {}
-        for item in queries:
-            if isinstance(item, dict) and isinstance(item.get("id"), str) and isinstance(item.get("select"), list):
-                datasets[item["id"]] = {name: "string" for name in item["select"] if isinstance(name, str)}
-    result = lang_validate.validate(program, scope=scope, surface="integration", datasets=datasets or {}, compose=False)
-    return list(result.errors)
+def _lang_queries(source, dataset, scope):
+    if not source.strip() or len(source) > lang_validate.MAX_CHARS or "\x00" in source:
+        raise templates.TemplateError(f"Enter a Lang profile of up to {lang_validate.MAX_CHARS:,} characters.")
+    key, _, name = dataset.rpartition(":")
+    selected = generation._selected(key, scope)
+    entity = selected[0].schema.entity(name) if selected else None
+    if entity is None:
+        raise templates.TemplateError("Choose an available dataset.")
+    columns = {field.name: field.type for field in entity.fields}
+    result = lang_validate.validate(
+        source if source.endswith("\n") else source + "\n",
+        scope=scope, surface="integration", dataset_columns=columns,
+    )
+    if not result.ok:
+        raise templates.TemplateError(result.errors[0])
+    if not result.datasets:
+        raise templates.TemplateError("Reference the selected dataset in the Lang profile.")
+    shapes = [
+        {"id": alias, "entity": entity.name, "select": result.dataset_fields.get(alias) or [entity.fields[0].name]}
+        for alias in result.datasets
+    ]
+    try:
+        queries = query.parse(shapes, selected[0].schema)
+    except query.QueryError as exc:
+        raise templates.TemplateError(exc.problems[0]) from exc
+    return key, [item.describe() for item in queries]
 
 
 def _save_lang(request, tenant):
     """Save a Lang profile, or return (None, error, draft) without writing."""
     lang_source = request.POST.get("lang", "").replace("\r\n", "\n")
     title = request.POST.get("title", "")
-    binding = request.POST.get("binding", "")
     department = request.POST.get("department", "")
     dataset = request.POST.get("dataset", "").strip()
-    raw_queries = request.POST.get("queries", "")
     template_key = request.POST.get("template", "").strip()
     draft = {
-        "lang": lang_source, "title": title, "binding": binding or templates.EXACT,
-        "department": department, "dataset": dataset, "queries": raw_queries, "template": template_key,
+        "lang": lang_source, "title": title,
+        "department": department, "dataset": dataset, "template": template_key,
     }
     try:
-        queries = json.loads(raw_queries) if raw_queries.strip() else []
-    except ValueError:
-        return None, "Query shapes must be JSON.", draft
-    if not isinstance(queries, list):
-        return None, "Query shapes must be a list.", draft
-    scope = scope_for(request.user)
-    problems = _lang_problems(lang_source, queries, binding=binding, dataset=dataset, scope=scope)
-    if problems:
-        return None, problems[0], draft
-    try:
+        key, queries = _lang_queries(lang_source, dataset, scope_for(request.user))
         audience = templates.department_audience(department)
-        spec = {"keys": [dataset] if binding == templates.EXACT else [], "queries": queries, "lang": lang_source, "summary": title if isinstance(title, str) else ""}
+        spec = {"keys": [key], "queries": queries, "lang": lang_source, "summary": title}
         if template_key:
             pin = templates.revise_profile(
-                request.user, template_key, title=title, binding=binding, audience=audience, spec=spec, question=title,
+                request.user, template_key, title=title, binding=templates.EXACT, audience=audience, spec=spec, question=title,
             )
         else:
             pin = templates.create_profile(
-                request.user, spec, title=title, binding=binding, audience=audience, question=title if isinstance(title, str) else "",
+                request.user, spec, title=title, binding=templates.EXACT, audience=audience, question=title if isinstance(title, str) else "",
             )
     except templates.TemplateError as exc:
         return None, exc.message, draft

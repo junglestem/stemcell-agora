@@ -155,4 +155,67 @@ class ThemePackTests(SimpleTestCase):
         self.assertIn(".app-signed-in", generated)
         self.assertNotIn("--bg:", generated)
         self.assertNotIn("--ok:", generated)
+        self.assertNotIn("--radius-card:", generated)
+        self.assertNotIn("--font-ui:", generated)
         self.assertNotIn('[data-palette="logo"]', generated)
+
+    def test_shape_roles_are_steps_in_both_modes(self):
+        families = {
+            **{name: themes.RADIUS_STEPS for name in themes.RADIUS_ROLES},
+            **{name: themes.ELEVATION_STEPS for name in themes.ELEVATION_ROLES},
+            **{name: themes.SPACE_STEPS for name in themes.DENSITY_ROLES},
+            **{name: themes.FONT_STEPS for name in themes.FONT_ROLES},
+        }
+        root = _tokens(next(body for selector, body in _rules(self.base) if selector.strip() == ":root"))
+        for name, steps in families.items():
+            self.assertIn(name, themes.THEME_TOKENS)
+            self.assertTrue(root[name].startswith("var(--"), name)
+            self.assertIn(root[name][6:-1], steps, name)
+        for palette in PACKS:
+            light = _tokens(_body(self.base, palette, dark=False))
+            dark = _tokens(_body(self.base, palette, dark=True))
+            for name, steps in families.items():
+                for mode, tokens in (("light", light), ("dark", dark)):
+                    self.assertIn(name, tokens, f"{palette} {mode} {name}")
+                    value = tokens[name]
+                    self.assertTrue(value.startswith("var(--") and value.endswith(")"), f"{palette} {mode} {value}")
+                    self.assertIn(value[6:-1], steps, f"{palette} {mode} {name}")
+                    self.assertNotEqual(value, f"var(--{name})")
+            self.assertEqual(
+                {name: light[name] for name in themes.SHAPE_TOKENS},
+                {name: dark[name] for name in themes.SHAPE_TOKENS},
+                palette,
+            )
+            for step in themes.RADIUS_STEPS | themes.ELEVATION_STEPS | themes.SPACE_STEPS | themes.FONT_STEPS:
+                self.assertNotIn(step, light, palette)
+                self.assertNotIn(step, dark, palette)
+        stock = {name: root[name] for name in themes.SHAPE_TOKENS}
+        junglestem = {name: _tokens(_body(self.base, "junglestem", dark=False))[name] for name in themes.SHAPE_TOKENS}
+        kind = {name: _tokens(_body(self.base, "kind", dark=False))[name] for name in themes.SHAPE_TOKENS}
+        self.assertEqual(junglestem, stock)
+        self.assertEqual(kind, stock)
+        signal = _tokens(_body(self.base, "signal", dark=False))
+        for name in themes.RADIUS_ROLES | themes.ELEVATION_ROLES:
+            self.assertEqual(signal[name], "var(--r-0)" if name.startswith("radius-") else "var(--elev-0)", name)
+        self.assertEqual(signal["font-ui"], "var(--font-console)")
+        elevation = _tokens(_body(self.base, "elevation", dark=False))
+        self.assertEqual(elevation["radius-button"], "var(--r-12)")
+        self.assertEqual(elevation["radius-card"], "var(--r-16)")
+        self.assertEqual(elevation["radius-field"], "var(--r-8)")
+        self.assertEqual(elevation["shadow-card"], "var(--elev-m2)")
+        self.assertEqual(elevation["shadow-board"], "var(--elev-m1)")
+        self.assertEqual(elevation["font-ui"], "var(--font-system)")
+        self.assertEqual(elevation["pad-card-y"], "var(--space-20)")
+        self.assertEqual(stock["pad-card-y"], "var(--space-75rem)")
+        self.assertIn("--dt-rad:var(--radius-card)", self.aliases)
+        self.assertIn("--dt-shadow:var(--shadow-board)", self.aliases)
+        self.assertIn("--dt-chip-rad:var(--radius-chip)", self.aliases)
+        self.assertIn("--dt-pad:var(--pad-card-y) var(--pad-card-x)", self.aliases)
+        self.assertIn("--dt-cell-pad:var(--pad-board-cell-y) var(--pad-board-cell-x)", self.aliases)
+        self.assertIn(
+            "--elev-button: inset 0 1px 1px rgba(255, 255, 255, .24), 0 1px 2px var(--button-shadow-ink, var(--shadow-ink));",
+            self.shell,
+        )
+        self.assertIn("--card-shadow: var(--shadow-card);", self.shell)
+        self.assertIn("--button-shadow: var(--shadow-button);", self.shell)
+        self.assertIn('--font-inter: Inter, "Segoe UI"', self.base)

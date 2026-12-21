@@ -451,7 +451,12 @@ def company_logo_save(request, node_id):
     except (ValueError, TypeError, AttributeError):
         return JsonResponse({"error": "Choose a color."}, status=400)
     label = logo_theme.theme_label(request.tenant)
-    return JsonResponse({**_logo_body(derived, label, f"Saved. {label} is the logo palette."), "saved": True})
+    # `logo` is the sidebar src (#211). A color-only save keeps the stored PNG, so this is the current file.
+    return JsonResponse({
+        **_logo_body(derived, label, f"Saved. {label} is the logo palette."),
+        "saved": True,
+        "logo": tenancy.tenant_logo(request.tenant),
+    })
 
 
 @tenant_scope

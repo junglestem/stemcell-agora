@@ -94,6 +94,40 @@
     if (css) savedCss = css;
   }
 
+  function sidebarLogoSrc(value) {
+    // Same refusal as the shell: a script, data, or protocol-relative URL is no logo.
+    if (typeof value !== "string") return "";
+    const logo = value.trim();
+    if (!logo || logo.startsWith("//")) return "";
+    const scheme = logo.includes(":") ? logo.slice(0, logo.indexOf(":")).toLowerCase() : "";
+    if (scheme && scheme !== "http" && scheme !== "https") return "";
+    return logo;
+  }
+
+  function showSidebarLogo(value) {
+    // The shell omits .shell-tenant-logo until a file is stored. The first save inserts that same mark.
+    const src = sidebarLogoSrc(value);
+    const collapse = document.getElementById("shell-collapse");
+    if (!src || !collapse) return;
+    let mark = document.querySelector(".shell-sidebar .shell-tenant-logo");
+    let image = mark && mark.querySelector("img");
+    if (!image) {
+      mark = document.createElement("div");
+      mark.className = "shell-tenant-logo";
+      image = document.createElement("img");
+      const name = document.querySelector(".shell-account strong");
+      const label = name && name.textContent.trim();
+      image.alt = label ? label + " logo" : "logo";
+      mark.appendChild(image);
+      collapse.before(mark);
+    }
+    image.src = src;
+  }
+
+  function clearSidebarLogo() {
+    document.querySelector(".shell-sidebar .shell-tenant-logo")?.remove();
+  }
+
   function offerLogo(label) {
     // The company record paints #tenant-theme on GET. The logo palette exists only after a save.
     const select = document.getElementById("tenant-theme");
@@ -180,6 +214,7 @@
         remove.hidden = false;
         rememberSaved(result.data.primary_hex, result.data.css);
         offerLogo(result.data.label);
+        showSidebarLogo(result.data.logo);
         if (!open) restoreRow.hidden = false;
       }
       return;
@@ -189,6 +224,7 @@
     remove.hidden = false;
     rememberSaved(result.data.primary_hex, result.data.css);
     offerLogo(result.data.label);
+    showSidebarLogo(result.data.logo);
     ready = { primary: result.data.primary_hex, file: shot.file };
     if (primary.value.toLowerCase() === ready.primary.toLowerCase()) show(result.data);
     else line(result.data.message, "ok");
@@ -210,6 +246,7 @@
     try { result = await post(panel.dataset.remove, {}); } catch (error) { /* offline */ }
     if (!result) { line("The removal could not be sent.", "error"); return; }
     if (!result.ok) { line(result.data.error || "Nothing was removed.", "error"); return; }
+    if (result.data.removed) clearSidebarLogo();
     document.getElementById("logo-theme")?.remove();
     document.getElementById("logo-theme-preview")?.remove();
     const root = document.documentElement;

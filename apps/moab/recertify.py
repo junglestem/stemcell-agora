@@ -2,17 +2,19 @@
 
 The integration list is the enabled rows of ``collector_integration``. Staging
 uses the capture-health verdict (#288). Exposure uses the emission catalog
-(#277). Both Analytics reads ask ``Show data`` through ``integrations.generate``
-and ``smart_board.generation_policy``, the same calls the Ask view makes, after
-the owner's Smart Board preference is set and then put back.
+(#277). Both Analytics reads ask ``Show data`` through ``integrations.generate``.
+The mode is selected in-process: ``generation_policy`` resolves the prompt for
+an explicit assisted flag, and ``generation_frame`` names the policy that read
+used. The owner's preference row is not read or written.
 """
-from contextlib import contextmanager
+import hashlib
 from dataclasses import dataclass
 
 from apps.access import services as access
 from apps.commondata.services import list_capture_health
 
 from . import document_views, integrations, smart_board
+from .integrations.generation import generation_frame
 from .read_models.exposure import coverage_map, exposure_problems
 
 SHOW_DATA = "Show data"
@@ -56,7 +58,7 @@ class Report:
 
 
 def certify():
-    """One certification row per enabled integration. Restores Smart Board preference."""
+    """One certification row per enabled integration."""
     owner = access.deployment_owner()
     if owner is None:
         raise CertificationError("This deployment has no active tenant owner.")
@@ -107,50 +109,53 @@ def _certify_one(owner, health, problems, coverage):
 
 
 def _reads(owner, key):
-    """Literal, then assisted. The preference document is restored on the way out."""
-    with _preserved_preferences(owner):
-        smart_board.apply_preferences(owner, {"smart_board": False})
-        literal = _ask(owner, key, name="literal")
-        smart_board.apply_preferences(owner, {"smart_board": True})
-        assisted = _ask(owner, key, name="assisted")
-    return literal, assisted
+    """Literal, then assisted. The preference row is left as the owner saved it."""
+    return _ask(owner, key, assisted=False), _ask(owner, key, assisted=True)
 
 
-@contextmanager
-def _preserved_preferences(user):
-    prior = smart_board.preference_document(user)
-    try:
-        yield
-    finally:
-        smart_board.restore_preferences(user, prior)
-
-
-def _ask(user, key, *, name):
-    """One ``Show data`` ask on the Ask view's generate path. Smart Board is already set."""
-    turned_on = name == "assisted"
+def _ask(user, key, *, assisted):
+    """One ``Show data`` ask. The mode is the policy ``generation_frame`` names."""
+    name = "assisted" if assisted else "literal"
     policy = None
+    frame = None
     try:
         scope = document_views.scope_for(user)
-        policy = smart_board.generation_policy(user)
+        policy = smart_board.generation_policy(user, assisted=assisted)
+        frame = generation_frame(question=SHOW_DATA, template=None, policy=policy)
         generated = integrations.generate(SHOW_DATA, key, scope, policy=policy)
         body = integrations.payload(generated, scope)
     except Exception as exc:
-        return _read_check(name, False, turned_on, policy, rows=0, outcome="error", error=type(exc).__name__)
+        return _read_check(
+            name, False, assisted=assisted, policy=policy, frame=frame,
+            rows=0, outcome="error", error=type(exc).__name__,
+        )
     rows, counts = _row_counts(body.get("datasets"))
     refusal = body.get("refusal_text") or body.get("error") or ""
     return _read_check(
-        name, rows > 0, turned_on, policy, rows=rows, outcome=body.get("outcome") or "",
+        name, rows > 0, assisted=assisted, policy=policy, frame=frame,
+        rows=rows, outcome=body.get("outcome") or "",
         datasets=counts, refusal=str(refusal).replace("\n", " ")[:200],
     )
 
 
-def _read_check(name, passed, turned_on, policy, **evidence):
-    return Check(name, passed, {
+def _read_check(name, rows_ok, *, assisted, policy, frame, **evidence):
+    source = frame.source if frame is not None else "literal"
+    expects = "assist" if assisted else "literal"
+    return Check(name, bool(rows_ok) and source == expects, {
         "question": SHOW_DATA,
-        "smart_board": turned_on,
-        "policy_applied": policy is not None,
+        "smart_board": source == "assist",
+        "policy_applied": source == "assist",
+        "policy_source": source,
+        "policy_id": _policy_id(policy),
         **evidence,
     })
+
+
+def _policy_id(policy):
+    """A short identity for the policy string passed into generation, or ``literal``."""
+    if not isinstance(policy, str) or not policy.strip():
+        return "literal"
+    return hashlib.sha256(policy.encode()).hexdigest()[:16]
 
 
 def _row_counts(datasets):
@@ -202,7 +207,8 @@ def _evidence(check):
         )
     if check.name in ("literal", "assisted"):
         mode = "on" if evidence["smart_board"] else "off"
-        policy = "applied" if evidence["policy_applied"] else "absent"
+        policy = evidence["policy_source"]
+        shown = "literal" if policy == "literal" else f"{policy} {evidence['policy_id']}"
         counts = evidence.get("datasets") or {}
         detail = ", ".join(f"{name}={count}" for name, count in counts.items()) or "none"
         extra = ""
@@ -212,7 +218,7 @@ def _evidence(check):
             extra = f" Refusal: {evidence['refusal']}."
         return (
             f"Rows {evidence['rows']}. Outcome {evidence['outcome']}. Smart Board {mode}. "
-            f"Policy {policy}. Datasets: {detail}.{extra}"
+            f"Policy {shown}. Datasets: {detail}.{extra}"
         )
     problems = ", ".join(evidence["problems"]) or "none"
     return (

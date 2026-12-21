@@ -178,9 +178,7 @@ class PolicyPathTests(SimpleTestCase):
         and audited deletions of Smart Board policy revisions after the permanent original. Moab also deletes cleared or expired
         board state, withdrawn answer votes, owner-deleted document uploads and their staged tables, and the previous generated leaderboard standings.
         Audited dashboard template deletions remove either the entire template or a single revision after the original.
-        The owner can remove the one generated logo theme and its saved logo file; those rows are not identity records.
-        Putting a viewer's Smart Board preference back deletes a preference row that did not exist before the switch.
-        That row is shell bookkeeping, not an identity record."""
+        The owner can remove the one generated logo theme and its saved logo file; those rows are not identity records."""
         sanctioned = {
             "apps/core/services.py": 2,
             "apps/core/throttle.py": 2,
@@ -195,7 +193,6 @@ class PolicyPathTests(SimpleTestCase):
             "apps/moab/document_views.py": 1,
             "apps/moab/query_views.py": 2,
             "apps/moab/dashboard_templates.py": 2,
-            "apps/moab/smart_board.py": 1,
         }
         seen = {}
         for rel, tree in local_sources():

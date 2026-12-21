@@ -6,7 +6,7 @@ from apps.moab.recertify import CertificationError, certify, render
 class Command(BaseCommand):
     help = (
         "Certify every enabled collector integration. "
-        "Prints staging, literal read, assisted read, and exposure, then restores Smart Board preference."
+        "Prints staging, literal read, assisted read, and exposure."
     )
 
     def handle(self, **options):

@@ -3,7 +3,7 @@ import json
 
 from django.conf import settings
 from django.core.exceptions import PermissionDenied
-from django.db import router, transaction
+from django.db import transaction
 from django.http import Http404
 from django.shortcuts import render
 from django.views.decorators.cache import never_cache
@@ -40,47 +40,16 @@ def profile_document(text: str) -> dict | None:
     return None
 
 
-def preference_document(user):
-    """The stored preference document, or None when this viewer has no row."""
-    values = UserPreference.objects.filter(user_sub=str(user.pk)).values_list("values", flat=True).first()
-    return None if values is None else dict(values)
-
-
-def apply_preferences(user, values, *, only_unset=False):
-    """Write preference keys the way the settings endpoint does.
-
-    ``only_unset`` leaves a key that is already stored. ``display_theme`` is the
-    retired name and is dropped on every write.
-    """
-    alias = router.db_for_write(UserPreference)
-    with transaction.atomic(using=alias):
-        row, _ = UserPreference.objects.select_for_update().get_or_create(user_sub=str(user.pk))
-        chosen = dict(values)
-        if only_unset:
-            chosen = {key: value for key, value in chosen.items() if key not in row.values}
-        row.values.pop("display_theme", None)
-        row.values.update(chosen)
-        row.save(update_fields=["values", "updated_at"])
-
-
-def restore_preferences(user, document):
-    """Put the preference document back, including deleting a row this process created."""
-    alias = router.db_for_write(UserPreference)
-    with transaction.atomic(using=alias):
-        if document is None:
-            UserPreference.objects.filter(user_sub=str(user.pk)).delete()
-            return
-        row, _ = UserPreference.objects.select_for_update().get_or_create(user_sub=str(user.pk))
-        row.values = dict(document)
-        row.save(update_fields=["values", "updated_at"])
-
-
-def generation_policy(user):
-    """The prompt profile used to assist, or None when the toggle is off or the current profile is Lang.
+def generation_policy(user, *, assisted=None):
+    """The prompt profile used to assist, or None when that mode is off or the current profile is Lang.
 
     Lang is a system board, not an enrichment of a question, so it never replaces the literal policy.
+    Pass ``assisted`` to select the mode in-process. Omit it and the viewer's Smart Board
+    toggle is the mode, which is what an Analytics ask does.
     """
-    if not enabled(user):
+    if assisted is None:
+        assisted = enabled(user)
+    if not assisted:
         return None
     current = tenancy.setting_versions(tenancy.deployment_tenant(), tenancy.SMART_BOARD_POLICY).first()
     if current is None:

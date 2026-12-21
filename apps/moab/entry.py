@@ -4,6 +4,7 @@ from functools import wraps
 
 from django.contrib.auth.views import redirect_to_login
 from django.core.exceptions import PermissionDenied
+from django.db import router, transaction
 from django.http import Http404, JsonResponse
 from django.shortcuts import render
 from django.views.decorators.cache import never_cache
@@ -63,7 +64,14 @@ def preferences(request):
         allowed["theme"] = values["theme"]
     if isinstance(values.get("smart_board"), bool):
         allowed["smart_board"] = values["smart_board"]
-    smart_board.apply_preferences(request.user, allowed, only_unset=only_unset)
+    alias = router.db_for_write(UserPreference)
+    with transaction.atomic(using=alias):
+        row, _ = UserPreference.objects.select_for_update().get_or_create(user_sub=str(request.user.pk))
+        if only_unset:
+            allowed = {key: value for key, value in allowed.items() if key not in row.values}
+        row.values.pop("display_theme", None)
+        row.values.update(allowed)
+        row.save(update_fields=["values", "updated_at"])
     return JsonResponse({"preferences": _preferences(request.user)})
 
 

@@ -18,7 +18,6 @@
       {% endwith %}
     </form>
     {% if row.key == selected %}
-      {% if row.setup %}<p>{{ row.setup }}</p>{% endif %}
       <form method="post" id="configure-{{ row.key }}" class="stack">
         {% csrf_token %}
         <input type="hidden" name="integration" value="{{ row.key }}">
@@ -34,10 +33,19 @@
         {% for field in row.settings %}
           <label>{{ field.name }} <input name="{{ field.name }}" value="{{ field.value|default_if_none:'' }}"{% if field.required %} required{% endif %}></label>
         {% endfor %}
+        {% for name, label in row.qbo_expiries %}
+          <label>{{ label }} <input name="{{ name }}" placeholder="YYYY-MM-DDThh:mm:ssZ" required></label>
+        {% endfor %}
       </form>
+      {% for name, label in row.qbo_tokens %}
+        <section class="list-card">
+          <h3><span class="list-sort">{% include "core/icon.html" with icon="lock" only %}</span> {{ label }}</h3>
+          <label>Value <input form="configure-{{ row.key }}" type="password" name="{{ name }}" autocomplete="new-password" required></label>
+        </section>
+      {% endfor %}
       {% for credential in row.credentials %}
         <section class="list-card" data-credential>
-          <h3><span class="list-sort">{% include "core/icon.html" with icon="lock" only %}</span> {{ credential.name }}</h3>
+          <h3><span class="list-sort">{% include "core/icon.html" with icon="lock" only %}</span> {{ credential.label }}</h3>
           {% if credential.stored %}
             <form method="post" class="row" data-reveal>
               {% csrf_token %}
@@ -58,12 +66,18 @@
                 <input type="hidden" name="integration" value="{{ row.key }}">
                 <input type="hidden" name="credential_name" value="{{ credential.name }}">
                 <input type="hidden" name="action" value="rotate">
-                <label>Replacement <input type="password" name="{{ credential.name }}" autocomplete="new-password" required></label>
+                <label>Replacement
+                  {% if credential.multiline %}<textarea name="{{ credential.name }}" spellcheck="false" required></textarea>
+                  {% else %}<input type="password" name="{{ credential.name }}" autocomplete="new-password" required>{% endif %}
+                </label>
                 <button type="submit" class="primary">Save</button>
               </form>
             </details>
           {% else %}
-            <label>Value <input form="configure-{{ row.key }}" type="password" name="{{ credential.name }}" autocomplete="new-password"{% if credential.required and not row.enabled and not row.department %} required{% endif %}></label>
+            <label>Value
+              {% if credential.multiline %}<textarea form="configure-{{ row.key }}" name="{{ credential.name }}" spellcheck="false"{% if not row.enabled and not row.department %} required{% endif %}></textarea>
+              {% else %}<input form="configure-{{ row.key }}" type="password" name="{{ credential.name }}" autocomplete="new-password"{% if credential.required and not row.enabled and not row.department %} required{% endif %}>{% endif %}
+            </label>
           {% endif %}
         </section>
       {% endfor %}

@@ -172,6 +172,7 @@ def _attempt(connection, row, *, now, environ, registry, transport, sleep, probe
             poller, credentials, row["settings"], now=now, timeout=timeout, state_cursor=row["cursor"],
             http=http, sleep=sleep, prober=prober, target_scope=row["target_scope"],
             **({"connection": connection} if key == "quickbooks" else {}),
+            **({"allow_legacy_path": False} if key == "analytics" else {}),
         )
     except NotConfigured:
         _finish(connection, row, run_id, now, completed=completed, outcome="skipped", error_class=None,

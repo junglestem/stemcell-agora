@@ -2,7 +2,7 @@
 from cryptography.fernet import Fernet, InvalidToken
 
 KEY_ENV = "COLLECTOR_VAULT_KEY"
-COLLECTOR_ONLY = frozenset({KEY_ENV, "RENDER_API_KEY", "GOOGLE_APPLICATION_CREDENTIALS"})
+ANALYTICS_KEY = "GOOGLE_APPLICATION_CREDENTIALS"
 
 
 class VaultError(ValueError):
@@ -33,7 +33,7 @@ def stored_credentials(cursor, key, names):
 
 def credential_names(names):
     # Collector bootstrap material stays in the collector environment.
-    return tuple(dict.fromkeys(name for name in names or () if name not in COLLECTOR_ONLY))
+    return tuple(dict.fromkeys(name for name in names or () if name != KEY_ENV))
 
 
 def environment_value(name, environ):
@@ -41,10 +41,21 @@ def environment_value(name, environ):
     return raw.strip("\r\n") if "PASSWORD" in name else raw.strip()
 
 
+def legacy_value(name, environ):
+    value = environment_value(name, environ)
+    if name == ANALYTICS_KEY and value:
+        try:
+            with open(value, encoding="utf-8") as handle:
+                return handle.read()
+        except (OSError, UnicodeError, ValueError):
+            raise VaultError("Collector Analytics credential file is unavailable.") from None
+    return value
+
+
 def resolve(connection, key, names, environ):
     with connection.cursor() as cursor:
         stored = stored_credentials(cursor, key, credential_names(names))
     return {
-        name: decrypt(environ, stored[name]) if name in stored else environment_value(name, environ)
+        name: decrypt(environ, stored[name]) if name in stored else legacy_value(name, environ)
         for name in names
     }

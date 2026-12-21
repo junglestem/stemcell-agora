@@ -1,6 +1,9 @@
+import json
 import os
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from io import StringIO
+from pathlib import Path
+from tempfile import TemporaryDirectory
 from unittest.mock import Mock, patch
 
 from cryptography.fernet import Fernet
@@ -10,8 +13,9 @@ from django.test import TestCase
 from django.urls import reverse
 
 from apps.commondata import services as shared
+from apps.commondata.collector.pollers.qbo_auth import access_pair
 from apps.commondata.collector.schedule import cycle
-from apps.commondata.collector.vault import KEY_ENV
+from apps.commondata.collector.vault import ANALYTICS_KEY, KEY_ENV, resolve
 from config.testkit import World, member
 
 
@@ -97,3 +101,57 @@ class PartnerIntegrationTests(TestCase):
             cursor.execute("SELECT count(*) FROM collector_credential")
             self.assertEqual(cursor.fetchone(), (0,))
         self.assertEqual(out.getvalue() + err.getvalue(), "")
+
+    def test_render_read_only_key_can_be_entered_and_resolved(self):
+        self.assertContains(self.client.get(self.url + "?integration=render"), "Read-only Render API key")
+        self.assertEqual(self.client.post(self.url, {
+            "integration": "render", "action": "save", "department": "operations",
+            "RENDER_API_KEY": "fixture-render", "RENDER_OWNER_ID": "fixture-owner",
+        }).status_code, 302)
+        credentials = resolve(connection, "render", ["RENDER_API_KEY"], {KEY_ENV: self.key.decode()})
+        self.assertEqual(credentials, {"RENDER_API_KEY": "fixture-render"})
+
+    def test_analytics_validates_json_and_backports_file_contents(self):
+        payload = {"integration": "analytics", "action": "save", "department": "sales_marketing",
+                   "GA_PROPERTY_IDS": "123,456"}
+        document = json.dumps({"type": "service_account", "client_email": "fixture@example.test",
+                               "private_key": "fixture-private-material"})
+        self.assertEqual(self.client.post(self.url, payload | {ANALYTICS_KEY: "/secret/file.json"}).status_code, 400)
+        call_command("seed_collector_config", org_node_id=self.world.acme_root.pk, stdout=StringIO())
+        output = StringIO()
+        with TemporaryDirectory() as directory:
+            path = Path(directory) / "service-account.json"
+            path.write_text(document, encoding="utf-8")
+            with patch.dict(os.environ, {ANALYTICS_KEY: str(path)}):
+                call_command("backport_collector_credentials", "analytics", database=connection.alias, stdout=output)
+            path.unlink()
+            self.assertEqual(resolve(connection, "analytics", [ANALYTICS_KEY], {
+                KEY_ENV: self.key.decode(), ANALYTICS_KEY: str(path),
+            }), {ANALYTICS_KEY: document})
+        self.assertEqual(output.getvalue(), "")
+        self.assertEqual(self.client.post(self.url, payload).status_code, 302)
+        with connection.cursor() as cursor:
+            cursor.execute("SELECT target_scope->>'account' FROM collector_integration WHERE integration_key = 'analytics'")
+            self.assertEqual(json.loads(cursor.fetchone()[0]), ["123", "456"])
+
+    def test_quickbooks_onboarding_initializes_existing_collector_pair_store(self):
+        now = datetime.now(timezone.utc)
+        payload = {
+            "integration": "quickbooks", "action": "save", "department": "finance",
+            "QBO_REALM_ID": "123", "QBO_ENVIRONMENT": "sandbox",
+            "QBO_CLIENT_ID": "fixture-client", "QBO_CLIENT_SECRET": "fixture-client-secret",
+            "access_token": "fixture-access", "refresh_token": "fixture-refresh",
+            "access_expires_at": (now + timedelta(hours=1)).isoformat(),
+            "refresh_expires_at": (now + timedelta(days=1)).isoformat(),
+        }
+        self.assertEqual(self.client.post(self.url, payload | {"refresh_expires_at": now.isoformat()}).status_code, 400)
+        self.assertEqual(self.client.post(self.url, payload).status_code, 302)
+        with connection.cursor() as cursor:
+            cursor.execute("SELECT ciphertext FROM collector_secret.oauth_token WHERE integration_key = 'quickbooks'")
+            self.assertNotIn(b"fixture-refresh", bytes(cursor.fetchone()[0]))
+        http = Mock()
+        pair = access_pair(connection, {KEY_ENV: self.key.decode()}, "123", now, http)
+        self.assertEqual(pair["access_token"], "fixture-access")
+        self.assertEqual(pair["refresh_token"], "fixture-refresh")
+        http.request.assert_not_called()
+        self.assertNotContains(self.client.get(self.url + "?integration=quickbooks"), "fixture-refresh")

@@ -12,7 +12,7 @@ SCHEMA_ROLES = {
     "people": {"agora_app", "moab_ro"},
     "moab_local": {"moab_app"},
     "canopy_local": {"canopy_app"},
-    "collector_secret": {"agora_collector"},
+    "collector_secret": {"agora_app", "agora_collector"},
 }
 PATHS = {
     "agora_app": "public, operational, financial, people",
@@ -98,6 +98,8 @@ def relation_grants(table):
     if table == "collector_capture_stat":
         give("agora_app", "SELECT", "INSERT", "UPDATE")
         give("agora_collector", *DML)
+    if table == "collector_secret.oauth_token":
+        give("agora_app", "INSERT")
     if table in FACTS + COLLECTOR_STATE + ["registry_device_seen", "collector_secret.oauth_token"]:
         give("agora_collector", *DML)
     if table in REGISTRY + CREDENTIALS + ["control_endpoint", "control_command"]:
@@ -195,6 +197,7 @@ def apply_grants(connection):
         cursor.execute("GRANT SELECT ON TABLE public.django_migrations TO " + ", ".join(MIGRATION_CHECK_ROLES))
         for role, columns in COMMAND_UPDATES.items():
             cursor.execute(f"GRANT UPDATE ({', '.join(sorted(columns))}) ON public.control_command TO {role}")
+        cursor.execute("GRANT SELECT (integration_key) ON collector_secret.oauth_token TO agora_app")
         # Keep ownership for DDL while stripping the owner's ordinary secret-read privileges.
         cursor.execute("REVOKE ALL ON TABLE collector_secret.oauth_token FROM agora_migrate")
         cursor.execute("REVOKE ALL ON SCHEMA collector_secret FROM agora_migrate")
@@ -315,6 +318,8 @@ def verify_columns(cursor, role, oid, key, table_privileges):
     """, (list(COLUMN_PRIVILEGES), oid, role))
     actual = {(column, privilege) for column, privilege in cursor.fetchall() if privilege not in table_privileges}
     expected = {(column, "UPDATE") for column in COMMAND_UPDATES.get(role, ())} if key == "control_command" else set()
+    if key == "collector_secret.oauth_token" and role == "agora_app":
+        expected.add(("integration_key", "SELECT"))
     require(actual == expected, f"Unexpected column ACL: {role} on {key}: {actual}")
 
 

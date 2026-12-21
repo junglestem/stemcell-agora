@@ -103,7 +103,13 @@ The command preserves existing vault values and keeps the environment in place. 
 integration settles a poll using the vault before removing its legacy environment credentials.
 To reverse the backport, first ensure the original environment credentials are available in the
 collector, then run the same command with `--rollback`. This removes only backported
-values and preserves credentials entered or rotated by the tenant owner.
+values and preserves credentials entered or rotated by the tenant owner. For Google Analytics,
+backport reads the service-account JSON file named by the environment variable and encrypts
+its contents. Keep the file and its environment entry available for rollback.
+
+For a new QuickBooks sandbox integration, enter the OAuth access and refresh tokens and
+their timezone-qualified expirations during onboarding. The collector continues to own refreshes
+in the existing encrypted token store. Render onboarding accepts the collector’s read-only key.
 
 ## QuickBooks sandbox token cutover
 

@@ -42,7 +42,7 @@ document.querySelectorAll("[data-reveal]").forEach(form => {
     copy.addEventListener("click", async () => {
         copy.disabled = true;
         try {
-            const value = field.type === "text" ? field.value : await readCredential();
+            const value = await readCredential();
             await navigator.clipboard.writeText(value);
             output.textContent = "Copied.";
         } catch {

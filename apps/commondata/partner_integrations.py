@@ -5,6 +5,7 @@ import os
 from django.conf import settings
 from django.core.exceptions import PermissionDenied
 from django.db import connections, transaction
+from django.utils import timezone
 from django.views.decorators.debug import sensitive_variables
 from psycopg.types.json import Jsonb
 
@@ -12,7 +13,10 @@ from apps.access import services as access
 from apps.commondata.capture_health import api_health_badge
 from apps.commondata.collector import vault
 from apps.commondata.collector.errors import PollError
+from apps.commondata.collector.pollers.analytics import parse_service_account
 from apps.commondata.collector.pollers.cpanel import normalize_host
+from apps.commondata.collector.pollers.qbo_auth import expires_at, validate
+from apps.commondata.collector.pollers.quickbooks import HOSTS, REALM
 from apps.commondata.collector.scope import scope_values
 from apps.commondata.management.commands.seed_collector_config import (
     INTEGRATIONS, SCOPE_SETTINGS, bind_scope, settings_document,
@@ -32,11 +36,8 @@ NAMES = {"unifi_home": "UniFi Home", "cpanel": "cPanel", "quickbooks": "QuickBoo
          "analytics": "Google Analytics"}
 
 
-SETUP = {
-    "render": "Provide the read-only Render credential in the collector before enabling.",
-    "analytics": "Provide the Analytics service-account key file in the collector before enabling.",
-    "quickbooks": "Initialize the collector’s QuickBooks OAuth pair for the configured realm.",
-}
+QBO_TOKENS = (("access_token", "Access token"), ("refresh_token", "Refresh token"))
+QBO_EXPIRIES = (("access_expires_at", "Access token expiration"), ("refresh_expires_at", "Refresh token expiration"))
 
 
 class PartnerError(ValueError):
@@ -85,13 +86,15 @@ def partner_catalog(*, actor, node, selected=None):
             row = {
                 "key": key, "name": NAMES.get(key, key.title()), "enabled": enabled, "department": department,
                 "api": api_health_badge(failures) if enabled and failures is not None else None,
-                "setup": SETUP.get(key),
             }
             if key == selected:
                 names = vault.credential_names(declared)
                 stored = vault.stored_credentials(cursor, key, names)
                 row["credentials"] = [
-                    {"name": name, "stored": name in stored, "required": _credential_required(key, name)}
+                    {"name": name, "stored": name in stored, "required": _credential_required(key, name),
+                     "multiline": name == vault.ANALYTICS_KEY,
+                     "label": "Service-account JSON" if name == vault.ANALYTICS_KEY else
+                              "Read-only Render API key" if name == "RENDER_API_KEY" else name}
                     for name in names
                 ]
                 field_values = _settings_for_form(key, _document(document), _document(scope))
@@ -99,6 +102,9 @@ def partner_catalog(*, actor, node, selected=None):
                     {"name": name, "value": field_values.get(name), "required": name not in OPTIONAL_SETTINGS}
                     for name in fields
                 ]
+                if key == "quickbooks" and not enabled and not department and not _qbo_seeded(cursor):
+                    row["qbo_tokens"] = QBO_TOKENS
+                    row["qbo_expiries"] = QBO_EXPIRIES
             rows.append(row)
     return rows, departments
 
@@ -160,6 +166,8 @@ def change_partner(*, actor, node, key, action, data):
             if any(not document[name] for name in fields if name not in OPTIONAL_SETTINGS):
                 raise PartnerError("Enter the required settings.")
             scope = _onboarding_scope(key, document, current, scope)
+            if key == "quickbooks":
+                _seed_qbo(cursor, document, current, data)
         _write_credentials(cursor, key, {name: value for name, value in values.items() if value})
         cursor.execute("""
             UPDATE public.collector_integration SET enabled = true, department_tenant_id = %s,
@@ -198,12 +206,46 @@ def _onboarding_scope(key, document, current, scope):
     return bind_scope(key, document, scope)
 
 
+def _qbo_seeded(cursor):
+    cursor.execute("SELECT 1 FROM collector_secret.oauth_token WHERE integration_key = 'quickbooks'")
+    return cursor.fetchone() is not None
+
+
+@sensitive_variables("data", "pair")
+def _seed_qbo(cursor, document, current, data):
+    realm = document["QBO_REALM_ID"]
+    if not REALM.fullmatch(realm) or document["QBO_ENVIRONMENT"] not in HOSTS:
+        raise PartnerError("Enter a valid QuickBooks sandbox realm.")
+    if _qbo_seeded(cursor):
+        if realm != current.get("QBO_REALM_ID"):
+            raise PartnerError("Use the realm of the existing QuickBooks OAuth pair.")
+        return
+    pair = {name: data.get(name, "").strip() for name, _ in (*QBO_TOKENS, *QBO_EXPIRIES)}
+    pair["system"] = f"sandbox-{realm}"
+    try:
+        validate(pair)
+        if not pair["access_token"] or expires_at(pair, "refresh_expires_at") <= timezone.now():
+            raise ValueError
+    except (ValueError, OverflowError):
+        raise PartnerError("Enter both QuickBooks tokens and ISO 8601 expirations with a timezone. The refresh token must still be valid.") from None
+    ciphertext = vault.cipher(os.environ).encrypt(json.dumps(pair).encode())
+    cursor.execute("""
+        INSERT INTO collector_secret.oauth_token (integration_key, ciphertext)
+        VALUES ('quickbooks', %s) ON CONFLICT DO NOTHING
+    """, (ciphertext,))
+
+
 @sensitive_variables("values", "value", "cipher")
 def _write_credentials(cursor, key, values):
     if not values:
         return
     cipher = vault.cipher(os.environ)
     for name, value in values.items():
+        if name == vault.ANALYTICS_KEY:
+            try:
+                parse_service_account(value)
+            except ValueError:
+                raise PartnerError("Enter valid Google Analytics service-account JSON.") from None
         cursor.execute("""
             INSERT INTO public.collector_credential (integration_key, name, ciphertext)
             VALUES (%s, %s, %s)

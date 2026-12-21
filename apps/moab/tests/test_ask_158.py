@@ -405,8 +405,12 @@ class AskReadTests(TestCase):
         ):
             for node, record in ((w.south, south_record), (w.north, north_record)):
                 with connection.cursor() as cursor:
-                    cursor.execute("UPDATE collector_integration SET org_node_id = %s WHERE integration_key = %s",
-                                   [node.pk, key])
+                    cursor.execute(
+                        """UPDATE collector_integration
+                           SET org_node_id = %s, department_tenant_id = %s, department_code = 'operations'
+                           WHERE integration_key = %s""",
+                        [node.pk, w.acme.pk, key],
+                    )
                 _stage(key, [record])
             assign_integration_department(actor=w.olive, tenant=w.acme, integration_key=key, code="finance")
             field = "uptime" if key == "proxmox" else "latency_ms"

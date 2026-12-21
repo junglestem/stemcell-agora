@@ -1,0 +1,42 @@
+GET /repos/{owner}/{repo}/actions/runs/{run_id}/jobs
+Summary: List jobs for a workflow run
+Operation: actions/list-jobs-for-workflow-run
+Documentation: https://docs.github.com/rest/actions/workflow-jobs#list-jobs-for-a-workflow-run
+
+Lists jobs for a workflow run. You can use parameters to narrow the list of results. For more information about using parameters, see [Parameters](https://docs.github.com/rest/guides/getting-started-with-the-rest-api#parameters). Anyone with read access to the repository can use this endpoint. OAuth app tokens and personal access tokens (classic) need the `repo` scope to use this endpoint with a private repository.
+
+Parameters:
+- owner (path, string, required): The account owner of the repository. The name is not case sensitive.
+- repo (path, string, required): The name of the repository without the `.git` extension. The name is not case sensitive.
+- run_id (path, integer, required): The unique identifier of the workflow run.
+- filter (query, enum (latest, all), optional): Filters jobs by their `completed_at` timestamp. `latest` returns jobs from the most recent execution of the workflow run. `all` returns all jobs for a workflow run, including from old executions of the workflow run.
+- per_page (query, integer, optional): The number of results per page (max 100). For more information, see "[Using pagination in the REST API](https://docs.github.com/rest/using-the-rest-api/using-pagination-in-the-rest-api)."
+- page (query, integer, optional): The page number of the results to fetch. For more information, see "[Using pagination in the REST API](https://docs.github.com/rest/using-the-rest-api/using-pagination-in-the-rest-api)."
+
+Response 200, application/json:
+Properties:
+- total_count (integer, required)
+- jobs (array of object, required)
+  - id (integer, required): The id of the job.
+  - run_id (integer, required): The id of the associated workflow run.
+  - run_url (string, required)
+  - run_attempt (integer, optional): Attempt number of the associated workflow run, 1 for first attempt and higher if the workflow was re-run.
+  - node_id (string, required)
+  - head_sha (string, required): The SHA of the commit that is being run.
+  - url (string, required)
+  - html_url (string, required)
+  - status (enum (queued, in_progress, completed, waiting, requested, pending), required): The phase of the lifecycle that the job is currently in.
+  - conclusion (enum (success, failure, neutral, cancelled, skipped, timed_out, action_required), required): The outcome of the job.
+  - created_at (string, required): The time that the job created, in ISO 8601 format.
+  - started_at (string, required): The time that the job started, in ISO 8601 format.
+  - completed_at (string, required): The time that the job finished, in ISO 8601 format.
+  - name (string, required): The name of the job.
+  - steps (array of object, optional): Steps in this job.
+  - check_run_url (string, required)
+  - labels (array of string, required): Labels for the workflow job. Specified by the "runs_on" attribute in the action's workflow file.
+  - runner_id (integer, required): The ID of the runner to which this job has been assigned. (If a runner hasn't yet been assigned, this will be null.)
+  - runner_name (string, required): The name of the runner to which this job has been assigned. (If a runner hasn't yet been assigned, this will be null.)
+  - runner_group_id (integer, required): The ID of the runner group to which this job has been assigned. (If a runner hasn't yet been assigned, this will be null.)
+  - runner_group_name (string, required): The name of the runner group to which this job has been assigned. (If a runner hasn't yet been assigned, this will be null.)
+  - workflow_name (string, required): The name of the workflow.
+  - head_branch (string, required): The name of the current branch.

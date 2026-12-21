@@ -1,0 +1,215 @@
+GET /repos/{owner}/{repo}/pulls
+Summary: List pull requests
+Operation: pulls/list
+Documentation: https://docs.github.com/rest/pulls/pulls#list-pull-requests
+
+Lists pull requests in a specified repository. Draft pull requests are available in public repositories with GitHub Free and GitHub Free for organizations, GitHub Pro, and legacy per-repository billing plans, and in public and private repositories with GitHub Team and GitHub Enterprise Cloud. For more information, see [GitHub's products](https://docs.github.com/github/getting-started-with-github/githubs-products) in the GitHub Help documentation. This endpoint supports the following custom media types. For more information, see "[Media types](https://docs.github.com/rest/using-the-rest-api/getting-started-with-the-rest-api#media-types)." - **`application/vnd.github.raw+json`**: Returns the raw markdown body. Response will include `body`. This is the default if you do not pass any specific media type. - **`application/vnd.github.text+json`**: Returns a text only representation of the markdown body. Response will include `body_text`. - **`application/vnd.github.html+json`**: Returns HTML rendered from the body's markdown. Response will include `body_html`. - **`application/vnd.github.full+json`**: Returns raw, text, and HTML representations. Response will include `body`, `body_text`, and `body_html`.
+
+Parameters:
+- owner (path, string, required): The account owner of the repository. The name is not case sensitive.
+- repo (path, string, required): The name of the repository without the `.git` extension. The name is not case sensitive.
+- state (query, enum (open, closed, all), optional): Either `open`, `closed`, or `all` to filter by state.
+- head (query, string, optional): Filter pulls by head user or head organization and branch name in the format of `user:ref-name` or `organization:ref-name`. For example: `github:new-script-format` or `octocat:test-branch`.
+- base (query, string, optional): Filter pulls by base branch name. Example: `gh-pages`.
+- sort (query, enum (created, updated, popularity, long-running), optional): What to sort results by. `popularity` will sort by the number of comments. `long-running` will sort by date created and will limit the results to pull requests that have been open for more than a month and have had activity within the past month.
+- direction (query, enum (asc, desc), optional): The direction of the sort. Default: `desc` when sort is `created` or sort is not specified, otherwise `asc`.
+- per_page (query, integer, optional): The number of results per page (max 100). For more information, see "[Using pagination in the REST API](https://docs.github.com/rest/using-the-rest-api/using-pagination-in-the-rest-api)."
+- page (query, integer, optional): The page number of the results to fetch. For more information, see "[Using pagination in the REST API](https://docs.github.com/rest/using-the-rest-api/using-pagination-in-the-rest-api)."
+
+Response 200, application/json:
+The response is an array. Each item has these properties:
+Item schema: Pull Request Simple
+- url (string, required)
+- id (integer, required)
+- node_id (string, required)
+- html_url (string, required)
+- diff_url (string, required)
+- patch_url (string, required)
+- issue_url (string, required)
+- commits_url (string, required)
+- review_comments_url (string, required)
+- review_comment_url (string, required)
+- comments_url (string, required)
+- statuses_url (string, required)
+- number (integer, required)
+- state (string, required)
+- locked (boolean, required)
+- title (string, required)
+- user (object, required): A GitHub user.
+  - name (string, optional)
+  - email (string, optional)
+  - login (string, required)
+  - id (integer, required)
+  - node_id (string, required)
+  - avatar_url (string, required)
+  - gravatar_id (string, required)
+  - url (string, required)
+  - html_url (string, required)
+  - followers_url (string, required)
+  - following_url (string, required)
+  - gists_url (string, required)
+  - starred_url (string, required)
+  - subscriptions_url (string, required)
+  - organizations_url (string, required)
+  - repos_url (string, required)
+  - events_url (string, required)
+  - received_events_url (string, required)
+  - type (string, required)
+  - site_admin (boolean, required)
+  - starred_at (string, optional)
+  - user_view_type (string, optional)
+- body (string, required)
+- labels (array of object, required)
+  - id (integer, required)
+  - node_id (string, required)
+  - url (string, required)
+  - name (string, required)
+  - description (string, required)
+  - color (string, required)
+  - default (boolean, required)
+  - archived_by (object, required): The user who archived the label, or `null` if it has not been archived.
+- milestone (object, required): A collection of related issues and pull requests.
+  - url (string, required)
+  - html_url (string, required)
+  - labels_url (string, required)
+  - id (integer, required)
+  - node_id (string, required)
+  - number (integer, required): The number of the milestone.
+  - state (enum (open, closed), required): The state of the milestone.
+  - title (string, required): The title of the milestone.
+  - description (string, required)
+  - creator (object, required): A GitHub user.
+  - open_issues (integer, required)
+  - closed_issues (integer, required)
+  - created_at (string, required)
+  - updated_at (string, required)
+  - closed_at (string, required)
+  - due_on (string, required)
+- active_lock_reason (string, optional)
+- created_at (string, required)
+- updated_at (string, required)
+- closed_at (string, required)
+- merged_at (string, required)
+- merge_commit_sha (string, required)
+- assignee (object, required): A GitHub user.
+  - name (string, optional)
+  - email (string, optional)
+  - login (string, required)
+  - id (integer, required)
+  - node_id (string, required)
+  - avatar_url (string, required)
+  - gravatar_id (string, required)
+  - url (string, required)
+  - html_url (string, required)
+  - followers_url (string, required)
+  - following_url (string, required)
+  - gists_url (string, required)
+  - starred_url (string, required)
+  - subscriptions_url (string, required)
+  - organizations_url (string, required)
+  - repos_url (string, required)
+  - events_url (string, required)
+  - received_events_url (string, required)
+  - type (string, required)
+  - site_admin (boolean, required)
+  - starred_at (string, optional)
+  - user_view_type (string, optional)
+- assignees (array of object, optional)
+  - name (string, optional)
+  - email (string, optional)
+  - login (string, required)
+  - id (integer, required)
+  - node_id (string, required)
+  - avatar_url (string, required)
+  - gravatar_id (string, required)
+  - url (string, required)
+  - html_url (string, required)
+  - followers_url (string, required)
+  - following_url (string, required)
+  - gists_url (string, required)
+  - starred_url (string, required)
+  - subscriptions_url (string, required)
+  - organizations_url (string, required)
+  - repos_url (string, required)
+  - events_url (string, required)
+  - received_events_url (string, required)
+  - type (string, required)
+  - site_admin (boolean, required)
+  - starred_at (string, optional)
+  - user_view_type (string, optional)
+- requested_reviewers (array of object, optional)
+  - name (string, optional)
+  - email (string, optional)
+  - login (string, required)
+  - id (integer, required)
+  - node_id (string, required)
+  - avatar_url (string, required)
+  - gravatar_id (string, required)
+  - url (string, required)
+  - html_url (string, required)
+  - followers_url (string, required)
+  - following_url (string, required)
+  - gists_url (string, required)
+  - starred_url (string, required)
+  - subscriptions_url (string, required)
+  - organizations_url (string, required)
+  - repos_url (string, required)
+  - events_url (string, required)
+  - received_events_url (string, required)
+  - type (string, required)
+  - site_admin (boolean, required)
+  - starred_at (string, optional)
+  - user_view_type (string, optional)
+- requested_teams (array of object, optional)
+  - id (integer, required)
+  - node_id (string, required)
+  - name (string, required)
+  - slug (string, required)
+  - description (string, required)
+  - privacy (string, optional)
+  - notification_setting (string, optional)
+  - permission (string, required)
+  - permissions (object, optional)
+  - url (string, required)
+  - html_url (string, required)
+  - members_url (string, required)
+  - repositories_url (string, required)
+  - type (enum (enterprise, organization), required): The ownership type of the team
+  - access_source (enum (direct, organization, enterprise), optional): How the team's access to the repository was granted. This property is only present when the team is returned in a repository context, such as `GET /repos/{owner}/{repo}/teams`.
+  - organization_id (integer, optional): Unique identifier of the organization to which this team belongs
+  - enterprise_id (integer, optional): Unique identifier of the enterprise to which this team belongs
+  - parent (object, required): Groups of organization members that gives permissions on specified repositories.
+- head (object, required)
+  - label (string, required)
+  - ref (string, required)
+  - repo (object, required): A repository on GitHub.
+  - sha (string, required)
+  - user (object, required): A GitHub user.
+- base (object, required)
+  - label (string, required)
+  - ref (string, required)
+  - repo (object, required): A repository on GitHub.
+  - sha (string, required)
+  - user (object, required): A GitHub user.
+- _links (object, required)
+  - comments (object, required): Hypermedia Link
+  - commits (object, required): Hypermedia Link
+  - statuses (object, required): Hypermedia Link
+  - html (object, required): Hypermedia Link
+  - issue (object, required): Hypermedia Link
+  - review_comments (object, required): Hypermedia Link
+  - review_comment (object, required): Hypermedia Link
+  - self (object, required): Hypermedia Link
+- author_association (enum (COLLABORATOR, CONTRIBUTOR, FIRST_TIMER, FIRST_TIME_CONTRIBUTOR, MANNEQUIN, MEMBER, NONE, OWNER), required): How the author is associated with the repository.
+- auto_merge (object, required): The status of auto merging a pull request.
+  - enabled_by (object, required): A GitHub user.
+  - merge_method (enum (merge, squash, rebase), required): The merge method to use.
+  - commit_title (string, required): Title for the merge commit message.
+  - commit_message (string, required): Commit message for the merge commit.
+- stack (object, optional): The stack information associated with a pull request.
+  - base (object, required)
+  - size (integer, optional): The total number of pull requests in the stack.
+  - position (integer, optional): The one-based position of this pull request within the stack, where 1 is the bottom of the stack.
+  - id (integer, optional): The ID of the stack that this pull request belongs to.
+  - number (integer, optional): The number of the stack that this pull request belongs to.
+- draft (boolean, optional): Indicates whether or not the pull request is a draft.

@@ -1,0 +1,73 @@
+# Staged integrations this pilot does not pack. A registered poller is either a
+# prepared pack (a directory here with a wiki) or one of these rows. status is
+# later, no_public_docs, auth_walled, or docs_too_thin.
+
+[[gap]]
+integration = "analytics"
+status = "later"
+reason = "The Google Analytics Data API reference is public. Prepare this pack by the GitHub pattern."
+
+[[gap]]
+integration = "cpanel"
+status = "later"
+reason = "The cPanel UAPI reference is public. Prepare this pack by the GitHub pattern."
+
+[[gap]]
+integration = "godaddy"
+status = "later"
+reason = "The GoDaddy domains API reference is public. Prepare this pack by the GitHub pattern."
+
+[[gap]]
+integration = "homeassistant"
+status = "later"
+reason = "The Home Assistant REST API reference is public. Prepare this pack by the GitHub pattern."
+
+[[gap]]
+integration = "nodered"
+status = "later"
+reason = "The Node-RED admin API reference is public. Prepare this pack by the GitHub pattern."
+
+[[gap]]
+integration = "plaid"
+status = "later"
+reason = "The Plaid API reference is public. Prepare this pack by the GitHub pattern."
+
+[[gap]]
+integration = "porkbun"
+status = "later"
+reason = "The Porkbun API reference is public. Prepare this pack by the GitHub pattern."
+
+[[gap]]
+integration = "prism"
+status = "later"
+reason = "The Grafana HTTP API and InfluxDB query references are public. The prism_sensor names are this collector's series and belong in the wiki."
+
+[[gap]]
+integration = "proxmox"
+status = "later"
+reason = "The Proxmox VE API viewer is public. Prepare this pack by the GitHub pattern."
+
+[[gap]]
+integration = "quickbooks"
+status = "later"
+reason = "The QuickBooks Online accounting API reference is public. Prepare this pack by the GitHub pattern."
+
+[[gap]]
+integration = "render"
+status = "later"
+reason = "The Render REST API reference is public. Prepare this pack by the GitHub pattern."
+
+[[gap]]
+integration = "square"
+status = "later"
+reason = "The Square API reference is public. Prepare this pack by the GitHub pattern."
+
+[[gap]]
+integration = "unifi_home"
+status = "docs_too_thin"
+reason = "Ubiquiti publishes a UniFi Network integration API, and it does not document the classic controller datasets this collector stages (stat, rest, and list reads)."
+
+[[gap]]
+integration = "websites"
+status = "no_public_docs"
+reason = "The websites poller is Agora's own probe of public hostnames. There is no vendor manual to pin."

@@ -1,0 +1,483 @@
+GET /repos/{owner}/{repo}
+Summary: Get a repository
+Operation: repos/get
+Documentation: https://docs.github.com/rest/repos/repos#get-a-repository
+
+The `parent` and `source` objects are present when the repository is a fork. `parent` is the repository this repository was forked from, `source` is the ultimate source for the network. When present and non-empty, `temp_clone_token` is a temporary credential for read-only Git access to this repository. It expires five minutes after generation and cannot be used to push changes. Treat this value as sensitive and avoid recording it in logs. > [!NOTE] > - In order to see the `security_and_analysis` block for a repository you must have admin permissions for the repository or be an owner or security manager for the organization that owns the repository. For more information, see "[Managing security managers in your organization](https://docs.github.com/organizations/managing-peoples-access-to-your-organization-with-roles/managing-security-managers-in-your-organization)." > - For GitHub Apps and fine-grained personal access tokens, the "Administration" repository permission (read) grants access to these settings. User tokens also require the user to have access to the repository's security settings. The "Code scanning alerts" permission alone does not grant access. > - To view merge-related settings, you must have the `contents:read` and `contents:write` permissions.
+
+Parameters:
+- owner (path, string, required): The account owner of the repository. The name is not case sensitive.
+- repo (path, string, required): The name of the repository without the `.git` extension. The name is not case sensitive.
+
+Response 200, application/json:
+Schema: Full Repository
+Full Repository
+Properties:
+- id (integer, required)
+- node_id (string, required)
+- name (string, required)
+- full_name (string, required)
+- owner (object, required): A GitHub user.
+  - name (string, optional)
+  - email (string, optional)
+  - login (string, required)
+  - id (integer, required)
+  - node_id (string, required)
+  - avatar_url (string, required)
+  - gravatar_id (string, required)
+  - url (string, required)
+  - html_url (string, required)
+  - followers_url (string, required)
+  - following_url (string, required)
+  - gists_url (string, required)
+  - starred_url (string, required)
+  - subscriptions_url (string, required)
+  - organizations_url (string, required)
+  - repos_url (string, required)
+  - events_url (string, required)
+  - received_events_url (string, required)
+  - type (string, required)
+  - site_admin (boolean, required)
+  - starred_at (string, optional)
+  - user_view_type (string, optional)
+- private (boolean, required)
+- html_url (string, required)
+- description (string, required)
+- fork (boolean, required)
+- url (string, required)
+- archive_url (string, required)
+- assignees_url (string, required)
+- blobs_url (string, required)
+- branches_url (string, required)
+- collaborators_url (string, required)
+- comments_url (string, required)
+- commits_url (string, required)
+- compare_url (string, required)
+- contents_url (string, required)
+- contributors_url (string, required)
+- deployments_url (string, required)
+- downloads_url (string, required)
+- events_url (string, required)
+- forks_url (string, required)
+- git_commits_url (string, required)
+- git_refs_url (string, required)
+- git_tags_url (string, required)
+- git_url (string, required)
+- issue_comment_url (string, required)
+- issue_events_url (string, required)
+- issues_url (string, required)
+- keys_url (string, required)
+- labels_url (string, required)
+- languages_url (string, required)
+- merges_url (string, required)
+- milestones_url (string, required)
+- notifications_url (string, required)
+- pulls_url (string, required)
+- releases_url (string, required)
+- ssh_url (string, required)
+- stargazers_url (string, required)
+- statuses_url (string, required)
+- subscribers_url (string, required)
+- subscription_url (string, required)
+- tags_url (string, required)
+- teams_url (string, required)
+- trees_url (string, required)
+- clone_url (string, required)
+- mirror_url (string, required)
+- hooks_url (string, required)
+- svn_url (string, required)
+- homepage (string, required)
+- language (string, required)
+- forks_count (integer, required)
+- stargazers_count (integer, required)
+- watchers_count (integer, required)
+- size (integer, required): The size of the repository, in kilobytes. Size is calculated hourly. When a repository is initially created, the size is 0.
+- default_branch (string, required)
+- open_issues_count (integer, required)
+- is_template (boolean, optional)
+- topics (array of string, optional)
+- has_issues (boolean, required)
+- has_projects (boolean, required)
+- has_wiki (boolean, required)
+- has_pages (boolean, required)
+- has_downloads (boolean, optional)
+- has_discussions (boolean, required)
+- has_pull_requests (boolean, optional)
+- pull_request_creation_policy (enum (all, collaborators_only), optional): The policy controlling who can create pull requests: all or collaborators_only.
+- archived (boolean, required)
+- disabled (boolean, required): Returns whether or not this repository disabled.
+- visibility (string, optional): The repository visibility: public, private, or internal.
+- pushed_at (string, required)
+- created_at (string, required)
+- updated_at (string, required)
+- permissions (object, optional)
+  - admin (boolean, required)
+  - maintain (boolean, optional)
+  - push (boolean, required)
+  - triage (boolean, optional)
+  - pull (boolean, required)
+- allow_rebase_merge (boolean, optional)
+- template_repository (object, optional): A repository on GitHub.
+  - id (integer, required): Unique identifier of the repository
+  - node_id (string, required)
+  - name (string, required): The name of the repository.
+  - full_name (string, required)
+  - license (object, required): License Simple
+  - forks (integer, required)
+  - permissions (object, optional)
+  - owner (object, required): A GitHub user.
+  - private (boolean, required): Whether the repository is private or public.
+  - html_url (string, required)
+  - description (string, required)
+  - fork (boolean, required)
+  - url (string, required)
+  - archive_url (string, required)
+  - assignees_url (string, required)
+  - blobs_url (string, required)
+  - branches_url (string, required)
+  - collaborators_url (string, required)
+  - comments_url (string, required)
+  - commits_url (string, required)
+  - compare_url (string, required)
+  - contents_url (string, required)
+  - contributors_url (string, required)
+  - deployments_url (string, required)
+  - downloads_url (string, required)
+  - events_url (string, required)
+  - forks_url (string, required)
+  - git_commits_url (string, required)
+  - git_refs_url (string, required)
+  - git_tags_url (string, required)
+  - git_url (string, required)
+  - issue_comment_url (string, required)
+  - issue_events_url (string, required)
+  - issues_url (string, required)
+  - keys_url (string, required)
+  - labels_url (string, required)
+  - languages_url (string, required)
+  - merges_url (string, required)
+  - milestones_url (string, required)
+  - notifications_url (string, required)
+  - pulls_url (string, required)
+  - releases_url (string, required)
+  - ssh_url (string, required)
+  - stargazers_url (string, required)
+  - statuses_url (string, required)
+  - subscribers_url (string, required)
+  - subscription_url (string, required)
+  - tags_url (string, required)
+  - teams_url (string, required)
+  - trees_url (string, required)
+  - clone_url (string, required)
+  - mirror_url (string, required)
+  - hooks_url (string, required)
+  - svn_url (string, required)
+  - homepage (string, required)
+  - language (string, required)
+  - forks_count (integer, required)
+  - stargazers_count (integer, required)
+  - watchers_count (integer, required)
+  - size (integer, required): The size of the repository, in kilobytes. Size is calculated hourly. When a repository is initially created, the size is 0.
+  - default_branch (string, required): The default branch of the repository.
+  - open_issues_count (integer, required)
+  - is_template (boolean, optional): Whether this repository acts as a template that can be used to generate new repositories.
+  - topics (array of string, optional)
+  - has_issues (boolean, required): Whether issues are enabled.
+  - has_projects (boolean, required): Whether projects are enabled.
+  - has_wiki (boolean, required): Whether the wiki is enabled.
+  - has_pages (boolean, required)
+  - has_downloads (boolean, required): Whether downloads are enabled.
+  - has_discussions (boolean, optional): Whether discussions are enabled.
+  - has_pull_requests (boolean, optional): Whether pull requests are enabled.
+  - pull_request_creation_policy (enum (all, collaborators_only), optional): The policy controlling who can create pull requests: all or collaborators_only.
+  - archived (boolean, required): Whether the repository is archived.
+  - disabled (boolean, required): Returns whether or not this repository disabled.
+  - visibility (string, optional): The repository visibility: public, private, or internal.
+  - pushed_at (string, required)
+  - created_at (string, required)
+  - updated_at (string, required)
+  - allow_rebase_merge (boolean, optional): Whether to allow rebase merges for pull requests.
+  - temp_clone_token (string, optional): When present and non-empty, a temporary credential for read-only Git access to this repository. It expires five minutes after generation and cannot be used to push changes. Treat this value as sensitive and avoid recording it in logs.
+  - allow_squash_merge (boolean, optional): Whether to allow squash merges for pull requests.
+  - allow_auto_merge (boolean, optional): Whether to allow Auto-merge to be used on pull requests.
+  - delete_branch_on_merge (boolean, optional): Whether to delete head branches when pull requests are merged
+  - allow_update_branch (boolean, optional): Whether or not a pull request head branch that is behind its base branch can always be updated even if it is not required to be up to date before merging.
+  - use_squash_pr_title_as_default (boolean, optional): Whether a squash merge commit can use the pull request title as default. **This property is closing down. Please use `squash_merge_commit_title` instead.
+  - squash_merge_commit_title (enum (PR_TITLE, COMMIT_OR_PR_TITLE), optional): The default value for a squash merge commit title: - `PR_TITLE` - default to the pull request's title. - `COMMIT_OR_PR_TITLE` - default to the commit's title (if only one commit) or the pull request's title (when more than one commit).
+  - squash_merge_commit_message (enum (PR_BODY, COMMIT_MESSAGES, BLANK), optional): The default value for a squash merge commit message: - `PR_BODY` - default to the pull request's body. - `COMMIT_MESSAGES` - default to the branch's commit messages. - `BLANK` - default to a blank commit message.
+  - merge_commit_title (enum (PR_TITLE, MERGE_MESSAGE), optional): The default value for a merge commit title. - `PR_TITLE` - default to the pull request's title. - `MERGE_MESSAGE` - default to the classic title for a merge message (e.g., Merge pull request #123 from branch-name).
+  - merge_commit_message (enum (PR_BODY, PR_TITLE, BLANK), optional): The default value for a merge commit message. - `PR_TITLE` - default to the pull request's title. - `PR_BODY` - default to the pull request's body. - `BLANK` - default to a blank commit message.
+  - allow_merge_commit (boolean, optional): Whether to allow merge commits for pull requests.
+  - allow_forking (boolean, optional): Whether to allow forking this repo
+  - web_commit_signoff_required (boolean, optional): Whether to require contributors to sign off on web-based commits
+  - open_issues (integer, required)
+  - watchers (integer, required)
+  - master_branch (string, optional)
+  - starred_at (string, optional)
+  - anonymous_access_enabled (boolean, optional): Whether anonymous git access is enabled for this repository
+  - code_search_index_status (object, optional): The status of the code search index for this repository
+- temp_clone_token (string, optional): When present and non-empty, a temporary credential for read-only Git access to this repository. It expires five minutes after generation and cannot be used to push changes. Treat this value as sensitive and avoid recording it in logs.
+- allow_squash_merge (boolean, optional)
+- allow_auto_merge (boolean, optional)
+- delete_branch_on_merge (boolean, optional)
+- allow_merge_commit (boolean, optional)
+- allow_update_branch (boolean, optional)
+- use_squash_pr_title_as_default (boolean, optional)
+- squash_merge_commit_title (enum (PR_TITLE, COMMIT_OR_PR_TITLE), optional): The default value for a squash merge commit title: - `PR_TITLE` - default to the pull request's title. - `COMMIT_OR_PR_TITLE` - default to the commit's title (if only one commit) or the pull request's title (when more than one commit).
+- squash_merge_commit_message (enum (PR_BODY, COMMIT_MESSAGES, BLANK), optional): The default value for a squash merge commit message: - `PR_BODY` - default to the pull request's body. - `COMMIT_MESSAGES` - default to the branch's commit messages. - `BLANK` - default to a blank commit message.
+- merge_commit_title (enum (PR_TITLE, MERGE_MESSAGE), optional): The default value for a merge commit title. - `PR_TITLE` - default to the pull request's title. - `MERGE_MESSAGE` - default to the classic title for a merge message (e.g., Merge pull request #123 from branch-name).
+- merge_commit_message (enum (PR_BODY, PR_TITLE, BLANK), optional): The default value for a merge commit message. - `PR_TITLE` - default to the pull request's title. - `PR_BODY` - default to the pull request's body. - `BLANK` - default to a blank commit message.
+- allow_forking (boolean, optional)
+- web_commit_signoff_required (boolean, optional)
+- subscribers_count (integer, required)
+- network_count (integer, required)
+- license (object, required): License Simple
+  - key (string, required)
+  - name (string, required)
+  - url (string, required)
+  - spdx_id (string, required)
+  - node_id (string, required)
+  - html_url (string, optional)
+- organization (object, optional): A GitHub user.
+  - name (string, optional)
+  - email (string, optional)
+  - login (string, required)
+  - id (integer, required)
+  - node_id (string, required)
+  - avatar_url (string, required)
+  - gravatar_id (string, required)
+  - url (string, required)
+  - html_url (string, required)
+  - followers_url (string, required)
+  - following_url (string, required)
+  - gists_url (string, required)
+  - starred_url (string, required)
+  - subscriptions_url (string, required)
+  - organizations_url (string, required)
+  - repos_url (string, required)
+  - events_url (string, required)
+  - received_events_url (string, required)
+  - type (string, required)
+  - site_admin (boolean, required)
+  - starred_at (string, optional)
+  - user_view_type (string, optional)
+- parent (object, optional): A repository on GitHub.
+  - id (integer, required): Unique identifier of the repository
+  - node_id (string, required)
+  - name (string, required): The name of the repository.
+  - full_name (string, required)
+  - license (object, required): License Simple
+  - forks (integer, required)
+  - permissions (object, optional)
+  - owner (object, required): A GitHub user.
+  - private (boolean, required): Whether the repository is private or public.
+  - html_url (string, required)
+  - description (string, required)
+  - fork (boolean, required)
+  - url (string, required)
+  - archive_url (string, required)
+  - assignees_url (string, required)
+  - blobs_url (string, required)
+  - branches_url (string, required)
+  - collaborators_url (string, required)
+  - comments_url (string, required)
+  - commits_url (string, required)
+  - compare_url (string, required)
+  - contents_url (string, required)
+  - contributors_url (string, required)
+  - deployments_url (string, required)
+  - downloads_url (string, required)
+  - events_url (string, required)
+  - forks_url (string, required)
+  - git_commits_url (string, required)
+  - git_refs_url (string, required)
+  - git_tags_url (string, required)
+  - git_url (string, required)
+  - issue_comment_url (string, required)
+  - issue_events_url (string, required)
+  - issues_url (string, required)
+  - keys_url (string, required)
+  - labels_url (string, required)
+  - languages_url (string, required)
+  - merges_url (string, required)
+  - milestones_url (string, required)
+  - notifications_url (string, required)
+  - pulls_url (string, required)
+  - releases_url (string, required)
+  - ssh_url (string, required)
+  - stargazers_url (string, required)
+  - statuses_url (string, required)
+  - subscribers_url (string, required)
+  - subscription_url (string, required)
+  - tags_url (string, required)
+  - teams_url (string, required)
+  - trees_url (string, required)
+  - clone_url (string, required)
+  - mirror_url (string, required)
+  - hooks_url (string, required)
+  - svn_url (string, required)
+  - homepage (string, required)
+  - language (string, required)
+  - forks_count (integer, required)
+  - stargazers_count (integer, required)
+  - watchers_count (integer, required)
+  - size (integer, required): The size of the repository, in kilobytes. Size is calculated hourly. When a repository is initially created, the size is 0.
+  - default_branch (string, required): The default branch of the repository.
+  - open_issues_count (integer, required)
+  - is_template (boolean, optional): Whether this repository acts as a template that can be used to generate new repositories.
+  - topics (array of string, optional)
+  - has_issues (boolean, required): Whether issues are enabled.
+  - has_projects (boolean, required): Whether projects are enabled.
+  - has_wiki (boolean, required): Whether the wiki is enabled.
+  - has_pages (boolean, required)
+  - has_downloads (boolean, required): Whether downloads are enabled.
+  - has_discussions (boolean, optional): Whether discussions are enabled.
+  - has_pull_requests (boolean, optional): Whether pull requests are enabled.
+  - pull_request_creation_policy (enum (all, collaborators_only), optional): The policy controlling who can create pull requests: all or collaborators_only.
+  - archived (boolean, required): Whether the repository is archived.
+  - disabled (boolean, required): Returns whether or not this repository disabled.
+  - visibility (string, optional): The repository visibility: public, private, or internal.
+  - pushed_at (string, required)
+  - created_at (string, required)
+  - updated_at (string, required)
+  - allow_rebase_merge (boolean, optional): Whether to allow rebase merges for pull requests.
+  - temp_clone_token (string, optional): When present and non-empty, a temporary credential for read-only Git access to this repository. It expires five minutes after generation and cannot be used to push changes. Treat this value as sensitive and avoid recording it in logs.
+  - allow_squash_merge (boolean, optional): Whether to allow squash merges for pull requests.
+  - allow_auto_merge (boolean, optional): Whether to allow Auto-merge to be used on pull requests.
+  - delete_branch_on_merge (boolean, optional): Whether to delete head branches when pull requests are merged
+  - allow_update_branch (boolean, optional): Whether or not a pull request head branch that is behind its base branch can always be updated even if it is not required to be up to date before merging.
+  - use_squash_pr_title_as_default (boolean, optional): Whether a squash merge commit can use the pull request title as default. **This property is closing down. Please use `squash_merge_commit_title` instead.
+  - squash_merge_commit_title (enum (PR_TITLE, COMMIT_OR_PR_TITLE), optional): The default value for a squash merge commit title: - `PR_TITLE` - default to the pull request's title. - `COMMIT_OR_PR_TITLE` - default to the commit's title (if only one commit) or the pull request's title (when more than one commit).
+  - squash_merge_commit_message (enum (PR_BODY, COMMIT_MESSAGES, BLANK), optional): The default value for a squash merge commit message: - `PR_BODY` - default to the pull request's body. - `COMMIT_MESSAGES` - default to the branch's commit messages. - `BLANK` - default to a blank commit message.
+  - merge_commit_title (enum (PR_TITLE, MERGE_MESSAGE), optional): The default value for a merge commit title. - `PR_TITLE` - default to the pull request's title. - `MERGE_MESSAGE` - default to the classic title for a merge message (e.g., Merge pull request #123 from branch-name).
+  - merge_commit_message (enum (PR_BODY, PR_TITLE, BLANK), optional): The default value for a merge commit message. - `PR_TITLE` - default to the pull request's title. - `PR_BODY` - default to the pull request's body. - `BLANK` - default to a blank commit message.
+  - allow_merge_commit (boolean, optional): Whether to allow merge commits for pull requests.
+  - allow_forking (boolean, optional): Whether to allow forking this repo
+  - web_commit_signoff_required (boolean, optional): Whether to require contributors to sign off on web-based commits
+  - open_issues (integer, required)
+  - watchers (integer, required)
+  - master_branch (string, optional)
+  - starred_at (string, optional)
+  - anonymous_access_enabled (boolean, optional): Whether anonymous git access is enabled for this repository
+  - code_search_index_status (object, optional): The status of the code search index for this repository
+- source (object, optional): A repository on GitHub.
+  - id (integer, required): Unique identifier of the repository
+  - node_id (string, required)
+  - name (string, required): The name of the repository.
+  - full_name (string, required)
+  - license (object, required): License Simple
+  - forks (integer, required)
+  - permissions (object, optional)
+  - owner (object, required): A GitHub user.
+  - private (boolean, required): Whether the repository is private or public.
+  - html_url (string, required)
+  - description (string, required)
+  - fork (boolean, required)
+  - url (string, required)
+  - archive_url (string, required)
+  - assignees_url (string, required)
+  - blobs_url (string, required)
+  - branches_url (string, required)
+  - collaborators_url (string, required)
+  - comments_url (string, required)
+  - commits_url (string, required)
+  - compare_url (string, required)
+  - contents_url (string, required)
+  - contributors_url (string, required)
+  - deployments_url (string, required)
+  - downloads_url (string, required)
+  - events_url (string, required)
+  - forks_url (string, required)
+  - git_commits_url (string, required)
+  - git_refs_url (string, required)
+  - git_tags_url (string, required)
+  - git_url (string, required)
+  - issue_comment_url (string, required)
+  - issue_events_url (string, required)
+  - issues_url (string, required)
+  - keys_url (string, required)
+  - labels_url (string, required)
+  - languages_url (string, required)
+  - merges_url (string, required)
+  - milestones_url (string, required)
+  - notifications_url (string, required)
+  - pulls_url (string, required)
+  - releases_url (string, required)
+  - ssh_url (string, required)
+  - stargazers_url (string, required)
+  - statuses_url (string, required)
+  - subscribers_url (string, required)
+  - subscription_url (string, required)
+  - tags_url (string, required)
+  - teams_url (string, required)
+  - trees_url (string, required)
+  - clone_url (string, required)
+  - mirror_url (string, required)
+  - hooks_url (string, required)
+  - svn_url (string, required)
+  - homepage (string, required)
+  - language (string, required)
+  - forks_count (integer, required)
+  - stargazers_count (integer, required)
+  - watchers_count (integer, required)
+  - size (integer, required): The size of the repository, in kilobytes. Size is calculated hourly. When a repository is initially created, the size is 0.
+  - default_branch (string, required): The default branch of the repository.
+  - open_issues_count (integer, required)
+  - is_template (boolean, optional): Whether this repository acts as a template that can be used to generate new repositories.
+  - topics (array of string, optional)
+  - has_issues (boolean, required): Whether issues are enabled.
+  - has_projects (boolean, required): Whether projects are enabled.
+  - has_wiki (boolean, required): Whether the wiki is enabled.
+  - has_pages (boolean, required)
+  - has_downloads (boolean, required): Whether downloads are enabled.
+  - has_discussions (boolean, optional): Whether discussions are enabled.
+  - has_pull_requests (boolean, optional): Whether pull requests are enabled.
+  - pull_request_creation_policy (enum (all, collaborators_only), optional): The policy controlling who can create pull requests: all or collaborators_only.
+  - archived (boolean, required): Whether the repository is archived.
+  - disabled (boolean, required): Returns whether or not this repository disabled.
+  - visibility (string, optional): The repository visibility: public, private, or internal.
+  - pushed_at (string, required)
+  - created_at (string, required)
+  - updated_at (string, required)
+  - allow_rebase_merge (boolean, optional): Whether to allow rebase merges for pull requests.
+  - temp_clone_token (string, optional): When present and non-empty, a temporary credential for read-only Git access to this repository. It expires five minutes after generation and cannot be used to push changes. Treat this value as sensitive and avoid recording it in logs.
+  - allow_squash_merge (boolean, optional): Whether to allow squash merges for pull requests.
+  - allow_auto_merge (boolean, optional): Whether to allow Auto-merge to be used on pull requests.
+  - delete_branch_on_merge (boolean, optional): Whether to delete head branches when pull requests are merged
+  - allow_update_branch (boolean, optional): Whether or not a pull request head branch that is behind its base branch can always be updated even if it is not required to be up to date before merging.
+  - use_squash_pr_title_as_default (boolean, optional): Whether a squash merge commit can use the pull request title as default. **This property is closing down. Please use `squash_merge_commit_title` instead.
+  - squash_merge_commit_title (enum (PR_TITLE, COMMIT_OR_PR_TITLE), optional): The default value for a squash merge commit title: - `PR_TITLE` - default to the pull request's title. - `COMMIT_OR_PR_TITLE` - default to the commit's title (if only one commit) or the pull request's title (when more than one commit).
+  - squash_merge_commit_message (enum (PR_BODY, COMMIT_MESSAGES, BLANK), optional): The default value for a squash merge commit message: - `PR_BODY` - default to the pull request's body. - `COMMIT_MESSAGES` - default to the branch's commit messages. - `BLANK` - default to a blank commit message.
+  - merge_commit_title (enum (PR_TITLE, MERGE_MESSAGE), optional): The default value for a merge commit title. - `PR_TITLE` - default to the pull request's title. - `MERGE_MESSAGE` - default to the classic title for a merge message (e.g., Merge pull request #123 from branch-name).
+  - merge_commit_message (enum (PR_BODY, PR_TITLE, BLANK), optional): The default value for a merge commit message. - `PR_TITLE` - default to the pull request's title. - `PR_BODY` - default to the pull request's body. - `BLANK` - default to a blank commit message.
+  - allow_merge_commit (boolean, optional): Whether to allow merge commits for pull requests.
+  - allow_forking (boolean, optional): Whether to allow forking this repo
+  - web_commit_signoff_required (boolean, optional): Whether to require contributors to sign off on web-based commits
+  - open_issues (integer, required)
+  - watchers (integer, required)
+  - master_branch (string, optional)
+  - starred_at (string, optional)
+  - anonymous_access_enabled (boolean, optional): Whether anonymous git access is enabled for this repository
+  - code_search_index_status (object, optional): The status of the code search index for this repository
+- forks (integer, required)
+- master_branch (string, optional)
+- open_issues (integer, required)
+- watchers (integer, required)
+- anonymous_access_enabled (boolean, optional): Whether anonymous git access is allowed.
+- code_of_conduct (object, optional): Code of Conduct Simple
+  - url (string, required)
+  - key (string, required)
+  - name (string, required)
+  - html_url (string, required)
+- security_and_analysis (object, optional)
+  - advanced_security (object, optional): Enable or disable GitHub Advanced Security for the repository. For standalone Code Scanning or Secret Protection products, this parameter cannot be used.
+  - code_security (object, optional)
+  - dependabot_security_updates (object, optional): Enable or disable Dependabot security updates for the repository.
+  - secret_scanning (object, optional)
+  - secret_scanning_push_protection (object, optional)
+  - secret_scanning_non_provider_patterns (object, optional)
+  - secret_scanning_ai_detection (object, optional)
+  - secret_scanning_delegated_alert_dismissal (object, optional)
+  - secret_scanning_delegated_bypass (object, optional)
+  - secret_scanning_delegated_bypass_options (object, optional)
+- custom_properties (object, optional): The custom properties that were defined for the repository. The keys are the custom property names, and the values are the corresponding custom property values.

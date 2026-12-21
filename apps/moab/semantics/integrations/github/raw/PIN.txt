@@ -1,0 +1,25 @@
+Integration: github
+Vendor: GitHub
+API version: 2022-11-28
+Pinned: 2026-12-21
+Source: GitHub REST API OpenAPI description api.github.com.2022-11-28
+Source URL: https://github.com/github/rest-api-description/blob/26817cbfa03e1800bb2f5b225023d5b60201b951/descriptions/api.github.com/api.github.com.2022-11-28.json
+Source commit: 26817cbfa03e1800bb2f5b225023d5b60201b951
+Source commit date: 2026-12-18T17:54:00Z
+Blob sha: 51859ab861cf47d9ee67438b2da27b06f95479b6
+SHA-256: b549a238d8bff257da462205d207846b7ffc8f55882e4067c7385c6dda7f0d5b
+License: MIT (https://spdx.org/licenses/MIT)
+Info version: 1.1.4
+Info title: GitHub v3 REST API
+
+The collector sends X-GitHub-Api-Version: 2022-11-28. The rendered pages on docs.github.com currently describe API version 2026-03-10, so this pack pins GitHub's official versioned description for 2022-11-28. A re-pin replaces this directory wholesale. One version only.
+
+Each file is a text extract of one GET operation the collector calls. Response examples are omitted. Nested objects are expanded one level. The wiki, not these files, says which of these fields the collector stages.
+
+- list-repositories-for-the-authenticated-user.txt — GET /user/repos
+- get-a-repository.txt — GET /repos/{owner}/{repo}
+- list-pull-requests.txt — GET /repos/{owner}/{repo}/pulls
+- get-a-branch.txt — GET /repos/{owner}/{repo}/branches/{branch}
+- list-commits.txt — GET /repos/{owner}/{repo}/commits
+- list-workflow-runs-for-a-repository.txt — GET /repos/{owner}/{repo}/actions/runs
+- list-jobs-for-a-workflow-run.txt — GET /repos/{owner}/{repo}/actions/runs/{run_id}/jobs

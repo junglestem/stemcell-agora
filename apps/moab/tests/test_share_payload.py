@@ -171,6 +171,62 @@ class SharePayloadTests(SimpleTestCase):
             self.assertIn('"balance__max"', published)
             self.assertIn('peak = Series("Peak", "max", "balance")', published)
 
+    def test_two_sums_of_one_field_fold_once(self):
+        rows = [
+            {"bucket": "late", "due": "2026-01-01", "balance": "8.88"},
+            {"bucket": "late", "due": "2026-01-01", "balance": "4.32"},
+            {"bucket": "late", "due": "2026-01-01", "balance": "9.91"},
+        ]
+        fields = self._fields() + [{"name": "due", "type": "date", "description": "due date"}]
+        charts = (
+            (
+                "\n".join([
+                    "root = Stack([bars])",
+                    'bars = Bars("invoices", "bucket", [total, again])',
+                    'total = Series("Total", "sum", "balance")',
+                    'again = Series("Again", "sum", "balance")',
+                ]),
+                {"bucket": "late", "balance": "23.11"},
+            ),
+            (
+                "\n".join([
+                    "root = Stack([trend])",
+                    'trend = TimeSeries("invoices", "due", [total, again])',
+                    'total = Series("Total", "sum", "balance")',
+                    'again = Series("Again", "sum", "balance")',
+                ]),
+                {"due": "2026-01-01", "balance": "23.11"},
+            ),
+        )
+        for lang, expected in charts:
+            published, shaped = present_board(lang, {"invoices": _dataset(rows, fields)})
+            text = _text(shaped)
+            self.assertNotIn("46.22", text)
+            self.assertNotIn("8.88", text)
+            self.assertNotIn("4.32", text)
+            self.assertNotIn("9.91", text)
+            data = next(iter(shaped.values()))
+            self.assertEqual(data["rows"], [expected])
+            self.assertIn('total = Series("Total", "sum", "balance")', published)
+            self.assertIn('again = Series("Again", "sum", "balance")', published)
+            self.assertNotIn("balance__sum", published)
+        mixed = "\n".join([
+            "root = Stack([bars])",
+            'bars = Bars("invoices", "bucket", [total, again, peak])',
+            'total = Series("Total", "sum", "balance")',
+            'again = Series("Again", "sum", "balance")',
+            'peak = Series("Peak", "max", "balance")',
+        ])
+        published, shaped = present_board(mixed, {"invoices": _dataset(rows, fields)})
+        self.assertEqual(next(iter(shaped.values()))["rows"], [
+            {"bucket": "late", "balance": "23.11", "balance__max": "9.91"},
+        ])
+        self.assertNotIn("46.22", _text(shaped))
+        self.assertNotIn("8.88", _text(shaped))
+        self.assertNotIn("4.32", _text(shaped))
+        self.assertIn('again = Series("Again", "sum", "balance")', published)
+        self.assertIn('"balance__max"', published)
+
     def test_a_shared_max_series_keeps_its_field_on_a_chart_that_folds_once(self):
         rows = [
             {"bucket": "late", "balance": "9.91"},

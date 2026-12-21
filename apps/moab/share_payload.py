@@ -5,7 +5,8 @@ A public response that embeds those rows publishes records a count-only tile nev
 Figure-only tiles (a Kpi or a StatTile) are folded here and the rows are left out. Each chart
 is prepared on its own grouping: a sum, max, or min becomes one value per group, and a count keeps
 one row per record with only the group fields. Two reductions of one field are folded separately,
-because one column cannot be both the sum and the max. Two charts over one dataset each keep
+because one column cannot be both the sum and the max. A second series with the same reduction
+shares that column, and the value is folded once. Two charts over one dataset each keep
 those rows, so a count beside a sum does not publish the source amounts.
 """
 from __future__ import annotations
@@ -537,24 +538,28 @@ def _apply_chart(shaped: dict, dataset: dict, chart: ChartUse, statements, extra
 
 
 def _columns(measures: list, reserved: set[str]) -> list:
-    """`(kind, source field, output column)` for each reduction, one column per reduction of a field.
+    """`(kind, source field, output column)` aligned with each series.
 
-    The first reduction keeps the field's own name, so a sum still re-folds from `balance`. A later
-    reduction of that same field cannot share the column: the canvas would take the max of the sum.
+    One output column per distinct reduction of a field. The first reduction keeps the field's own
+    name, so a sum still re-folds from `balance`. A different reduction of that field cannot share
+    the column: the canvas would take the max of the sum. Another series with the same reduction
+    reuses the column. That repeat is a binding, not a second fold.
     """
-    owner = {}
+    assigned = {}
+    seen_field = set()
     used = set(reserved)
     columns = []
     for kind, fname in measures:
-        if fname not in owner:
-            owner[fname] = kind
-            output = fname
+        key = (kind, fname)
+        output = assigned.get(key)
+        if output is None:
+            if fname not in seen_field:
+                output = fname
+                seen_field.add(fname)
+            else:
+                output = _fresh_column(fname, kind, used)
             used.add(output)
-        elif owner[fname] == kind:
-            output = fname
-        else:
-            output = _fresh_column(fname, kind, used)
-            used.add(output)
+            assigned[key] = output
         columns.append((kind, fname, output))
     return columns
 
@@ -681,10 +686,27 @@ def _marker(row: dict, keys: list, use_currency: str):
     return (tuple(row.get(name) for name in keys), row.get(use_currency) if use_currency else None)
 
 
+def _folds(columns: list) -> list:
+    """One `(kind, source, output)` per output column.
+
+    `_columns` repeats an entry when another series binds to the same reduction. Folding the
+    repeat would add the source row into the shared accumulator once per series.
+    """
+    seen = set()
+    folds = []
+    for kind, source, output in columns:
+        if output in seen:
+            continue
+        seen.add(output)
+        folds.append((kind, source, output))
+    return folds
+
+
 def _collapse(dataset: dict, identity: set[str], columns: list, wanted: set[str]) -> list:
-    """One row per visible group. Each column is one reduction, folded from the source field on its own."""
+    """One row per visible group. Each output column is one reduction, folded once from its source."""
     specs = {spec["name"]: spec for spec in dataset.get("fields") or []}
     keys, use_currency = _group_keys(dataset, identity, wanted)
+    folds = _folds(columns)
     buckets = {}
     order = []
     for row in dataset.get("rows") or []:
@@ -696,7 +718,7 @@ def _collapse(dataset: dict, identity: set[str], columns: list, wanted: set[str]
             buckets[marker] = {"row": kept, "folded": {}}
             order.append(marker)
         folded = buckets[marker]["folded"]
-        for kind, source, output in columns:
+        for kind, source, output in folds:
             raw = row.get(source)
             if raw is None or raw == "":
                 continue

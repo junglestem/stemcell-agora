@@ -66,6 +66,26 @@ INTEGRATIONS YOU CAN SEE BUT THAT ARE NOT SELECTED (never read them; name them o
 
 LITERAL_POLICY = "Follow the user's query literally. Use a dashboard only if requested. Add controls only when requested."
 
+
+def enrichment(policy: str, lang: str, queries: list[dict]) -> str:
+    return f"""{LITERAL_POLICY}
+
+The literal instruction above has already been applied to produce the lead below.
+This pass proposes additions. Follow the profile where it adds useful detail to this answer.
+Return a Stack of supporting components to append after the lead. Use the Stack component signatures.
+For a chart or count, consider a TableFilter and a DataTable showing the underlying records, or a related breakdown.
+Reuse the lead's query IDs with exactly their existing definitions. If more fields are needed, use a new query ID
+and keep the lead's selection criteria. Include definitions for the queries the additions use.
+Keep within the query and component limits across both passes. The lead stays first and complete.
+If there is no useful addition, return cannot_answer.
+
+Profile:
+{policy}
+
+Validated lead (query definitions and layout only):
+{json.dumps({"queries": queries, "lang": lang})}
+"""
+
 BOARD = """OpenUI Lang also supports `root = Dashboard([...])`. Its component signatures and nesting rules follow.
 BOARD COMPONENTS, in the order of their arguments:
 {components}

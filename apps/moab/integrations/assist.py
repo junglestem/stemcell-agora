@@ -18,7 +18,7 @@ def _norm(source: str) -> str:
 
 def _stack_names(program: lang.Program) -> list[str]:
     root = program.by_name().get("root")
-    if root is None or not isinstance(root.expr, lang.Call) or not root.expr.args:
+    if root is None or not isinstance(root.expr, lang.Call) or root.expr.name != "Stack" or not root.expr.args:
         return []
     arr = root.expr.args[0]
     if not isinstance(arr, lang.Arr):

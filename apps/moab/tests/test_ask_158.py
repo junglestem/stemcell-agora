@@ -226,6 +226,98 @@ class AskReadTests(TestCase):
         self.assertEqual(result.source["outcome"], "matched")
         self.assertEqual(result.source["ref"], "github.repository")
 
+    def test_plaid_assist_keeps_rows_and_appends_account_detail(self):
+        _stage("plaid", [
+            Record("item", "item-1", {"item_id": "item-1", "institution_id": "ins_1"}, scope={"account": "item-1"}),
+            Record("account", "account-1", {"account_id": "account-1", "name": "Checking", "type": "depository"},
+                   scope={"account": "item-1"}),
+        ], {"account": ["item-1"]})
+        policy = "Add filters and supporting tables."
+        response = self.client.post(
+            "/monitor/analytics/smart-board-policy", {"text": policy, "department": "operations"}, HTTP_HOST=HOST,
+        )
+        self.assertLess(response.status_code, 400)
+        accounts = {"id": "accounts", "entity": "account", "select": ["type"]}
+        broad = {
+            "queries": [
+                {"id": "items", "entity": "item", "select": ["item_id"]},
+                {**accounts, "select": ["name", "type"], "limit": 20},
+            ],
+            "lang": (
+                'root = Stack([title, items, accounts])\n'
+                'title = SectionTitle("Plaid data")\n'
+                'items = DataTable("Items", "items", ["item_id"])\n'
+                'accounts = DataTable("Accounts", "accounts", ["name", "type"])'
+            ),
+        }
+        narrow = {
+            "queries": [accounts],
+            "lang": (
+                'root = Stack([title, chart])\n'
+                'title = SectionTitle("Plaid accounts")\n'
+                'chart = PieChart("Accounts by type", "accounts", "type", "count")'
+            ),
+        }
+        detail = {
+            "queries": [{**accounts, "id": "details", "select": ["name", "type"], "limit": 20}],
+            "lang": (
+                'root = Stack([heading, picker, details])\n'
+                'heading = SectionTitle("Account details")\n'
+                'picker = TableFilter("Account type", "details", "type")\n'
+                'details = DataTable("Accounts", "details", ["name", "type"])'
+            ),
+        }
+
+        def ask(question, lead, additions):
+            def complete(messages):
+                system = messages[0]["content"]
+                self.assertEqual(messages[1]["content"], question)
+                if policy in system:
+                    self.assertIn("Validated lead", system)
+                    self.assertIn(json.dumps(lead["lang"] + "\n"), system)
+                    reply = additions
+                else:
+                    reply = lead
+                return Completion(json.dumps(reply), "test/model", 0, 0, 0, None)
+
+            answer = self._ask(question, "plaid", lead, complete=complete).json()
+            self.assertEqual(answer["outcome"], "matched", answer)
+            return answer
+
+        for enabled in (False, True):
+            with self.subTest(smart_board=enabled):
+                preference = self.client.post(
+                    "/settings/moab/preferences", {"values": {"smart_board": enabled}},
+                    content_type="application/json", HTTP_HOST=HOST,
+                )
+                self.assertEqual(preference.status_code, 200)
+                answer = ask("Show data", broad, {"cannot_answer": "No helpful additions."})
+                self.assertEqual(answer["datasets"]["items"]["rows"], [{"item_id": "item-1"}])
+                self.assertEqual(answer["datasets"]["accounts"]["rows"], [{"name": "Checking", "type": "depository"}])
+                # Clear Board drops the steer binding, so a fresh request replays the same ask.
+                first = ask("How do accounts break down by type?", narrow, detail)
+                second = ask("How do accounts break down by type?", narrow, detail)
+                self.assertEqual(first["lang"], second["lang"])
+                self.assertEqual(first["datasets"], second["datasets"])
+                self.assertEqual(first["datasets"]["accounts"]["rows"], [{"type": "depository"}])
+                if enabled:
+                    self.assertIn("Stack([title, chart, heading, picker, details])", first["lang"])
+                    self.assertIn('TableFilter("Account type", "details", "type")', first["lang"])
+                    self.assertIn('DataTable("Accounts", "details"', first["lang"])
+                    self.assertEqual(first["datasets"]["details"]["rows"], [{"name": "Checking", "type": "depository"}])
+                    with self._patched()[0], self._patched()[1], self._patched()[2]:
+                        filtered = self.client.post(
+                            "/monitor/analytics/rerun",
+                            {"answer": first["feedback_token"], "interaction": "board-158",
+                             "params": {"filters": {"details": {"type": "depository"}}}},
+                            content_type="application/json", HTTP_HOST=HOST,
+                        )
+                    self.assertEqual(filtered.status_code, 200, filtered.content)
+                    self.assertEqual(filtered.json()["controls"]["params"]["filters"], {"details": {"type": "depository"}})
+                else:
+                    self.assertEqual(first["lang"].strip(), narrow["lang"])
+                    self.assertEqual(set(first["datasets"]), {"accounts"})
+
     def test_unifi_and_proxmox_rows_come_back(self):
         _stage("unifi_home", [Record("device", "hall", {
             "id": "ap", "name": "Hall", "model": "U6", "state": "ONLINE",

@@ -36,6 +36,8 @@ PERIODS = {"week": "the last 7 days", "month": "the last 30 days", "quarter": "t
 
 RULES = """You steer an existing dashboard (a BOARD) for the person looking at it. They said something in the conversation. Decide whether it is an instruction about THIS board (filter it, change the period, pick one value, clear what is chosen, add, remove or move a widget) and, if it is, which edits to make. You never answer a question about the data, never write a figure, and never change what the board's queries read.
 
+A plain request for data such as "Show data" is a new question even when a board is visible. Only treat it as an edit when it asks to change a control or the layout of this board.
+
 Reply with ONE JSON object, and nothing else, of one of these forms:
   {{"not_a_board_instruction": true}}  the message asks for data (a new question, or a follow-up that needs different rows or fields than the board's queries select) or is anything else that is not an edit to this board; it will be answered the normal way
   {{"show_state": true}}  they ask what is filtered, chosen or changed on the board now

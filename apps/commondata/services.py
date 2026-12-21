@@ -157,7 +157,10 @@ def moab_integration_keys(grants, *, actor=None, enabled_only=False):
 
 
 def moab_website_facts(*, dataset, since, grants):
-    """Read the deployment's Website facts through the dedicated shared role."""
+    """Read the Website probe series through the shared role.
+
+    The probe series keeps its collector classification when its home department changes.
+    """
     if dataset not in {"dns", "tls", "http", "app", "verdict"} or "moab_ro" not in connections:
         return []
     tenant = tenancy.deployment_tenant()
@@ -173,7 +176,7 @@ def moab_website_facts(*, dataset, since, grants):
         cursor.execute(
             """SELECT source_record, observed_at, staged_at, payload
                FROM public.v_shared_facts
-               WHERE integration_key = 'websites' AND dataset = %s
+               WHERE integration_key = 'websites' AND dataset = %s AND rbac_domain = 'operations'
                  AND org_node_id = ANY(%s::uuid[]) AND observed_at >= %s
                ORDER BY observed_at, id""",
             (dataset, sorted(nodes), since),

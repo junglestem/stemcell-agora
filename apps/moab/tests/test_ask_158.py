@@ -21,16 +21,40 @@ from apps.moab import document_views, integrations
 from apps.moab.components import descriptors, lang
 from apps.moab.components.composition import violations
 from apps.moab.composer_client import Completion
-from apps.moab.integrations.generation import Generation, payload
-from apps.moab.integrations.prompt import ASSIST_DIVIDER
+from apps.moab.integrations import Integration
+from apps.moab.integrations.generation import Generation, _generate, payload
+from apps.moab.integrations.prompt import ASSIST_DIVIDER, LITERAL_POLICY, assisted
+from apps.moab.integrations.schema import Entity, Field, Schema
+from apps.moab.scope import Scope
 from apps.moab.documents.services import upload
 from apps.moab.query_views import SALT
 from apps.moab.read_models import staged, websites
-from apps.moab.scope import Scope
 from config.testkit import PASSWORD, World, member
 
 HOST = "agora.junglestem.jstem.io"
 ROOT = Path(__file__).resolve().parents[3]
+UNCONDITIONAL_ORDER = "Every answer reads in one order: headline, then evidence (charts), then detail (tables and lists), then notes."
+UNCONDITIONAL_REJECTION = "breaks the first, third (columns and rows) and fourth"
+ASSISTED_ORDER = "An assisted answer paints the records the user asked for first."
+ASSISTED_ACCEPTS = "The system accepts a chart after those records and does not reject it"
+
+
+def _assert_provider_reading_order(test, text, *, assisted_ask):
+    """The composition block of the provider system message, above the generation policy. A mocked reply cannot satisfy this."""
+    if assisted_ask:
+        lead = text.index(ASSISTED_ORDER)
+        policy = text.index("## Generation policy")
+        test.assertLess(lead, policy)
+        test.assertLess(policy, text.index(ASSIST_DIVIDER))
+        test.assertIn(ASSISTED_ACCEPTS, text)
+        test.assertIn("do not move that chart in front of the records", text)
+        test.assertNotIn(UNCONDITIONAL_ORDER, text)
+        test.assertNotIn(UNCONDITIONAL_REJECTION, text)
+    else:
+        test.assertLess(text.index(UNCONDITIONAL_ORDER), text.index("## Generation policy"))
+        test.assertIn(UNCONDITIONAL_REJECTION, text)
+        test.assertNotIn(ASSISTED_ORDER, text)
+        test.assertNotIn(ASSIST_DIVIDER, text)
 
 
 # Each case describes upstream responses and one scalar projection per requested dataset.
@@ -214,6 +238,53 @@ class AssistedReadingOrderTests(SimpleTestCase):
         still = violations(headline_after, components, "Stack", allow_trailing_evidence=True)
         self.assertTrue(any("fixed-reading-order" in problem and "StatTile" in problem for problem in still), still)
 
+    @override_settings(COMPOSER_API_KEY="test-key", COMPOSER_MODEL="test/model")
+    def test_both_provider_prompts_follow_the_assisted_order(self):
+        """The messages sent to the provider, for one integration and for several. The reply is a refusal, so it cannot hide the instruction."""
+        schema = Schema(entities=(Entity("item", "An item.", (Field("name", "string", "Its name"),)),))
+
+        def unread(entity, scope):
+            raise AssertionError("the prompt check must not read staged rows")
+
+        plaid = Integration(key="plaid", display_name="Plaid", domain="finance", description="Accounts.", schema=schema, read=unread)
+        github = Integration(key="github", display_name="GitHub", domain="devops", description="Repositories.", schema=schema, read=unread)
+        by_key = {"plaid": plaid, "github": github}
+        scope = Scope(role="owner", read_domains=frozenset({"devops", "finance", "prism", "canopy"}))
+        sent = []
+
+        def selected(key, scope):
+            keys = [key] if isinstance(key, str) else list(key)
+            return [by_key[item] for item in keys]
+
+        def complete(messages):
+            sent.append(messages[0]["content"])
+            return Completion('{"cannot_answer": "stop"}', "test/model", 0, 0, 0, None)
+
+        cases = (
+            ("plaid", True),
+            (["plaid", "github"], True),
+            ("plaid", False),
+            (["plaid", "github"], False),
+        )
+        with patch("apps.moab.integrations.generation._selected", side_effect=selected), patch(
+            "apps.moab.integrations.generation.services.catalog", return_value=[],
+        ), patch("apps.moab.integrations.generation.composer.complete", side_effect=complete):
+            for key, assisted_ask in cases:
+                sent.clear()
+                directive = assisted("Show data", "Add a chart.") if assisted_ask else LITERAL_POLICY
+                _generate("Show data", key, scope, directive=directive, assisted=assisted_ask)
+                self.assertEqual(len(sent), 1, key)
+                text = sent[0]
+                with self.subTest(sources=key, assisted=assisted_ask):
+                    _assert_provider_reading_order(self, text, assisted_ask=assisted_ask)
+                    if isinstance(key, str):
+                        self.assertIn("SCHEMA of Plaid", text)
+                        self.assertNotIn("SELECTED INTEGRATIONS", text)
+                    else:
+                        self.assertIn("SELECTED INTEGRATIONS", text)
+                        self.assertIn("GitHub (key: github)", text)
+                        self.assertIn("Plaid (key: plaid)", text)
+
 
 @override_settings(ALLOWED_HOSTS=[HOST], COMPOSER_API_KEY="test-key", COMPOSER_MODEL="test/model")
 class AskReadTests(TestCase):
@@ -349,11 +420,13 @@ class AskReadTests(TestCase):
                 if enabled:
                     self.assertLess(text.index(question), text.index(ASSIST_DIVIDER))
                     self.assertLess(text.index(ASSIST_DIVIDER), text.index(policy))
+                    _assert_provider_reading_order(self, text, assisted_ask=True)
                     reply = assisted
                 else:
                     self.assertIn("Follow the user's query literally", text)
                     self.assertNotIn(ASSIST_DIVIDER, text)
                     self.assertNotIn(policy, text)
+                    _assert_provider_reading_order(self, text, assisted_ask=False)
                     reply = literal
                 return Completion(json.dumps(reply), "test/model", 0, 0, 0, None)
 

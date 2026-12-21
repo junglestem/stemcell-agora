@@ -8,6 +8,7 @@ from django.test import Client, SimpleTestCase, TestCase, override_settings
 from apps.moab.composer_client import Completion
 from apps.moab.integrations import steering
 from apps.moab.integrations.prompt import ASSIST_DIVIDER
+from apps.moab.tests.test_ask_158 import _assert_provider_reading_order
 from apps.moab.models import SelectedPolicyVersion
 from apps.moab.smart_board import profile_document
 from apps.tenancy import services as tenancy
@@ -245,6 +246,7 @@ class SmartBoardTests(TestCase):
             system = model.call_args.args[0][0]["content"]
             self.assertLess(system.index(question["question"]), system.index(ASSIST_DIVIDER))
             self.assertLess(system.index(ASSIST_DIVIDER), system.index(SEED_OPENING))
+            _assert_provider_reading_order(self, system, assisted_ask=True)
             self.assertNotIn(revised, system)
             self.assertNotIn("BarChart", answer["lang"])
             self.assertEqual(answer["datasets"]["sales"]["rows"], [{"region": "North", "total": 10}])
@@ -255,6 +257,7 @@ class SmartBoardTests(TestCase):
             system = model.call_args.args[0][0]["content"]
             self.assertLess(system.index(question["question"]), system.index(ASSIST_DIVIDER))
             self.assertLess(system.index(ASSIST_DIVIDER), system.index(revised))
+            _assert_provider_reading_order(self, system, assisted_ask=True)
             self.assertNotIn(SEED_OPENING, system)
             self.assertEqual(answer["lang"].count('BarChart('), 1)
             self.assertIn('SectionTitle("Regional totals")', answer["lang"])
@@ -269,6 +272,7 @@ class SmartBoardTests(TestCase):
             system, user = model.call_args.args[0]
             self.assertIn("Follow the user's query literally", system["content"])
             self.assertIn("Add controls only when requested", system["content"])
+            _assert_provider_reading_order(self, system["content"], assisted_ask=False)
             self.assertNotIn(revised, system["content"])
             self.assertNotIn(SEED_OPENING, system["content"])
             self.assertNotIn(ASSIST_DIVIDER, system["content"])

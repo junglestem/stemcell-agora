@@ -292,9 +292,9 @@ def _generate(question: str, key, scope: Scope, *, correction: str = "", previou
     manifest = registry.manifest_for(scope, surface="integration")
     if many:
         others = [i for i in services.catalog(scope, dynamic=True) if i.key not in {s.key for s in selected}]
-        system = prompt.system_multi(selected, others, manifest, today=utcnow().date(), max_queries=query.MULTI_MAX_QUERIES)
+        system = prompt.system_multi(selected, others, manifest, today=utcnow().date(), max_queries=query.MULTI_MAX_QUERIES, assisted=assisted)
     else:
-        system = prompt.system(integration.display_name, integration.schema, manifest, today=utcnow().date(), sample=integration.sample)
+        system = prompt.system(integration.display_name, integration.schema, manifest, today=utcnow().date(), sample=integration.sample, assisted=assisted)
     block = prompt.LITERAL_POLICY if directive is None else directive
     messages = [
         {"role": "system", "content": f"{system}\n\n## Generation policy\n{block}"},

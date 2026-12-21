@@ -13,7 +13,7 @@ from apps.access import services as access
 from apps.tenancy import services as tenancy
 
 from . import dashboard_templates as templates
-from . import integrations, policy_selection
+from . import integrations, policy_selection, selected_context
 from .boards.models import UserPreference
 from .components import validate as lang_validate
 from .document_views import scope_for
@@ -174,11 +174,23 @@ def _render_editor(request, versions, current, selected, *, text="", error=None,
         shown = profile["prompt"]
     tenant = tenancy.deployment_tenant()
     can_author = templates.author(request.user)
-    sources = integrations.catalog(scope_for(request.user), dynamic=True) if can_author else []
+    sources = []
+    if can_author:
+        scope = scope_for(request.user)
+        sources = integrations.catalog(scope, dynamic=True)
+        context = request.POST.get("context_source", request.GET.get("context_source"))
+        if context is None:
+            cached = selected_context.read(scope.owner_sub) or []
+            context = cached[0] if len(cached) == 1 else None
+        matching = [source for source in sources if source.key == context]
+        if matching and not profile["dataset"] and lang_draft is None:
+            sources = matching
     datasets = [
         (f"{source.key}:{entity.name}", f"{source.display_name} · {entity.name}")
         for source in sources for entity in source.schema.entities
     ]
+    if not profile["dataset"] and lang_draft is None and len(datasets) == 1:
+        profile["dataset"] = datasets[0][0]
     return render(request, "shell/_smart_board_policy.html", {
         "current": current.version, "selected": selected.version,
         "text": shown, "error": error, "saved": saved,

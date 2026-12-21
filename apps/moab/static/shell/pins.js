@@ -71,7 +71,7 @@
     if (!pin || !pin.pinnable) return;
     const board = payload.board ? payload.board.board_id : null;
     const answer = payload.feedback_token || (pin && pin.target) || null;  // a reopened view carries a signed target, so unpinning it can pin it again
-    const at = shell().interaction ? shell().interaction() : null;  // the board this answer was delivered on: an answer handle is signed for it
+    const at = "interaction" in pin ? pin.interaction : (shell().interaction ? shell().interaction() : null);  // the board this answer was delivered on: an answer handle is signed for it
     const canPin = Boolean(board || answer);
     const control = el("button", "pin-control");
     control.type = "button";

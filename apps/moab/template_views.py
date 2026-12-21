@@ -111,6 +111,12 @@ def detail(request, key):
         return JsonResponse({"error": result.refusal, "state": "refused"}, status=410)
     # The stored layout, exactly, including when a later check would have rewritten it.
     payload["lang"] = spec["lang"]
+    if scope.owner_sub:
+        payload["pin"] = {
+            **query_views._offer(scope.owner_sub, spec),
+            "target": query_views.answer_token(scope, spec, pin.title),
+            "interaction": None,
+        }
     return JsonResponse({
         **payload, "source": "template", "title": pin.title,
         "template": {"id": pin.template_key, "version": pin.version, "binding": templates.EXACT},

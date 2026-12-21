@@ -20,6 +20,11 @@
       if (card.open) opener.focus();
     }
 
+    card.addEventListener("htmx:configRequest", event => {
+      if (event.target !== opener && !editor.contains(event.target)) return;
+      const keys = window.MoabSelection?.keys() || [];
+      event.detail.parameters.context_source = keys.length === 1 ? keys[0] : "";
+    });
     editor.addEventListener("htmx:afterSwap", event => {
       if (event.target !== editor || !card.open || !editor.hidden) return;
       options.hidden = true;

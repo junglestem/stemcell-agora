@@ -88,10 +88,8 @@ def ask(request):
             if payload.get("shape") == "board" and (saved or layout):
                 _, state, _ = _render(spec, scope, params=saved, layout=layout)
                 payload = {**state, "usage": payload.get("usage", {})}
-            payload["feedback_token"] = signing.dumps({
-                "sub": scope.owner_sub, "interaction": body.get("interaction"), "spec": spec, "question": question,
-            }, salt=SALT, compress=True)
-            payload["pin"] = _offer(scope.owner_sub, _board_identity(spec))
+            payload["feedback_token"] = answer_token(scope, spec, question, body.get("interaction"))
+            payload["pin"] = _offer(scope.owner_sub, spec)
     except Http404:
         raise
     except Exception as exc:
@@ -113,8 +111,9 @@ def rerun(request):
     if not scope.owner_sub:
         return JsonResponse({"error": "Sign in to use a view's controls."}, status=403)
     body = _body(request)
-    spec = _owned_pin(scope.owner_sub, body["pin"]).spec if "pin" in body else _answer(body, scope.owner_sub)["spec"]
-    key = _board_identity(spec)
+    saved_pin = _owned_pin(scope.owner_sub, body["pin"]) if "pin" in body else None
+    spec = saved_pin.spec if saved_pin else _answer(body, scope.owner_sub)["spec"]
+    key = saved_pin.spec_key if saved_pin else _board_identity(spec)
     saved, layout = boards.board_state(scope.owner_sub, key)
     result, payload, accepted = _render(
         spec, scope, params=body.get("params", saved), layout=layout, board="pin" in body or body.get("board") is True,
@@ -199,8 +198,21 @@ def _owned_pin(sub, pk):
     return found
 
 
-def _offer(sub, key):
-    pk = Pin.objects.filter(owner_sub=sub, spec_key=key).values_list("pk", flat=True).first()
+def answer_token(scope, spec, question, interaction=None):
+    return signing.dumps({
+        "sub": scope.owner_sub, "interaction": interaction, "spec": spec, "question": question,
+    }, salt=SALT, compress=True)
+
+
+def _offer(sub, spec):
+    from . import dashboard_templates as templates
+
+    pk = Pin.objects.filter(owner_sub=sub, spec_key=_board_identity(spec)).values_list("pk", flat=True).first()
+    if pk is None:
+        try:
+            templates.fixed_spec(spec)
+        except templates.TemplateError:
+            return {"pinnable": False, "id": None}
     return {"pinnable": True, "id": pk}
 
 
@@ -230,25 +242,21 @@ def pin_create(request):
         return JsonResponse({"error": "Sign in to pin a view."}, status=403)
     token = _answer(_body(request), scope.owner_sub)
     spec = token["spec"]
-    checked = integrations.reopen(spec["keys"], spec["queries"], spec["lang"], spec["summary"], scope, execute=False)
-    if not checked.ok:
-        raise Http404
     from . import dashboard_templates as templates
 
-    pinned_spec = spec
-    pin_binding = ""
-    sources = [item.key for item in checked.integrations]
-    if templates.author(request.user):
-        try:
-            pinned_spec = templates.fixed_spec(spec)
-            sources = pinned_spec["keys"]
-            pin_binding = templates.EXACT
-        except templates.TemplateError as exc:
-            return JsonResponse({"error": exc.message}, status=exc.status)
+    try:
+        pinned_spec = templates.fixed_spec(spec)
+    except templates.TemplateError as exc:
+        return JsonResponse({"error": exc.message}, status=exc.status)
+    checked = integrations.reopen(
+        pinned_spec["keys"], pinned_spec["queries"], pinned_spec["lang"], pinned_spec["summary"], scope, execute=False,
+    )
+    if not checked.ok:
+        raise Http404
     title = token["question"][:120]
     pin, created = Pin.objects.get_or_create(owner_sub=scope.owner_sub, spec_key=_board_identity(spec), defaults={
         "title": title, "question": token["question"], "lang": spec["lang"], "kind": Pin.INTEGRATION,
-        "spec": pinned_spec, "sources": sources, "binding": pin_binding,
+        "spec": pinned_spec, "sources": pinned_spec["keys"], "binding": templates.EXACT,
         "claimed": False,
     })
     return JsonResponse({
@@ -299,10 +307,11 @@ def pin_remove(request, pk):
 
 def _steer(scope, question, binding):
     try:
-        spec = _owned_pin(scope.owner_sub, binding["pin"]).spec if "pin" in binding else _answer(binding, scope.owner_sub)["spec"]
+        saved_pin = _owned_pin(scope.owner_sub, binding["pin"]) if "pin" in binding else None
+        spec = saved_pin.spec if saved_pin else _answer(binding, scope.owner_sub)["spec"]
     except Http404:
         return None
-    key = _board_identity(spec)
+    key = saved_pin.spec_key if saved_pin else _board_identity(spec)
     params, layout = boards.board_state(scope.owner_sub, key)
     result = integrations.steer(question, spec["keys"], spec["queries"], spec["lang"], spec["summary"], params, layout, scope)
     if result.status == "not_for_board":

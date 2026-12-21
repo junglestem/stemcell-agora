@@ -2,6 +2,7 @@
 import json
 from unittest.mock import MagicMock, patch
 
+from django.core.files.uploadedfile import SimpleUploadedFile
 from django.db import connections
 from django.test import SimpleTestCase, TestCase, override_settings
 from django.urls import NoReverseMatch, reverse
@@ -11,6 +12,7 @@ from apps.commondata.services import assign_integration_department, configure_di
 from apps.moab import dashboard_templates as templates
 from apps.moab import smart_board
 from apps.moab.boards.models import Pin, UserPreference
+from apps.moab.composer_client import Completion
 from apps.moab.document_views import scope_for
 from apps.moab.integrations import generation
 from apps.moab.integrations.assist import merge_lang
@@ -129,6 +131,82 @@ class ProfileHomeTests(TestCase):
         self.assertEqual(bound.status_code, 200, bound.content)
         self.assertEqual(bound.json()["lang"], LANG)
         self.assertEqual(bound.json()["datasets"]["status"]["rows"], [{"site": "junglestem.com", "state": "up"}])
+
+    def test_new_profile_uses_the_integration_selected_in_analytics(self):
+        self.client.force_login(self.owner)
+        uploaded = self.client.post(f"{ANALYTICS}sources/documents/upload", {
+            "file": SimpleUploadedFile("numbers.csv", b"region,total\nNorth,10\n"),
+        })
+        key = uploaded.json()["uploaded"]["key"]
+        response = self.client.get(POLICY, {"context_source": key})
+        self.assertEqual(response.context["profile"]["dataset"], f"{key}:data")
+        self.assertEqual(response.context["dataset_values"], {f"{key}:data"})
+
+    @override_settings(COMPOSER_API_KEY="test-key", COMPOSER_MODEL="test/model")
+    def test_regular_user_pins_literal_and_assisted_answers_with_the_same_fixed_context(self):
+        self.client.force_login(self.owner)
+        self.client.post(POLICY, {"text": "Prefer a chart.", "department": "operations"})
+        self.client.force_login(self.viewer)
+        reply = {
+            "queries": [{"id": "status", "entity": "http_status", "select": ["site", "state"]}],
+            "lang": LANG,
+        }
+        user_sub = str(self.viewer.pk)
+        uploaded = self.client.post(f"{ANALYTICS}sources/documents/upload", {
+            "file": SimpleUploadedFile("another.csv", b"region,total\nSouth,15\n"),
+        })
+        other_key = uploaded.json()["uploaded"]["key"]
+        for enabled in (False, True):
+            with self.subTest(assist=enabled), self._rows():
+                UserPreference.objects.update_or_create(user_sub=user_sub, defaults={"values": {"smart_board": enabled}})
+                with patch.object(generation.composer, "complete", return_value=Completion(
+                    json.dumps(reply), "test/model", 0, 0, 0, None,
+                )) as model:
+                    answer = self.client.post(f"{ANALYTICS}ask/query", {
+                        "question": "Show status" if enabled else "Show website status",
+                        "integration": "websites",
+                    }, content_type="application/json").json()
+                self.assertEqual(model.call_count, 2 if enabled else 1)
+                self.assertTrue(answer["pin"]["pinnable"])
+                changed = self.client.post(f"{ANALYTICS}context", {
+                    "sources": [other_key],
+                }, content_type="application/json")
+                self.assertEqual(changed.status_code, 200, changed.content)
+                pinned = self.client.post("/monitor/pinned-views/pins", {
+                    "answer": answer["feedback_token"], "integration": other_key,
+                }, content_type="application/json")
+                self.assertEqual(pinned.status_code, 201, pinned.content)
+                pin = Pin.objects.get(pk=pinned.json()["pin"]["id"])
+                self.assertEqual(pin.binding, templates.EXACT)
+                self.assertEqual(pin.spec["keys"], ["websites"])
+                self.assertEqual(pin.spec["queries"][0]["entity"], "http_status")
+                reopened = self.client.get(f"/monitor/pinned-views/pins/{pin.pk}", {"integration": other_key})
+                self.assertEqual(reopened.status_code, 200, reopened.content)
+                self.assertEqual(reopened.json()["datasets"]["status"]["rows"], [{"site": "junglestem.com", "state": "up"}])
+                refresh = self.client.post(f"{ANALYTICS}rerun", {
+                    "pin": pin.pk, "integration": other_key, "refresh": True,
+                }, content_type="application/json")
+                self.assertEqual(refresh.status_code, 200, refresh.content)
+                self.assertEqual(refresh.json()["datasets"]["status"]["rows"], [{"site": "junglestem.com", "state": "up"}])
+                pin.delete()
+
+    def test_a_viewer_can_pin_a_lang_profile_from_its_loaded_revision(self):
+        self.client.force_login(self.owner)
+        self.assertContains(self.save_lang(), "Saved version 2.")
+        template = Pin.objects.get(kind=Pin.TEMPLATE)
+        self.client.force_login(self.viewer)
+        with self._rows():
+            opened = self.client.get(f"{ANALYTICS}templates/{template.template_key}").json()
+            self.assertTrue(opened["pin"]["pinnable"])
+            self.assertIsNone(opened["pin"]["interaction"])
+            pinned = self.client.post("/monitor/pinned-views/pins", {
+                "answer": opened["pin"]["target"], "interaction": opened["pin"]["interaction"],
+            }, content_type="application/json")
+            self.assertEqual(pinned.status_code, 201, pinned.content)
+            saved = Pin.objects.get(pk=pinned.json()["pin"]["id"])
+            self.assertEqual(saved.binding, templates.EXACT)
+            self.assertEqual(saved.spec["keys"], ["websites"])
+            self.assertEqual(saved.spec["queries"][0]["entity"], "http_status")
 
     def test_prompt_assist_follows_the_audience(self):
         self.client.force_login(self.owner)

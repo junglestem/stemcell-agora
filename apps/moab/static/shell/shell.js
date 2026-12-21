@@ -67,7 +67,9 @@
   // browser sends only the controls' PARAMETERS; what comes back is a fresh composed answer to draw. An answer with neither a handle nor a saved view has nothing to re-run (null).
   // `board` is the board view's (#362, WS11): a pin is a board by default on the server, an answer only when it is asked for, so the expanded answer's controls ask for it on every re-run.
   function bindingFor(payload, { board = false } = {}) {
-    return payload.feedback_token ? { answer: payload.feedback_token, interaction: interaction(), ...(board ? { board: true } : {}) } : payload.pin && payload.pin.id ? { pin: payload.pin.id } : null;
+    if (payload.feedback_token) return { answer: payload.feedback_token, interaction: interaction(), ...(board ? { board: true } : {}) };
+    if (payload.source === "template" && payload.pin?.target) return { answer: payload.pin.target, interaction: payload.pin.interaction };
+    return payload.pin?.id ? { pin: payload.pin.id } : null;
   }
   function rerunFor(payload, { board = false } = {}) {
     const binding = bindingFor(payload, { board });
@@ -389,10 +391,10 @@
     if (window.MoabTraining) window.MoabTraining.answered(payload, a);  // the thumbs first: the pin control (#229) goes into their row, so each response carries its own, side by side
     if (window.MoabPins) window.MoabPins.offer(payload, a);
     if (window.MoabTemplates) window.MoabTemplates.offer(payload, a);
-    if (window.MoabBoardView && payload.pin && payload.pin.pinnable && !payload.board) expandControl(payload, a, asked);
+    if (window.MoabBoardView && payload.feedback_token && !payload.board) expandControl(payload, a, asked);
   }
 
-  // The Expand control (#362, WS11): beside the pin control, in the row of the answer's thumbs. Offered where the pin is (an answer with a view the server can re-run), signed in only.
+  // The Expand control (#362, WS11): beside the pin control, in the row of the answer's thumbs. Offered for answers the server can re-run, signed in only.
   function expandControl(payload, article, asked) {
     const button = el("button", "expand-control");
     button.type = "button";
@@ -602,6 +604,7 @@
       canvas.textContent = "";
       if (payload.shape === "board" && !payload.board) mountStage(canvas, { kiosk: true });
       draw(canvas, payload);
+      if (window.MoabPins) window.MoabPins.offer(payload, pinnedResult);
       if (window.MoabTemplates) window.MoabTemplates.offer(payload, pinnedResult, { template: id });
     } catch {
       if (mine === pinEpoch) {

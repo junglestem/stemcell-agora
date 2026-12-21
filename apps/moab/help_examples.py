@@ -1,198 +1,203 @@
-"""Worked prompts for an exact dashboard layout.
+"""Worked prompts for an exact dashboard layout on this deployment's Websites schema.
 
-Each example is what a person types into Analytics, the OpenUI Lang that prompt
-is written to produce, and why the registry lands it that way. The dataset is a
-generic demo shape. It is not a tenant's data. `test_dashboard_examples` extracts
-every Lang block from the rendered page and validates it against the live registry.
+Each example is what a person types into Analytics with Websites selected and Smart
+Board off, the OpenUI Lang that prompt is written to produce, and why the registry
+lands it that way. The query id is the entity name. `queries` is the read the Lang
+binds, checked by `test_dashboard_examples` through the same generation path Analytics
+uses. No tenant rows are in an example.
 """
-
-DATASETS = {
-    "orders": {
-        "order_number": "string",
-        "customer": "string",
-        "status": "enum",
-        "region": "string",
-        "channel": "string",
-        "ordered_on": "date",
-        "amount": "decimal",
-        "tax": "decimal",
-        "note": "string",
-        "owner": "string",
-    },
-}
 
 
 def _lang(*lines: str) -> str:
     return "\n".join(lines) + "\n"
 
 
+def _query(entity: str, *fields: str) -> dict:
+    return {"id": entity, "entity": entity, "select": list(fields), "where": [], "order_by": [], "limit": 100}
+
+
+_STATUS = ("state", "site", "latency_ms", "status_code")
+
+
 EXAMPLES = (
     {
         "id": "kpi-table",
-        "goal": "A KPI strip of order totals over a table of the same orders.",
+        "goal": "A KPI strip of site counts over a table of the same probe rows.",
         "prompt": (
-            "Build a dashboard from the orders dataset. Open with a Kpis strip: a Kpi labeled Orders that counts the rows, "
-            "then a Kpi labeled Order amount that sums amount. Under that strip, one row with a full-width card titled Orders, "
-            "and in the card a Table of orders. Put status first, then customer, ordered_on, and amount."
+            "Build a dashboard from the Websites http_status entity. Name the query http_status. "
+            "Open with a Kpis strip: a Kpi labeled Sites that counts the rows, then a Kpi labeled Latency that sums latency_ms. "
+            "Under that strip, one row with a full-width card titled Sites, and in the card a Table of http_status. "
+            "Put state first, then site, latency_ms, and status_code."
         ),
+        "query": _query("http_status", *_STATUS),
         "lang": _lang(
-            'root = Dashboard([section])',
+            "root = Dashboard([section])",
             'section = Section("", [strip, row])',
-            "strip = Kpis([orders_count, order_amount])",
-            'orders_count = Kpi("Orders", "orders", "count")',
-            'order_amount = Kpi("Order amount", "orders", "sum", "amount")',
-            "row = Row([orders_card])",
-            'orders_card = Card("Orders", [orders_table], "full")',
-            'orders_table = Table("orders", [status, customer, ordered, amount])',
-            'status = Column("status", "Status", "badge")',
-            'customer = Column("customer", "Customer", "primary")',
-            'ordered = Column("ordered_on", "Ordered", "date")',
-            'amount = Column("amount", "Amount", "number")',
+            "strip = Kpis([site_count, latency_sum])",
+            'site_count = Kpi("Sites", "http_status", "count")',
+            'latency_sum = Kpi("Latency", "http_status", "sum", "latency_ms")',
+            "row = Row([sites_card])",
+            'sites_card = Card("Sites", [sites_table], "full")',
+            'sites_table = Table("http_status", [state, site, latency, code])',
+            'state = Column("state", "State", "badge")',
+            'site = Column("site", "Site", "primary")',
+            'latency = Column("latency_ms", "Latency", "number")',
+            'code = Column("status_code", "Status")',
         ),
         "why": (
             "The root is a Dashboard. The Section is board tier and opens with one Kpis strip, then a Row. "
-            "Each Kpi reads orders: a count, and a sum of amount. The Table sits in a full-width Card under the strip, "
-            "which is the board reading order. status is the decision column, so it is first. A Table's column cap is eight; this one uses four."
+            "Each Kpi reads http_status: a count, and a sum of latency_ms. The Table sits in a full-width Card under the strip, "
+            "which is the board reading order. state is the decision column, so it is first. A Table's column cap is eight; this one uses four."
         ),
     },
     {
         "id": "chart-table",
-        "goal": "A bar chart of amount by region beside the order table.",
+        "goal": "A bar chart of latency by site beside the probe table.",
         "prompt": (
-            "Build a dashboard from the orders dataset. One row, two cards side by side, each half the row. "
-            "On the left, a card titled Amount by region with a Bars chart: group by region, one series named Amount that sums amount, drawn vertical. "
-            "On the right, a card titled Orders with a Table of the same orders dataset: region first, then customer, status, and amount."
+            "Build a dashboard from the Websites http_status entity. Name the query http_status. "
+            "One row, two cards side by side, each half the row. "
+            "On the left, a card titled Latency by site with a Bars chart: group by site, one series named Latency that sums latency_ms, drawn vertical. "
+            "On the right, a card titled Sites with a Table of the same http_status query: site first, then state, latency_ms, and status_code."
         ),
+        "query": _query("http_status", *_STATUS),
         "lang": _lang(
-            'root = Dashboard([section])',
+            "root = Dashboard([section])",
             'section = Section("", [row])',
-            "row = Row([region_card, orders_card])",
-            'region_card = Card("Amount by region", [bars], "half")',
-            'bars = Bars("orders", "region", [amount_series], null, "vertical")',
-            'amount_series = Series("Amount", "sum", "amount")',
-            'orders_card = Card("Orders", [orders_table], "half")',
-            'orders_table = Table("orders", [region, customer, status, amount])',
-            'region = Column("region", "Region", "primary")',
-            'customer = Column("customer", "Customer")',
-            'status = Column("status", "Status", "badge")',
-            'amount = Column("amount", "Amount", "number")',
+            "row = Row([site_card, sites_card])",
+            'site_card = Card("Latency by site", [bars], "half")',
+            'bars = Bars("http_status", "site", [latency_series], null, "vertical")',
+            'latency_series = Series("Latency", "sum", "latency_ms")',
+            'sites_card = Card("Sites", [sites_table], "half")',
+            'sites_table = Table("http_status", [site, state, latency, code])',
+            'site = Column("site", "Site", "primary")',
+            'state = Column("state", "State", "badge")',
+            'latency = Column("latency_ms", "Latency", "number")',
+            'code = Column("status_code", "Status")',
         ),
         "why": (
             "Bars and Table are board-tier visuals, each in its own Card. The two Cards share one Row at half and half, so the widths fill the row. "
-            "The chart card is on the left and the table card is on the right, and both read orders. region is the Bars category and the table's first column."
+            "The chart card is on the left and the table card is on the right, and both read http_status. site is the Bars category and the table's first column."
         ),
     },
     {
         "id": "filter-bar",
-        "goal": "A filter bar with a period and a status picker that re-cuts every widget.",
+        "goal": "A filter bar with a state picker that re-cuts every widget.",
         "prompt": (
-            "Build a dashboard from the orders dataset. Start with a FilterBar. First a PeriodPicker on ordered_on, labeled Period. "
-            "Then a SelectFilter on status, labeled Status. Those filters re-cut every widget that reads orders. "
-            "Under the bar, one section with a full-width card titled Orders and a Table: status, customer, ordered_on, and amount."
+            "Build a dashboard from the Websites http_status entity. Name the query http_status. "
+            "Start with a FilterBar. Put a SelectFilter on state, labeled State. That filter re-cuts every widget that reads http_status. "
+            "Do not add a period picker: http_status has no date field. "
+            "Under the bar, one section with a full-width card titled Sites and a Table: state, site, latency_ms, and status_code."
         ),
+        "query": _query("http_status", *_STATUS),
         "lang": _lang(
             "root = Dashboard([bar, section])",
-            "bar = FilterBar([period, status_pick])",
-            'period = PeriodPicker("orders", "ordered_on", "Period")',
-            'status_pick = SelectFilter("orders", "status", "Status")',
+            "bar = FilterBar([state_pick])",
+            'state_pick = SelectFilter("http_status", "state", "State")',
             'section = Section("", [row])',
-            "row = Row([orders_card])",
-            'orders_card = Card("Orders", [orders_table], "full")',
-            'orders_table = Table("orders", [status, customer, ordered, amount])',
-            'status = Column("status", "Status", "badge")',
-            'customer = Column("customer", "Customer", "primary")',
-            'ordered = Column("ordered_on", "Ordered", "date")',
-            'amount = Column("amount", "Amount", "number")',
+            "row = Row([sites_card])",
+            'sites_card = Card("Sites", [sites_table], "full")',
+            'sites_table = Table("http_status", [state, site, latency, code])',
+            'state = Column("state", "State", "badge")',
+            'site = Column("site", "Site", "primary")',
+            'latency = Column("latency_ms", "Latency", "number")',
+            'code = Column("status_code", "Status")',
         ),
         "why": (
             "FilterBar is the first child of the Dashboard, before the Section, which is the board grid rule. "
-            "PeriodPicker narrows orders on the date field ordered_on, and SelectFilter narrows orders on status. "
-            "Both are controls, and they are allowed because the Table reads the same orders dataset, so a choice re-cuts that table."
+            "SelectFilter narrows http_status on state. It is a control, and it is allowed because the Table reads the same http_status query, so a choice re-cuts that table. "
+            "A PeriodPicker binds a date field. This deployment's Websites schema does not declare one, so the prompt does not ask for one."
         ),
     },
     {
         "id": "multi-section",
-        "goal": "Two sections: a hero order count, then amount over time and the order table.",
+        "goal": "Two sections: a hero site count, then latency by site and the probe table.",
         "prompt": (
-            "Build a dashboard from the orders dataset with two sections. The first section is titled Orders and holds only a Kpis strip "
-            "with one hero tile, Orders, counting the rows. The second section is titled By region. "
-            "Its first row is a full-width card titled Amount over time with a TimeSeries of orders by ordered_on, "
-            "one series named Amount that sums amount, drawn as a line. "
-            "Its next row is a full-width card titled Orders with a Table: region, customer, status, and amount."
+            "Build a dashboard from the Websites http_status entity. Name the query http_status. Two sections. "
+            "The first, titled Sites, holds only a Kpis strip with one hero tile, Sites, counting the rows. "
+            "The second, titled Latency, opens with a full-width card titled Latency by site: Bars grouped by site, "
+            "one series named Latency that sums latency_ms, drawn vertical. "
+            "Its next row is a full-width card titled Sites with a Table: site, state, latency_ms, and status_code."
         ),
+        "query": _query("http_status", *_STATUS),
         "lang": _lang(
-            "root = Dashboard([orders_section, region_section])",
-            'orders_section = Section("Orders", [strip])',
-            "strip = Kpis([orders_count])",
-            'orders_count = Kpi("Orders", "orders", "count")',
-            'region_section = Section("By region", [chart_row, table_row])',
+            "root = Dashboard([sites_section, latency_section])",
+            'sites_section = Section("Sites", [strip])',
+            "strip = Kpis([site_count])",
+            'site_count = Kpi("Sites", "http_status", "count")',
+            'latency_section = Section("Latency", [chart_row, table_row])',
             "chart_row = Row([chart_card])",
-            'chart_card = Card("Amount over time", [chart], "full")',
-            'chart = TimeSeries("orders", "ordered_on", [amount_series], "line")',
-            'amount_series = Series("Amount", "sum", "amount")',
-            "table_row = Row([orders_card])",
-            'orders_card = Card("Orders", [orders_table], "full")',
-            'orders_table = Table("orders", [region, customer, status, amount])',
-            'region = Column("region", "Region", "primary")',
-            'customer = Column("customer", "Customer")',
-            'status = Column("status", "Status", "badge")',
-            'amount = Column("amount", "Amount", "number")',
+            'chart_card = Card("Latency by site", [bars], "full")',
+            'bars = Bars("http_status", "site", [latency_series], null, "vertical")',
+            'latency_series = Series("Latency", "sum", "latency_ms")',
+            "table_row = Row([sites_card])",
+            'sites_card = Card("Sites", [sites_table], "full")',
+            'sites_table = Table("http_status", [site, state, latency, code])',
+            'site = Column("site", "Site", "primary")',
+            'state = Column("state", "State", "badge")',
+            'latency = Column("latency_ms", "Latency", "number")',
+            'code = Column("status_code", "Status")',
         ),
         "why": (
-            "The board has two Sections, inside the board's section cap. The first section is the hero: one Kpis strip with a single Orders tile. "
-            "The second section's first Row is a TimeSeries card, and its next Row is the Table. "
-            "The table row comes after the chart row, which is the board reading order. Every widget reads orders."
+            "The board has two Sections, inside the board's section cap. The first section is the hero: one Kpis strip with a single Sites tile. "
+            "The second section's first Row is a Bars card, and its next Row is the Table. "
+            "A TimeSeries groups a date field. This entity has none, so the comparison is Bars. Every widget reads http_status."
         ),
     },
     {
         "id": "leaderboard-donut",
-        "goal": "A customer leaderboard beside a donut of orders by status.",
+        "goal": "A site leaderboard beside a donut of probes by state.",
         "prompt": (
-            "Build a dashboard from the orders dataset. One row, two half-width cards. "
-            "On the left, a card titled Top customers with a Leaderboard: group by customer, sum amount. "
-            "On the right, a card titled Orders by status with a Donut: group by status, count the rows, and label the center Orders."
+            "Build a dashboard from the Websites http_status entity. Name the query http_status. One row, two half-width cards. "
+            "On the left, a card titled Slowest sites with a Leaderboard: group by site, sum latency_ms. "
+            "On the right, a card titled Sites by state with a Donut: group by state, count the rows, and label the center Sites."
         ),
+        "query": _query("http_status", "site", "state", "latency_ms"),
         "lang": _lang(
-            'root = Dashboard([section])',
+            "root = Dashboard([section])",
             'section = Section("", [row])',
             "row = Row([rank_card, share_card])",
-            'rank_card = Card("Top customers", [ranking], "half")',
-            'ranking = Leaderboard("orders", "customer", "sum", "amount")',
-            'share_card = Card("Orders by status", [ring], "half")',
-            'ring = Donut("orders", "status", "count", null, null, "Orders")',
+            'rank_card = Card("Slowest sites", [ranking], "half")',
+            'ranking = Leaderboard("http_status", "site", "sum", "latency_ms")',
+            'share_card = Card("Sites by state", [ring], "half")',
+            'ring = Donut("http_status", "state", "count", null, null, "Sites")',
         ),
         "why": (
             "Leaderboard and Donut are board-tier visuals in one Row, half and half, so the widths fill the row. "
-            "The Leaderboard ranks customer by the sum of amount. The Donut counts orders by status, which is the parts of one whole, and only while those parts stay few."
+            "The Leaderboard ranks site by the sum of latency_ms. The Donut counts http_status rows by state, which is the parts of one whole, and only while those parts stay few."
         ),
     },
     {
         "id": "column-cap",
-        "goal": "Every order field in one table, adapted to the table's column cap.",
+        "goal": "Every verdict field in one table, adapted to the table's column cap.",
         "prompt": (
-            "Build a dashboard from the orders dataset. Put one full-width card titled Orders on the board, with a Table of orders. "
-            "A table shows at most eight columns, so leave note and owner off. "
-            "Decision column first: status, then customer, region, channel, ordered_on, order_number, amount, and tax."
+            "Build a dashboard from the Websites verdict entity. Name the query verdict. "
+            "Put one full-width card titled Verdicts on the board, with a Table of verdict. "
+            "A table shows at most eight columns, so leave app_state off. "
+            "Decision column first: state, then site, failing_level, latency_ms, disagreement, dns_state, tls_state, and http_state."
+        ),
+        "query": _query(
+            "verdict",
+            "state", "site", "failing_level", "latency_ms", "disagreement", "dns_state", "tls_state", "http_state",
         ),
         "lang": _lang(
-            'root = Dashboard([section])',
+            "root = Dashboard([section])",
             'section = Section("", [row])',
-            "row = Row([orders_card])",
-            'orders_card = Card("Orders", [orders_table], "full")',
-            'orders_table = Table("orders", [status, customer, region, channel, ordered, number, amount, tax])',
-            'status = Column("status", "Status", "badge")',
-            'customer = Column("customer", "Customer", "primary")',
-            'region = Column("region", "Region")',
-            'channel = Column("channel", "Channel")',
-            'ordered = Column("ordered_on", "Ordered", "date")',
-            'number = Column("order_number", "Order")',
-            'amount = Column("amount", "Amount", "number")',
-            'tax = Column("tax", "Tax", "number")',
+            "row = Row([verdict_card])",
+            'verdict_card = Card("Verdicts", [verdict_table], "full")',
+            'verdict_table = Table("verdict", [state, site, failing, latency, disagreement, dns, tls, http])',
+            'state = Column("state", "State", "badge")',
+            'site = Column("site", "Site", "primary")',
+            'failing = Column("failing_level", "Failing")',
+            'latency = Column("latency_ms", "Latency", "number")',
+            'disagreement = Column("disagreement", "Disagreement")',
+            'dns = Column("dns_state", "Dns")',
+            'tls = Column("tls_state", "Tls")',
+            'http = Column("http_state", "Http")',
         ),
         "why": (
-            "A Table's composition cap is eight columns, so the table stays readable. The orders dataset also has note and owner. "
-            "Naming those would exceed the cap, and the server would reject the Lang and ask for it again. "
-            "This prompt keeps eight columns and puts status, the decision column, first. The tier is board."
+            "A Table's composition cap is eight columns, so the table stays readable. The verdict entity also has app_state. "
+            "Naming it would exceed the cap, and the server would reject the Lang and ask for it again. "
+            "This prompt keeps eight columns and puts state, the decision column, first. The tier is board."
         ),
     },
 )

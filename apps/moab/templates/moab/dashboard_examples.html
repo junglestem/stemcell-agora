@@ -2,8 +2,8 @@
 {% block title %}Dashboard examples · Agora{% endblock %}
 {% block content %}
 <h1>Dashboard examples</h1>
-<p>Turn Smart Board off, then name the components, their order, and the dataset each one reads. That prompt steers one answer, and the layout is built only when its Lang matches the <a href="{% url 'component_library' %}">component library</a>. A dashboard template is how a layout stays locked: save the board as a template and load it.</p>
-<p>The dataset in these examples is a generic demo, <code>orders</code>. It is not this tenant's data. Name the dataset your question should read the same way.</p>
+<p>Select Websites, turn Smart Board off, then paste a prompt. Name the components, their order, and the query each one reads. That prompt steers one answer, and the layout is built only when its Lang matches the <a href="{% url 'component_library' %}">component library</a>. A dashboard template is how a layout stays locked: save the board as a template and load it.</p>
+<p>These prompts are written for the Websites schema this deployment registers. The query id is the entity name. <code>http_status</code> is the probe row: <code>state</code> is the status, <code>site</code> is the name, and <code>latency_ms</code> is the measure. The wide table uses <code>verdict</code> and leaves <code>app_state</code> off, because a table shows at most eight columns. Websites declares no date field. Probe time is the text field <code>observed_at</code> on <code>http_latency_history</code>, so none of these prompts ask for a PeriodPicker or a TimeSeries. On a source that declares a date field, put a PeriodPicker on that field first in the FilterBar, before the SelectFilter.</p>
 {% for example in examples %}
 <section>
   <h2>{{ example.goal }}</h2>

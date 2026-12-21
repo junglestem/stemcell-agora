@@ -11,7 +11,7 @@
     <button type="submit" name="action" value="revoke">Turn off sharing</button>
     <span role="status"></span>
   {% else %}
-    <label><input type="checkbox" name="acknowledgement" value="yes" required> I understand that anyone with the link can see this view’s data.</label>
+    <label><input type="checkbox" name="acknowledgement" value="yes" required> I understand that anyone with the link can see this view’s data, including the information necessary to build the dashboard components, including adjacent data values within the same table.</label>
     <button type="submit" name="action" value="enable">Enable sharing</button>
   {% endif %}
 </form>

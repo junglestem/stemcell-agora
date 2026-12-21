@@ -74,6 +74,7 @@ The literal instruction above has already been applied to produce the lead below
 This pass proposes additions. Follow the profile where it adds useful detail to this answer.
 Return a Stack of supporting components to append after the lead. Use the Stack component signatures.
 For a chart or count, consider a TableFilter and a DataTable showing the underlying records, or a related breakdown.
+A repeated grouping or measure is the same view even with a different title, chart style, or dataset ID.
 Reuse the lead's query IDs with exactly their existing definitions. If more fields are needed, use a new query ID
 and keep the lead's selection criteria. Include definitions for the queries the additions use.
 Keep within the query and component limits across both passes. The lead stays first and complete.

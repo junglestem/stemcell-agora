@@ -259,9 +259,15 @@ class AskReadTests(TestCase):
             ),
         }
         detail = {
-            "queries": [{**accounts, "id": "details", "select": ["name", "type"], "limit": 20}],
+            "queries": [
+                accounts,
+                {**accounts, "id": "restated", "select": ["type", "name"]},
+                {**accounts, "id": "details", "select": ["name", "type"], "limit": 20},
+            ],
             "lang": (
-                'root = Stack([heading, picker, details])\n'
+                'root = Stack([heading, same, restated, picker, details])\n'
+                'same = PieChart("Accounts by type", "accounts", "type", "count", null, "pie")\n'
+                'restated = PieChart("Account types", "restated", "type", "count", null, "donut")\n'
                 'heading = SectionTitle("Account details")\n'
                 'picker = TableFilter("Account type", "details", "type")\n'
                 'details = DataTable("Accounts", "details", ["name", "type"])'
@@ -302,6 +308,8 @@ class AskReadTests(TestCase):
                 self.assertEqual(first["datasets"]["accounts"]["rows"], [{"type": "depository"}])
                 if enabled:
                     self.assertIn("Stack([title, chart, heading, picker, details])", first["lang"])
+                    self.assertEqual(first["lang"].count("PieChart("), 1)
+                    self.assertNotIn("restated", first["datasets"])
                     self.assertIn('TableFilter("Account type", "details", "type")', first["lang"])
                     self.assertIn('DataTable("Accounts", "details"', first["lang"])
                     self.assertEqual(first["datasets"]["details"]["rows"], [{"name": "Checking", "type": "depository"}])

@@ -276,12 +276,14 @@ def _enrich(question, key, scope, literal, policy, correction, previous, reads):
     added = [q for q in extra.queries if q.id not in existing]
     if any(replace(q, id=lead_query.id) == lead_query for q in added for lead_query in literal.queries):
         return literal
+    merged = assist.merge_lang(literal.lang, extra.lang, [*literal.queries, *added])
+    if merged.strip() == literal.lang.strip():
+        return literal
+    used = assist.bound_queries(merged)
+    added = [q for q in added if q.id in used]
     queries = [*literal.queries, *added]
     many = len(literal.integrations) > 1
     if len(queries) > (query.MULTI_MAX_QUERIES if many else query.MAX_QUERIES):
-        return literal
-    merged = assist.merge_lang(literal.lang, extra.lang)
-    if merged.strip() == literal.lang.strip():
         return literal
     target = literal.integrations if many else literal.integration
     # Each pass was composed separately. Preserve the lead-first order at their boundary.

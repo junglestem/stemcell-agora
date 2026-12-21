@@ -161,7 +161,7 @@ def index(request, panel="board", source=None):
     marks = {tile["key"]: tile for tile in tiles}
     marks.update({doc["key"]: {"doc": doc["icon"], "hue": doc["hue"]} for doc in documents["documents"]})
     marks[query_history.BASELINE] = ABOS_MARK
-    pins = query_views.shelf(scope.owner_sub)
+    pins = query_views.shelf(scope.owner_sub, request.user)
     for pin in pins:
         pin["marks"] = [marks[key] for key in (pin["sources"] or [query_history.BASELINE]) if key in marks]
     history_sources = [query_history.BASELINE, *(tile["key"] for tile in tiles if tile["state"] == "ready"),

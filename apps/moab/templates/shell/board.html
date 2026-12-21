@@ -89,37 +89,6 @@
     {% include "core/empty_state.html" with id="templates-empty" hidden=templates icon="dashboard" heading="No templates" body="Templates you can load appear here." only %}
     {% endif %}
   </div>
-  {% if can_author_templates %}
-  <a class="shell-ghost" href="{% url 'shell:dashboard_editor' %}">Dashboard template editor</a>
-  <form id="template-editor">
-    <label for="template-title">Name</label>
-    <input id="template-title" name="title" maxlength="120" required>
-    <div class="moab-seg" role="group" aria-label="Dataset binding">
-      <button type="button" class="moab-btn" data-binding="exact" aria-pressed="true">Exact dataset</button>
-      <button type="button" class="moab-btn" data-binding="open" aria-pressed="false">Open binding</button>
-    </div>
-    <label for="template-audience">Who can load</label>
-    <abos-dropdown>
-      <select id="template-audience" name="audience">
-        {% for node in template_nodes %}<option value="{{ node.id }}">{{ node.name }}</option>{% endfor %}
-      </select>
-    </abos-dropdown>
-    <div id="template-version-field" hidden>
-      <label for="template-version">Template version</label>
-      <abos-dropdown>
-        <select id="template-version" name="version"><option value="" selected>Current</option></select>
-      </abos-dropdown>
-    </div>
-    <div class="smart-board-policy-actions">
-      <button type="submit" class="primary" id="template-save">Save as template</button>
-      <button type="button" id="template-delete-version" hidden>Delete</button>
-      <a class="shell-ghost" id="template-export" hidden>Export</a>
-      <button type="button" class="shell-ghost" id="template-import-button">Import</button>
-    </div>
-    <p id="template-status" role="status"></p>
-  </form>
-  <input type="file" id="template-file" accept="application/json,.json" hidden>
-  {% endif %}
 </details>
   </div>
   <section id="smart-board-policy" aria-labelledby="smart-board-policy-title" hidden></section>

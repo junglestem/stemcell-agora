@@ -29,7 +29,44 @@
             hx-vals='{"selected": {{ selected }}}' hx-params="selected,csrfmiddlewaretoken"
             hx-disabled-elt="this"{% endif %}>Delete</button>
   </div>
-  {% if error %}<p role="alert">{{ error }}</p>{% endif %}
+  {% if error and not profile.lang %}<p role="alert">{{ error }}</p>{% endif %}
   {% if deleted %}<p role="status">Deleted version {{ deleted }}.</p>{% endif %}
-  {% if saved %}<p role="status">Saved version {{ saved.version }}.</p>{% endif %}
+  {% if saved and profile.mode != "lang" %}<p role="status">Saved version {{ saved.version }}.</p>{% endif %}
+</form>
+<form method="post" hx-post="{% url 'shell:smart_board_policy' %}" hx-target="#smart-board-policy"
+      hx-sync="#smart-board-policy:drop" hx-disabled-elt="find button">
+  {% csrf_token %}
+  <input type="hidden" name="template" value="{{ profile.template }}">
+  <input type="hidden" name="binding" value="{{ profile.binding|default:'exact' }}">
+  <label for="profile-title">Profile name</label>
+  <input id="profile-title" name="title" maxlength="120" value="{{ profile.title }}">
+  <label for="profile-lang">Lang profile</label>
+  <textarea id="profile-lang" name="lang" rows="8" maxlength="{{ lang_limit }}">{{ profile.lang }}</textarea>
+  <div class="moab-seg" role="group" aria-label="Dataset binding">
+    <button type="button" class="moab-btn" data-binding="exact"{% if profile.binding != "open" %} aria-pressed="true"{% else %} aria-pressed="false"{% endif %}>Exact dataset</button>
+    <button type="button" class="moab-btn" data-binding="open"{% if profile.binding == "open" %} aria-pressed="true"{% else %} aria-pressed="false"{% endif %}>Open binding</button>
+  </div>
+  <label for="profile-dataset">Dataset</label>
+  <input id="profile-dataset" name="dataset" maxlength="64" value="{{ profile.dataset }}">
+  <label for="profile-queries">Query shapes</label>
+  <textarea id="profile-queries" name="queries" rows="4">{{ profile.queries }}</textarea>
+  <label for="profile-department">Audience</label>
+  <abos-dropdown>
+  <select id="profile-department" name="department">
+    <option value="" {% if not profile.department %}selected{% endif %}>Choose a department</option>
+    {% for code, name in departments %}
+    <option value="{{ code }}"{% if code == profile.department %} selected{% endif %}>{{ name }}</option>
+    {% endfor %}
+  </select>
+  </abos-dropdown>
+  <div class="smart-board-policy-actions">
+    <button type="submit" class="primary">Save Lang profile</button>
+    {% if profile.template %}<button type="button"
+            hx-post="{% url 'shell:smart_board_policy_retire' %}"
+            hx-confirm="Retire this system board? It leaves every list."
+            hx-vals='{"template": "{{ profile.template }}"}' hx-params="template,csrfmiddlewaretoken"
+            hx-disabled-elt="this">Retire</button>{% endif %}
+  </div>
+  {% if error and profile.lang %}<p role="alert">{{ error }}</p>{% endif %}
+  {% if saved and profile.mode == "lang" %}<p role="status">Saved version {{ saved.version }}.</p>{% endif %}
 </form>

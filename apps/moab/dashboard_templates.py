@@ -4,7 +4,7 @@ A template is a `Pin` (`kind=template`) in the same `shell_pin` store as a saved
 
 Two checks gate a load, and neither is the author's grants:
 
-  * the view object — the viewer holds `data.view` at one of the template's audience nodes (or is the tenant owner);
+  * the view object — the tenant owner, a `department:<code>` member, a named `user:<id>`, or `data.view` at an audience node;
   * the data — queries run under the viewer's own scope, so a template cannot widen what they can read.
 """
 import hashlib
@@ -65,6 +65,34 @@ def audience_choices(user) -> list[dict]:
         return []
     auth = access.authority(user)
     return [{"id": str(node.pk), "name": node.name} for node in _nodes() if auth.has_permission(node, "data.view")]
+
+
+def department_audience(department: str) -> list[str]:
+    """One department, in the deployment's own department list. The profile home's audience control posts its code."""
+    if not isinstance(department, str) or not department or "." in department or ":" in department:
+        raise TemplateError("Choose a department.")
+    tenant = tenancy.deployment_tenant()
+    known = {code for code, _name in access.departments(tenant)} if tenant is not None else set()
+    if department not in known:
+        raise TemplateError("Choose a department.")
+    return [f"department:{department}"]
+
+
+def _profile_tokens(audience) -> list[str]:
+    if not isinstance(audience, list) or not audience or not all(isinstance(item, str) for item in audience):
+        raise TemplateError("Choose a department.")
+    chosen = list(dict.fromkeys(audience))
+    for item in chosen:
+        kind, _, value = item.partition(":")
+        if kind not in ("department", "user") or not value or "." in value:
+            raise TemplateError("Choose a department.")
+    return chosen
+
+
+def _operator(user):
+    tenant = tenancy.deployment_tenant()
+    if not tenant or not user.is_authenticated or not access.is_tenant_operator(user, tenant):
+        raise TemplateError("Only the tenant owner can change a profile.", status=403)
 
 
 def _audience(user, raw) -> list[str]:
@@ -188,18 +216,39 @@ def _at(template_key: str, version: int | None) -> Pin | None:
     return _versions(template_key).filter(version=version).first()
 
 
+def _department_member(user, code: str) -> bool:
+    """A department audience member holds that department's role grant (#275). The owner's seat is not consulted here."""
+    tenant = tenancy.deployment_tenant()
+    if tenant is None or not code:
+        return False
+    return code in access.integration_department_claims(user, tenant)
+
+
 def can_load(user, pin: Pin) -> bool:
-    """Access to the view object. The author's data grants are not consulted."""
+    """Access to the view object. The author's data grants are not consulted.
+
+    Audience entries are org node ids (templates saved before department audiences), `department:<code>`
+    role grants, or `user:<id>` named users. Data reads stay on the viewer's own grants either way.
+    """
     if pin is None or pin.kind != Pin.TEMPLATE:
         return False
     if author(user):
         return True
-    audience = {node for node in (pin.audience or []) if isinstance(node, str)}
+    audience = [node for node in (pin.audience or []) if isinstance(node, str)]
     if not audience:
+        return False
+    named = f"user:{user.pk}"
+    for item in audience:
+        if item == named:
+            return True
+        if item.startswith("department:") and _department_member(user, item.split(":", 1)[1]):
+            return True
+    nodes = {item for item in audience if not item.startswith(("department:", "user:"))}
+    if not nodes:
         return False
     auth = access.authority(user)
     for node in _nodes():
-        if str(node.pk) in audience and auth.has_permission(node, "data.view"):
+        if str(node.pk) in nodes and auth.has_permission(node, "data.view"):
             return True
     return False
 
@@ -270,6 +319,39 @@ def create(user, spec: dict, *, title, binding, audience, question="") -> Pin:
     return pin
 
 
+def create_profile(user, spec: dict, *, title, binding, audience, question="") -> Pin:
+    """A Lang profile written from the profile home. The seat is the policy editor's operator, not a second permission."""
+    _operator(user)
+    binding = _binding(binding)
+    title = _title(title)
+    tokens = _profile_tokens(audience)
+    stored = captured_spec(spec, binding)
+    template_key = uuid.uuid4().hex
+    with transaction.atomic(using=router.db_for_write(Pin)):
+        pin = _write(user, template_key=template_key, version=1, title=title, binding=binding, audience=tokens, spec=stored, question=question)
+    _audit(user, "dashboard_template.save", pin)
+    return pin
+
+
+def revise_profile(user, template_key: str, *, title, binding, audience, spec, question="") -> Pin:
+    """Append a Lang profile version. The previous row is left as it was."""
+    _operator(user)
+    binding = _binding(binding)
+    title = _title(title)
+    tokens = _profile_tokens(audience)
+    stored = captured_spec(spec, binding)
+    with transaction.atomic(using=router.db_for_write(Pin)):
+        previous = _versions(template_key).select_for_update().first()
+        if previous is None:
+            raise TemplateError("That profile is not available.", status=404)
+        pin = _write(
+            user, template_key=template_key, version=previous.version + 1, title=title, binding=binding,
+            audience=tokens, spec=stored, question=question or previous.question,
+        )
+    _audit(user, "dashboard_template.save", pin)
+    return pin
+
+
 def revise(user, template_key: str, *, title, binding, audience, spec=None, question=None, copy_version=None) -> Pin:
     """Append the next version. The previous row's spec is left as it was."""
     _require_author(user)
@@ -295,14 +377,24 @@ def revise(user, template_key: str, *, title, binding, audience, spec=None, ques
     return pin
 
 
-def remove(user, template_key: str) -> None:
-    _require_author(user)
+def _drop(user, template_key: str) -> None:
     with transaction.atomic(using=router.db_for_write(Pin)):
         rows = list(_versions(template_key).select_for_update())
         if not rows:
             raise TemplateError("That template is not available to you.", status=404)
         Pin.objects.filter(pk__in=[row.pk for row in rows]).delete()
     _audit(user, "dashboard_template.delete", rows[0])
+
+
+def remove(user, template_key: str) -> None:
+    _require_author(user)
+    _drop(user, template_key)
+
+
+def retire_profile(user, template_key: str) -> None:
+    """The profile home retires a system board. It leaves every list; the setting history stays."""
+    _operator(user)
+    _drop(user, template_key)
 
 
 def remove_version(user, template_key: str, version: int) -> Pin:

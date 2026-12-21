@@ -26,18 +26,18 @@ SPEC = {
 
 
 class PrecedenceTests(SimpleTestCase):
-    def test_explicit_ask_beats_the_template_which_beats_the_prompt(self):
+    def test_a_lang_profile_stays_exact_and_a_prompt_assists(self):
         template = {"lang": LANG, "spec": SPEC}
         self.assertEqual(generation.generation_frame(question="show status", template=None, policy=None).source, "literal")
-        self.assertEqual(generation.generation_frame(question="show status", template=None, policy="Be brief").source, "prompt")
+        self.assertEqual(generation.generation_frame(question="show status", template=None, policy="Be brief").source, "assist")
         framed = generation.generation_frame(question="show status", template=template, policy="Be brief", explicit=False)
         self.assertEqual((framed.source, framed.lang), ("template", LANG))
         self.assertEqual(
             generation.generation_frame(question="show it as a table", template=template, policy="Be brief", explicit=True).source,
-            "ask",
+            "template",
         )
 
-    def test_no_template_keeps_todays_generate_path(self):
+    def test_no_template_keeps_the_literal_lead_and_a_template_stays_exact(self):
         scope = Scope("owner", frozenset())
         template = {"lang": LANG, "spec": SPEC}
         with (
@@ -51,10 +51,12 @@ class PrecedenceTests(SimpleTestCase):
         self.assertEqual(untouched.lang, "MODEL")
         self.assertIsNone(plain.call_args_list[0].kwargs["policy"])
         self.assertEqual(prompted.lang, "MODEL")
-        self.assertEqual(plain.call_args_list[1].kwargs["policy"], "Be brief")
+        self.assertIsNone(plain.call_args_list[1].kwargs["policy"])
+        self.assertEqual(plain.call_args_list[2].kwargs["policy"], "Be brief")
+        self.assertIs(plain.call_args_list[2].kwargs["execute"], False)
         self.assertEqual(held.lang, LANG)
-        framed.assert_called_once()
-        self.assertEqual(asked.lang, "MODEL")
+        self.assertEqual(asked.lang, LANG)
+        self.assertEqual(framed.call_count, 2)
         self.assertEqual(plain.call_count, 3)
 
     def test_an_applied_template_keeps_its_layout_and_does_not_call_the_model(self):
@@ -118,7 +120,7 @@ class TemplateTests(TestCase):
         self.assertIs(generate.call_args_list[0].kwargs["explicit"], False)
         self.assertIsNone(generate.call_args_list[1].kwargs["template"])
         self.assertIs(generate.call_args_list[1].kwargs["explicit"], False)
-        self.assertIsNone(generate.call_args_list[2].kwargs["template"])
+        self.assertEqual(generate.call_args_list[2].kwargs["template"]["lang"], LANG)
         self.assertIs(generate.call_args_list[2].kwargs["explicit"], True)
         self.client.force_login(self.outsider)
         missing = self._ask({"question": "show status", "integration": "websites", "template": pin.template_key})

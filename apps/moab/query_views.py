@@ -140,10 +140,11 @@ def _applied_template(request, body, scope, keys):
     frame = templates.frame_for(request.user, named)
     if frame is None:
         raise Http404
+    # A named Lang profile stays exact. The ask does not replace it, on either toggle.
     explicit = body.get("override") is True
-    if not explicit and frame.get("binding") == templates.OPEN:
+    if frame.get("binding") == templates.OPEN:
         frame = {**frame, "spec": {**frame["spec"], "keys": list(keys) if isinstance(keys, list) else [keys]}}
-    return (None if explicit else frame), explicit
+    return frame, explicit
 
 
 def _answer_key(token):
@@ -202,13 +203,23 @@ def _offer(sub, key):
     return {"pinnable": True, "id": pk}
 
 
-def shelf(sub):
-    if not sub:
-        return []
-    return [
-        {"id": pin.pk, "title": pin.title, "kind": pin.kind, "state": "ready", "sources": pin.sources}
-        for pin in Pin.objects.filter(owner_sub=sub, kind=Pin.INTEGRATION)
-    ]
+def shelf(sub, user=None):
+    """The viewer's own saved views, then system boards assigned to an audience they belong to."""
+    rows = []
+    if sub:
+        rows.extend(
+            {"id": pin.pk, "title": pin.title, "kind": pin.kind, "state": "ready", "sources": pin.sources, "removable": True}
+            for pin in Pin.objects.filter(owner_sub=sub, kind=Pin.INTEGRATION)
+        )
+    if user is not None and getattr(user, "is_authenticated", False):
+        from . import dashboard_templates as templates
+        for item in templates.library(user):
+            rows.append({
+                "id": item["id"], "title": item["title"], "kind": "system", "system": True, "label": "System",
+                "state": item["state"], "sources": item["sources"], "removable": False,
+                "load_label": item.get("load_label") or "Load this template",
+            })
+    return rows
 
 
 @require_POST
@@ -228,7 +239,7 @@ def pin_create(request):
     })
     return JsonResponse({
         "pin": {"id": pin.pk, "title": pin.title, "kind": pin.kind},
-        "created": created, "pins": shelf(scope.owner_sub),
+        "created": created, "pins": shelf(scope.owner_sub, request.user),
     }, status=201 if created else 200)
 
 
@@ -260,7 +271,7 @@ def pin_rename(request, pk):
         return JsonResponse({"error": "A name is one to 120 characters."}, status=400)
     saved.title = title
     saved.save(update_fields=["title"])
-    return JsonResponse({"renamed": pk, "pins": shelf(sub)})
+    return JsonResponse({"renamed": pk, "pins": shelf(sub, request.user)})
 
 
 @require_POST
@@ -268,7 +279,7 @@ def pin_remove(request, pk):
     sub = scope_for(request.user).owner_sub
     _owned_pin(sub, pk).delete()
     sharing.revoke_removed_pins(request.user, [pk])
-    return JsonResponse({"removed": pk, "pins": shelf(sub)})
+    return JsonResponse({"removed": pk, "pins": shelf(sub, request.user)})
 
 
 

@@ -213,31 +213,65 @@ class SmartBoardTests(TestCase):
         })
         source = uploaded.json()["uploaded"]["key"]
         question = {"question": "Show the regions and totals as a table.", "integration": source}
-        reply = {
+        asked = {
             "interpretation": "Regions and totals.",
             "queries": [{"id": "sales", "entity": "data", "select": ["region", "total"]}],
             "lang": 'root = Stack([t, d])\nt = SectionTitle("Regional totals")\nd = DataTable("Sales", "sales", ["region", "total"])',
         }
-        with patch("apps.moab.composer_client.complete", return_value=Completion(
-            json.dumps(reply), "test/model", 0, 0, 0, None,
-        )) as model:
-            self.post_json(f"{ANALYTICS}ask/query", question)
-            self.assertIn(SEED_OPENING, model.call_args.args[0][0]["content"])
+        enriched = {
+            "interpretation": "Regions and totals, with a chart after the table.",
+            "queries": [{"id": "sales", "entity": "data", "select": ["region", "total"]}],
+            "lang": (
+                'root = Stack([t, b, d])\n'
+                't = SectionTitle("Regional totals")\n'
+                'b = BarChart("Totals", "sales", "region", "count")\n'
+                'd = DataTable("Sales", "sales", ["region", "total"])'
+            ),
+        }
+        revised = "Prefer a chart of the results when the query leaves the view open."
 
-            revised = "Prefer a chart of the results when the query leaves the view open."
-            self.client.post(POLICY, {"text": revised})
+        def complete(messages):
+            self.assertEqual(messages[1]["content"], question["question"])
+            reply = enriched if revised in messages[0]["content"] else asked
+            return Completion(json.dumps(reply), "test/model", 0, 0, 0, None)
+
+        with patch("apps.moab.composer_client.complete", side_effect=complete) as model:
             self.post_json(f"{ANALYTICS}ask/query", question)
-            system = model.call_args.args[0][0]["content"]
-            self.assertIn(revised, system)
-            self.assertNotIn(SEED_OPENING, system)
+            self.assertEqual(model.call_count, 2)
+            lead, extra = model.call_args_list
+            self.assertIn("Follow the user's query literally", lead.args[0][0]["content"])
+            self.assertNotIn(SEED_OPENING, lead.args[0][0]["content"])
+            self.assertIn(SEED_OPENING, extra.args[0][0]["content"])
+            self.assertIn("Follow the user's query literally", extra.args[0][0]["content"])
+
+            self.client.post(POLICY, {"text": revised})
+            answer = self.post_json(f"{ANALYTICS}ask/query", question).json()
+            self.assertEqual(model.call_count, 4)
+            lead, extra = model.call_args_list[2:]
+            self.assertIn("Follow the user's query literally", lead.args[0][0]["content"])
+            self.assertNotIn(revised, lead.args[0][0]["content"])
+            self.assertNotIn(SEED_OPENING, lead.args[0][0]["content"])
+            self.assertIn(revised, extra.args[0][0]["content"])
+            self.assertIn("Follow the user's query literally", extra.args[0][0]["content"])
+            self.assertNotIn(SEED_OPENING, extra.args[0][0]["content"])
+            self.assertIn("Stack([t, d, b])", answer["lang"])
+            self.assertLess(answer["lang"].index('DataTable("Sales"'), answer["lang"].index('BarChart("Totals"'))
+            self.assertIn('SectionTitle("Regional totals")', answer["lang"])
+            self.assertIn('DataTable("Sales", "sales", ["region", "total"])', answer["lang"])
+            self.assertEqual(answer["shape"], "stack")
+            self.assertNotIn("controls", answer)
+            self.assertEqual(answer["datasets"]["sales"]["rows"], [{"region": "North", "total": 10}])
 
             self.post_json(PREFERENCES, {"values": {"smart_board": False}})
             answer = self.post_json(f"{ANALYTICS}ask/query", question).json()
+            self.assertEqual(model.call_count, 5)
             system, user = model.call_args.args[0]
             self.assertIn("Follow the user's query literally", system["content"])
             self.assertIn("Add controls only when requested", system["content"])
             self.assertNotIn(revised, system["content"])
             self.assertNotIn(SEED_OPENING, system["content"])
+            self.assertNotIn("BarChart", answer["lang"])
+            self.assertIn('DataTable("Sales"', answer["lang"])
             self.assertEqual(user["content"], question["question"])
             self.assertEqual(answer["shape"], "stack")
             self.assertNotIn("controls", answer)

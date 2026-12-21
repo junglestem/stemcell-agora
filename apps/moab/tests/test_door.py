@@ -74,9 +74,10 @@ class DoorTests(TestCase):
             pinned = self.post("/monitor/pinned-views/pins", {"answer": token, "interaction": interaction}, content_type="application/json")
             self.assertEqual(pinned.status_code, 201)
             pin_id = pinned.json()["pin"]["id"]
+            self.assertEqual(model.call_count, 2)
             self.assertEqual(self.get(f"/monitor/pinned-views/pins/{pin_id}").json()["datasets"]["sales"]["rows"],
                              [{"region": "North", "total": 10}])
-            model.assert_called_once()
+            self.assertEqual(model.call_count, 2)
 
     @override_settings(COMPOSER_API_KEY="test-key", COMPOSER_MODEL="test/model")
     def test_websites_answer_binds_the_signed_in_viewers_operations_grant(self):

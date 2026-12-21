@@ -781,7 +781,7 @@ class ShellBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
             expect(policy).to_have_value("Current saved policy.")
             expect(edit).to_be_hidden()
             expect(scope.get_by_role("button", name="Close scope")).to_be_visible()
-            trigger = editor.locator("abos-dropdown .abos-dropdown-trigger")
+            trigger = editor.locator("abos-dropdown:has(#smart-board-version) .abos-dropdown-trigger")
             textarea_x = policy.bounding_box()["x"]
             textarea_width = policy.bounding_box()["width"]
             trigger.click()
@@ -1409,7 +1409,7 @@ class ShellBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
                 remove_pin.click()
                 expect(result).to_be_hidden()
                 expect(account.get_by_text("No saved views")).to_be_visible()
-                model.assert_called_once()
+                self.assertEqual(model.call_count, 2)
 
 
             account.goto(f"{self.live_server_url}/monitor/analytics/")

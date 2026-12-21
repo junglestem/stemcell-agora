@@ -634,8 +634,8 @@ body.help-open { overflow:hidden; }
 #upload-dialog { width:100%; height:100%; max-width:none; max-height:none; margin:0; border:0; }
 #upload-dialog:not([open]) { display:none; }
 
-#smart-board-policy { flex:none; margin-block:.75rem; min-width:0; }
+#smart-board-policy, #template-editor { flex:none; margin-block:.75rem; min-width:0; }
 .smart-board-editor-header { display:flex; justify-content:space-between; align-items:center; gap:.5rem; }
 .smart-board-policy-actions { display:flex; flex-wrap:wrap; align-items:center; gap:.4rem; }
-#smart-board-policy form { display:grid; grid-template-columns:minmax(0, 1fr); gap:.4rem; margin-block-end:.6rem; }
-#smart-board-policy textarea { width: 100%; resize: vertical; }
+#smart-board-policy form, #template-editor { display:grid; grid-template-columns:minmax(0, 1fr); gap:.4rem; margin-block-end:.6rem; }
+#smart-board-policy textarea, #template-editor input[type="text"], #template-title { width: 100%; }

@@ -204,10 +204,55 @@ def _execute(queries: list[query.Query], integration, scope: Scope, reads: dict 
     return datasets
 
 
-def generate(question: str, key, scope: Scope, *, correction: str = "", previous: str = "", policy: str | None = None) -> Generation:
+@dataclass(frozen=True)
+class Frame:
+    """Which layer supplies the form of a generation (#259).
+
+    Precedence is the user's explicit ask, then an applied template, then the saved prompt, then the literal default.
+    With no template, `source` is `prompt` or `literal` and the rest of generation is unchanged.
+    """
+
+    source: str
+    lang: str | None = None
+
+
+def generation_frame(*, question: str, template: dict | None, policy: str | None, explicit: bool = False) -> Frame:
+    """The winning form. An explicit ask outranks the template. The template outranks the saved prompt. The prompt outranks the literal default."""
+    asked = isinstance(question, str) and bool(question.strip())
+    if explicit and asked:
+        return Frame("ask")
+    lang = template.get("lang") if isinstance(template, dict) else None
+    if isinstance(lang, str) and lang.strip():
+        return Frame("template", lang)
+    if policy is not None:
+        return Frame("prompt")
+    return Frame("literal")
+
+
+def _apply_template(template: dict, scope: Scope) -> Generation:
+    """Fill data inside the template's layout. The model is not called, and the layout is the template's lang."""
+    spec = template.get("spec") if isinstance(template, dict) else None
+    lang = template.get("lang") if isinstance(template, dict) else ""
+    if not isinstance(spec, dict) or not isinstance(lang, str) or not lang.strip():
+        return refuse(None, "That template has no layout to apply.", outcome="unavailable")
+    keys = spec.get("keys") or []
+    if not keys:
+        return refuse(None, "Choose a dataset for this template.")
+    result = reopen(keys, spec.get("queries") or [], lang, spec.get("summary") or "", scope, execute=True, board=False)
+    if result.ok:
+        result.lang = lang if lang.endswith("\n") else lang.rstrip() + "\n"
+    return result
+
+
+def generate(question: str, key, scope: Scope, *, correction: str = "", previous: str = "", policy: str | None = None, template: dict | None = None, explicit: bool = False) -> Generation:
     """`key` is the one integration's key, or the list of keys the viewer has selected (#285). One key is the single-integration path exactly as it always was; two or more answer across
-    all of them, each query naming the integration it reads. A failure while reading is a source-unavailable answer, not an uncaught error."""
+    all of them, each query naming the integration it reads. A failure while reading is a source-unavailable answer, not an uncaught error.
+
+    `template` (#259) constrains the form to that layout. `explicit` is the viewer's ask outranking it. Omit both and this is the path it was."""
     try:
+        frame = generation_frame(question=question, template=template, policy=policy, explicit=explicit)
+        if frame.source == "template":
+            return _apply_template(template, scope)
         return _generate(question, key, scope, correction=correction, previous=previous, policy=policy)
     except Exception as exc:
         logger.exception("integrations: ask failed")

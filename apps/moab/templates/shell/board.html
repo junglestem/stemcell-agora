@@ -20,7 +20,7 @@
     <div class="ask-row">
     {% if selector or documents %}<ul id="context-tiles" class="ctx-stack" aria-label="Selected context" hidden></ul>{% endif %}
     {% if selector or documents %}<button type="button" class="scope-button" id="open-scope" aria-label="Scope" aria-haspopup="dialog" aria-controls="scope-card">{% include "core/icon.html" with icon="scope" only %}</button>{% endif %}
-    <form id="ask" class="ask" autocomplete="off" data-url="{% url 'shell:ask' %}" data-rerun="{% url 'shell:rerun' %}" data-pins="{% url 'shell:pin_create' %}" data-vote="{% url 'shell:vote' %}" data-context="{% url 'shell:context' %}" data-history-baseline="{{ history_baseline }}" data-history-limit="{{ history_limit }}">
+    <form id="ask" class="ask" autocomplete="off" data-url="{% url 'shell:ask' %}" data-rerun="{% url 'shell:rerun' %}" data-pins="{% url 'shell:pin_create' %}" data-vote="{% url 'shell:vote' %}" data-context="{% url 'shell:context' %}" data-templates="{% url 'shell:templates' %}" data-template-import="{% url 'shell:template_import' %}"{% if can_author_templates %} data-author="true"{% endif %} data-history-baseline="{{ history_baseline }}" data-history-limit="{{ history_limit }}">
       {% if documents.can_upload %}<button type="button" class="add" id="add-document" aria-label="Upload documents" title="Upload documents"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button>{% endif %}
       <input id="question" name="question" maxlength="500" placeholder="Question" aria-label="Question">
       <button type="submit" class="send" aria-label="Ask" title="Ask"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19V5M5 12l7-7 7 7"/></svg></button>
@@ -79,6 +79,47 @@
     <template id="pin-card-template">{% include "shell/_view_card.html" with v=None only %}</template>
   </div>
 </details>
+<details class="scope-section" id="scope-templates">
+  {% include "shell/_scope_summary.html" with id="templates-label" label="Templates" only %}
+  <div id="template-views" class="selector-views" role="group" aria-labelledby="templates-label">
+    {% for v in templates %}{% include "shell/_view_card.html" with v=v only %}{% endfor %}
+    {% if can_author_templates %}
+    {% include "core/empty_state.html" with id="templates-empty" hidden=templates icon="dashboard" heading="No templates" body="Save a board as a template to share its layout." only %}
+    {% else %}
+    {% include "core/empty_state.html" with id="templates-empty" hidden=templates icon="dashboard" heading="No templates" body="Templates you can load appear here." only %}
+    {% endif %}
+  </div>
+  {% if can_author_templates %}
+  <form id="template-editor">
+    <label for="template-title">Name</label>
+    <input id="template-title" name="title" maxlength="120" required>
+    <div class="moab-seg" role="group" aria-label="Dataset binding">
+      <button type="button" class="moab-btn" data-binding="exact" aria-pressed="true">Exact dataset</button>
+      <button type="button" class="moab-btn" data-binding="open" aria-pressed="false">Open binding</button>
+    </div>
+    <label for="template-audience">Who can load</label>
+    <abos-dropdown>
+      <select id="template-audience" name="audience">
+        {% for node in template_nodes %}<option value="{{ node.id }}">{{ node.name }}</option>{% endfor %}
+      </select>
+    </abos-dropdown>
+    <div id="template-version-field" hidden>
+      <label for="template-version">Template version</label>
+      <abos-dropdown>
+        <select id="template-version" name="version"><option value="" selected>Current</option></select>
+      </abos-dropdown>
+    </div>
+    <div class="smart-board-policy-actions">
+      <button type="submit" class="primary" id="template-save">Save as template</button>
+      <button type="button" id="template-delete-version" hidden>Delete</button>
+      <a class="shell-ghost" id="template-export" hidden>Export</a>
+      <button type="button" class="shell-ghost" id="template-import-button">Import</button>
+    </div>
+    <p id="template-status" role="status"></p>
+  </form>
+  <input type="file" id="template-file" accept="application/json,.json" hidden>
+  {% endif %}
+</details>
   </div>
   <section id="smart-board-policy" aria-labelledby="smart-board-policy-title" hidden></section>
 </dialog>
@@ -102,9 +143,11 @@
 
 {{ query_history|json_script:"query-history" }}
 {{ selected_context|json_script:"selected-context" }}
+{{ templates|json_script:"dashboard-templates" }}
 <script src="{% static 'shell/drawers.js' %}" defer></script>
 <script src="{% static 'shell/smart-board.js' %}" defer></script>
 <script src="{% static 'shell/pins.js' %}" defer></script>
+<script src="{% static 'shell/templates.js' %}" defer></script>
 <script src="{% static 'shell/selector.js' %}" defer></script>
 <script src="{% static 'shell/documents.js' %}" defer></script>
 <script src="{% static 'shell/canvas.js' %}" defer></script>

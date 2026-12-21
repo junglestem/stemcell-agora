@@ -1,0 +1,286 @@
+"""Dashboard templates (#259): owner authoring, view grants, the viewer's own data cut, and generation precedence."""
+import json
+from unittest.mock import MagicMock, patch
+
+from django.db import connections
+from django.test import SimpleTestCase, TestCase, override_settings
+from django.utils import timezone
+
+from apps.locations import services as locations
+from apps.moab import dashboard_templates as templates
+from apps.moab.boards.models import Pin
+from apps.moab.integrations import generation
+from apps.moab.query_views import shelf
+from apps.moab.scope import Scope
+from config.testkit import ADDRESS, World, member
+
+HOST = "agora.junglestem.jstem.io"
+LANG = 'root = Stack([t, d])\nt = SectionTitle("Website status")\nd = DataTable("Status", "status", ["site", "state"])\n'
+SPEC = {
+    "keys": ["websites"],
+    "queries": [{"id": "status", "entity": "http_status", "select": ["site", "state"]}],
+    "lang": LANG,
+    "summary": "Website status.",
+}
+
+
+class PrecedenceTests(SimpleTestCase):
+    def test_explicit_ask_beats_the_template_which_beats_the_prompt(self):
+        template = {"lang": LANG, "spec": SPEC}
+        self.assertEqual(generation.generation_frame(question="show status", template=None, policy=None).source, "literal")
+        self.assertEqual(generation.generation_frame(question="show status", template=None, policy="Be brief").source, "prompt")
+        framed = generation.generation_frame(question="show status", template=template, policy="Be brief", explicit=False)
+        self.assertEqual((framed.source, framed.lang), ("template", LANG))
+        self.assertEqual(
+            generation.generation_frame(question="show it as a table", template=template, policy="Be brief", explicit=True).source,
+            "ask",
+        )
+
+    def test_no_template_keeps_todays_generate_path(self):
+        scope = Scope("owner", frozenset())
+        template = {"lang": LANG, "spec": SPEC}
+        with (
+            patch.object(generation, "_generate", return_value=generation.Generation(ok=True, lang="MODEL")) as plain,
+            patch.object(generation, "_apply_template", return_value=generation.Generation(ok=True, lang=LANG)) as framed,
+        ):
+            untouched = generation.generate("show status", "websites", scope, policy=None)
+            prompted = generation.generate("show status", "websites", scope, policy="Be brief")
+            held = generation.generate("show status", "websites", scope, policy="Be brief", template=template)
+            asked = generation.generate("show status", "websites", scope, policy="Be brief", template=template, explicit=True)
+        self.assertEqual(untouched.lang, "MODEL")
+        self.assertIsNone(plain.call_args_list[0].kwargs["policy"])
+        self.assertEqual(prompted.lang, "MODEL")
+        self.assertEqual(plain.call_args_list[1].kwargs["policy"], "Be brief")
+        self.assertEqual(held.lang, LANG)
+        framed.assert_called_once()
+        self.assertEqual(asked.lang, "MODEL")
+        self.assertEqual(plain.call_count, 3)
+
+    def test_an_applied_template_keeps_its_layout_and_does_not_call_the_model(self):
+        scope = Scope("owner", frozenset({"devops"}))
+        with (
+            patch.object(generation.composer, "complete", side_effect=AssertionError("the model must not rearrange a template")),
+            patch.object(generation, "reopen", return_value=generation.Generation(ok=True, lang="MOVED BY THE MODEL")),
+        ):
+            result = generation._apply_template({"lang": LANG, "spec": SPEC}, scope)
+        self.assertEqual(result.lang, LANG)
+
+
+@override_settings(ALLOWED_HOSTS=[HOST])
+class TemplateTests(TestCase):
+    @classmethod
+    def setUpTestData(cls):
+        cls.world = World()
+        cls.owner = cls.world.olive
+        cls.admin = member(cls.owner, cls.world.acme, "ada@acme.example", (cls.world.acme_root, "agora.tenant_admin"))
+        cls.viewer = member(
+            cls.owner, cls.world.acme, "vera@acme.example",
+            (cls.world.north, "agora.site_user"), (cls.world.north, "agora.right_operations_read"),
+        )
+        # A tenant site user holds tenant-wide data.view, so they can load a template published to another site.
+        # The non-granted reader is a client user: data.view only at their own client site.
+        company = locations.create_company(cls.owner, cls.world.acme, "Eagle Foods")
+        dock = locations.create_client_site(cls.owner, company, name="Dock", **ADDRESS)
+        cls.outsider = member(cls.owner, cls.world.acme, "sid@acme.example", (dock.node, "agora.client_site_user"))
+
+    def spec(self, **over):
+        stored = {**SPEC, "queries": [dict(SPEC["queries"][0])], "keys": list(SPEC["keys"])}
+        stored.update(over)
+        return stored
+
+    def save(self, **over):
+        return templates.create(
+            self.owner, self.spec(), title=over.pop("title", "Website status"),
+            binding=over.pop("binding", templates.EXACT), audience=[str(self.world.north.pk)], question="Which websites are up?",
+        )
+
+    def test_an_ask_inside_a_template_stays_in_its_frame(self):
+        pin = self.save()
+        self.client.force_login(self.viewer)
+        generated = generation.Generation(ok=True, lang="MODEL")
+        with (
+            patch("apps.moab.query_views.integrations.generate", return_value=generated) as generate,
+            patch("apps.moab.query_views.integrations.payload", return_value={"lang": "MODEL", "datasets": {}}),
+        ):
+            held = self._ask({"question": "show status", "integration": "websites", "template": pin.template_key})
+            plain = self._ask({"question": "show status", "integration": "websites"})
+            override = self._ask({
+                "question": "show it as a table", "integration": "websites",
+                "template": pin.template_key, "override": True,
+            })
+        self.assertEqual(held.status_code, 200, held.content)
+        self.assertEqual(generate.call_args_list[0].kwargs["template"]["lang"], LANG)
+        self.assertIs(generate.call_args_list[0].kwargs["explicit"], False)
+        self.assertIsNone(generate.call_args_list[1].kwargs["template"])
+        self.assertIs(generate.call_args_list[1].kwargs["explicit"], False)
+        self.assertIsNone(generate.call_args_list[2].kwargs["template"])
+        self.assertIs(generate.call_args_list[2].kwargs["explicit"], True)
+        self.client.force_login(self.outsider)
+        missing = self._ask({"question": "show status", "integration": "websites", "template": pin.template_key})
+        self.assertEqual(missing.status_code, 404)
+
+    def _ask(self, body):
+        return self.client.post("/monitor/analytics/ask/query", body, content_type="application/json", HTTP_HOST=HOST)
+
+    def test_save_exact_template_from_single_source_answer(self):
+        self.client.force_login(self.owner)
+        generated = generation.Generation(ok=True, lang=LANG)
+        with (
+            patch("apps.moab.query_views.integrations.generate", return_value=generated),
+            patch("apps.moab.query_views.integrations.payload", return_value={"lang": LANG, "datasets": {}}),
+        ):
+            answer = self._ask({"question": "show status", "integration": "websites", "interaction": "single-source"})
+        self.assertEqual(answer.status_code, 200, answer.content)
+        response = self.client.post(
+            "/monitor/analytics/templates",
+            {
+                "answer": answer.json()["feedback_token"],
+                "interaction": "single-source",
+                "title": "Website status",
+                "binding": templates.EXACT,
+                "audience": [str(self.world.north.pk)],
+            },
+            content_type="application/json",
+            HTTP_HOST=HOST,
+        )
+        self.assertEqual(response.status_code, 201, response.content)
+        saved = templates.current(response.json()["template"]["id"])
+        self.assertEqual(saved.spec["keys"], ["websites"])
+
+    def test_edits_append_a_version_and_leave_the_saved_spec(self):
+        first = self.save()
+        original = json.loads(json.dumps(first.spec))
+        revised = templates.revise(
+            self.owner, first.template_key, title="Website status revised", binding=templates.EXACT,
+            audience=[str(self.world.north.pk)],
+            spec=self.spec(lang=LANG.replace("Website status", "Revised status")),
+        )
+        saved = Pin.objects.get(pk=first.pk)
+        self.assertEqual(saved.version, 1)
+        self.assertEqual(saved.spec, original)
+        self.assertEqual(revised.version, 2)
+        self.assertEqual(revised.template_key, first.template_key)
+        self.assertNotEqual(revised.spec["lang"], saved.spec["lang"])
+        self.assertEqual(templates.current(first.template_key).pk, revised.pk)
+        self.assertEqual(shelf(str(self.owner.pk)), [])
+
+    def test_admin_cannot_edit_and_a_non_granted_user_cannot_load(self):
+        pin = self.save()
+        self.client.force_login(self.admin)
+        page = self.client.get("/monitor/analytics/", HTTP_HOST=HOST)
+        self.assertEqual(page.status_code, 200)
+        self.assertNotContains(page, "data-author")
+        self.assertNotContains(page, "Save as template")
+        self.assertNotContains(page, "Import")
+        self.assertNotContains(page, "Delete template")
+        self.assertContains(page, "Website status")
+        denied = self.client.post(
+            "/monitor/analytics/templates",
+            {"title": "Taken", "binding": "exact", "audience": str(self.world.north.pk)},
+            content_type="application/json", HTTP_HOST=HOST,
+        )
+        self.assertEqual(denied.status_code, 403)
+        self.assertEqual(self.client.post(f"/monitor/analytics/templates/{pin.template_key}/delete", HTTP_HOST=HOST).status_code, 403)
+        self.assertEqual(
+            self.client.post(f"/monitor/analytics/templates/{pin.template_key}/2/delete", HTTP_HOST=HOST).status_code, 403,
+        )
+        self.assertEqual(self.client.get(f"/monitor/analytics/templates/{pin.template_key}/export", HTTP_HOST=HOST).status_code, 403)
+
+        self.client.force_login(self.outsider)
+        hidden = self.client.get("/monitor/analytics/", HTTP_HOST=HOST)
+        self.assertNotContains(hidden, "Website status")
+        self.assertEqual(self.client.get(f"/monitor/analytics/templates/{pin.template_key}", HTTP_HOST=HOST).status_code, 404)
+        listed = self.client.get("/monitor/analytics/templates", HTTP_HOST=HOST)
+        self.assertEqual(listed.json()["templates"], [])
+
+    def test_a_granted_viewer_gets_the_layout_and_only_their_own_rows(self):
+        pin = self.save()
+        self.client.force_login(self.viewer)
+        page = self.client.get("/monitor/analytics/", HTTP_HOST=HOST)
+        self.assertContains(page, "Website status")
+        self.assertNotContains(page, "Save as template")
+        self.assertNotContains(page, "Delete template")
+        connection = MagicMock()
+        cursor = connection.cursor.return_value.__enter__.return_value
+        now = timezone.now()
+        cursor.fetchall.return_value = [("junglestem-com", now, now, {"state": "up"})]
+        with (
+            patch("apps.moab.read_models.websites.connections", {"moab_ro": connection}),
+            patch("apps.commondata.services.connections", {"default": connections["default"], "moab_ro": connection}),
+            patch("apps.commondata.services.transaction"),
+        ):
+            first = self.client.get(f"/monitor/analytics/templates/{pin.template_key}", HTTP_HOST=HOST)
+            second = self.client.get(f"/monitor/analytics/templates/{pin.template_key}", HTTP_HOST=HOST)
+        self.assertEqual(first.status_code, 200, first.content)
+        body = first.json()
+        again = second.json()
+        self.assertEqual(body["lang"], LANG)
+        self.assertEqual(again["lang"], body["lang"])
+        self.assertEqual(body["datasets"]["status"]["rows"], again["datasets"]["status"]["rows"])
+        self.assertEqual(body["datasets"]["status"]["rows"], [{"site": "junglestem.com", "state": "up"}])
+        binding = cursor.execute.call_args_list[0]
+        self.assertEqual(json.loads(binding.args[1][0]), {"operations": {"read": [str(self.world.north.pk)]}})
+        self.assertNotIn(str(self.world.south.pk), binding.args[1][0])
+        self.assertNotIn(str(self.owner.pk), json.dumps(body["datasets"]))
+
+    def test_export_has_no_record_data_and_import_renders_the_same_layout(self):
+        pin = self.save()
+        self.client.force_login(self.owner)
+        exported = self.client.get(f"/monitor/analytics/templates/{pin.template_key}/export", HTTP_HOST=HOST)
+        self.assertEqual(exported.status_code, 200)
+        document = json.loads(exported.content)
+        self.assertEqual(document["kind"], "dashboard-template")
+        self.assertEqual(document["spec"]["lang"], LANG)
+        self.assertEqual(document["spec"]["components"], ["Stack", "SectionTitle", "DataTable"])
+        encoded = exported.content.decode()
+        for forbidden in ("rows", "datasets", "payload", "audience", str(self.world.north.pk)):
+            self.assertNotIn(forbidden, encoded)
+        templates.remove(self.owner, pin.template_key)
+        imported = self.client.post(
+            "/monitor/analytics/templates/import",
+            {"file": _file(exported.content), "audience": str(self.world.acme_root.pk)},
+            HTTP_HOST=HOST,
+        )
+        self.assertEqual(imported.status_code, 201, imported.content)
+        key = imported.json()["template"]["id"]
+        self.assertNotEqual(key, pin.template_key)
+        loaded = self._load(key)
+        self.assertEqual(loaded["lang"], LANG)
+        dirty = dict(document)
+        dirty["spec"] = {**document["spec"], "rows": [{"site": "secret"}]}
+        rejected = self.client.post(
+            "/monitor/analytics/templates/import",
+            {"file": _file(json.dumps(dirty).encode()), "audience": str(self.world.acme_root.pk)},
+            HTTP_HOST=HOST,
+        )
+        self.assertEqual(rejected.status_code, 400)
+
+    def test_open_binding_drops_the_dataset_until_load(self):
+        pin = self.save(binding=templates.OPEN)
+        self.assertEqual(pin.spec["keys"], [])
+        self.assertNotIn("integration", pin.spec["queries"][0])
+        scope = Scope("owner", frozenset(), integration_keys=frozenset({"websites"}))
+        bound = templates.apply_spec(pin, scope, ["websites"])
+        self.assertEqual(bound["keys"], ["websites"])
+        self.assertEqual(bound["lang"], LANG)
+        with self.assertRaises(templates.TemplateError):
+            templates.apply_spec(pin, scope, ["github"])
+
+    def _load(self, key):
+        connection = MagicMock()
+        cursor = connection.cursor.return_value.__enter__.return_value
+        now = timezone.now()
+        cursor.fetchall.return_value = [("junglestem-com", now, now, {"state": "up"})]
+        with (
+            patch("apps.moab.read_models.websites.connections", {"moab_ro": connection}),
+            patch("apps.commondata.services.connections", {"default": connections["default"], "moab_ro": connection}),
+            patch("apps.commondata.services.transaction"),
+        ):
+            response = self.client.get(f"/monitor/analytics/templates/{key}", HTTP_HOST=HOST)
+        self.assertEqual(response.status_code, 200, response.content)
+        return response.json()
+
+
+def _file(raw):
+    from django.core.files.uploadedfile import SimpleUploadedFile
+    return SimpleUploadedFile("status.json", raw, content_type="application/json")

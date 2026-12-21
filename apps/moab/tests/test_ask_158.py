@@ -12,6 +12,7 @@ from django.test import TestCase, override_settings
 from django.utils import timezone
 from psycopg.types.json import Jsonb
 
+from apps.commondata.collector.pollers import REGISTRY, unifi_home
 from apps.commondata.collector.stage import Record, stage_records
 from apps.moab import document_views, integrations
 from apps.moab.composer_client import Completion
@@ -78,9 +79,10 @@ class AskReadTests(TestCase):
             scope = document_views.scope_for(self.owner)
             return integrations.get(key).read(entity, scope)
 
-    def _ask(self, question, key, reply):
+    def _ask(self, question, key, reply, *, complete=None):
         with self._patched()[0], self._patched()[1], self._patched()[2], patch(
-            "apps.moab.composer_client.complete", return_value=Completion(json.dumps(reply), "test/model", 0, 0, 0, None),
+            "apps.moab.composer_client.complete", side_effect=complete,
+            return_value=Completion(json.dumps(reply), "test/model", 0, 0, 0, None),
         ):
             return self.client.post(
                 "/monitor/analytics/ask/query",
@@ -114,6 +116,87 @@ class AskReadTests(TestCase):
         self.assertEqual(unifi.source["outcome"], "matched")
         self.assertEqual(proxmox.rows[0]["name"], "pve")
         self.assertEqual(proxmox.source["outcome"], "matched")
+
+    def test_every_collector_integration_has_an_analytics_schema(self):
+        for key in REGISTRY:
+            with self.subTest(key=key):
+                self.assertTrue(integrations.get(key).schema.entities)
+
+    def test_every_unifi_dataset_is_bound_in_the_composer_schema(self):
+        classic = {
+            path.removeprefix("/api/s/{site}/").removeprefix("/api/").replace("/", "_")
+            for path in unifi_home.CLASSIC_SURFACE + unifi_home.UNSTAGED_READS
+        }
+        expected = classic | {"site", "device", "client", "device_detail", "device_statistics"}
+        surface = staged.SURFACES["unifi_home"]
+        entities = integrations.get("unifi_home").schema.describe()["entities"]
+        self.assertEqual({surface[entity["name"]][0] for entity in entities}, expected)
+
+    def test_unifi_fresh_ask_binds_health_devices_and_alarms_in_both_modes(self):
+        records = [
+            ("stat_health", {"subsystem": "wlan", "status": "ok", "num_ap": 1}),
+            ("device", {"_id": "ap", "name": "Hall", "state": 1}),
+            ("list_alarm", {"_id": "alarm", "msg": "Access point restarted", "archived": False}),
+        ]
+        _stage("unifi_home", [
+            Record(dataset, "default:one", data, scope={"site": "default"})
+            for dataset, data in records
+        ], {"site": ["default"]})
+        response = self.client.post(
+            "/monitor/analytics/smart-board-policy", {"text": "Prefer a concise overview."}, HTTP_HOST=HOST,
+        )
+        self.assertLess(response.status_code, 400)
+        reply = {
+            "interpretation": "UniFi site health, devices, and alarms.",
+            "queries": [
+                {"id": "health", "entity": "site_health", "select": ["subsystem", "status", "access_points"]},
+                {"id": "devices", "entity": "device", "select": ["id", "name", "state"]},
+                {"id": "alarms", "entity": "alarm", "select": ["message", "archived"]},
+            ],
+            "lang": (
+                'root = Stack([t, h, d, a])\n'
+                't = SectionTitle("UniFi Home")\n'
+                'h = DataTable("Site health", "health", ["subsystem", "status", "access_points"])\n'
+                'd = DataTable("Devices", "devices", ["id", "name", "state"])\n'
+                'a = DataTable("Alarms", "alarms", ["message", "archived"])'
+            ),
+        }
+        expected = {
+            "health": [{"subsystem": "wlan", "status": "ok", "access_points": 1}],
+            "devices": [{"id": "ap", "name": "Hall", "state": "online"}],
+            "alarms": [{"message": "Access point restarted", "archived": False}],
+        }
+        question = "Show UniFi site health, devices, and alarms"
+        for enabled in (False, True):
+            with self.subTest(smart_board=enabled):
+                preference = self.client.post(
+                    "/settings/moab/preferences", {"values": {"smart_board": enabled}},
+                    content_type="application/json", HTTP_HOST=HOST,
+                )
+                self.assertEqual(preference.status_code, 200)
+
+                def complete(messages):
+                    system, user = messages
+                    self.assertEqual(user["content"], question)
+                    self.assertIn(
+                        "Prefer a concise overview." if enabled else "Follow the user's query literally",
+                        system["content"],
+                    )
+                    for query in reply["queries"]:
+                        self.assertIn(f'"name": "{query["entity"]}"', system["content"])
+                    return Completion(json.dumps(reply), "test/model", 0, 0, 0, None)
+
+                # Clear drops the steer binding. Replay the initial request shape.
+                answers = [
+                    self._ask(question, "unifi_home", reply, complete=complete).json()
+                    for _ in range(2)
+                ]
+                for answer in answers:
+                    self.assertEqual(answer["outcome"], "matched", answer)
+                    self.assertEqual({
+                        key: dataset["rows"] for key, dataset in answer["datasets"].items()
+                    }, expected)
+                self.assertEqual(answers[0]["lang"], answers[1]["lang"])
 
     def test_home_assistant_ask_reads_staged_entity_states(self):
         _stage("homeassistant", [Record("state", "binary_sensor.hall", {

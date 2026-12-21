@@ -84,6 +84,52 @@ SURFACES = {
         "site": ("site", "id name"),
         "device": ("device", "id name model state"),
         "client": ("client", "id name type"),
+        "device_detail": ("device_detail", "id name model state firmware_version:firmwareVersion"),
+        "device_statistics": ("device_statistics", "uptime_seconds:i:uptimeSec cpu_utilization:n:cpuUtilizationPct memory_utilization:n:memoryUtilizationPct"),
+        "site_status": ("stat_sites", "id:_id name description:desc"),
+        "site_health": ("stat_health", "subsystem status gateways:i:num_gw access_points:i:num_ap users:i:num_user guests:i:num_guest"),
+        "system_info": ("stat_sysinfo", "hostname version uptime:i"),
+        "network": ("rest_networkconf", "id:_id name purpose enabled:b vlan:i"),
+        "wireless_network": ("rest_wlanconf", "id:_id name enabled:b"),
+        "port_profile": ("list_portconf", "id:_id name"),
+        "device_basic": ("stat_device-basic", "id:_id name model type"),
+        "known_client": ("stat_alluser", "id:_id name hostname first_seen:i last_seen:i"),
+        "guest": ("stat_guest", "id:_id name hostname start:i end:i"),
+        "user": ("list_user", "id:_id name hostname"),
+        "session": ("stat_session", "id:_id start:i end:i bytes:n"),
+        "authorization": ("stat_authorization", "id:_id start:i end:i"),
+        "event": ("stat_event", "id:_id key message:msg time:i"),
+        "alarm": ("list_alarm", "id:_id key message:msg time:i archived:b"),
+        "alarm_count": ("cnt_alarm", "count:i"),
+        "intrusion_event": ("stat_ips_event", "id:_id key time:i"),
+        "rogue_access_point": ("stat_rogueap", "id:_id ssid channel:i"),
+        "known_rogue_access_point": ("rest_rogueknown", "id:_id ssid"),
+        "current_channel": ("stat_current-channel", "channel:i frequency:i"),
+        "country_code": ("stat_ccode", "code name"),
+        "traffic_category": ("stat_dpi", "category:cat application:app tx_bytes:n rx_bytes:n"),
+        "site_traffic_category": ("stat_sitedpi", "category:cat application:app tx_bytes:n rx_bytes:n"),
+        "dashboard_status": ("stat_dashboard", "subsystem status"),
+        "speed_test": ("stat_report_archive.speedtest", "time:i download:n:xput_download upload:n:xput_upload latency:n"),
+        "firewall_rule": ("rest_firewallrule", "id:_id name enabled:b action"),
+        "firewall_group": ("rest_firewallgroup", "id:_id name type:group_type"),
+        "route": ("rest_routing", "id:_id name enabled:b type"),
+        "port_forward": ("rest_portforward", "id:_id name enabled:b"),
+        "port_forward_list": ("list_portforward", "id:_id name enabled:b"),
+        "port_forward_status": ("stat_portforward", "id:_id name enabled:b"),
+        "dynamic_dns": ("rest_dynamicdns", "id:_id service"),
+        "tag": ("rest_tag", "id:_id name"),
+        "user_group_list": ("list_usergroup", "id:_id name"),
+        "wireless_group": ("list_wlangroup", "id:_id name"),
+        "extension": ("list_extension", "id:_id name"),
+        "user_group": ("rest_usergroup", "id:_id name"),
+        "voucher": ("stat_voucher", "id:_id status duration:i"),
+        "payment": ("stat_payment", "id:_id status amount:n currency"),
+        "firmware_update": ("stat_fwupdate_latest-version", "model version"),
+        **{
+            f"{period}_{entity}_report": (f"stat_report_{dataset_period}.{suffix}", "time:i bytes:n tx_bytes:n rx_bytes:n")
+            for period, dataset_period in (("five_minute", "5minutes"), ("hourly", "hourly"), ("daily", "daily"), ("monthly", "monthly"))
+            for entity, suffix in (("site", "site"), ("access_point", "ap"), ("client", "user"), ("gateway", "gw"))
+        },
     },
 }
 DOMAINS = {"analytics": "sales_marketing", "plaid": "finance", "quickbooks": "finance", "square": "finance"}
@@ -94,6 +140,13 @@ SCHEMA_NOTES = {
         "Filter source_record by the repository slug (the name without the owner) for either count. "
         "In a StatTile or Kpi, use sum on the numeric field, never count the rows. "
         "Use pull for individual PR details. It includes retained historical PRs and cannot answer either count.",
+    ),
+    "unifi_home": (
+        "Site health rows are per subsystem and carry status and available device and client counts. "
+        "Device rows are the inventory with normalized connection state. Alarm rows are individual "
+        "alarms with a key, message, timestamp, and archived flag where supplied.",
+        "Dataset availability varies by controller and API. Device detail and device statistics are "
+        "from the integration API. Site health, alarms, and reports are from the classic API.",
     ),
     "homeassistant": (
         "Device-related readings are represented by state rows, one per Home Assistant entity. "
@@ -134,13 +187,15 @@ def _readable(key, scope):
 
 
 def _payload_rows(key, dataset, record, payload, now):
-    if key == "unifi_home" and dataset == "device" and isinstance(payload, dict):
-        # Both UniFi APIs stage raw device records under the same dataset.
-        state = _value(payload, "state", "string")
-        if state is not None:
-            state = state.strip().lower()
-            state = {"0": "offline", "1": "online"}.get(state, state)
-        return ({**payload, "id": payload.get("id") or payload.get("_id"), "state": state},)
+    if key == "unifi_home" and dataset in {"site", "device", "device_detail", "client"} and isinstance(payload, dict):
+        # Classic and integration API records use different identifiers.
+        row = {**payload, "id": payload.get("id") or payload.get("_id")}
+        if dataset in {"device", "device_detail"}:
+            state = _value(payload, "state", "string")
+            if state is not None:
+                state = state.strip().lower()
+                row["state"] = {"0": "offline", "1": "online"}.get(state, state)
+        return (row,)
     if key == "cpanel" and dataset == "dns_record":
         return cpanel.dns_rows(record, payload)
     if key == "cpanel" and dataset == "ssl_cert":

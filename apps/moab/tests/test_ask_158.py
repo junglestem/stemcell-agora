@@ -620,7 +620,8 @@ class AskReadTests(TestCase):
 
         policy = "Prefer a concise overview."
         response = self.client.post(
-            "/monitor/analytics/smart-board-policy", {"text": policy}, HTTP_HOST=HOST,
+            "/monitor/analytics/smart-board-policy",
+            {"text": policy, "department": "operations"}, HTTP_HOST=HOST,
         )
         self.assertLess(response.status_code, 400)
         for enabled in (False, True):
@@ -652,8 +653,11 @@ class AskReadTests(TestCase):
                     response = self._ask("Show data", key, reply, complete=complete)
                     self.assertEqual(response.status_code, 200, response.content)
                     answer = response.json()
-                    self.assertEqual(answer["outcome"], "matched", answer)
-                    self.assertTrue(answer["datasets"]["results"]["rows"], answer)
+                    result = answer.get("datasets", {}).get("results", {})
+                    details = {key: answer.get(key) for key in ("outcome", "refusal")}
+                    details["source"] = result.get("source")
+                    self.assertEqual(answer["outcome"], "matched", details)
+                    self.assertTrue(result.get("rows"), details)
                     self.assertIn(enabled, observed_policies)
 
     def test_exposure_gaps_bind_collector_records_in_fresh_asks_in_both_modes(self):

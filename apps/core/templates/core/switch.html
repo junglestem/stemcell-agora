@@ -1,6 +1,6 @@
 <div class="shell-switch-row">
   <span id="{{ id }}-label">{{ label }}</span>
-  <button type="button" id="{{ id }}" class="shell-switch" role="switch"
+  <button type="{{ type|default:'button' }}" id="{{ id }}" class="shell-switch" role="switch"
           aria-labelledby="{{ id }}-label" aria-checked="{{ checked|yesno:'true,false' }}" data-url="{{ url }}">
     <span class="shell-switch-track" aria-hidden="true"></span>
   </button>

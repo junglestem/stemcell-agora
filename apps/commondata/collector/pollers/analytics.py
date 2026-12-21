@@ -1,7 +1,7 @@
 """Read-only Google Analytics 4 poll. The Data API ``runReport`` is the read.
 
 ``GA_PROPERTY_IDS`` is a setting and is never given a default. ``GOOGLE_APPLICATION_CREDENTIALS``
-is the path of the service-account JSON key. Neither a property id nor a key is seeded. The
+holds service-account JSON. Direct legacy callers can still supply a file path. Neither a property id nor a key is seeded. The
 access token and the private key stay in memory and join the persistence guard.
 
 Each property is bound to ``target_scope.account``. An empty binding keeps none of its rows.
@@ -35,10 +35,10 @@ REPORTS = (
 )
 
 
-def poll(credentials, settings, *, now, timeout, state_cursor, http, sleep=None, prober=None):
+def poll(credentials, settings, *, now, timeout, state_cursor, http, sleep=None, prober=None, allow_legacy_path=True):
     require_credentials(credentials, "GOOGLE_APPLICATION_CREDENTIALS")
     ids = _property_ids(require_setting(settings, "GA_PROPERTY_IDS"))
-    email, private_key = _key(credentials["GOOGLE_APPLICATION_CREDENTIALS"])
+    email, private_key = _key(credentials["GOOGLE_APPLICATION_CREDENTIALS"], allow_legacy_path=allow_legacy_path)
     observed = now if isinstance(now, datetime) else datetime.now(timezone.utc)
     try:
         token, assertion = _access_token(http, email, private_key, observed)
@@ -65,16 +65,24 @@ def _property_ids(raw):
     return ids
 
 
-def _key(path):
-    try:
-        with open(path, encoding="utf-8") as handle:
-            document = json.load(handle)
-        email, private_key = document["client_email"], document["private_key"]
-        if document.get("type") != "service_account" or not isinstance(email, str) or not email or not isinstance(private_key, str) or not private_key:
-            raise ValueError
-    except (OSError, ValueError, KeyError, TypeError):
-        raise PollError("invalid_settings") from None
+def parse_service_account(value):
+    document = json.loads(value)
+    if not isinstance(document, dict) or document.get("type") != "service_account":
+        raise ValueError
+    email, private_key = document.get("client_email"), document.get("private_key")
+    if not all(isinstance(item, str) and item.strip() for item in (email, private_key)):
+        raise ValueError
     return email, private_key
+
+
+def _key(value, *, allow_legacy_path):
+    try:
+        if allow_legacy_path and not value.lstrip().startswith("{"):
+            with open(value, encoding="utf-8") as handle:
+                value = handle.read()
+        return parse_service_account(value)
+    except (OSError, ValueError, TypeError):
+        raise PollError("invalid_settings") from None
 
 
 def _access_token(http, email, private_key, now):

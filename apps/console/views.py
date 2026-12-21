@@ -14,6 +14,7 @@ from django.shortcuts import redirect, render
 from django.urls import reverse
 from django.utils.http import url_has_allowed_host_and_scheme
 from django.views.decorators.cache import never_cache
+from django.views.decorators.debug import sensitive_post_parameters, sensitive_variables
 from django.views.decorators.http import require_http_methods, require_POST, require_safe
 
 from apps.access import services as access
@@ -23,6 +24,10 @@ from apps.commondata.services import (
     CAPTURE_MODE_NOTE,
     CAPTURE_TOTALS_NOTE,
     CaptureModeError,
+    PartnerError,
+    VaultError,
+    change_partner,
+    partner_catalog,
     capture_totals,
     list_capture_health,
     set_capture_mode,
@@ -902,6 +907,40 @@ def collector_state(request):
     return render(request, "console/collector_state.html", {
         "totals": capture_totals(rows), "note": CAPTURE_TOTALS_NOTE,
     })
+
+
+@login_required
+@never_cache
+@sensitive_post_parameters()
+@sensitive_variables()
+@require_http_methods(["GET", "POST"])
+def partner_integrations(request):
+    if not open_tenant(request) or not access.is_owner(request.user, request.tenant):
+        raise Http404("Not found.")
+    selected = request.GET.get("integration")
+    error = ""
+    if request.method == "POST":
+        selected = request.POST.get("integration")
+        action = request.POST.get("action")
+        try:
+            value = change_partner(
+                actor=request.user, node=request.root, key=selected, action=action, data=request.POST,
+            )
+        except (PartnerError, VaultError) as exc:
+            if action == "reveal":
+                return JsonResponse({"error": str(exc)}, status=400)
+            error = str(exc)
+        else:
+            if action == "reveal":
+                return JsonResponse({"value": value})
+            destination = reverse("console:partner_integrations")
+            if action == "disable":
+                return redirect(destination)
+            return HttpResponseRedirect(f"{destination}?integration={selected}")
+    rows, departments = partner_catalog(actor=request.user, node=request.root, selected=selected)
+    return render(request, "console/partner_integrations.html", {
+        "rows": rows, "selected": selected, "departments": departments, "error": error,
+    }, status=400 if error else 200)
 
 
 @login_required

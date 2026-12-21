@@ -88,7 +88,6 @@ class ChromeTests(ConsoleBase):
             "tags": "Tags",
             "workflows": "Workflows",
             "rules": "Rules",
-            "partner_integrations": "Partner integrations",
             "departments": "Departments",
         }
         for name, title in placeholders.items():

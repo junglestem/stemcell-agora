@@ -17,7 +17,7 @@ from .scope import Scope
 def scope_for(user, *, enabled_integrations_only=False):
     grants = shared.moab_read_grants(user)
     nodes = frozenset(node for domain, _, node in grants if domain == "operations")
-    keys = shared.moab_integration_keys(grants, enabled_only=enabled_integrations_only)
+    keys = shared.moab_integration_keys(grants, actor=user, enabled_only=enabled_integrations_only)
     return Scope(
         "owner" if user.is_authenticated else "anonymous",
         frozenset({"devops"}) if nodes else frozenset(),

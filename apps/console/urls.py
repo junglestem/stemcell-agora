@@ -79,7 +79,7 @@ urlpatterns = [
     path("health/collector-state/", views.collector_state, name="collector_state"),
     path("configure/automations/workflows/", views.placeholder, {"title": "Workflows", "visibility": "operator"}, name="workflows"),
     path("configure/automations/rules/", views.placeholder, {"title": "Rules", "visibility": "operator"}, name="rules"),
-    path("configure/partner-integrations/", views.placeholder, {"title": "Partner integrations", "visibility": "owner"}, name="partner_integrations"),
+    path("configure/partner-integrations/", views.partner_integrations, name="partner_integrations"),
     path("organizations/departments/", views.placeholder, {"title": "Departments", "visibility": "people"}, name="departments"),
     re_path(r"^(?P<rest>(?:sites|companies|people|audit|logs)/.*)$", views.legacy_section),
     # Old tenant-prefixed bookmarks go through the same route mapping.

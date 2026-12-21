@@ -3,6 +3,7 @@ from django.shortcuts import render
 from django.views.decorators.cache import never_cache
 from django.views.decorators.http import require_safe
 
+from . import help_examples
 from .components import descriptors
 
 
@@ -23,3 +24,11 @@ def component_library(request):
         "count": len(registry["components"]),
         "groups": groups,
     })
+
+
+@login_required
+@never_cache
+@require_safe
+def dashboard_examples(request):
+    """Worked prompts for an exact dashboard, rendered for this request and not stored."""
+    return render(request, "moab/dashboard_examples.html", {"examples": help_examples.EXAMPLES})

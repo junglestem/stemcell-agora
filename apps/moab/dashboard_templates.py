@@ -89,12 +89,6 @@ def _profile_tokens(audience) -> list[str]:
     return chosen
 
 
-def _operator(user):
-    tenant = tenancy.deployment_tenant()
-    if not tenant or not user.is_authenticated or not access.is_tenant_operator(user, tenant):
-        raise TemplateError("Only the tenant owner can change a profile.", status=403)
-
-
 def _audience(user, raw) -> list[str]:
     if isinstance(raw, str):
         raw = [raw]
@@ -199,8 +193,15 @@ def _spec_key(template_key: str, version: int) -> str:
     return hashlib.sha256(f"{template_key}:{version}".encode()).hexdigest()
 
 
-def _versions(template_key: str):
-    return Pin.objects.filter(template_key=template_key, kind=Pin.TEMPLATE).order_by("-version")
+def _versions(template_key: str, *, include_retired=False):
+    rows = Pin.objects.filter(template_key=template_key, kind=Pin.TEMPLATE).order_by("-version")
+    return rows if include_retired else rows.filter(retired=False)
+
+
+def profile_revision(template_key, version):
+    if not isinstance(template_key, str) or not _KEY.fullmatch(template_key) or type(version) is not int:
+        return None
+    return _versions(template_key, include_retired=True).filter(version=version).first()
 
 
 def current(template_key: str) -> Pin | None:
@@ -230,11 +231,17 @@ def can_load(user, pin: Pin) -> bool:
     Audience entries are org node ids (templates saved before department audiences), `department:<code>`
     role grants, or `user:<id>` named users. Data reads stay on the viewer's own grants either way.
     """
-    if pin is None or pin.kind != Pin.TEMPLATE:
+    if pin is None or pin.kind != Pin.TEMPLATE or pin.retired:
+        return False
+    return audience_allows(user, pin.audience)
+
+
+def audience_allows(user, audience):
+    if not user.is_authenticated:
         return False
     if author(user):
         return True
-    audience = [node for node in (pin.audience or []) if isinstance(node, str)]
+    audience = [node for node in audience if isinstance(node, str)] if isinstance(audience, list) else []
     if not audience:
         return False
     named = f"user:{user.pk}"
@@ -278,7 +285,7 @@ def library(user, scope=None) -> list[dict]:
     """Current version of each template this viewer may load. `scope` is unused; the view grant is the audience."""
     del scope
     owner = author(user)
-    rows = Pin.objects.filter(kind=Pin.TEMPLATE).exclude(template_key="").order_by("template_key", "-version", "-id")
+    rows = Pin.objects.filter(kind=Pin.TEMPLATE, retired=False).exclude(template_key="").order_by("template_key", "-version", "-id")
     seen = {}
     for row in rows:
         seen.setdefault(row.template_key, row)
@@ -320,8 +327,8 @@ def create(user, spec: dict, *, title, binding, audience, question="") -> Pin:
 
 
 def create_profile(user, spec: dict, *, title, binding, audience, question="") -> Pin:
-    """A Lang profile written from the profile home. The seat is the policy editor's operator, not a second permission."""
-    _operator(user)
+    """A Lang profile written from the profile home. Only the owner can author it."""
+    _require_author(user)
     binding = _binding(binding)
     title = _title(title)
     tokens = _profile_tokens(audience)
@@ -335,13 +342,14 @@ def create_profile(user, spec: dict, *, title, binding, audience, question="") -
 
 def revise_profile(user, template_key: str, *, title, binding, audience, spec, question="") -> Pin:
     """Append a Lang profile version. The previous row is left as it was."""
-    _operator(user)
+    _require_author(user)
     binding = _binding(binding)
     title = _title(title)
     tokens = _profile_tokens(audience)
     stored = captured_spec(spec, binding)
     with transaction.atomic(using=router.db_for_write(Pin)):
-        previous = _versions(template_key).select_for_update().first()
+        _versions(template_key, include_retired=True).select_for_update().filter(version=1).first()
+        previous = _versions(template_key).first()
         if previous is None:
             raise TemplateError("That profile is not available.", status=404)
         pin = _write(
@@ -393,8 +401,14 @@ def remove(user, template_key: str) -> None:
 
 def retire_profile(user, template_key: str) -> None:
     """The profile home retires a system board. It leaves every list; the setting history stays."""
-    _operator(user)
-    _drop(user, template_key)
+    _require_author(user)
+    with transaction.atomic(using=router.db_for_write(Pin)):
+        _versions(template_key, include_retired=True).select_for_update().filter(version=1).first()
+        rows = list(_versions(template_key))
+        if not rows:
+            raise TemplateError("That profile is not available.", status=404)
+        Pin.objects.filter(pk__in=[row.pk for row in rows]).update(retired=True)
+    _audit(user, "dashboard_template.delete", rows[0])
 
 
 def remove_version(user, template_key: str, version: int) -> Pin:

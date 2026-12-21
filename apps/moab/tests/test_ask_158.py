@@ -264,7 +264,7 @@ class AskReadTests(TestCase):
             for dataset, data in records
         ], {"site": ["default"]})
         response = self.client.post(
-            "/monitor/analytics/smart-board-policy", {"text": "Prefer a concise overview."}, HTTP_HOST=HOST,
+            "/monitor/analytics/smart-board-policy", {"text": "Prefer a concise overview.", "department": "operations"}, HTTP_HOST=HOST,
         )
         self.assertLess(response.status_code, 400)
         reply = {
@@ -358,7 +358,7 @@ class AskReadTests(TestCase):
             _stage(key, records, scope)
 
         response = self.client.post(
-            "/monitor/analytics/smart-board-policy", {"text": "Prefer a concise overview."}, HTTP_HOST=HOST,
+            "/monitor/analytics/smart-board-policy", {"text": "Prefer a concise overview.", "department": "operations"}, HTTP_HOST=HOST,
         )
         self.assertLess(response.status_code, 400)
         for enabled in (False, True):

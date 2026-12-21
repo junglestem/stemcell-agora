@@ -113,7 +113,7 @@ def complete(messages: list[dict], *, model: str | None = None, timeout: int = 6
         response = requests.post(
             f"{settings.COMPOSER_BASE_URL}/chat/completions",
             headers={"Authorization": f"Bearer {settings.COMPOSER_API_KEY}", "Content-Type": "application/json"},
-            json={"model": model, "messages": _wire(messages), "temperature": 0.2, "max_tokens": 2000, **({"tools": tools} if tools else {})},
+            json={"model": model, "messages": _wire(messages), "temperature": 0, "max_tokens": 2000, **({"tools": tools} if tools else {})},
             timeout=timeout,
         )
         response.raise_for_status()

@@ -97,7 +97,7 @@ class ProfileHomeTests(TestCase):
 
     def test_owner_saves_a_prompt_and_lang_profiles_that_compile(self):
         self.client.force_login(self.owner)
-        prompt = self.client.post(POLICY, {"text": "Prefer a short summary."})
+        prompt = self.client.post(POLICY, {"text": "Prefer a short summary.", "department": "operations"})
         self.assertContains(prompt, "Saved version 2.")
         self.assertContains(prompt, "Prefer a short summary.")
         exact = self.save_lang(title="Exact status")
@@ -113,11 +113,6 @@ class ProfileHomeTests(TestCase):
         open_pin = Pin.objects.get(title="Open status", kind=Pin.TEMPLATE)
         self.assertEqual(open_pin.spec["keys"], [])
         self.assertNotIn("integration", open_pin.spec["queries"][0])
-        self.assertEqual(
-            [text for text in tenancy.setting_versions(self.world.acme, tenancy.SMART_BOARD_POLICY).values_list("text", flat=True)
-             if text == "Prefer a short summary."],
-            ["Prefer a short summary."],
-        )
         self.assertIsNone(smart_board.generation_policy(self.owner))
 
         self.client.force_login(self.viewer)
@@ -136,6 +131,44 @@ class ProfileHomeTests(TestCase):
         self.assertEqual(bound.status_code, 200, bound.content)
         self.assertEqual(bound.json()["lang"], LANG)
         self.assertEqual(bound.json()["datasets"]["status"]["rows"], [{"site": "junglestem.com", "state": "up"}])
+
+    def test_prompt_assist_follows_the_audience(self):
+        self.client.force_login(self.owner)
+        self.assertContains(self.client.post(POLICY, {"text": "Restricted prompt"}), "Choose a department.")
+        self.assertContains(self.client.post(POLICY, {
+            "text": "Restricted prompt", "department": "operations",
+        }), "Saved version 2.")
+        self.assertEqual(smart_board.generation_policy(self.viewer), "Restricted prompt")
+        self.assertEqual(smart_board.generation_policy(self.owner), "Restricted prompt")
+        self.assertIsNone(smart_board.generation_policy(self.admin))
+
+    def test_only_owner_can_mutate_lang_and_history_survives_retirement(self):
+        self.client.force_login(self.owner)
+        self.assertContains(self.save_lang(title="Original layout"), "Saved version 2.")
+        pin = Pin.objects.get(kind=Pin.TEMPLATE)
+        changed_lang = LANG.replace("Status", "Revised status")
+        self.client.force_login(self.admin)
+        self.assertEqual(self.save_lang().status_code, 403)
+        self.assertEqual(self.save_lang(template=pin.template_key, title="Reassigned").status_code, 403)
+        self.assertEqual(self.client.post(f"{POLICY}/retire", {"template": pin.template_key}).status_code, 403)
+        self.assertEqual(self.client.post(f"{POLICY}/2/delete").status_code, 403)
+        self.assertEqual(Pin.objects.filter(kind=Pin.TEMPLATE).count(), 1)
+        self.assertIsNotNone(templates.current(pin.template_key))
+
+        self.client.force_login(self.owner)
+        self.assertContains(self.save_lang(
+            template=pin.template_key, title="Revised layout", lang=changed_lang, binding="open", dataset="",
+        ), "Saved version 3.")
+        before = self.client.post(POLICY, {"version": "2"}).context["profile"]
+        self.assertEqual(before["title"], "Original layout")
+        self.assertEqual(before["lang"], LANG)
+        self.assertEqual(before["binding"], "exact")
+        self.assertEqual(before["dataset"], "websites")
+
+        self.assertEqual(self.client.post(f"{POLICY}/retire", {"template": pin.template_key}).status_code, 200)
+        after = self.client.get(f"{POLICY}?version=2").context["profile"]
+        self.assertEqual(after, {**before, "template": ""})
+        self.assertIsNone(templates.current(pin.template_key))
 
     def test_the_editor_page_is_gone_and_a_saved_template_still_loads(self):
         with self.assertRaises(NoReverseMatch):
@@ -209,7 +242,7 @@ class ProfileHomeTests(TestCase):
         self.assertContains(self.client.get(ANALYTICS), "Pulse board")
         retired = self.client.post(f"{POLICY}/retire", {"template": pin.template_key})
         self.assertEqual(retired.status_code, 200, retired.content)
-        self.assertFalse(Pin.objects.filter(template_key=pin.template_key).exists())
+        self.assertTrue(Pin.objects.get(pk=pin.pk).retired)
         for person in (self.owner, self.viewer, self.admin):
             self.client.force_login(person)
             self.assertNotContains(self.client.get(ANALYTICS), "Pulse board")

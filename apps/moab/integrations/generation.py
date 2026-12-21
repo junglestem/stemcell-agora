@@ -270,10 +270,20 @@ def generate(question: str, key, scope: Scope, *, correction: str = "", previous
         extra = _generate(question, key, scope, correction=correction, previous=previous, policy=policy, execute=False)
         if not extra.ok or not extra.lang:
             return literal
+        # Assist adds views of the literal result. Every proposed query must
+        # already have the same definition and a dataset in that result.
+        if any(q not in literal.queries or q.id not in literal.datasets for q in extra.queries):
+            return literal
         merged = assist.merge_lang(literal.lang, extra.lang)
         if merged.strip() == (literal.lang or "").strip():
             return literal
-        return replace(literal, lang=merged)
+        target = literal.integrations if len(literal.integrations) > 1 else literal.integration
+        result = registry.validate(
+            merged.strip() + "\n", scope=scope, surface="integration",
+            datasets=_columns(literal.queries, target), compose=False,
+            row_limits={q.id: q.limit for q in literal.queries},
+        )
+        return literal if result.errors else replace(literal, lang=merged)
     except Exception as exc:
         logger.exception("integrations: ask failed")
         return refuse(None, f"The source could not be read ({type(exc).__name__}).", outcome="unavailable")

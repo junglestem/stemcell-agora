@@ -28,7 +28,7 @@ def enabled(user):
 
 
 def profile_document(text: str) -> dict | None:
-    """A Lang profile is stored as a JSON document. A prompt profile is the policy text itself."""
+    """Decode a versioned profile document. Legacy prompts are stored as plain text."""
     if not isinstance(text, str) or not text.lstrip().startswith("{"):
         return None
     try:
@@ -53,6 +53,8 @@ def generation_policy(user):
     document = profile_document(current.text)
     if document is not None and document.get("profile") == "lang":
         return None
+    if not templates.audience_allows(user, document.get("audience") if document else []):
+        return None
     if document is not None and document.get("profile") == "prompt":
         text = document.get("text")
         return text if isinstance(text, str) and text.strip() else None
@@ -73,13 +75,22 @@ def editor(request):
     # A version field without policy text or Lang is the dropdown. Saving text, or saving Lang, are the other POSTs.
     choosing = request.method == "POST" and "version" in request.POST and "text" not in request.POST and "lang" not in request.POST
     if request.method == "POST" and "lang" in request.POST:
+        if not templates.author(request.user):
+            raise PermissionDenied
         saved, error, lang_draft = _save_lang(request, tenant)
     elif request.method == "POST" and not choosing:
         text = request.POST.get("text", "").replace("\r\n", "\n")
         if not text.strip() or len(text) > MAX_POLICY_LENGTH or "\x00" in text:
             error = f"Enter policy text of up to {MAX_POLICY_LENGTH:,} characters."
         else:
-            saved = tenancy.save_setting(tenant, tenancy.SMART_BOARD_POLICY, text, actor_id=request.user.pk)
+            try:
+                audience = templates.department_audience(request.POST.get("department", ""))
+            except templates.TemplateError as exc:
+                error = exc.message
+            else:
+                saved = tenancy.save_setting(tenant, tenancy.SMART_BOARD_POLICY, json.dumps({
+                    "profile": "prompt", "text": text, "audience": audience,
+                }, sort_keys=True), actor_id=request.user.pk)
     current = saved or versions.first()
     owner = str(request.user.pk)
     if choosing:
@@ -127,10 +138,10 @@ def _cached_revision(owner, versions):
 
 def _profile_fields(selected, lang_draft):
     document = None if lang_draft else profile_document(selected.text)
-    pin = templates.current(document.get("template")) if document and document.get("profile") == "lang" else None
+    pin = templates.profile_revision(document.get("template"), document.get("version")) if document and document.get("profile") == "lang" else None
     department = ""
-    if pin is not None:
-        for item in pin.audience or []:
+    if document:
+        for item in document.get("audience") or []:
             if isinstance(item, str) and item.startswith("department:"):
                 department = item.split(":", 1)[1]
                 break
@@ -143,8 +154,8 @@ def _profile_fields(selected, lang_draft):
         "department": draft.get("department", department),
         "queries": draft.get("queries", json.dumps((pin.spec or {}).get("queries") or []) if pin is not None else ""),
         "dataset": draft.get("dataset", ((pin.sources or [""])[0] if pin is not None and pin.binding == templates.EXACT else "")),
-        "template": "" if draft else (pin.template_key if pin is not None else ""),
-        "prompt": "" if (document and document.get("profile") == "lang") or pin is not None or draft else selected.text,
+        "template": draft.get("template", pin.template_key if pin is not None and not pin.retired else ""),
+        "prompt": "" if (document and document.get("profile") == "lang") or pin is not None or draft else (document.get("text", "") if document else selected.text),
     }
 
 
@@ -164,6 +175,9 @@ def _render_editor(request, versions, current, selected, *, text="", error=None,
         "text": shown, "error": error, "saved": saved,
         "versions": versions.values("version", "created_at"),
         "max_length": MAX_POLICY_LENGTH, "deleted": deleted,
+        "lang_error": error if lang_draft else None,
+        "prompt_error": error if lang_draft is None else None,
+        "can_author_lang": templates.author(request.user),
         "profile": profile, "lang_limit": templates.MAX_LANG,
         "departments": access.departments(tenant) if tenant is not None else [],
     })
@@ -203,7 +217,7 @@ def _save_lang(request, tenant):
     template_key = request.POST.get("template", "").strip()
     draft = {
         "lang": lang_source, "title": title, "binding": binding or templates.EXACT,
-        "department": department, "dataset": dataset, "queries": raw_queries,
+        "department": department, "dataset": dataset, "queries": raw_queries, "template": template_key,
     }
     try:
         queries = json.loads(raw_queries) if raw_queries.strip() else []
@@ -245,6 +259,10 @@ def delete_revision(request, version):
     # selection lives on moab_app, so it is written after this transaction
     # commits rather than inside it.
     with transaction.atomic(using=settings.AGORA_DB_ALIAS):
+        revision = _named_revision(tenancy.setting_versions(tenant, tenancy.SMART_BOARD_POLICY), str(version))
+        document = profile_document(revision.text)
+        if document and document["profile"] == "lang" and not templates.author(request.user):
+            raise PermissionDenied
         if not tenancy.delete_smart_board_revision(tenant, version):
             raise Http404
         access.record_audit(
@@ -268,7 +286,7 @@ def delete_revision(request, version):
 def retire(request):
     """Retire the system board a Lang profile assigned. It leaves every list."""
     tenant = tenancy.deployment_tenant()
-    if not access.is_tenant_operator(request.user, tenant):
+    if not templates.author(request.user):
         raise PermissionDenied
     template_key = request.POST.get("template", "")
     try:

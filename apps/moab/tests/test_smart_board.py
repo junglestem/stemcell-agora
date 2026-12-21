@@ -7,6 +7,7 @@ from django.test import Client, SimpleTestCase, TestCase, override_settings
 
 from apps.moab.composer_client import Completion
 from apps.moab.models import SelectedPolicyVersion
+from apps.moab.smart_board import profile_document
 from apps.tenancy import services as tenancy
 from config.testkit import World, member
 
@@ -40,14 +41,15 @@ class SmartBoardTests(TestCase):
     def test_admin_and_owner_can_save_and_restore_prior_versions(self):
         self.client.force_login(self.admin)
         self.assertContains(self.client.get(POLICY), SEED_OPENING)
-        self.assertContains(self.client.post(POLICY, {"text": "Use a short summary."}), "Saved version 2.")
+        self.assertContains(self.client.post(POLICY, {"text": "Use a short summary.", "department": "operations"}), "Saved version 2.")
         self.assertContains(self.client.get(f"{POLICY}?version=1"), SEED_OPENING)
         versions = tenancy.setting_versions(self.world.acme, tenancy.SMART_BOARD_POLICY)
         seed = versions.get(version=1).text
 
         self.client.force_login(self.world.olive)
-        self.assertContains(self.client.post(POLICY, {"text": seed}), "Saved version 3.")
-        self.assertEqual(list(versions.values_list("version", "text", "edited_by")), [
+        self.assertContains(self.client.post(POLICY, {"text": seed, "department": "operations"}), "Saved version 3.")
+        self.assertEqual([(v, (profile_document(t) or {}).get("text", t), actor)
+                          for v, t, actor in versions.values_list("version", "text", "edited_by")], [
             (3, seed, self.world.olive.pk), (2, "Use a short summary.", self.admin.pk), (1, seed, None),
         ])
 
@@ -64,8 +66,8 @@ class SmartBoardTests(TestCase):
 
     def test_deleted_revision_disappears_and_its_number_is_never_reused(self):
         self.client.force_login(self.admin)
-        self.client.post(POLICY, {"text": "Second policy."})
-        self.client.post(POLICY, {"text": "Third policy."})
+        self.client.post(POLICY, {"text": "Second policy.", "department": "operations"})
+        self.client.post(POLICY, {"text": "Third policy.", "department": "operations"})
         response = self.client.post(f"{POLICY}/3/delete", {"selected": 3})
         self.assertContains(response, "Deleted version 3.")
         self.assertContains(response, "Second policy.")
@@ -77,12 +79,12 @@ class SmartBoardTests(TestCase):
         audit = self.client.get("/monitor/logs/audit/")
         self.assertContains(audit, "Deleted Smart Board policy version 3", count=1)
         self.assertContains(audit, self.admin.email)
-        self.assertContains(self.client.post(POLICY, {"text": "Fourth policy."}), "Saved version 4.")
+        self.assertContains(self.client.post(POLICY, {"text": "Fourth policy.", "department": "operations"}), "Saved version 4.")
 
     def test_deleting_another_revision_preserves_selection(self):
         self.client.force_login(self.admin)
-        self.client.post(POLICY, {"text": "Second policy."})
-        self.client.post(POLICY, {"text": "Third policy."})
+        self.client.post(POLICY, {"text": "Second policy.", "department": "operations"})
+        self.client.post(POLICY, {"text": "Third policy.", "department": "operations"})
         response = self.client.post(f"{POLICY}/2/delete", {"selected": 1})
         self.assertContains(response, SEED_OPENING)
         self.assertEqual(response.context["selected"], 1)
@@ -91,7 +93,7 @@ class SmartBoardTests(TestCase):
 
     def test_version_selection_persists_across_navigation_and_sessions(self):
         self.client.force_login(self.admin)
-        self.client.post(POLICY, {"text": "Second policy."})
+        self.client.post(POLICY, {"text": "Second policy.", "department": "operations"})
         self.assertContains(self.client.post(POLICY, {"version": "1"}), 'value="1" selected')
         self.client.get(ANALYTICS)
         self.assertContains(self.client.get(POLICY), 'value="1" selected')
@@ -105,7 +107,7 @@ class SmartBoardTests(TestCase):
 
     def test_dropdown_post_persists_and_a_get_leaves_it(self):
         self.client.force_login(self.admin)
-        self.client.post(POLICY, {"text": "Second policy."})
+        self.client.post(POLICY, {"text": "Second policy.", "department": "operations"})
         opened = self.client.get(POLICY)
         self.assertContains(opened, 'method="post" hx-post="/monitor/analytics/smart-board-policy"')
         self.assertContains(opened, "csrfmiddlewaretoken")
@@ -133,7 +135,7 @@ class SmartBoardTests(TestCase):
 
     def test_opening_without_a_cached_version_selects_the_newest(self):
         self.client.force_login(self.admin)
-        self.client.post(POLICY, {"text": "Second policy."})
+        self.client.post(POLICY, {"text": "Second policy.", "department": "operations"})
         opened = self.client.get(POLICY)
         self.assertContains(opened, 'value="2" selected')
         self.assertNotContains(opened, 'value="1" selected')
@@ -141,9 +143,9 @@ class SmartBoardTests(TestCase):
 
     def test_saving_a_version_leaves_an_earlier_cached_selection(self):
         self.client.force_login(self.admin)
-        self.client.post(POLICY, {"text": "Second policy."})
+        self.client.post(POLICY, {"text": "Second policy.", "department": "operations"})
         self.client.post(POLICY, {"version": "1"})
-        saved = self.client.post(POLICY, {"text": "Third policy."})
+        saved = self.client.post(POLICY, {"text": "Third policy.", "department": "operations"})
         self.assertContains(saved, "Saved version 3.")
         self.assertContains(saved, 'value="3" selected')
         self.assertEqual(SelectedPolicyVersion.objects.get(owner_sub=str(self.admin.pk)).version, 1)
@@ -155,8 +157,8 @@ class SmartBoardTests(TestCase):
 
     def test_deleting_the_cached_revision_stores_the_highest_remaining(self):
         self.client.force_login(self.admin)
-        self.client.post(POLICY, {"text": "Second policy."})
-        self.client.post(POLICY, {"text": "Third policy."})
+        self.client.post(POLICY, {"text": "Second policy.", "department": "operations"})
+        self.client.post(POLICY, {"text": "Third policy.", "department": "operations"})
         self.client.post(POLICY, {"version": "3"})
         self.client.force_login(self.world.olive)
         self.client.post(POLICY, {"version": "3"})
@@ -175,8 +177,8 @@ class SmartBoardTests(TestCase):
         # still name the deleted revision. A plain open must show the newest
         # survivor and leave that row alone so another tab's choice is not lost.
         self.client.force_login(self.admin)
-        self.client.post(POLICY, {"text": "Second policy."})
-        self.client.post(POLICY, {"text": "Third policy."})
+        self.client.post(POLICY, {"text": "Second policy.", "department": "operations"})
+        self.client.post(POLICY, {"text": "Third policy.", "department": "operations"})
         owner = str(self.admin.pk)
         SelectedPolicyVersion.objects.create(owner_sub=owner, version=3)
         self.assertTrue(tenancy.delete_smart_board_revision(self.world.acme, 3))
@@ -187,8 +189,8 @@ class SmartBoardTests(TestCase):
 
     def test_deleting_a_revision_leaves_a_different_cached_selection(self):
         self.client.force_login(self.admin)
-        self.client.post(POLICY, {"text": "Second policy."})
-        self.client.post(POLICY, {"text": "Third policy."})
+        self.client.post(POLICY, {"text": "Second policy.", "department": "operations"})
+        self.client.post(POLICY, {"text": "Third policy.", "department": "operations"})
         self.client.post(POLICY, {"version": "1"})
         response = self.client.post(f"{POLICY}/2/delete", {"selected": 1})
         self.assertEqual(response.context["selected"], 1)
@@ -201,7 +203,7 @@ class SmartBoardTests(TestCase):
         self.client.force_login(self.viewer)
         self.assertNotContains(self.client.get(ANALYTICS), "Edit policy")
         self.assertEqual(self.client.get(POLICY).status_code, 403)
-        self.assertEqual(self.client.post(POLICY, {"text": "Unauthorized edit"}).status_code, 403)
+        self.assertEqual(self.client.post(POLICY, {"text": "Unauthorized edit", "department": "operations"}).status_code, 403)
         self.assertEqual(self.client.post(f"{POLICY}/2/delete", {"selected": 2}).status_code, 403)
         self.assertEqual(tenancy.setting_versions(self.world.acme, tenancy.SMART_BOARD_POLICY).count(), 2)
 
@@ -244,7 +246,7 @@ class SmartBoardTests(TestCase):
             self.assertIn(SEED_OPENING, extra.args[0][0]["content"])
             self.assertIn("Follow the user's query literally", extra.args[0][0]["content"])
 
-            self.client.post(POLICY, {"text": revised})
+            self.client.post(POLICY, {"text": revised, "department": "operations"})
             answer = self.post_json(f"{ANALYTICS}ask/query", question).json()
             self.assertEqual(model.call_count, 4)
             lead, extra = model.call_args_list[2:]
@@ -262,9 +264,20 @@ class SmartBoardTests(TestCase):
             self.assertNotIn("controls", answer)
             self.assertEqual(answer["datasets"]["sales"]["rows"], [{"region": "North", "total": 10}])
 
+            for alias, fields in (("other", ["region", "total"]), ("sales", ["region"])):
+                with self.subTest(assist_alias=alias, fields=fields):
+                    enriched["queries"] = [{"id": alias, "entity": "data", "select": fields}]
+                    enriched["lang"] = (
+                        'root = Stack([t, b])\nt = SectionTitle("Regional totals")\n'
+                        f'b = BarChart("Totals", "{alias}", "region", "count")'
+                    )
+                    answer = self.post_json(f"{ANALYTICS}ask/query", question).json()
+                    self.assertNotIn("BarChart", answer["lang"])
+                    self.assertEqual(list(answer["datasets"]), ["sales"])
+
             self.post_json(PREFERENCES, {"values": {"smart_board": False}})
             answer = self.post_json(f"{ANALYTICS}ask/query", question).json()
-            self.assertEqual(model.call_count, 5)
+            self.assertEqual(model.call_count, 9)
             system, user = model.call_args.args[0]
             self.assertIn("Follow the user's query literally", system["content"])
             self.assertIn("Add controls only when requested", system["content"])

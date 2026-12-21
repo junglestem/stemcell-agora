@@ -31,6 +31,7 @@ class Pin(models.Model):
     sources = models.JSONField(default=list, blank=True, help_text="The data-source selection set the question was asked under (integration keys); empty for a view asked of the composer")
     template_key = models.CharField(max_length=64, blank=True, default="", db_index=True, help_text="Stable id of a dashboard template across versions; empty on a personal pin")
     version = models.PositiveIntegerField(default=0, help_text="Template revision, counting up from 1 the way a policy version does; 0 on a personal pin")
+    retired = models.BooleanField(default=False)
     binding = models.CharField(max_length=8, blank=True, default="", help_text="exact: the saved queries stay bound; open: the dataset is chosen when the template is loaded")
     audience = models.JSONField(default=list, blank=True, help_text="Org node ids that may load this template. Empty on a personal pin")
     spec = models.JSONField(default=dict, blank=True, help_text="A view's durable query spec: {v, entities, refs, plan}. No scope, no values")

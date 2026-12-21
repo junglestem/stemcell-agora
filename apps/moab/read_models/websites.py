@@ -28,6 +28,15 @@ PROBE_EXTRAS = {
     "tls": (integrations.Field("cert_days_left", "integer", "Days remaining on the TLS certificate at probe time."),),
     "app": (integrations.Field("content_length", "integer", "Size in bytes of the HTML response, when supplied."),),
 }
+# Probe entities map to their own datasets. http backs the snapshot and the history.
+PROBE_DATASETS = {f"{level}_status": level for level in PROBE_EXTRAS}
+DATASET_OF = {
+    **PROBE_DATASETS,
+    "http_status": "http",
+    "verdict": "verdict",
+    "http_latency": "http",
+    "http_latency_history": "http",
+}
 
 SCHEMA = integrations.Schema(
     entities=(
@@ -99,7 +108,6 @@ SCHEMA = integrations.Schema(
     ),
 )
 
-PROBE_DATASETS = {f"{level}_status": level for level in PROBE_EXTRAS}
 STAGED_KEYS = {
     "http_status": {"state": "state", "up": "up", "responding": "responding", "latency_ms": "latency_ms", "detail": "detail", "status_code": "status_code"},
     "verdict": {"state": "state", "failing_level": "failing_level", "latency_ms": "latency_ms", "disagreement": "disagreement", "levels": None},
@@ -134,7 +142,7 @@ def readable(scope):
 
 
 def read(entity, scope):
-    dataset = PROBE_DATASETS.get(entity, "verdict" if entity == "verdict" else "http")
+    dataset = DATASET_OF.get(entity, "http")
     if not readable(scope):
         return integrations.EntityRead([], unavailable("websites", dataset, "Websites is not available."))
     try:

@@ -11,8 +11,6 @@ Synonyms: source control, Git repositories
 
 ## Outside the read catalog
 
-The collector also stages a `gate` dataset, and only for junglestem/stemcell-canopy and junglestem/stemcell-moab. Each gate row is one named check: `contracts`, `tests`, `sec-gitleaks`, `sec-pip-audit`, or `sec-semgrep`. The payload is `check` and `pulls`, one state per open pull request: pending, success, failure, or missing. The read catalog does not project `gate`, so the export has no gate term. The saved question "What is blocking merges?" is about that gate on the factory repository.
-
 A `main_ci` payload also carries `failing_names` and `pending_names`. The read catalog projects `conclusion` and `total` only, so those two names are not terms.
 
 The collector never calls the check-runs API. A repository whose payload `owner.login` is not the owner in the repository path is rejected and not staged. A row is stored only when the integration's target scope names that owner account.

@@ -16,6 +16,7 @@ HOST = "https://api.godaddy.com"
 PAGE_SIZE = 1000
 PACE_SECONDS = 1.1
 NAME = re.compile(r"[A-Za-z0-9](?:[A-Za-z0-9.-]{0,251}[A-Za-z0-9])?")
+DATASETS = frozenset({"domain", "dns_record"})
 
 
 def poll(credentials, settings, *, now, timeout, state_cursor, http, sleep=None, prober=None):

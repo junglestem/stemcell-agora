@@ -19,6 +19,7 @@ ENDPOINTS = (
 BACKUP_WINDOW_SECONDS = 7 * 24 * 3600
 BACKUP_LIMIT = 100
 _NODE = r"[A-Za-z0-9][A-Za-z0-9_.-]*"
+DATASETS = frozenset({"cluster_status", "node_status", "qemu", "lxc", "storage", "tasks"})
 
 
 def poll(credentials, settings, *, now, timeout, state_cursor, http, sleep=None, prober=None):

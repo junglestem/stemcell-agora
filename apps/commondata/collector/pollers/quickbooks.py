@@ -21,6 +21,7 @@ PAGE_SIZE = 1000
 PAYMENT_DAYS = 30
 HOSTS = {"sandbox": "sandbox-quickbooks.api.intuit.com"}
 REALM = re.compile(r"[0-9]{1,32}")
+DATASETS = frozenset({"invoice", "payment", "account"})
 
 
 def poll(credentials, settings, *, now, timeout, state_cursor, http, sleep=None, prober=None, connection=None):

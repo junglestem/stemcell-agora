@@ -64,7 +64,7 @@ jobs:
       - name: import-linter contracts
         run: lint-imports
       - name: ARCH-12 app registration, and the kernel rules (no admin, no admin flags, no licensing, one policy path)
-        run: python manage.py test config.test_arch12_registration config.test_kernel_arch
+        run: python manage.py test config.test_arch12_registration config.test_kernel_arch config.test_exposure
 
   sec-gitleaks:
     runs-on: [self-hosted, herd]

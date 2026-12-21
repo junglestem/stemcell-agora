@@ -17,11 +17,14 @@ logger = logging.getLogger(__name__)
 
 # Entity -> (collector dataset, allowlisted scalar projections).
 # A projection names a public query field, its type and the path in the staged payload.
-SURFACES = {
+# Bindings are this book filtered by the collector catalog. A staged dataset with no
+# projection here and no exclusion fails the exposure check.
+PROJECTIONS = {
     "analytics": {
         "daily_traffic": ("daily_traffic", "property_id date:dimensions.date sessions:i:metrics.sessions users:i:metrics.totalUsers"),
         "top_page": ("top_page", "property_id page:dimensions.pagePath views:i:metrics.screenPageViews"),
         "traffic_source": ("traffic_source", "property_id source:dimensions.sessionSource medium:dimensions.sessionMedium sessions:i:metrics.sessions"),
+        "host_name": ("host_name", "property_id host:dimensions.hostName sessions:i:metrics.sessions"),
     },
     "cpanel": {
         "domain_detail": ("domain_detail", "domain domain_type"),
@@ -37,6 +40,7 @@ SURFACES = {
         "open_count": ("open_count", "number:i"),
         "main_ci": ("main_ci", "conclusion total:i"),
         "merges": ("merges", "count:i"),
+        "gate": ("gate", "check"),
     },
     "godaddy": {
         "domain": ("domain", "domain status expires renew_auto:b:renewAuto"),
@@ -146,6 +150,28 @@ SURFACES = {
         },
     },
 }
+
+
+def _surfaces():
+    """Composer bindings: catalog datasets that have a projection and are not excluded."""
+    from apps.commondata.services import collector_datasets
+
+    from .exposure import EXCLUSIONS
+
+    catalog = collector_datasets()
+    surfaces = {}
+    for key, entities in PROJECTIONS.items():
+        staged = catalog[key]
+        surface = {}
+        for entity, (dataset, spec) in entities.items():
+            if dataset not in staged or (key, dataset) in EXCLUSIONS:
+                continue
+            surface[entity] = (dataset, spec)
+        surfaces[key] = surface
+    return surfaces
+
+
+SURFACES = _surfaces()
 DOMAINS = {"analytics": "sales_marketing", "plaid": "finance", "quickbooks": "finance", "square": "finance"}
 SCHEMA_NOTES = {
     "github": (
@@ -154,6 +180,7 @@ SCHEMA_NOTES = {
         "Filter source_record by the repository slug (the name without the owner) for either count. "
         "In a StatTile or Kpi, use sum on the numeric field, never count the rows. "
         "Use pull for individual PR details. It includes retained historical PRs and cannot answer either count.",
+        "gate names a required check. Per-pull conclusions are not projected.",
     ),
     "porkbun": (
         "Each dns_access row identifies a zone whose DNS API access was disabled when collected.",
@@ -177,6 +204,9 @@ SCHEMA_NOTES = {
         "Device-related readings are represented by state rows, one per Home Assistant entity. "
         "Use state for a device overview with entity_id, name (friendly name), and state (current value). "
         "A physical device can expose multiple entities, and the Home Assistant device registry is not staged.",
+    ),
+    "analytics": (
+        "host_name is the property's busiest hostname in the collection window.",
     ),
 }
 TYPES = {"i": "integer", "n": "decimal", "b": "boolean", "s": "string"}
@@ -226,9 +256,13 @@ def _payload_rows(key, dataset, record, payload, now):
     if key == "cpanel" and dataset == "ssl_cert":
         return cpanel.cert_rows(payload, now.date())
     if key == "prism" and dataset == "grafana_states":
-        return _grafana_state_rows(payload)
+        expanded = _grafana_state_rows(payload)
+        if expanded is not None:
+            return expanded
     if key == "prism" and dataset == "grafana_history":
-        return _grafana_history_rows(record, payload)
+        expanded = _grafana_history_rows(record, payload)
+        if expanded is not None:
+            return expanded
     if dataset != "grafana_rules":
         return (payload,)
     if isinstance(payload, list):
@@ -242,33 +276,49 @@ def _payload_rows(key, dataset, record, payload, now):
 
 
 def _grafana_state_rows(payload):
-    data = payload.get("data") if isinstance(payload, dict) else None
-    groups = data.get("groups") if isinstance(data, dict) else None
-    for group in groups if isinstance(groups, list) else ():
+    """Rows of one Prometheus rules envelope, or None when this is not that envelope."""
+    if not isinstance(payload, dict):
+        return None
+    data = payload.get("data")
+    if not isinstance(data, dict) or "groups" not in data:
+        return None
+    groups = data.get("groups")
+    if not isinstance(groups, list):
+        return None
+    rows = []
+    for group in groups:
         rules = group.get("rules") if isinstance(group, dict) else None
         for rule in rules if isinstance(rules, list) else ():
             if isinstance(rule, dict):
-                yield {
+                rows.append({
                     **rule, "group": group.get("name"),
                     "folder_uid": rule.get("folderUid") or group.get("folderUid"),
-                }
+                })
+    return rows
 
 
 def _grafana_history_rows(record, payload):
-    data = payload.get("data") if isinstance(payload, dict) else None
-    columns = data.get("values") if isinstance(data, dict) else None
+    """One row per transition in a history frame, or None when this is not that frame."""
+    if not isinstance(payload, dict):
+        return None
+    data = payload.get("data")
+    if not isinstance(data, dict) or "values" not in data:
+        return None
+    columns = data.get("values")
     if not isinstance(columns, list) or len(columns) < 2:
-        return
+        return []
     timestamps, transitions = columns[:2]
     if not isinstance(timestamps, list) or not isinstance(transitions, list):
-        return
+        return []
     uid = record.rsplit(":", 1)[0]
-    for timestamp, transition in zip(timestamps, transitions):
-        if type(timestamp) in (int, float) and isinstance(transition, dict):
-            yield {
-                "uid": uid, "timestamp_ms": timestamp,
-                "previous": transition.get("previous"), "current": transition.get("current"),
-            }
+    return [
+        {
+            "uid": uid, "timestamp_ms": timestamp,
+            "previous": transition.get("previous"), "current": transition.get("current"),
+        }
+        for timestamp, transition in zip(timestamps, transitions)
+        if type(timestamp) in (int, float) and isinstance(transition, dict)
+    ]
 
 
 def _stored(key, dataset, scope):

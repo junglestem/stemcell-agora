@@ -1,0 +1,61 @@
+GET /repos/{owner}/{repo}/actions/runs
+Summary: List workflow runs for a repository
+Operation: actions/list-workflow-runs-for-repo
+Documentation: https://docs.github.com/rest/actions/workflow-runs#list-workflow-runs-for-a-repository
+
+Lists all workflow runs for a repository. You can use parameters to narrow the list of results. For more information about using parameters, see [Parameters](https://docs.github.com/rest/guides/getting-started-with-the-rest-api#parameters). Anyone with read access to the repository can use this endpoint. OAuth app tokens and personal access tokens (classic) need the `repo` scope to use this endpoint with a private repository. This endpoint will return up to 1,000 results for each search when using the following parameters: `actor`, `branch`, `check_suite_id`, `created`, `event`, `head_sha`, `status`.
+
+Parameters:
+- owner (path, string, required): The account owner of the repository. The name is not case sensitive.
+- repo (path, string, required): The name of the repository without the `.git` extension. The name is not case sensitive.
+- actor (query, string, optional): Returns someone's workflow runs. Use the login for the user who created the `push` associated with the check suite or workflow run.
+- branch (query, string, optional): Returns workflow runs associated with a branch. Use the name of the branch of the `push`.
+- event (query, string, optional): Returns workflow run triggered by the event you specify. For example, `push`, `pull_request` or `issue`. For more information, see "[Events that trigger workflows](https://docs.github.com/actions/automating-your-workflow-with-github-actions/events-that-trigger-workflows)."
+- status (query, enum (completed, action_required, cancelled, failure, neutral, skipped, stale, success, timed_out, in_progress, queued, requested, waiting, pending), optional): Returns workflow runs with the check run `status` or `conclusion` that you specify. For example, a conclusion can be `success` or a status can be `in_progress`. Only GitHub Actions can set a status of `waiting`, `pending`, or `requested`.
+- per_page (query, integer, optional): The number of results per page (max 100). For more information, see "[Using pagination in the REST API](https://docs.github.com/rest/using-the-rest-api/using-pagination-in-the-rest-api)."
+- page (query, integer, optional): The page number of the results to fetch. For more information, see "[Using pagination in the REST API](https://docs.github.com/rest/using-the-rest-api/using-pagination-in-the-rest-api)."
+- created (query, string, optional): Returns workflow runs created within the given date-time range. For more information on the syntax, see "[Understanding the search syntax](https://docs.github.com/search-github/getting-started-with-searching-on-github/understanding-the-search-syntax#query-for-dates)."
+- exclude_pull_requests (query, boolean, optional): If `true` pull requests are omitted from the response (empty array).
+- check_suite_id (query, integer, optional): Returns workflow runs with the `check_suite_id` that you specify.
+- head_sha (query, string, optional): Only returns workflow runs that are associated with the specified `head_sha`.
+
+Response 200, application/json:
+Properties:
+- total_count (integer, required)
+- workflow_runs (array of object, required)
+  - id (integer, required): The ID of the workflow run.
+  - name (string, optional): The name of the workflow run.
+  - node_id (string, required)
+  - check_suite_id (integer, optional): The ID of the associated check suite.
+  - check_suite_node_id (string, optional): The node ID of the associated check suite.
+  - head_branch (string, required)
+  - head_sha (string, required): The SHA of the head commit that points to the version of the workflow being run.
+  - path (string, required): The full path of the workflow
+  - run_number (integer, required): The auto incrementing run number for the workflow run.
+  - run_attempt (integer, optional): Attempt number of the run, 1 for first attempt and higher if the workflow was re-run.
+  - referenced_workflows (array of object, optional)
+  - event (string, required)
+  - status (string, required)
+  - conclusion (string, required)
+  - workflow_id (integer, required): The ID of the parent workflow.
+  - url (string, required): The URL to the workflow run.
+  - html_url (string, required)
+  - pull_requests (array of object, required): Pull requests that are open with a `head_sha` or `head_branch` that matches the workflow run. The returned pull requests do not necessarily indicate pull requests that triggered the run.
+  - created_at (string, required)
+  - updated_at (string, required)
+  - actor (object, optional): A GitHub user.
+  - triggering_actor (object, optional): A GitHub user.
+  - run_started_at (string, optional): The start time of the latest run. Resets on re-run.
+  - jobs_url (string, required): The URL to the jobs for the workflow run.
+  - logs_url (string, required): The URL to download the logs for the workflow run.
+  - check_suite_url (string, required): The URL to the associated check suite.
+  - artifacts_url (string, required): The URL to the artifacts for the workflow run.
+  - cancel_url (string, required): The URL to cancel the workflow run.
+  - rerun_url (string, required): The URL to rerun the workflow run.
+  - previous_attempt_url (string, optional): The URL to the previous attempted run of this workflow, if one exists.
+  - workflow_url (string, required): The URL to the workflow.
+  - head_commit (object, required): A commit.
+  - repository (object, required): Minimal Repository
+  - head_repository (object, required): Minimal Repository
+  - head_repository_id (integer, optional)
+  - display_title (string, required): The event-specific title associated with the run or the run-name if set, or the value of `run-name` if it is set in the workflow.

@@ -1,0 +1,53 @@
+GET /repos/{owner}/{repo}/branches/{branch}
+Summary: Get a branch
+Operation: repos/get-branch
+Documentation: https://docs.github.com/rest/branches/branches#get-a-branch
+
+
+
+Parameters:
+- owner (path, string, required): The account owner of the repository. The name is not case sensitive.
+- repo (path, string, required): The name of the repository without the `.git` extension. The name is not case sensitive.
+- branch (path, string, required): The name of the branch. Cannot contain wildcard characters. To use wildcard characters in branch names, use [the GraphQL API](https://docs.github.com/graphql).
+
+Response 200, application/json:
+Schema: Branch With Protection
+Branch With Protection
+Properties:
+- name (string, required)
+- commit (object, required): Commit
+  - url (string, required)
+  - sha (string, required)
+  - node_id (string, required)
+  - html_url (string, required)
+  - comments_url (string, required)
+  - commit (object, required)
+  - author (object, required)
+  - committer (object, required)
+  - parents (array of object, required)
+  - stats (object, optional)
+  - files (array of object, optional)
+- _links (object, required)
+  - html (string, required)
+  - self (string, required)
+- protected (boolean, required)
+- protection (object, required): Branch Protection
+  - url (string, optional)
+  - enabled (boolean, optional)
+  - required_status_checks (object, optional): Protected Branch Required Status Check
+  - enforce_admins (object, optional): Protected Branch Admin Enforced
+  - required_pull_request_reviews (object, optional): Protected Branch Pull Request Review
+  - restrictions (object, optional): Branch Restriction Policy
+  - required_linear_history (object, optional)
+  - allow_force_pushes (object, optional)
+  - allow_deletions (object, optional)
+  - block_creations (object, optional)
+  - required_conversation_resolution (object, optional)
+  - name (string, optional)
+  - protection_url (string, optional)
+  - required_signatures (object, optional)
+  - lock_branch (object, optional): Whether to set the branch as read-only. If this is true, users will not be able to push to the branch.
+  - allow_fork_syncing (object, optional): Whether users can pull changes from upstream when the branch is locked. Set to `true` to allow fork syncing. Set to `false` to prevent fork syncing.
+- protection_url (string, required)
+- pattern (string, optional)
+- required_approving_review_count (integer, optional)

@@ -6,7 +6,7 @@ from django.db import migrations, models
 class Migration(migrations.Migration):
 
     dependencies = [
-        ('moab', '0011_selectedpolicyversion'),
+        ('moab', '0012_template_pin'),
     ]
 
     operations = [

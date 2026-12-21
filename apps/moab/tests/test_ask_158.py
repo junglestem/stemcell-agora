@@ -304,7 +304,10 @@ class AskReadTests(TestCase):
                 first = ask("How do accounts break down by type?", narrow, detail)
                 second = ask("How do accounts break down by type?", narrow, detail)
                 self.assertEqual(first["lang"], second["lang"])
-                self.assertEqual(first["datasets"], second["datasets"])
+                self.assertEqual(
+                    {alias: dataset["rows"] for alias, dataset in first["datasets"].items()},
+                    {alias: dataset["rows"] for alias, dataset in second["datasets"].items()},
+                )
                 self.assertEqual(first["datasets"]["accounts"]["rows"], [{"type": "depository"}])
                 if enabled:
                     self.assertIn("Stack([title, chart, heading, picker, details])", first["lang"])

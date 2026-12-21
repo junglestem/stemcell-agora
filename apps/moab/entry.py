@@ -15,7 +15,7 @@ from apps.tenancy import services as tenancy
 
 from . import composer_client, dashboard_templates, document_views, integrations, query_history, query_views, selected_context, smart_board
 from .boards.models import UserPreference
-from .services import INTEGRATION_NAMES, entitled
+from .services import INTEGRATION_NAMES, entitled, integration_mark
 
 
 
@@ -94,22 +94,6 @@ def remember_context(request):
     except selected_context.Rejected:
         return _invalid("send sources as a list of context keys")
     return JsonResponse({"sources": stored or [query_history.BASELINE]})
-
-
-ICON_NAMES = {"godaddy": "domains", "cpanel": "hosting", "porkbun": "registrar", "unifi_home": "unifi"}
-ON_DARK_ICONS = {"prism", "square", "github", "render", "godaddy", "plaid", "proxmox"}
-
-
-def integration_mark(key):
-    name = ICON_NAMES.get(key, key)
-    extension = "png" if key == "prism" else "svg"
-    return {
-        "key": key,
-        "name": INTEGRATION_NAMES[key],
-        "icon": f"shell/img/integrations/{name}.{extension}",
-        "on_dark": key in ON_DARK_ICONS,
-        "hue": 7,
-    }
 
 
 ABOS_MARK = {"name": "ABOS", "icon": "core/img/suite-agora.png", "on_dark": True}

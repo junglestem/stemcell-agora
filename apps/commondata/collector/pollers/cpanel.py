@@ -34,6 +34,7 @@ READ_FUNCTIONS = (
     "SSL/list_certs",
     "ResourceUsage/get_usages",
 )
+DATASETS = frozenset({"domain", "domain_detail", "dns_zone", "dns_record", "ssl_cert", "account_usage"})
 DOMAIN_KEYS = (
     ("main", "main_domain"),
     ("addon", "addon_domains"),

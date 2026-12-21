@@ -27,6 +27,13 @@ def entitled(user):
     return bool(rights.get("view"))
 
 
+def dataset_badges():
+    """E8c badges for Integration health: datasets staged N / exposed M."""
+    from .read_models.exposure import dataset_badges as build
+
+    return build()
+
+
 def source_links(user):
     keys = scope_for(user).integration_keys & {item.key for item in integrations.catalog()}
     return [(key, label) for key, label in INTEGRATION_NAMES.items() if key in keys and key != "nodered"]

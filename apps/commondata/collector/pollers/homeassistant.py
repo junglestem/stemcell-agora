@@ -9,6 +9,7 @@ from .common import base_url, request_json, require_credentials, require_setting
 
 STATES_PATH = "/api/states"
 CONFIG_PATH = "/api/config"
+DATASETS = frozenset({"config", "state"})
 
 
 def poll(credentials, settings, *, now, timeout, state_cursor, http, sleep=None, prober=None):

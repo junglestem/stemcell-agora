@@ -4,6 +4,7 @@ from django.db import connection
 from django.urls import reverse
 
 from apps.commondata.capture_health import refresh_capture_stats
+from apps.moab.read_models.exposure import coverage_map
 from apps.core.services import utcnow
 
 from .test_console import ConsoleBase
@@ -28,6 +29,16 @@ class CapturePageTests(ConsoleBase):
         self.assertIn(">Not staged<", body)
         self.assertIn('aria-label="Mode | Off"', body)
         self.assertIn('aria-label="Compression | Not staged"', body)
+        staged, exposed = coverage_map()["github"]
+        self.assertIn(f'id="capture-datasets-github"', body)
+        self.assertIn(
+            f'class="lv-badge lv-badge--positive" aria-label="Datasets | staged {staged} / exposed {exposed}"',
+            body,
+        )
+        self.assertIn(
+            f'<span class="lv-badge-label">Datasets</span><span class="lv-badge-value">staged {staged} / exposed {exposed}</span>',
+            body,
+        )
         self.assertEqual(page.context["shell_current"]["url"], reverse("console:integration_health"))
         state = self.olive_c.get("/health/collector-state/")
         self.assertEqual(state.status_code, 200)
@@ -96,6 +107,9 @@ class CapturePageTests(ConsoleBase):
         refresh_capture_stats(connection, now)
         body = self.html(self.olive_c, "/health/integration-health/")
         self.assertIn('id="capture-staging-quickbooks" class="capture-warn">Settled, staging nothing<', body)
+        staged, exposed = coverage_map()["quickbooks"]
+        self.assertIn(f'id="capture-datasets-quickbooks"', body)
+        self.assertIn(f'aria-label="Datasets | staged {staged} / exposed {exposed}"', body)
         self.assertIn('id="capture-failures-godaddy" class="capture-warn">797 · HTTP_429<', body)
         self.assertIn('id="capture-success-godaddy">None<', body)
         self.assertIn('id="capture-api-godaddy"', body)

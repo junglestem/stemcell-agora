@@ -19,6 +19,7 @@ ACCESS_DISABLED = "API_ACCESS_DISABLED"
 ERROR_CODE = re.compile(r"[A-Z][A-Z0-9_]{2,63}")
 REJECTED = ("INVALID_API", "API_KEY_", "INVALID_USER")
 NAME = re.compile(r"[A-Za-z0-9](?:[A-Za-z0-9.-]{0,251}[A-Za-z0-9])?")
+DATASETS = frozenset({"domain", "dns_access", "dns_record"})
 
 
 def poll(credentials, settings, *, now, timeout, state_cursor, http, sleep=None, prober=None):

@@ -247,3 +247,9 @@ def _classic_data(payload):
 
 def _dataset(template):
     return template.replace("/api/s/{site}/", "").replace("/api/", "").replace("/", "_")
+
+
+DATASETS = frozenset(
+    {_dataset(path) for path in CLASSIC_SURFACE + UNSTAGED_READS}
+    | {"site", "device", "client", "device_detail", "device_statistics"}
+)

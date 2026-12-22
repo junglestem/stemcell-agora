@@ -583,6 +583,102 @@ class AskReadTests(TestCase):
 
         return cases
 
+    def _record_show_data_completion(self, messages, calls, policy):
+        """Classify one Show data completion the way the Plaid board test does.
+
+        An assisted completion carries the question, the divider, and the policy.
+        A literal completion carries the literal policy and neither of those.
+        """
+        system, user = messages
+        text = system["content"]
+        self.assertEqual(user["content"], "Show data")
+        if ASSIST_DIVIDER in text:
+            self.assertLess(text.index("Show data"), text.index(ASSIST_DIVIDER))
+            self.assertLess(text.index(ASSIST_DIVIDER), text.index(policy))
+            self.assertNotIn("Follow the user's query literally", text)
+            calls.append("assisted")
+        else:
+            self.assertIn("Follow the user's query literally", text)
+            self.assertNotIn(ASSIST_DIVIDER, text)
+            self.assertNotIn(policy, text)
+            calls.append("literal")
+
+    def _assert_one_show_data_completion(self, calls, *, enabled):
+        """ON is one assisted completion. OFF is one literal completion."""
+        self.assertEqual(calls, ["assisted"] if enabled else ["literal"])
+
+    def _pre_312_assisted_board(self, question, key, reply, policy):
+        """The assisted path before #312, against one identical Show data reply.
+
+        That path executed the literal ask, then requested an assisted completion
+        and did not use it when the reply matched. The literal board, and its
+        rows, stayed in place.
+        """
+        calls = []
+
+        def complete(messages):
+            self._record_show_data_completion(messages, calls, policy)
+            return Completion(json.dumps(reply), "test/model", 0, 0, 0, None)
+
+        with self._patched()[0], self._patched()[1], self._patched()[2], patch(
+            "apps.moab.composer_client.complete", side_effect=complete,
+        ):
+            scope = document_views.scope_for(self.owner)
+            literal = _generate(question, key, scope, directive=LITERAL_POLICY, assisted=False)
+            assisted_board = _generate(
+                question, key, scope, directive=assisted(question, policy), assisted=True,
+            )
+        self.assertTrue(literal.ok, literal.refusal)
+        self.assertTrue(assisted_board.ok, assisted_board.refusal)
+        self.assertEqual(literal.lang.strip(), assisted_board.lang.strip())
+        self.assertFalse(literal.assist_applied)
+        return calls, literal
+
+    def test_plaid_on_guard_rejects_the_pre_312_literal_board(self):
+        """Plaid ON fails when the assisted reply leaves the literal board, and passes on the single #312 run."""
+        _stage("plaid", [
+            Record("item", "item-1", {"item_id": "item-1", "institution_id": "ins_1"}, scope={"account": "item-1"}),
+        ], {"account": ["item-1"]})
+        policy = "Prefer a concise overview."
+        _, reply = self._exposure_ask("item", ["item_id"])
+        reply["interpretation"] = "Show data"
+        calls, board = self._pre_312_assisted_board("Show data", "plaid", reply, policy)
+        rows = board.datasets["results"]["rows"]
+        self.assertTrue(rows)
+        self.assertFalse(board.assist_applied)
+        # Literal, then assisted. Seeing the policy among those prompts still
+        # accepted this literal board.
+        self.assertEqual(calls, ["literal", "assisted"])
+        with self.assertRaises(AssertionError):
+            self._assert_one_show_data_completion(calls, enabled=True)
+
+        response = self.client.post(
+            "/monitor/analytics/smart-board-policy",
+            {"text": policy, "department": "operations"}, HTTP_HOST=HOST,
+        )
+        self.assertLess(response.status_code, 400)
+        preference = self.client.post(
+            "/settings/moab/preferences", {"values": {"smart_board": True}},
+            content_type="application/json", HTTP_HOST=HOST,
+        )
+        self.assertEqual(preference.status_code, 200)
+        live = []
+
+        def complete(messages):
+            self._record_show_data_completion(messages, live, policy)
+            return Completion(json.dumps(reply), "test/model", 0, 0, 0, None)
+
+        response = self._ask("Show data", "plaid", reply, complete=complete)
+        self.assertEqual(response.status_code, 200, response.content)
+        answer = response.json()
+        result = answer.get("datasets", {}).get("results", {})
+        details = {name: answer.get(name) for name in ("outcome", "refusal")}
+        details["source"] = result.get("source")
+        self.assertEqual(answer["outcome"], "matched", details)
+        self.assertTrue(result.get("rows"), details)
+        self.assertEqual(result.get("rows"), rows)
+        self._assert_one_show_data_completion(live, enabled=True)
+
     def test_catalog_integrations_show_data_in_both_modes(self):
         self.assertEqual(exposure_problems(), [])
         fixtures = {key: (scope, records) for key, scope, records, _ in self._collector_fixture_cases()}
@@ -632,15 +728,11 @@ class AskReadTests(TestCase):
             self.assertEqual(preference.status_code, 200)
             for key, reply in asks.items():
                 with self.subTest(integration=key, mode="Smart Board ON" if enabled else "Smart Board OFF"):
-                    observed_policies = set()
+                    calls = []
 
-                    def complete(messages):
-                        system = messages[0]["content"]
-                        assisted = policy in system
-                        observed_policies.add(assisted)
-                        if not assisted:
-                            self.assertIn("Follow the user's query literally", system)
-                        # One completion is the board (#310). Both modes return the
+                    def complete(messages, reply=reply):
+                        self._record_show_data_completion(messages, calls, policy)
+                        # One completion is the board (#312). Both modes return the
                         # canonical Show data query; a planted empty filter is not the ask.
                         return Completion(json.dumps(reply), "test/model", 0, 0, 0, None)
 
@@ -648,11 +740,11 @@ class AskReadTests(TestCase):
                     self.assertEqual(response.status_code, 200, response.content)
                     answer = response.json()
                     result = answer.get("datasets", {}).get("results", {})
-                    details = {key: answer.get(key) for key in ("outcome", "refusal")}
+                    details = {name: answer.get(name) for name in ("outcome", "refusal")}
                     details["source"] = result.get("source")
                     self.assertEqual(answer["outcome"], "matched", details)
                     self.assertTrue(result.get("rows"), details)
-                    self.assertIn(enabled, observed_policies)
+                    self._assert_one_show_data_completion(calls, enabled=enabled)
 
     def test_exposure_gaps_bind_collector_records_in_fresh_asks_in_both_modes(self):
         cases = self._collector_fixture_cases()

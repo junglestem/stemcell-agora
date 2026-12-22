@@ -35,14 +35,22 @@ class Outcome:
 
     ``secrets`` are credentials the poller obtained while it ran (a bearer token, a session cookie).
     They stay in memory and join the persistence guard. They are not stored.
+
+    ``resume_after`` is seconds a settled poll still wants to wait before the next cycle, so a
+    sweep that stopped at the rate-limit window comes back when that window opens. It is not a
+    failure and it does not start a throttle streak. ``rate_limit`` is the last response's
+    Limit / Remaining / Reset snapshot.
     """
 
-    def __init__(self, records=None, cursor=None, failed=False, error_class=None, secrets=None):
+    def __init__(self, records=None, cursor=None, failed=False, error_class=None, secrets=None,
+                 resume_after=None, rate_limit=None):
         self.records = list(records or [])
         self.cursor = cursor
         self.failed = failed
         self.error_class = error_class
         self.secrets = [secret for secret in (secrets or []) if isinstance(secret, str) and secret.strip()]
+        self.resume_after = resume_after
+        self.rate_limit = rate_limit
 
 
 def stage_records(cursor, integration, records, now):

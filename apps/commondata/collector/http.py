@@ -103,14 +103,18 @@ def read_json(http, method, url, *, ok=(200,), parse_float=None, **kwargs):
     return response.json() if parse_float is None else response.json(parse_float=parse_float)
 
 
+def _folded(headers):
+    if not headers:
+        return {}
+    return {str(key).lower(): value for key, value in dict(headers).items()}
+
+
 def throttle_wait(headers):
     """Seconds to wait after a throttle, from ``Retry-After`` and ``RateLimit-Reset``.
 
     Both are honored; the longer one wins. ``None`` means neither header carried a wait.
     """
-    if not headers:
-        return None
-    folded = {str(key).lower(): value for key, value in dict(headers).items()}
+    folded = _folded(headers)
     waits = [item for item in (
         _delay_seconds(folded.get("retry-after")),
         _delay_seconds(folded.get("ratelimit-reset")),
@@ -120,15 +124,53 @@ def throttle_wait(headers):
     return max(waits)
 
 
+def rate_limit_snapshot(headers):
+    """``RateLimit-Limit``, ``RateLimit-Remaining``, and ``RateLimit-Reset`` as numbers.
+
+    ``None`` when the response carried none of them. Reset is seconds until the window
+    opens, the same reading as the throttle wait. Limit and remaining are counts.
+    """
+    folded = _folded(headers)
+    limit = _count_header(folded.get("ratelimit-limit"))
+    remaining = _count_header(folded.get("ratelimit-remaining"))
+    reset = _delay_seconds(folded.get("ratelimit-reset"))
+    if limit is None and remaining is None and reset is None:
+        return None
+    return {"limit": limit, "remaining": remaining, "reset_seconds": reset}
+
+
 def status_error(response, *, error_class=None):
     """The poll error for a non-success response. A 429 keeps the server's wait."""
     code = getattr(response, "status_code", None)
-    wait = throttle_wait(getattr(response, "headers", None)) if code == 429 else None
+    headers = getattr(response, "headers", None)
+    wait = throttle_wait(headers) if code == 429 else None
     if code == 429 and wait is None:
         wait = 0
     if error_class is None:
         error_class = f"HTTP_{code}"
-    return PollError(error_class, retry_after=wait)
+    return PollError(error_class, retry_after=wait, rate_limit=rate_limit_snapshot(headers))
+
+
+def _count_header(value):
+    """The first count in a RateLimit-Limit or RateLimit-Remaining header."""
+    if value is None or isinstance(value, bool):
+        return None
+    if isinstance(value, (int, float)):
+        return _bounded_count(value)
+    text = str(value).strip()
+    if not text:
+        return None
+    token = text.split(",", 1)[0].split(";", 1)[0].strip().strip('"')
+    try:
+        return _bounded_count(float(token))
+    except ValueError:
+        return None
+
+
+def _bounded_count(number):
+    if not math.isfinite(number) or number < 0:
+        return None
+    return int(number)
 
 
 def _delay_seconds(value):

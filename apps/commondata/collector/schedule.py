@@ -11,7 +11,11 @@ from when that failure is recorded, and that wait doubles while the streak conti
 the row returning at ``cadence_seconds``. The streak counts throttles this policy has already
 deferred. Failures already on the row, including a production run of 429s retried at cadence, do
 not lengthen the first wait. Time already spent in the poll does not come out of the server's
-hint. ``rate_limit_per_minute``, when set, is the minimum gap between requests inside the cycle.
+hint. A settled poll can still set ``resume_after`` when it stopped at the window: the next due
+is that wait or the cadence, whichever is longer, and the streak stays clear. The rows it read
+are staged, and the cursor keeps the rest. ``rate_limit_per_minute``, when set, is the minimum
+gap between requests inside the cycle. The last response's RateLimit snapshot is stored on the
+state row for Health & Events.
 Requests stay serial. ``concurrency_limit`` is a ceiling the poll already meets by doing one
 request at a time; it is not a fan-out.
 
@@ -228,6 +232,8 @@ def _attempt(connection, row, *, now, environ, registry, transport, sleep, probe
                     # Failed polls still append history. Only a settled run records what it staged.
                     staged_observations=staged if not failed and isinstance(staged, int) else None,
                     retry_after=throttle_after(error_class, getattr(outcome, "retry_after", None)) if failed else None,
+                    resume_after=None if failed else getattr(outcome, "resume_after", None),
+                    rate_limit=getattr(outcome, "rate_limit", None),
                     completed=completed,
                 )
     except Exception as exc:
@@ -260,6 +266,7 @@ def _fail(connection, row, run_id, now, exc, log, *, completed=None):
                 failures=row["failures"] + 1, success_at=None, store_success=False,
                 cursor_value=None, store_cursor=False, store_error=True,
                 retry_after=throttle_after(exc.error_class, exc.retry_after),
+                rate_limit=getattr(exc, "rate_limit", None),
                 completed=completed,
             )
     if log:
@@ -272,14 +279,25 @@ def _finish(connection, row, run_id, now, *, completed=None, **fields):
             _finish_cursor(cursor, row, run_id, now, completed=completed, **fields)
 
 
-def _finish_cursor(cursor, row, run_id, now, *, outcome, error_class, failures, success_at, store_success, cursor_value, store_cursor, store_error, staged_observations=None, retry_after=None, completed=None):
+def _finish_cursor(cursor, row, run_id, now, *, outcome, error_class, failures, success_at, store_success, cursor_value, store_cursor, store_error, staged_observations=None, retry_after=None, resume_after=None, rate_limit=None, completed=None):
     secrets = row.get("secrets") or []
-    anchor = _recorded_at(now, completed) if retry_after is not None else now
     streak = int(row.get("throttle_streak") or 0)
     # The exponent is the policy streak, not consecutive_failures. A pre-policy count stays on
-    # the row for the operator and does not move this due time.
-    next_streak = 0 if retry_after is None else streak + 1
-    due = anchor + timedelta(seconds=backoff_seconds(row["cadence"], streak, retry_after))
+    # the row for the operator and does not move this due time. A continuation wait is not a streak.
+    if retry_after is not None:
+        anchor = _recorded_at(now, completed)
+        next_streak = streak + 1
+        wait = backoff_seconds(row["cadence"], streak, retry_after)
+    elif resume_after is not None and resume_after > 0:
+        anchor = _recorded_at(now, completed)
+        next_streak = 0
+        wait = max(int(row["cadence"]), int(math.ceil(resume_after)))
+    else:
+        anchor = now
+        next_streak = 0
+        wait = backoff_seconds(row["cadence"], streak, None)
+    due = anchor + timedelta(seconds=wait)
+    stored_limit, store_rate = _stored_rate_limit(rate_limit, secrets)
     if error_class:
         error_class = guard_text(error_class, secrets) or "redacted"
     if store_cursor:
@@ -293,8 +311,8 @@ def _finish_cursor(cursor, row, run_id, now, *, outcome, error_class, failures, 
     cursor.execute("""
         INSERT INTO public.collector_state
             (integration_key, due_at, cursor, last_success_at, consecutive_failures, last_error_class,
-             throttle_streak, resolved_credential_names)
-        VALUES (%s, %s, %s, %s, %s, %s, %s, %s)
+             throttle_streak, resolved_credential_names, rate_limit)
+        VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)
         ON CONFLICT (integration_key) DO UPDATE SET
             due_at = EXCLUDED.due_at,
             cursor = CASE WHEN %s THEN EXCLUDED.cursor ELSE collector_state.cursor END,
@@ -302,8 +320,17 @@ def _finish_cursor(cursor, row, run_id, now, *, outcome, error_class, failures, 
             consecutive_failures = EXCLUDED.consecutive_failures,
             last_error_class = CASE WHEN %s THEN EXCLUDED.last_error_class ELSE collector_state.last_error_class END,
             throttle_streak = EXCLUDED.throttle_streak,
-            resolved_credential_names = COALESCE(EXCLUDED.resolved_credential_names, collector_state.resolved_credential_names)
+            resolved_credential_names = COALESCE(EXCLUDED.resolved_credential_names, collector_state.resolved_credential_names),
+            rate_limit = CASE WHEN %s THEN EXCLUDED.rate_limit ELSE collector_state.rate_limit END
     """, (
         row["key"], due, Jsonb(cursor_value) if cursor_value is not None else None, success_at, failures, error_class,
-        next_streak, row.get("resolved_credential_names"), store_cursor, store_success, store_error,
+        next_streak, row.get("resolved_credential_names"), Jsonb(stored_limit) if store_rate else None,
+        store_cursor, store_success, store_error, store_rate,
     ))
+
+
+def _stored_rate_limit(rate_limit, secrets):
+    """The header snapshot, or nothing when this poll did not report one."""
+    if not isinstance(rate_limit, dict):
+        return None, False
+    return guard(rate_limit, secrets), True

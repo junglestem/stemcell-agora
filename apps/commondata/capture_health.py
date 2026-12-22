@@ -39,7 +39,8 @@ CAPTURE_MODE_NOTE = (
     "one collector wake, and the poll timeout. "
     "Consecutive failures and last success are the collector's own state. "
     "Partial retry is the early poll after a settled run staged only part of the configured "
-    "datasets. It stops at its bound. A 429 wait is a different clock."
+    "datasets. It stops at its bound. A 429 wait is a different clock. "
+    "The rate limit line is the last poll's RateLimit-Limit, RateLimit-Remaining, and RateLimit-Reset."
 )
 CAPTURE_TOTALS_NOTE = (
     "Totals of the collector's staged snapshot. Staged-read latency is the latest sample, not a sum. "
@@ -168,7 +169,8 @@ def list_capture_health():
                    s.read_latency_ms, s.read_measured_at, s.dedup_active, s.dittos, s.volatile_fields,
                    (state.integration_key IS NOT NULL),
                    state.consecutive_failures, state.last_success_at, state.last_error_class,
-                   COALESCE(state.partial_retries, 0)
+                   COALESCE(state.partial_retries, 0),
+                   state.rate_limit
             FROM public.collector_integration AS i
             LEFT JOIN public.collector_capture_stat AS s ON s.integration_key = i.integration_key
             LEFT JOIN public.collector_state AS state ON state.integration_key = i.integration_key
@@ -385,13 +387,14 @@ def _present(row, names, coverage):
     (key, enabled, mode, pinned, set_by, set_kind, set_at, reason,
      measured_at, captures, changes, records, history, staged_observations,
      latency_ms, latency_at, dedup_active, dittos, volatile,
-     has_state, failures, last_success, error_class, partial_retries) = row
+     has_state, failures, last_success, error_class, partial_retries, rate_limit) = row
     measured = measured_at is not None
     dedup_active = bool(dedup_active)
     has_state = bool(has_state)
     staging = _staging(enabled, measured, captures, records, history, staged_observations)
     failure = _failures(has_state, failures, error_class)
     success = _success(has_state, last_success)
+    limit = _rate_limit(_rate_document(rate_limit))
     if coverage:
         badge, issues, latest_capture_at = coverage
     else:
@@ -438,6 +441,7 @@ def _present(row, names, coverage):
             _figure("failures", "Consecutive failures", failure[0], failure[1], warn=failure[2]),
             _figure("success", "Last success", success[0], success[1], when=success[2]),
             _partial_retry_figure(partial_retries),
+            _figure("ratelimit", "Rate limit", limit[0], limit[1], warn=limit[2]),
         ],
     }
 
@@ -488,6 +492,34 @@ def _failures(has_state, count, error_class):
     if count > 0 and error_class:
         return f"{count:,} · {error_class}", False, True
     return f"{count:,}", False, count > 0
+
+
+def _rate_document(value):
+    if isinstance(value, str):
+        try:
+            value = json.loads(value)
+        except ValueError:
+            return None
+    return value if isinstance(value, dict) else None
+
+
+def _rate_limit(snapshot):
+    """The last poll's window headers, for the integration card."""
+    if not snapshot:
+        return "Not reported", True, False
+    limit = snapshot.get("limit")
+    remaining = snapshot.get("remaining")
+    reset = snapshot.get("reset_seconds")
+    parts = []
+    if isinstance(limit, (int, float)) and not isinstance(limit, bool):
+        parts.append(f"{int(limit):,} limit")
+    if isinstance(remaining, (int, float)) and not isinstance(remaining, bool):
+        parts.append(f"{int(remaining):,} left")
+    if isinstance(reset, (int, float)) and not isinstance(reset, bool):
+        parts.append(f"resets in {int(reset):,}s")
+    if not parts:
+        return "Not reported", True, False
+    return " · ".join(parts), False, remaining == 0
 
 
 def _success(has_state, when):

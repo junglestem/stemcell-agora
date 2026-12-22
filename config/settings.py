@@ -326,7 +326,17 @@ LOGGING = {
     "version": 1,
     "disable_existing_loggers": False,
     "filters": {"password_grant_notice": {"()": "apps.oidc.logfilters.DropPasswordGrantNotice"}},
-    "loggers": {"oauth2_provider": {"filters": ["password_grant_notice"]}},
+    "handlers": {
+        "godaddy_console": {"class": "logging.StreamHandler", "level": "INFO", "stream": "ext://sys.stderr"},
+    },
+    "loggers": {
+        "oauth2_provider": {"filters": ["password_grant_notice"]},
+        "apps.commondata.collector.pollers.godaddy": {
+            "handlers": ["godaddy_console"],
+            "level": "INFO",
+            "propagate": False,
+        },
+    },
 }
 
 # --- Break-glass (suite standard, Dec 7, 2026): separate, unadvertised local login path; narrow scope; every use logged ----

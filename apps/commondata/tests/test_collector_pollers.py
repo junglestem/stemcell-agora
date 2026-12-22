@@ -1,7 +1,9 @@
 import json
+import logging
 import tempfile
 from datetime import datetime, timezone
 from decimal import Decimal
+from io import StringIO
 from unittest.mock import patch
 
 from django.test import SimpleTestCase
@@ -804,9 +806,12 @@ class GoDaddyTests(SimpleTestCase):
             self.assertTrue(url.endswith("/records"))
             return 200, [{"type": "A", "name": "@", "data": "1.2.3.4"}], {"headers": window}
 
-        with self.assertLogs("apps.commondata.collector.pollers.godaddy", level="INFO") as captured:
-            outcome, _calls = run(godaddy.poll, {"GODADDY_API_KEY": "key", "GODADDY_API_SECRET": "secret"}, {}, handler)
-        text = "\n".join(captured.output)
+        captured = StringIO()
+        # Redirect the deployed handler without changing logger levels or routing.
+        for log_handler in logging.getLogger(godaddy.__name__).handlers:
+            self.enterContext(patch.object(log_handler, "stream", captured))
+        outcome, _calls = run(godaddy.poll, {"GODADDY_API_KEY": "key", "GODADDY_API_SECRET": "secret"}, {}, handler)
+        text = captured.getvalue()
         self.assertIn("status=200 limit=600 remaining=599 reset=800 path=/v1/domains", text)
         self.assertIn("status=200 limit=600 remaining=599 reset=800 path=/v1/domains/example.com/records", text)
         self.assertEqual(outcome.rate_limit, {"limit": 600, "remaining": 599, "reset_seconds": 800})
@@ -815,12 +820,11 @@ class GoDaddyTests(SimpleTestCase):
             self.assertTrue(url.endswith("/v1/domains"))
             return 429, "", {"headers": {"RateLimit-Limit": "600", "RateLimit-Remaining": "0", "RateLimit-Reset": "1399"}}
 
-        with self.assertLogs("apps.commondata.collector.pollers.godaddy", level="INFO") as captured:
-            with self.assertRaises(PollError) as caught:
-                run(godaddy.poll, {"GODADDY_API_KEY": "key", "GODADDY_API_SECRET": "secret"}, {}, limited)
+        with self.assertRaises(PollError) as caught:
+            run(godaddy.poll, {"GODADDY_API_KEY": "key", "GODADDY_API_SECRET": "secret"}, {}, limited)
         self.assertGreaterEqual(caught.exception.retry_after, 1399)
         self.assertEqual(caught.exception.rate_limit, {"limit": 600, "remaining": 0, "reset_seconds": 1399})
-        self.assertIn("status=429 limit=600 remaining=0 reset=1399 path=/v1/domains", "\n".join(captured.output))
+        self.assertIn("status=429 limit=600 remaining=0 reset=1399 path=/v1/domains", captured.getvalue())
 
     def test_a_429_without_a_stated_wait_uses_the_published_window(self):
         def handler(method, url, kwargs):

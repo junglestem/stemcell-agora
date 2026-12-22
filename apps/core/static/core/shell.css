@@ -624,7 +624,8 @@ details[open] > summary > .shell-chevron svg { transform: rotate(180deg); }
 }
 .app-signed-in .abos-dropdown-trigger:focus-visible {
   border-color: var(--text);
-  outline: none;
+  outline: 2px solid var(--text);
+  outline-offset: 2px;
 }
 :is(
   :root[data-palette="signal"],

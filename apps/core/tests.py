@@ -211,7 +211,7 @@ function pack(el) {{
   const r = el.getBoundingClientRect();
   return {{h: r.height, radius: s.borderTopLeftRadius, bw: s.borderTopWidth, bc: s.borderTopColor,
     os: s.outlineStyle, ow: s.outlineWidth, oc: s.outlineColor, pad: s.padding, fs: s.fontSize, ff: s.fontFamily,
-    bg: s.backgroundColor, mh: s.minHeight}};
+    bg: s.backgroundColor, mh: s.minHeight, oo: s.outlineOffset}};
 }}
 function snap() {{
   const trigger = document.querySelector("#department").closest("abos-dropdown").querySelector(".abos-dropdown-trigger");
@@ -282,8 +282,6 @@ document.body.append(pre);
         self.assertEqual(stem["trigger"]["radius"], "12px")
         self.assertEqual(stem["trigger"]["bw"], "2px")
         self.assertEqual(stem["trigger"]["bc"], ink)
-        self.assertEqual(stem["triggerFocus"]["os"], "none")
-        self.assertEqual(stem["triggerFocus"]["bc"], ink)
         self.assertEqual(stem["save"]["h"], 40)
         self.assertEqual(stem["save"]["radius"], "6px")
         self.assertEqual(stem["save"]["bg"], "rgb(46, 94, 26)")
@@ -324,6 +322,17 @@ document.body.append(pre);
         self.assertEqual(logo["trigger"]["h"], stem["trigger"]["h"])
         self.assertEqual(logo["trigger"]["bw"], "2px")
         self.assertEqual(logo["trigger"]["bc"], ink)
+        for palette in ("junglestem", "logo"):
+            with self.subTest(palette=palette):
+                rest = measured[palette]["trigger"]
+                focus = measured[palette]["triggerFocus"]
+                self.assertEqual(rest["os"], "none")
+                self.assertEqual(focus["os"], "solid")
+                self.assertEqual(focus["ow"], "2px")
+                self.assertEqual(focus["oc"], ink)
+                self.assertEqual(focus["oo"], "2px")
+                self.assertEqual(focus["bw"], rest["bw"])
+                self.assertEqual(focus["bc"], rest["bc"])
         self.assertEqual(logo["save"]["radius"], "6px")
         self.assertEqual(logo["save"]["bg"], "rgb(21, 110, 245)")
         self.assertEqual(logo["font"], stem["font"])

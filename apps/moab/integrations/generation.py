@@ -257,7 +257,7 @@ def _apply_template(template: dict, scope: Scope) -> Generation:
     return result
 
 
-def generate(question: str, key, scope: Scope, *, correction: str = "", previous: str = "", policy: str | None = None, template: dict | None = None, explicit: bool = False) -> Generation:
+def generate(question: str, key, scope: Scope, *, correction: str = "", previous: str = "", policy: str | None = None, template: dict | None = None, explicit: bool = False, model: str | None = None) -> Generation:
     """`key` is the one integration's key, or the list of keys the viewer has selected (#285). One key is the single-integration path exactly as it always was; two or more answer across
     all of them, each query naming the integration it reads. A failure while reading is a source-unavailable answer, not an uncaught error.
 
@@ -268,13 +268,13 @@ def generate(question: str, key, scope: Scope, *, correction: str = "", previous
         frame = generation_frame(question=question, template=template, policy=policy, explicit=explicit)
         if frame.source == "template":
             return _apply_template(template, scope)
-        return _generate(question, key, scope, correction=correction, previous=previous, directive=frame.directive, assisted=frame.source == "assist")
+        return _generate(question, key, scope, correction=correction, previous=previous, directive=frame.directive, assisted=frame.source == "assist", model=model)
     except Exception as exc:
         logger.exception("integrations: ask failed")
         return refuse(None, f"The source could not be read ({type(exc).__name__}).", outcome="unavailable")
 
 
-def _generate(question: str, key, scope: Scope, *, correction: str = "", previous: str = "", directive: str | None = None, assisted: bool = False) -> Generation:
+def _generate(question: str, key, scope: Scope, *, correction: str = "", previous: str = "", directive: str | None = None, assisted: bool = False, model: str | None = None) -> Generation:
     selected = _selected(key, scope)
     if selected is None:
         # The same answer whether it does not exist or is not the viewer's: a viewer cannot learn what is registered outside their scope.
@@ -288,7 +288,8 @@ def _generate(question: str, key, scope: Scope, *, correction: str = "", previou
     question = question.strip()[:MAX_QUESTION]
     if not question:
         return refuse(integration, "Ask a question about " + ("these integrations' data." if many else "this integration's data."), integrations=selected)
-    model = composer.model_for_integration(None if many else integration.key)
+    # A bakeoff passes the candidate it is measuring. Every other ask uses the stored selection.
+    model = model or composer.model_for_integration(None if many else integration.key)
     if not composer.configured(model):
         return refuse(integration, "The composer is not configured on this deployment, so a dashboard cannot be generated.", integrations=selected, outcome="unavailable")
     manifest = registry.manifest_for(scope, surface="integration")

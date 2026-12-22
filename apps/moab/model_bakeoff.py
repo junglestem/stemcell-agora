@@ -1,0 +1,303 @@
+"""Per-integration model bakeoff (#345).
+
+A fixed battery of assisted asks, each candidate in the model registry, repeated.
+The winner is the stored tuned model. Scoring order is assisted passes, then
+repeat-stability, then board richness and relevance. Cost breaks the remaining ties.
+The collector tick runs one queued tune. The request that enables an integration
+or presses Auto-tune only marks the row due.
+"""
+import math
+
+from django.utils import timezone
+from psycopg.types.json import Jsonb
+
+from apps.access import services as access
+from apps.moab import composer_client as composer
+from apps.moab import integrations, smart_board
+from apps.moab.document_views import scope_for
+from apps.moab.model_registry import BY_ID, CANDIDATES
+
+SHOW_DATA = "Show data"
+REPEATS = 3
+# One specific ask per integration, beside the recertification "Show data".
+SPECIFIC = {
+    "analytics": "Show sessions and users by day",
+    "cpanel": "Show hosted domains and SSL certificate expiry",
+    "github": "Show open pull requests and their state",
+    "godaddy": "Show domains and whether they renew automatically",
+    "homeassistant": "Show entity states and when they last changed",
+    "nodered": "Show flow nodes and whether each is disabled",
+    "plaid": "Show my account balances and recent transactions",
+    "porkbun": "Show domains and their expiry dates",
+    "prism": "Show alert states and the latest sensor readings",
+    "proxmox": "Show virtual machines and whether they are running",
+    "quickbooks": "Show invoices and the balance due",
+    "render": "Show services and their latest deploy status",
+    "square": "Show payments and their amounts",
+    "unifi_home": "Show site health and connected clients",
+    "websites": "Show each site's verdict and TLS state",
+}
+REASON_TEXT = {
+    "composer_not_configured": "The composer is not configured, so this tune has not run.",
+    "staged_reads_unavailable": "Staged reads are not available to this process, so this tune has not run.",
+    "no_owner": "This deployment has no owner, so this tune has not run.",
+    "no_policy": "There is no assisted profile, so this tune has not run.",
+    "provider": "The model provider did not answer, so no winner was applied.",
+}
+
+
+def questions_for(key):
+    """Show data, then one specific ask. Unknown keys still get a specific second ask."""
+    return (SHOW_DATA, SPECIFIC.get(key, "Show the latest records for this integration"))
+
+
+def decide(candidates):
+    """The winner and the rank order. Every input is a score already recorded."""
+    ordered = sorted(candidates, key=lambda item: (
+        -item["passes"],
+        -item["stability"],
+        -(item["richness"] + item["relevance"]),
+        item["cost"] if isinstance(item["cost"], (int, float)) else math.inf,
+        item["id"],
+    ))
+    return ordered[0]["id"], ordered
+
+
+def rationale(candidates):
+    """Why the winner won, using only the scores. The same order as ``decide``."""
+    winner_id, ordered = decide(candidates)
+    winner = ordered[0]
+    label = winner["label"]
+    if len(ordered) == 1:
+        return f"{label} is the only candidate."
+    other = ordered[1]
+    if winner["passes"] != other["passes"]:
+        return f"{label} wins on assisted passes ({winner['passes']} to {other['passes']})."
+    if winner["stability"] != other["stability"]:
+        return f"{label} wins on repeat-stability ({winner['stability']} to {other['stability']})."
+    winner_board = winner["richness"] + winner["relevance"]
+    other_board = other["richness"] + other["relevance"]
+    if winner_board != other_board:
+        return f"{label} wins on board richness and relevance ({winner_board} to {other_board})."
+    if winner["cost"] != other["cost"]:
+        return f"{label} wins on cost."
+    return f"{label} wins the remaining tie on model id."
+
+
+def summarize(runs):
+    """Totals per candidate. ``runs`` are one battery, possibly incomplete."""
+    by_model = {}
+    for run in runs:
+        by_model.setdefault(run["model"], []).append(run)
+    summaries = []
+    for spec in CANDIDATES:
+        group = by_model.get(spec.id, [])
+        questions = {}
+        for run in group:
+            questions.setdefault(run["question"], []).append(run["passed"])
+        costs = [run["cost"] for run in group]
+        known = bool(group) and all(isinstance(cost, (int, float)) for cost in costs)
+        summaries.append({
+            "id": spec.id,
+            "label": spec.label,
+            "passes": sum(1 for run in group if run["passed"]),
+            "stability": sum(1 for outcomes in questions.values() if len(set(outcomes)) == 1),
+            "richness": sum(run["richness"] for run in group),
+            "relevance": sum(run["richness"] for run in group if run["specific"] and run["passed"]),
+            "cost": round(sum(costs), 6) if known else None,
+        })
+    return summaries
+
+
+def score_document(runs, *, unavailable, reason=""):
+    """The inspectable bakeoff record. A winner is applied only when every run finished."""
+    candidates = summarize(runs)
+    applied = not unavailable and bool(candidates)
+    winner = decide(candidates)[0] if applied else None
+    return {
+        "status": "scored" if applied else "pending",
+        "reason": "" if applied else (reason or "provider"),
+        "at": timezone.now().isoformat(),
+        "repeats": REPEATS,
+        "applied": applied,
+        "winner": winner,
+        "rationale": rationale(candidates) if applied else "",
+        "candidates": candidates,
+        "runs": [
+            {
+                "model": run["model"],
+                "label": BY_ID[run["model"]].label,
+                "question": run["question"],
+                "repeat": run["repeat"],
+                "passed": run["passed"],
+                "richness": run["richness"],
+                "cost": run["cost"],
+                "specific": run["specific"],
+                "unavailable": run["unavailable"],
+            }
+            for run in runs
+        ],
+    }
+
+
+def reason_text(code):
+    if not code:
+        return ""
+    return REASON_TEXT.get(code, "This tune has not run.")
+
+
+def run_queued(connection, *, log=None):
+    """Run the next due tune, or record why this process cannot run one yet.
+
+    Returns the integration key that was claimed, or None. One integration per
+    tick: a battery is many model calls, and the rest of the tick still polls.
+    """
+    due = _due(connection)
+    if not due:
+        return None
+    blocker = _blocker()
+    if blocker:
+        for key in due:
+            _write_pending(connection, key, blocker)
+        if log:
+            log(f"collector model bakeoff waiting {blocker}")
+        return None
+    for key in due:
+        if not _claim(connection, key):
+            continue
+        try:
+            _run_one(connection, key)
+        except Exception as exc:
+            _write_pending(connection, key, type(exc).__name__)
+            if log:
+                log(f"collector model bakeoff failed {type(exc).__name__}")
+            elif log is None:
+                raise
+        return key
+    return None
+
+
+def _due(connection):
+    with connection.cursor() as cursor:
+        cursor.execute("""
+            SELECT integration_key FROM public.collector_integration
+            WHERE tune_state = 'tuning' AND (tune_due_at IS NULL OR tune_due_at <= now())
+            ORDER BY integration_key
+        """)
+        return [row[0] for row in cursor.fetchall()]
+
+
+def _claim(connection, key):
+    with connection.cursor() as cursor:
+        cursor.execute("""
+            UPDATE public.collector_integration
+            SET tune_due_at = now() + interval '30 minutes'
+            WHERE integration_key = %s AND tune_state = 'tuning'
+              AND (tune_due_at IS NULL OR tune_due_at <= now())
+            RETURNING integration_key
+        """, (key,))
+        return cursor.fetchone() is not None
+
+
+def _blocker():
+    if not composer.configured():
+        return "composer_not_configured"
+    from apps.moab.read_models import staged
+    if "moab_ro" not in staged.connections:
+        return "staged_reads_unavailable"
+    try:
+        owner = access.deployment_owner()
+    except Exception as exc:
+        return type(exc).__name__
+    if owner is None:
+        return "no_owner"
+    policy = smart_board.generation_policy(owner, assisted=True)
+    if not isinstance(policy, str) or not policy.strip():
+        return "no_policy"
+    return None
+
+
+def _write_pending(connection, key, reason):
+    document = {
+        "status": "pending", "reason": reason, "at": timezone.now().isoformat(),
+        "repeats": REPEATS, "applied": False, "winner": None, "rationale": "",
+        "candidates": [], "runs": [],
+    }
+    with connection.cursor() as cursor:
+        cursor.execute("""
+            UPDATE public.collector_integration
+            SET bakeoff = %s, tune_due_at = now() + interval '15 minutes'
+            WHERE integration_key = %s AND tune_state = 'tuning'
+        """, (Jsonb(document), key))
+
+
+def _run_one(connection, key):
+    owner = access.deployment_owner()
+    scope = scope_for(owner)
+    policy = smart_board.generation_policy(owner, assisted=True)
+    runs = []
+    unavailable = False
+    for spec in CANDIDATES:
+        for question in questions_for(key):
+            for repeat in range(1, REPEATS + 1):
+                run = _one_run(key, scope, policy, spec.id, question, repeat)
+                runs.append(run)
+                unavailable = unavailable or run["unavailable"]
+    document = score_document(runs, unavailable=unavailable)
+    with connection.cursor() as cursor:
+        if document["applied"]:
+            cursor.execute("""
+                UPDATE public.collector_integration
+                SET tuned_model = %s, model_override = NULL, tune_state = 'tuned',
+                    tuned_at = now(), tune_due_at = NULL, bakeoff = %s
+                WHERE integration_key = %s
+            """, (document["winner"], Jsonb(document), key))
+        else:
+            cursor.execute("""
+                UPDATE public.collector_integration
+                SET bakeoff = %s, tune_due_at = now() + interval '15 minutes'
+                WHERE integration_key = %s AND tune_state = 'tuning'
+            """, (Jsonb(document), key))
+    return document
+
+
+def _one_run(key, scope, policy, model, question, repeat):
+    spent = {"cost": 0.0, "known": True, "calls": 0}
+
+    def complete(*args, **kwargs):
+        result = composer_complete(*args, **kwargs)
+        spent["calls"] += 1
+        if isinstance(result.cost_usd, (int, float)):
+            spent["cost"] += float(result.cost_usd)
+        else:
+            spent["known"] = False
+        return result
+
+    composer_complete = composer.complete
+    composer.complete = complete
+    try:
+        generated = integrations.generate(question, key, scope, policy=policy, model=model)
+    finally:
+        composer.complete = composer_complete
+    rows = _datasets_with_rows(generated)
+    unavailable = not generated.ok and generated.outcome == "unavailable"
+    passed = bool(generated.ok and generated.assist_applied and rows and not unavailable)
+    return {
+        "model": model,
+        "question": question,
+        "repeat": repeat,
+        "specific": question != SHOW_DATA,
+        "passed": passed,
+        "richness": (len(generated.queries or ()) + rows) if passed else 0,
+        "cost": round(spent["cost"], 6) if spent["known"] and spent["calls"] else None,
+        "unavailable": unavailable,
+    }
+
+
+def _datasets_with_rows(generated):
+    count = 0
+    for dataset in (generated.datasets or {}).values():
+        rows = dataset.get("rows") if isinstance(dataset, dict) else None
+        if rows:
+            count += 1
+    return count

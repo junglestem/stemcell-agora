@@ -11,6 +11,7 @@ from psycopg.types.json import Jsonb
 
 from apps.access import services as access
 from apps.commondata.capture_health import dataset_health
+from apps.moab.model_registry import TUNE_LABELS, choices, resolve_model, selection_appearance
 from apps.commondata.collector import vault
 from apps.commondata.collector.errors import PollError
 from apps.commondata.collector.pollers.analytics import parse_service_account
@@ -53,7 +54,8 @@ def _owner(actor, node):
 def _rows(cursor, tenant):
     cursor.execute("""
         SELECT i.integration_key, i.enabled, i.department_code, i.credential_env, i.settings,
-               i.target_scope
+               i.target_scope, i.model_override, i.tuned_model, i.tune_state, i.tuned_at,
+               i.tune_due_at, i.bakeoff
         FROM public.collector_integration i
         JOIN public.tenancy_orgnode n ON n.id = i.org_node_id
         WHERE n.tenant_id = %s AND n.is_active
@@ -74,18 +76,40 @@ def _document(value):
 
 def partner_catalog(*, actor, node, selected=None):
     _owner(actor, node)
+    from apps.moab.model_bakeoff import reason_text
+    default_model = settings.COMPOSER_MODEL
+    model_choices = choices(default_model)
+    known_models = {item["id"] for item in model_choices}
     with connections[settings.AGORA_DB_ALIAS].cursor() as cursor:
         current = _rows(cursor, node.tenant)
         coverage = dataset_health(cursor, current)
         departments = _departments(cursor, node.tenant)
         rows = []
         for key, (credentials, fields, _) in CATALOG.items():
-            enabled, department, declared, document, scope = current.get(
-                key, (False, None, credentials, settings_document(fields, {}), {}),
-            )
+            (
+                enabled, department, declared, document, scope, override, tuned, tune_state, tuned_at,
+                _tune_due_at, bakeoff,
+            ) = current.get(key, (
+                False, None, credentials, settings_document(fields, {}), {},
+                None, None, "never", None, None, None,
+            ))
+            tune_state = tune_state or "never"
+            resolved = resolve_model(override, tuned, default_model)
+            bakeoff_document = _document(bakeoff) if bakeoff else None
+            api = coverage.get(key, (None,))[0]
+            if not api:
+                api = {"label": "API", "value": "—", "tone": "neutral"}
             row = {
                 "key": key, "name": NAMES.get(key, key.title()), "enabled": enabled, "department": department,
-                "api": coverage.get(key, (None, ()))[0],
+                "api": api,
+                "model": selection_appearance(override, tuned, default_model),
+                "model_id": resolved if resolved in known_models else "",
+                "tune_state": tune_state,
+                "tune_label": TUNE_LABELS.get(tune_state, "Never tuned"),
+                "tuned_at": tuned_at,
+                "model_choices": model_choices,
+                "bakeoff": bakeoff_document if isinstance(bakeoff_document, dict) else None,
+                "bakeoff_reason": reason_text(bakeoff_document.get("reason")) if isinstance(bakeoff_document, dict) else "",
             }
             if key == selected:
                 names = vault.credential_names(declared)
@@ -125,6 +149,7 @@ def change_partner(*, actor, node, key, action, data):
                 if exc.code != "unknown_department":
                     raise
                 raise PartnerError("Select a department.") from exc
+        if action in {"save", "auto_tune", "set_model"}:
             cursor.execute("""
                 INSERT INTO public.collector_integration
                     (integration_key, org_node_id, rbac_domain, credential_env, settings)
@@ -142,6 +167,25 @@ def change_partner(*, actor, node, key, action, data):
         current, scope = _document(current), _document(scope)
         if action == "disable":
             cursor.execute("UPDATE public.collector_integration SET enabled = false WHERE integration_key = %s", (key,))
+            return
+        if action == "auto_tune":
+            # The previous selection keeps serving. The collector applies the winner when the battery finishes.
+            cursor.execute("""
+                UPDATE public.collector_integration
+                SET tune_state = 'tuning', tune_due_at = NULL
+                WHERE integration_key = %s
+            """, (key,))
+            return
+        if action == "set_model":
+            model = str(data.get("model") or "").strip()
+            allowed = {item["id"] for item in choices(settings.COMPOSER_MODEL)}
+            if model not in allowed or len(model) > 200:
+                raise PartnerError("Choose a model from the list.")
+            cursor.execute("""
+                UPDATE public.collector_integration
+                SET model_override = %s
+                WHERE integration_key = %s
+            """, (model, key))
             return
         name = data.get("credential_name")
         names = vault.credential_names(declared)
@@ -175,7 +219,10 @@ def change_partner(*, actor, node, key, action, data):
         _write_credentials(cursor, key, {name: value for name, value in values.items() if value})
         cursor.execute("""
             UPDATE public.collector_integration SET enabled = true, department_tenant_id = %s,
-                department_code = %s, settings = %s, target_scope = %s WHERE integration_key = %s
+                department_code = %s, settings = %s, target_scope = %s,
+                tune_state = CASE WHEN enabled OR tune_state <> 'never' THEN tune_state ELSE 'tuning' END,
+                tune_due_at = CASE WHEN enabled OR tune_state <> 'never' THEN tune_due_at ELSE NULL END
+            WHERE integration_key = %s
         """, (node.tenant_id, department, Jsonb(document), Jsonb(scope), key))
 
 

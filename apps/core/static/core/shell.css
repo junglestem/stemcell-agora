@@ -1278,6 +1278,23 @@ details.list-create > summary::-webkit-details-marker { display: none; }
   visibility: hidden;
   padding-inline: 8px;
 }
+.lv-badge[aria-label^="API | "]:has(.lv-badge-model) {
+  grid-template-columns: max-content max-content max-content;
+}
+.lv-badge[aria-label^="API | "] > .lv-badge-model { grid-area: 1 / 3; }
+/* Model colors are inline variables from the model registry, not the health palette. */
+.lv-badge-model {
+  padding: 2px 8px;
+  background: var(--model-fill);
+  color: var(--model-ink);
+  border-radius: var(--radius-chip);
+}
+.lv-badge .lv-badge-model { border-radius: 0; }
+:root[data-theme="dark"] .lv-badge-model {
+  background: var(--model-fill-dark);
+  color: var(--model-ink-dark);
+}
+#model-legend { display: flex; flex-wrap: wrap; gap: 8px; margin: 0 0 12px; }
 .lv-badge--positive { --lv-ink: var(--ok); --lv-surface: var(--success-surface); }
 .lv-badge--negative { --lv-ink: var(--danger); --lv-surface: var(--danger-surface); }
 .lv-badge--warning { --lv-ink: var(--warn); --lv-surface: var(--warning-surface); }

@@ -9,7 +9,7 @@ from unittest.mock import Mock, patch
 from cryptography.fernet import Fernet
 from django.core.management import call_command
 from django.db import connection
-from django.test import TestCase
+from django.test import TestCase, override_settings
 from django.urls import reverse
 
 from apps.access import services as access
@@ -59,6 +59,7 @@ class PartnerIntegrationTests(TestCase):
         self.assertEqual(self.client.get(self.detail("github")).status_code, 404)
         self.assertEqual(self.client.post(self.detail("github"), {"action": "reveal"}).status_code, 404)
 
+    @override_settings(COMPOSER_MODEL="")
     def test_badges_and_health_use_the_staged_dataset_coverage(self):
         node = self.world.acme_root.pk
         call_command("seed_collector_config", org_node_id=node, stdout=StringIO())
@@ -80,7 +81,8 @@ class PartnerIntegrationTests(TestCase):
         rows = {row["key"]: row["api"] for row in page.context["rows"]}
         self.assertEqual(rows["unifi_home"]["value"], "Partial")
         self.assertEqual(rows["github"]["value"], "Connected")
-        self.assertContains(page, 'class="lv-badge lv-badge--warning" aria-label="API | Partial"')
+        self.assertContains(page, 'class="lv-badge lv-badge--warning" aria-label="API | Partial | Claude Sonnet 4.6"')
+        self.assertContains(page, 'aria-label="API | Connected | Claude Sonnet 4.6"')
         html = page.content.decode()
 
         def header(key):
@@ -88,11 +90,11 @@ class PartnerIntegrationTests(TestCase):
             return html[start:html.index("</header>", start)]
 
         github_card = header("github")
-        self.assertLess(github_card.index('aria-label="API | Connected"'), github_card.index(">Enabled<"))
+        self.assertLess(github_card.index('aria-label="API | Connected | Claude Sonnet 4.6"'), github_card.index(">Enabled<"))
         self.assertLess(github_card.index(">Enabled<"), github_card.index('role="switch"'))
         self.assertIn('aria-checked="true"', github_card)
         nodered_card = header("nodered")
-        self.assertNotIn("lv-badge", nodered_card)
+        self.assertIn('class="lv-badge lv-badge--neutral" aria-label="API | — | —"', nodered_card)
         self.assertLess(nodered_card.index(">Enabled<"), nodered_card.index('role="switch"'))
         self.assertIn('aria-checked="false"', nodered_card)
         health = self.client.get(reverse("console:integration_health"))

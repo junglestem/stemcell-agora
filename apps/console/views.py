@@ -953,7 +953,7 @@ def tenant_audit(request):
         entries = access.audit_entries(request.user, request.tenant)
     except access.PolicyDenied:
         raise Http404("Not found.")
-    return render(request, "console/audit.html", base_context(request, entries=entries, scope_title=f"Audit trail: {request.tenant.name}"))
+    return render(request, "console/audit.html", base_context(request, entries=entries, scope_title=f"User events: {request.tenant.name}"))
 
 
 # --- runbooks -------------------------------------------------------------------------------------------------------------------

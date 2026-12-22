@@ -1350,7 +1350,7 @@ class ObserveGatewaySlideOverTests(StaticLiveServerTestCase, RealCommitTestCase)
         expect(sidebar).to_be_visible()
         monitor = sidebar.locator('details:has(> summary[title="Monitor & Manage"])')
         monitor.locator(':scope > summary').click()
-        monitor.locator('summary[title="Telemetry"]').click()
+        monitor.locator('summary[title="Endpoint events"]').click()
         monitor.locator(f'a[href="{list_path}"]').click()
         expect(page.locator("h1")).to_contain_text("Gateways")
         # The heading arrives with the HTML. The search form's HTMX listeners arrive with the defer script.

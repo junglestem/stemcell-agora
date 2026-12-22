@@ -1,6 +1,11 @@
 """Smoke tests: the app boots, /healthz answers, the base layout renders, and the shell helpers behave."""
+import json
 import re
+import subprocess
+import tempfile
 from datetime import date, datetime, timedelta, timezone as dt_timezone
+from pathlib import Path
+from shutil import which
 
 from django.apps import apps
 from django.conf import settings
@@ -161,6 +166,176 @@ class PersonInitialTests(SimpleTestCase):
         self.assertEqual(person_initials("Ada"), "A")
         self.assertEqual(person_initials("olive@acme.example"), "O")
         self.assertEqual(person_initials(""), "?")
+
+
+class ShapeAuditTests(SimpleTestCase):
+    """Stock-pair fields follow Plaid. Signal, Elevation, and Kind keep their shapes and lose the resting border."""
+
+    def test_configure_fields_follow_the_theme_field_line_and_density(self):
+        chrome = which("google-chrome") or which("google-chrome-stable")
+        if not chrome:
+            self.skipTest("Chrome is required to measure rendered geometry")
+        root = Path(__file__).resolve().parents[2]
+        page = f"""<!doctype html>
+<html data-palette="junglestem">
+<head>
+<link rel="stylesheet" href="{(root / "apps/core/static/core/base.css").as_uri()}">
+<link rel="stylesheet" href="{(root / "apps/moab/static/shell/shell.css").as_uri()}">
+<link rel="stylesheet" href="{(root / "apps/core/static/core/shell.css").as_uri()}">
+<style id="logo-theme">
+:root[data-palette="junglestem"][data-logo-palette="1"],
+:root[data-palette="junglestem"][data-logo-palette="1"] .app-signed-in {{
+  --accent:#156ef5; --accent-hover:#0a54c4; --sel-bg:#e5effe;
+  --accent-fill:#156ef5; --accent-fill-hover:#0a54c4; --on-accent:#ffffff;
+  --tenant-tile:#156ef5; --tenant-initial:#ffffff;
+}}
+</style>
+</head>
+<body class="app-frame"><div class="app-signed-in"><main class="page">
+<form class="stack" id="configure">
+  <label id="dept-label">Department
+    <select id="department" name="department"><option value="">Select a department</option><option>Operations</option></select>
+  </label>
+  <label>API key <input id="apikey" type="password" value="secret"></label>
+</form>
+<button type="submit" class="primary" id="save" form="configure">Save</button>
+<button type="button" id="copy">Copy</button>
+<div class="stat-range"><select id="range"><option>30 days</option></select></div>
+<div class="moab-seg"><button type="button" class="moab-btn" aria-pressed="true" id="seg-on">Month</button></div>
+<button type="button" class="moab-btn" id="pill">Save new version</button>
+</main></div>
+<script src="{(root / "apps/core/static/core/dropdown.js").as_uri()}"></script>
+<script>
+function pack(el) {{
+  const s = getComputedStyle(el);
+  const r = el.getBoundingClientRect();
+  return {{h: r.height, radius: s.borderTopLeftRadius, bw: s.borderTopWidth, bc: s.borderTopColor,
+    os: s.outlineStyle, ow: s.outlineWidth, oc: s.outlineColor, pad: s.padding, fs: s.fontSize, ff: s.fontFamily,
+    bg: s.backgroundColor, mh: s.minHeight, oo: s.outlineOffset}};
+}}
+function snap() {{
+  const trigger = document.querySelector("#department").closest("abos-dropdown").querySelector(".abos-dropdown-trigger");
+  const input = document.querySelector("#apikey");
+  const range = document.querySelector("#range").closest("abos-dropdown").querySelector(".abos-dropdown-trigger");
+  input.blur();
+  trigger.blur();
+  range.blur();
+  const rows = {{
+    label: pack(document.querySelector("#dept-label")),
+    input: pack(input),
+    trigger: pack(trigger),
+    save: pack(document.querySelector("#save")),
+    range: pack(range),
+    pill: pack(document.querySelector("#pill")),
+    font: getComputedStyle(document.body).fontFamily,
+  }};
+  input.focus();
+  rows.inputFocus = pack(input);
+  trigger.focus();
+  rows.triggerFocus = pack(trigger);
+  return rows;
+}}
+const html = document.documentElement;
+const out = {{}};
+for (const name of ["junglestem", "signal", "elevation", "kind"]) {{
+  html.setAttribute("data-palette", name);
+  html.removeAttribute("data-logo-palette");
+  out[name] = snap();
+}}
+html.setAttribute("data-palette", "junglestem");
+html.setAttribute("data-logo-palette", "1");
+out.logo = snap();
+const pre = document.createElement("pre");
+pre.id = "measure";
+pre.textContent = JSON.stringify(out);
+document.body.append(pre);
+</script>
+</body></html>"""
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "shapes.html"
+            path.write_text(page)
+            dump = subprocess.run(
+                [chrome, "--headless", "--disable-gpu", "--no-sandbox", "--allow-file-access-from-files",
+                 "--virtual-time-budget=3000", "--dump-dom", path.as_uri()],
+                check=True, capture_output=True, text=True,
+            ).stdout
+        start = dump.find('<pre id="measure">')
+        self.assertGreater(start, 0, dump[-400:])
+        payload = dump[start + len('<pre id="measure">'):dump.find("</pre>", start)]
+        measured = json.loads(payload)
+        stem = measured["junglestem"]
+        signal = measured["signal"]
+        elevation = measured["elevation"]
+        kind = measured["kind"]
+        logo = measured["logo"]
+        ink = "rgb(24, 24, 25)"
+        field = "rgb(201, 196, 184)"
+        self.assertEqual(stem["label"]["fs"], "14px")
+        self.assertEqual(stem["input"]["h"], 48)
+        self.assertEqual(stem["input"]["radius"], "6px")
+        self.assertEqual(stem["input"]["bw"], "1px")
+        self.assertEqual(stem["input"]["bc"], field)
+        self.assertEqual(stem["inputFocus"]["bw"], "2px")
+        self.assertEqual(stem["inputFocus"]["bc"], ink)
+        self.assertEqual(stem["inputFocus"]["os"], "none")
+        self.assertEqual(stem["trigger"]["h"], 48)
+        self.assertEqual(stem["trigger"]["radius"], "12px")
+        self.assertEqual(stem["trigger"]["bw"], "2px")
+        self.assertEqual(stem["trigger"]["bc"], ink)
+        self.assertEqual(stem["save"]["h"], 40)
+        self.assertEqual(stem["save"]["radius"], "6px")
+        self.assertEqual(stem["save"]["bg"], "rgb(46, 94, 26)")
+        self.assertEqual(stem["pill"]["radius"], "999px")
+        self.assertEqual(stem["range"]["mh"], "32px")
+        self.assertEqual(stem["range"]["bc"], "rgba(0, 0, 0, 0)")
+        self.assertIn("Inter", stem["font"])
+        self.assertEqual(signal["input"]["h"], 28)
+        self.assertEqual(signal["input"]["bw"], "0px")
+        self.assertEqual(signal["input"]["radius"], "0px")
+        self.assertEqual(signal["input"]["pad"], "4px 8px")
+        self.assertEqual(signal["inputFocus"]["bw"], "0px")
+        self.assertEqual(signal["inputFocus"]["os"], "solid")
+        self.assertEqual(signal["inputFocus"]["oc"], "rgb(154, 52, 18)")
+        self.assertEqual(signal["trigger"]["h"], 28)
+        self.assertEqual(signal["trigger"]["bw"], "0px")
+        self.assertEqual(signal["trigger"]["radius"], "0px")
+        self.assertEqual(signal["triggerFocus"]["os"], "solid")
+        self.assertEqual(signal["save"]["radius"], "0px")
+        self.assertEqual(signal["save"]["bg"], "rgb(154, 52, 18)")
+        self.assertIn("ui-monospace", signal["font"])
+        self.assertEqual(elevation["input"]["h"], 44)
+        self.assertEqual(elevation["input"]["bw"], "0px")
+        self.assertEqual(elevation["input"]["radius"], "8px")
+        self.assertEqual(elevation["trigger"]["radius"], "16px")
+        self.assertEqual(elevation["save"]["radius"], "12px")
+        self.assertEqual(elevation["save"]["bg"], "rgb(11, 87, 208)")
+        self.assertIn("system-ui", elevation["font"])
+        self.assertEqual(kind["input"]["h"], 36)
+        self.assertEqual(kind["input"]["bw"], "0px")
+        self.assertEqual(kind["input"]["radius"], "6px")
+        self.assertEqual(kind["save"]["bg"], "rgb(42, 42, 38)")
+        self.assertEqual(logo["input"]["h"], stem["input"]["h"])
+        self.assertEqual(logo["input"]["radius"], stem["input"]["radius"])
+        self.assertEqual(logo["input"]["bw"], stem["input"]["bw"])
+        self.assertEqual(logo["input"]["bc"], field)
+        self.assertEqual(logo["inputFocus"]["bc"], ink)
+        self.assertEqual(logo["trigger"]["h"], stem["trigger"]["h"])
+        self.assertEqual(logo["trigger"]["bw"], "2px")
+        self.assertEqual(logo["trigger"]["bc"], ink)
+        for palette in ("junglestem", "logo"):
+            with self.subTest(palette=palette):
+                rest = measured[palette]["trigger"]
+                focus = measured[palette]["triggerFocus"]
+                self.assertEqual(rest["os"], "none")
+                self.assertEqual(focus["os"], "solid")
+                self.assertEqual(focus["ow"], "2px")
+                self.assertEqual(focus["oc"], ink)
+                self.assertEqual(focus["oo"], "2px")
+                self.assertEqual(focus["bw"], rest["bw"])
+                self.assertEqual(focus["bc"], rest["bc"])
+        self.assertEqual(logo["save"]["radius"], "6px")
+        self.assertEqual(logo["save"]["bg"], "rgb(21, 110, 245)")
+        self.assertEqual(logo["font"], stem["font"])
 
 
 class GuideBuildTests(TestCase):

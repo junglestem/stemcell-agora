@@ -1857,7 +1857,7 @@ class ShellBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
             self.assertIn("Light", name)
             light = styles(trigger)
             self.assertEqual(light["borderTopWidth"], "2px")
-            self.assertEqual(light["borderTopColor"], "rgb(46, 94, 26)")
+            self.assertEqual(light["borderTopColor"], "rgb(24, 24, 25)")
             self.assertEqual(light["radius"], "12px")
             self.assertEqual(light["background"], "rgb(248, 246, 240)")
             self.assertEqual(light["color"], "rgb(85, 85, 76)")

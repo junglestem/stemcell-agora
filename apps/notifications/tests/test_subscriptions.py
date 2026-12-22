@@ -84,7 +84,20 @@ class OptInTests(Base):
             with self.assertRaises(ValueError):
                 services.record_event(self.w.acme, self.w.north, kind, "x")
         self.assertEqual({k for k, _ in E.TYPES}, {"order_updated", "order_shipped", "order_backlogged", "order_complete", "order_confirmed",
-                                                      "shipping_commitment_missed", "low_inventory"})
+                                                      "shipping_commitment_missed", "low_inventory", "integration_health"})
+        self.assertNotIn("integration_health", {k for k, _ in E.SUBSCRIPTION_TYPES})
+
+    def test_integration_health_is_shown_for_a_readable_site_and_is_not_an_opt_in(self):
+        with self.assertRaisesMessage(services.SubscriptionError, "Integration health is shown for every site you can read."):
+            services.set_subscription(self.ann, self.w.north, E.INTEGRATION_HEALTH, enabled=True)
+        self.assertEqual(Opt.objects.filter(event_type=E.INTEGRATION_HEALTH).count(), 0)
+        event = services.record_event(
+            self.w.acme, self.w.north, E.INTEGRATION_HEALTH, "Render is Partial",
+            subtitle="render", detail_lines=["deploy (never staged)"],
+        )
+        self.assertEqual(services.recipients(event), [])
+        panel = services.events_for(self.ann, self.w.acme)
+        self.assertEqual((panel.permitted, panel.subscribed, [item.pk for item in panel.events]), (True, False, [event.pk]))
 
     def test_revoked_access_silences_a_subscription_without_touching_it(self):
         services.set_subscription(self.cy, self.dock, E.ORDER_SHIPPED, enabled=True)

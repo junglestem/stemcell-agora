@@ -16,12 +16,15 @@ from django.core.management.base import CommandError
 from django.db import connection
 from django.test import SimpleTestCase, TestCase
 
-from apps.commondata.collector.dispatch import LOCK_KEY, dispatch_due
+from apps.commondata.capture_health import list_capture_health
+from apps.commondata.collector.dispatch import DISPATCH_INTERVAL, LOCK_KEY, dispatch_due
 from apps.commondata.collector.errors import NotConfigured, PollError
 from apps.commondata.collector.http import Response
-from apps.commondata.collector.pollers import quickbooks
+from apps.commondata.collector.pollers import proxmox, quickbooks, render
 from apps.commondata.collector.schedule import cycle
 from apps.commondata.collector.stage import Outcome, Record
+from apps.commondata.dbroles import relation_grants
+from apps.notifications.models import NotificationEvent
 from apps.commondata.management.commands.seed_collector_config import PRISM_ALERT_GROUPS, bind_scope
 from config.db_router import ModuleRouter
 from config.testkit import World
@@ -528,7 +531,7 @@ class SchedulerTests(TestCase):
             calls["n"] += 1
             if calls["n"] < 3:
                 kwargs["http"].request("GET", "https://api.example.test/v1/domains")
-            return Outcome([Record("node_status", "pve", {"name": "pve"})])
+            return _settled_proxmox()
 
         def transport(method, url, **kwargs):
             return Response(429, b"", {"Retry-After": "600"})
@@ -601,7 +604,7 @@ class SchedulerTests(TestCase):
         def poll(credentials, settings, **kwargs):
             for _ in range(3):
                 kwargs["http"].request("GET", "https://pve.example.test/api")
-            return Outcome([Record("node_status", "pve", {"name": "pve"})])
+            return _settled_proxmox()
 
         def transport(method, url, **kwargs):
             return Response(200, b"{}")
@@ -1114,6 +1117,219 @@ class SchedulerTests(TestCase):
         self.assertEqual(payload["keep"], "visible")
         self.assertEqual(payload["endpoint"], "https://pve.example.test/api")
         self.assertEqual(json.loads(stored[0][2]), {"next": ""})
+
+    def test_partial_coverage_records_the_missing_datasets_and_retries_until_the_bound(self):
+        self._only("render", cadence=300)
+        calls = []
+
+        def poll(credentials, settings, **kwargs):
+            calls.append(kwargs)
+            if len(calls) <= 4:
+                return Outcome([Record(render.SERVICE_DATASET, "srv", {"id": "srv"})])
+            return Outcome([
+                Record(render.SERVICE_DATASET, "srv", {"id": "srv"}),
+                Record(render.DEPLOY_DATASET, "dep", {"id": "dep"}),
+            ])
+
+        registry = {"render": SimpleNamespace(poll=poll)}
+        with patch.object(socket.socket, "connect", side_effect=AssertionError("unexpected dial-out")):
+            cycle(connection, now=self.now, environ={}, registry=registry)
+            event = self._open_health("render")
+            self.assertEqual(event.title, "Render is Partial")
+            self.assertEqual(event.subtitle, "render")
+            self.assertEqual(event.detail_lines, [f"{render.DEPLOY_DATASET} (never staged)"])
+            self.assertEqual(event.raised_at, self.now)
+            self.assertIsNone(event.cleared_at)
+            due, retries, streak, error = self._health_state("render")
+            self.assertEqual((retries, streak, error), (1, 0, None))
+            self.assertEqual(due, self.now + timedelta(seconds=60))
+
+            moment = due
+            for expected in (2, 3):
+                cycle(connection, now=moment, environ={}, registry=registry)
+                due, retries, _, _ = self._health_state("render")
+                self.assertEqual(retries, expected)
+                self.assertEqual(due, moment + timedelta(seconds=60))
+                moment = due
+            kept = self._open_health("render")
+            self.assertEqual(kept.pk, event.pk)
+            self.assertEqual(kept.raised_at, event.raised_at)
+
+            cycle(connection, now=moment, environ={}, registry=registry)
+            due, retries, _, _ = self._health_state("render")
+            self.assertEqual(retries, 3)
+            self.assertEqual(due, moment + timedelta(seconds=300))
+            self.assertEqual(len(calls), 4)
+            self.assertEqual(self._open_health("render").pk, event.pk)
+            cycle(connection, now=due - timedelta(seconds=1), environ={}, registry=registry)
+            self.assertEqual(len(calls), 4)
+            self.assertIsNone(self._open_health("render").cleared_at)
+            row = next(item for item in list_capture_health() if item["key"] == "render")
+            figure = next(item for item in row["figures"] if item["slug"] == "partial_retry")
+            self.assertEqual(figure["value"], "Stopped at 3")
+            self.assertTrue(figure["warn"])
+
+            recovery_at = due
+            cycle(connection, now=recovery_at, environ={}, registry=registry)
+            due, retries, _, _ = self._health_state("render")
+            self.assertEqual(retries, 0)
+            self.assertEqual(due, recovery_at + timedelta(seconds=300))
+        recovered = NotificationEvent.objects.get(pk=event.pk)
+        self.assertIsNotNone(recovered.cleared_at)
+        self.assertEqual(NotificationEvent.objects.filter(pk=event.pk).count(), 1)
+        self.assertEqual(recovered.title, "Render is Partial")
+        for kwargs in calls:
+            self.assertFalse({"datasets", "dataset", "only"} & set(kwargs))
+
+    def test_a_failed_poll_records_broken_on_cadence_and_does_not_retry_early(self):
+        self._only("render")
+        calls = []
+
+        def poll(credentials, settings, **kwargs):
+            calls.append(kwargs)
+            raise PollError("HTTP_401")
+
+        with patch.object(socket.socket, "connect", side_effect=AssertionError("unexpected dial-out")):
+            cycle(connection, now=self.now, environ={}, registry={"render": SimpleNamespace(poll=poll)})
+            event = self._open_health("render")
+            self.assertEqual(event.title, "Render is Broken")
+            self.assertEqual(event.detail_lines, [
+                "HTTP_401",
+                f"{render.DEPLOY_DATASET} (never staged)",
+                f"{render.SERVICE_DATASET} (never staged)",
+            ])
+            self.assertEqual(event.raised_at, self.now)
+            due, retries, _, error = self._health_state("render")
+            self.assertEqual(error, "HTTP_401")
+            self.assertEqual(retries, 0)
+            self.assertEqual(due, self.now + timedelta(seconds=300))
+            cycle(connection, now=self.now + timedelta(seconds=60), environ={}, registry={"render": SimpleNamespace(poll=poll)})
+            self.assertEqual(len(calls), 1)
+            self.assertIsNone(self._open_health("render").cleared_at)
+
+    def test_stale_coverage_records_broken_without_polling_again(self):
+        self._only("render", cadence=300)
+        calls = []
+
+        def poll(credentials, settings, **kwargs):
+            calls.append(kwargs)
+            return Outcome([
+                Record(render.SERVICE_DATASET, "srv", {"id": "srv"}),
+                Record(render.DEPLOY_DATASET, "dep", {"id": "dep"}),
+            ])
+
+        with connection.cursor() as cursor:
+            cursor.execute(
+                "SELECT timeout_seconds FROM collector_integration WHERE integration_key = 'render'",
+            )
+            timeout = cursor.fetchone()[0]
+        with patch.object(socket.socket, "connect", side_effect=AssertionError("unexpected dial-out")):
+            cycle(connection, now=self.now, environ={}, registry={"render": SimpleNamespace(poll=poll)})
+        with connection.cursor() as cursor:
+            cursor.execute("""
+                UPDATE facts_fact AS fact SET staged_at = %s
+                FROM facts_endpoint AS endpoint
+                WHERE endpoint.id = fact.endpoint_id AND endpoint.integration_key = 'render'
+            """, [self.now])
+            held = self.now + timedelta(hours=2)
+            cursor.execute(
+                "UPDATE collector_state SET due_at = %s WHERE integration_key = 'render'",
+                [held],
+            )
+        later = self.now + timedelta(seconds=300 + int(timeout)) + DISPATCH_INTERVAL + timedelta(seconds=1)
+        with patch.object(socket.socket, "connect", side_effect=AssertionError("unexpected dial-out")):
+            self.assertFalse(cycle(
+                connection, now=later, environ={}, registry={"render": SimpleNamespace(poll=poll)},
+            ))
+        self.assertEqual(len(calls), 1)
+        event = self._open_health("render")
+        self.assertEqual(event.title, "Render is Broken")
+        self.assertEqual(event.raised_at, later)
+        self.assertEqual(event.detail_lines, [
+            f"{render.DEPLOY_DATASET} (stale)",
+            f"{render.SERVICE_DATASET} (stale)",
+        ])
+        due, retries, _, _ = self._health_state("render")
+        self.assertEqual(due, held)
+        self.assertEqual(retries, 0)
+
+    def test_disabling_the_integration_clears_the_open_event(self):
+        self._only("render")
+        calls = []
+
+        def poll(credentials, settings, **kwargs):
+            calls.append(kwargs)
+            return Outcome([Record(render.SERVICE_DATASET, "srv", {"id": "srv"})])
+
+        with patch.object(socket.socket, "connect", side_effect=AssertionError("unexpected dial-out")):
+            cycle(connection, now=self.now, environ={}, registry={"render": SimpleNamespace(poll=poll)})
+            event = self._open_health("render")
+            with connection.cursor() as cursor:
+                cursor.execute("UPDATE collector_integration SET enabled = false WHERE integration_key = 'render'")
+                cursor.execute(
+                    "UPDATE collector_state SET due_at = %s WHERE integration_key = 'render'",
+                    [self.now - timedelta(seconds=1)],
+                )
+            self.assertFalse(cycle(
+                connection, now=self.now, environ={}, registry={"render": SimpleNamespace(poll=poll)},
+            ))
+        self.assertEqual(len(calls), 1)
+        event.refresh_from_db()
+        self.assertEqual(event.cleared_at, self.now)
+        self.assertEqual(NotificationEvent.objects.filter(pk=event.pk).count(), 1)
+        _, retries, _, _ = self._health_state("render")
+        self.assertEqual(retries, 1)
+
+    def test_a_throttle_wait_is_not_shortened_when_coverage_is_partial(self):
+        self._only("render")
+
+        def poll(credentials, settings, **kwargs):
+            return Outcome([Record(render.SERVICE_DATASET, "srv", {"id": "srv"})])
+
+        registry = {"render": SimpleNamespace(poll=poll)}
+        held = self.now + timedelta(seconds=900)
+        with patch.object(socket.socket, "connect", side_effect=AssertionError("unexpected dial-out")):
+            cycle(connection, now=self.now, environ={}, registry=registry)
+            with connection.cursor() as cursor:
+                cursor.execute("""
+                    UPDATE collector_state
+                    SET due_at = %s, throttle_streak = 1
+                    WHERE integration_key = 'render'
+                """, [held])
+            cycle(connection, now=self.now + timedelta(seconds=60), environ={}, registry=registry)
+        due, retries, streak, _ = self._health_state("render")
+        self.assertEqual(due, held)
+        self.assertEqual(retries, 1)
+        self.assertEqual(streak, 1)
+        self.assertEqual(self._open_health("render").title, "Render is Partial")
+
+    def _open_health(self, key):
+        return NotificationEvent.objects.get(
+            event_type=NotificationEvent.INTEGRATION_HEALTH, subtitle=key, cleared_at__isnull=True,
+        )
+
+    def _health_state(self, key):
+        with connection.cursor() as cursor:
+            cursor.execute("""
+                SELECT due_at, partial_retries, throttle_streak, last_error_class
+                FROM collector_state WHERE integration_key = %s
+            """, (key,))
+            return cursor.fetchone()
+
+
+def _settled_proxmox():
+    return Outcome([Record(dataset, "pve", {"name": "pve"}) for dataset in proxmox.DATASETS])
+
+
+class HealthGrantTests(SimpleTestCase):
+    def test_the_collector_can_write_the_health_event_and_its_log_line(self):
+        self.assertEqual(
+            relation_grants("notifications_notificationevent")["agora_collector"],
+            {"SELECT", "INSERT", "UPDATE"},
+        )
+        self.assertEqual(relation_grants("logs_logentry")["agora_collector"], {"SELECT", "INSERT"})
+        self.assertNotIn("agora_collector", relation_grants("notifications_notificationoptin"))
+        self.assertNotIn("agora_collector", relation_grants("tenancy_tenant"))
 
 
 class _Transport:

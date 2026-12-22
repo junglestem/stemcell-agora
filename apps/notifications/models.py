@@ -3,16 +3,18 @@ from django.utils import timezone
 
 
 class NotificationEvent(models.Model):
-    """One business event Agora raised (an order shipped, a shipping commitment missed, inventory running low), for one site. Agora's
-    events are business concerns; device and telemetry events are Canopy's (owner ruling on #48, Dec 9, 2026).
+    """One event Agora raised for a site. Orders and inventory are the first examples, not a closed list (owner ruling on #323).
+    Device and telemetry events stay in Canopy (owner ruling on #48).
 
-    The events panel reads these rows. Rows are written through `services.record_event` by whichever module raises the event, and are
-    never edited or deleted, except that an issue-type event (see ISSUE_TYPES) is cleared when its condition ends."""
+    The events panel reads these rows. Rows are written through `services.record_event` and are never edited or deleted, except
+    that an issue-type event (see ISSUE_TYPES) is cleared when its condition ends. Integration health is an issue type. It is shown
+    to anyone who can read the site, and it is not an opt-in."""
 
     ORDER_UPDATED, ORDER_SHIPPED, ORDER_BACKLOGGED = "order_updated", "order_shipped", "order_backlogged"
     ORDER_COMPLETE, ORDER_CONFIRMED = "order_complete", "order_confirmed"
     SHIPPING_COMMITMENT_MISSED, LOW_INVENTORY = "shipping_commitment_missed", "low_inventory"
-    TYPES = [
+    INTEGRATION_HEALTH = "integration_health"
+    SUBSCRIPTION_TYPES = [
         (ORDER_UPDATED, "Order updated"),
         (ORDER_SHIPPED, "Order shipped"),
         (ORDER_BACKLOGGED, "Order backlogged"),
@@ -21,8 +23,9 @@ class NotificationEvent(models.Model):
         (SHIPPING_COMMITMENT_MISSED, "Shipping commitment missed"),
         (LOW_INVENTORY, "Low inventory"),
     ]
+    TYPES = [*SUBSCRIPTION_TYPES, (INTEGRATION_HEALTH, "Integration health")]
     # Types that describe a condition that can end (raised, then cleared); the panel gives them a status pill. The rest are one-off facts.
-    ISSUE_TYPES = frozenset({ORDER_BACKLOGGED, SHIPPING_COMMITMENT_MISSED, LOW_INVENTORY})
+    ISSUE_TYPES = frozenset({ORDER_BACKLOGGED, SHIPPING_COMMITMENT_MISSED, LOW_INVENTORY, INTEGRATION_HEALTH})
 
     tenant = models.ForeignKey("tenancy.Tenant", on_delete=models.PROTECT, related_name="+")
     node = models.ForeignKey("tenancy.OrgNode", on_delete=models.PROTECT, related_name="+")  # the site it concerns; reach follows the org tree
@@ -66,7 +69,7 @@ class NotificationOptIn(models.Model):
 
     user = models.ForeignKey("accounts.User", on_delete=models.PROTECT, related_name="+")
     node = models.ForeignKey("tenancy.OrgNode", on_delete=models.PROTECT, related_name="+")
-    event_type = models.CharField(max_length=40, choices=NotificationEvent.TYPES)
+    event_type = models.CharField(max_length=40, choices=NotificationEvent.SUBSCRIPTION_TYPES)
     enabled = models.BooleanField(default=True)
     updated_at = models.DateTimeField(auto_now=True)
 

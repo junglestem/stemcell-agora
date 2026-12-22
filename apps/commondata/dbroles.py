@@ -92,6 +92,13 @@ def relation_grants(table):
     if table == "collector_integration":
         give("agora_app", *DML)
         give("agora_collector", "SELECT")
+    # The collector worker has no agora_app login. It records integration-health
+    # events and the matching admin-log line, and it clears the event in place.
+    # It does not create opt-ins and it does not delete either table.
+    if table == "notifications_notificationevent":
+        give("agora_collector", "SELECT", "INSERT", "UPDATE")
+    if table == "logs_logentry":
+        give("agora_collector", "SELECT", "INSERT")
     if table == "collector_credential":
         give("agora_app", "SELECT", "INSERT", "UPDATE")
         give("agora_collector", "SELECT", "INSERT", "DELETE")
@@ -198,6 +205,8 @@ def apply_grants(connection):
         for role, columns in COMMAND_UPDATES.items():
             cursor.execute(f"GRANT UPDATE ({', '.join(sorted(columns))}) ON public.control_command TO {role}")
         cursor.execute("GRANT SELECT (integration_key) ON collector_secret.oauth_token TO agora_app")
+        # The worker reads the integration's node only to attach the health event. Not the rest of the org row.
+        cursor.execute("GRANT SELECT (id, tenant_id) ON public.tenancy_orgnode TO agora_collector")
         # Keep ownership for DDL while stripping the owner's ordinary secret-read privileges.
         cursor.execute("REVOKE ALL ON TABLE collector_secret.oauth_token FROM agora_migrate")
         cursor.execute("REVOKE ALL ON SCHEMA collector_secret FROM agora_migrate")
@@ -320,6 +329,8 @@ def verify_columns(cursor, role, oid, key, table_privileges):
     expected = {(column, "UPDATE") for column in COMMAND_UPDATES.get(role, ())} if key == "control_command" else set()
     if key == "collector_secret.oauth_token" and role == "agora_app":
         expected.add(("integration_key", "SELECT"))
+    if key == "tenancy_orgnode" and role == "agora_collector":
+        expected.update({("id", "SELECT"), ("tenant_id", "SELECT")})
     require(actual == expected, f"Unexpected column ACL: {role} on {key}: {actual}")
 
 

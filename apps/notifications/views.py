@@ -62,7 +62,7 @@ def _event_table(request, panel, events):
             "body": "Business events are not available for this role.",
         }
         shown = []
-    elif not panel.subscribed:
+    elif not events and not panel.subscribed:
         empty = {
             "icon": "bell",
             "heading": "No site subscriptions.",
@@ -84,7 +84,10 @@ def _event_table(request, panel, events):
         choice = "all"
     return {
         "section_title": "Events",
-        "section_info": "Order and inventory events Agora has raised for sites you can read.",
+        "section_info": (
+            "Order and inventory events follow your site opt-ins. "
+            "Integration health events are shown for every site you can read."
+        ),
         "stats": [
             {"icon": "flag", "label": "Events", "value": len(shown)},
             {"icon": "warning", "label": "Open", "value": sum(1 for event in shown if event.is_issue_related and not event.is_cleared)},
@@ -129,7 +132,7 @@ def save_subscriptions(request):
         wanted_values = set(request.POST.getlist("sub"))
         try:
             for node in sites:
-                for key, _label in services.NotificationEvent.TYPES:
+                for key, _label in services.NotificationEvent.SUBSCRIPTION_TYPES:
                     wanted = f"{node.pk}:{key}" in wanted_values
                     if wanted != current.get((node.pk, key), False):
                         services.set_subscription(request.user, node, key, enabled=wanted)

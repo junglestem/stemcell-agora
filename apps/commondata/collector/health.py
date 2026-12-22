@@ -1,0 +1,92 @@
+"""Partial-coverage retry, and the integration-health event the collector records.
+
+A settled run that leaves only some configured datasets fresh is Partial. The next
+poll is pulled forward to one collector wake (``PARTIAL_RETRY_SECONDS``), which is
+sooner than the usual 300-second cadence and is not a 429 wait. The poll stays the
+integration's own poll: this module never hands the poller a shorter dataset list.
+After ``PARTIAL_RETRY_BOUND`` of those early polls have been scheduled, the row
+returns to its cadence and the open event stays open.
+
+Partial and Broken are written to the business-events panel through
+``apps.notifications.services``. The row is cleared, not deleted, when coverage
+earns Connected again or the integration is disabled. A 429 leaves ``due_at``
+where the throttle put it.
+"""
+from datetime import timedelta
+
+# One collector wake. ``dispatch.DISPATCH_INTERVAL`` is one minute, so a shorter
+# delay would not run any sooner. The wait actually used is the shorter of this
+# and the row's own cadence, so a faster row is never held back.
+PARTIAL_RETRY_SECONDS = 60
+PARTIAL_RETRY_BOUND = 3
+
+
+def reconcile_integration_health(connection, now):
+    """Record earned Partial or Broken coverage, and schedule a bounded early poll when it is Partial."""
+    from apps.commondata.capture_health import dataset_health
+    from apps.moab.services import INTEGRATION_NAMES
+    from apps.notifications.services import sync_integration_status
+
+    with connection.cursor() as cursor:
+        cursor.execute("SELECT integration_key FROM public.collector_integration WHERE enabled")
+        enabled = [row[0] for row in cursor.fetchall()]
+        coverage = dataset_health(cursor, enabled, now=now)
+        cursor.execute("""
+            SELECT i.integration_key, i.enabled, i.org_node_id::text, n.tenant_id::text,
+                   i.cadence_seconds, (s.integration_key IS NOT NULL),
+                   s.due_at, COALESCE(s.partial_retries, 0), COALESCE(s.throttle_streak, 0),
+                   COALESCE(s.last_error_class, '')
+            FROM public.collector_integration AS i
+            JOIN public.tenancy_orgnode AS n ON n.id = i.org_node_id
+            LEFT JOIN public.collector_state AS s ON s.integration_key = i.integration_key
+        """)
+        stored = cursor.fetchall()
+        for key, is_enabled, node_id, tenant_id, cadence, has_state, due_at, retries, streak, error_class in stored:
+            retries = int(retries or 0)
+            if not is_enabled:
+                status, detail = None, []
+                new_retries, new_due = retries, None
+            elif key not in coverage:
+                continue
+            else:
+                badge, issues, _latest = coverage[key]
+                status = badge["value"]
+                detail = list(issues)
+                if status == "Broken" and error_class:
+                    detail = [error_class, *detail]
+                new_retries, new_due = _retry_update(
+                    status, retries, due_at, int(streak or 0), int(cadence), now,
+                )
+            if has_state and (new_due is not None or new_retries != retries):
+                _store_retry(cursor, key, new_retries, new_due)
+            name = INTEGRATION_NAMES.get(key, key)
+            sync_integration_status(
+                tenant_id, node_id, key, name, status, detail, at=now, using=connection.alias,
+            )
+
+
+def _retry_update(status, retries, due_at, throttle_streak, cadence, now):
+    """The next partial-retry count and due time. ``None`` due means leave the row's clock alone."""
+    if status == "Connected":
+        return (0, None) if retries else (retries, None)
+    if status != "Partial" or throttle_streak:
+        return retries, None
+    wait = min(PARTIAL_RETRY_SECONDS, max(int(cadence), 0))
+    target = now + timedelta(seconds=wait)
+    # Already due, or due sooner than this retry: do not spend a bounded attempt, and do not delay the row.
+    if retries >= PARTIAL_RETRY_BOUND or due_at is None or due_at <= target:
+        return retries, None
+    return retries + 1, target
+
+
+def _store_retry(cursor, key, retries, due_at):
+    if due_at is None:
+        cursor.execute(
+            "UPDATE public.collector_state SET partial_retries = %s WHERE integration_key = %s",
+            (retries, key),
+        )
+        return
+    cursor.execute(
+        "UPDATE public.collector_state SET partial_retries = %s, due_at = %s WHERE integration_key = %s",
+        (retries, due_at, key),
+    )

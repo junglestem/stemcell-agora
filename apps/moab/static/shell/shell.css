@@ -47,6 +47,7 @@
 .ctx-tile[data-cat="doc"] { --ctx-fill:var(--sel-bg); --ctx-ink:var(--blue-ink); }
 .ctx-label { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }  /* a long name is cut with an ellipsis; the tile's title carries the whole of it */
 #context-tiles .ctx-x { position:absolute; top:50%; right:.35rem; width:1.4rem; height:1.4rem; translate:0 -50%; }
+#context-tiles .ctx-x > span { translate:0 -4.5px; }  /* Center the painted × inside the existing hit area. */
 .status { max-width:56rem; margin:0 auto .9rem; min-height:1.2rem; padding:0 .4rem; font-size:var(--type-12); line-height:var(--leading-12); color:var(--muted); }  /* #293: .9rem (14.4px, the mobile dock's bottom padding) of air between the status line and the top of the composer box, for every status message and in every display theme and width; spacing only */
 .status.ok { color:var(--dt-accent); }  /* #279: a confirmation ("Thanks, recorded.", "Pin removed.") is the theme's accent, not the semantic --ok green; warn and bad keep their suite tokens (they say something is wrong) */
 .status.warn { color:var(--warn); } .status.bad { color:var(--danger); }

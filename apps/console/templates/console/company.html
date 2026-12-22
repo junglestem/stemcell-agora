@@ -1,5 +1,7 @@
 {% extends "console/base.html" %}
+{% load static %}
 {% block title %}{{ company.name }} · Companies{% endblock %}
+{% block head %}<script src="{% static 'console/company-logos.js' %}" defer></script>{% endblock %}
 {% block content %}
 <h1>{{ company.name }}</h1>
 <p class="muted">Tenant company</p>
@@ -16,4 +18,5 @@
 <div id="company-logos">
   {% include "console/_company_logos.html" %}
 </div>
+<p id="company-logo-pending" class="muted" role="status" hidden></p>
 {% endblock %}

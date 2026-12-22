@@ -85,6 +85,10 @@ class LogoThemeTests(TestCase):
         self.assertContains(page, 'hx-target="#company-logos"')
         self.assertContains(page, 'hx-trigger="change"')
         self.assertContains(page, 'hx-swap="innerHTML"')
+        self.assertContains(page, 'hx-sync="#company-logos:queue all"')
+        self.assertNotContains(page, 'hx-sync="#company-logos:drop"')
+        self.assertContains(page, 'id="company-logo-pending"')
+        self.assertContains(page, "console/company-logos.js")
         self.assertNotContains(page, "Save logos")
         self.assertNotContains(page, 'name="remove"')
         ignored = self.olive.post(self.record, {"dark": SimpleUploadedFile("white.png", white)})
@@ -467,6 +471,83 @@ class LogoThemeBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
                 expect(page.get_by_role("button", name="Save logos")).to_have_count(0)
             finally:
                 browser.close()
+
+    def test_a_second_slot_action_during_a_slow_upload_is_applied(self):
+        """A dark-mode choice or remove while the light-mode post is held is sent after it, not dropped."""
+        from playwright.sync_api import expect, sync_playwright
+
+        world = testkit.World()
+        self.client.force_login(world.olive)
+        session = self.client.cookies[settings.SESSION_COOKIE_NAME]
+        light = png((255, 255, 255, 255), width=400, height=100)
+        dark = png((8, 8, 8, 255), width=8, height=8)
+        replaced = png((20, 80, 180, 255), width=400, height=100)
+        state = {"hold_light": True, "held": []}
+        posts = []
+
+        def route_logo(route):
+            request = route.request
+            if request.method == "POST" and "/logo/" in request.url:
+                posts.append(request.url.split("?")[0])
+            if state["hold_light"] and request.method == "POST" and request.url.rstrip("/").endswith("/logo/light"):
+                state["held"].append(route)
+                return
+            route.continue_()
+
+        def wait_held(page, count):
+            waited = 0
+            while len(state["held"]) < count and waited < 3000:
+                page.wait_for_timeout(50)
+                waited += 50
+            return len(state["held"])
+
+        def release(route):
+            response = route.fetch()
+            route.fulfill(response=response)
+            self.assertLess(response.status, 400)
+
+        with sync_playwright() as playwright:
+            browser = playwright.chromium.launch(executable_path=which("google-chrome"), args=["--no-sandbox"])
+            try:
+                page = browser.new_page()
+                page.context.add_cookies([{"name": session.key, "value": session.value, "url": self.live_server_url}])
+                page.route("**/logo/**", route_logo)
+                page.goto(f"{self.live_server_url}/organizations/companies/{world.acme_root.pk}/")
+                page.evaluate("() => { window.__logoSlot = 1 }")
+                pending = page.locator("#company-logo-pending")
+                page.locator("#logo-slot-light input[type=file]").set_input_files({
+                    "name": "light.png", "mimeType": "image/png", "buffer": light,
+                })
+                self.assertEqual(wait_held(page, 1), 1)
+                page.locator("#logo-slot-dark input[type=file]").set_input_files({
+                    "name": "dark.png", "mimeType": "image/png", "buffer": dark,
+                })
+                expect(pending).to_have_text("Dark-mode logo is waiting to upload.")
+                self.assertEqual(posts, [f"{self.live_server_url}/organizations/companies/{world.acme_root.pk}/logo/light/"])
+                release(state["held"][0])
+                expect(page.locator("#logo-slot-light .company-logo-preview img")).to_be_visible()
+                expect(page.locator("#logo-slot-dark .company-logo-preview img")).to_be_visible()
+                expect(pending).to_be_hidden()
+                dark_url = f"{self.live_server_url}/organizations/companies/{world.acme_root.pk}/logo/dark/"
+                self.assertEqual(posts.count(dark_url), 1)
+                page.locator("#logo-slot-light input[type=file]").set_input_files({
+                    "name": "replaced.png", "mimeType": "image/png", "buffer": replaced,
+                })
+                self.assertEqual(wait_held(page, 2), 2)
+                page.locator("#logo-slot-dark .ctx-x").click()
+                expect(pending).to_have_text("Dark-mode logo is waiting to be removed.")
+                self.assertFalse(any(url.rstrip("/").endswith("/logo/dark/remove") for url in posts))
+                release(state["held"][1])
+                expect(page.locator("#logo-slot-dark .company-logo-preview")).to_have_count(0)
+                expect(page.locator("#logo-slot-light .company-logo-preview img")).to_be_visible()
+                expect(pending).to_be_hidden()
+                self.assertEqual(sum(url.rstrip("/").endswith("/logo/dark/remove") for url in posts), 1)
+                self.assertEqual(page.evaluate("() => window.__logoSlot"), 1)
+            finally:
+                browser.close()
+        stored = TenantLogo.objects.get(tenant=world.acme)
+        self.assertEqual(bytes(stored.content), replaced)
+        self.assertEqual(bytes(stored.dark_content), b"")
 
     def _compare_rendered_pair(self, use_brand_logo):
         """jungleSTEM and Logo share rendered Plaid geometry. A different logo changes color only."""

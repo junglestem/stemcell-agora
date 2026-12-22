@@ -1,0 +1,132 @@
+// A second slot action during an upload is kept and sent after the swap.
+// htmx's own queue reads the form again when the first response lands, and that
+// swap has already removed the form, so the file or the remove would be lost.
+(function () {
+    if (document.documentElement.dataset.logoSlotQueue) return;
+    document.documentElement.dataset.logoSlotQueue = "1";
+
+    const waiting = [];
+    const finished = new WeakSet();
+    let inflight = 0;
+    let replayOnSettle = false;
+
+    function region() {
+        return document.getElementById("company-logos");
+    }
+
+    function logoForm(elt) {
+        const form = elt && elt.closest ? elt.closest("form") : null;
+        const home = region();
+        if (!form || !home || !home.contains(form)) return null;
+        return form;
+    }
+
+    function isLogoEvent(event) {
+        const target = event.detail && event.detail.target;
+        if (target && target.id === "company-logos") return true;
+        return Boolean(logoForm(event.detail && event.detail.elt));
+    }
+
+    function snapshot(form) {
+        const slot = form.closest("[id^='logo-slot-']");
+        const mode = slot ? slot.id.slice("logo-slot-".length) : "logo";
+        const input = form.querySelector("input[type=file]");
+        const file = input && input.files ? input.files[0] : null;
+        return {
+            slot: slot ? slot.id : "",
+            label: mode.charAt(0).toUpperCase() + mode.slice(1) + "-mode logo",
+            file: file || null,
+            remove: !input,
+        };
+    }
+
+    function renderStatus() {
+        const node = document.getElementById("company-logo-pending");
+        if (!node) return;
+        if (waiting.length === 0) {
+            node.hidden = true;
+            node.textContent = "";
+            return;
+        }
+        node.hidden = false;
+        node.textContent = waiting.map(function (item) {
+            return item.label + (item.remove ? " is waiting to be removed." : " is waiting to upload.");
+        }).join(" ");
+    }
+
+    function replayNext() {
+        const item = waiting.shift();
+        const home = region();
+        const slot = item && item.slot && home ? home.querySelector("#" + CSS.escape(item.slot)) : null;
+        if (item && item.remove) {
+            const button = slot && slot.querySelector(".ctx-x");
+            if (!button) {
+                replayNext();
+                return;
+            }
+            renderStatus();
+            button.click();
+            return;
+        }
+        const input = slot && slot.querySelector("input[type=file]");
+        if (!item || !input || !item.file) {
+            if (waiting.length) replayNext();
+            else renderStatus();
+            return;
+        }
+        renderStatus();
+        const transfer = new DataTransfer();
+        transfer.items.add(item.file);
+        input.files = transfer.files;
+        input.dispatchEvent(new Event("change", {bubbles: true}));
+    }
+
+    document.addEventListener("htmx:confirm", function (event) {
+        const form = logoForm(event.detail.elt);
+        if (!form || inflight === 0) return;
+        const item = snapshot(form);
+        if (!item.slot || (!item.remove && !item.file)) return;
+        event.preventDefault();
+        const prior = waiting.findIndex(function (queued) { return queued.slot === item.slot; });
+        if (prior !== -1) waiting.splice(prior, 1);
+        waiting.push(item);
+        renderStatus();
+    });
+
+    document.addEventListener("htmx:beforeRequest", function (event) {
+        if (!isLogoEvent(event)) return;
+        inflight += 1;
+        const home = region();
+        if (home) home.setAttribute("aria-busy", "true");
+    });
+
+    document.addEventListener("htmx:afterRequest", function (event) {
+        const xhr = event.detail && event.detail.xhr;
+        if (!xhr || finished.has(xhr) || !isLogoEvent(event)) return;
+        finished.add(xhr);
+        inflight = Math.max(0, inflight - 1);
+        if (inflight > 0) return;
+        const home = region();
+        if (home) home.removeAttribute("aria-busy");
+        if (!waiting.length) {
+            renderStatus();
+            return;
+        }
+        // The swap binds the new file input on settle, after this event. Replay then.
+        replayOnSettle = true;
+        setTimeout(function () {
+            if (!replayOnSettle) return;
+            replayOnSettle = false;
+            replayNext();
+        }, 50);
+    });
+
+    document.addEventListener("htmx:afterSettle", function (event) {
+        if (!replayOnSettle) return;
+        const home = region();
+        const elt = event.target;
+        if (!home || (elt !== home && !home.contains(elt))) return;
+        replayOnSettle = false;
+        replayNext();
+    });
+})();

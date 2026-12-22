@@ -288,7 +288,8 @@ def _generate(question: str, key, scope: Scope, *, correction: str = "", previou
     question = question.strip()[:MAX_QUESTION]
     if not question:
         return refuse(integration, "Ask a question about " + ("these integrations' data." if many else "this integration's data."), integrations=selected)
-    if not composer.configured():
+    model = composer.model_for_integration(None if many else integration.key)
+    if not composer.configured(model):
         return refuse(integration, "The composer is not configured on this deployment, so a dashboard cannot be generated.", integrations=selected, outcome="unavailable")
     manifest = registry.manifest_for(scope, surface="integration")
     if many:
@@ -308,7 +309,7 @@ def _generate(question: str, key, scope: Scope, *, correction: str = "", previou
     completion_options = {"max_tokens": ASSISTED_OUTPUT_TOKENS} if assisted else {}
     while attempts < ATTEMPTS:
         try:
-            completion = composer.complete(messages, **completion_options)  # no tools are offered: the model can only answer in text
+            completion = composer.complete(messages, model=model, **completion_options)  # no tools are offered: the model can only answer in text
         except composer.ProviderError as exc:
             logger.warning("integrations: the model provider did not answer (%s, %s)", exc.detail, exc.cause)
             return refuse(integration, "The model did not answer. Try again shortly.", usage=usage, integrations=selected, outcome="unavailable")

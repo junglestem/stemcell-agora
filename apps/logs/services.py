@@ -17,16 +17,25 @@ RETENTION_MONTHS = 12  # how long entries are kept
 KINDS = frozenset(k for k, _ in LogEntry.KINDS)
 
 
-def record(tenant, kind, summary, *, node=None, subject="", actor=None, detail=None, at=None) -> LogEntry:
-    """Append one entry. Call it in the transaction that makes the change it describes."""
+def record(tenant, kind, summary, *, node=None, subject="", actor=None, detail=None, at=None, using=None) -> LogEntry:
+    """Append one entry. Call it in the transaction that makes the change it describes.
+
+    ``using`` writes on that database alias. The collector worker passes its own login, which has no
+    Agora app connection. Callers that omit it keep the routed connection.
+    """
     if kind not in KINDS:
         raise ValueError(f"unknown log kind: {kind!r}")
     if node is not None and node.tenant_id != tenant.pk:
         raise ValueError("the node is not in the tenant")
-    return LogEntry.objects.create(
-        tenant=tenant, node=node, kind=kind, summary=str(summary)[:300], subject=str(subject)[:200], actor=actor,
+    fields = dict(
+        kind=kind, summary=str(summary)[:300], subject=str(subject)[:200], actor=actor,
         actor_email=getattr(actor, "email", "") or "", detail=detail or {}, at=at or timezone.now(),
     )
+    if using:
+        return LogEntry.objects.using(using).create(
+            tenant_id=tenant.pk, node_id=None if node is None else node.pk, **fields,
+        )
+    return LogEntry.objects.create(tenant=tenant, node=node, **fields)
 
 
 def can_view(actor, tenant) -> bool:

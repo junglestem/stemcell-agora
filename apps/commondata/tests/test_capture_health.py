@@ -469,7 +469,7 @@ class CaptureSignalTests(TestCase):
         ])
         self.assertEqual([item["slug"] for item in github["figures"]], [
             "captures", "changes", "records", "history", "ratio", "latency",
-            "dittos", "volatile", "staging", "failures", "success",
+            "dittos", "volatile", "staging", "failures", "success", "partial_retry",
         ])
         self.assertEqual(_figure(github, "ratio")["value"], "10.0")
         self.assertEqual(github["figures"][5]["slug"], "latency")

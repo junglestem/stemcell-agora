@@ -19,6 +19,7 @@ from django.conf import settings
 from django.core.exceptions import PermissionDenied
 from django.db import connections, transaction
 
+from apps.commondata.collector.health import PARTIAL_RETRY_BOUND
 from apps.core.services import utcnow
 
 logger = logging.getLogger(__name__)
@@ -36,12 +37,15 @@ CAPTURE_MODE_NOTE = (
     "retention, does not change that reading. It changes when a later settled run inserts data. "
     "API status checks which configured datasets staged during the last polling interval, "
     "one collector wake, and the poll timeout. "
-    "Consecutive failures and last success are the collector's own state."
+    "Consecutive failures and last success are the collector's own state. "
+    "Partial retry is the early poll after a settled run staged only part of the configured "
+    "datasets. It stops at its bound. A 429 wait is a different clock."
 )
 CAPTURE_TOTALS_NOTE = (
     "Totals of the collector's staged snapshot. Staged-read latency is the latest sample, not a sum. "
     "Staging nothing counts enabled integrations in that state. Consecutive failures are a sum. "
     "Last success is the latest time. Dedup counters stay not active until the capture engine is running. "
+    "Partial retries counts integrations the collector is re-polling early after partial coverage. "
     "Nothing here changes capture."
 )
 _KEY = re.compile(r"[a-z][a-z0-9_]{0,63}")
@@ -163,7 +167,8 @@ def list_capture_health():
                    s.staged_observations,
                    s.read_latency_ms, s.read_measured_at, s.dedup_active, s.dittos, s.volatile_fields,
                    (state.integration_key IS NOT NULL),
-                   state.consecutive_failures, state.last_success_at, state.last_error_class
+                   state.consecutive_failures, state.last_success_at, state.last_error_class,
+                   COALESCE(state.partial_retries, 0)
             FROM public.collector_integration AS i
             LEFT JOIN public.collector_capture_stat AS s ON s.integration_key = i.integration_key
             LEFT JOIN public.collector_state AS state ON state.integration_key = i.integration_key
@@ -174,7 +179,7 @@ def list_capture_health():
     return [_present(row, INTEGRATION_NAMES, coverage.get(row[0])) for row in stored]
 
 
-def dataset_health(cursor, keys):
+def dataset_health(cursor, keys, *, now=None):
     """Read coverage for the same integration rows used by both health surfaces.
 
     Facts from one staging transaction share a staging time. A failed record in
@@ -200,7 +205,7 @@ def dataset_health(cursor, keys):
         WHERE i.enabled AND i.integration_key = ANY(%s)
     """, (list(keys),))
     configurations = cursor.fetchall()
-    now = utcnow()
+    now = now or utcnow()
     expected = {}
     failure_markers = {}
     requested = []
@@ -310,6 +315,7 @@ def capture_totals(rows):
             _staging_total(measured, rows),
             _failures_total(rows),
             _success_total(rows),
+            _partial_retry_total(rows),
         ],
     }
 
@@ -379,7 +385,7 @@ def _present(row, names, coverage):
     (key, enabled, mode, pinned, set_by, set_kind, set_at, reason,
      measured_at, captures, changes, records, history, staged_observations,
      latency_ms, latency_at, dedup_active, dittos, volatile,
-     has_state, failures, last_success, error_class) = row
+     has_state, failures, last_success, error_class, partial_retries) = row
     measured = measured_at is not None
     dedup_active = bool(dedup_active)
     has_state = bool(has_state)
@@ -415,6 +421,7 @@ def _present(row, names, coverage):
         "failures_n": None if not has_state else int(failures or 0),
         "error_class": error_class or "",
         "last_success_at": last_success if has_state else None,
+        "partial_retries": int(partial_retries or 0),
         "badges": _status_badges(mode, badge, measured, records, history),
         "dataset_issues": issues,
         "latest_capture_at": latest_capture_at,
@@ -430,6 +437,7 @@ def _present(row, names, coverage):
             _figure("staging", "Staging", staging[0], staging[1], warn=staging[2]),
             _figure("failures", "Consecutive failures", failure[0], failure[1], warn=failure[2]),
             _figure("success", "Last success", success[0], success[1], when=success[2]),
+            _partial_retry_figure(partial_retries),
         ],
     }
 
@@ -507,6 +515,21 @@ def _failures_total(rows):
     if len(classes) == 1:
         text = f"{text} · {next(iter(classes))}"
     return _figure("failures", "Consecutive failures", text, False, warn=total > 0)
+
+
+def _partial_retry_figure(retries):
+    """The bounded early poll. Zero reads as not retrying. The bound reads as stopped."""
+    count = int(retries or 0)
+    if count <= 0:
+        return _figure("partial_retry", "Partial retry", "Not retrying", True)
+    if count >= PARTIAL_RETRY_BOUND:
+        return _figure("partial_retry", "Partial retry", f"Stopped at {PARTIAL_RETRY_BOUND}", False, warn=True)
+    return _figure("partial_retry", "Partial retry", f"{count} of {PARTIAL_RETRY_BOUND}", False, warn=True)
+
+
+def _partial_retry_total(rows):
+    count = sum(1 for row in rows if (row.get("partial_retries") or 0) > 0)
+    return _figure("partial_retry", "Partial retries", f"{count:,}", count == 0, warn=count > 0)
 
 
 def _success_total(rows):

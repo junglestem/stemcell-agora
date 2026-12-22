@@ -1,18 +1,18 @@
-"""Notifications' seam: raise a business event, clear it, subscribe to sites, and read the events a viewer has asked for.
+"""Notifications' seam: raise an event, clear it, subscribe to sites, and read the events a viewer may see.
 
-Domain: Agora raises and delivers BUSINESS events only (order updated, shipped, backlogged, complete, confirmed, shipping commitment
-missed, low inventory). Device and telemetry notifications belong to Canopy (owner addendum 3 on #48), so an event type outside the
-business list is refused here.
+Orders and inventory are the first event kinds. Integration health is recorded here too (owner ruling on #323): the panel shows it
+to anyone who can read the event's org node, with no opt-in and no delivery channel. Device and telemetry stay in Canopy (owner
+addendum 3 on #48), so a type outside this list is refused.
 
-Delivery follows three things, all of which must hold: reach (the viewer can read the site: `data.view` there, inheritance and the
-tenant-wide read of tenant accounts included) and an opt-in subscription for that site and type that is switched on. There is no master
-switch: device-level notification control is the person's own. Subscriptions are per SITE, at the user's own level, and are never
-inherited from a company or the root. Every raised or cleared event also leaves a line in the admin logs (apps.logs).
+Order and inventory delivery still needs reach (`data.view` on the site, inheritance and the tenant-wide read of tenant accounts
+included) and a switched-on opt-in for that site and type. Subscriptions are per SITE, at the user's own level, and are never
+inherited. Every raised or cleared event also leaves a line in the admin logs (apps.logs).
 """
+from types import SimpleNamespace
 from typing import NamedTuple
 
 from django.conf import settings
-from django.db import transaction
+from django.db import connections, transaction
 from django.db.models import Q
 from django.utils import timezone
 
@@ -24,20 +24,38 @@ from .models import NotificationEvent, NotificationOptIn
 
 PANEL_LIMIT = 25
 TYPES = frozenset(k for k, _ in NotificationEvent.TYPES)
+# Shown for every readable node. Not an opt-in, and not a delivery channel.
+AUTO_TYPES = frozenset({NotificationEvent.INTEGRATION_HEALTH})
+SUBSCRIPTION_TYPES = frozenset(k for k, _ in NotificationEvent.SUBSCRIPTION_TYPES)
 
 
-def record_event(tenant, node, event_type, title, *, subtitle="", description="", detail_lines=(), raised_at=None) -> NotificationEvent:
+def _writable_alias():
+    """The Agora login. The collector worker has only the collector login, so a write from that process uses it."""
+    alias = settings.AGORA_DB_ALIAS
+    if alias in connections:
+        engine = connections[alias].settings_dict.get("ENGINE", "")
+        if engine and not engine.endswith("dummy"):
+            return alias
+    if "agora_collector" in connections:
+        engine = connections["agora_collector"].settings_dict.get("ENGINE", "")
+        if engine and not engine.endswith("dummy"):
+            return "agora_collector"
+    return alias
+
+
+def record_event(tenant, node, event_type, title, *, subtitle="", description="", detail_lines=(), raised_at=None, using=None) -> NotificationEvent:
     """Raise an event for a site of the tenant. The raising module owns the wording; this only stores it."""
     if event_type not in TYPES:
         raise ValueError(f"unknown event type: {event_type!r}")
     if node.tenant_id != tenant.pk:
         raise ValueError("the node is not in the tenant")
-    event = NotificationEvent.objects.create(
-        tenant=tenant, node=node, event_type=event_type, title=title, subtitle=subtitle, description=description,
+    alias = using or _writable_alias()
+    event = NotificationEvent.objects.using(alias).create(
+        tenant_id=tenant.pk, node_id=node.pk, event_type=event_type, title=title, subtitle=subtitle, description=description,
         detail_lines=[str(line) for line in detail_lines], raised_at=raised_at or timezone.now(),
     )
     logs.record(tenant, logs.LogEntry.NOTIFICATION, f"{event.get_event_type_display()}: {title}", node=node, subject=subtitle, at=event.raised_at,
-                detail={"event": event.pk, "type": event_type})
+                detail={"event": event.pk, "type": event_type}, using=alias)
     return event
 
 
@@ -48,9 +66,52 @@ def clear_event(event: NotificationEvent, *, at=None) -> NotificationEvent:
     if event.cleared_at is None:
         event.cleared_at = at or timezone.now()
         event.save(update_fields=["cleared_at"])
-        logs.record(event.tenant, logs.LogEntry.NOTIFICATION, f"Cleared: {event.get_event_type_display()}: {event.title}", node=event.node,
-                    subject=event.subtitle, at=event.cleared_at, detail={"event": event.pk, "type": event.event_type, "cleared": True})
+        # Ids only. Loading the tenant or the node would read tables the collector login cannot see.
+        tenant = SimpleNamespace(pk=event.tenant_id)
+        node = SimpleNamespace(pk=event.node_id, tenant_id=event.tenant_id)
+        logs.record(tenant, logs.LogEntry.NOTIFICATION, f"Cleared: {event.get_event_type_display()}: {event.title}", node=node,
+                    subject=event.subtitle, at=event.cleared_at, detail={"event": event.pk, "type": event.event_type, "cleared": True},
+                    using=event._state.db or None)
     return event
+
+
+def sync_integration_status(tenant_id, node_id, integration_key, integration_name, status, detail_lines, *, at, using):
+    """Keep one open integration-health row matched to the earned status.
+
+    Partial and Broken stay open while that condition holds. A later poll can name a
+    different error class or a different set of datasets without ending the episode:
+    the open row and the time the state began stay, and the detail lines are brought
+    up to date. Any other status clears the open row. The row is kept.
+    ``using`` is the caller's database alias. The collector worker passes its own connection.
+    """
+    alias = using or _writable_alias()
+    key = str(integration_key)
+    lines = [str(line) for line in detail_lines]
+    title = f"{integration_name} is {status}" if status in ("Partial", "Broken") else ""
+    open_events = list(NotificationEvent.objects.using(alias).filter(
+        tenant_id=tenant_id, event_type=NotificationEvent.INTEGRATION_HEALTH, subtitle=key, cleared_at__isnull=True,
+    ))
+    if status not in ("Partial", "Broken"):
+        for event in open_events:
+            clear_event(event, at=at)
+        return None
+    kept = None
+    for event in open_events:
+        same = str(event.node_id) == str(node_id) and event.title == title
+        if same and kept is None:
+            kept = event
+        else:
+            clear_event(event, at=at)
+    if kept is None:
+        tenant = SimpleNamespace(pk=tenant_id)
+        node = SimpleNamespace(pk=node_id, tenant_id=tenant_id)
+        return record_event(
+            tenant, node, NotificationEvent.INTEGRATION_HEALTH, title, subtitle=key, detail_lines=lines, raised_at=at, using=alias,
+        )
+    if list(kept.detail_lines) != lines:
+        kept.detail_lines = lines
+        kept.save(update_fields=["detail_lines"])
+    return kept
 
 
 class Panel(NamedTuple):
@@ -66,16 +127,16 @@ def events_for(actor, tenant, *, limit=PANEL_LIMIT, since=None) -> Panel:
     readable = {n.pk for n in access.readable_nodes(actor, tenant)}
     if not readable:
         return Panel(False, False, [])
-    pairs = {(node_id, kind) for node_id, kind in _enabled(actor) if node_id in readable}
-    if not pairs:
-        return Panel(True, False, [])
+    pairs = {(node_id, kind) for node_id, kind in _enabled(actor) if node_id in readable and kind in SUBSCRIPTION_TYPES}
     wanted = Q()
     for node_id, kind in pairs:
         wanted |= Q(node_id=node_id, event_type=kind)
-    found = NotificationEvent.objects.filter(wanted, tenant=tenant)
+    # Integration health is shown for every node the viewer can already read. Order and inventory stay on the opt-in.
+    auto = Q(node_id__in=readable, event_type__in=AUTO_TYPES)
+    found = NotificationEvent.objects.filter(wanted | auto, tenant=tenant) if pairs else NotificationEvent.objects.filter(auto, tenant=tenant)
     if since is not None:
         found = found.filter(raised_at__gte=since)
-    return Panel(True, True, list(found[:limit]))
+    return Panel(True, bool(pairs), list(found[:limit]))
 
 
 def _enabled(user):
@@ -96,7 +157,9 @@ def subscribable_sites(user, tenant) -> list:
 @transaction.atomic(using=settings.AGORA_DB_ALIAS)
 def set_subscription(user, node, event_type: str, *, enabled: bool) -> NotificationOptIn:
     """Opt in (or switch an existing opt-in on or off) for one site and one business event type, for yourself. Needs read access to the site."""
-    if event_type not in TYPES:
+    if event_type in AUTO_TYPES:
+        raise SubscriptionError("Integration health is shown for every site you can read.")
+    if event_type not in SUBSCRIPTION_TYPES:
         raise SubscriptionError("That is not a business notification Agora raises.")
     node = tenancy.get_node(node.pk)
     if node is None or node.kind != tenancy.OrgNode.SITE or not node.is_active:
@@ -115,6 +178,8 @@ def subscriptions_of(user, tenant) -> dict:
 def recipients(event: NotificationEvent) -> list:
     """Who an event reaches now: active people with that site and type switched on and the site still readable. For the
     delivery channel (the mail relay is separate work) and for tests."""
+    if event.event_type in AUTO_TYPES:
+        return []
     out = []
     subs = NotificationOptIn.objects.filter(node=event.node, event_type=event.event_type, enabled=True, user__is_active=True).select_related("user")
     for sub in subs:

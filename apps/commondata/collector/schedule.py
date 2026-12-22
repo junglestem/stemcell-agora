@@ -14,6 +14,11 @@ not lengthen the first wait. Time already spent in the poll does not come out of
 hint. ``rate_limit_per_minute``, when set, is the minimum gap between requests inside the cycle.
 Requests stay serial. ``concurrency_limit`` is a ceiling the poll already meets by doing one
 request at a time; it is not a fan-out.
+
+A settled run whose coverage is only partial is a different wait. The row is pulled
+forward by one collector wake, up to a fixed bound, and then left on its cadence.
+That retry polls the integration the same way the cadence does. It does not shorten
+the 429 wait and it does not narrow the datasets the poller fetches.
 """
 import inspect
 import json
@@ -25,6 +30,7 @@ from psycopg.types.json import Jsonb
 
 from apps.commondata.capture_health import refresh_capture_stats
 from apps.commondata.collector import vault
+from apps.commondata.collector.health import reconcile_integration_health
 from apps.commondata.collector.errors import NotConfigured, PollError
 from apps.commondata.collector.http import Http
 from apps.commondata.collector.pollers.qbo_auth import CLIENT_ENV, KEY_ENV
@@ -106,6 +112,15 @@ def cycle(connection, *, now, environ, registry, transport=None, sleep=None, pro
     except Exception as exc:
         if log:
             log(f"collector capture stats failed {type(exc).__name__}")
+    try:
+        reconcile_integration_health(connection, now)
+    except Exception as exc:
+        # A bookkeeping failure must not drop the rest of the tick. Tests pass no log
+        # and see the traceback; the worker logs the type and tries again next wake.
+        if log:
+            log(f"collector health events failed {type(exc).__name__}")
+        else:
+            raise
     return attempted
 
 

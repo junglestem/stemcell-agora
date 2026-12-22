@@ -41,7 +41,7 @@ class PanelBase(TestCase):
         self.at_south = services.record_event(w.acme, self.south, E.LOW_INVENTORY, "Low inventory: resin 40", description="Below the reorder point.")
 
     def subscribe(self, user, node, *types, enabled=True):
-        for kind in types or [k for k, _ in E.TYPES]:
+        for kind in types or [k for k, _ in E.SUBSCRIPTION_TYPES]:
             services.set_subscription(user, node, kind, enabled=enabled)
 
 
@@ -138,6 +138,37 @@ class PanelContentTests(PanelBase):
         self.assertIn('class="stat-table"', route_body)
         self.assertIn("0 Routes", route_body)
         self.assertIn("No routes", route_body)
+
+    def test_integration_health_shows_for_a_reader_without_an_opt_in_and_clears_in_place(self):
+        services.record_event(
+            self.w.acme, self.north, E.INTEGRATION_HEALTH, "Render is Partial",
+            subtitle="render", detail_lines=["deploy (never staged)"],
+        )
+        services.record_event(
+            self.w.acme, self.dock, E.INTEGRATION_HEALTH, "Square is Broken",
+            subtitle="square", detail_lines=["HTTP_401"],
+        )
+        body = signed_in("ann@acme.example").get(PANEL).content.decode()
+        self.assertIn("Integration health events are shown for every site you can read.", body)
+        self.assertIn("Integration health", body)
+        self.assertIn("Render is Partial", body)
+        self.assertIn("deploy (never staged)", body)
+        self.assertIn("Square is Broken", body)
+        self.assertIn(">Open</span>", body)
+        self.assertNotIn("Order SO-1042", body)
+        hidden = signed_in("wes@acme.example").get(PANEL).content.decode()
+        self.assertIn("Events unavailable", hidden)
+        self.assertNotIn("Render is Partial", hidden)
+        client = signed_in("cli@eagle.example").get(PANEL).content.decode()
+        self.assertIn("Square is Broken", client)
+        self.assertNotIn("Render is Partial", client)
+        self.assertNotIn("Order SO-1042", client)
+        event = E.objects.get(subtitle="render")
+        services.clear_event(event)
+        cleared = signed_in("ann@acme.example").get(PANEL).content.decode()
+        row = cleared[cleared.index("Render is Partial"):cleared.index("</tr>", cleared.index("Render is Partial"))]
+        self.assertIn(">Cleared</span>", row)
+        self.assertIn("Render is Partial", row)
 
     def test_a_client_user_sees_only_their_own_sites_events(self):
         services.record_event(self.w.acme, self.dock, E.ORDER_SHIPPED, "Order SO-2001 shipped to Eagle")

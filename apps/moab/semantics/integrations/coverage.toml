@@ -3,11 +3,6 @@
 # later, no_public_docs, auth_walled, or docs_too_thin.
 
 [[gap]]
-integration = "analytics"
-status = "later"
-reason = "The Google Analytics Data API reference is public. Prepare this pack by the GitHub pattern."
-
-[[gap]]
 integration = "cpanel"
 status = "later"
 reason = "The cPanel UAPI reference is public. Prepare this pack by the GitHub pattern."

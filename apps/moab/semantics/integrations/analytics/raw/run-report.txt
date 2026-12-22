@@ -1,0 +1,319 @@
+{
+  "method": {
+    "description": "Returns a customized report of your Google Analytics event data. Reports contain statistics derived from data collected by the Google Analytics tracking code. The data returned from the API is as a table with columns for the requested dimensions and metrics. Metrics are individual measurements of user activity on your property, such as active users or event count. Dimensions break down metrics across some common criteria, such as country or event name. For a guide to constructing requests & understanding responses, see [Creating a Report](https://developers.google.com/analytics/devguides/reporting/data/v1/basics).",
+    "id": "analyticsdata.properties.runReport",
+    "parameters": {
+      "property": {
+        "location": "path",
+        "type": "string",
+        "pattern": "^properties/[^/]+$",
+        "required": true,
+        "description": "A Google Analytics property identifier whose events are tracked. Specified in the URL path and not the body. To learn more, see [where to find your Property ID](https://developers.google.com/analytics/devguides/reporting/data/v1/property-id). Within a batch request, this property should either be unspecified or consistent with the batch-level property. Example: properties/1234"
+      }
+    },
+    "response": {
+      "$ref": "RunReportResponse"
+    },
+    "scopes": [
+      "https://www.googleapis.com/auth/analytics",
+      "https://www.googleapis.com/auth/analytics.readonly"
+    ],
+    "httpMethod": "POST",
+    "flatPath": "v1beta/properties/{propertiesId}:runReport",
+    "path": "v1beta/{+property}:runReport",
+    "request": {
+      "$ref": "RunReportRequest"
+    },
+    "parameterOrder": [
+      "property"
+    ]
+  },
+  "schemas": {
+    "RunReportRequest": {
+      "description": "The request to generate a report.",
+      "type": "object",
+      "properties": {
+        "cohortSpec": {
+          "$ref": "CohortSpec",
+          "description": "Cohort group associated with this request. If there is a cohort group in the request the 'cohort' dimension must be present."
+        },
+        "comparisons": {
+          "type": "array",
+          "items": {
+            "$ref": "Comparison"
+          },
+          "description": "Optional. The configuration of comparisons requested and displayed. The request only requires a comparisons field in order to receive a comparison column in the response."
+        },
+        "metrics": {
+          "description": "The metrics requested and displayed.",
+          "type": "array",
+          "items": {
+            "$ref": "Metric"
+          }
+        },
+        "limit": {
+          "format": "int64",
+          "description": "The number of rows to return. If unspecified, 10,000 rows are returned. The API returns a maximum of 250,000 rows per request, no matter how many you ask for. `limit` must be positive. The API can also return fewer rows than the requested `limit`, if there aren't as many dimension values as the `limit`. For instance, there are fewer than 300 possible values for the dimension `country`, so when reporting on only `country`, you can't get more than 300 rows, even if you set `limit` to a higher value. To learn more about this pagination parameter, see [Pagination](https://developers.google.com/analytics/devguides/reporting/data/v1/basics#pagination).",
+          "type": "string"
+        },
+        "metricFilter": {
+          "description": "The filter clause of metrics. Applied after aggregating the report's rows, similar to SQL having-clause. Dimensions cannot be used in this filter.",
+          "$ref": "FilterExpression"
+        },
+        "currencyCode": {
+          "description": "A currency code in ISO4217 format, such as \"AED\", \"USD\", \"JPY\". If the field is empty, the report uses the property's default currency.",
+          "type": "string"
+        },
+        "returnPropertyQuota": {
+          "type": "boolean",
+          "description": "Toggles whether to return the current state of this Google Analytics property's quota. Quota is returned in [PropertyQuota](#PropertyQuota)."
+        },
+        "dateRanges": {
+          "type": "array",
+          "description": "Date ranges of data to read. If multiple date ranges are requested, each response row will contain a zero based date range index. If two date ranges overlap, the event data for the overlapping days is included in the response rows for both date ranges. In a cohort request, this `dateRanges` must be unspecified.",
+          "items": {
+            "$ref": "DateRange"
+          }
+        },
+        "property": {
+          "description": "A Google Analytics property identifier whose events are tracked. Specified in the URL path and not the body. To learn more, see [where to find your Property ID](https://developers.google.com/analytics/devguides/reporting/data/v1/property-id). Within a batch request, this property should either be unspecified or consistent with the batch-level property. Example: properties/1234",
+          "type": "string"
+        },
+        "offset": {
+          "type": "string",
+          "description": "The row count of the start row. The first row is counted as row 0. When paging, the first request does not specify offset; or equivalently, sets offset to 0; the first request returns the first `limit` of rows. The second request sets offset to the `limit` of the first request; the second request returns the second `limit` of rows. To learn more about this pagination parameter, see [Pagination](https://developers.google.com/analytics/devguides/reporting/data/v1/basics#pagination).",
+          "format": "int64"
+        },
+        "dimensionFilter": {
+          "description": "Dimension filters let you ask for only specific dimension values in the report. To learn more, see [Fundamentals of Dimension Filters](https://developers.google.com/analytics/devguides/reporting/data/v1/basics#dimension_filters) for examples. Metrics cannot be used in this filter.",
+          "$ref": "FilterExpression"
+        },
+        "metricAggregations": {
+          "type": "array",
+          "items": {
+            "enum": [
+              "METRIC_AGGREGATION_UNSPECIFIED",
+              "TOTAL",
+              "MINIMUM",
+              "MAXIMUM",
+              "COUNT"
+            ],
+            "type": "string",
+            "enumDescriptions": [
+              "Unspecified operator.",
+              "SUM operator.",
+              "Minimum operator.",
+              "Maximum operator.",
+              "Count operator."
+            ]
+          },
+          "description": "Aggregation of metrics. Aggregated metric values will be shown in rows where the dimension_values are set to \"RESERVED_(MetricAggregation)\". Aggregates including both comparisons and multiple date ranges will be aggregated based on the date ranges."
+        },
+        "dimensions": {
+          "type": "array",
+          "items": {
+            "$ref": "Dimension"
+          },
+          "description": "The dimensions requested and displayed."
+        },
+        "keepEmptyRows": {
+          "description": "If false or unspecified, each row with all metrics equal to 0 will not be returned. If true, these rows will be returned if they are not separately removed by a filter. Regardless of this `keep_empty_rows` setting, only data recorded by the Google Analytics property can be displayed in a report. For example if a property never logs a `purchase` event, then a query for the `eventName` dimension and `eventCount` metric will not have a row eventName: \"purchase\" and eventCount: 0.",
+          "type": "boolean"
+        },
+        "orderBys": {
+          "items": {
+            "$ref": "OrderBy"
+          },
+          "description": "Specifies how rows are ordered in the response. Requests including both comparisons and multiple date ranges will have order bys applied on the comparisons.",
+          "type": "array"
+        }
+      },
+      "id": "RunReportRequest"
+    },
+    "RunReportResponse": {
+      "description": "The response report table corresponding to a request.",
+      "properties": {
+        "kind": {
+          "type": "string",
+          "description": "Identifies what kind of resource this message is. This `kind` is always the fixed string \"analyticsData#runReport\". Useful to distinguish between response types in JSON."
+        },
+        "maximums": {
+          "items": {
+            "$ref": "Row"
+          },
+          "description": "If requested, the maximum values of metrics.",
+          "type": "array"
+        },
+        "minimums": {
+          "description": "If requested, the minimum values of metrics.",
+          "items": {
+            "$ref": "Row"
+          },
+          "type": "array"
+        },
+        "metricHeaders": {
+          "type": "array",
+          "items": {
+            "$ref": "MetricHeader"
+          },
+          "description": "Describes metric columns. The number of MetricHeaders and ordering of MetricHeaders matches the metrics present in rows."
+        },
+        "dimensionHeaders": {
+          "type": "array",
+          "description": "Describes dimension columns. The number of DimensionHeaders and ordering of DimensionHeaders matches the dimensions present in rows.",
+          "items": {
+            "$ref": "DimensionHeader"
+          }
+        },
+        "metadata": {
+          "description": "Metadata for the report.",
+          "$ref": "ResponseMetaData"
+        },
+        "rowCount": {
+          "format": "int32",
+          "description": "The total number of rows in the query result. `rowCount` is independent of the number of rows returned in the response, the `limit` request parameter, and the `offset` request parameter. For example if a query returns 175 rows and includes `limit` of 50 in the API request, the response will contain `rowCount` of 175 but only 50 rows. To learn more about this pagination parameter, see [Pagination](https://developers.google.com/analytics/devguides/reporting/data/v1/basics#pagination).",
+          "type": "integer"
+        },
+        "rows": {
+          "type": "array",
+          "items": {
+            "$ref": "Row"
+          },
+          "description": "Rows of dimension value combinations and metric values in the report."
+        },
+        "propertyQuota": {
+          "$ref": "PropertyQuota",
+          "description": "This Google Analytics property's quota state including this request."
+        },
+        "totals": {
+          "items": {
+            "$ref": "Row"
+          },
+          "description": "If requested, the totaled values of metrics.",
+          "type": "array"
+        }
+      },
+      "type": "object",
+      "id": "RunReportResponse"
+    },
+    "Row": {
+      "description": "Report data for each row. For example if RunReportRequest contains: ```none \"dimensions\": [ { \"name\": \"eventName\" }, { \"name\": \"countryId\" } ], \"metrics\": [ { \"name\": \"eventCount\" } ] ``` One row with 'in_app_purchase' as the eventName, 'JP' as the countryId, and 15 as the eventCount, would be: ```none \"dimensionValues\": [ { \"value\": \"in_app_purchase\" }, { \"value\": \"JP\" } ], \"metricValues\": [ { \"value\": \"15\" } ] ```",
+      "properties": {
+        "metricValues": {
+          "description": "List of requested visible metric values.",
+          "items": {
+            "$ref": "MetricValue"
+          },
+          "type": "array"
+        },
+        "dimensionValues": {
+          "items": {
+            "$ref": "DimensionValue"
+          },
+          "description": "List of requested dimension values. In a PivotReport, dimension_values are only listed for dimensions included in a pivot.",
+          "type": "array"
+        }
+      },
+      "id": "Row",
+      "type": "object"
+    },
+    "DimensionValue": {
+      "id": "DimensionValue",
+      "properties": {
+        "value": {
+          "description": "Value as a string if the dimension type is a string.",
+          "type": "string"
+        }
+      },
+      "type": "object",
+      "description": "The value of a dimension."
+    },
+    "MetricValue": {
+      "description": "The value of a metric.",
+      "properties": {
+        "value": {
+          "type": "string",
+          "description": "Measurement value. See MetricHeader for type."
+        }
+      },
+      "type": "object",
+      "id": "MetricValue"
+    },
+    "Dimension": {
+      "type": "object",
+      "description": "Dimensions are attributes of your data. For example, the dimension city indicates the city from which an event originates. Dimension values in report responses are strings; for example, the city could be \"Paris\" or \"New York\". Requests are allowed up to 9 dimensions.",
+      "id": "Dimension",
+      "properties": {
+        "dimensionExpression": {
+          "description": "One dimension can be the result of an expression of multiple dimensions. For example, dimension \"country, city\": concatenate(country, \", \", city).",
+          "$ref": "DimensionExpression"
+        },
+        "name": {
+          "description": "The name of the dimension. See the [API Dimensions](https://developers.google.com/analytics/devguides/reporting/data/v1/api-schema#dimensions) for the list of dimension names supported by core reporting methods such as `runReport` and `batchRunReports`. See [Realtime Dimensions](https://developers.google.com/analytics/devguides/reporting/data/v1/realtime-api-schema#dimensions) for the list of dimension names supported by the `runRealtimeReport` method. See [Funnel Dimensions](https://developers.google.com/analytics/devguides/reporting/data/v1/exploration-api-schema#dimensions) for the list of dimension names supported by the `runFunnelReport` method. If `dimensionExpression` is specified, `name` can be any string that you would like within the allowed character set. For example if a `dimensionExpression` concatenates `country` and `city`, you could call that dimension `countryAndCity`. Dimension names that you choose must match the regular expression `^[a-zA-Z0-9_]$`. Dimensions are referenced by `name` in `dimensionFilter`, `orderBys`, `dimensionExpression`, and `pivots`.",
+          "type": "string"
+        }
+      }
+    },
+    "Metric": {
+      "description": "The quantitative measurements of a report. For example, the metric `eventCount` is the total number of events. Requests are allowed up to 10 metrics.",
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string",
+          "description": "The name of the metric. See the [API Metrics](https://developers.google.com/analytics/devguides/reporting/data/v1/api-schema#metrics) for the list of metric names supported by core reporting methods such as `runReport` and `batchRunReports`. See [Realtime Metrics](https://developers.google.com/analytics/devguides/reporting/data/v1/realtime-api-schema#metrics) for the list of metric names supported by the `runRealtimeReport` method. See [Funnel Metrics](https://developers.google.com/analytics/devguides/reporting/data/v1/exploration-api-schema#metrics) for the list of metric names supported by the `runFunnelReport` method. If `expression` is specified, `name` can be any string that you would like within the allowed character set. For example if `expression` is `screenPageViews/sessions`, you could call that metric's name = `viewsPerSession`. Metric names that you choose must match the regular expression `^[a-zA-Z0-9_]$`. Metrics are referenced by `name` in `metricFilter`, `orderBys`, and metric `expression`."
+        },
+        "expression": {
+          "type": "string",
+          "description": "A mathematical expression for derived metrics. For example, the metric Event count per user is `eventCount/totalUsers`."
+        },
+        "invisible": {
+          "type": "boolean",
+          "description": "Indicates if a metric is invisible in the report response. If a metric is invisible, the metric will not produce a column in the response, but can be used in `metricFilter`, `orderBys`, or a metric `expression`."
+        }
+      },
+      "id": "Metric"
+    },
+    "DateRange": {
+      "description": "A contiguous set of days: `startDate`, `startDate + 1`, ..., `endDate`. Requests are allowed up to 4 date ranges.",
+      "properties": {
+        "name": {
+          "type": "string",
+          "description": "Assigns a name to this date range. The dimension `dateRange` is valued to this name in a report response. If set, cannot begin with `date_range_` or `RESERVED_`. If not set, date ranges are named by their zero based index in the request: `date_range_0`, `date_range_1`, etc."
+        },
+        "startDate": {
+          "description": "The inclusive start date for the query in the format `YYYY-MM-DD`. Cannot be after `end_date`. The format `NdaysAgo`, `yesterday`, or `today` is also accepted, and in that case, the date is inferred based on the property's reporting time zone.",
+          "type": "string"
+        },
+        "endDate": {
+          "description": "The inclusive end date for the query in the format `YYYY-MM-DD`. Cannot be before `start_date`. The format `NdaysAgo`, `yesterday`, or `today` is also accepted, and in that case, the date is inferred based on the property's reporting time zone.",
+          "type": "string"
+        }
+      },
+      "id": "DateRange",
+      "type": "object"
+    },
+    "OrderBy": {
+      "description": "Order bys define how rows will be sorted in the response. For example, ordering rows by descending event count is one ordering, and ordering rows by the event name string is a different ordering.",
+      "type": "object",
+      "properties": {
+        "dimension": {
+          "description": "Sorts results by a dimension's values.",
+          "$ref": "DimensionOrderBy"
+        },
+        "desc": {
+          "description": "If true, sorts by descending order.",
+          "type": "boolean"
+        },
+        "metric": {
+          "$ref": "MetricOrderBy",
+          "description": "Sorts results by a metric's values."
+        },
+        "pivot": {
+          "description": "Sorts results by a metric's values within a pivot column group.",
+          "$ref": "PivotOrderBy"
+        }
+      },
+      "id": "OrderBy"
+    }
+  }
+}

@@ -261,7 +261,7 @@ class AssistedReadingOrderTests(SimpleTestCase):
             keys = [key] if isinstance(key, str) else list(key)
             return [by_key[item] for item in keys]
 
-        def complete(messages):
+        def complete(messages, **kwargs):
             sent.append(messages[0]["content"])
             return Completion('{"cannot_answer": "stop"}', "test/model", 0, 0, 0, None)
 
@@ -417,7 +417,7 @@ class AskReadTests(TestCase):
         def ask(question, enabled):
             calls = []
 
-            def complete(messages):
+            def complete(messages, **kwargs):
                 system, user = messages
                 text = system["content"]
                 calls.append(text)
@@ -532,7 +532,7 @@ class AskReadTests(TestCase):
 
                 seen = {"policy": 0, "literal": 0}
 
-                def complete(messages):
+                def complete(messages, **kwargs):
                     system, user = messages
                     self.assertEqual(user["content"], question)
                     if "Prefer a concise overview." in system["content"]:
@@ -619,7 +619,7 @@ class AskReadTests(TestCase):
         """
         calls = []
 
-        def complete(messages):
+        def complete(messages, **kwargs):
             self._record_show_data_completion(messages, calls, policy)
             return Completion(json.dumps(reply), "test/model", 0, 0, 0, None)
 
@@ -667,7 +667,7 @@ class AskReadTests(TestCase):
         self.assertEqual(preference.status_code, 200)
         live = []
 
-        def complete(messages):
+        def complete(messages, **kwargs):
             self._record_show_data_completion(messages, live, policy)
             return Completion(json.dumps(reply), "test/model", 0, 0, 0, None)
 
@@ -733,7 +733,7 @@ class AskReadTests(TestCase):
                 with self.subTest(integration=key, mode="Smart Board ON" if enabled else "Smart Board OFF"):
                     calls = []
 
-                    def complete(messages, reply=reply):
+                    def complete(messages, reply=reply, **kwargs):
                         self._record_show_data_completion(messages, calls, policy)
                         # One completion is the board (#312). Both modes return the
                         # canonical Show data query; a planted empty filter is not the ask.
@@ -778,7 +778,7 @@ class AskReadTests(TestCase):
 
                         seen = {"policy": 0, "literal": 0}
 
-                        def complete(messages):
+                        def complete(messages, **kwargs):
                             system, user = messages
                             self.assertEqual(user["content"], question)
                             if "Prefer a concise overview." in system["content"]:

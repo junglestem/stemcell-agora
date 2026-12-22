@@ -89,7 +89,7 @@ def _save_preferences(user, values):
     UserPreference.objects.create(user_sub=str(user.pk), values=dict(values))
 
 
-def _complete(messages, *, assisted_reply=None):
+def _complete(messages, *, assisted_reply=None, **kwargs):
     content = messages[0]["content"]
     assisted = ASSIST_DIVIDER in content
     if assisted:
@@ -148,7 +148,7 @@ class RecertifyTests(TestCase):
         _stage("github", _github_records())
         seen = []
 
-        def complete(messages):
+        def complete(messages, **kwargs):
             seen.append(ASSIST_DIVIDER in messages[0]["content"])
             return _complete(messages)
 
@@ -191,7 +191,7 @@ class RecertifyTests(TestCase):
         self.assertEqual(_stored(self.world.olive), preferences)
 
     def test_no_staged_rows_fail_the_staging_check(self):
-        report, _policies = self._run(lambda messages: _complete(messages))
+        report, _policies = self._run(_complete)
         staging = report.rows[0].checks[0]
         self.assertEqual(staging.name, "staging")
         self.assertFalse(staging.passed)
@@ -208,7 +208,7 @@ class RecertifyTests(TestCase):
         prompt = smart_board.generation_policy(self.world.olive, assisted=True)
         self.assertIsNone(smart_board.generation_policy(self.world.olive))
 
-        def complete(messages):
+        def complete(messages, **kwargs):
             assisted = ASSIST_DIVIDER in messages[0]["content"]
             calls.append(assisted)
             # Literal, then one assisted ask. The assisted reply names no staged
@@ -282,7 +282,7 @@ class RecertifyTests(TestCase):
         prompt = smart_board.generation_policy(self.world.olive, assisted=True)
         self.assertIn("smart dashboard", prompt)
 
-        def complete(messages):
+        def complete(messages, **kwargs):
             if ASSIST_DIVIDER in messages[0]["content"]:
                 raise ProviderError("HTTPError", status=502)
             return _complete(messages)

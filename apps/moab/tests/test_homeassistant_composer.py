@@ -22,7 +22,7 @@ class HomeAssistantComposerTests(SimpleTestCase):
         reader = Mock(return_value=integrations.EntityRead(rows, None))
         integration = replace(integrations.get("homeassistant"), read=reader, can_read=None)
 
-        def complete(messages):
+        def complete(messages, **kwargs):
             # Model the observed schema mistake unless the prompt explains the device representation.
             self.assertEqual(messages[1]["content"], "Show devices")
             entity = "state" if "Device-related readings are represented by state rows" in messages[0]["content"] else "device"

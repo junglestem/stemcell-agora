@@ -72,7 +72,11 @@ class PartnerIntegrationTests(TestCase):
             "cnt_alarm", "site",
         )
         with connection.cursor() as cursor:
-            cursor.execute("UPDATE collector_integration SET enabled = true WHERE integration_key IN ('github', 'unifi_home')")
+            cursor.execute("""
+                UPDATE collector_integration
+                SET enabled = true, model_override = %s
+                WHERE integration_key IN ('github', 'unifi_home')
+            """, ("anthropic/claude-sonnet-4.6",))
             for key, datasets in (("github", github.DATASETS), ("unifi_home", unifi_staged)):
                 integration = {"key": key, "org_node_id": node, "rbac_domain": "operations", "public": False}
                 stage_records(cursor, integration, [Record(dataset, "one", {"present": True}) for dataset in datasets], now)

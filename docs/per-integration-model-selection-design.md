@@ -1,6 +1,6 @@
 # Per-Integration Model Selection — Design Record
 
-Status: design approved by the owner Dec 22, 2026 (issue #345). The interim wiring (the measured per-integration map, in settings) merged as PR #347 on Dec 22, 2026. The full build — record-backed selection, the bakeoff machinery, the sidecar controls, the onboarding auto-tune gate, and the two-color indicator — is queued to dispatch when the interim wiring landed. This record carries the design as ruled.
+Status: design approved by the owner Dec 22, 2026 (issue #345). The interim wiring (the measured per-integration map, in settings) merged as PR #347 on Dec 22, 2026. The full build — record-backed selection, the bakeoff machinery, the sidecar controls, the onboarding auto-tune gate, and the two-color indicator — is separately dispatched. This record carries the design as ruled.
 
 
 ## Problem (measured, Dec 22, 2026)
@@ -33,7 +33,7 @@ No single model is best everywhere. The wiring should be per integration, chosen
 ## Relationship to other work
 
 - This routes around the assisted refusals per integration. The refusal-contract question (a scoped integration with staged data declining a data ask as "unsupported") stays tracked on #320; this issue does not close it.
-- The controls land on the integration detail surface that #321/#322 is rebuilding as the E10 sidecar — sequence or coordinate with that work so the surface is only opened once.
+- The controls land on the integration detail surface that #321/#322 is rebuilding as the E10 sidecar. If that sidecar is absent from main at launch, the separately dispatched build posts a blocker on #345 instead of forking the detail surface.
 - Composer resolution order becomes: per-integration manual override, then per-integration tuned winner, then the global default. The global COMPOSER_MODEL remains the fallback and the pre-tune default.
 
 ## Acceptance

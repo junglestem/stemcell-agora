@@ -16,7 +16,7 @@ from psycopg.types.json import Jsonb
 from apps.commondata.collector.pollers import REGISTRY, prism, unifi_home
 from apps.commondata.collector.stage import Record, stage_records
 from apps.commondata.tests.test_collector_pollers import run
-from apps.commondata.services import assign_integration_department
+from apps.commondata.services import assign_integration_department, collector_datasets
 from apps.moab import document_views, integrations
 from apps.moab.components import descriptors, lang
 from apps.moab.components.composition import violations
@@ -29,6 +29,8 @@ from apps.moab.scope import Scope
 from apps.moab.documents.services import upload
 from apps.moab.query_views import SALT
 from apps.moab.read_models import staged, websites
+from apps.moab.read_models.exposure import EXCLUSIONS, entity_datasets, exposure_problems
+from apps.moab.read_models.outcomes import SCOPED_BINDINGS
 from config.testkit import PASSWORD, World, member
 
 HOST = "agora.junglestem.jstem.io"
@@ -559,7 +561,7 @@ class AskReadTests(TestCase):
                 self.assertEqual(seen, {"policy": 2, "literal": 0} if enabled else {"policy": 0, "literal": 2})
                 self.assertEqual(answers[0]["lang"], answers[1]["lang"])
 
-    def test_exposure_gaps_bind_collector_records_in_fresh_asks_in_both_modes(self):
+    def _collector_fixture_cases(self):
         cases = []
         for key, credentials, settings, scope, responses, bindings in EXPOSURE_CASES:
             def handler(method, url, kwargs):
@@ -582,6 +584,173 @@ class AskReadTests(TestCase):
             "app_status": ("app", {"state": "up", "content_length": 1200}),
         }))
 
+        return cases
+
+    def _record_show_data_completion(self, messages, calls, policy):
+        """Classify one Show data completion the way the Plaid board test does.
+
+        An assisted completion carries the question, the divider, and the policy.
+        A literal completion carries the literal policy and neither of those.
+        """
+        system, user = messages
+        text = system["content"]
+        self.assertEqual(user["content"], "Show data")
+        if ASSIST_DIVIDER in text:
+            self.assertLess(text.index("Show data"), text.index(ASSIST_DIVIDER))
+            self.assertLess(text.index(ASSIST_DIVIDER), text.index(policy))
+            self.assertNotIn("Follow the user's query literally", text)
+            calls.append("assisted")
+        else:
+            self.assertIn("Follow the user's query literally", text)
+            self.assertNotIn(ASSIST_DIVIDER, text)
+            self.assertNotIn(policy, text)
+            calls.append("literal")
+
+    def _assert_one_show_data_completion(self, calls, *, enabled):
+        """ON is one assisted completion. OFF is one literal completion."""
+        self.assertEqual(calls, ["assisted"] if enabled else ["literal"])
+
+    def _pre_312_assisted_board(self, question, key, reply, policy):
+        """The assisted path before #312, against one identical Show data reply.
+
+        That path executed the literal ask, then requested an assisted completion
+        and did not use it when the reply matched. The literal board, and its
+        rows, stayed in place.
+        """
+        calls = []
+
+        def complete(messages):
+            self._record_show_data_completion(messages, calls, policy)
+            return Completion(json.dumps(reply), "test/model", 0, 0, 0, None)
+
+        with self._patched()[0], self._patched()[1], self._patched()[2], patch(
+            "apps.moab.composer_client.complete", side_effect=complete,
+        ):
+            scope = document_views.scope_for(self.owner)
+            literal = _generate(question, key, scope, directive=LITERAL_POLICY, assisted=False)
+            assisted_board = _generate(
+                question, key, scope, directive=assisted(question, policy), assisted=True,
+            )
+        self.assertTrue(literal.ok, literal.refusal)
+        self.assertTrue(assisted_board.ok, assisted_board.refusal)
+        self.assertEqual(literal.lang.strip(), assisted_board.lang.strip())
+        self.assertFalse(literal.assist_applied)
+        return calls, literal
+
+    def test_plaid_on_guard_rejects_the_pre_312_literal_board(self):
+        """Plaid ON fails when the assisted reply leaves the literal board, and passes on the single #312 run."""
+        _stage("plaid", [
+            Record("item", "item-1", {"item_id": "item-1", "institution_id": "ins_1"}, scope={"account": "item-1"}),
+        ], {"account": ["item-1"]})
+        policy = "Prefer a concise overview."
+        _, reply = self._exposure_ask("item", ["item_id"])
+        reply["interpretation"] = "Show data"
+        calls, board = self._pre_312_assisted_board("Show data", "plaid", reply, policy)
+        rows = board.datasets["results"]["rows"]
+        self.assertTrue(rows)
+        self.assertFalse(board.assist_applied)
+        # Literal, then assisted. Seeing the policy among those prompts still
+        # accepted this literal board.
+        self.assertEqual(calls, ["literal", "assisted"])
+        with self.assertRaises(AssertionError):
+            self._assert_one_show_data_completion(calls, enabled=True)
+
+        response = self.client.post(
+            "/monitor/analytics/smart-board-policy",
+            {"text": policy, "department": "operations"}, HTTP_HOST=HOST,
+        )
+        self.assertLess(response.status_code, 400)
+        preference = self.client.post(
+            "/settings/moab/preferences", {"values": {"smart_board": True}},
+            content_type="application/json", HTTP_HOST=HOST,
+        )
+        self.assertEqual(preference.status_code, 200)
+        live = []
+
+        def complete(messages):
+            self._record_show_data_completion(messages, live, policy)
+            return Completion(json.dumps(reply), "test/model", 0, 0, 0, None)
+
+        response = self._ask("Show data", "plaid", reply, complete=complete)
+        self.assertEqual(response.status_code, 200, response.content)
+        answer = response.json()
+        result = answer.get("datasets", {}).get("results", {})
+        details = {name: answer.get(name) for name in ("outcome", "refusal")}
+        details["source"] = result.get("source")
+        self.assertEqual(answer["outcome"], "matched", details)
+        self.assertTrue(result.get("rows"), details)
+        self.assertEqual(result.get("rows"), rows)
+        self._assert_one_show_data_completion(live, enabled=True)
+
+    def test_catalog_integrations_show_data_in_both_modes(self):
+        self.assertEqual(exposure_problems(), [])
+        fixtures = {key: (scope, records) for key, scope, records, _ in self._collector_fixture_cases()}
+        asks = {}
+        for key, datasets in sorted(collector_datasets().items()):
+            included = datasets - {dataset for (owner, dataset) in EXCLUSIONS if owner == key}
+            if not included:
+                continue
+            with self.subTest(integration=key):
+                integration = integrations.get(key)
+                self.assertIsNotNone(integration)
+                entities = {
+                    name: dataset for name, dataset in entity_datasets(integration).items()
+                    if dataset in included
+                }
+                self.assertTrue(entities, "No exposed datasets")
+                scope, records = fixtures.get(key, ({}, []))
+                settled = {record.dataset for record in records if record.state == "settled"}
+                candidates = {name: dataset for name, dataset in entities.items() if dataset in settled}
+                if not candidates:
+                    # A minimal settled fact exercises the same collector storage and
+                    # registered read binding when the richer poll fixture is absent.
+                    dimension = SCOPED_BINDINGS.get(key)
+                    identity = {dimension: "fixture"} if dimension else {}
+                    scope = {name: [value] for name, value in identity.items()}
+                    entity, dataset = next(iter(entities.items()))
+                    records = [Record(dataset, "fixture", {}, scope=identity)]
+                else:
+                    entity = next(iter(candidates))
+                _stage(key, records, scope)
+                field = integration.schema.entity(entity).fields[0].name
+                _, reply = self._exposure_ask(entity, [field])
+                reply["interpretation"] = "Show data"
+                asks[key] = reply
+
+        policy = "Prefer a concise overview."
+        response = self.client.post(
+            "/monitor/analytics/smart-board-policy",
+            {"text": policy, "department": "operations"}, HTTP_HOST=HOST,
+        )
+        self.assertLess(response.status_code, 400)
+        for enabled in (False, True):
+            preference = self.client.post(
+                "/settings/moab/preferences", {"values": {"smart_board": enabled}},
+                content_type="application/json", HTTP_HOST=HOST,
+            )
+            self.assertEqual(preference.status_code, 200)
+            for key, reply in asks.items():
+                with self.subTest(integration=key, mode="Smart Board ON" if enabled else "Smart Board OFF"):
+                    calls = []
+
+                    def complete(messages, reply=reply):
+                        self._record_show_data_completion(messages, calls, policy)
+                        # One completion is the board (#312). Both modes return the
+                        # canonical Show data query; a planted empty filter is not the ask.
+                        return Completion(json.dumps(reply), "test/model", 0, 0, 0, None)
+
+                    response = self._ask("Show data", key, reply, complete=complete)
+                    self.assertEqual(response.status_code, 200, response.content)
+                    answer = response.json()
+                    result = answer.get("datasets", {}).get("results", {})
+                    details = {name: answer.get(name) for name in ("outcome", "refusal")}
+                    details["source"] = result.get("source")
+                    self.assertEqual(answer["outcome"], "matched", details)
+                    self.assertTrue(result.get("rows"), details)
+                    self._assert_one_show_data_completion(calls, enabled=enabled)
+
+    def test_exposure_gaps_bind_collector_records_in_fresh_asks_in_both_modes(self):
+        cases = self._collector_fixture_cases()
         for key, scope, records, bindings in cases:
             surface = websites.PROBE_DATASETS if key == "websites" else {
                 entity: dataset for entity, (dataset, _) in staged.SURFACES[key].items()

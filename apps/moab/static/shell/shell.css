@@ -195,7 +195,7 @@
 .moab-bar { flex:1; height:.5rem; background:var(--dt-rail); border-radius:var(--radius-mark); overflow:hidden; } .moab-bar span { display:block; height:100%; background:var(--dt-bar-fill); }
 .moab-control .moab-control-body { margin-top:.4rem; }
 .moab-seg { display:inline-flex; flex-wrap:wrap; gap:.3rem; }
-.moab-seg .moab-btn[aria-pressed="true"] { color:var(--text); border-color:var(--dt-accent); background:var(--dt-rail); }
+.moab-seg .moab-btn[aria-pressed="true"] { color:var(--text); border-color:var(--text); background:var(--dt-rail); }
 .moab-seg .moab-btn:disabled, .moab-control select:disabled, .moab-control input:disabled { opacity:.55; cursor:not-allowed; }
 .moab-checks { display:flex; flex-wrap:wrap; gap:.4rem 1rem; } .moab-check { display:inline-flex; align-items:center; gap:.35rem; font-size:var(--type-14); line-height:var(--leading-14); }
 .moab-control select, .moab-control input[type="text"] { min-height:0; font:inherit; font-size:var(--type-14); line-height:var(--leading-14); padding:.2rem .5rem; color:var(--dt-ink); background:var(--dt-surface); border:1px solid var(--dt-edge); border-radius:var(--dt-chip-rad); }
@@ -611,7 +611,7 @@ body.help-open { overflow:hidden; }
 .view-x svg, .doc-x svg { width: 10px; height: 10px; }
 .moab-seg { background: var(--bubble); border-radius: var(--radius-track); padding: 3px; }
 .moab-seg .moab-btn[aria-pressed="true"] {
-  background: var(--panel); border-color: var(--focus-ring); color: var(--text);
+  background: var(--panel); border-color: var(--text); color: var(--text);
   box-shadow: var(--shadow-raise);
 }
 

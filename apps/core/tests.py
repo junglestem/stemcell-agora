@@ -1,6 +1,11 @@
 """Smoke tests: the app boots, /healthz answers, the base layout renders, and the shell helpers behave."""
+import json
 import re
+import subprocess
+import tempfile
 from datetime import date, datetime, timedelta, timezone as dt_timezone
+from pathlib import Path
+from shutil import which
 
 from django.apps import apps
 from django.conf import settings
@@ -161,6 +166,108 @@ class PersonInitialTests(SimpleTestCase):
         self.assertEqual(person_initials("Ada"), "A")
         self.assertEqual(person_initials("olive@acme.example"), "O")
         self.assertEqual(person_initials(""), "?")
+
+
+class ShapeAuditTests(SimpleTestCase):
+    """Rendered geometry for the shared controls, on the jungleSTEM palette."""
+
+    def test_configure_controls_match_the_measured_plaid_shapes(self):
+        chrome = which("google-chrome") or which("google-chrome-stable")
+        if not chrome:
+            self.skipTest("Chrome is required to measure rendered geometry")
+        root = Path(__file__).resolve().parents[2]
+        page = f"""<!doctype html>
+<html data-palette="junglestem">
+<head>
+<link rel="stylesheet" href="{(root / "apps/core/static/core/base.css").as_uri()}">
+<link rel="stylesheet" href="{(root / "apps/moab/static/shell/shell.css").as_uri()}">
+<link rel="stylesheet" href="{(root / "apps/core/static/core/shell.css").as_uri()}">
+</head>
+<body class="app-frame"><div class="app-signed-in"><main class="page">
+<form class="stack" id="configure">
+  <label id="dept-label">Department
+    <select id="department" name="department"><option value="">Select a department</option><option>Operations</option></select>
+  </label>
+  <label>API key <input id="apikey" type="password" value="secret"></label>
+</form>
+<button type="submit" class="primary" id="save" form="configure">Save</button>
+<button type="button" id="copy">Copy</button>
+<button type="button" class="callout-action" id="dismiss">Dismiss</button>
+<nav class="list-tabs"><a href="#a">Active</a><a href="#b" aria-current="page">Invited</a></nav>
+<span class="list-page-current" id="pagecur">1</span>
+<div class="moab-seg"><button type="button" class="moab-btn" aria-pressed="true" id="seg-on">Month</button></div>
+<button type="button" class="moab-btn" id="pill">Save new version</button>
+</main></div>
+<script src="{(root / "apps/core/static/core/dropdown.js").as_uri()}"></script>
+<script>
+function pack(el) {{
+  const s = getComputedStyle(el);
+  const r = el.getBoundingClientRect();
+  return {{h: r.height, radius: s.borderTopLeftRadius, bw: s.borderTopWidth, bc: s.borderTopColor,
+    os: s.outlineStyle, pad: s.padding, fs: s.fontSize, w: r.width}};
+}}
+const trigger = document.querySelector(".abos-dropdown-trigger");
+trigger.focus();
+const triggerFocus = pack(trigger);
+trigger.click();
+const rows = {{
+  label: pack(document.querySelector("#dept-label")),
+  input: pack(document.querySelector("#apikey")),
+  trigger: pack(trigger),
+  triggerFocus,
+  save: pack(document.querySelector("#save")),
+  copy: pack(document.querySelector("#copy")),
+  dismiss: pack(document.querySelector("#dismiss")),
+  tabOn: pack(document.querySelector('[aria-current="page"]')),
+  pagecur: pack(document.querySelector("#pagecur")),
+  segOn: pack(document.querySelector("#seg-on")),
+  pill: pack(document.querySelector("#pill")),
+  menu: pack(document.querySelector(".abos-dropdown-menu")),
+  option: pack(document.querySelector(".abos-dropdown-option")),
+}};
+const pre = document.createElement("pre");
+pre.id = "measure";
+pre.textContent = JSON.stringify(rows);
+document.body.append(pre);
+</script>
+</body></html>"""
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "shapes.html"
+            path.write_text(page)
+            dump = subprocess.run(
+                [chrome, "--headless", "--disable-gpu", "--no-sandbox", "--allow-file-access-from-files",
+                 "--virtual-time-budget=3000", "--dump-dom", path.as_uri()],
+                check=True, capture_output=True, text=True,
+            ).stdout
+        start = dump.find('<pre id="measure">')
+        self.assertGreater(start, 0, dump[-400:])
+        payload = dump[start + len('<pre id="measure">'):dump.find("</pre>", start)]
+        measured = json.loads(payload)
+        ink = "rgb(24, 24, 25)"
+        self.assertEqual(measured["label"]["fs"], "14px")
+        self.assertEqual(measured["input"]["h"], 48)
+        self.assertEqual(measured["input"]["radius"], "6px")
+        self.assertEqual(measured["input"]["fs"], "14px")
+        self.assertEqual(measured["trigger"]["h"], 48)
+        self.assertEqual(measured["trigger"]["radius"], "12px")
+        self.assertEqual(measured["trigger"]["bw"], "2px")
+        self.assertEqual(measured["trigger"]["bc"], ink)
+        self.assertEqual(measured["triggerFocus"]["os"], "none")
+        self.assertEqual(measured["triggerFocus"]["bc"], ink)
+        self.assertEqual(measured["save"]["h"], 40)
+        self.assertEqual(measured["save"]["radius"], "6px")
+        self.assertEqual(measured["copy"]["h"], 32)
+        self.assertEqual(measured["copy"]["radius"], "6px")
+        self.assertEqual(measured["dismiss"]["radius"], "6px")
+        self.assertEqual(measured["tabOn"]["bc"], ink)
+        self.assertEqual(measured["pagecur"]["radius"], "0px")
+        self.assertEqual(measured["segOn"]["bc"], ink)
+        self.assertEqual(measured["segOn"]["radius"], "999px")
+        self.assertEqual(measured["pill"]["radius"], "999px")
+        self.assertEqual(measured["menu"]["pad"], "0px")
+        self.assertEqual(measured["menu"]["radius"], "16px")
+        self.assertEqual(measured["option"]["radius"], "0px")
+        self.assertAlmostEqual(measured["option"]["w"], measured["menu"]["w"] - 2, delta=1)
 
 
 class GuideBuildTests(TestCase):

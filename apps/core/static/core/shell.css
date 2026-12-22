@@ -578,7 +578,7 @@ details[open] > summary > .shell-chevron svg { transform: rotate(180deg); }
   min-height: 48px;
   margin: 0;
   padding: 8px 14px;
-  border: 2px solid var(--focus-ring);
+  border: 2px solid var(--text);
   border-radius: var(--radius-card);
   background: var(--elevation-0, var(--bubble));
   color: var(--muted);
@@ -591,9 +591,13 @@ details[open] > summary > .shell-chevron svg { transform: rotate(180deg); }
 }
 .app-signed-in .abos-dropdown-trigger:hover,
 .app-signed-in .abos-dropdown-trigger:disabled {
-  border-color: var(--focus-ring);
+  border-color: var(--text);
   background: var(--elevation-0, var(--bubble));
   color: var(--muted);
+}
+.app-signed-in .abos-dropdown-trigger:focus-visible {
+  border-color: var(--text);
+  outline: none;
 }
 .app-signed-in .abos-dropdown-trigger:disabled { opacity: .55; cursor: not-allowed; }
 .app-signed-in .abos-dropdown-value {
@@ -613,7 +617,7 @@ details[open] > summary > .shell-chevron svg { transform: rotate(180deg); }
   z-index: 40;
   box-sizing: border-box;
   margin: 0;
-  padding: 6px;
+  padding: 0;
   overflow: hidden;
   border: 1px solid var(--line);
   border-radius: var(--radius-menu);
@@ -660,7 +664,7 @@ details[open] > summary > .shell-chevron svg { transform: rotate(180deg); }
   width: 100%;
   margin: 0;
   padding: 12px 14px;
-  border-radius: var(--radius-row);
+  border-radius: 0;
   color: var(--text);
   font-size: var(--type-14);
   line-height: var(--leading-14);
@@ -737,7 +741,7 @@ details[open] > summary > .shell-chevron svg { transform: rotate(180deg); }
   align-self: center;
   padding: 6px 12px;
   border: 1px solid var(--field-line);
-  border-radius: var(--radius-row);
+  border-radius: var(--radius-button);
   color: var(--text);
   font-weight: 600;
   text-decoration: none;
@@ -819,7 +823,7 @@ details.list-create > summary::-webkit-details-marker { display: none; }
   min-width: 32px;
   height: 32px;
   padding-inline: 6px;
-  border-radius: var(--radius-mark);
+  border-radius: 0;
   background: var(--accent-fill);
   color: var(--on-accent);
   font-weight: 600;
@@ -842,7 +846,7 @@ details.list-create > summary::-webkit-details-marker { display: none; }
 }
 .list-tabs [aria-current="page"] {
   background: var(--panel);
-  border-color: var(--focus-ring);
+  border-color: var(--text);
   box-shadow: var(--shadow-raise);
   font-weight: 600;
 }

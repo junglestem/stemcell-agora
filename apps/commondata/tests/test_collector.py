@@ -542,9 +542,9 @@ class SchedulerTests(TestCase):
                 stored = json.loads(stored)
             self.assertEqual(stored, {"pending": ["rest.example"]})
             self.assertEqual(streak, 0)
-            cycle(
-                connection, now=due - timedelta(seconds=1), environ={}, registry=registry, completed=lambda: self.now,
-            )
+            self.assertFalse(cycle(
+                connection, now=self.now + DISPATCH_INTERVAL, environ={}, registry=registry, completed=lambda: self.now,
+            ))
             self.assertEqual(self._state("proxmox")[0], due)
 
     def test_an_existing_failure_count_does_not_stretch_the_first_throttle(self):

@@ -567,7 +567,11 @@ def qbo_expected_query(entity, start=1):
         clause = ""
     elif entity == "Account":
         clause = " WHERE Active IN (true, false) ORDERBY Name"
-    elif entity in quickbooks.ALL_STATUS_ENTITIES:
+    elif entity in {
+        "Class", "CompanyCurrency", "Customer", "CustomerType", "Department",
+        "Employee", "Item", "PaymentMethod", "TaxAgency", "TaxCode", "Term",
+        "Vendor", "VendorType",
+    }:
         clause = " WHERE Active IN (true, false) ORDERBY Id"
     else:
         clause = " ORDERBY Id"
@@ -650,6 +654,11 @@ class QuickBooksTests(SimpleTestCase):
                     return 200, {"QueryResponse": {
                         "ExchangeRate": [EXCHANGE_RATE_ROW], "startPosition": 1, "maxResults": 1,
                     }}, None
+                if entity == "CompanyCurrency":
+                    return 200, {"QueryResponse": {"CompanyCurrency": [
+                        {"Id": "1", "Code": "USD", "Active": True},
+                        {"Id": "7", "Code": "GBP", "Active": False},
+                    ]}}, None
                 return 200, {"QueryResponse": {entity: [{"Id": entity, "Name": entity}]}}, None
             if url.endswith("/companyinfo/1234"):
                 requested.append("CompanyInfo")
@@ -672,6 +681,11 @@ class QuickBooksTests(SimpleTestCase):
         self.assertEqual(outcome.secrets, ["fixture-access", "fixture-refresh"])
         invoice = next(record for record in outcome.records if record.dataset == "invoice")
         self.assertEqual(invoice.source_record, "Invoice")
+        currencies = {
+            record.source_record: record.payload["Active"]
+            for record in outcome.records if record.dataset == "companycurrency"
+        }
+        self.assertEqual(currencies, {"1": True, "7": False})
         rate = next(record for record in outcome.records if record.dataset == "exchangerate")
         self.assertEqual(rate.source_record, "EUR:INR:2015-07-07")
         self.assertNotIn("Id", rate.payload)

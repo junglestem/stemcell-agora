@@ -116,6 +116,7 @@ SORT_FIELD = {"Account": "Name"}
 ALL_STATUS_ENTITIES = frozenset({
     "Account",
     "Class",
+    "CompanyCurrency",
     "Customer",
     "CustomerType",
     "Department",

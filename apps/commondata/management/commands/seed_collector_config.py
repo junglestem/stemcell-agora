@@ -9,7 +9,7 @@ from psycopg.types.json import Jsonb
 
 from apps.commondata.collector.scope import scope_values
 from apps.commondata.dbroles import require
-from apps.moab.model_registry import backfill_initial_tunes
+from apps.moab.services import backfill_initial_tunes
 
 # Integration key, credential environment names, non-secret setting names, RBAC domain.
 # Every row is inserted disabled. ON CONFLICT DO NOTHING leaves an existing row, including its enabled flag, alone.

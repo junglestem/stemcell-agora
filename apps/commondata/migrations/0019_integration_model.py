@@ -1,6 +1,6 @@
 from django.db import migrations
 
-from apps.moab.model_registry import backfill_initial_tunes
+from apps.moab.services import backfill_initial_tunes
 
 
 def forwards(apps, schema_editor):

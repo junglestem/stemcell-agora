@@ -127,7 +127,7 @@ def cycle(connection, *, now, environ, registry, transport=None, sleep=None, pro
             raise
     # A queued tune runs after the polls. The request that enabled the row only marked it due.
     try:
-        from apps.moab.model_bakeoff import run_queued
+        from apps.moab.services import run_queued
         run_queued(connection, log=log)
     except Exception as exc:
         if log:

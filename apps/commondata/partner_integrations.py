@@ -11,7 +11,6 @@ from psycopg.types.json import Jsonb
 
 from apps.access import services as access
 from apps.commondata.capture_health import dataset_health
-from apps.moab.model_registry import TUNE_LABELS, choices, resolve_model, selection_appearance
 from apps.commondata.collector import vault
 from apps.commondata.collector.errors import PollError
 from apps.commondata.collector.pollers.analytics import parse_service_account
@@ -76,7 +75,7 @@ def _document(value):
 
 def partner_catalog(*, actor, node, selected=None):
     _owner(actor, node)
-    from apps.moab.model_bakeoff import reason_text
+    from apps.moab.services import TUNE_LABELS, choices, reason_text, resolve_model, selection_appearance
     default_model = settings.COMPOSER_MODEL
     model_choices = choices(default_model)
     known_models = {item["id"] for item in model_choices}
@@ -177,6 +176,7 @@ def change_partner(*, actor, node, key, action, data):
             """, (key,))
             return
         if action == "set_model":
+            from apps.moab.services import choices
             model = str(data.get("model") or "").strip()
             allowed = {item["id"] for item in choices(settings.COMPOSER_MODEL)}
             if model not in allowed or len(model) > 200:

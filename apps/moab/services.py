@@ -4,6 +4,14 @@ from apps.tenancy import services as tenancy
 
 from . import integrations
 from .document_views import scope_for
+from .model_registry import (
+    TUNE_LABELS,
+    backfill_initial_tunes,
+    choices,
+    legend,
+    resolve_model,
+    selection_appearance,
+)
 
 
 INTEGRATION_NAMES = {
@@ -54,3 +62,17 @@ def dataset_badges():
 def source_links(user):
     keys = scope_for(user).integration_keys & {item.key for item in integrations.catalog()}
     return [(key, label) for key, label in INTEGRATION_NAMES.items() if key in keys and key != "nodered"]
+
+
+def reason_text(code):
+    """The sidecar sentence for a bakeoff that did not apply a winner."""
+    from .model_bakeoff import reason_text as bakeoff_reason
+
+    return bakeoff_reason(code)
+
+
+def run_queued(connection, log=None):
+    """One due integration bakeoff. The collector tick is the only caller."""
+    from .model_bakeoff import run_queued as bakeoff_run
+
+    return bakeoff_run(connection, log=log)

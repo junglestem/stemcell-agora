@@ -36,7 +36,7 @@ from apps.commondata.services import (
 )
 from apps.locations import services as locations
 from apps.logs import services as logs
-from apps.moab.services import dataset_badges, integration_mark
+from apps.moab.services import dataset_badges, integration_mark, legend
 from apps.tenancy import services as tenancy
 from apps.units import services as units
 
@@ -1010,7 +1010,6 @@ def partner_integrations(request):
     template = "console/partner_integration_cards.html" if htmx else "console/partner_integrations.html"
     context = {"rows": rows}
     if not htmx:
-        from apps.moab.model_registry import legend
         context["model_legend"] = legend()
     return render(request, template, context)
 

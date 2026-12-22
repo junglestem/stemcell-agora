@@ -264,15 +264,9 @@
     }
 
     document.addEventListener("click", event => {
-      const link = event.target.closest("a[data-shell-detail], a[data-shell-detail-cancel]");
+      const link = event.target.closest("a[data-shell-detail]");
       if (!link || event.defaultPrevented || event.button || event.metaKey || event.ctrlKey ||
           event.shiftKey || event.altKey || link.origin !== location.origin) return;
-      if (link.hasAttribute("data-shell-detail-cancel")) {
-        if (!detail.contains(link)) return;
-        event.preventDefault();
-        detail.close();
-        return;
-      }
       event.preventDefault();
       loadDetail(link.href, link);
     });
@@ -286,7 +280,7 @@
 
     detail.addEventListener("submit", event => {
       const form = event.target;
-      // method=dialog is the native × control. Only mounted mutation POSTs are fetched.
+      // method=dialog closes natively. Only mounted mutation POSTs are fetched.
       if (event.defaultPrevented || !(form instanceof HTMLFormElement) || form.method !== "post") return;
       event.preventDefault();
       // A failure after the POST must not reach form.submit(). That replayed a committed delete.

@@ -81,6 +81,5 @@
     {% include "core/callout.html" with headline="Secure your keys" body="Keep credentials private. Reveal or copy a value only when you need it." only %}
   {% endif %}
   <button type="submit" form="configure-{{ row.key }}" class="primary">Save</button>
-  <a href="{% url 'console:partner_integrations' %}" data-shell-detail-cancel>Cancel</a>
 </section>
 {% endblock %}

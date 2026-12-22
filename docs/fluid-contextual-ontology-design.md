@@ -75,3 +75,15 @@ The ontology is versioned like the Smart Board policy: a sidecar version selecto
 - **Business application glue.** ABOS connects what clients already run rather than replacing it. The ontology is what makes the connections answer questions.
 - **No context prerequisite.** With connections built across schema, the question carries its own context; the composer stops needing the user to aim it.
 - **Trust through inspectability.** Measured weights, visible layer tags, and clarifying questions instead of silent guesses — the system shows its reasoning at exactly the points a business owner would ask.
+
+## Refinements (owner, Dec 22, 2026)
+
+Two rules settled after the first draft of this record; both are part of the design.
+
+### Routing weights are tabulated counts
+
+Every semantics map at every layer tabulates the word and synonym counts in its mappings. Those counts ARE the routing weights — measured from the enterprise's own schema, data dictionary, and the nouns in its data, never trained and never hand-tuned. Confidence is weight dominance: when one route's weights dominate, resolution snaps to it; when weights are fairly even across candidate routes, no route dominates and the clarifying question fires (a threshold on measured evenness, not a judgment call). The weights are inspectable — the counts can be shown — and deterministic for a given applied ontology version. The nightly run recomputes them.
+
+### Ontology placement follows scope
+
+A business domain's ontology lives in that domain's Mecro folder; only the cross-domain spine sits in Macro. An app's own material — raw vendor docs, wiki, descriptors, synonyms — lives in the app's Micro folder. Placement follows scope at every level, and the define-once rule holds along any root-to-leaf path: no term is defined twice on the path, and a Micro pack references a wider layer's term rather than restating it.

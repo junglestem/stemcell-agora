@@ -24,6 +24,7 @@ from apps.commondata.collector.pollers import proxmox, quickbooks, render
 from apps.commondata.collector.schedule import cycle
 from apps.commondata.collector.stage import Outcome, Record
 from apps.commondata.dbroles import relation_grants
+from apps.logs.models import LogEntry
 from apps.notifications.models import NotificationEvent
 from apps.commondata.management.commands.seed_collector_config import PRISM_ALERT_GROUPS, bind_scope
 from config.db_router import ModuleRouter
@@ -1206,6 +1207,61 @@ class SchedulerTests(TestCase):
             cycle(connection, now=self.now + timedelta(seconds=60), environ={}, registry={"render": SimpleNamespace(poll=poll)})
             self.assertEqual(len(calls), 1)
             self.assertIsNone(self._open_health("render").cleared_at)
+
+    def test_a_diagnostic_change_keeps_the_open_row_and_recovery_clears_it(self):
+        self._only("render")
+        errors = iter(("HTTP_429", "HTTP_401"))
+
+        def poll(credentials, settings, **kwargs):
+            raise PollError(next(errors))
+
+        registry = {"render": SimpleNamespace(poll=poll)}
+        with patch.object(socket.socket, "connect", side_effect=AssertionError("unexpected dial-out")):
+            cycle(connection, now=self.now, environ={}, registry=registry, completed=lambda: self.now)
+            event = self._open_health("render")
+            self.assertEqual(event.title, "Render is Broken")
+            self.assertEqual(event.raised_at, self.now)
+            self.assertEqual(event.detail_lines, [
+                "HTTP_429",
+                f"{render.DEPLOY_DATASET} (never staged)",
+                f"{render.SERVICE_DATASET} (never staged)",
+            ])
+            due, _, _, error = self._health_state("render")
+            self.assertEqual(error, "HTTP_429")
+
+            cycle(connection, now=due, environ={}, registry=registry, completed=lambda: due)
+            kept = self._open_health("render")
+            self.assertEqual(kept.pk, event.pk)
+            self.assertEqual(kept.raised_at, self.now)
+            self.assertIsNone(kept.cleared_at)
+            self.assertEqual(kept.detail_lines, [
+                "HTTP_401",
+                f"{render.DEPLOY_DATASET} (never staged)",
+                f"{render.SERVICE_DATASET} (never staged)",
+            ])
+            self.assertEqual(NotificationEvent.objects.filter(
+                event_type=NotificationEvent.INTEGRATION_HEALTH, subtitle="render",
+            ).count(), 1)
+            self.assertFalse(LogEntry.objects.filter(summary__startswith="Cleared:").exists())
+
+            def recover(credentials, settings, **kwargs):
+                return Outcome([
+                    Record(render.SERVICE_DATASET, "srv", {"id": "srv"}),
+                    Record(render.DEPLOY_DATASET, "dep", {"id": "dep"}),
+                ])
+
+            recovery_at, _, _, _ = self._health_state("render")
+            cycle(connection, now=recovery_at, environ={}, registry={"render": SimpleNamespace(poll=recover)})
+        recovered = NotificationEvent.objects.get(pk=event.pk)
+        self.assertEqual(recovered.cleared_at, recovery_at)
+        self.assertEqual(recovered.raised_at, self.now)
+        self.assertEqual(NotificationEvent.objects.filter(
+            event_type=NotificationEvent.INTEGRATION_HEALTH, subtitle="render",
+        ).count(), 1)
+        self.assertFalse(NotificationEvent.objects.filter(
+            event_type=NotificationEvent.INTEGRATION_HEALTH, subtitle="render", cleared_at__isnull=True,
+        ).exists())
+        self.assertEqual(LogEntry.objects.filter(summary__startswith="Cleared:").count(), 1)
 
     def test_stale_coverage_records_broken_without_polling_again(self):
         self._only("render", cadence=300)

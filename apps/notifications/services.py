@@ -78,7 +78,10 @@ def clear_event(event: NotificationEvent, *, at=None) -> NotificationEvent:
 def sync_integration_status(tenant_id, node_id, integration_key, integration_name, status, detail_lines, *, at, using):
     """Keep one open integration-health row matched to the earned status.
 
-    Partial and Broken stay open while that condition holds. Any other status clears the open row. The row is kept.
+    Partial and Broken stay open while that condition holds. A later poll can name a
+    different error class or a different set of datasets without ending the episode:
+    the open row and the time the state began stay, and the detail lines are brought
+    up to date. Any other status clears the open row. The row is kept.
     ``using`` is the caller's database alias. The collector worker passes its own connection.
     """
     alias = using or _writable_alias()
@@ -94,18 +97,21 @@ def sync_integration_status(tenant_id, node_id, integration_key, integration_nam
         return None
     kept = None
     for event in open_events:
-        same = str(event.node_id) == str(node_id) and event.title == title and list(event.detail_lines) == lines
+        same = str(event.node_id) == str(node_id) and event.title == title
         if same and kept is None:
             kept = event
         else:
             clear_event(event, at=at)
-    if kept is not None:
-        return kept
-    tenant = SimpleNamespace(pk=tenant_id)
-    node = SimpleNamespace(pk=node_id, tenant_id=tenant_id)
-    return record_event(
-        tenant, node, NotificationEvent.INTEGRATION_HEALTH, title, subtitle=key, detail_lines=lines, raised_at=at, using=alias,
-    )
+    if kept is None:
+        tenant = SimpleNamespace(pk=tenant_id)
+        node = SimpleNamespace(pk=node_id, tenant_id=tenant_id)
+        return record_event(
+            tenant, node, NotificationEvent.INTEGRATION_HEALTH, title, subtitle=key, detail_lines=lines, raised_at=at, using=alias,
+        )
+    if list(kept.detail_lines) != lines:
+        kept.detail_lines = lines
+        kept.save(update_fields=["detail_lines"])
+    return kept
 
 
 class Panel(NamedTuple):

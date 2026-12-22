@@ -6,9 +6,10 @@ class NotificationEvent(models.Model):
     """One event Agora raised for a site. Orders and inventory are the first examples, not a closed list (owner ruling on #323).
     Device and telemetry events stay in Canopy (owner ruling on #48).
 
-    The events panel reads these rows. Rows are written through `services.record_event` and are never edited or deleted, except
-    that an issue-type event (see ISSUE_TYPES) is cleared when its condition ends. Integration health is an issue type. It is shown
-    to anyone who can read the site, and it is not an opt-in."""
+    The events panel reads these rows. Rows are written through `services.record_event` and are never deleted. An issue-type
+    event (see ISSUE_TYPES) is cleared when its condition ends. While integration health stays Partial or Broken, its detail
+    lines may be replaced; the time the state began does not move. Integration health is an issue type. It is shown to anyone
+    who can read the site, and it is not an opt-in."""
 
     ORDER_UPDATED, ORDER_SHIPPED, ORDER_BACKLOGGED = "order_updated", "order_shipped", "order_backlogged"
     ORDER_COMPLETE, ORDER_CONFIRMED = "order_complete", "order_confirmed"

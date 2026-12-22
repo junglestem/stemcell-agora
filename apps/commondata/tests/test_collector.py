@@ -492,6 +492,31 @@ class SchedulerTests(TestCase):
                     stored_limit = json.loads(stored_limit)
                 self.assertEqual(stored_limit, {"limit": 600, "remaining": 0, "reset_seconds": 1399})
 
+    def test_a_completed_godaddy_sweep_waits_until_the_reset(self):
+        self._only("godaddy")
+        credentials = {"GODADDY_API_KEY": "key", "GODADDY_API_SECRET": "secret"}
+
+        def transport(method, url, **kwargs):
+            if url.endswith("/v1/domains"):
+                return Response(200, b'[{"domain": "example.com"}]', {"RateLimit-Remaining": "1"})
+            self.assertTrue(url.endswith("/v1/domains/example.com/records"))
+            return Response(200, b'[{"type": "A", "name": "@", "data": "192.0.2.1"}]', {
+                "RateLimit-Limit": "600",
+                "RateLimit-Remaining": "0",
+                "RateLimit-Reset": "1399",
+            })
+
+        cycle(
+            connection, now=self.now, environ=credentials, registry={"godaddy": godaddy},
+            transport=transport, sleep=lambda _: None, completed=lambda: self.now,
+        )
+
+        self.assertEqual(self._state("godaddy"), (self.now + timedelta(seconds=1399), 0, self.now, None))
+        with connection.cursor() as cursor:
+            cursor.execute("SELECT cursor FROM collector_state WHERE integration_key = 'godaddy'")
+            stored = cursor.fetchone()[0]
+        self.assertEqual(json.loads(stored) if isinstance(stored, str) else stored, {})
+
     def test_a_paced_continuation_waits_until_the_reset(self):
         self._only("proxmox")
 

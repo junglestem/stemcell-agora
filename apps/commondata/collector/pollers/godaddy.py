@@ -104,7 +104,8 @@ def poll(credentials, settings, *, now, timeout, state_cursor, http, sleep=None,
             records.append(Record(
                 DNS_RECORD_DATASET, f"{name}:{item.get('type')}:{item.get('name')}:{item_index}", item,
             ))
-    return Outcome(records, cursor={}, rate_limit=_reported(snapshot))
+    wait = _resume_wait(snapshot) if _blocked(calls, snapshot) else None
+    return Outcome(records, cursor={}, resume_after=wait, rate_limit=_reported(snapshot))
 
 
 def _plan(state_cursor):

@@ -169,7 +169,7 @@ class PersonInitialTests(SimpleTestCase):
 
 
 class ShapeAuditTests(SimpleTestCase):
-    """Rendered field borders and sizes. Signal stays the angular reference; jungleSTEM keeps its own density."""
+    """Stock-pair fields follow Plaid. Signal, Elevation, and Kind keep their shapes and lose the resting border."""
 
     def test_configure_fields_follow_the_theme_field_line_and_density(self):
         chrome = which("google-chrome") or which("google-chrome-stable")
@@ -185,9 +185,9 @@ class ShapeAuditTests(SimpleTestCase):
 <style id="logo-theme">
 :root[data-palette="junglestem"][data-logo-palette="1"],
 :root[data-palette="junglestem"][data-logo-palette="1"] .app-signed-in {{
-  --accent:#9a3412; --accent-hover:#7c2d12; --sel-bg:#fde7d6;
-  --accent-fill:#9a3412; --accent-fill-hover:#7c2d12; --on-accent:#fffaf5;
-  --tenant-tile:#9a3412; --tenant-initial:#fffaf5;
+  --accent:#156ef5; --accent-hover:#0a54c4; --sel-bg:#e5effe;
+  --accent-fill:#156ef5; --accent-fill-hover:#0a54c4; --on-accent:#ffffff;
+  --tenant-tile:#156ef5; --tenant-initial:#ffffff;
 }}
 </style>
 </head>
@@ -210,22 +210,22 @@ function pack(el) {{
   const s = getComputedStyle(el);
   const r = el.getBoundingClientRect();
   return {{h: r.height, radius: s.borderTopLeftRadius, bw: s.borderTopWidth, bc: s.borderTopColor,
-    os: s.outlineStyle, ow: s.outlineWidth, pad: s.padding, fs: s.fontSize, ff: s.fontFamily,
+    os: s.outlineStyle, ow: s.outlineWidth, oc: s.outlineColor, pad: s.padding, fs: s.fontSize, ff: s.fontFamily,
     bg: s.backgroundColor, mh: s.minHeight}};
 }}
 function snap() {{
   const trigger = document.querySelector("#department").closest("abos-dropdown").querySelector(".abos-dropdown-trigger");
   const input = document.querySelector("#apikey");
+  const range = document.querySelector("#range").closest("abos-dropdown").querySelector(".abos-dropdown-trigger");
   input.blur();
   trigger.blur();
+  range.blur();
   const rows = {{
     label: pack(document.querySelector("#dept-label")),
     input: pack(input),
     trigger: pack(trigger),
     save: pack(document.querySelector("#save")),
-    copy: pack(document.querySelector("#copy")),
-    range: pack(document.querySelector("#range").closest("abos-dropdown").querySelector(".abos-dropdown-trigger")),
-    segOn: pack(document.querySelector("#seg-on")),
+    range: pack(range),
     pill: pack(document.querySelector("#pill")),
     font: getComputedStyle(document.body).fontFamily,
   }};
@@ -236,9 +236,12 @@ function snap() {{
   return rows;
 }}
 const html = document.documentElement;
-const out = {{junglestem: snap()}};
-html.setAttribute("data-palette", "signal");
-out.signal = snap();
+const out = {{}};
+for (const name of ["junglestem", "signal", "elevation", "kind"]) {{
+  html.setAttribute("data-palette", name);
+  html.removeAttribute("data-logo-palette");
+  out[name] = snap();
+}}
 html.setAttribute("data-palette", "junglestem");
 html.setAttribute("data-logo-palette", "1");
 out.logo = snap();
@@ -262,62 +265,68 @@ document.body.append(pre);
         measured = json.loads(payload)
         stem = measured["junglestem"]
         signal = measured["signal"]
+        elevation = measured["elevation"]
+        kind = measured["kind"]
         logo = measured["logo"]
+        ink = "rgb(24, 24, 25)"
         field = "rgb(201, 196, 184)"
-        stem_accent = "rgb(46, 94, 26)"
-        signal_field = "rgb(203, 187, 166)"
-        signal_accent = "rgb(154, 52, 18)"
         self.assertEqual(stem["label"]["fs"], "14px")
-        self.assertEqual(stem["input"]["h"], 38)
-        self.assertEqual(stem["input"]["mh"], "0px")
+        self.assertEqual(stem["input"]["h"], 48)
         self.assertEqual(stem["input"]["radius"], "6px")
-        self.assertEqual(stem["input"]["fs"], "14px")
         self.assertEqual(stem["input"]["bw"], "1px")
         self.assertEqual(stem["input"]["bc"], field)
-        self.assertEqual(stem["input"]["pad"], "8px 12px")
-        self.assertEqual(stem["inputFocus"]["bc"], stem_accent)
-        self.assertEqual(stem["inputFocus"]["os"], "solid")
-        self.assertEqual(stem["inputFocus"]["ow"], "1px")
-        self.assertEqual(stem["trigger"]["h"], 38)
+        self.assertEqual(stem["inputFocus"]["bw"], "2px")
+        self.assertEqual(stem["inputFocus"]["bc"], ink)
+        self.assertEqual(stem["inputFocus"]["os"], "none")
+        self.assertEqual(stem["trigger"]["h"], 48)
         self.assertEqual(stem["trigger"]["radius"], "12px")
-        self.assertEqual(stem["trigger"]["bw"], "1px")
-        self.assertEqual(stem["trigger"]["bc"], field)
-        self.assertEqual(stem["triggerFocus"]["bc"], stem_accent)
-        self.assertEqual(stem["triggerFocus"]["os"], "solid")
-        self.assertEqual(stem["triggerFocus"]["ow"], "1px")
+        self.assertEqual(stem["trigger"]["bw"], "2px")
+        self.assertEqual(stem["trigger"]["bc"], ink)
+        self.assertEqual(stem["triggerFocus"]["os"], "none")
+        self.assertEqual(stem["triggerFocus"]["bc"], ink)
         self.assertEqual(stem["save"]["h"], 40)
         self.assertEqual(stem["save"]["radius"], "6px")
-        self.assertEqual(stem["save"]["bg"], stem_accent)
-        self.assertEqual(stem["copy"]["h"], 32)
-        self.assertEqual(stem["copy"]["radius"], "6px")
+        self.assertEqual(stem["save"]["bg"], "rgb(46, 94, 26)")
+        self.assertEqual(stem["pill"]["radius"], "999px")
         self.assertEqual(stem["range"]["mh"], "32px")
         self.assertEqual(stem["range"]["bc"], "rgba(0, 0, 0, 0)")
-        self.assertEqual(stem["segOn"]["radius"], "999px")
-        self.assertEqual(stem["segOn"]["bc"], stem_accent)
-        self.assertEqual(stem["pill"]["radius"], "999px")
         self.assertIn("Inter", stem["font"])
-        self.assertEqual(signal["input"]["h"], 30)
+        self.assertEqual(signal["input"]["h"], 28)
+        self.assertEqual(signal["input"]["bw"], "0px")
         self.assertEqual(signal["input"]["radius"], "0px")
-        self.assertEqual(signal["input"]["bw"], "1px")
-        self.assertEqual(signal["input"]["bc"], signal_field)
         self.assertEqual(signal["input"]["pad"], "4px 8px")
-        self.assertEqual(signal["inputFocus"]["bc"], signal_accent)
-        self.assertEqual(signal["trigger"]["h"], 30)
+        self.assertEqual(signal["inputFocus"]["bw"], "0px")
+        self.assertEqual(signal["inputFocus"]["os"], "solid")
+        self.assertEqual(signal["inputFocus"]["oc"], "rgb(154, 52, 18)")
+        self.assertEqual(signal["trigger"]["h"], 28)
+        self.assertEqual(signal["trigger"]["bw"], "0px")
         self.assertEqual(signal["trigger"]["radius"], "0px")
-        self.assertEqual(signal["trigger"]["bc"], signal_field)
-        self.assertEqual(signal["triggerFocus"]["bc"], signal_accent)
+        self.assertEqual(signal["triggerFocus"]["os"], "solid")
         self.assertEqual(signal["save"]["radius"], "0px")
-        self.assertEqual(signal["save"]["bg"], signal_accent)
+        self.assertEqual(signal["save"]["bg"], "rgb(154, 52, 18)")
         self.assertIn("ui-monospace", signal["font"])
+        self.assertEqual(elevation["input"]["h"], 44)
+        self.assertEqual(elevation["input"]["bw"], "0px")
+        self.assertEqual(elevation["input"]["radius"], "8px")
+        self.assertEqual(elevation["trigger"]["radius"], "16px")
+        self.assertEqual(elevation["save"]["radius"], "12px")
+        self.assertEqual(elevation["save"]["bg"], "rgb(11, 87, 208)")
+        self.assertIn("system-ui", elevation["font"])
+        self.assertEqual(kind["input"]["h"], 36)
+        self.assertEqual(kind["input"]["bw"], "0px")
+        self.assertEqual(kind["input"]["radius"], "6px")
+        self.assertEqual(kind["save"]["bg"], "rgb(42, 42, 38)")
         self.assertEqual(logo["input"]["h"], stem["input"]["h"])
         self.assertEqual(logo["input"]["radius"], stem["input"]["radius"])
+        self.assertEqual(logo["input"]["bw"], stem["input"]["bw"])
         self.assertEqual(logo["input"]["bc"], field)
+        self.assertEqual(logo["inputFocus"]["bc"], ink)
         self.assertEqual(logo["trigger"]["h"], stem["trigger"]["h"])
-        self.assertEqual(logo["trigger"]["radius"], stem["trigger"]["radius"])
-        self.assertEqual(logo["trigger"]["bc"], field)
+        self.assertEqual(logo["trigger"]["bw"], "2px")
+        self.assertEqual(logo["trigger"]["bc"], ink)
+        self.assertEqual(logo["save"]["radius"], "6px")
+        self.assertEqual(logo["save"]["bg"], "rgb(21, 110, 245)")
         self.assertEqual(logo["font"], stem["font"])
-        self.assertEqual(logo["save"]["bg"], signal_accent)
-        self.assertEqual(logo["triggerFocus"]["bc"], signal_accent)
 
 
 class GuideBuildTests(TestCase):

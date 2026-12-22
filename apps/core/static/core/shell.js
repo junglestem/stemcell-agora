@@ -93,6 +93,8 @@
   const detail = document.getElementById("shell-detail");
   if (detail) {
     const content = detail.querySelector(".shell-detail-content");
+    const sectionId = detail.dataset.detailSection || "registry-detail";
+    const resultsId = detail.dataset.detailList || "registry-results";
     let pending;
     let returnFocus = null;
 
@@ -105,10 +107,12 @@
       }
       content.replaceChildren(section);
       window.ABOSLocalTime?.localize(section);
+      section.dispatchEvent(new Event("shell-detail:mounted", { bubbles: true }));
       if (!detail.open) {
         detail.addEventListener("close", () => {
           content.replaceChildren();
-          if (returnFocus && returnFocus.isConnected) returnFocus.focus();
+          const trigger = returnFocus?.isConnected ? returnFocus : document.getElementById(returnFocus?.id);
+          trigger?.focus();
         }, { once: true });
         detail.showModal();
       }
@@ -124,6 +128,7 @@
     // The HTMX controls update #registry-results and leave the address bare, so the
     // refresh has to read their search, sort, page size, and page.
     function listAddress() {
+      if (detail.dataset.detailList) return location.pathname;
       const params = new URLSearchParams();
       const search = document.getElementById("registry-search");
       const state = document.getElementById("registry-table-state");
@@ -146,12 +151,12 @@
     // Phase B. One fragment GET from the live list controls, then htmx.process.
     // Throws when the read fails so the caller can retry the GET. Never posts.
     async function refreshList() {
-      const results = document.getElementById("registry-results");
-      if (!results) throw new Error("missing registry list");
+      const results = document.getElementById(resultsId);
+      if (!results) throw new Error("missing detail list");
       const listed = await fetch(listAddress(), { headers: { "HX-Request": "true" }, credentials: "same-origin" });
       if (!listed.ok) throw new Error("list refresh failed");
-      const fresh = document.getElementById("registry-results");
-      if (!fresh) throw new Error("missing registry list");
+      const fresh = document.getElementById(resultsId);
+      if (!fresh) throw new Error("missing detail list");
       fresh.innerHTML = await listed.text();
       activateInserted(fresh);
     }
@@ -202,7 +207,8 @@
     // Phase A. Exactly one POST to the form's explicit action. A thrown fetch is a lost response.
     async function postMutation(form, submitter) {
       const body = submitter ? new FormData(form, submitter) : new FormData(form);
-      const response = await fetch(form.action, { method: "POST", body, credentials: "same-origin" });
+      // A field named action can shadow the form.action property.
+      const response = await fetch(form.getAttribute("action"), { method: "POST", body, credentials: "same-origin" });
       const page = new DOMParser().parseFromString(await response.text(), "text/html");
       if (!response.ok) return { state: "rejected", page };
       return { state: "committed", page };
@@ -219,13 +225,13 @@
         return;
       }
       if (posted.state === "rejected") {
-        const section = posted.page.getElementById("registry-detail");
+        const section = posted.page.getElementById(sectionId);
         if (section) mount(section);
         else noteOn(form, "The change was not saved.");
         return;
       }
-      const section = posted.page.getElementById("registry-detail");
-      const closeAfter = posted.page.getElementById("registry-results") !== null && section === null;
+      const section = posted.page.getElementById(sectionId);
+      const closeAfter = posted.page.getElementById(resultsId) !== null && section === null;
       if (section) mount(section);
       await refreshAfterCommit(closeAfter);
     }
@@ -237,7 +243,7 @@
         return;
       }
       const page = new DOMParser().parseFromString(await response.text(), "text/html");
-      const section = page.getElementById("registry-detail");
+      const section = page.getElementById(sectionId);
       if (!section) {
         location.assign(url);
         return;
@@ -245,26 +251,43 @@
       mount(section);
     }
 
-    document.addEventListener("click", async event => {
-      const link = event.target.closest("a[data-shell-detail]");
-      if (!link || event.defaultPrevented || event.button || event.metaKey || event.ctrlKey ||
-          event.shiftKey || event.altKey || link.origin !== location.origin) return;
-      event.preventDefault();
+    async function loadDetail(url, trigger) {
       pending?.abort();
       const controller = new AbortController();
       pending = controller;
-      returnFocus = link;
+      returnFocus = trigger;
       try {
-        await openDetail(link.href, controller.signal);
+        await openDetail(url, controller.signal);
       } catch (error) {
-        if (error.name !== "AbortError") location.assign(link.href);
+        if (error.name !== "AbortError") location.assign(url);
       }
+    }
+
+    document.addEventListener("click", event => {
+      const link = event.target.closest("a[data-shell-detail], a[data-shell-detail-cancel]");
+      if (!link || event.defaultPrevented || event.button || event.metaKey || event.ctrlKey ||
+          event.shiftKey || event.altKey || link.origin !== location.origin) return;
+      if (link.hasAttribute("data-shell-detail-cancel")) {
+        if (!detail.contains(link)) return;
+        event.preventDefault();
+        detail.close();
+        return;
+      }
+      event.preventDefault();
+      loadDetail(link.href, link);
+    });
+
+    document.addEventListener("submit", event => {
+      const form = event.target;
+      if (event.defaultPrevented || !form.matches('form[data-shell-detail][method="get"]')) return;
+      event.preventDefault();
+      loadDetail(form.action, event.submitter);
     });
 
     detail.addEventListener("submit", event => {
       const form = event.target;
       // method=dialog is the native × control. Only mounted mutation POSTs are fetched.
-      if (!(form instanceof HTMLFormElement) || form.method !== "post") return;
+      if (event.defaultPrevented || !(form instanceof HTMLFormElement) || form.method !== "post") return;
       event.preventDefault();
       // A failure after the POST must not reach form.submit(). That replayed a committed delete.
       commitSlideOver(form, event.submitter).catch(() => offerListRefresh(false));

@@ -1,28 +1,30 @@
-document.querySelectorAll("[data-reveal]").forEach(form => {
+function maskCredential(form) {
+    const field = form.querySelector('input[readonly]');
+    const reveal = form.querySelector("[data-show]");
+    field.type = "password";
+    field.value = "••••••••";
+    reveal.title = "Reveal";
+    reveal.setAttribute("aria-label", "Reveal");
+    reveal.setAttribute("aria-pressed", "false");
+}
+
+function bindCredential(form) {
     const field = form.querySelector('input[readonly]');
     const reveal = form.querySelector("[data-show]");
     const copy = form.querySelector("[data-copy]");
     const output = form.querySelector("output");
 
     async function readCredential() {
-        const response = await fetch(form.action, {method: "POST", body: new FormData(form)});
+        const response = await fetch(form.getAttribute("action"), {method: "POST", body: new FormData(form)});
         if (!response.ok) throw new Error("Credential unavailable");
         return (await response.json()).value;
-    }
-
-    function mask() {
-        field.type = "password";
-        field.value = "••••••••";
-        reveal.title = "Reveal";
-        reveal.setAttribute("aria-label", "Reveal");
-        reveal.setAttribute("aria-pressed", "false");
     }
 
     form.addEventListener("submit", async event => {
         event.preventDefault();
         output.textContent = "";
         if (field.type === "text") {
-            mask();
+            maskCredential(form);
             return;
         }
         reveal.disabled = true;
@@ -51,6 +53,12 @@ document.querySelectorAll("[data-reveal]").forEach(form => {
             copy.disabled = false;
         }
     });
+}
 
-    window.addEventListener("pagehide", mask);
+document.querySelectorAll("[data-reveal]").forEach(bindCredential);
+document.addEventListener("shell-detail:mounted", event => {
+    event.target.querySelectorAll("[data-reveal]").forEach(bindCredential);
+});
+window.addEventListener("pagehide", () => {
+    document.querySelectorAll("[data-reveal]").forEach(maskCredential);
 });

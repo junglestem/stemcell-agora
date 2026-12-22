@@ -278,3 +278,69 @@ class CaptureHealthBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
                         }""")
                         self.assertAlmostEqual(slack, 0, delta=1)
             browser.close()
+
+    def test_partner_edit_saves_and_discards_in_the_sidecar(self):
+        from playwright.sync_api import expect, sync_playwright
+
+        world = World()
+        call_command("seed_collector_config", org_node_id=world.north.pk, verbosity=0)
+        self.client.force_login(world.olive)
+        session = self.client.cookies[settings.SESSION_COOKIE_NAME]
+
+        with sync_playwright() as playwright:
+            browser = playwright.chromium.launch(executable_path=which("google-chrome"), args=["--no-sandbox"])
+            page = browser.new_page()
+            page.context.add_cookies([{
+                "name": session.key, "value": session.value, "url": self.live_server_url,
+            }])
+            url = self.live_server_url + reverse("console:partner_integrations")
+            page.goto(url)
+            page.evaluate("window.partnerListLoaded = true")
+            sidecar = page.locator("dialog.shell-detail")
+            unifi = page.locator("#unifi_home")
+            unifi.get_by_role("link", name="UniFi Home").click()
+            expect(sidecar).to_be_visible()
+            expect(sidecar.locator('[name="UNIFI_HOME_API_KEY"]')).to_be_visible()
+            expect(sidecar.get_by_role("button", name="Save")).to_be_visible()
+            expect(page).to_have_url(url)
+            sidecar.get_by_role("link", name="Cancel").click()
+            expect(sidecar).to_be_hidden()
+
+            websites = page.locator("#websites")
+            toggle = websites.get_by_role("switch", name="Enabled")
+            department = sidecar.locator('select[name="department"]')
+
+            def choose_department(name):
+                sidecar.get_by_role("combobox").click()
+                sidecar.get_by_role("option", name=name, exact=True).click()
+
+            toggle.click()
+            expect(sidecar).to_be_visible()
+            choose_department("Operations")
+            sidecar.get_by_role("link", name="Cancel").click()
+            expect(sidecar).to_be_hidden()
+            expect(toggle).to_be_focused()
+
+            websites.get_by_role("link").click()
+            expect(department).to_have_value("")
+            choose_department("Operations")
+            sidecar.get_by_role("button", name="Close detail").click()
+            expect(sidecar).to_be_hidden()
+
+            websites.get_by_role("link").click()
+            expect(department).to_have_value("")
+            choose_department("Operations")
+            sidecar.get_by_role("button", name="Save").click()
+            expect(sidecar).to_be_hidden()
+            expect(toggle).to_have_attribute("aria-checked", "true")
+            expect(websites.locator('[aria-label="API | Broken"]')).to_be_visible()
+            expect(page).to_have_url(url)
+            self.assertTrue(page.evaluate("window.partnerListLoaded"))
+            toggle.click()
+            expect(toggle).to_have_attribute("aria-checked", "false")
+            expect(sidecar).to_be_hidden()
+            browser.close()
+
+        with connection.cursor() as cursor:
+            cursor.execute("SELECT department_code FROM collector_integration WHERE integration_key = 'websites'")
+            self.assertEqual(cursor.fetchone(), ("operations",))

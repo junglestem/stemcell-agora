@@ -38,6 +38,9 @@ class PartnerIntegrationTests(TestCase):
         patcher.start()
         self.addCleanup(patcher.stop)
 
+    def detail(self, key):
+        return reverse("console:partner_integration_detail", args=[key])
+
     def test_owner_only_listing_and_mutations(self):
         response = self.client.get(self.url)
         html = response.content.decode()
@@ -53,7 +56,8 @@ class PartnerIntegrationTests(TestCase):
         self.client.force_login(self.operator)
         self.assertNotContains(self.client.get("/"), self.url)
         self.assertEqual(self.client.get(self.url).status_code, 404)
-        self.assertEqual(self.client.post(self.url, {"action": "reveal", "integration": "github"}).status_code, 404)
+        self.assertEqual(self.client.get(self.detail("github")).status_code, 404)
+        self.assertEqual(self.client.post(self.detail("github"), {"action": "reveal"}).status_code, 404)
 
     def test_badges_and_health_use_the_staged_dataset_coverage(self):
         node = self.world.acme_root.pk
@@ -101,15 +105,15 @@ class PartnerIntegrationTests(TestCase):
         grants = {("operations", "read", self.world.acme_root.pk)}
         self.assertIn("websites", shared.moab_integration_keys(grants, actor=self.world.olive))
         self.assertNotIn("websites", shared.moab_integration_keys(grants, actor=self.operator))
-        self.assertEqual(self.client.post(self.url, {
-            "integration": "websites", "action": "save", "department": "operations",
+        self.assertEqual(self.client.post(self.detail("websites"), {
+            "action": "save", "department": "operations",
         }).status_code, 302)
         self.assertIn("websites", shared.moab_integration_keys(grants, actor=self.operator))
 
     def test_save_reports_department_removed_after_form_load(self):
         actor, tenant = self.world.olive, self.world.acme
         code = shared.add_department(actor=actor, tenant=tenant, name="Research")
-        self.assertContains(self.client.get(self.url + "?integration=github"), "Research")
+        self.assertContains(self.client.get(self.detail("github")), "Research")
         lock_department = access.lock_department
 
         def remove_before_validation(selected_tenant, selected_code):
@@ -118,8 +122,8 @@ class PartnerIntegrationTests(TestCase):
             lock_department(selected_tenant, selected_code)
 
         with patch.object(access, "lock_department", side_effect=remove_before_validation):
-            response = self.client.post(self.url, {
-                "integration": "github", "action": "save", "department": code,
+            response = self.client.post(self.detail("github"), {
+                "action": "save", "department": code,
                 "GITHUB_TOKEN": "fixture-original",
             })
         self.assertContains(response, "Select a department.", status_code=400)
@@ -134,8 +138,8 @@ class PartnerIntegrationTests(TestCase):
             return execute(sql, params, many, context)
 
         with connection.execute_wrapper(record_save_queries):
-            response = self.client.post(self.url, {
-                "integration": "github", "action": "save", "department": "operations",
+            response = self.client.post(self.detail("github"), {
+                "action": "save", "department": "operations",
                 "GITHUB_TOKEN": "fixture-original",
             })
         self.assertEqual(response.status_code, 302)
@@ -149,10 +153,10 @@ class PartnerIntegrationTests(TestCase):
         }), "assigned integrations")
 
     def test_required_department_onboarding_rotation_and_poll(self):
-        values = {"integration": "github", "action": "save", "GITHUB_TOKEN": "fixture-original"}
-        self.assertEqual(self.client.post(self.url, values).status_code, 400)
-        self.assertEqual(self.client.post(self.url, values | {"department": "missing"}).status_code, 400)
-        self.assertEqual(self.client.post(self.url, values | {"department": "operations"}).status_code, 302)
+        values = {"action": "save", "GITHUB_TOKEN": "fixture-original"}
+        self.assertEqual(self.client.post(self.detail("github"), values).status_code, 400)
+        self.assertEqual(self.client.post(self.detail("github"), values | {"department": "missing"}).status_code, 400)
+        self.assertEqual(self.client.post(self.detail("github"), values | {"department": "operations"}).status_code, 302)
         with connection.cursor() as cursor:
             cursor.execute("SELECT enabled, department_code FROM collector_integration WHERE integration_key = 'github'")
             self.assertEqual(cursor.fetchone(), (True, "operations"))
@@ -160,16 +164,16 @@ class PartnerIntegrationTests(TestCase):
             ciphertext = bytes(cursor.fetchone()[0])
         self.assertNotIn(b"fixture-original", ciphertext)
         self.assertEqual(Fernet(self.key).decrypt(ciphertext), b"fixture-original")
-        self.assertNotContains(self.client.get(self.url + "?integration=github"), "fixture-original")
-        self.assertEqual(self.client.post(self.url, {
-            "integration": "github", "action": "reveal", "credential_name": "GITHUB_TOKEN",
+        self.assertNotContains(self.client.get(self.detail("github")), "fixture-original")
+        self.assertEqual(self.client.post(self.detail("github"), {
+            "action": "reveal", "credential_name": "GITHUB_TOKEN",
         }).json(), {"value": "fixture-original"})
-        self.assertEqual(self.client.post(self.url, {
-            "integration": "github", "action": "rotate", "credential_name": "GITHUB_TOKEN",
+        self.assertEqual(self.client.post(self.detail("github"), {
+            "action": "rotate", "credential_name": "GITHUB_TOKEN",
             "GITHUB_TOKEN": "fixture-replacement",
         }).status_code, 302)
-        self.assertEqual(self.client.post(self.url, {
-            "integration": "github", "action": "save", "department": "finance",
+        self.assertEqual(self.client.post(self.detail("github"), {
+            "action": "save", "department": "finance",
         }).status_code, 302)
         with connection.cursor() as cursor:
             cursor.execute("SELECT department_code FROM collector_integration WHERE integration_key = 'github'")
@@ -198,20 +202,20 @@ class PartnerIntegrationTests(TestCase):
         self.assertEqual(out.getvalue() + err.getvalue(), "")
 
     def test_render_read_only_key_can_be_entered_and_resolved(self):
-        self.assertContains(self.client.get(self.url + "?integration=render"), "Read-only Render API key")
-        self.assertEqual(self.client.post(self.url, {
-            "integration": "render", "action": "save", "department": "operations",
+        self.assertContains(self.client.get(self.detail("render")), "Read-only Render API key")
+        self.assertEqual(self.client.post(self.detail("render"), {
+            "action": "save", "department": "operations",
             "RENDER_API_KEY": "fixture-render", "RENDER_OWNER_ID": "fixture-owner",
         }).status_code, 302)
         credentials = resolve(connection, "render", ["RENDER_API_KEY"], {KEY_ENV: self.key.decode()})
         self.assertEqual(credentials, {"RENDER_API_KEY": "fixture-render"})
 
     def test_analytics_validates_json_and_backports_file_contents(self):
-        payload = {"integration": "analytics", "action": "save", "department": "sales_marketing",
+        payload = {"action": "save", "department": "sales_marketing",
                    "GA_PROPERTY_IDS": "123,456"}
         document = json.dumps({"type": "service_account", "client_email": "fixture@example.test",
                                "private_key": "fixture-private-material"})
-        self.assertEqual(self.client.post(self.url, payload | {ANALYTICS_KEY: "/secret/file.json"}).status_code, 400)
+        self.assertEqual(self.client.post(self.detail("analytics"), payload | {ANALYTICS_KEY: "/secret/file.json"}).status_code, 400)
         call_command("seed_collector_config", org_node_id=self.world.acme_root.pk, stdout=StringIO())
         output = StringIO()
         with TemporaryDirectory() as directory:
@@ -224,7 +228,7 @@ class PartnerIntegrationTests(TestCase):
                 KEY_ENV: self.key.decode(), ANALYTICS_KEY: str(path),
             }), {ANALYTICS_KEY: document})
         self.assertEqual(output.getvalue(), "")
-        self.assertEqual(self.client.post(self.url, payload).status_code, 302)
+        self.assertEqual(self.client.post(self.detail("analytics"), payload).status_code, 302)
         with connection.cursor() as cursor:
             cursor.execute("SELECT target_scope->>'account' FROM collector_integration WHERE integration_key = 'analytics'")
             self.assertEqual(json.loads(cursor.fetchone()[0]), ["123", "456"])
@@ -232,15 +236,15 @@ class PartnerIntegrationTests(TestCase):
     def test_quickbooks_onboarding_initializes_existing_collector_pair_store(self):
         now = datetime.now(timezone.utc)
         payload = {
-            "integration": "quickbooks", "action": "save", "department": "finance",
+            "action": "save", "department": "finance",
             "QBO_REALM_ID": "123", "QBO_ENVIRONMENT": "sandbox",
             "QBO_CLIENT_ID": "fixture-client", "QBO_CLIENT_SECRET": "fixture-client-secret",
             "access_token": "fixture-access", "refresh_token": "fixture-refresh",
             "access_expires_at": (now + timedelta(hours=1)).isoformat(),
             "refresh_expires_at": (now + timedelta(days=1)).isoformat(),
         }
-        self.assertEqual(self.client.post(self.url, payload | {"refresh_expires_at": now.isoformat()}).status_code, 400)
-        self.assertEqual(self.client.post(self.url, payload).status_code, 302)
+        self.assertEqual(self.client.post(self.detail("quickbooks"), payload | {"refresh_expires_at": now.isoformat()}).status_code, 400)
+        self.assertEqual(self.client.post(self.detail("quickbooks"), payload).status_code, 302)
         with connection.cursor() as cursor:
             cursor.execute("SELECT ciphertext FROM collector_secret.oauth_token WHERE integration_key = 'quickbooks'")
             self.assertNotIn(b"fixture-refresh", bytes(cursor.fetchone()[0]))
@@ -249,4 +253,4 @@ class PartnerIntegrationTests(TestCase):
         self.assertEqual(pair["access_token"], "fixture-access")
         self.assertEqual(pair["refresh_token"], "fixture-refresh")
         http.request.assert_not_called()
-        self.assertNotContains(self.client.get(self.url + "?integration=quickbooks"), "fixture-refresh")
+        self.assertNotContains(self.client.get(self.detail("quickbooks")), "fixture-refresh")

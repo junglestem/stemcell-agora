@@ -45,7 +45,9 @@
           const x = document.createElement("button");
           x.type = "button";
           x.className = "shell-dismiss ctx-x";
-          x.textContent = "×";
+          const glyph = document.createElement("span");
+          glyph.textContent = "×";
+          x.append(glyph);
           li.append(x);
         }
       }

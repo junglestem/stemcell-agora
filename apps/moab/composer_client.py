@@ -56,6 +56,7 @@ class Completion:
     # `cache_read_input_tokens` / `cache_creation_input_tokens` are read too). None when the provider reported nothing: never estimated, so "no report" is not "no cache".
     cache_read_tokens: int | None = None
     cache_creation_tokens: int | None = None
+    finish_reason: str | None = None
 
 
 def configured() -> bool:
@@ -104,7 +105,7 @@ def _cache_tokens(usage: dict) -> tuple[int | None, int | None]:
     return out[0], out[1]
 
 
-def complete(messages: list[dict], *, model: str | None = None, timeout: int = 60, tools: list[dict] | None = None) -> Completion:
+def complete(messages: list[dict], *, model: str | None = None, timeout: int = 60, tools: list[dict] | None = None, max_tokens: int = 2000) -> Completion:
     if not configured():
         raise ComposerNotConfigured("COMPOSER_API_KEY and COMPOSER_MODEL must be set in the environment")
     model = model or settings.COMPOSER_MODEL
@@ -113,13 +114,15 @@ def complete(messages: list[dict], *, model: str | None = None, timeout: int = 6
         response = requests.post(
             f"{settings.COMPOSER_BASE_URL}/chat/completions",
             headers={"Authorization": f"Bearer {settings.COMPOSER_API_KEY}", "Content-Type": "application/json"},
-            json={"model": model, "messages": _wire(messages), "temperature": 0, "max_tokens": 2000, **({"tools": tools} if tools else {})},
+            json={"model": model, "messages": _wire(messages), "temperature": 0, "max_tokens": max_tokens, **({"tools": tools} if tools else {})},
             timeout=timeout,
         )
         response.raise_for_status()
         body = response.json()
-        message = body["choices"][0]["message"]
-        text = message["content"] or ""
+        choice = body["choices"][0]
+        message = choice["message"]
+        text = text_of(message["content"])
+        finish = choice.get("finish_reason")
         calls = [_tool_call(c) for c in (message.get("tool_calls") or [])] if tools else []
     except (requests.RequestException, KeyError, IndexError, TypeError, ValueError) as exc:
         status = getattr(getattr(exc, "response", None), "status_code", None)
@@ -133,6 +136,7 @@ def complete(messages: list[dict], *, model: str | None = None, timeout: int = 6
         cost_usd=float(cost) if isinstance(cost, (int, float)) else None,
         message={k: v for k, v in message.items() if k in ("role", "content", "tool_calls")} if tools else None, tool_calls=calls,
         cache_read_tokens=read, cache_creation_tokens=written,
+        finish_reason=finish if finish in ("stop", "length", "tool_calls", "content_filter", "error") else None,
     )
 
 

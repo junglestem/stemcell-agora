@@ -28,6 +28,7 @@ from .schema import Entity
 logger = logging.getLogger(__name__)
 
 ATTEMPTS = 2  # the first reply, and one repair that names what was wrong
+ASSISTED_OUTPUT_TOKENS = 8000  # headroom for reasoning and the visible board (#320)
 MAX_QUESTION = 500
 MAX_CORRECTION = 500
 
@@ -302,14 +303,34 @@ def _generate(question: str, key, scope: Scope, *, correction: str = "", previou
     ]
     usage = {"calls": 0, "tokens_in": 0, "tokens_out": 0, "model": None}
     problems: list[str] = []
-    for attempt in range(ATTEMPTS):
+    attempts = 0
+    output_retry = assisted
+    completion_options = {"max_tokens": ASSISTED_OUTPUT_TOKENS} if assisted else {}
+    while attempts < ATTEMPTS:
         try:
-            completion = composer.complete(messages)  # no tools are offered: the model can only answer in text
+            completion = composer.complete(messages, **completion_options)  # no tools are offered: the model can only answer in text
         except composer.ProviderError as exc:
             logger.warning("integrations: the model provider did not answer (%s, %s)", exc.detail, exc.cause)
             return refuse(integration, "The model did not answer. Try again shortly.", usage=usage, integrations=selected, outcome="unavailable")
         usage.update(calls=usage["calls"] + 1, tokens_in=usage["tokens_in"] + completion.tokens_in, tokens_out=usage["tokens_out"] + completion.tokens_out, model=completion.model)
         reply = _object(completion.text)
+        if assisted:
+            incomplete = reply is None and (
+                not completion.text.strip() or completion.finish_reason == "length"
+                or completion.tokens_out >= ASSISTED_OUTPUT_TOKENS
+            )
+            log = logger.warning if incomplete else logger.info
+            log(
+                "integrations: assisted completion %s call=%d finish_reason=%s reply_chars=%d tokens_out=%d incomplete=%s",
+                [i.key for i in selected], usage["calls"], completion.finish_reason, len(completion.text), completion.tokens_out, incomplete,
+            )
+            if incomplete:
+                if output_retry:
+                    output_retry = False
+                    continue  # repeat the transcript without feeding back an incomplete reply
+                return refuse(integration, "The model did not finish the dashboard. Try again shortly.",
+                              usage=usage, integrations=selected, outcome="unavailable")
+        attempts += 1
         if reply is None:
             problems = ["the reply was not a single JSON object"]
         elif many and isinstance(reply.get("needs_selection"), list):

@@ -235,7 +235,7 @@ class SmartBoardTests(TestCase):
         }
         revised = "Prefer a chart of the results when the query leaves the view open."
 
-        def complete(messages):
+        def complete(messages, **kwargs):
             self.assertEqual(messages[1]["content"], question["question"])
             reply = enriched if revised in messages[0]["content"] else asked
             return Completion(json.dumps(reply), "test/model", 0, 0, 0, None)

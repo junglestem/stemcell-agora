@@ -40,7 +40,15 @@ class PartnerIntegrationTests(TestCase):
 
     def test_owner_only_listing_and_mutations(self):
         response = self.client.get(self.url)
-        self.assertContains(response, "Partner integrations")
+        html = response.content.decode()
+        self.assertIn("<title>Integrations · ", html)
+        self.assertIn("<h1>Integrations</h1>", html)
+        self.assertIn('title="Integrations" aria-current="page"><span>Integrations</span>', html)
+        self.assertIn('aria-label="Breadcrumb">/ Configure / Integrations</nav>', html)
+        self.assertIn("Integrations <small>Configure / Integrations</small>", html)
+        self.assertNotRegex(html, r"(?i)partner integrations")
+        guide = self.client.get(reverse("core:app_help_view")).content.decode()
+        self.assertNotRegex(guide, r"(?i)partner integrations")
         self.assertContains(response, 'role="switch"', count=15)
         self.client.force_login(self.operator)
         self.assertNotContains(self.client.get("/"), self.url)

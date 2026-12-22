@@ -20,6 +20,8 @@ from apps.core.logo_color import (
     analyze_logo,
     analyze_plate,
     derive,
+    derive_logo,
+    derive_supplied_logo,
     extract_primary,
     plate_choice,
     plate_css,
@@ -136,9 +138,9 @@ def tenant_logo_bytes(tenant, mode=None):
 
 
 def save_generated_logo(tenant, primary, light, dark, png=None):
-    """Replace the tenant's generated theme. A PNG, when given, is stored with that theme.
+    """Store a palette that `derive_logo` already produced, and the PNG when one is given.
 
-    A primary-only update changes the theme of a logo that is already saved. It does not create a theme
+    A call without a PNG updates the theme of a logo that is already saved. It does not create a theme
     for a company that has no logo row.
     """
     from django.conf import settings
@@ -191,8 +193,12 @@ def tenant_logo_slots(tenant):
     return {mode: stamp for mode, present in (("light", light), ("dark", dark)) if present}
 
 
-def save_logo_slots(tenant, changes, primary=None):
-    """Write the provided slots together and return the modes that have supplied files."""
+def _slot_bytes(value):
+    return bytes(value or b"")
+
+
+def save_logo_slots(tenant, changes):
+    """Write the provided slots together and derive the palette from those files."""
     from django.conf import settings
     from django.db import transaction
 
@@ -204,14 +210,22 @@ def save_logo_slots(tenant, changes, primary=None):
         row, _ = TenantLogo.objects.get_or_create(tenant=tenant)
         for mode, data in changes.items():
             setattr(row, "content" if mode == "light" else "dark_content", data)
-        occupied = {mode for mode, data in (("light", row.content), ("dark", row.dark_content)) if data}
+        light, dark = _slot_bytes(row.content), _slot_bytes(row.dark_content)
+        occupied = {mode for mode, data in (("light", light), ("dark", dark)) if data}
         if not occupied:
             remove_generated_logo(tenant)
         else:
             row.save(update_fields=["content", "dark_content", "updated_at"])
-            if primary and not LogoTheme.objects.filter(tenant=tenant).exists():
-                palette = derive(primary)
-                LogoTheme.objects.create(tenant=tenant, **{
-                    "primary": palette["primary_hex"], "light": palette["light"], "dark": palette["dark"],
+            existing = LogoTheme.objects.filter(tenant=tenant).first()
+            plate = plate_choice(existing.light) if existing is not None else None
+            try:
+                derived = derive_supplied_logo(light, dark, plate)
+            except NoUsableColor:
+                # Neutral artwork can stay. It does not keep a hand-tuned or stale palette.
+                if existing is not None:
+                    existing.delete()
+            else:
+                LogoTheme.objects.update_or_create(tenant=tenant, defaults={
+                    "primary": derived["primary_hex"], "light": derived["light"], "dark": derived["dark"],
                 })
     return occupied

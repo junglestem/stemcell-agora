@@ -82,6 +82,35 @@ def analyze_logo(data):
     return _primary(pixels), _plate_analysis(pixels)
 
 
+def derive_logo(data, plate=None):
+    """The accent family for one PNG. Plate choice stays independent of the sampled color."""
+    primary, analysis = analyze_logo(data)
+    if plate is None:
+        plate = analysis["recommended"]
+    if not isinstance(plate, str) or plate not in PLATES:
+        raise LogoImageError("Choose a light or dark logo plate.")
+    return {
+        **derive(primary, empty_message=LOGO_MESSAGE, plate=plate),
+        "plate": plate, "contrast": analysis,
+    }
+
+
+def derive_supplied_logo(light, dark=b"", plate=None):
+    """The palette for the files a tenant supplied.
+
+    The light file wins when it has a usable color. Otherwise the dark file is used.
+    The same rule for every tenant.
+    """
+    for blob in (bytes(light or b""), bytes(dark or b"")):
+        if not blob:
+            continue
+        try:
+            return derive_logo(blob, plate)
+        except NoUsableColor:
+            continue
+    raise NoUsableColor(LOGO_MESSAGE)
+
+
 def analyze_plate(data):
     return _plate_analysis(_read_pixels(data))
 

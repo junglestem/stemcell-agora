@@ -12,7 +12,7 @@
   <button type="submit">Save theme</button>
 </form>
 <h2>Logo</h2>
-<p>Both slots accept RGB or RGBA PNG files up to 2 MB and 4 megapixels. The desktop sidebar fits each logo within 227 × 56 px and uses a narrower box on small screens. Smaller logos stay at their original size. A single file is shown in both modes.</p>
+<p>Both slots accept RGB or RGBA PNG files up to 2 MB and 4 megapixels. The desktop sidebar fits each logo within 227 × 56 px and uses a narrower box on small screens. Smaller logos stay at their original size. A single file is shown in both modes. The Logo theme's colors come from the logo.</p>
 {% if logo_error %}{% include "core/callout.html" with tone="negative" headline="Upload failed" body=logo_error live="alert" only %}{% endif %}
 {% if logo_advisory %}{% include "core/callout.html" with headline="Logo contrast" body=logo_advisory live="status" only %}{% endif %}
 <form method="post" enctype="multipart/form-data" class="stack">
@@ -27,11 +27,4 @@
   {% endfor %}
   <div class="row"><button type="submit" class="primary">Save logos</button></div>
 </form>
-{% if saved %}
-<form method="post" class="row">
-  {% csrf_token %}
-  <label>Palette primary <input type="color" name="primary" value="{{ primary_hex }}"></label>
-  <button type="submit">Save palette</button>
-</form>
-{% endif %}
 {% endblock %}

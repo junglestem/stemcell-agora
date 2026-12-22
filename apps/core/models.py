@@ -15,10 +15,11 @@ class LogoTheme(models.Model):
 
 
 class TenantLogo(models.Model):
-    """The one PNG saved for a tenant with its generated theme. The sidebar reads these bytes."""
+    """The tenant’s supplied PNGs. The original content field holds the light slot."""
 
     tenant = models.OneToOneField("tenancy.Tenant", on_delete=models.PROTECT, related_name="uploaded_logo")
-    content = models.BinaryField()
+    content = models.BinaryField(default=bytes)
+    dark_content = models.BinaryField(default=bytes, blank=True)
     updated_at = models.DateTimeField(auto_now=True)
 
     def __str__(self):

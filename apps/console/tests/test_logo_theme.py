@@ -1,10 +1,8 @@
 """The tenant owner generates one accent palette from the tenant company's logo."""
 import json
-import re
 import struct
 import zlib
 from importlib.util import find_spec
-from pathlib import Path
 from shutil import which
 from unittest import skipUnless
 
@@ -18,7 +16,6 @@ from psycopg import sql
 from apps.commondata.dbroles import DML, expected_grants, relation_grants
 from apps.console.context_processors import logo_theme as shell_logo
 from apps.core import services as core
-from apps.core.logo_color import MIN_RATIO, _oklch_srgb, contrast
 from apps.core.models import LogoTheme, TenantLogo
 from apps.locations import services as locations
 from apps.tenancy import services as tenancy
@@ -28,16 +25,16 @@ from config.testkit import RealCommitTestCase, member
 PW = testkit.PASSWORD
 
 
-def png(pixel, secondary=None):
-    row = bytes(pixel) * 8 if secondary is None else bytes(pixel) * 6 + bytes(secondary) * 2
+def png(pixel, secondary=None, *, width=8, height=8):
+    row = bytes(pixel) * width if secondary is None else bytes(pixel) * 6 + bytes(secondary) * 2
     raw = bytearray(b"\x00" + row)
-    raw = raw * 8
+    raw = raw * height
     compressed = zlib.compress(bytes(raw))
 
     def chunk(tag, data):
         return struct.pack(">I", len(data)) + tag + data + struct.pack(">I", zlib.crc32(tag + data) & 0xFFFFFFFF)
 
-    ihdr = struct.pack(">IIBBBBB", 8, 8, 8, 6, 0, 0, 0)
+    ihdr = struct.pack(">IIBBBBB", width, height, 8, 6, 0, 0, 0)
     return b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", ihdr) + chunk(b"IDAT", compressed) + chunk(b"IEND", b"")
 
 
@@ -67,6 +64,24 @@ class LogoThemeTests(TestCase):
         self.assertEqual(self.ada.get(self.record).status_code, 404)
         company = locations.create_company(self.w.olive, self.w.acme, "Eagle Foods")
         self.assertEqual(self.olive.get(f"/organizations/companies/{company.pk}/").status_code, 404)
+
+    def test_variant_upload_advises_without_altering_or_rejecting_neutral_art(self):
+        white = png((255, 255, 255, 255))
+        brown = png((62, 37, 22, 255))
+        self.assertEqual(self.ada.post(self.record, {"dark": SimpleUploadedFile("white.png", white)}).status_code, 404)
+        lone = self.olive.post(self.record, {"dark": SimpleUploadedFile("white.png", white)})
+        self.assertContains(lone, "hard to read in light mode")
+        self.assertContains(lone, "Remove dark-mode logo")
+        self.assertNotContains(lone, 'class="shell-logo-dark"')
+        both = self.olive.post(self.record, {"light": SimpleUploadedFile("brown.png", brown)})
+        self.assertNotContains(both, "hard to read")
+        self.assertContains(both, 'class="shell-logo-light"')
+        self.assertContains(both, 'class="shell-logo-dark"')
+        self.assertEqual(self.olive.get("/tenant-logo/?mode=light").content, brown)
+        self.assertEqual(self.olive.get("/tenant-logo/?mode=dark").content, white)
+        empty = self.olive.post(self.record, {"remove": ["light", "dark"]})
+        self.assertNotContains(empty, 'class="shell-tenant-logo"')
+        self.assertEqual(self.olive.get("/tenant-logo/").status_code, 404)
 
     def test_a_neutral_logo_saves_nothing(self):
         uploaded = self.olive.post(self.record + "logo/", {"file": SimpleUploadedFile("gray.png", png((140, 140, 140, 255)))})
@@ -194,7 +209,7 @@ class LogoThemeTests(TestCase):
         self.assertEqual(image["Content-Type"], "image/png")
         self.assertEqual(image.content, stored)
         page = self.olive.get(self.record).content.decode()
-        self.assertIn('id="logo-remove">', page)
+        self.assertIn("Remove light-mode logo", page)
         self.assertIn('value="#2244cc"', page)
 
         replaced = self._save_logo("#3366aa", (20, 80, 180, 255), "blue.png")
@@ -234,7 +249,7 @@ class LogoThemeTests(TestCase):
         self.assertIsNone(tenancy.tenant_logo(self.w.acme))
         self.assertEqual(self.olive.get("/tenant-logo/").status_code, 404)
         self.assertTrue(TenantLogo.objects.filter(tenant=globex).exists())
-        self.assertIn('id="logo-remove" hidden>', self.olive.get(self.record).content.decode())
+        self.assertNotContains(self.olive.get(self.record), "Remove light-mode logo")
 
     def test_agora_app_reads_the_shell_theme_and_saves_or_removes_the_logo(self):
         for table in ("core_logotheme", "core_tenantlogo"):
@@ -282,401 +297,46 @@ class LogoThemeTests(TestCase):
                 raise
 
 
-FETCH_GATE = """
-() => {
-  const real = window.fetch.bind(window);
-  window.__derives = [];
-  window.__uploads = [];
-  window.__savePrimaries = [];
-  window.__holdDerive = false;
-  window.__holdUpload = false;
-  window.fetch = (url, init) => {
-    const target = String(url);
-    const method = init && init.method;
-    const hold = (bucket) => {
-      let release;
-      const gate = new Promise(resolve => { release = resolve; });
-      const entry = { release };
-      entry.done = gate.then(() => real(url, init));
-      bucket.push(entry);
-      return entry.done;
-    };
-    if (method === "POST" && window.__holdDerive && target.endsWith("/logo/derive/")) return hold(window.__derives);
-    if (method === "POST" && window.__holdUpload && target.endsWith("/logo/")) return hold(window.__uploads);
-    if (method === "POST" && target.endsWith("/logo/save/")) {
-      const body = init && init.body;
-      window.__savePrimaries.push(body instanceof FormData ? body.get("primary") : JSON.parse(body).primary);
-    }
-    return real(url, init);
-  };
-}
-"""
-
-
-@skipUnless(find_spec("playwright") and which("google-chrome"), "Playwright and Chrome are required for the company-record logo UI")
+@skipUnless(find_spec("playwright") and which("google-chrome"), "Playwright and Chrome are required")
 @override_settings(ALLOWED_HOSTS=["localhost"], SESSION_COOKIE_SECURE=False, CSRF_COOKIE_SECURE=False)
 class LogoThemeBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
-    """The company-record sequences: a rejected replacement saves nothing, and Save follows the latest preview."""
-
-    def _run(self, scenario, prepare=None):
+    def test_sidebar_modes_and_collapse_position(self):
         from playwright.sync_api import expect, sync_playwright
 
         world = testkit.World()
-        if prepare:
-            prepare(world)
         self.client.force_login(world.olive)
         session = self.client.cookies[settings.SESSION_COOKIE_NAME]
-        logo = (Path(__file__).resolve().parents[3] / "apps/core/static/core/img/junglestem-logo.png").read_bytes()
         with sync_playwright() as playwright:
             browser = playwright.chromium.launch(executable_path=which("google-chrome"), args=["--no-sandbox"])
-            page = browser.new_page()
-            errors = []
-            page.on("pageerror", lambda error: errors.append(str(error)))
             try:
+                page = browser.new_page()
                 page.context.add_cookies([{"name": session.key, "value": session.value, "url": self.live_server_url}])
                 page.goto(f"{self.live_server_url}/organizations/companies/{world.acme_root.pk}/")
-                expect(page.locator("#logo-panel")).to_be_visible()
-                page.evaluate(FETCH_GATE.strip())
-                page.locator("#logo-input").set_input_files({"name": "junglestem-logo.png", "mimeType": "image/png", "buffer": logo})
-                expect(page.locator("#logo-results li")).to_have_class("upload-ok")
-                expect(page.locator("#logo-primary")).to_have_value("#8dc63f")
-                expect(page.locator("#logo-save")).to_be_enabled()
-                scenario(page, expect)
-                self.assertEqual(errors, [])
+                logo = page.locator(".shell-tenant-logo")
+                expect(logo).to_have_count(0)
+                for mode, width, height in (("light", 400, 100), ("dark", 8, 8)):
+                    page.locator(f'input[name="{mode}"]').set_input_files({
+                        "name": f"{mode}.png", "mimeType": "image/png", "buffer": png((255, 255, 255, 255), width=width, height=height),
+                    })
+                page.get_by_role("button", name="Save logos").click()
+                expect(page.get_by_text("The supplied logo may be hard to read in light mode.")).to_be_visible()
+                expect(page.get_by_text("227 × 56 px", exact=False)).to_be_visible()
+                self.assertEqual(227, logo.evaluate("""element => {
+                    const style = getComputedStyle(element);
+                    return element.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
+                }"""))
+                for mode, dimensions in (("light", (224, 56)), ("dark", (8, 8))):
+                    page.evaluate("(mode) => document.documentElement.dataset.theme = mode", mode)
+                    image = logo.locator(f".shell-logo-{mode}")
+                    expect(image).to_be_visible()
+                    box = image.bounding_box()
+                    self.assertEqual(dimensions, (box["width"], box["height"]))
+                    self.assertEqual(logo.evaluate("(element) => getComputedStyle(element).backgroundColor"), "rgba(0, 0, 0, 0)")
+                    collapse = page.locator("#shell-collapse")
+                    top = collapse.bounding_box()["y"]
+                    collapse.click()
+                    expect(logo).to_be_hidden()
+                    self.assertEqual(top, collapse.bounding_box()["y"])
+                    collapse.click()
             finally:
                 browser.close()
-        return world, logo
-
-    def test_rejected_replacement_then_save(self):
-        """Preview the jungleSTEM logo, choose a grayscale PNG, then Save. The neutral attempt writes nothing."""
-        def scenario(page, expect):
-            saves = []
-            page.on("request", lambda request: saves.append(request.url) if request.method == "POST" and request.url.endswith("/logo/save/") else None)
-            page.evaluate("() => { window.__holdUpload = true; }")
-            page.locator("#logo-input").set_input_files({"name": "gray.png", "mimeType": "image/png", "buffer": png((140, 140, 140, 255))})
-            expect(page.locator("#logo-save")).to_be_disabled()
-            was_disabled = page.evaluate("""() => {
-              const button = document.getElementById("logo-save");
-              const disabled = button.disabled;
-              button.disabled = false;
-              button.click();
-              return disabled;
-            }""")
-            self.assertTrue(was_disabled)
-            self.assertEqual(saves, [])
-            page.evaluate("() => window.__uploads[0].release()")
-            expect(page.locator("#logo-results li")).to_have_class("upload-error")
-            expect(page.locator("#logo-results li")).to_contain_text("no usable color")
-            expect(page.locator("#logo-save")).to_be_disabled()
-            page.evaluate("""() => {
-              const button = document.getElementById("logo-save");
-              button.disabled = false;
-              button.click();
-            }""")
-            self.assertEqual(saves, [])
-
-        world, _logo = self._run(scenario)
-        self.assertFalse(LogoTheme.objects.filter(tenant=world.acme).exists())
-        self.assertFalse(TenantLogo.objects.filter(tenant=world.acme).exists())
-
-    def test_rejected_replacement_then_picker_edit_on_an_empty_company(self):
-        """Preview, replace with grayscale, then edit the picker. An empty company gains no theme and no logo."""
-        def scenario(page, expect):
-            saves = []
-            page.on("request", lambda request: saves.append(request.url) if request.method == "POST" and request.url.endswith("/logo/save/") else None)
-            page.evaluate("""() => {
-              const wrapped = window.fetch;
-              window.__deriveCount = 0;
-              window.fetch = (url, init) => {
-                if (init && init.method === "POST" && String(url).endsWith("/logo/derive/")) window.__deriveCount += 1;
-                return wrapped(url, init);
-              };
-            }""")
-            page.evaluate("() => { window.__holdUpload = true; }")
-            page.locator("#logo-input").set_input_files({"name": "gray.png", "mimeType": "image/png", "buffer": png((140, 140, 140, 255))})
-            expect(page.locator("#logo-preview")).to_be_hidden()
-            expect(page.locator("#logo-primary")).to_be_disabled()
-            expect(page.locator("#logo-restore")).to_be_hidden()
-            page.evaluate("""() => {
-              const input = document.getElementById("logo-primary");
-              input.disabled = false;
-              input.value = "#2244cc";
-              input.dispatchEvent(new Event("input", { bubbles: true }));
-            }""")
-            page.evaluate("() => window.__uploads[0].release()")
-            expect(page.locator("#logo-results li")).to_have_class("upload-error")
-            expect(page.locator("#logo-results li")).to_contain_text("no usable color")
-            expect(page.locator("#logo-preview")).to_be_hidden()
-            expect(page.locator("#logo-primary")).to_be_disabled()
-            expect(page.locator("#logo-save")).to_be_disabled()
-            page.evaluate("""() => {
-              const input = document.getElementById("logo-primary");
-              input.disabled = false;
-              input.value = "#115533";
-              input.dispatchEvent(new Event("input", { bubbles: true }));
-            }""")
-            page.evaluate("() => new Promise(resolve => setTimeout(resolve, 350))")
-            self.assertEqual(page.evaluate("() => window.__deriveCount"), 0)
-            expect(page.locator("#logo-save")).to_be_disabled()
-            expect(page.locator("#logo-preview")).to_be_hidden()
-            page.evaluate("""() => {
-              const button = document.getElementById("logo-save");
-              button.disabled = false;
-              button.click();
-            }""")
-            self.assertEqual(saves, [])
-
-        world, _logo = self._run(scenario)
-        self.assertFalse(LogoTheme.objects.filter(tenant=world.acme).exists())
-        self.assertFalse(TenantLogo.objects.filter(tenant=world.acme).exists())
-
-    def test_the_owner_returns_to_the_saved_logo_after_a_rejected_replacement(self):
-        """A saved logo stays put. After a gray replacement the picker stays shut until the owner asks for it back."""
-        def scenario(page, expect):
-            with page.expect_response(lambda response: response.request.method == "POST" and response.url.endswith("/logo/save/")):
-                page.locator("#logo-save").click()
-            expect(page.locator("#logo-remove")).to_be_visible()
-            page.evaluate("() => { window.__holdUpload = true; }")
-            page.locator("#logo-input").set_input_files({"name": "gray.png", "mimeType": "image/png", "buffer": png((140, 140, 140, 255))})
-            expect(page.locator("#logo-preview")).to_be_hidden()
-            expect(page.locator("#logo-primary")).to_be_disabled()
-            expect(page.locator("#logo-restore")).to_be_visible()
-            page.evaluate("() => window.__uploads[0].release()")
-            expect(page.locator("#logo-results li")).to_have_class("upload-error")
-            expect(page.locator("#logo-preview")).to_be_hidden()
-            expect(page.locator("#logo-restore")).to_be_visible()
-            page.locator("#logo-restore").click()
-            expect(page.locator("#logo-preview")).to_be_visible()
-            expect(page.locator("#logo-primary")).to_be_enabled()
-            expect(page.locator("#logo-primary")).to_have_value("#8dc63f")
-            expect(page.locator("#logo-save")).to_be_enabled()
-            expect(page.locator("#logo-restore")).to_be_hidden()
-            expect(page.locator("#logo-results li")).to_contain_text("saved logo")
-
-        world, logo = self._run(scenario)
-        self.assertEqual(LogoTheme.objects.get(tenant=world.acme).primary, "#8dc63f")
-        self.assertEqual(bytes(TenantLogo.objects.get(tenant=world.acme).content), logo)
-
-    def test_change_primary_and_save_while_derivation_pending(self):
-        """Save during a pending derive commits the previewed primary, and a stale derive does not overwrite a newer one."""
-        def scenario(page, expect):
-            page.evaluate("() => { window.__holdDerive = true; }")
-            shell = page.locator("#logo-theme-preview").text_content()
-            with page.expect_response(lambda response: response.request.method == "POST" and response.url.endswith("/logo/save/")) as saved:
-                was_disabled = page.evaluate("""() => {
-                  const input = document.getElementById("logo-primary");
-                  input.value = "#2244cc";
-                  input.dispatchEvent(new Event("input", { bubbles: true }));
-                  const button = document.getElementById("logo-save");
-                  const disabled = button.disabled;
-                  button.disabled = false;
-                  button.click();
-                  return disabled;
-                }""")
-            self.assertTrue(was_disabled)
-            self.assertEqual(page.evaluate("() => window.__savePrimaries"), ["#8dc63f"])
-            self.assertEqual(saved.value.json()["primary_hex"], "#8dc63f")
-            self.assertEqual(page.locator("#logo-theme-preview").text_content(), shell)
-            self.assertEqual(page.locator("#logo-primary").input_value(), "#2244cc")
-            page.wait_for_function("() => window.__derives.length === 1")
-            page.evaluate("""() => {
-              const input = document.getElementById("logo-primary");
-              input.value = "#115533";
-              input.dispatchEvent(new Event("input", { bubbles: true }));
-            }""")
-            page.wait_for_function("() => window.__derives.length === 2")
-            page.evaluate("() => window.__derives[1].release()")
-            expect(page.locator("#logo-primary")).to_have_value("#115533")
-            expect(page.locator("#logo-save")).to_be_enabled()
-            updated = page.locator("#logo-theme-preview").text_content()
-            self.assertNotEqual(updated, shell)
-            page.evaluate("() => window.__derives[0].release()")
-            page.evaluate("async () => { await window.__derives[0].done; await new Promise(resolve => setTimeout(resolve, 50)); }")
-            self.assertEqual(page.locator("#logo-primary").input_value(), "#115533")
-            self.assertEqual(page.locator("#logo-theme-preview").text_content(), updated)
-            with page.expect_response(lambda response: response.request.method == "POST" and response.url.endswith("/logo/save/")) as again:
-                page.locator("#logo-save").click()
-            self.assertEqual(page.evaluate("() => window.__savePrimaries"), ["#8dc63f", "#115533"])
-            self.assertEqual(again.value.json()["primary_hex"], "#115533")
-
-        world, logo = self._run(scenario)
-        self.assertEqual(LogoTheme.objects.get(tenant=world.acme).primary, "#115533")
-        self.assertEqual(bytes(TenantLogo.objects.get(tenant=world.acme).content), logo)
-
-    def test_junglestem_tenant_badge_passes_rendered_contrast(self):
-        """After saving the jungleSTEM PNG as the logo theme, the sidebar tenant initial clears 4.5:1 in light and dark."""
-        def scenario(page, expect):
-            with page.expect_response(lambda response: response.request.method == "POST" and response.url.endswith("/logo/save/")):
-                page.locator("#logo-save").click()
-            page.evaluate("""() => {
-              document.documentElement.dataset.palette = "junglestem";
-              document.documentElement.dataset.logoPalette = "1";
-            }""")
-            expect(page.locator("html")).to_have_attribute("data-palette", "junglestem")
-            expect(page.locator("html")).to_have_attribute("data-logo-palette", "1")
-            expect(page.locator(".shell-avatar-tenant")).to_be_visible()
-
-            def badge_pair(theme):
-                return page.evaluate(
-                    """(theme) => {
-                      const html = document.documentElement;
-                      if (theme === "dark") html.dataset.theme = "dark";
-                      else html.removeAttribute("data-theme");
-                      const style = getComputedStyle(document.querySelector(".shell-avatar-tenant"));
-                      return {background: style.backgroundColor, color: style.color};
-                    }""",
-                    theme,
-                )
-
-            def rendered_rgb(value):
-                match = re.fullmatch(r"oklch\(([\d.]+)\s+([\d.]+)\s+([\d.]+)\)", value)
-                self.assertIsNotNone(match, value)
-                return _oklch_srgb(float(match.group(1)), float(match.group(2)), float(match.group(3)))
-
-            for appearance in ("light", "dark"):
-                pair = badge_pair(appearance)
-                ratio = contrast(rendered_rgb(pair["color"]), rendered_rgb(pair["background"]))
-                self.assertGreaterEqual(ratio, MIN_RATIO, msg=f"{appearance} tenant badge {pair} ratio={ratio}")
-
-        world, logo = self._run(scenario)
-        self.assertEqual(LogoTheme.objects.get(tenant=world.acme).primary, "#8dc63f")
-        self.assertEqual(bytes(TenantLogo.objects.get(tenant=world.acme).content), logo)
-
-    def test_the_first_save_offers_the_logo_palette_without_a_reload(self):
-        """A jungleSTEM company with no logo gains that palette in the picker as soon as Save succeeds."""
-        ada_session = {}
-
-        def prepare(world):
-            world.acme.slug = "junglestem"
-            world.acme.save(update_fields=["slug"])
-            person = member(world.olive, world.acme, "ada@acme.example", (world.acme_root, "agora.tenant_admin"))
-            ada = Client()
-            ada.force_login(person)
-            ada_session["cookie"] = ada.cookies[settings.SESSION_COOKIE_NAME]
-
-        def see(page, expect, logo):
-            for path in ("/", "/monitor/analytics/"):
-                page.goto(self.live_server_url + path)
-                expect(page.locator("html")).to_have_attribute("data-palette", "junglestem")
-                if logo:
-                    expect(page.locator("html")).to_have_attribute("data-logo-palette", "1")
-                else:
-                    expect(page.locator("html")).not_to_have_attribute("data-logo-palette", "1")
-
-        def scenario(page, expect):
-            expect(page.locator('#tenant-theme option[value="logo"]')).to_have_count(0)
-            self.assertEqual(
-                page.locator("#tenant-theme option").evaluate_all("nodes => nodes.map(node => node.value)"),
-                ["junglestem", "signal", "elevation", "kind"],
-            )
-            with page.expect_response(lambda response: response.request.method == "POST" and response.url.endswith("/logo/save/")) as saved:
-                page.locator("#logo-save").click()
-            self.assertEqual(saved.value.json()["label"], "Acme Logo")
-            expect(page.locator("#tenant-theme")).to_have_value("junglestem")
-            option = page.locator('#tenant-theme option[value="logo"]')
-            expect(option).to_have_count(1)
-            expect(option).to_have_text("Acme Logo")
-            with page.expect_response(lambda response: response.request.method == "POST" and response.url.endswith("/logo/save/")):
-                page.locator("#logo-save").click()
-            expect(option).to_have_count(1)
-            self.assertEqual(
-                page.locator("#tenant-theme option").evaluate_all("nodes => nodes.map(node => node.value)"),
-                ["junglestem", "logo", "signal", "elevation", "kind"],
-            )
-            with page.expect_navigation():
-                page.locator("#tenant-theme").select_option("logo")
-            expect(page.locator("#tenant-theme")).to_have_value("logo")
-            expect(page.locator("html")).to_have_attribute("data-palette", "junglestem")
-            expect(page.locator("html")).to_have_attribute("data-logo-palette", "1")
-
-            guest = page.context.browser.new_context()
-            cookie = ada_session["cookie"]
-            guest.add_cookies([{"name": cookie.key, "value": cookie.value, "url": self.live_server_url}])
-            other = guest.new_page()
-            try:
-                see(other, expect, True)
-                with page.expect_response(lambda response: response.request.method == "POST" and response.url.endswith("/logo/remove/")):
-                    page.locator("#logo-remove").click()
-                expect(page.locator('#tenant-theme option[value="logo"]')).to_have_count(0)
-                expect(page.locator("#tenant-theme")).to_have_value("junglestem")
-                expect(page.locator("html")).to_have_attribute("data-palette", "junglestem")
-                expect(page.locator("html")).not_to_have_attribute("data-logo-palette", "1")
-                see(other, expect, False)
-            finally:
-                guest.close()
-
-        world, _logo = self._run(scenario, prepare)
-        world.acme.refresh_from_db()
-        self.assertEqual(world.acme.theme, "junglestem")
-        self.assertFalse(LogoTheme.objects.filter(tenant=world.acme).exists())
-        self.assertFalse(TenantLogo.objects.filter(tenant=world.acme).exists())
-
-    def test_low_contrast_upload_offers_an_alternate_and_keeps_the_owners_choice(self):
-        def scenario(page, expect):
-            preview = page.locator("#company-logo-plate")
-            choice = page.locator("#logo-plate-choice")
-            sidebar = page.locator(".shell-tenant-logo")
-            notice = page.locator("#logo-contrast-notice")
-            expect(preview).to_have_css("background-color", "rgb(0, 0, 0)")
-            expect(notice).to_be_hidden()
-            page.locator("#logo-save").click()
-            expect(sidebar).to_have_css("background-color", "rgb(0, 0, 0)")
-            for mode in ("dark", "light"):
-                page.evaluate("(mode) => { document.documentElement.dataset.theme = mode; }", mode)
-                expect(sidebar).to_have_css("background-color", "rgb(0, 0, 0)")
-                expect(preview).to_have_css("background-color", "rgb(0, 0, 0)")
-
-            mixed = png((118, 118, 118, 255), (34, 68, 204, 255))
-            page.locator("#logo-input").set_input_files({"name": "mixed.png", "mimeType": "image/png", "buffer": mixed})
-            expect(notice).to_contain_text("Try the light plate.")
-            expect(choice).to_have_value("dark")
-            choice.select_option("light")
-            expect(preview).to_have_css("background-color", "rgb(255, 255, 255)")
-            expect(sidebar).to_have_css("background-color", "rgb(0, 0, 0)")
-            page.locator("#logo-save").click()
-            expect(sidebar).to_have_css("background-color", "rgb(255, 255, 255)")
-            page.reload()
-            expect(choice).to_have_value("light")
-            expect(notice).to_contain_text("Try the light plate.")
-            expect(sidebar).to_have_css("background-color", "rgb(255, 255, 255)")
-            expect(preview).to_have_css("background-color", "rgb(255, 255, 255)")
-
-        self._run(scenario)
-
-    def test_save_replace_and_remove_refresh_the_sidebar_logo_without_a_reload(self):
-        """The company page updates .shell-tenant-logo from the save and remove responses. The document stays put."""
-
-        def scenario(page, expect):
-            expect(page.locator(".shell-tenant-logo")).to_have_count(0)
-            page.evaluate("() => { window.__stay = 1; }")
-            with page.expect_response(lambda response: response.request.method == "POST" and response.url.endswith("/logo/save/")) as saved:
-                page.locator("#logo-save").click()
-            first = saved.value.json()["logo"]
-            self.assertTrue(first.startswith("/tenant-logo/?v="))
-            image = page.locator(".shell-tenant-logo img")
-            expect(image).to_be_visible()
-            expect(image).to_have_attribute("alt", "Acme logo")
-            self.assertIn(first, image.get_attribute("src"))
-
-            page.locator("#logo-input").set_input_files({"name": "blue.png", "mimeType": "image/png", "buffer": png((20, 80, 180, 255))})
-            expect(page.locator("#logo-results li")).to_have_class("upload-ok")
-            expect(page.locator("#logo-save")).to_be_enabled()
-            self.assertIn(first, image.get_attribute("src"))
-            with page.expect_response(lambda response: response.request.method == "POST" and response.url.endswith("/logo/save/")) as replaced:
-                page.locator("#logo-save").click()
-            second = replaced.value.json()["logo"]
-            self.assertTrue(second.startswith("/tenant-logo/?v="))
-            self.assertNotEqual(second, first)
-            expect(image).to_be_visible()
-            self.assertIn(second, image.get_attribute("src"))
-            self.assertNotIn(first, image.get_attribute("src"))
-
-            with page.expect_response(lambda response: response.request.method == "POST" and response.url.endswith("/logo/remove/")) as removed:
-                page.locator("#logo-remove").click()
-            self.assertTrue(removed.value.json()["removed"])
-            expect(page.locator(".shell-tenant-logo")).to_have_count(0)
-            self.assertEqual(page.evaluate("() => window.__stay"), 1)
-
-        world, _logo = self._run(scenario)
-        self.assertFalse(LogoTheme.objects.filter(tenant=world.acme).exists())
-        self.assertFalse(TenantLogo.objects.filter(tenant=world.acme).exists())

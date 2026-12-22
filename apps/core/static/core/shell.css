@@ -416,6 +416,8 @@ details[open] > summary > .shell-chevron svg { transform: rotate(180deg); }
 [data-collapsed] .shell-account strong, [data-collapsed] .shell-chevron,
 [data-collapsed] :is(summary.shell-link, #shell-collapse) > span, [data-collapsed] .shell-navigation details > ul { display: none; }
 [data-collapsed] .shell-tenant-logo { display: none; }
+:root:not([data-theme="dark"]) .shell-tenant-logo .shell-logo-dark,
+:root[data-theme="dark"] .shell-tenant-logo .shell-logo-light { display: none; }
 [data-collapsed] .shell-identity strong { display: inline; }
 [data-collapsed] .shell-link { justify-content: center; padding-inline: 4px; }
 [data-collapsed] #shell-collapse svg { transform: rotate(180deg); }

@@ -97,6 +97,16 @@
     const resultsId = detail.dataset.detailList || "registry-results";
     let pending;
     let returnFocus = null;
+    // Back and a newer detail advance this. A late response may refresh the list,
+    // but it may not reopen or replace the dialog for an edit that already ended.
+    let editSession = 0;
+    detail.addEventListener("close", () => {
+      editSession += 1;
+    });
+
+    function sameEdit(session) {
+      return session === editSession;
+    }
 
     function mount(section) {
       const heading = section.querySelector("h1");
@@ -172,8 +182,8 @@
       alert.textContent = message;
     }
 
-    function offerListRefresh(closeAfter) {
-      if (content.querySelector("[data-list-refresh]")) return;
+    function offerListRefresh(closeAfter, session) {
+      if (!sameEdit(session) || content.querySelector("[data-list-refresh]")) return;
       const note = document.createElement("p");
       note.dataset.listRefresh = "";
       note.setAttribute("role", "status");
@@ -182,24 +192,26 @@
       retry.textContent = "Refresh list";
       retry.addEventListener("click", () => {
         note.remove();
-        refreshAfterCommit(closeAfter);
+        refreshAfterCommit(closeAfter, session);
       });
       note.append("The list could not be refreshed. ", retry);
       content.append(note);
     }
 
     // Retry the GET once, then leave a button that only calls this again.
-    async function refreshAfterCommit(closeAfter) {
+    // The list refresh is the committed mutation's. Closing belongs to its edit.
+    async function refreshAfterCommit(closeAfter, session) {
       try {
         await refreshList();
       } catch {
         try {
           await refreshList();
         } catch {
-          offerListRefresh(closeAfter);
+          offerListRefresh(closeAfter, session);
           return;
         }
       }
+      if (!sameEdit(session)) return;
       content.querySelector("[data-list-refresh]")?.remove();
       if (closeAfter && detail.open) detail.close();
     }
@@ -215,16 +227,17 @@
     }
 
     // Save and delete share this. closeAfter is the only branch: a list document closes, a detail stays.
-    async function commitSlideOver(form, submitter) {
+    async function commitSlideOver(form, submitter, session) {
       let posted;
       try {
         posted = await postMutation(form, submitter);
       } catch {
-        noteOn(form, "The result was not confirmed.");
-        await refreshAfterCommit(false);
+        if (sameEdit(session)) noteOn(form, "The result was not confirmed.");
+        await refreshAfterCommit(false, session);
         return;
       }
       if (posted.state === "rejected") {
+        if (!sameEdit(session)) return;
         const section = posted.page.getElementById(sectionId);
         if (section) mount(section);
         else noteOn(form, "The change was not saved.");
@@ -232,17 +245,19 @@
       }
       const section = posted.page.getElementById(sectionId);
       const closeAfter = posted.page.getElementById(resultsId) !== null && section === null;
-      if (section) mount(section);
-      await refreshAfterCommit(closeAfter);
+      if (section && sameEdit(session)) mount(section);
+      await refreshAfterCommit(closeAfter, session);
     }
 
-    async function openDetail(url, signal) {
+    async function openDetail(url, signal, session) {
       const response = await fetch(url, { signal, credentials: "same-origin" });
+      if (!sameEdit(session)) return;
       if (!response.ok) {
         location.assign(url);
         return;
       }
       const page = new DOMParser().parseFromString(await response.text(), "text/html");
+      if (!sameEdit(session)) return;
       const section = page.getElementById(sectionId);
       if (!section) {
         location.assign(url);
@@ -252,14 +267,15 @@
     }
 
     async function loadDetail(url, trigger) {
+      const session = ++editSession;
       pending?.abort();
       const controller = new AbortController();
       pending = controller;
       returnFocus = trigger;
       try {
-        await openDetail(url, controller.signal);
+        await openDetail(url, controller.signal, session);
       } catch (error) {
-        if (error.name !== "AbortError") location.assign(url);
+        if (error.name !== "AbortError" && sameEdit(session)) location.assign(url);
       }
     }
 
@@ -284,7 +300,8 @@
       if (event.defaultPrevented || !(form instanceof HTMLFormElement) || form.method !== "post") return;
       event.preventDefault();
       // A failure after the POST must not reach form.submit(). That replayed a committed delete.
-      commitSlideOver(form, event.submitter).catch(() => offerListRefresh(false));
+      const session = editSession;
+      commitSlideOver(form, event.submitter, session).catch(() => offerListRefresh(false, session));
     });
   }
 

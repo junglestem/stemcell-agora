@@ -59,8 +59,12 @@ class Completion:
     finish_reason: str | None = None
 
 
-def configured() -> bool:
-    return bool(settings.COMPOSER_API_KEY and settings.COMPOSER_MODEL)
+def model_for_integration(key: str | None) -> str:
+    return settings.COMPOSER_MODELS_BY_INTEGRATION.get(key, settings.COMPOSER_MODEL)
+
+
+def configured(model: str | None = None) -> bool:
+    return bool(settings.COMPOSER_API_KEY and (model or settings.COMPOSER_MODEL))
 
 
 def provider_name() -> str:
@@ -106,8 +110,8 @@ def _cache_tokens(usage: dict) -> tuple[int | None, int | None]:
 
 
 def complete(messages: list[dict], *, model: str | None = None, timeout: int = 60, tools: list[dict] | None = None, max_tokens: int = 2000) -> Completion:
-    if not configured():
-        raise ComposerNotConfigured("COMPOSER_API_KEY and COMPOSER_MODEL must be set in the environment")
+    if not configured(model):
+        raise ComposerNotConfigured("The composer requires an API key and a model")
     model = model or settings.COMPOSER_MODEL
     start = time.monotonic()
     try:

@@ -353,4 +353,18 @@ DEFAULT_FROM_EMAIL = os.environ.get("EMAIL_FROM", "agora@localhost")  # the depl
 COMPOSER_BASE_URL = os.environ.get("COMPOSER_BASE_URL", "https://openrouter.ai/api/v1").rstrip("/")
 COMPOSER_API_KEY = os.environ.get("COMPOSER_API_KEY") or os.environ.get("OPENROUTER_API_KEY", "")
 COMPOSER_MODEL = os.environ.get("COMPOSER_MODEL", "")
+# Interim selections from the Dec 22 assisted recertification runs (#345).
+COMPOSER_MODELS_BY_INTEGRATION = {
+    "github": "anthropic/claude-sonnet-4.6",
+    "godaddy": "anthropic/claude-sonnet-4.6",
+    "homeassistant": "meta/muse-wonder",
+    "plaid": "anthropic/claude-sonnet-4.6",
+    "porkbun": "meta/muse-wonder",
+    "prism": "anthropic/claude-sonnet-4.6",
+    "proxmox": "anthropic/claude-sonnet-4.6",
+    "quickbooks": "anthropic/claude-sonnet-4.6",
+    "render": "meta/muse-wonder",
+    "unifi_home": "anthropic/claude-sonnet-4.6",
+    "websites": "anthropic/claude-sonnet-4.6",
+}
 COMPOSER_PROMPT_CACHE = _bool("COMPOSER_PROMPT_CACHE", True)

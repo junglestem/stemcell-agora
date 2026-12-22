@@ -50,7 +50,7 @@ class GitHubFreshnessTests(SimpleTestCase):
             ("stemcell-moab", self.now, self.now, {field: 0}),
         ]
 
-        def complete(messages):
+        def complete(messages, **kwargs):
             self.assertIn("Filter source_record by the repository slug", messages[0]["content"])
             self.assertIn(f"display its staged {field}", messages[0]["content"])
             return Completion(json.dumps({

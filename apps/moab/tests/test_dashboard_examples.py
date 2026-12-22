@@ -96,7 +96,7 @@ class DashboardExampleTests(TestCase):
         reader = Mock(side_effect=lambda entity, scope: integrations.EntityRead(list(SAMPLE[entity]), None))
         integration = replace(base, read=reader, can_read=None)
 
-        def complete(messages):
+        def complete(messages, **kwargs):
             example = next(item for item in help_examples.EXAMPLES if item["prompt"] == messages[1]["content"])
             self.assertIn(prompt.LITERAL_POLICY, messages[0]["content"])
             self.assertIn(example["query"]["entity"], messages[0]["content"])

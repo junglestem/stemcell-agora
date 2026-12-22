@@ -120,7 +120,7 @@
   background: var(--panel);
   color: var(--text);
   font: inherit;
-  min-height: 48px;
+  min-height: 0;
   max-width: 100%;
   padding: var(--pad-field-y) var(--pad-field-x);
 }
@@ -550,7 +550,7 @@ details[open] > summary > .shell-chevron svg { transform: rotate(180deg); }
 @media (prefers-reduced-motion: reduce) { .shell-detail { transition: none; } }
 #appearance-settings { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; }
 
-/* One dropdown. Tokens only: resting border is the theme's interactive border, surfaces follow the theme. */
+/* One dropdown. Resting border matches the text field (1px field line). Focus uses the theme focus ring. */
 .app-signed-in abos-dropdown {
   display: inline-flex;
   position: relative;
@@ -575,10 +575,10 @@ details[open] > summary > .shell-chevron svg { transform: rotate(180deg); }
   justify-content: space-between;
   gap: 12px;
   width: 100%;
-  min-height: 48px;
+  min-height: 0;
   margin: 0;
-  padding: 8px 14px;
-  border: 2px solid var(--text);
+  padding: var(--pad-field-y) var(--pad-field-x);
+  border: 1px solid var(--field-line);
   border-radius: var(--radius-card);
   background: var(--elevation-0, var(--bubble));
   color: var(--muted);
@@ -591,13 +591,14 @@ details[open] > summary > .shell-chevron svg { transform: rotate(180deg); }
 }
 .app-signed-in .abos-dropdown-trigger:hover,
 .app-signed-in .abos-dropdown-trigger:disabled {
-  border-color: var(--text);
+  border-color: var(--field-line);
   background: var(--elevation-0, var(--bubble));
   color: var(--muted);
 }
 .app-signed-in .abos-dropdown-trigger:focus-visible {
-  border-color: var(--text);
-  outline: none;
+  border-color: var(--focus-ring);
+  outline: 1px solid var(--focus-ring);
+  outline-offset: 0;
 }
 .app-signed-in .abos-dropdown-trigger:disabled { opacity: .55; cursor: not-allowed; }
 .app-signed-in .abos-dropdown-value {
@@ -617,7 +618,7 @@ details[open] > summary > .shell-chevron svg { transform: rotate(180deg); }
   z-index: 40;
   box-sizing: border-box;
   margin: 0;
-  padding: 0;
+  padding: 6px;
   overflow: hidden;
   border: 1px solid var(--line);
   border-radius: var(--radius-menu);
@@ -664,7 +665,7 @@ details[open] > summary > .shell-chevron svg { transform: rotate(180deg); }
   width: 100%;
   margin: 0;
   padding: 12px 14px;
-  border-radius: 0;
+  border-radius: var(--radius-row);
   color: var(--text);
   font-size: var(--type-14);
   line-height: var(--leading-14);
@@ -741,7 +742,7 @@ details[open] > summary > .shell-chevron svg { transform: rotate(180deg); }
   align-self: center;
   padding: 6px 12px;
   border: 1px solid var(--field-line);
-  border-radius: var(--radius-button);
+  border-radius: var(--radius-row);
   color: var(--text);
   font-weight: 600;
   text-decoration: none;
@@ -823,7 +824,7 @@ details.list-create > summary::-webkit-details-marker { display: none; }
   min-width: 32px;
   height: 32px;
   padding-inline: 6px;
-  border-radius: 0;
+  border-radius: var(--radius-mark);
   background: var(--accent-fill);
   color: var(--on-accent);
   font-weight: 600;
@@ -846,7 +847,7 @@ details.list-create > summary::-webkit-details-marker { display: none; }
 }
 .list-tabs [aria-current="page"] {
   background: var(--panel);
-  border-color: var(--text);
+  border-color: var(--focus-ring);
   box-shadow: var(--shadow-raise);
   font-weight: 600;
 }

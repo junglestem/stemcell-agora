@@ -169,9 +169,9 @@ class PersonInitialTests(SimpleTestCase):
 
 
 class ShapeAuditTests(SimpleTestCase):
-    """Rendered geometry for the shared controls, on the jungleSTEM palette."""
+    """Rendered field borders and sizes. Signal stays the angular reference; jungleSTEM keeps its own density."""
 
-    def test_configure_controls_match_the_measured_plaid_shapes(self):
+    def test_configure_fields_follow_the_theme_field_line_and_density(self):
         chrome = which("google-chrome") or which("google-chrome-stable")
         if not chrome:
             self.skipTest("Chrome is required to measure rendered geometry")
@@ -182,6 +182,14 @@ class ShapeAuditTests(SimpleTestCase):
 <link rel="stylesheet" href="{(root / "apps/core/static/core/base.css").as_uri()}">
 <link rel="stylesheet" href="{(root / "apps/moab/static/shell/shell.css").as_uri()}">
 <link rel="stylesheet" href="{(root / "apps/core/static/core/shell.css").as_uri()}">
+<style id="logo-theme">
+:root[data-palette="junglestem"][data-logo-palette="1"],
+:root[data-palette="junglestem"][data-logo-palette="1"] .app-signed-in {{
+  --accent:#9a3412; --accent-hover:#7c2d12; --sel-bg:#fde7d6;
+  --accent-fill:#9a3412; --accent-fill-hover:#7c2d12; --on-accent:#fffaf5;
+  --tenant-tile:#9a3412; --tenant-initial:#fffaf5;
+}}
+</style>
 </head>
 <body class="app-frame"><div class="app-signed-in"><main class="page">
 <form class="stack" id="configure">
@@ -192,9 +200,7 @@ class ShapeAuditTests(SimpleTestCase):
 </form>
 <button type="submit" class="primary" id="save" form="configure">Save</button>
 <button type="button" id="copy">Copy</button>
-<button type="button" class="callout-action" id="dismiss">Dismiss</button>
-<nav class="list-tabs"><a href="#a">Active</a><a href="#b" aria-current="page">Invited</a></nav>
-<span class="list-page-current" id="pagecur">1</span>
+<div class="stat-range"><select id="range"><option>30 days</option></select></div>
 <div class="moab-seg"><button type="button" class="moab-btn" aria-pressed="true" id="seg-on">Month</button></div>
 <button type="button" class="moab-btn" id="pill">Save new version</button>
 </main></div>
@@ -204,30 +210,41 @@ function pack(el) {{
   const s = getComputedStyle(el);
   const r = el.getBoundingClientRect();
   return {{h: r.height, radius: s.borderTopLeftRadius, bw: s.borderTopWidth, bc: s.borderTopColor,
-    os: s.outlineStyle, pad: s.padding, fs: s.fontSize, w: r.width}};
+    os: s.outlineStyle, ow: s.outlineWidth, pad: s.padding, fs: s.fontSize, ff: s.fontFamily,
+    bg: s.backgroundColor, mh: s.minHeight}};
 }}
-const trigger = document.querySelector(".abos-dropdown-trigger");
-trigger.focus();
-const triggerFocus = pack(trigger);
-trigger.click();
-const rows = {{
-  label: pack(document.querySelector("#dept-label")),
-  input: pack(document.querySelector("#apikey")),
-  trigger: pack(trigger),
-  triggerFocus,
-  save: pack(document.querySelector("#save")),
-  copy: pack(document.querySelector("#copy")),
-  dismiss: pack(document.querySelector("#dismiss")),
-  tabOn: pack(document.querySelector('[aria-current="page"]')),
-  pagecur: pack(document.querySelector("#pagecur")),
-  segOn: pack(document.querySelector("#seg-on")),
-  pill: pack(document.querySelector("#pill")),
-  menu: pack(document.querySelector(".abos-dropdown-menu")),
-  option: pack(document.querySelector(".abos-dropdown-option")),
-}};
+function snap() {{
+  const trigger = document.querySelector("#department").closest("abos-dropdown").querySelector(".abos-dropdown-trigger");
+  const input = document.querySelector("#apikey");
+  input.blur();
+  trigger.blur();
+  const rows = {{
+    label: pack(document.querySelector("#dept-label")),
+    input: pack(input),
+    trigger: pack(trigger),
+    save: pack(document.querySelector("#save")),
+    copy: pack(document.querySelector("#copy")),
+    range: pack(document.querySelector("#range").closest("abos-dropdown").querySelector(".abos-dropdown-trigger")),
+    segOn: pack(document.querySelector("#seg-on")),
+    pill: pack(document.querySelector("#pill")),
+    font: getComputedStyle(document.body).fontFamily,
+  }};
+  input.focus();
+  rows.inputFocus = pack(input);
+  trigger.focus();
+  rows.triggerFocus = pack(trigger);
+  return rows;
+}}
+const html = document.documentElement;
+const out = {{junglestem: snap()}};
+html.setAttribute("data-palette", "signal");
+out.signal = snap();
+html.setAttribute("data-palette", "junglestem");
+html.setAttribute("data-logo-palette", "1");
+out.logo = snap();
 const pre = document.createElement("pre");
 pre.id = "measure";
-pre.textContent = JSON.stringify(rows);
+pre.textContent = JSON.stringify(out);
 document.body.append(pre);
 </script>
 </body></html>"""
@@ -243,31 +260,64 @@ document.body.append(pre);
         self.assertGreater(start, 0, dump[-400:])
         payload = dump[start + len('<pre id="measure">'):dump.find("</pre>", start)]
         measured = json.loads(payload)
-        ink = "rgb(24, 24, 25)"
-        self.assertEqual(measured["label"]["fs"], "14px")
-        self.assertEqual(measured["input"]["h"], 48)
-        self.assertEqual(measured["input"]["radius"], "6px")
-        self.assertEqual(measured["input"]["fs"], "14px")
-        self.assertEqual(measured["trigger"]["h"], 48)
-        self.assertEqual(measured["trigger"]["radius"], "12px")
-        self.assertEqual(measured["trigger"]["bw"], "2px")
-        self.assertEqual(measured["trigger"]["bc"], ink)
-        self.assertEqual(measured["triggerFocus"]["os"], "none")
-        self.assertEqual(measured["triggerFocus"]["bc"], ink)
-        self.assertEqual(measured["save"]["h"], 40)
-        self.assertEqual(measured["save"]["radius"], "6px")
-        self.assertEqual(measured["copy"]["h"], 32)
-        self.assertEqual(measured["copy"]["radius"], "6px")
-        self.assertEqual(measured["dismiss"]["radius"], "6px")
-        self.assertEqual(measured["tabOn"]["bc"], ink)
-        self.assertEqual(measured["pagecur"]["radius"], "0px")
-        self.assertEqual(measured["segOn"]["bc"], ink)
-        self.assertEqual(measured["segOn"]["radius"], "999px")
-        self.assertEqual(measured["pill"]["radius"], "999px")
-        self.assertEqual(measured["menu"]["pad"], "0px")
-        self.assertEqual(measured["menu"]["radius"], "16px")
-        self.assertEqual(measured["option"]["radius"], "0px")
-        self.assertAlmostEqual(measured["option"]["w"], measured["menu"]["w"] - 2, delta=1)
+        stem = measured["junglestem"]
+        signal = measured["signal"]
+        logo = measured["logo"]
+        field = "rgb(201, 196, 184)"
+        stem_accent = "rgb(46, 94, 26)"
+        signal_field = "rgb(203, 187, 166)"
+        signal_accent = "rgb(154, 52, 18)"
+        self.assertEqual(stem["label"]["fs"], "14px")
+        self.assertEqual(stem["input"]["h"], 38)
+        self.assertEqual(stem["input"]["mh"], "0px")
+        self.assertEqual(stem["input"]["radius"], "6px")
+        self.assertEqual(stem["input"]["fs"], "14px")
+        self.assertEqual(stem["input"]["bw"], "1px")
+        self.assertEqual(stem["input"]["bc"], field)
+        self.assertEqual(stem["input"]["pad"], "8px 12px")
+        self.assertEqual(stem["inputFocus"]["bc"], stem_accent)
+        self.assertEqual(stem["inputFocus"]["os"], "solid")
+        self.assertEqual(stem["inputFocus"]["ow"], "1px")
+        self.assertEqual(stem["trigger"]["h"], 38)
+        self.assertEqual(stem["trigger"]["radius"], "12px")
+        self.assertEqual(stem["trigger"]["bw"], "1px")
+        self.assertEqual(stem["trigger"]["bc"], field)
+        self.assertEqual(stem["triggerFocus"]["bc"], stem_accent)
+        self.assertEqual(stem["triggerFocus"]["os"], "solid")
+        self.assertEqual(stem["triggerFocus"]["ow"], "1px")
+        self.assertEqual(stem["save"]["h"], 40)
+        self.assertEqual(stem["save"]["radius"], "6px")
+        self.assertEqual(stem["save"]["bg"], stem_accent)
+        self.assertEqual(stem["copy"]["h"], 32)
+        self.assertEqual(stem["copy"]["radius"], "6px")
+        self.assertEqual(stem["range"]["mh"], "32px")
+        self.assertEqual(stem["range"]["bc"], "rgba(0, 0, 0, 0)")
+        self.assertEqual(stem["segOn"]["radius"], "999px")
+        self.assertEqual(stem["segOn"]["bc"], stem_accent)
+        self.assertEqual(stem["pill"]["radius"], "999px")
+        self.assertIn("Inter", stem["font"])
+        self.assertEqual(signal["input"]["h"], 30)
+        self.assertEqual(signal["input"]["radius"], "0px")
+        self.assertEqual(signal["input"]["bw"], "1px")
+        self.assertEqual(signal["input"]["bc"], signal_field)
+        self.assertEqual(signal["input"]["pad"], "4px 8px")
+        self.assertEqual(signal["inputFocus"]["bc"], signal_accent)
+        self.assertEqual(signal["trigger"]["h"], 30)
+        self.assertEqual(signal["trigger"]["radius"], "0px")
+        self.assertEqual(signal["trigger"]["bc"], signal_field)
+        self.assertEqual(signal["triggerFocus"]["bc"], signal_accent)
+        self.assertEqual(signal["save"]["radius"], "0px")
+        self.assertEqual(signal["save"]["bg"], signal_accent)
+        self.assertIn("ui-monospace", signal["font"])
+        self.assertEqual(logo["input"]["h"], stem["input"]["h"])
+        self.assertEqual(logo["input"]["radius"], stem["input"]["radius"])
+        self.assertEqual(logo["input"]["bc"], field)
+        self.assertEqual(logo["trigger"]["h"], stem["trigger"]["h"])
+        self.assertEqual(logo["trigger"]["radius"], stem["trigger"]["radius"])
+        self.assertEqual(logo["trigger"]["bc"], field)
+        self.assertEqual(logo["font"], stem["font"])
+        self.assertEqual(logo["save"]["bg"], signal_accent)
+        self.assertEqual(logo["triggerFocus"]["bc"], signal_accent)
 
 
 class GuideBuildTests(TestCase):

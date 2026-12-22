@@ -6,6 +6,7 @@ from unittest.mock import patch
 
 from django.test import SimpleTestCase
 
+from apps.commondata.collector.emitted import emitted_datasets
 from apps.commondata.collector.errors import NotConfigured, PollError
 from apps.commondata.collector.http import Http, Response, status_error, throttle_wait
 from apps.commondata.collector.schedule import BACKOFF_CAP_SECONDS, backoff_seconds
@@ -482,37 +483,310 @@ class PlaidTests(SimpleTestCase):
             }, {"PLAID_ENVIRONMENT": "production"}, handler)
 
 
-class QuickBooksTests(SimpleTestCase):
-    def test_queries_the_sandbox_and_does_not_refresh(self):
-        queries = []
+# IntuitRestServiceDef.xsd substitutionGroup IntuitObject, in document order. Report is not in the group.
+INTUIT_OBJECTS = (
+    "RecurringTransaction",
+    "Customer",
+    "CustomerType",
+    "Employee",
+    "Vendor",
+    "OtherName",
+    "Estimate",
+    "ChangeOrder",
+    "SalesOrder",
+    "SalesReceipt",
+    "PurchaseOrder",
+    "Purchase",
+    "BillPayment",
+    "Payment",
+    "CreditMemo",
+    "StatementCharge",
+    "ChargeCredit",
+    "CreditCardPaymentTxn",
+    "ReimburseCharge",
+    "PaymentMethod",
+    "Term",
+    "JournalEntry",
+    "Transfer",
+    "Deposit",
+    "Class",
+    "TimeActivity",
+    "Item",
+    "TaxClassification",
+    "TaxCode",
+    "TaxPayment",
+    "TaxReturn",
+    "TaxRate",
+    "VendorCredit",
+    "VendorPrepayment",
+    "SalesRep",
+    "InventorySite",
+    "Task",
+    "UserAlert",
+    "VendorType",
+    "PriceLevel",
+    "Company",
+    "CompanyInfo",
+    "FixedAsset",
+    "RefundReceipt",
+    "Account",
+    "Preferences",
+    "Invoice",
+    "EmailDeliveryInfo",
+    "Department",
+    "Bill",
+    "Attachable",
+    "InventoryAdjustment",
+    "BooleanTypeCustomFieldDefinition",
+    "CustomFieldDefinition",
+    "DateTypeCustomFieldDefinition",
+    "NumberTypeCustomFieldDefinition",
+    "StringTypeCustomFieldDefinition",
+    "Status",
+    "SyncActivity",
+    "Budget",
+    "TaxAgency",
+    "TDSMetadata",
+    "CompanyCurrency",
+    "ExchangeRate",
+    "JournalCode",
+    "QbdtEntityIdMapping",
+    "MasterAccount",
+    "Tag",
+)
 
-        def handler(method, url, kwargs):
-            self.assertEqual(method, "GET")
-            self.assertTrue(url.startswith("https://sandbox-quickbooks.api.intuit.com/"))
-            self.assertEqual(kwargs["params"]["minorversion"], 75)
-            query = kwargs["params"]["query"]
-            self.assertNotIn("WHERE", query)
-            self.assertNotIn("TxnDate", query)
-            entity = "Invoice" if "Invoice" in query else "Payment" if "Payment" in query else "Account"
-            queries.append(query)
-            return 200, {"QueryResponse": {entity: [{"Id": entity[:1], "Name": entity}]}}, None
+
+def qbo_query_entity(query):
+    """The entity in ``SELECT * FROM Entity ...``. Payment must not match BillPayment."""
+    return query.split(" FROM ", 1)[1].split(" ", 1)[0]
+
+
+class QuickBooksTests(SimpleTestCase):
+    def _poll(self, handler, *, cursor=None, environment="sandbox", sleep=None):
+        paused = []
+
+        def record(seconds):
+            paused.append(seconds)
 
         with patch.object(quickbooks, "access_pair", return_value={
             "access_token": "fixture-access", "refresh_token": "fixture-refresh",
         }):
-            outcome, calls = run(quickbooks.poll, {}, {
-                "QBO_REALM_ID": "1234", "QBO_ENVIRONMENT": "sandbox",
-            }, handler)
-        self.assertEqual(queries, [
-            "SELECT * FROM Invoice ORDERBY Id STARTPOSITION 1 MAXRESULTS 1000",
-            "SELECT * FROM Payment ORDERBY Id STARTPOSITION 1 MAXRESULTS 1000",
-            "SELECT * FROM Account ORDERBY Name STARTPOSITION 1 MAXRESULTS 1000",
-        ])
-        self.assertEqual({record.dataset for record in outcome.records}, {"invoice", "payment", "account"})
+            outcome = quickbooks.poll(
+                {}, {"QBO_REALM_ID": "1234", "QBO_ENVIRONMENT": environment}, now=NOW, timeout=(5, 30),
+                state_cursor=cursor, http=Http(transport=Transport(handler), timeout=(5, 30)),
+                sleep=sleep or record, prober=None, connection=None,
+            )
+        return outcome, paused
+
+    def test_the_intake_is_the_whole_intuit_object_surface(self):
+        emitted, unread = emitted_datasets(quickbooks)
+        self.assertEqual(unread, [])
+        self.assertEqual(emitted, set(quickbooks.DATASETS))
+        self.assertEqual(quickbooks.SCHEMA_ENTITIES, INTUIT_OBJECTS)
+        self.assertEqual(len(INTUIT_OBJECTS), 68)
+        self.assertEqual(quickbooks.DATASETS, tuple(name.lower() for name in INTUIT_OBJECTS))
+        self.assertEqual(len(quickbooks.DATASETS), len(set(quickbooks.DATASETS)))
+        self.assertTrue(all(name.isalpha() and name.islower() and len(name) <= 40 for name in quickbooks.DATASETS))
+        self.assertEqual(tuple(name for name, _ in quickbooks.READS), INTUIT_OBJECTS)
+        self.assertEqual(
+            tuple(name for name, kind in quickbooks.READS if kind == "read"),
+            ("CompanyInfo", "Preferences"),
+        )
+        self.assertEqual(
+            {name for name, kind in quickbooks.READS if kind == "query"},
+            set(INTUIT_OBJECTS) - {"CompanyInfo", "Preferences"},
+        )
+
+    def test_queries_the_sandbox_and_does_not_refresh(self):
+        requested = []
+
+        def handler(method, url, kwargs):
+            self.assertEqual(method, "GET")
+            self.assertTrue(url.startswith("https://sandbox-quickbooks.api.intuit.com/v3/company/1234/"))
+            self.assertNotIn("oauth", url)
+            self.assertEqual(kwargs["params"]["minorversion"], 75)
+            query = kwargs["params"].get("query")
+            if query:
+                self.assertNotIn("WHERE", query)
+                self.assertNotIn("TxnDate", query)
+                entity = qbo_query_entity(query)
+                requested.append(entity)
+                self.assertEqual(
+                    query, f"SELECT * FROM {entity} ORDERBY Id STARTPOSITION 1 MAXRESULTS 1000",
+                )
+                return 200, {"QueryResponse": {entity: [{"Id": entity, "Name": entity}]}}, None
+            if url.endswith("/companyinfo/1234"):
+                requested.append("CompanyInfo")
+                return 200, {"CompanyInfo": {"Id": "info-1", "CompanyName": "Fixture"}}, None
+            if url.endswith("/preferences"):
+                requested.append("Preferences")
+                return 200, {"Preferences": {"Id": "pref-1"}}, None
+            raise AssertionError(url)
+
+        outcome, paused = self._poll(handler)
+        self.assertEqual(requested, list(INTUIT_OBJECTS))
+        self.assertEqual(paused, [quickbooks.PACE_SECONDS] * (len(INTUIT_OBJECTS) - 1))
+        self.assertFalse(outcome.failed)
+        self.assertEqual(outcome.cursor, {"index": 0, "start": 1})
+        self.assertEqual(
+            {record.dataset for record in outcome.records}, set(quickbooks.DATASETS),
+        )
+        self.assertTrue(all(record.state == "settled" for record in outcome.records))
         self.assertTrue(all(record.scope == {"account": "1234"} for record in outcome.records))
-        self.assertTrue(all(method == "GET" for method, _, _ in calls))
+        self.assertEqual(outcome.secrets, ["fixture-access", "fixture-refresh"])
+        invoice = next(record for record in outcome.records if record.dataset == "invoice")
+        self.assertEqual(invoice.source_record, "Invoice")
+        self.assertEqual(
+            next(record.source_record for record in outcome.records if record.dataset == "companyinfo"),
+            "info-1",
+        )
         with self.assertRaisesRegex(PollError, "refused_environment"):
-            run(quickbooks.poll, {}, {"QBO_REALM_ID": "1234", "QBO_ENVIRONMENT": "production"}, handler)
+            self._poll(handler, environment="production")
+
+    def test_a_full_page_advances_and_a_short_page_moves_on(self):
+        account_at = next(index for index, (name, _) in enumerate(quickbooks.READS) if name == "Account")
+        starts = []
+
+        def handler(method, url, kwargs):
+            query = kwargs["params"].get("query")
+            if query and qbo_query_entity(query) == "Account":
+                start = int(query.split("STARTPOSITION ", 1)[1].split(" ", 1)[0])
+                starts.append(start)
+                if start == 1:
+                    return 200, {"QueryResponse": {
+                        "Account": [{"Id": f"a-{i}"} for i in range(quickbooks.PAGE_SIZE)],
+                        "startPosition": 1,
+                    }}, None
+                return 200, {"QueryResponse": {"Account": [{"Id": "a-last"}], "startPosition": start}}, None
+            if query:
+                entity = qbo_query_entity(query)
+                return 200, {"QueryResponse": {entity: [{"Id": entity}]}}, None
+            if url.endswith("/preferences"):
+                return 200, {"Preferences": {"Id": "pref-1"}}, None
+            if "/companyinfo/" in url:
+                return 200, {"CompanyInfo": {"Id": "info-1"}}, None
+            raise AssertionError(url)
+
+        outcome, _paused = self._poll(handler, cursor={"index": account_at, "start": 1})
+        self.assertEqual(starts, [1, 1001])
+        accounts = [record for record in outcome.records if record.dataset == "account"]
+        self.assertEqual(len(accounts), quickbooks.PAGE_SIZE + 1)
+        self.assertEqual(accounts[-1].source_record, "a-last")
+        self.assertTrue(any(record.dataset == "preferences" for record in outcome.records))
+        self.assertTrue(any(record.dataset == "invoice" for record in outcome.records))
+        self.assertEqual(outcome.cursor, {"index": 0, "start": 1})
+        self.assertFalse(outcome.failed)
+
+    def test_the_request_budget_resumes_without_dropping_a_type(self):
+        def handler(method, url, kwargs):
+            query = kwargs["params"].get("query")
+            entity = qbo_query_entity(query)
+            return 200, {"QueryResponse": {entity: [{"Id": entity}]}}, None
+
+        with patch.object(quickbooks, "REQUEST_BUDGET", 2):
+            first, paused = self._poll(handler)
+        self.assertEqual(paused, [quickbooks.PACE_SECONDS])
+        self.assertEqual(
+            [record.dataset for record in first.records],
+            ["recurringtransaction", "customer"],
+        )
+        self.assertEqual(first.cursor, {"index": 2, "start": 1})
+        with patch.object(quickbooks, "REQUEST_BUDGET", 2):
+            second, paused = self._poll(handler, cursor=first.cursor)
+        self.assertEqual(paused, [quickbooks.PACE_SECONDS])
+        self.assertEqual(
+            [record.dataset for record in second.records],
+            ["customertype", "employee"],
+        )
+        self.assertEqual(second.cursor, {"index": 4, "start": 1})
+
+    def test_a_refused_type_keeps_the_other_datasets(self):
+        def handler(method, url, kwargs):
+            query = kwargs["params"].get("query")
+            if query and qbo_query_entity(query) == "OtherName":
+                return 400, {"Fault": {"Error": [{
+                    "Message": "QueryValidationError",
+                    "Detail": "invalid context declaration: OtherName",
+                    "code": "4001",
+                }], "type": "ValidationFault"}}, None
+            if query:
+                entity = qbo_query_entity(query)
+                return 200, {"QueryResponse": {entity: [{"Id": entity}]}}, None
+            if url.endswith("/preferences"):
+                return 404, {"Fault": {"Error": [{
+                    "Message": "Object Not Found", "Detail": "Preferences is not available", "code": "610",
+                }], "type": "ValidationFault"}}, None
+            if "/companyinfo/" in url:
+                return 200, {"CompanyInfo": {"Id": "info-1"}}, None
+            raise AssertionError(url)
+
+        outcome, _paused = self._poll(handler)
+        self.assertFalse(outcome.failed)
+        self.assertIsNone(outcome.error_class)
+        refused = {
+            record.dataset: record for record in outcome.records if record.state == "failed"
+        }
+        self.assertEqual(set(refused), {"othername", "preferences"})
+        self.assertEqual(
+            refused["othername"].error_class,
+            "QueryValidationError; invalid context declaration: OtherName; 4001",
+        )
+        self.assertEqual(
+            refused["preferences"].error_class,
+            "Object Not Found; Preferences is not available; 610",
+        )
+        self.assertTrue(all(record.scope == {"account": "1234"} for record in refused.values()))
+        self.assertIsNone(refused["othername"].payload)
+        invoice = next(record for record in outcome.records if record.dataset == "invoice")
+        self.assertEqual(invoice.state, "settled")
+        self.assertEqual(invoice.payload["Id"], "Invoice")
+        self.assertEqual(
+            {record.dataset for record in outcome.records}, set(quickbooks.DATASETS),
+        )
+
+    def test_authentication_and_throttle_fail_the_cycle(self):
+        def denied(method, url, kwargs):
+            return 401, {"fault": {"error": [{
+                "message": "AuthenticationFailed", "detail": "Token revoked", "code": "3200",
+            }], "type": "AUTHENTICATION"}}, None
+
+        with self.assertRaisesRegex(PollError, "AuthenticationFailed"):
+            self._poll(denied)
+
+        def throttled(method, url, kwargs):
+            return 429, "", {"headers": {"Retry-After": "60"}}
+
+        with self.assertRaises(PollError) as caught:
+            self._poll(throttled)
+        self.assertEqual(caught.exception.error_class, "HTTP_429")
+        self.assertEqual(caught.exception.retry_after, 60)
+
+        def down(method, url, kwargs):
+            return 500, {"Fault": {"Error": [{"Message": "SystemFailure", "code": "10000"}], "type": "SystemFault"}}, None
+
+        with self.assertRaisesRegex(PollError, "HTTP_500"):
+            self._poll(down)
+
+    def test_a_duplicate_id_or_a_mismatched_page_is_invalid(self):
+        def duplicate(method, url, kwargs):
+            return 200, {"QueryResponse": {"RecurringTransaction": [{"Id": "1"}, {"Id": "1"}]}}, None
+
+        with self.assertRaisesRegex(PollError, "invalid_response"):
+            self._poll(duplicate)
+
+        def misplaced(method, url, kwargs):
+            return 200, {"QueryResponse": {
+                "RecurringTransaction": [{"Id": "1"}], "startPosition": 9,
+            }}, None
+
+        with self.assertRaisesRegex(PollError, "invalid_response"):
+            self._poll(misplaced)
+
+        def other_company(method, url, kwargs):
+            return 200, {"QueryResponse": {"RecurringTransaction": [{"Id": "1", "RealmId": "9999"}]}}, None
+
+        with self.assertRaisesRegex(PollError, "conflicting_scope"):
+            self._poll(other_company)
 
 
 ORIGINAL_SIX = (

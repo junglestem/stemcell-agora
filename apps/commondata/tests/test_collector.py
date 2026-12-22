@@ -222,17 +222,33 @@ class QuickBooksRotationTests(TestCase):
                     "expires_in": 3600, "x_refresh_token_expires_in": 8640000,
                 }))
             presented.append(kwargs["headers"]["Authorization"])
-            return Response(200, '{"QueryResponse":{"Invoice":[{"Id":"1"}]}}')
+            params = kwargs.get("params") or {}
+            query = params.get("query")
+            if isinstance(query, str):
+                entity = query.split(" FROM ", 1)[1].split(" ", 1)[0]
+                if entity == "Invoice":
+                    return Response(200, '{"QueryResponse":{"Invoice":[{"Id":"1"}]}}')
+                return Response(200, '{"QueryResponse":{}}')
+            if url.endswith("/preferences"):
+                return Response(200, '{"Preferences":{"Id":"1"}}')
+            if "/companyinfo/" in url:
+                return Response(200, '{"CompanyInfo":{"Id":"1"}}')
+            raise AssertionError(url)
 
         logs = []
         environ = {"COLLECTOR_VAULT_KEY": key, "QBO_CLIENT_ID": "fixture-client",
                    "QBO_CLIENT_SECRET": "fixture-client-secret"}
         for minutes in (0, 5, 10, 55):
             cycle(connection, now=start + timedelta(minutes=minutes), environ=environ,
-                  registry={"quickbooks": quickbooks}, transport=transport, log=logs.append)
+                  registry={"quickbooks": quickbooks}, transport=transport, log=logs.append,
+                  sleep=lambda seconds: None)
 
         self.assertEqual(refreshes, ["fixture-original-refresh", "fixture-rotated-refresh"])
-        self.assertEqual(presented, ["Bearer fixture-original-access"] * 3 + ["Bearer fixture-rotated-access"] * 6)
+        reads = len(quickbooks.READS)
+        self.assertEqual(
+            presented,
+            ["Bearer fixture-original-access"] * reads + ["Bearer fixture-rotated-access"] * (reads * 2),
+        )
         with connection.cursor() as cursor:
             cursor.execute("SELECT ciphertext FROM collector_secret.oauth_token WHERE integration_key = 'quickbooks'")
             ciphertext = bytes(cursor.fetchone()[0])
@@ -710,17 +726,28 @@ class SchedulerTests(TestCase):
         pair = {"access_token": "fixture-token", "refresh_token": "fixture-refresh"}
 
         def invoice(method, url, **kwargs):
-            self.assertIn("/company/1234/query", url)
-            return Response(200, '{"QueryResponse":{"Invoice":[{"Id":"invoice-current","RealmId":"1234"}]}}')
+            self.assertTrue(url.startswith("https://sandbox-quickbooks.api.intuit.com/v3/company/1234/"))
+            params = kwargs.get("params") or {}
+            query = params.get("query")
+            if isinstance(query, str):
+                entity = query.split(" FROM ", 1)[1].split(" ", 1)[0]
+                if entity == "Invoice":
+                    return Response(200, '{"QueryResponse":{"Invoice":[{"Id":"invoice-current","RealmId":"1234"}]}}')
+                return Response(200, '{"QueryResponse":{}}')
+            if url.endswith("/preferences"):
+                return Response(200, '{"Preferences":{"Id":"preferences"}}')
+            if url.endswith("/companyinfo/1234"):
+                return Response(200, '{"CompanyInfo":{"Id":"company-info"}}')
+            raise AssertionError(url)
 
         with patch.object(quickbooks, "access_pair", return_value=pair):
             for scope in ({}, {"account": ["4321"]}):
                 self._enable("quickbooks", scope, document)
-                dispatch_due(connection, now=self.now, environ={}, transport=invoice)
+                dispatch_due(connection, now=self.now, environ={}, transport=invoice, sleep=lambda seconds: None)
                 self.assertEqual(self._source_records(), [])
             node, domain = self._enable("quickbooks", {"account": ["1234"]}, document)
-            dispatch_due(connection, now=self.now, environ={}, transport=invoice)
-        self.assertEqual(self._visible(domain, node), ["invoice-current"])
+            dispatch_due(connection, now=self.now, environ={}, transport=invoice, sleep=lambda seconds: None)
+        self.assertEqual(self._visible(domain, node), ["company-info", "invoice-current", "preferences"])
 
     def test_render_stages_only_for_its_bound_owner(self):
         document = {"RENDER_OWNER_ID": "tea-home"}

@@ -19,6 +19,21 @@ logger = logging.getLogger(__name__)
 # A projection names a public query field, its type and the path in the staged payload.
 # Bindings are this book filtered by the collector catalog. A staged dataset with no
 # projection here and no exclusion fails the exposure check.
+def _quickbooks_projections():
+    """Invoice, payment, and account keep their fields. Every other staged type exposes id and updated."""
+    from apps.commondata.services import collector_datasets
+
+    wide = "id:Id updated:MetaData.LastUpdatedTime"
+    book = {
+        "invoice": ("invoice", "id:Id number:DocNumber date:TxnDate due_date:DueDate customer:CustomerRef.name total:n:TotalAmt balance:n:Balance currency:CurrencyRef.value"),
+        "payment": ("payment", "id:Id date:TxnDate customer:CustomerRef.name total:n:TotalAmt currency:CurrencyRef.value"),
+        "account": ("account", "id:Id name:Name type:AccountType active:b:Active balance:n:CurrentBalance currency:CurrencyRef.value"),
+    }
+    for dataset in sorted(collector_datasets()["quickbooks"]):
+        book.setdefault(dataset, (dataset, wide))
+    return book
+
+
 PROJECTIONS = {
     "analytics": {
         "daily_traffic": ("daily_traffic", "property_id date:dimensions.date sessions:i:metrics.sessions users:i:metrics.totalUsers"),
@@ -81,11 +96,7 @@ PROJECTIONS = {
         "container": ("lxc", "vmid:i name status cpu:n mem:i maxmem:i"),
         "storage": ("storage", "storage type used:i total:i avail:i"),
     },
-    "quickbooks": {
-        "invoice": ("invoice", "id:Id number:DocNumber date:TxnDate due_date:DueDate customer:CustomerRef.name total:n:TotalAmt balance:n:Balance currency:CurrencyRef.value"),
-        "payment": ("payment", "id:Id date:TxnDate customer:CustomerRef.name total:n:TotalAmt currency:CurrencyRef.value"),
-        "account": ("account", "id:Id name:Name type:AccountType active:b:Active balance:n:CurrentBalance currency:CurrencyRef.value"),
-    },
+    "quickbooks": _quickbooks_projections(),
     "render": {
         "service": ("service", "id name type suspended region:serviceDetails.region url:serviceDetails.url"),
         "deploy": ("deploy", "id status created_at:createdAt finished_at:finishedAt commit:commit.id"),
@@ -200,6 +211,9 @@ SCHEMA_NOTES = {
         "alarms with a key, message, timestamp, and archived flag where supplied.",
         "Dataset availability varies by controller and API. Device detail and device statistics are "
         "from the integration API. Site health, alarms, and reports are from the classic API.",
+    ),
+    "quickbooks": (
+        "invoice, payment, and account keep their bookkeeping fields. Every other Intuit object type is staged with id and updated.",
     ),
     "homeassistant": (
         "Device-related readings are represented by state rows, one per Home Assistant entity. "

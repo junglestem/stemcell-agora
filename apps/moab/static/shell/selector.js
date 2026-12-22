@@ -147,22 +147,67 @@
       parent.replaceChild(a, markB);
       return true;
     }
-    let orderWrite = Promise.resolve();
+    // One Apps order at a time while the viewer stays, so a slow earlier save cannot land last.
+    // Each order takes the next seq; the server keeps the highest, so that earlier response can
+    // still arrive after a later order. A second move while the first POST is out is only remembered
+    // until that response — unless the viewer leaves. Leaving starts the latest order itself.
+    // keepalive cannot protect a fetch that has not begun, and a write left in the promise chain
+    // dies with the page.
+    const orderGrid = grids.find((grid) => grid.dataset.orderUrl);
+    let orderSeq = 0, desiredOrder = null, desiredSeq = 0, sentSeq = 0, inflight = null;
+    function nextOrderSeq() {
+      const now = Date.now();
+      orderSeq = now > orderSeq ? now : orderSeq + 1;
+      return orderSeq;
+    }
+    function postOrder(order, seq) {
+      const csrf = document.querySelector('meta[name="csrf-token"]').content;
+      return fetch(orderGrid.dataset.orderUrl, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "X-CSRFToken": csrf },
+        body: JSON.stringify({ values: { apps_order: order }, seq }),
+        keepalive: true,
+      });
+    }
+    // `own` is false when the latest order goes out while an earlier save is still in flight.
+    // That send must not take over `inflight`: the page is still waiting on the first request.
+    function sendOrder(order, seq, own) {
+      if (own) inflight = { seq };
+      sentSeq = Math.max(sentSeq, seq);
+      return postOrder(order, seq).then((response) => {
+        if (!response.ok) throw new Error("Could not save Apps order");
+      }).catch((error) => {
+        console.error(error);
+      }).then(() => {
+        if (own && inflight && inflight.seq === seq) inflight = null;
+        if (own) writeOrder();
+      });
+    }
+    function writeOrder() {
+      if (!orderGrid || inflight || desiredOrder === null || desiredSeq <= sentSeq) return;
+      sendOrder(desiredOrder, desiredSeq, true);
+    }
+    function flushOrder() {
+      if (!orderGrid || desiredOrder === null || desiredSeq <= sentSeq) return;
+      sendOrder(desiredOrder, desiredSeq, !inflight);
+    }
     function saveSwap(item) {
       save();
-      const grid = item.parentElement, url = grid.dataset.orderUrl;
-      if (!url) return;
-      const order = items(grid).map((tile) => tile.dataset.key);
-      const csrf = document.querySelector('meta[name="csrf-token"]').content;
-      orderWrite = orderWrite.then(async () => {
-        const response = await fetch(url, {
-          method: "POST",
-          headers: { "Content-Type": "application/json", "X-CSRFToken": csrf },
-          body: JSON.stringify({ values: { apps_order: order } }),
-          keepalive: true,
-        });
-        if (!response.ok) throw new Error("Could not save Apps order");
-      }).catch((error) => console.error(error));
+      if (!orderGrid || item.parentElement !== orderGrid) return;
+      desiredOrder = items(orderGrid).map((tile) => tile.dataset.key);
+      desiredSeq = nextOrderSeq();
+      writeOrder();
+    }
+    if (orderGrid) {
+      document.addEventListener("click", (event) => {
+        if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+        const link = event.target && event.target.closest ? event.target.closest("a[href]") : null;
+        if (!link || (link.target && link.target !== "_self") || link.hasAttribute("download")) return;
+        const href = link.getAttribute("href");
+        if (!href || href.charAt(0) === "#") return;
+        flushOrder();
+      }, true);
+      window.addEventListener("pagehide", flushOrder);
     }
 
     let dragging = null;

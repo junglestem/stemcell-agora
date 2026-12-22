@@ -1,9 +1,9 @@
 {% extends "console/base.html" %}
 {% comment %}Extends the console shell like every console page, so the left rail and the middle panel come with it (#89). The rail's context comes from apps.console.context_processors.shell.{% endcomment %}
-{% block title %}My Settings · Agora{% endblock %}
+{% block title %}Account · Agora{% endblock %}
 {% block content %}
 
-<h1>{% if request.resolver_match.url_name == "change_password" %}Security{% else %}My Settings{% endif %}</h1>
+<h1>{% if request.resolver_match.url_name == "change_password" %}Security{% else %}Account{% endif %}</h1>
 {% if request.resolver_match.url_name != "change_password" %}
 <div id="appearance-settings"{% if shell_has_moab %} data-url="{% url 'moab_settings:preferences' %}"{% endif %}>
   <label for="appearance">Appearance</label>

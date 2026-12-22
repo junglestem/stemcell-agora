@@ -116,10 +116,12 @@ class SignInTests(TestCase):
         self.assertEqual(other.get("/settings/security/").status_code, 302)  # the other does not
 
 
-    def test_my_settings_holds_the_password_form_and_the_old_route_still_works(self):
+    def test_account_holds_the_password_form_and_the_old_route_still_works(self):
         self.post()
         settings_page = self.client.get("/settings/")
-        self.assertContains(settings_page, "<h1>My Settings</h1>")
+        self.assertContains(settings_page, "<title>Account · Agora</title>")
+        self.assertContains(settings_page, "<h1>Account</h1>")
+        self.assertRedirects(self.client.get("/account/profile"), "/settings/", status_code=301)
         self.assertContains(settings_page, 'action="/settings/security/"')
         self.assertContains(settings_page, "Current password")
         self.assertContains(self.client.get("/settings/security/"), "<h1>Security</h1>")

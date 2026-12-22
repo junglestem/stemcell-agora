@@ -1,5 +1,4 @@
 {% extends "console/base.html" %}
-{% load static %}
 {% block title %}{{ company.name }} · Companies{% endblock %}
 {% block content %}
 <h1>{{ company.name }}</h1>
@@ -10,43 +9,29 @@
       {% for choice in theme_choices %}<option value="{{ choice.id }}"{% if choice.selected %} selected{% endif %}>{{ choice.label }}</option>{% endfor %}
     </select>
   </label>
+  <button type="submit">Save theme</button>
 </form>
 <h2>Logo</h2>
-<p>Upload a PNG logo. Its strongest color becomes the “{{ label }}” palette.</p>
-<div class="upload-panel" id="logo-panel"
-     data-upload="{% url 'console:company_logo_upload' company.pk %}"
-     data-derive="{% url 'console:company_logo_derive' company.pk %}"
-     data-save="{% url 'console:company_logo_save' company.pk %}"
-     data-remove="{% url 'console:company_logo_remove' company.pk %}">
+<p>Both slots accept RGB or RGBA PNG files up to 2 MB and 4 megapixels. The desktop sidebar fits each logo within 227 × 56 px and uses a narrower box on small screens. Smaller logos stay at their original size. A single file is shown in both modes.</p>
+{% if logo_error %}{% include "core/callout.html" with tone="negative" headline="Upload failed" body=logo_error live="alert" only %}{% endif %}
+{% if logo_advisory %}{% include "core/callout.html" with headline="Logo contrast" body=logo_advisory live="status" only %}{% endif %}
+<form method="post" enctype="multipart/form-data" class="stack">
   {% csrf_token %}
-  <div id="logo-drop" class="upload-drop" tabindex="0" role="button" aria-label="Drop a logo here, or press Enter to choose a file">
-    <strong>Drop a logo here</strong><span>or</span><button type="button" id="logo-choose" class="primary">Choose file</button>
-    <input type="file" id="logo-input" accept="image/png,.png" hidden>
+  <label>Light-mode logo <input type="file" name="light" accept="image/png,.png"></label>
+  <label>Dark-mode logo <input type="file" name="dark" accept="image/png,.png"></label>
+  {% for mode, url in variants %}
+  <div class="company-logo-preview">
+    <img src="{{ url }}" alt="{{ company.name }} {{ mode }}-mode logo">
   </div>
-  <ul id="logo-results" class="upload-results" aria-live="polite"></ul>
-  <div class="row" id="logo-restore-row" hidden>
-    <button type="button" id="logo-restore">Use saved logo</button>
-  </div>
-  {{ logo_contrast|json_script:"logo-saved-contrast" }}
-  <div id="logo-preview" class="stack"{% if not saved %} hidden{% endif %}>
-    <div id="company-logo-plate" class="logo-plate" data-plate="{{ logo_plate }}"{% if not logo_url %} hidden{% endif %}>
-      <img id="company-logo-image" alt="{{ company.name }} logo"{% if logo_url %} src="{{ logo_url }}"{% endif %}>
-    </div>
-    <p id="logo-contrast-notice" aria-live="polite" hidden></p>
-    <label>Logo plate
-      <select id="logo-plate-choice">
-        <option value="dark"{% if logo_plate == "dark" %} selected{% endif %}>Dark</option>
-        <option value="light"{% if logo_plate == "light" %} selected{% endif %}>Light</option>
-      </select>
-    </label>
-    <label>Primary <input type="color" id="logo-primary" value="{{ primary_hex|default:'#156ef5' }}"{% if not saved %} disabled{% endif %}></label>
-    <div class="row">
-      <button type="button" id="logo-save" class="primary"{% if not saved %} disabled{% endif %}>Save theme</button>
-    </div>
-  </div>
-  <div class="row">
-    <button type="button" id="logo-remove"{% if not saved and not logo_url %} hidden{% endif %}>Remove</button>
-  </div>
-</div>
-<script src="{% static 'core/logo-theme.js' %}" defer></script>
+  <label><input type="checkbox" name="remove" value="{{ mode }}"> Remove {{ mode }}-mode logo</label>
+  {% endfor %}
+  <div class="row"><button type="submit" class="primary">Save logos</button></div>
+</form>
+{% if saved %}
+<form method="post" class="row">
+  {% csrf_token %}
+  <label>Palette primary <input type="color" name="primary" value="{{ primary_hex }}"></label>
+  <button type="submit">Save palette</button>
+</form>
+{% endif %}
 {% endblock %}

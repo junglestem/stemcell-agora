@@ -18,7 +18,7 @@ def logo_theme(request):
     """
     from django.db import connections
 
-    stock = {"logo_theme_css": "", "logo_plate_css": "", "logo_theme_label": "", "tenant_palette": "junglestem", "tenant_logo_palette": False}
+    stock = {"logo_theme_css": "", "logo_theme_label": "", "tenant_palette": "junglestem", "tenant_logo_palette": False}
     if type(connections["default"].cursor).__name__ == "_DatabaseFailure":
         return stock
     from apps.core import services as core
@@ -33,7 +33,6 @@ def logo_theme(request):
     palette, logo_on = core.present_theme(core.resolve_tenant_theme(tenant))
     return {
         "logo_theme_css": css, "logo_theme_label": label,
-        "logo_plate_css": core.plate_css(row["light"], row["dark"]) if row else "",
         "tenant_palette": palette, "tenant_logo_palette": logo_on,
     }
 
@@ -204,6 +203,7 @@ def shell(request):
         "shell_current": active,
         "shell_tenant": tenant.name if tenant else None,
         "shell_logo": _shell_logo(tenant),
+        "shell_logo_variants": tenancy.tenant_logo_variants(tenant),
         "shell_home": home["url"], "shell_has_moab": moab_visible, "shell_has_canopy": canopy_visible,
     }
 

@@ -364,17 +364,37 @@ def _logo_body(derived, label, message):
 
 @tenant_scope
 @never_cache
-@require_safe
+@require_http_methods(["GET", "HEAD", "POST"])
 def company(request, node_id):
     """The tenant company's record. The owner picks the theme here, beside the logo."""
     node = _tenant_company(request, node_id)
+    error = ""
+    advisory = ""
+    if request.method == "POST" and "primary" in request.POST:
+        try:
+            logo_theme.save_primary(request.tenant, request.POST["primary"])
+        except (LogoImageError, NoUsableColor) as exc:
+            error = str(exc)
+    elif request.method == "POST":
+        changes = {}
+        for mode in ("light", "dark"):
+            upload = request.FILES.get(mode)
+            if upload is not None:
+                changes[mode] = upload.read(MAX_BYTES + 1)
+            elif mode in request.POST.getlist("remove"):
+                changes[mode] = b""
+        if changes:
+            try:
+                modes = logo_theme.update_variants(request.tenant, changes)
+                if modes:
+                    advisory = f"The supplied logo may be hard to read in {' and '.join(modes)} mode."
+            except LogoImageError as exc:
+                error = str(exc)
     row = logo_theme.saved(request.tenant)
     return render(request, "console/company.html", base_context(
-        request, company=node, label=logo_theme.theme_label(request.tenant),
+        request, company=node, variants=tenancy.tenant_logo_variants(request.tenant).items(),
+        logo_error=error, logo_advisory=advisory,
         saved=row is not None,
-        logo_url=tenancy.tenant_logo(request.tenant),
-        logo_plate=logo_theme.saved_plate(row),
-        logo_contrast=logo_theme.saved_contrast(request.tenant),
         primary_hex=row["primary"] if row else "",
         theme_choices=logo_theme.choices(request.tenant),
     ))
@@ -477,7 +497,10 @@ def company_logo_save(request, node_id):
 @never_cache
 def tenant_logo_file(request):
     """The deployment tenant's saved PNG. Signed-in only; another tenant's file is never this response."""
-    data = logo_theme.stored_file(request.tenant)
+    mode = request.GET.get("mode")
+    if mode not in (None, "light", "dark"):
+        raise Http404("Not found.")
+    data = logo_theme.stored_file(request.tenant, mode)
     if not data:
         raise Http404("Not found.")
     return HttpResponse(data, content_type="image/png")

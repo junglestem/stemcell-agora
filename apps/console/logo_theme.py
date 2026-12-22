@@ -93,6 +93,35 @@ def saved(tenant):
     return core.logo_theme_for(tenant)
 
 
-def stored_file(tenant):
+def stored_file(tenant, mode=None):
     """This tenant's saved PNG, or None. Preview does not reach this row."""
-    return core.tenant_logo_bytes(tenant)
+    return core.tenant_logo_bytes(tenant, mode)
+
+
+# The signed-in sidebar uses the active palette's --panel token (base.css and shell.css).
+SIDEBAR_SURFACES = {
+    "junglestem": {"light": "#f8f6f0", "dark": "#181819"},
+    "signal": {"light": "#fffaf5", "dark": "#1c1814"},
+    "elevation": {"light": "#ffffff", "dark": "#1a1e26"},
+    "kind": {"light": "#ffffff", "dark": "#1e1e1c"},
+}
+
+
+def update_variants(tenant, changes):
+    """Validate uploads, keep the original bytes, and report low contrast in the modes used."""
+    palette, _ = core.present_theme(core.resolve_tenant_theme(tenant))
+    reports = {}
+    primary = None
+    for mode, data in changes.items():
+        if data:
+            reports[mode] = core.sidebar_contrast(data, SIDEBAR_SURFACES[palette])
+            if primary is None:
+                try:
+                    primary = core.derive(core.extract_primary(data))["primary_hex"]
+                except NoUsableColor:
+                    pass
+    occupied = core.save_logo_slots(tenant, changes, primary)
+    if len(occupied) == 1 and reports:
+        report = next(iter(reports.values()))
+        return [mode for mode, fails in report.items() if fails]
+    return [mode for mode, report in reports.items() if report[mode]]

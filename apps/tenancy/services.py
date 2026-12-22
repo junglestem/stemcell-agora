@@ -45,6 +45,16 @@ def tenant_logo(tenant) -> str | None:
     return f"{reverse('console:tenant_logo_file')}?v={stamp.strftime('%Y%m%d%H%M%S%f')}"
 
 
+def tenant_logo_variants(tenant):
+    from apps.core import services as core
+
+    url = reverse("console:tenant_logo_file")
+    return {
+        mode: f"{url}?mode={mode}&v={stamp:%Y%m%d%H%M%S%f}"
+        for mode, stamp in core.tenant_logo_slots(tenant).items()
+    }
+
+
 def deployment_tenant() -> Tenant | None:
     """The stack's tenant. One stack serves one client on its own subdomain (ruling 1), so the tenant is the deployment's, not
     something a URL names. It is the tenant the bootstrap command made: the oldest row. Any further rows (only `provision_tenant`

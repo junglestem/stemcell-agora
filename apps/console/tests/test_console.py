@@ -206,7 +206,7 @@ class TenantLogoSidebarTests(ConsoleBase):
                 aside,
                 r'(?s)</nav>\s*<div class="shell-sidebar-footer">\s*'
                 r'<button id="shell-collapse"[^>]*>.*?</button>\s*'
-                r'<div class="shell-tenant-logo logo-plate">\s*'
+                r'<div class="shell-tenant-logo">\s*'
                 r'<img src="/tenant-logos/acme.png" alt="Acme logo">',
             )
             button = self.collapse(aside)
@@ -261,10 +261,10 @@ class TenantLogoSidebarTests(ConsoleBase):
 
     def _logo_src(self, body):
         aside = self.aside(body)
-        found = re.search(r'<div class="shell-tenant-logo logo-plate">\s*<img src="([^"]+)" alt="Acme logo">', aside)
+        found = re.search(r'<div class="shell-tenant-logo">\s*<img src="([^"]+)" alt="Acme logo">', aside)
         self.assertIsNotNone(found, aside)
         self.assertTrue(found.group(1).startswith("/tenant-logo/?v="), found.group(1))
-        self.assertRegex(aside, r"</button>\s*<div class=\"shell-tenant-logo logo-plate\"")
+        self.assertRegex(aside, r"</button>\s*<div class=\"shell-tenant-logo\"")
         return found.group(1)
 
     def test_the_shell_renders_the_logo_saved_by_the_company_upload(self):
@@ -309,13 +309,12 @@ class TenantLogoSidebarTests(ConsoleBase):
         self.assertEqual(Client().get(src).status_code, 302)
 
         page = self.html(self.olive_c, record)
-        self.assertIn('id="logo-remove">', page)
-        self.assertNotIn('id="logo-remove" hidden>', page)
+        self.assertIn("Remove light-mode logo", page)
         globex, _, _ = self.w.second_tenant()
         TenantLogo.objects.create(tenant=globex, content=png((10, 20, 200, 255)))
         self.assertEqual(self.olive_c.get(src).content, data)
 
-        removed = self.olive_c.post(re.search(r'data-remove="([^"]+)"', page).group(1))
+        removed = self.olive_c.post(record, {"remove": "light"})
         self.assertEqual(removed.status_code, 200)
         self.assertFalse(TenantLogo.objects.filter(tenant=self.w.acme).exists())
         self.assertFalse(LogoTheme.objects.filter(tenant=self.w.acme).exists())
@@ -329,7 +328,7 @@ class TenantLogoSidebarTests(ConsoleBase):
         """Remove stays on the company record when a logo is stored and the theme row is not.
 
         A preview upload does not publish the sidebar. Once a file is stored without a saved theme,
-        the owner sees Remove outside the hidden preview and the next shell page has no logo.
+        the owner can remove the slot and the next shell page has no logo.
         """
         from django.core.files.uploadedfile import SimpleUploadedFile
 
@@ -342,30 +341,22 @@ class TenantLogoSidebarTests(ConsoleBase):
         self.assertEqual(uploaded.status_code, 200, uploaded.content)
         self.assertFalse(TenantLogo.objects.filter(tenant=self.w.acme).exists())
         self.assertNotIn("shell-tenant-logo", self.aside(self.html(self.olive_c, "/")))
-        self.assertIn('id="logo-remove" hidden>', self.html(self.olive_c, record))
+        self.assertNotIn("Remove light-mode logo", self.html(self.olive_c, record))
 
         TenantLogo.objects.create(tenant=self.w.acme, content=data)
         self.assertFalse(LogoTheme.objects.filter(tenant=self.w.acme).exists())
         src = self._logo_src(self.html(self.olive_c, "/"))
         page = self.html(self.olive_c, record)
-        self.assertRegex(
-            page,
-            r'(?s)<div id="logo-preview" class="stack" hidden>.*?'
-            r'<label>Primary <input type="color" id="logo-primary"[^>]*></label>\s*'
-            r'<div class="row">\s*'
-            r'<button type="button" id="logo-save" class="primary"(?: disabled)?>Save theme</button>\s*'
-            r"</div>\s*</div>\s*"
-            r'<div class="row">\s*'
-            r'<button type="button" id="logo-remove">Remove</button>',
-        )
-        removed = self.olive_c.post(re.search(r'data-remove="([^"]+)"', page).group(1))
+        self.assertIn("Remove light-mode logo", page)
+        self.assertNotIn("Palette primary", page)
+        removed = self.olive_c.post(record, {"remove": "light"})
         self.assertEqual(removed.status_code, 200, removed.content)
         self.assertFalse(TenantLogo.objects.filter(tenant=self.w.acme).exists())
         cleared = self.aside(self.html(self.olive_c, "/"))
         self.assertNotIn("shell-tenant-logo", cleared)
         self.assertNotIn("<img", cleared)
         self.assertEqual(self.olive_c.get(src.split("?", 1)[0]).status_code, 404)
-        self.assertIn('id="logo-remove" hidden>', self.html(self.olive_c, record))
+        self.assertNotIn("Remove light-mode logo", self.html(self.olive_c, record))
 
 
 @skipUnless(find_spec("playwright") and which("google-chrome"), "Playwright and Chrome measure the logo layout")

@@ -24,6 +24,7 @@ from apps.core.logo_color import (
     plate_choice,
     plate_css,
     PLATES,
+    sidebar_contrast,
     theme_css,
     theme_label,
 )
@@ -121,7 +122,7 @@ def tenant_logo_stamp(tenant):
     return row.updated_at
 
 
-def tenant_logo_bytes(tenant):
+def tenant_logo_bytes(tenant, mode=None):
     """This tenant's saved PNG, or None."""
     if tenant is None:
         return None
@@ -130,8 +131,8 @@ def tenant_logo_bytes(tenant):
     row = TenantLogo.objects.filter(tenant=tenant).first()
     if row is None:
         return None
-    content = bytes(row.content)
-    return content or None
+    content = {"light": row.content, "dark": row.dark_content}.get(mode, row.content or row.dark_content)
+    return bytes(content) or None
 
 
 def save_generated_logo(tenant, primary, light, dark, png=None):
@@ -172,3 +173,45 @@ def remove_generated_logo(tenant):
         if getattr(tenant, "theme", "") == themes.LOGO:
             tenant.theme = themes.FALLBACK
             tenant.save(update_fields=["theme"])
+
+
+def tenant_logo_slots(tenant):
+    """Version and occupied slots without loading the uploaded PNGs into the shell."""
+    from django.db.models import BooleanField, Case, Value, When
+
+    from apps.core.models import TenantLogo
+
+    row = TenantLogo.objects.filter(tenant=tenant).annotate(
+        has_light=Case(When(content=b"", then=Value(False)), default=Value(True), output_field=BooleanField()),
+        has_dark=Case(When(dark_content=b"", then=Value(False)), default=Value(True), output_field=BooleanField()),
+    ).values_list("updated_at", "has_light", "has_dark").first()
+    if row is None:
+        return {}
+    stamp, light, dark = row
+    return {mode: stamp for mode, present in (("light", light), ("dark", dark)) if present}
+
+
+def save_logo_slots(tenant, changes, primary=None):
+    """Write the provided slots together and return the modes that have supplied files."""
+    from django.conf import settings
+    from django.db import transaction
+
+    from apps.core.models import LogoTheme, TenantLogo
+
+    with transaction.atomic(using=settings.AGORA_DB_ALIAS):
+        # Lock the parent so concurrent writes also serialize when no logo row exists yet.
+        type(tenant).objects.select_for_update().get(pk=tenant.pk)
+        row, _ = TenantLogo.objects.get_or_create(tenant=tenant)
+        for mode, data in changes.items():
+            setattr(row, "content" if mode == "light" else "dark_content", data)
+        occupied = {mode for mode, data in (("light", row.content), ("dark", row.dark_content)) if data}
+        if not occupied:
+            remove_generated_logo(tenant)
+        else:
+            row.save(update_fields=["content", "dark_content", "updated_at"])
+            if primary and not LogoTheme.objects.filter(tenant=tenant).exists():
+                palette = derive(primary)
+                LogoTheme.objects.create(tenant=tenant, **{
+                    "primary": palette["primary_hex"], "light": palette["light"], "dark": palette["dark"],
+                })
+    return occupied

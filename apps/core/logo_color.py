@@ -86,13 +86,19 @@ def analyze_plate(data):
     return _plate_analysis(_read_pixels(data))
 
 
-def _plate_analysis(pixels):
+def sidebar_contrast(data, surfaces):
+    return _plate_analysis(_read_pixels(data), surfaces)["failures"]
+
+
+def _plate_analysis(pixels, surfaces=PLATES):
     # Quantize visible pixels so antialiasing and small color variations do not split a lettering color.
     step = max(1, len(pixels) // 20000)
     colors = Counter(pixel for pixel in pixels[::step] if pixel[3] >= 128)
     if not colors:
         visible = next((pixel for pixel in pixels if pixel[3] >= 128), None)
         if visible is None:
+            if surfaces is not PLATES:
+                return {"failures": dict.fromkeys(surfaces, True)}
             raise LogoImageError("This logo has no visible lettering.")
         colors[visible] = 1
     buckets = Counter()
@@ -106,7 +112,7 @@ def _plate_analysis(pixels):
     total = colors.total()
     ratios = {}
     failures = {}
-    for name, value in PLATES.items():
+    for name, value in surfaces.items():
         background = _parse_hex(value)
 
         def ratio(color):
@@ -468,6 +474,8 @@ def _png_pixels(data):
         if len(chunk) != length:
             raise LogoImageError("That file is not a PNG logo.")
         if kind == b"IHDR":
+            if len(chunk) != 13:
+                raise LogoImageError("That file is not a PNG logo.")
             width, height, bit_depth, color_type, compression, filtering, interlace = struct.unpack(">IIBBBBB", chunk)
             if bit_depth != 8 or color_type not in (2, 6) or compression or filtering or interlace:
                 raise LogoImageError("That file is not a PNG logo.")
@@ -479,14 +487,15 @@ def _png_pixels(data):
             break
     if width is None or not compressed:
         raise LogoImageError("That file is not a PNG logo.")
-    try:
-        raw = zlib.decompress(bytes(compressed))
-    except zlib.error as exc:
-        raise LogoImageError("That file is not a PNG logo.") from exc
     channels = 4 if color_type == 6 else 3
     stride = width * channels
     expected = height * (stride + 1)
-    if len(raw) < expected:
+    try:
+        decoder = zlib.decompressobj()
+        raw = decoder.decompress(bytes(compressed), expected + 1)
+    except zlib.error as exc:
+        raise LogoImageError("That file is not a PNG logo.") from exc
+    if len(raw) != expected or not decoder.eof:
         raise LogoImageError("That file is not a PNG logo.")
     previous = bytearray(stride)
     cursor = 0

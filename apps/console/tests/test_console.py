@@ -150,6 +150,8 @@ class ChromeTests(ConsoleBase):
     def test_help_is_a_signed_in_page(self):
         body = self.html(self.olive_c, "/help/user-guide/")
         self.assertIn("<h1>User guide</h1>", body)
+        self.assertIn("Choose <strong>Account</strong> from the account menu", body)
+        self.assertNotIn("<strong>Settings</strong>", body)
         self.assertIn("shell-sidebar", body)
         self.assertIn("Privacy Policy", body)
         self.assertIn("Data dictionary", body)
@@ -475,6 +477,8 @@ class MySettingsShellTests(ConsoleBase):
     def test_both_routes_render_in_the_shell(self):
         for path in ("/settings/", "/settings/security/"):
             self.assertInShell(self.html(self.olive_c, path))
+        security = self.html(self.olive_c, "/settings/security/")
+        self.assertIn('aria-label="Breadcrumb">/ Account / Security</nav>', security)
 
     def test_a_failed_and_a_successful_change_stay_in_the_shell(self):
         self.assertInShell(self.olive_c.post("/settings/security/", {"current": "wrong", "password": "x", "confirm": "y"}).content.decode())
@@ -566,7 +570,9 @@ class TenantScopeOnlyTests(ConsoleBase):
         from unittest import mock
         with mock.patch("apps.tenancy.services.deployment_tenant", return_value=None):
             self.assertEqual(self.olive_c.get("/organizations/users/").status_code, 404)
-            self.assertEqual(self.olive_c.get("/").status_code, 200)  # the plain "nothing to administer" page
+            response = self.olive_c.get("/")  # the plain "nothing to administer" page
+            self.assertContains(response, '<a href="/settings/">Account</a>', html=True)
+            self.assertNotContains(response, 'aria-label="Primary"')
 
 
 class RootUrlTests(ConsoleBase):
@@ -923,9 +929,14 @@ class CompanyAndSiteLinkTests(ConsoleBase):
         body = response.content.decode()
         labels = (
             "Home", "Monitor &amp; Manage", "Health &amp; Events", "Configure",
-            "Organizations", "Get Help", "Settings",
+            "Organizations", "Get Help",
         )
         sidebar = body[body.index('aria-label="Primary"'):body.index("</aside>")]
+        nav = sidebar[:sidebar.index("</nav>")]
+        self.assertNotIn('title="Settings"', nav)
+        self.assertNotIn('href="/settings/"', nav)
+        profile = body[body.index('class="shell-profile"'):body.index('id="shell-search-trigger"')]
+        self.assertRegex(profile, r'<a href="/settings/">(?:(?!</a>)[\s\S])*<span>Account</span></a>')
         offsets = [sidebar.index(f'title="{label}"') for label in labels]
         self.assertEqual(offsets, sorted(offsets))
         self.assertLess(sidebar.index('title="Application logs"'), sidebar.index('title="Audit"'))
@@ -965,7 +976,7 @@ class CompanyAndSiteLinkTests(ConsoleBase):
         self.assertEqual(len(glyphs), len(set(glyphs)), glyphs)
         leaves = re.findall(r'<a class="shell-link"[^>]*>(.*?)</a>', nav, re.S)
         self.assertIn("<span>Home</span>", leaves)
-        self.assertIn("<span>Settings</span>", leaves)
+        self.assertNotIn("<span>Settings</span>", leaves)
         for leaf in leaves:
             self.assertNotIn("<svg", leaf)
 
@@ -1021,8 +1032,7 @@ class CompanyAndSiteLinkTests(ConsoleBase):
         self.assertNotIn("data-active", events)
 
         settings_page = rail("/settings/")
-        self.assertEqual(settings_page.count('aria-current="page"'), 1)
-        self.assertIn('aria-current="page"', tag(settings_page, "Settings"))
+        self.assertNotIn('aria-current="page"', settings_page)
         self.assertRegex(settings_page, r'<details>\s*<summary class="shell-link" title="Get Help">')
         self.assertNotIn("<details open>", settings_page)
 

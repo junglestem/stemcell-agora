@@ -182,10 +182,6 @@ def shell(request):
         link("Runbooks", "console:runbooks", icon="checklist"),
     ]
     bottom.append(group("Get Help", guides, "ask"))
-    bottom.append(link(
-        "Settings", "accounts:account_profile_view",
-        active=named in {"account_profile_view", "change_password"},
-    ))
 
     paths = {}
 
@@ -201,7 +197,7 @@ def shell(request):
     collect(bottom)
     active = paths.get(current) or next((item for item in paths.values() if item["active"]), None)
     if match.view_name == "accounts:change_password":
-        active = {"label": "Security", "trail": "Settings / Security"}
+        active = {"label": "Security", "trail": "Account / Security"}
     return {
         **ctx, "shell_primary": primary, "shell_bottom": bottom,
         "shell_search": list(paths.values()),

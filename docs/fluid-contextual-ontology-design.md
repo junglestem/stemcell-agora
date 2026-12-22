@@ -28,10 +28,10 @@ The packs are organized as a literal folder tree of the layers:
 
 You can literally walk up and down the folder structure to know which layer you are in — the path IS the layer. The structure is not cosmetic; the machinery reads it: routing up the layers is walking up the tree; the define-once check is "no term defined twice along any root-to-leaf path"; a Micro pack proposing a term upward is a definition moving up a folder, reviewed once at its new level.
 
-Two placement rules complete the layout (owner, Dec 22, 2026):
+Three placement rules complete the layout (owner, Dec 22, 2026). Each artifact has one home:
 
-- **The thesaurus and the ontology packs live in Macro**, at the top level — they are the shared vocabulary and the shared connections, so they sit where every layer below can reach them.
-- **Business domain ontologies live in the domain areas within Mecro** — an ontology scoped to one domain (the finance ontology, the operations ontology) sits in that domain's Mecro folder. Only the cross-domain spine sits in Macro. Placement follows scope at every level of the design: terms, thesauri, and ontologies alike.
+- **The general thesaurus and the cross-domain ontology spine live in Macro**, at the top level — they are the shared vocabulary and the shared connections, so they sit where every layer below can reach them.
+- **A business-domain ontology lives in that domain's Mecro folder** — the finance ontology in finance, the operations ontology in operations. Placement follows scope at every level of the design: terms, thesauri, and ontologies alike.
 - **App docs live in the app's own folder under Micro** — each integration's raw vendor documentation, wiki, descriptors, and synonyms stay inside that integration's Micro folder, the pack pattern as piloted in #282.
 
 ## Per-layer thesauri, tenant-relative senses
@@ -44,11 +44,11 @@ A general thesaurus is loaded into the Macro pack (a freely licensed source, pin
 
 1. **Assessment.** The question is scored for scope: an app named, or an app-specific object, points Micro; a domain object held by several apps points Mecro; a business-general object or state question ("anything down today?") points Macro. The assessment is deterministic: same question + same applied ontology version → same layer.
 2. **Weighted routing.** Candidate meanings are scored with weights MEASURED from the tenant's own enterprise — its schema, its data dictionary, and the nouns in its staged data (how often a term is used, in which datasets, in which domain). The more "bill" is used as a finance term in the client's context, the higher the finance sense scores. Resolution starts at the narrowest layer and routes up Micro → Mecro → Macro until a meaning clears the bar; the question's scope is the ceiling.
-3. **Inspectability.** Because the weights are measured rather than trained, the system can show its work — the winning term appears N times in these datasets and zero in those. No black box. The nightly ontology run recomputes the weights as data changes; they version with the ontology.
+3. **Inspectability.** Because the weights are measured rather than trained, the system can show its work — the winning term appears N times in these datasets and zero in those. No black box. The dataset references and counts a viewer sees are subject to that viewer's department access before display. The nightly ontology run recomputes the weights as data changes; they version with the ontology.
 
 ## Clarification, never guessing
 
-When no meaning clears the bar, or two meanings score too close to call — the classic case is a Mecro-layer collision, "invoices" in both QuickBooks and Square — the system does not guess and does not push the user back to pre-selecting a source. It asks ONE clarifying question naming the candidate sources, and the answer sets the context for the conversation that follows. (Owner ruling, Dec 22, 2026.)
+When no meaning clears the bar, or two meanings score too close to call — the classic case is a Mecro-layer collision, "invoices" in both QuickBooks and Square — the system does not guess and does not push the user back to pre-selecting a source. It asks ONE clarifying question naming the candidate sources, and the answer sets the context for the conversation that follows. (Owner ruling, Dec 22, 2026.) Candidate names in that question are subject to the viewer's department access before display.
 
 ## The layer tag
 
@@ -56,7 +56,7 @@ A small visual tag shows which layer mapped the semantics for the answer. It rid
 
 ## RBAC
 
-Semantics carry no RBAC. Resolution happens over the whole ontology; results are filtered by the viewer's department access after resolution. An unassigned or inaccessible integration's data simply does not appear.
+Semantics carry no RBAC. Resolution happens over the whole ontology; results are filtered by the viewer's department access after resolution. Viewer-facing candidate names, dataset references, and counts are subject to the viewer's department access before display. That is the visibility boundary Analytics source selection already keeps: an integration is scoped before it is exposed (`apps/moab/selected_context.py`, `_clean`). An unassigned or inaccessible integration's data simply does not appear.
 
 ## Drafting: Auto Ontology and the packs
 

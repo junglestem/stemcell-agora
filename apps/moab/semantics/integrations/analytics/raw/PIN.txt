@@ -1,0 +1,10 @@
+Integration: analytics
+Vendor: Google
+API version: v1beta
+Pinned: 2026-12-22
+Source: Google Analytics Data API Discovery description
+Source URL: https://analyticsdata.googleapis.com/$discovery/rest?version=v1beta
+Revision: 20261216
+SHA-256: d1d12d46774412f1ff3f99d82d27c02c6973592a2764d5de1be5ed54a84cb5a6
+
+run-report.txt is a text extract of the runReport method and its principal request and response schemas. A re-pin replaces this directory wholesale.

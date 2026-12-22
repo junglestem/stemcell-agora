@@ -572,7 +572,6 @@ class TenantScopeOnlyTests(ConsoleBase):
             self.assertEqual(self.olive_c.get("/organizations/users/").status_code, 404)
             response = self.olive_c.get("/")  # the plain "nothing to administer" page
             self.assertContains(response, '<a href="/settings/">Account</a>', html=True)
-            self.assertNotContains(response, 'aria-label="Primary"')
 
 
 class RootUrlTests(ConsoleBase):

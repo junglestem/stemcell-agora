@@ -1004,6 +1004,7 @@ def partner_integrations(request):
     if not open_tenant(request) or not access.is_owner(request.user, request.tenant):
         raise Http404("Not found.")
     rows, _ = partner_catalog(actor=request.user, node=request.root)
+    rows = sorted(rows, key=lambda row: row["name"].casefold())
     for row in rows:
         row["mark"] = integration_mark(row["key"])
     template = ("console/partner_integration_cards.html" if request.headers.get("HX-Request") == "true"

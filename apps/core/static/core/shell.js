@@ -93,8 +93,26 @@
   const detail = document.getElementById("shell-detail");
   if (detail) {
     const content = detail.querySelector(".shell-detail-content");
+    const sectionId = detail.dataset.detailSection || "registry-detail";
+    const resultsId = detail.dataset.detailList || "registry-results";
     let pending;
     let returnFocus = null;
+    // Back and a newer detail advance this on close. method=dialog removes open
+    // before that event is dispatched, so a mutation can still see this session
+    // after the dialog has closed. A late response may refresh the list. It may
+    // not mount unless the dialog is still open.
+    let editSession = 0;
+    detail.addEventListener("close", () => {
+      editSession += 1;
+    });
+
+    function sameEdit(session) {
+      return session === editSession;
+    }
+
+    function sameOpenEdit(session) {
+      return detail.open && sameEdit(session);
+    }
 
     function mount(section) {
       const heading = section.querySelector("h1");
@@ -105,10 +123,12 @@
       }
       content.replaceChildren(section);
       window.ABOSLocalTime?.localize(section);
+      section.dispatchEvent(new Event("shell-detail:mounted", { bubbles: true }));
       if (!detail.open) {
         detail.addEventListener("close", () => {
           content.replaceChildren();
-          if (returnFocus && returnFocus.isConnected) returnFocus.focus();
+          const trigger = returnFocus?.isConnected ? returnFocus : document.getElementById(returnFocus?.id);
+          trigger?.focus();
         }, { once: true });
         detail.showModal();
       }
@@ -124,6 +144,7 @@
     // The HTMX controls update #registry-results and leave the address bare, so the
     // refresh has to read their search, sort, page size, and page.
     function listAddress() {
+      if (detail.dataset.detailList) return location.pathname;
       const params = new URLSearchParams();
       const search = document.getElementById("registry-search");
       const state = document.getElementById("registry-table-state");
@@ -146,12 +167,12 @@
     // Phase B. One fragment GET from the live list controls, then htmx.process.
     // Throws when the read fails so the caller can retry the GET. Never posts.
     async function refreshList() {
-      const results = document.getElementById("registry-results");
-      if (!results) throw new Error("missing registry list");
+      const results = document.getElementById(resultsId);
+      if (!results) throw new Error("missing detail list");
       const listed = await fetch(listAddress(), { headers: { "HX-Request": "true" }, credentials: "same-origin" });
       if (!listed.ok) throw new Error("list refresh failed");
-      const fresh = document.getElementById("registry-results");
-      if (!fresh) throw new Error("missing registry list");
+      const fresh = document.getElementById(resultsId);
+      if (!fresh) throw new Error("missing detail list");
       fresh.innerHTML = await listed.text();
       activateInserted(fresh);
     }
@@ -167,8 +188,8 @@
       alert.textContent = message;
     }
 
-    function offerListRefresh(closeAfter) {
-      if (content.querySelector("[data-list-refresh]")) return;
+    function offerListRefresh(closeAfter, session) {
+      if (!sameEdit(session) || content.querySelector("[data-list-refresh]")) return;
       const note = document.createElement("p");
       note.dataset.listRefresh = "";
       note.setAttribute("role", "status");
@@ -177,24 +198,26 @@
       retry.textContent = "Refresh list";
       retry.addEventListener("click", () => {
         note.remove();
-        refreshAfterCommit(closeAfter);
+        refreshAfterCommit(closeAfter, session);
       });
       note.append("The list could not be refreshed. ", retry);
       content.append(note);
     }
 
     // Retry the GET once, then leave a button that only calls this again.
-    async function refreshAfterCommit(closeAfter) {
+    // The list refresh is the committed mutation's. Closing belongs to its edit.
+    async function refreshAfterCommit(closeAfter, session) {
       try {
         await refreshList();
       } catch {
         try {
           await refreshList();
         } catch {
-          offerListRefresh(closeAfter);
+          offerListRefresh(closeAfter, session);
           return;
         }
       }
+      if (!sameEdit(session)) return;
       content.querySelector("[data-list-refresh]")?.remove();
       if (closeAfter && detail.open) detail.close();
     }
@@ -202,42 +225,46 @@
     // Phase A. Exactly one POST to the form's explicit action. A thrown fetch is a lost response.
     async function postMutation(form, submitter) {
       const body = submitter ? new FormData(form, submitter) : new FormData(form);
-      const response = await fetch(form.action, { method: "POST", body, credentials: "same-origin" });
+      // A field named action can shadow the form.action property.
+      const response = await fetch(form.getAttribute("action"), { method: "POST", body, credentials: "same-origin" });
       const page = new DOMParser().parseFromString(await response.text(), "text/html");
       if (!response.ok) return { state: "rejected", page };
       return { state: "committed", page };
     }
 
     // Save and delete share this. closeAfter is the only branch: a list document closes, a detail stays.
-    async function commitSlideOver(form, submitter) {
+    async function commitSlideOver(form, submitter, session) {
       let posted;
       try {
         posted = await postMutation(form, submitter);
       } catch {
-        noteOn(form, "The result was not confirmed.");
-        await refreshAfterCommit(false);
+        if (sameEdit(session)) noteOn(form, "The result was not confirmed.");
+        await refreshAfterCommit(false, session);
         return;
       }
       if (posted.state === "rejected") {
-        const section = posted.page.getElementById("registry-detail");
+        if (!sameOpenEdit(session)) return;
+        const section = posted.page.getElementById(sectionId);
         if (section) mount(section);
         else noteOn(form, "The change was not saved.");
         return;
       }
-      const section = posted.page.getElementById("registry-detail");
-      const closeAfter = posted.page.getElementById("registry-results") !== null && section === null;
-      if (section) mount(section);
-      await refreshAfterCommit(closeAfter);
+      const section = posted.page.getElementById(sectionId);
+      const closeAfter = posted.page.getElementById(resultsId) !== null && section === null;
+      if (section && sameOpenEdit(session)) mount(section);
+      await refreshAfterCommit(closeAfter, session);
     }
 
-    async function openDetail(url, signal) {
+    async function openDetail(url, signal, session) {
       const response = await fetch(url, { signal, credentials: "same-origin" });
+      if (!sameEdit(session)) return;
       if (!response.ok) {
         location.assign(url);
         return;
       }
       const page = new DOMParser().parseFromString(await response.text(), "text/html");
-      const section = page.getElementById("registry-detail");
+      if (!sameEdit(session)) return;
+      const section = page.getElementById(sectionId);
       if (!section) {
         location.assign(url);
         return;
@@ -245,29 +272,42 @@
       mount(section);
     }
 
-    document.addEventListener("click", async event => {
+    async function loadDetail(url, trigger) {
+      const session = ++editSession;
+      pending?.abort();
+      const controller = new AbortController();
+      pending = controller;
+      returnFocus = trigger;
+      try {
+        await openDetail(url, controller.signal, session);
+      } catch (error) {
+        if (error.name !== "AbortError" && sameEdit(session)) location.assign(url);
+      }
+    }
+
+    document.addEventListener("click", event => {
       const link = event.target.closest("a[data-shell-detail]");
       if (!link || event.defaultPrevented || event.button || event.metaKey || event.ctrlKey ||
           event.shiftKey || event.altKey || link.origin !== location.origin) return;
       event.preventDefault();
-      pending?.abort();
-      const controller = new AbortController();
-      pending = controller;
-      returnFocus = link;
-      try {
-        await openDetail(link.href, controller.signal);
-      } catch (error) {
-        if (error.name !== "AbortError") location.assign(link.href);
-      }
+      loadDetail(link.href, link);
+    });
+
+    document.addEventListener("submit", event => {
+      const form = event.target;
+      if (event.defaultPrevented || !form.matches('form[data-shell-detail][method="get"]')) return;
+      event.preventDefault();
+      loadDetail(form.action, event.submitter);
     });
 
     detail.addEventListener("submit", event => {
       const form = event.target;
-      // method=dialog is the native × control. Only mounted mutation POSTs are fetched.
-      if (!(form instanceof HTMLFormElement) || form.method !== "post") return;
+      // method=dialog closes natively. Only mounted mutation POSTs are fetched.
+      if (event.defaultPrevented || !(form instanceof HTMLFormElement) || form.method !== "post") return;
       event.preventDefault();
       // A failure after the POST must not reach form.submit(). That replayed a committed delete.
-      commitSlideOver(form, event.submitter).catch(() => offerListRefresh(false));
+      const session = editSession;
+      commitSlideOver(form, event.submitter, session).catch(() => offerListRefresh(false, session));
     });
   }
 

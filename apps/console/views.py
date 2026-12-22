@@ -999,20 +999,32 @@ def collector_state(request):
 
 @login_required
 @never_cache
-@sensitive_post_parameters()
-@sensitive_variables()
-@require_http_methods(["GET", "POST"])
+@require_safe
 def partner_integrations(request):
     if not open_tenant(request) or not access.is_owner(request.user, request.tenant):
         raise Http404("Not found.")
-    selected = request.GET.get("integration")
+    rows, _ = partner_catalog(actor=request.user, node=request.root)
+    for row in rows:
+        row["mark"] = integration_mark(row["key"])
+    template = ("console/partner_integration_cards.html" if request.headers.get("HX-Request") == "true"
+                else "console/partner_integrations.html")
+    return render(request, template, {"rows": rows})
+
+
+@login_required
+@never_cache
+@sensitive_post_parameters()
+@sensitive_variables()
+@require_http_methods(["GET", "POST"])
+def partner_integration_detail(request, key):
+    if not open_tenant(request) or not access.is_owner(request.user, request.tenant):
+        raise Http404("Not found.")
     error = ""
     if request.method == "POST":
-        selected = request.POST.get("integration")
         action = request.POST.get("action")
         try:
             value = change_partner(
-                actor=request.user, node=request.root, key=selected, action=action, data=request.POST,
+                actor=request.user, node=request.root, key=key, action=action, data=request.POST,
             )
         except (PartnerError, VaultError) as exc:
             if action == "reveal":
@@ -1021,15 +1033,15 @@ def partner_integrations(request):
         else:
             if action == "reveal":
                 return JsonResponse({"value": value})
-            destination = reverse("console:partner_integrations")
-            if action == "disable":
-                return redirect(destination)
-            return HttpResponseRedirect(f"{destination}?integration={selected}")
-    rows, departments = partner_catalog(actor=request.user, node=request.root, selected=selected)
-    for row in rows:
-        row["mark"] = integration_mark(row["key"])
-    return render(request, "console/partner_integrations.html", {
-        "rows": rows, "selected": selected, "departments": departments, "error": error,
+            if action == "rotate":
+                return redirect("console:partner_integration_detail", key=key)
+            return redirect("console:partner_integrations")
+    rows, departments = partner_catalog(actor=request.user, node=request.root, selected=key)
+    row = next((row for row in rows if row["key"] == key), None)
+    if row is None:
+        raise Http404("Not found.")
+    return render(request, "console/partner_integration_detail.html", {
+        "row": row, "departments": departments, "error": error,
     }, status=400 if error else 200)
 
 

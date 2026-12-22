@@ -446,3 +446,115 @@ class CaptureHealthBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
             department = cursor.fetchone()
         self.assertEqual(Fernet(os.environ[KEY_ENV].encode()).decrypt(ciphertext), b"fixture-next")
         self.assertEqual(department, ("operations",))
+
+    def test_a_mutation_finishing_before_the_close_event_does_not_reopen(self):
+        """method=dialog removes open before it fires close. A response in that gap must not showModal."""
+        from playwright.sync_api import expect, sync_playwright
+
+        world = World()
+        call_command("seed_collector_config", org_node_id=world.north.pk, verbosity=0)
+        os.environ[KEY_ENV] = Fernet.generate_key().decode()
+        self.addCleanup(os.environ.pop, KEY_ENV, None)
+        self.client.force_login(world.olive)
+        saved = self.client.post(reverse("console:partner_integration_detail", args=["github"]), {
+            "action": "save", "department": "operations", "GITHUB_TOKEN": "fixture-original",
+        }, HTTP_HOST="localhost")
+        self.assertEqual(saved.status_code, 302, saved.content.decode())
+        session = self.client.cookies[settings.SESSION_COOKIE_NAME]
+
+        with sync_playwright() as playwright:
+            browser = playwright.chromium.launch(executable_path=which("google-chrome"), args=["--no-sandbox"])
+            page = browser.new_page()
+            page.context.add_cookies([{
+                "name": session.key, "value": session.value, "url": self.live_server_url,
+            }])
+            url = self.live_server_url + reverse("console:partner_integrations")
+            page.goto(url)
+            page.evaluate("""() => {
+              const orig = window.fetch.bind(window);
+              window.__releaseMutations = [];
+              window.fetch = (input, init) => {
+                const method = String((init && init.method) || (input && input.method) || "GET").toUpperCase();
+                const pending = orig(input, init);
+                if (method !== "POST") return pending;
+                // A native body read can settle after close, which the session check already
+                // covers. Promise.resolve stays in the microtask gap before close is dispatched.
+                return pending.then(async response => {
+                  const body = await response.text();
+                  const ok = response.ok;
+                  return new Promise(resolve => {
+                    window.__releaseMutations.push(() => resolve({
+                      ok,
+                      text: () => Promise.resolve(body),
+                    }));
+                  });
+                });
+              };
+            }""")
+            sidecar = page.locator("dialog.shell-detail")
+            back = sidecar.get_by_role("button", name="Back to partner integrations")
+
+            def open_card():
+                page.locator("#github").get_by_role("link").click()
+                expect(sidecar).to_be_visible()
+
+            def rotate(value):
+                opened = sidecar.locator("details").filter(has_text="Rotate")
+                opened.locator("summary").click()
+                opened.locator('input[name="GITHUB_TOKEN"]').fill(value)
+                opened.get_by_role("button", name="Save").click()
+                page.wait_for_function("() => window.__releaseMutations.length > 0")
+
+            def arm_gap_release():
+                page.evaluate("""() => {
+                  const dialog = document.getElementById("shell-detail");
+                  window.__releasedBeforeClose = false;
+                  window.__showModalBeforeClose = false;
+                  let closeSeen = false;
+                  const showModal = dialog.showModal.bind(dialog);
+                  dialog.showModal = (...args) => {
+                    if (!closeSeen) window.__showModalBeforeClose = true;
+                    return showModal(...args);
+                  };
+                  dialog.addEventListener("close", () => { closeSeen = true; }, { once: true });
+                  const observer = new MutationObserver(() => {
+                    if (dialog.open || closeSeen || !window.__releaseMutations.length) return;
+                    observer.disconnect();
+                    window.__releasedBeforeClose = true;
+                    window.__releaseMutations.splice(0).forEach(resume => resume());
+                  });
+                  observer.observe(dialog, { attributes: true, attributeFilter: ["open"] });
+                }""")
+
+            def assert_gap_stayed_closed():
+                expect(sidecar).to_be_hidden()
+                self.assertTrue(page.evaluate("() => window.__releasedBeforeClose"))
+                self.assertFalse(page.evaluate("() => window.__showModalBeforeClose"))
+
+            open_card()
+            rotate("fixture-gap")
+            arm_gap_release()
+            with page.expect_response(lambda response: (
+                response.request.method == "GET" and response.request.headers.get("hx-request") == "true"
+                and response.url.split("?")[0] == url
+            )):
+                back.click()
+            assert_gap_stayed_closed()
+            expect(page).to_have_url(url)
+
+            open_card()
+            rotate("   ")
+            arm_gap_release()
+            back.click()
+            assert_gap_stayed_closed()
+            expect(sidecar.locator(".errorlist")).to_have_count(0)
+            expect(page).to_have_url(url)
+            browser.close()
+
+        with connection.cursor() as cursor:
+            cursor.execute("""
+                SELECT ciphertext FROM collector_credential
+                WHERE integration_key = 'github' AND name = 'GITHUB_TOKEN'
+            """)
+            ciphertext = bytes(cursor.fetchone()[0])
+        self.assertEqual(Fernet(os.environ[KEY_ENV].encode()).decrypt(ciphertext), b"fixture-gap")

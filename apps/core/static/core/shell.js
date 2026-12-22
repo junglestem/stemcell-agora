@@ -97,8 +97,10 @@
     const resultsId = detail.dataset.detailList || "registry-results";
     let pending;
     let returnFocus = null;
-    // Back and a newer detail advance this. A late response may refresh the list,
-    // but it may not reopen or replace the dialog for an edit that already ended.
+    // Back and a newer detail advance this on close. method=dialog removes open
+    // before that event is dispatched, so a mutation can still see this session
+    // after the dialog has closed. A late response may refresh the list. It may
+    // not mount unless the dialog is still open.
     let editSession = 0;
     detail.addEventListener("close", () => {
       editSession += 1;
@@ -106,6 +108,10 @@
 
     function sameEdit(session) {
       return session === editSession;
+    }
+
+    function sameOpenEdit(session) {
+      return detail.open && sameEdit(session);
     }
 
     function mount(section) {
@@ -237,7 +243,7 @@
         return;
       }
       if (posted.state === "rejected") {
-        if (!sameEdit(session)) return;
+        if (!sameOpenEdit(session)) return;
         const section = posted.page.getElementById(sectionId);
         if (section) mount(section);
         else noteOn(form, "The change was not saved.");
@@ -245,7 +251,7 @@
       }
       const section = posted.page.getElementById(sectionId);
       const closeAfter = posted.page.getElementById(resultsId) !== null && section === null;
-      if (section && sameEdit(session)) mount(section);
+      if (section && sameOpenEdit(session)) mount(section);
       await refreshAfterCommit(closeAfter, session);
     }
 

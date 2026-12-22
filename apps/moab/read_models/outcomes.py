@@ -10,8 +10,9 @@ from apps.core.services import utcnow
 from .. import integrations
 
 # The identity the collector requires before it will store a record. This is the publish rule,
-# not the Ask schema. An integration absent from this map does not declare an account, site, or
-# project, so an empty target scope still stores its records.
+# not the Ask schema. An integration absent from this map is not reported as dropped for want
+# of a binding. Square is absent on purpose: every returned row is staged, and an empty site
+# list is not a reason to call the source empty.
 SCOPED_BINDINGS = {
     "github": "account",
     "render": "account",
@@ -19,7 +20,6 @@ SCOPED_BINDINGS = {
     "plaid": "account",
     "cpanel": "account",
     "quickbooks": "account",
-    "square": "site",
     "prism": "project",
     "unifi_home": "site",
 }

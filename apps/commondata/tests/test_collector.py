@@ -650,23 +650,35 @@ class SchedulerTests(TestCase):
         }))
         self.assertEqual(seen, ["proxmox"])
 
-    def test_square_stages_only_the_bound_location(self):
+    def test_square_stages_every_returned_row_for_a_site_binding(self):
         node_id, domain = self._enable("square", {"site": "LOC1"}, {"SQUARE_ENVIRONMENT": "sandbox"})
-        transport = _Transport(_square_handler)
-        dispatch_due(connection, now=self.now, environ={"SQUARE_ACCESS_TOKEN": "square-token-value"}, transport=transport)
-        stored = self._source_records()
-        self.assertIn("pay-home", stored)
-        self.assertIn("ord-home", stored)
-        for foreign in ("pay-guest", "ord-guest", "sub-guest", "po-guest", "cust-1", "ba-1"):
-            self.assertNotIn(foreign, stored)
-        self.assertEqual(self._visible(domain, node_id), ["ord-home", "pay-home", "po-home", "sub-home"])
-        self.assertEqual(self._visible(domain, "00000000-0000-0000-0000-000000000000"), [])
-
-    def test_square_locations_are_not_staged_when_the_binding_is_empty(self):
-        self._enable("square", {}, {"SQUARE_ENVIRONMENT": "sandbox"})
         dispatch_due(connection, now=self.now, environ={"SQUARE_ACCESS_TOKEN": "square-token-value"}, transport=_Transport(_square_handler))
-        stored = self._source_records()
-        self.assertEqual(sorted(stored), ["ba-1", "cust-1"])
+        self._assert_square_rows_stay_on_their_node(domain, node_id)
+
+    def test_square_stages_every_returned_row_when_the_binding_is_empty(self):
+        node_id, domain = self._enable("square", {}, {"SQUARE_ENVIRONMENT": "sandbox"})
+        dispatch_due(connection, now=self.now, environ={"SQUARE_ACCESS_TOKEN": "square-token-value"}, transport=_Transport(_square_handler))
+        self._assert_square_rows_stay_on_their_node(domain, node_id)
+
+    def test_square_drops_a_declared_site_that_disagrees_with_the_payload(self):
+        node_id, domain = self._enable("square", {}, {"SQUARE_ENVIRONMENT": "sandbox"})
+
+        def poll(credentials, settings, **kwargs):
+            return Outcome([
+                Record("payments", "pay-guest", {"id": "pay-guest", "location_id": "LOC2"}, scope={"site": "LOC2"}),
+                Record("customers", "cust-1", {"id": "cust-1"}),
+                Record("payments", "pay-lie", {"id": "pay-lie", "location_id": "LOC9"}, scope={"site": "LOC1"}),
+                Record("locations", "LOC2", {"id": "LOC2", "name": "Guest"}, scope={"site": "LOC2"}),
+                Record("locations", "LOC-lie", {"id": "LOC9", "name": "Other"}, scope={"site": "LOC1"}),
+            ])
+
+        dispatch_due(connection, now=self.now, environ={"SQUARE_ACCESS_TOKEN": "square-token-value"}, registry={
+            "square": SimpleNamespace(poll=poll),
+        })
+        stored = set(self._source_records())
+        self.assertEqual(stored, {"pay-guest", "cust-1", "LOC2"})
+        self.assertEqual(set(self._visible(domain, node_id)), stored)
+        self.assertEqual(self._visible(domain, "00000000-0000-0000-0000-000000000000"), [])
 
     def test_plaid_stages_only_the_bound_item(self):
         node_id, domain = self._enable("plaid", {"account": "item-home"}, {"PLAID_ENVIRONMENT": "sandbox"})
@@ -970,6 +982,32 @@ class SchedulerTests(TestCase):
             )
             cursor.execute("DELETE FROM collector_state WHERE integration_key = %s", [key])
 
+    def _assert_square_rows_stay_on_their_node(self, domain, node_id):
+        stored = self._source_records()
+        self.assertEqual(set(stored), {
+            "LOC1", "LOC2", "cust-1", "ba-1",
+            "pay-home", "pay-guest", "ord-home", "ord-guest",
+            "sub-home", "sub-guest", "po-home", "po-guest",
+        })
+        with connection.cursor() as cursor:
+            cursor.execute("""
+                SELECT f.source_record, e.dataset, f.payload->>'id', f.payload->>'location_id'
+                FROM facts_fact f
+                JOIN facts_endpoint e ON e.id = f.endpoint_id
+                WHERE f.source_record IN ('LOC1', 'LOC2', 'pay-home', 'pay-guest', 'cust-1', 'ba-1')
+                ORDER BY f.source_record
+            """)
+            self.assertEqual(sorted(cursor.fetchall()), [
+                ("LOC1", "locations", "LOC1", None),
+                ("LOC2", "locations", "LOC2", None),
+                ("ba-1", "bank_accounts", "ba-1", None),
+                ("cust-1", "customers", "cust-1", None),
+                ("pay-guest", "payments", "pay-guest", "LOC2"),
+                ("pay-home", "payments", "pay-home", "LOC1"),
+            ])
+        self.assertEqual(set(self._visible(domain, node_id)), set(stored))
+        self.assertEqual(self._visible(domain, "00000000-0000-0000-0000-000000000000"), [])
+
     def _source_records(self):
         with connection.cursor() as cursor:
             cursor.execute("SELECT source_record FROM facts_fact ORDER BY source_record")
@@ -1152,14 +1190,24 @@ def _prism_handler(method, url, kwargs):
     raise AssertionError(url)
 
 
+def _square_rows(kwargs, key, home, guest):
+    rows = [home, guest]
+    location = (kwargs.get("params") or {}).get("location_id")
+    if location:
+        rows = [row for row in rows if row["location_id"] == location]
+    return 200, {key: rows}, None
+
+
 def _square_handler(method, url, kwargs):
+    if url.endswith("/v2/locations"):
+        return 200, {"locations": [{"id": "LOC1"}, {"id": "LOC2"}]}, None
     if url.endswith("/v2/customers"):
         return 200, {"customers": [{"id": "cust-1", "email_address": "a@example.test"}]}, None
     if url.endswith("/v2/payments"):
-        return 200, {"payments": [
+        return _square_rows(kwargs, "payments",
             {"id": "pay-home", "location_id": "LOC1", "amount_money": {"amount": 100, "currency": "USD"}},
             {"id": "pay-guest", "location_id": "LOC2", "amount_money": {"amount": 200, "currency": "USD"}},
-        ]}, None
+        )
     if url.endswith("/v2/orders/search"):
         wanted = set(kwargs["json"]["location_ids"])
         orders = []
@@ -1176,10 +1224,10 @@ def _square_handler(method, url, kwargs):
     if url.endswith("/v2/bank-accounts"):
         return 200, {"bank_accounts": [{"id": "ba-1", "account_number_suffix": "12"}]}, None
     if url.endswith("/v2/payouts"):
-        return 200, {"payouts": [
+        return _square_rows(kwargs, "payouts",
             {"id": "po-home", "location_id": "LOC1"},
             {"id": "po-guest", "location_id": "LOC2"},
-        ]}, None
+        )
     raise AssertionError(url)
 
 

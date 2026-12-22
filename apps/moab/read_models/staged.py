@@ -91,6 +91,7 @@ PROJECTIONS = {
         "deploy": ("deploy", "id status created_at:createdAt finished_at:finishedAt commit:commit.id"),
     },
     "square": {
+        "location": ("locations", "id name status type timezone currency country merchant_id"),
         "customer": ("customers", "id given_name family_name company_name created_at updated_at"),
         "bank_account": ("bank_accounts", "id bank_name account_type currency country status creditable:b debitable:b"),
         "payment": ("payments", "id status location_id created_at amount_minor:i:amount_money.amount currency:amount_money.currency"),

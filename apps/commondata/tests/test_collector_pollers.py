@@ -341,30 +341,107 @@ class RenderTests(SimpleTestCase):
 
 
 class SquareTests(SimpleTestCase):
-    def test_uses_the_read_window_and_does_not_list_locations(self):
+    def test_reads_every_location_with_no_intake_window(self):
+        """Orders follow /v2/locations, including a location that has no payment in the pull."""
+        customer_pages = {"n": 0}
+
         def handler(method, url, kwargs):
-            if url.endswith("/v2/payments"):
-                self.assertIn("begin_time", kwargs["params"])
-                return 200, {"payments": [{"id": "pay-1", "location_id": "LOC1"}]}, None
+            if url.endswith("/v2/locations"):
+                return 200, {"locations": [
+                    {"id": "LOC1", "status": "ACTIVE"},
+                    {"id": "LOC_QUIET", "status": "INACTIVE"},
+                ]}, None
+            if url.endswith("/v2/customers"):
+                customer_pages["n"] += 1
+                self.assertEqual(set(kwargs["params"]) - {"cursor"}, {"limit"})
+                if customer_pages["n"] == 1:
+                    return 200, {"customers": [{"id": "cust-1"}], "cursor": "next"}, None
+                self.assertEqual(kwargs["params"]["cursor"], "next")
+                return 200, {"customers": [{"id": "cust-2"}]}, None
+            if url.endswith("/v2/payments") or url.endswith("/v2/payouts"):
+                self.assertEqual(kwargs["params"]["begin_time"], square.OPEN_BEGIN)
+                self.assertNotIn("end_time", kwargs["params"])
+                self.assertIn(kwargs["params"]["location_id"], {"LOC1", "LOC_QUIET"})
+                if kwargs["params"]["location_id"] != "LOC1":
+                    key = "payouts" if url.endswith("/v2/payouts") else "payments"
+                    return 200, {key: []}, None
+                if url.endswith("/v2/payments"):
+                    return 200, {"payments": [{"id": "pay-1", "location_id": "LOC1"}]}, None
+                return 200, {"payouts": [{"id": "po-1", "location_id": "LOC1"}]}, None
             if url.endswith("/v2/orders/search"):
-                self.assertEqual(kwargs["json"]["location_ids"], ["LOC1"])
-                return 200, {"orders": [{"id": "ord-1", "location_id": "LOC1"}]}, None
-            key = url.rsplit("/", 1)[-1].replace("search", "subscriptions")
-            if "bank-accounts" in url:
-                key = "bank_accounts"
-            return 200, {key: []}, None
+                self.assertEqual(kwargs["json"]["location_ids"], ["LOC1", "LOC_QUIET"])
+                self.assertNotIn("query", kwargs["json"])
+                return 200, {"orders": [
+                    {"id": "ord-1", "location_id": "LOC1"},
+                    {"id": "ord-quiet", "location_id": "LOC_QUIET"},
+                ]}, None
+            if url.endswith("/v2/subscriptions/search"):
+                self.assertEqual(set(kwargs["json"]) - {"cursor"}, set())
+                return 200, {"subscriptions": [{"id": "sub-1", "location_id": "LOC1"}]}, None
+            if url.endswith("/v2/bank-accounts"):
+                self.assertFalse(kwargs["params"])
+                return 200, {"bank_accounts": [{"id": "ba-1"}]}, None
+            raise AssertionError(url)
 
         outcome, calls = run(square.poll, {"SQUARE_ACCESS_TOKEN": "token"}, {"SQUARE_ENVIRONMENT": "sandbox"}, handler)
-        payment = next(record for record in outcome.records if record.source_record == "pay-1")
-        order = next(record for record in outcome.records if record.source_record == "ord-1")
-        self.assertEqual(payment.scope, {"site": "LOC1"})
-        self.assertEqual(order.scope, {"site": "LOC1"})
-        self.assertFalse(any("/v2/locations" in url for url in urls(calls)))
+        by_id = {record.source_record: record for record in outcome.records}
+        self.assertEqual(by_id["LOC1"].dataset, square.LOCATIONS_DATASET)
+        self.assertEqual(by_id["LOC1"].payload, {"id": "LOC1", "status": "ACTIVE"})
+        self.assertEqual(by_id["LOC1"].scope, {"site": "LOC1"})
+        self.assertEqual(by_id["LOC_QUIET"].payload, {"id": "LOC_QUIET", "status": "INACTIVE"})
+        self.assertEqual(by_id["LOC_QUIET"].scope, {"site": "LOC_QUIET"})
+        self.assertEqual(by_id["pay-1"].scope, {"site": "LOC1"})
+        self.assertEqual(by_id["ord-1"].scope, {"site": "LOC1"})
+        self.assertEqual(by_id["ord-quiet"].scope, {"site": "LOC_QUIET"})
+        self.assertIsNone(by_id["cust-1"].scope)
+        self.assertIsNone(by_id["ba-1"].scope)
+        self.assertEqual(customer_pages["n"], 2)
+        self.assertEqual(sum(url.endswith("/v2/locations") for url in urls(calls)), 1)
         self.assertFalse(any("balance" in url for url in urls(calls)))
+        self.assertFalse(any("end_time" in (kwargs.get("params") or {}) for _, _, kwargs in calls))
+
+    def test_order_search_chunks_cover_every_location(self):
+        identities = [f"L{index:02d}" for index in range(11)]
+        chunks = []
+
+        def handler(method, url, kwargs):
+            if url.endswith("/v2/locations"):
+                return 200, {"locations": [{"id": identity} for identity in identities]}, None
+            if url.endswith("/v2/orders/search"):
+                chunks.append(list(kwargs["json"]["location_ids"]))
+                self.assertNotIn("query", kwargs["json"])
+                return 200, {"orders": []}, None
+            if url.endswith("/v2/payments") or url.endswith("/v2/payouts"):
+                key = "payouts" if url.endswith("/v2/payouts") else "payments"
+                return 200, {key: []}, None
+            key = "bank_accounts" if "bank-accounts" in url else "subscriptions"
+            return 200, {key: []}, None
+
+        run(square.poll, {"SQUARE_ACCESS_TOKEN": "token"}, {"SQUARE_ENVIRONMENT": "sandbox"}, handler)
+        self.assertEqual(chunks, [identities[:10], identities[10:]])
+
+    def test_a_customer_page_cap_fails_closed(self):
+        issued = {"n": 0}
+
+        def handler(method, url, kwargs):
+            if url.endswith("/v2/locations"):
+                return 200, {"locations": []}, None
+            if url.endswith("/v2/customers"):
+                issued["n"] += 1
+                return 200, {"customers": [{"id": f"cust-{issued['n']}"}], "cursor": f"page-{issued['n']}"}, None
+            raise AssertionError(url)
+
+        with self.assertRaises(PollError) as caught:
+            run(square.poll, {"SQUARE_ACCESS_TOKEN": "token"}, {"SQUARE_ENVIRONMENT": "sandbox"}, handler)
+        self.assertEqual(caught.exception.error_class, "too_many")
+        self.assertEqual(issued["n"], square.MAX_PAGES)
 
     def test_a_payment_without_a_location_is_rejected(self):
         def handler(method, url, kwargs):
+            if url.endswith("/v2/locations"):
+                return 200, {"locations": [{"id": "LOC1"}]}, None
             if url.endswith("/v2/payments"):
+                self.assertEqual(kwargs["params"]["location_id"], "LOC1")
                 return 200, {"payments": [{"id": "pay-1"}]}, None
             if url.endswith("/v2/orders/search"):
                 return 200, {"orders": []}, None

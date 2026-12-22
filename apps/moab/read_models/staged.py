@@ -20,7 +20,7 @@ logger = logging.getLogger(__name__)
 # Bindings are this book filtered by the collector catalog. A staged dataset with no
 # projection here and no exclusion fails the exposure check.
 def _quickbooks_projections():
-    """Invoice, payment, and account keep their fields. Every other staged type exposes id and updated."""
+    """Invoice, payment, and account keep their fields. ExchangeRate has no Id. Every other type exposes id and updated."""
     from apps.commondata.services import collector_datasets
 
     wide = "id:Id updated:MetaData.LastUpdatedTime"
@@ -28,6 +28,7 @@ def _quickbooks_projections():
         "invoice": ("invoice", "id:Id number:DocNumber date:TxnDate due_date:DueDate customer:CustomerRef.name total:n:TotalAmt balance:n:Balance currency:CurrencyRef.value"),
         "payment": ("payment", "id:Id date:TxnDate customer:CustomerRef.name total:n:TotalAmt currency:CurrencyRef.value"),
         "account": ("account", "id:Id name:Name type:AccountType active:b:Active balance:n:CurrentBalance currency:CurrencyRef.value"),
+        "exchangerate": ("exchangerate", "source:SourceCurrencyCode target:TargetCurrencyCode as_of:AsOfDate rate:n:Rate updated:MetaData.LastUpdatedTime"),
     }
     for dataset in sorted(collector_datasets()["quickbooks"]):
         book.setdefault(dataset, (dataset, wide))
@@ -213,7 +214,9 @@ SCHEMA_NOTES = {
         "from the integration API. Site health, alarms, and reports are from the classic API.",
     ),
     "quickbooks": (
-        "invoice, payment, and account keep their bookkeeping fields. Every other Intuit object type is staged with id and updated.",
+        "invoice, payment, and account keep their bookkeeping fields. "
+        "ExchangeRate rows have no Id and are exposed by source currency, target currency, as-of date, and rate. "
+        "Every other Intuit object type is staged with id and updated.",
     ),
     "homeassistant": (
         "Device-related readings are represented by state rows, one per Home Assistant entity. "

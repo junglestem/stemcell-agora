@@ -1,11 +1,14 @@
 """Read-only QuickBooks Online poll for the sandbox company.
 
 Every Intuit object type is read. Queryable types use ``SELECT *`` with no date
-window, ordered by Id and paged. CompanyInfo and Preferences are the singleton
-class and are read from their dedicated endpoints. A production host is refused
-before any request. A type the API rejects is recorded as a failed row and the
-cycle continues. Authentication, throttle, and transport failures still fail
-the cycle. Every row is bound to the realm in the request URL.
+window and are paged. Account stays ordered by Name. Other Id-bearing types are
+ordered by Id. List entities that Intuit returns as active-only also ask for
+inactive rows. ExchangeRate has no Id; a row is the currency pair and AsOfDate.
+CompanyInfo and Preferences are the singleton class and are read from their
+dedicated endpoints. A production host is refused before any request. A type the
+API rejects is recorded as a failed row and the cycle continues. Authentication,
+throttle, and transport failures still fail the cycle. Every row is bound to
+the realm in the request URL.
 """
 import re
 from decimal import Decimal
@@ -104,6 +107,27 @@ READ_PATHS = {
 }
 READS = tuple((name, "read" if name in READ_PATHS else "query") for name in SCHEMA_ENTITIES)
 DATASETS = tuple(name.lower() for name in SCHEMA_ENTITIES)
+# Account.Name is sortable. Account.Id is filterable only, and #318 ordered Account by Name.
+# Ordering Account by Id is a query Intuit can reject, which would settle as a failed fact.
+SORT_FIELD = {"Account": "Name"}
+# A bare SELECT of these list entities returns active rows. The query guide's all-status
+# predicate is the only WHERE this poller adds. Transactions stay unwindowed.
+# https://static.developer.intuit.com/output_html/qbo/docs/learn/explore-the-quickbooks-online-api/data-queries.html
+ALL_STATUS_ENTITIES = frozenset({
+    "Account",
+    "Class",
+    "Customer",
+    "CustomerType",
+    "Department",
+    "Employee",
+    "Item",
+    "PaymentMethod",
+    "TaxAgency",
+    "TaxCode",
+    "Term",
+    "Vendor",
+    "VendorType",
+})
 _AUTH_FAULTS = {
     "authentication",
     "authenticationfault",
@@ -184,11 +208,18 @@ def _resume(state_cursor):
     return index, start
 
 
+def _statement(entity, start):
+    """One page. No date window. List entities ask for inactive rows. ExchangeRate is not ordered by Id."""
+    where = " WHERE Active IN (true, false)" if entity in ALL_STATUS_ENTITIES else ""
+    # The documented ExchangeRate row has no Id. ORDERBY Id is not a query for this type.
+    order = "" if entity == "ExchangeRate" else f" ORDERBY {SORT_FIELD.get(entity, 'Id')}"
+    return f"SELECT * FROM {entity}{where}{order} STARTPOSITION {start} MAXRESULTS {PAGE_SIZE}"
+
+
 def _query_page(http, host, headers, entity, realm, start, seen):
-    statement = f"SELECT * FROM {entity} ORDERBY Id STARTPOSITION {start} MAXRESULTS {PAGE_SIZE}"
     payload = _interpret(http.request(
         "GET", _url(host, realm, "query"), headers=headers,
-        params={"query": statement, "minorversion": MINOR_VERSION},
+        params={"query": _statement(entity, start), "minorversion": MINOR_VERSION},
     ))
     if not isinstance(payload, dict):
         raise PollError("invalid_response")
@@ -202,12 +233,31 @@ def _query_page(http, host, headers, entity, realm, start, seen):
         raise PollError("invalid_response")
     records = []
     for row in rows:
-        if not isinstance(row, dict) or not row.get("Id") or row["Id"] in seen:
+        if not isinstance(row, dict):
             raise PollError("invalid_response")
-        seen.add(row["Id"])
-        records.append(Record(entity.lower(), str(row["Id"]), row, scope=_realm_scope(row, realm)))
+        record_id = _record_id(entity, row)
+        if record_id in seen:
+            raise PollError("invalid_response")
+        seen.add(record_id)
+        records.append(Record(entity.lower(), record_id, row, scope=_realm_scope(row, realm)))
     done = len(rows) < PAGE_SIZE
     return records, 1 if done else start + len(rows), done
+
+
+def _record_id(entity, row):
+    """ExchangeRate is the currency pair on AsOfDate. Every other query row is its Id."""
+    if entity != "ExchangeRate":
+        found = row.get("Id")
+        if found in (None, ""):
+            raise PollError("invalid_response")
+        return str(found)
+    parts = []
+    for key in ("SourceCurrencyCode", "TargetCurrencyCode", "AsOfDate"):
+        value = row.get(key)
+        if not isinstance(value, str) or value == "" or value != value.strip() or ":" in value:
+            raise PollError("invalid_response")
+        parts.append(value)
+    return ":".join(parts)
 
 
 def _read(http, host, headers, entity, realm):

@@ -561,6 +561,31 @@ def qbo_query_entity(query):
     return query.split(" FROM ", 1)[1].split(" ", 1)[0]
 
 
+def qbo_expected_query(entity, start=1):
+    """The poller's page, pinned independently of ``quickbooks._statement``."""
+    if entity == "ExchangeRate":
+        clause = ""
+    elif entity == "Account":
+        clause = " WHERE Active IN (true, false) ORDERBY Name"
+    elif entity in quickbooks.ALL_STATUS_ENTITIES:
+        clause = " WHERE Active IN (true, false) ORDERBY Id"
+    else:
+        clause = " ORDERBY Id"
+    return f"SELECT * FROM {entity}{clause} STARTPOSITION {start} MAXRESULTS {quickbooks.PAGE_SIZE}"
+
+
+# Intuit's ExchangeRate query example returns this shape: no Id, identified by the currency pair and AsOfDate.
+EXCHANGE_RATE_ROW = {
+    "SourceCurrencyCode": "EUR",
+    "TargetCurrencyCode": "INR",
+    "Rate": 70.123456,
+    "AsOfDate": "2015-07-07",
+    "domain": "QBO",
+    "sparse": False,
+    "MetaData": {"LastUpdatedTime": "2015-07-07T14:32:52-07:00"},
+}
+
+
 class QuickBooksTests(SimpleTestCase):
     def _poll(self, handler, *, cursor=None, environment="sandbox", sleep=None):
         paused = []
@@ -596,6 +621,13 @@ class QuickBooksTests(SimpleTestCase):
             {name for name, kind in quickbooks.READS if kind == "query"},
             set(INTUIT_OBJECTS) - {"CompanyInfo", "Preferences"},
         )
+        self.assertEqual(quickbooks.SORT_FIELD, {"Account": "Name"})
+        self.assertTrue(quickbooks.ALL_STATUS_ENTITIES <= set(INTUIT_OBJECTS))
+        self.assertIn("Account", quickbooks.ALL_STATUS_ENTITIES)
+        self.assertNotIn("ExchangeRate", quickbooks.ALL_STATUS_ENTITIES)
+        self.assertNotIn("Invoice", quickbooks.ALL_STATUS_ENTITIES)
+        self.assertNotIn("Payment", quickbooks.ALL_STATUS_ENTITIES)
+        self.assertTrue(quickbooks.ALL_STATUS_ENTITIES.isdisjoint(quickbooks.READ_PATHS))
 
     def test_queries_the_sandbox_and_does_not_refresh(self):
         requested = []
@@ -607,13 +639,17 @@ class QuickBooksTests(SimpleTestCase):
             self.assertEqual(kwargs["params"]["minorversion"], 75)
             query = kwargs["params"].get("query")
             if query:
-                self.assertNotIn("WHERE", query)
                 self.assertNotIn("TxnDate", query)
+                self.assertNotIn("MetaData", query)
                 entity = qbo_query_entity(query)
                 requested.append(entity)
-                self.assertEqual(
-                    query, f"SELECT * FROM {entity} ORDERBY Id STARTPOSITION 1 MAXRESULTS 1000",
-                )
+                self.assertEqual(query, qbo_expected_query(entity))
+                if entity == "ExchangeRate":
+                    self.assertNotIn("ORDERBY", query)
+                    self.assertNotIn("Id", query)
+                    return 200, {"QueryResponse": {
+                        "ExchangeRate": [EXCHANGE_RATE_ROW], "startPosition": 1, "maxResults": 1,
+                    }}, None
                 return 200, {"QueryResponse": {entity: [{"Id": entity, "Name": entity}]}}, None
             if url.endswith("/companyinfo/1234"):
                 requested.append("CompanyInfo")
@@ -636,6 +672,13 @@ class QuickBooksTests(SimpleTestCase):
         self.assertEqual(outcome.secrets, ["fixture-access", "fixture-refresh"])
         invoice = next(record for record in outcome.records if record.dataset == "invoice")
         self.assertEqual(invoice.source_record, "Invoice")
+        rate = next(record for record in outcome.records if record.dataset == "exchangerate")
+        self.assertEqual(rate.source_record, "EUR:INR:2015-07-07")
+        self.assertNotIn("Id", rate.payload)
+        self.assertEqual(rate.payload["SourceCurrencyCode"], "EUR")
+        self.assertEqual(rate.payload["TargetCurrencyCode"], "INR")
+        self.assertEqual(rate.payload["AsOfDate"], "2015-07-07")
+        self.assertEqual(rate.payload["Rate"], Decimal("70.123456"))
         self.assertEqual(
             next(record.source_record for record in outcome.records if record.dataset == "companyinfo"),
             "info-1",
@@ -650,6 +693,12 @@ class QuickBooksTests(SimpleTestCase):
         def handler(method, url, kwargs):
             query = kwargs["params"].get("query")
             if query and qbo_query_entity(query) == "Account":
+                self.assertEqual(query, qbo_expected_query("Account", int(
+                    query.split("STARTPOSITION ", 1)[1].split(" ", 1)[0],
+                )))
+                self.assertIn("ORDERBY Name", query)
+                self.assertNotIn("ORDERBY Id", query)
+                self.assertNotIn("TxnDate", query)
                 start = int(query.split("STARTPOSITION ", 1)[1].split(" ", 1)[0])
                 starts.append(start)
                 if start == 1:
@@ -660,6 +709,8 @@ class QuickBooksTests(SimpleTestCase):
                 return 200, {"QueryResponse": {"Account": [{"Id": "a-last"}], "startPosition": start}}, None
             if query:
                 entity = qbo_query_entity(query)
+                if entity == "ExchangeRate":
+                    return 200, {"QueryResponse": {"ExchangeRate": [EXCHANGE_RATE_ROW]}}, None
                 return 200, {"QueryResponse": {entity: [{"Id": entity}]}}, None
             if url.endswith("/preferences"):
                 return 200, {"Preferences": {"Id": "pref-1"}}, None
@@ -711,6 +762,8 @@ class QuickBooksTests(SimpleTestCase):
                 }], "type": "ValidationFault"}}, None
             if query:
                 entity = qbo_query_entity(query)
+                if entity == "ExchangeRate":
+                    return 200, {"QueryResponse": {"ExchangeRate": [EXCHANGE_RATE_ROW]}}, None
                 return 200, {"QueryResponse": {entity: [{"Id": entity}]}}, None
             if url.endswith("/preferences"):
                 return 404, {"Fault": {"Error": [{
@@ -787,6 +840,53 @@ class QuickBooksTests(SimpleTestCase):
 
         with self.assertRaisesRegex(PollError, "conflicting_scope"):
             self._poll(other_company)
+
+    def test_exchange_rate_identity_follows_the_documented_row(self):
+        rate_at = next(index for index, (name, _) in enumerate(quickbooks.READS) if name == "ExchangeRate")
+        second = {
+            "SourceCurrencyCode": "USD",
+            "TargetCurrencyCode": "CAD",
+            "Rate": 1.279541,
+            "AsOfDate": "2021-12-16",
+            "MetaData": {"LastUpdatedTime": "2021-12-16T12:01:08-08:00"},
+        }
+
+        def handler(method, url, kwargs):
+            query = kwargs["params"].get("query")
+            if query and qbo_query_entity(query) == "ExchangeRate":
+                self.assertEqual(query, qbo_expected_query("ExchangeRate"))
+                return 200, {"QueryResponse": {
+                    "ExchangeRate": [EXCHANGE_RATE_ROW, second], "startPosition": 1,
+                }}, None
+            if query:
+                entity = qbo_query_entity(query)
+                return 200, {"QueryResponse": {entity: [{"Id": entity}]}}, None
+            if url.endswith("/preferences"):
+                return 200, {"Preferences": {}}, None
+            if "/companyinfo/" in url:
+                return 200, {"CompanyInfo": {"CompanyName": "Fixture"}}, None
+            raise AssertionError(url)
+
+        outcome, _paused = self._poll(handler, cursor={"index": rate_at, "start": 1})
+        rates = [record for record in outcome.records if record.dataset == "exchangerate"]
+        self.assertEqual(
+            [record.source_record for record in rates],
+            ["EUR:INR:2015-07-07", "USD:CAD:2021-12-16"],
+        )
+        self.assertTrue(all("Id" not in record.payload for record in rates))
+        self.assertFalse(outcome.failed)
+
+        def missing_date(method, url, kwargs):
+            query = kwargs["params"].get("query")
+            if query and qbo_query_entity(query) == "ExchangeRate":
+                row = dict(EXCHANGE_RATE_ROW)
+                row.pop("AsOfDate")
+                row["Id"] = "rate-1"
+                return 200, {"QueryResponse": {"ExchangeRate": [row]}}, None
+            raise AssertionError(url)
+
+        with self.assertRaisesRegex(PollError, "invalid_response"):
+            self._poll(missing_date, cursor={"index": rate_at, "start": 1})
 
 
 ORIGINAL_SIX = (

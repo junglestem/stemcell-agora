@@ -19,6 +19,45 @@ from config.testkit import PASSWORD, RealCommitTestCase, World
 @skipUnless(find_spec("playwright"), "Playwright is required for the browser regression")
 @override_settings(ALLOWED_HOSTS=["localhost"], SESSION_COOKIE_SECURE=False, CSRF_COOKIE_SECURE=False)
 class ShellBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
+    def test_analytics_apps_order_defaults_to_display_name_and_persists(self):
+        from playwright.sync_api import expect, sync_playwright
+
+        world = World()
+        call_command("seed_collector_config", org_node_id=world.acme_root.pk, verbosity=0)
+        with connections[settings.AGORA_DB_ALIAS].cursor() as cursor:
+            cursor.execute("UPDATE collector_integration SET enabled = true WHERE integration_key IN ('github', 'godaddy')")
+        self.enterContext(patch("apps.moab.entry.INTEGRATION_NAMES", {"godaddy": "GoDaddy", "github": "GitHub"}))
+        self.enterContext(patch("apps.moab.entry.integrations.available", return_value=[
+            {"key": key, "description": "Test integration"} for key in ("github", "godaddy")
+        ]))
+        self.client.force_login(world.olive)
+        session = self.client.cookies[settings.SESSION_COOKIE_NAME]
+        url = f"{self.live_server_url}/monitor/analytics/"
+
+        with sync_playwright() as playwright:
+            browser = playwright.chromium.launch(executable_path=which("google-chrome"), args=["--no-sandbox"])
+            page = browser.new_page()
+            page.context.add_cookies([{"name": session.key, "value": session.value, "url": self.live_server_url}])
+            page.goto(url)
+            apps = page.locator("#selector-integrations")
+            labels = apps.locator(".src-label")
+            expect(labels).to_have_text(["ABOS", "GitHub", "GoDaddy"])
+            page.locator("#open-scope").click()
+            preferences_url = self.live_server_url + apps.get_attribute("data-order-url")
+            with page.expect_response(preferences_url) as saved:
+                apps.get_by_role("button", name="GoDaddy").press("Alt+ArrowLeft")
+            self.assertTrue(saved.value.ok)
+            page.reload()
+            expect(labels).to_have_text(["ABOS", "GoDaddy", "GitHub"])
+
+            fresh_page = browser.new_page()
+            fresh_page.context.add_cookies([
+                {"name": session.key, "value": session.value, "url": self.live_server_url},
+            ])
+            fresh_page.goto(url)
+            expect(fresh_page.locator("#selector-integrations .src-label")).to_have_text(["ABOS", "GoDaddy", "GitHub"])
+            browser.close()
+
     def test_pinned_views_reuse_scope_icons(self):
         from playwright.sync_api import expect, sync_playwright
 

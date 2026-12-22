@@ -147,6 +147,24 @@
       parent.replaceChild(a, markB);
       return true;
     }
+    let orderWrite = Promise.resolve();
+    function saveSwap(item) {
+      save();
+      const grid = item.parentElement, url = grid.dataset.orderUrl;
+      if (!url) return;
+      const order = items(grid).map((tile) => tile.dataset.key);
+      const csrf = document.querySelector('meta[name="csrf-token"]').content;
+      orderWrite = orderWrite.then(async () => {
+        const response = await fetch(url, {
+          method: "POST",
+          headers: { "Content-Type": "application/json", "X-CSRFToken": csrf },
+          body: JSON.stringify({ values: { apps_order: order } }),
+          keepalive: true,
+        });
+        if (!response.ok) throw new Error("Could not save Apps order");
+      }).catch((error) => console.error(error));
+    }
+
     let dragging = null;
     const sameRow = (item) => dragging && dragging !== item && dragging.parentElement === item.parentElement;
     root.addEventListener("dragstart", (event) => {
@@ -173,14 +191,14 @@
       if (!item) return;
       event.preventDefault();
       item.classList.remove("dropmark");
-      if (sameRow(item) && swap(dragging, item)) save();
+      if (sameRow(item) && swap(dragging, item)) saveSwap(item);
     });
     root.addEventListener("keydown", (event) => {
       const item = within(event, SRC);
       if (!item || !event.altKey || event.ctrlKey || event.metaKey || event.shiftKey || (event.key !== "ArrowLeft" && event.key !== "ArrowRight")) return;
       const list = items(item.parentElement), at = list.indexOf(item), other = list[at + (event.key === "ArrowRight" ? 1 : -1)];
       event.preventDefault();
-      if (other && swap(item, other)) { (item.querySelector(".view-label") || item).focus(); save(); }
+      if (other && swap(item, other)) { (item.querySelector(".view-label") || item).focus(); saveSwap(item); }
     });
 
     // ---- integration tiles (#289) -----------------------------------------------------------------------------------------------------------------------------------------

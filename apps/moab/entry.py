@@ -42,7 +42,7 @@ def _sequence(value):
 
 def _preferences(user):
     values = UserPreference.objects.filter(user_sub=str(user.pk)).values_list("values", flat=True).first() or {}
-    return {key: values[key] for key in ("theme", "smart_board") if key in values}
+    return {key: values[key] for key in ("theme", "smart_board", "apps_order") if key in values}
 
 
 @never_cache
@@ -64,6 +64,13 @@ def preferences(request):
         allowed["theme"] = values["theme"]
     if isinstance(values.get("smart_board"), bool):
         allowed["smart_board"] = values["smart_board"]
+    if "apps_order" in values:
+        order = values["apps_order"]
+        if (not isinstance(order, list) or len(order) > len(INTEGRATION_NAMES)
+                or any(not isinstance(key, str) or key not in INTEGRATION_NAMES for key in order)
+                or len(set(order)) != len(order)):
+            return _invalid("send apps_order as a list of distinct integration keys")
+        allowed["apps_order"] = order
     alias = router.db_for_write(UserPreference)
     with transaction.atomic(using=alias):
         row, _ = UserPreference.objects.select_for_update().get_or_create(user_sub=str(request.user.pk))
@@ -150,10 +157,15 @@ def index(request, panel="board", source=None):
         pin["marks"] = [marks[key] for key in (pin["sources"] or [query_history.BASELINE]) if key in marks]
     history_sources = [query_history.BASELINE, *(tile["key"] for tile in tiles if tile["state"] == "ready"),
                        *(document["key"] for document in documents["documents"])]
+    app_tiles = sorted(tiles, key=lambda tile: tile["name"].casefold())
+    order = _preferences(request.user).get("apps_order", [])
+    if order:
+        positions = {key: index for index, key in enumerate(order)}
+        app_tiles.sort(key=lambda tile: positions.get(tile["key"], len(positions)))
     return render(request, "shell/board.html", {
         "board_title": INTEGRATION_NAMES[source] if source else "Analytics",
         "board_panel": panel,
-        "selector": {"integrations": tiles},
+        "selector": {"integrations": app_tiles},
         "abos_mark": ABOS_MARK,
         "scope_baseline": not any(tile["selected"] for tile in tiles) and not any(
             document["selected"] for document in documents["documents"]),

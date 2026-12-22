@@ -31,14 +31,24 @@ class CertificationError(Exception):
 @dataclass(frozen=True)
 class Check:
     name: str
-    passed: bool
+    passed: bool | None
     evidence: dict
+
+    @property
+    def verdict(self):
+        if self.passed is None:
+            return "NOT EXERCISED"
+        return "PASS" if self.passed else "FAIL"
 
 
 @dataclass(frozen=True)
 class Certification:
     key: str
     checks: tuple
+
+    @property
+    def failed(self):
+        return any(check.passed is False for check in self.checks)
 
     @property
     def certified(self):
@@ -54,7 +64,7 @@ class Report:
 
     @property
     def failed(self):
-        return sum(1 for row in self.rows if not row.certified)
+        return sum(1 for row in self.rows if row.failed)
 
 
 def certify():
@@ -82,17 +92,16 @@ def render(report):
         "| --- | --- | --- | --- | --- | --- |",
     ]
     for row in report.rows:
-        marks = ["PASS" if check.passed else "FAIL" for check in row.checks]
-        result = "CERTIFIED" if row.certified else "FAIL"
+        marks = [check.verdict for check in row.checks]
+        result = "FAIL" if row.failed else "CERTIFIED" if row.certified else "INCOMPLETE"
         lines.append("| " + " | ".join((row.key, *marks, result)) + " |")
     lines.append("")
     for row in report.rows:
         lines.append(f"### {row.key}")
         for check in row.checks:
-            verdict = "PASS" if check.passed else "FAIL"
-            lines.append(f"- {check.name}: {verdict}. {_evidence(check)}")
+            lines.append(f"- {check.name}: {check.verdict}. {_evidence(check)}")
         lines.append("")
-    passed = len(report.rows) - report.failed
+    passed = sum(row.certified for row in report.rows)
     lines.append(f"Certified {passed} of {len(report.rows)}.")
     return "\n".join(lines).rstrip() + "\n"
 
@@ -118,8 +127,13 @@ def _ask(user, key, *, assisted):
     name = "assisted" if assisted else "literal"
     policy = None
     try:
+        if assisted:
+            # Resolve the tenant prompt and audience as Analytics does,
+            # with Smart Board mode explicitly selected for certification.
+            policy = smart_board.generation_policy(user, assisted=True)
+            if not policy or not policy.strip():
+                return Check(name, None, {})
         scope = document_views.scope_for(user)
-        policy = smart_board.generation_policy(user, assisted=assisted)
         generated = integrations.generate(SHOW_DATA, key, scope, policy=policy)
         body = integrations.payload(generated, scope)
     except Exception as exc:
@@ -141,7 +155,7 @@ def _read_check(name, rows_ok, *, assisted, policy, applied, **evidence):
     expects = "assist" if assisted else "literal"
     return Check(name, bool(rows_ok) and source == expects, {
         "question": SHOW_DATA,
-        "smart_board": source == "assist",
+        "smart_board": bool(policy),
         "policy_applied": applied,
         "policy_source": source,
         "policy_id": _policy_id(policy),
@@ -203,10 +217,14 @@ def _evidence(check):
             f"API {evidence['api']}. Records {_count(evidence['records'])}. "
             f"History {_count(evidence['history'])}. Latest capture {latest}. Dataset issues: {issues}."
         )
+    if check.passed is None:
+        return "No policy configured for the owner's assisted read."
     if check.name in ("literal", "assisted"):
         mode = "on" if evidence["smart_board"] else "off"
-        policy = evidence["policy_source"]
-        shown = "literal" if policy == "literal" else f"{policy} {evidence['policy_id']}"
+        policy_id = evidence["policy_id"]
+        shown = "literal" if policy_id == "literal" else f"assist {policy_id}"
+        if policy_id != "literal" and not evidence["policy_applied"]:
+            shown += " (enrichment not applied)"
         counts = evidence.get("datasets") or {}
         detail = ", ".join(f"{name}={count}" for name, count in counts.items()) or "none"
         extra = ""

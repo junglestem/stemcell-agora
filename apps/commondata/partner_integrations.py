@@ -168,7 +168,8 @@ def change_partner(*, actor, node, key, action, data):
             cursor.execute("UPDATE public.collector_integration SET enabled = false WHERE integration_key = %s", (key,))
             return
         if action == "auto_tune":
-            # The previous selection keeps serving. The collector applies the winner when the battery finishes.
+            # The previous selection keeps serving. The bakeoff cron applies a winner
+            # only after a candidate records an assisted pass.
             cursor.execute("""
                 UPDATE public.collector_integration
                 SET tune_state = 'tuning', tune_due_at = NULL

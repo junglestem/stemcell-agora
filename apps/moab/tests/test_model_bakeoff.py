@@ -6,10 +6,14 @@ from unittest.mock import patch
 
 from cryptography.fernet import Fernet
 
+from django.conf import settings
 from django.core.management import call_command
-from django.db import connection
+from django.db import connection, connections
+from django.db.backends.base.base import BaseDatabaseWrapper
 from django.test import SimpleTestCase, TestCase, override_settings
+from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
+from psycopg import sql
 
 from apps.commondata.collector.vault import KEY_ENV
 from apps.commondata.dbroles import INTEGRATION_MODEL_COLUMNS
@@ -18,12 +22,12 @@ from apps.core.logo_color import _parse_hex, _srgb_oklch, contrast
 from apps.moab import composer_client
 from apps.moab.composer_client import Completion, ProviderError
 from apps.moab.model_bakeoff import (
-    SHOW_DATA, decide, questions_for, rationale, reason_text, run_queued, score_document,
+    SHOW_DATA, _blocker, decide, questions_for, rationale, reason_text, run_queued, score_document,
 )
-from apps.moab.model_registry import BY_ID, CANDIDATES, resolve_model
+from apps.moab.model_registry import BY_ID, CANDIDATES, backfill_initial_tunes, resolve_model
 from apps.moab.read_models import staged
 from apps.moab.tests.test_recertify import ENRICHED, _github_records, _stage
-from config.testkit import World
+from config.testkit import RealCommitTestCase, World
 
 SONNET = "anthropic/claude-sonnet-4.6"
 MUSE = "meta/muse-wonder"
@@ -96,6 +100,26 @@ class ModelScoreTests(SimpleTestCase):
         self.assertFalse(refused["applied"])
         self.assertIsNone(refused["winner"])
         self.assertEqual(refused["reason"], "provider")
+        for run in runs:
+            run["passed"] = False
+            run["richness"] = 0
+        blank = score_document(runs, unavailable=False)
+        self.assertEqual(blank["status"], "scored")
+        self.assertFalse(blank["applied"])
+        self.assertIsNone(blank["winner"])
+        self.assertEqual(blank["reason"], "no_assisted_pass")
+        self.assertTrue(blank["candidates"])
+        self.assertTrue(all(item["passes"] == 0 for item in blank["candidates"]))
+        self.assertEqual(blank["rationale"], "")
+
+    def test_a_dummy_owner_alias_blocks_before_any_owner_read(self):
+        with override_settings(
+            COMPOSER_API_KEY="test-key",
+            COMPOSER_MODEL="test/default",
+            AGORA_DB_ALIAS="default",
+            DATABASES={"default": {"ENGINE": "django.db.backends.dummy"}},
+        ), patch.object(staged, "connections", {"moab_ro": object()}):
+            self.assertEqual(_blocker(), "owner_reads_unavailable")
 
     def test_every_integration_has_a_specific_ask(self):
         for key, *_rest in INTEGRATIONS:
@@ -130,6 +154,9 @@ class ModelRecordTests(TestCase):
     def setUpTestData(cls):
         cls.world = World()
         call_command("seed_collector_config", org_node_id=cls.world.acme_root.pk, stdout=StringIO())
+        # The fixture stands in for rows migration 0019 already tuned. The seed itself does not.
+        with connection.cursor() as cursor:
+            backfill_initial_tunes(cursor)
 
     def setUp(self):
         self.client.force_login(self.world.olive)
@@ -151,9 +178,15 @@ class ModelRecordTests(TestCase):
             bakeoff = json.loads(bakeoff)
         return override, tuned, state, bakeoff
 
-    def test_seed_writes_the_dec22_selections_and_does_not_clobber_them(self):
-        override, tuned, state, _bakeoff = self._row("github")
-        self.assertEqual((override, tuned, state), (None, SONNET, "tuned"))
+    def test_legacy_backfill_writes_the_dec22_selections_and_does_not_clobber_them(self):
+        with connection.cursor() as cursor:
+            cursor.execute("""
+                UPDATE collector_integration
+                SET model_override = NULL, tuned_model = NULL, tune_state = 'never', tuned_at = NULL
+                WHERE integration_key IN ('github', 'homeassistant', 'square', 'nodered')
+            """)
+            backfill_initial_tunes(cursor)
+        self.assertEqual(self._row("github")[:3], (None, SONNET, "tuned"))
         self.assertEqual(self._row("homeassistant")[:3], (None, MUSE, "tuned"))
         self.assertEqual(self._row("square")[:3], (None, None, "never"))
         self.assertEqual(self._row("nodered")[:3], (None, None, "never"))
@@ -163,6 +196,7 @@ class ModelRecordTests(TestCase):
                 SET model_override = %s, tuned_model = NULL, tune_state = 'never', tuned_at = NULL
                 WHERE integration_key = 'plaid'
             """, [MUSE])
+            backfill_initial_tunes(cursor)
         call_command("seed_collector_config", org_node_id=self.world.acme_root.pk, stdout=StringIO())
         self.assertEqual(self._row("plaid")[:3], (MUSE, None, "never"))
         self.assertEqual(composer_client.model_for_integration("github"), SONNET)
@@ -170,61 +204,25 @@ class ModelRecordTests(TestCase):
         self.assertEqual(composer_client.model_for_integration("square"), "test/default")
         self.assertEqual(composer_client.model_for_integration(None), "test/default")
 
-    def test_enabling_a_never_tuned_row_queues_and_the_tick_applies_the_winner(self):
+    def test_a_freshly_seeded_row_stays_untuned_until_it_is_enabled(self):
         with connection.cursor() as cursor:
             cursor.execute("""
                 UPDATE collector_integration
-                SET tune_state = 'never', tuned_model = NULL, tuned_at = NULL, model_override = NULL
+                SET enabled = false, department_code = NULL, department_tenant_id = NULL,
+                    model_override = NULL, tuned_model = NULL, tune_state = 'never',
+                    tuned_at = NULL, tune_due_at = NULL, bakeoff = NULL
                 WHERE integration_key = 'github'
             """)
-        seen = []
-
-        def complete(messages, *, model=None, **kwargs):
-            seen.append(model)
-            if model == SONNET:
-                return Completion(json.dumps(ENRICHED), model, 10, 20, 5, 0.02)
-            return Completion(json.dumps({"cannot_answer": "no"}), model, 10, 20, 5, 0.01)
-
-        with patch("apps.moab.composer_client.complete", side_effect=complete) as calls:
+        call_command("seed_collector_config", org_node_id=self.world.acme_root.pk, stdout=StringIO())
+        self.assertEqual(self._row("github")[:3], (None, None, "never"))
+        with patch("apps.moab.composer_client.complete") as calls:
             saved = self.client.post(self.detail("github"), {
                 "action": "save", "department": "operations", "GITHUB_TOKEN": "fixture-original",
             })
-            self.assertEqual(saved.status_code, 302)
-            calls.assert_not_called()
+        self.assertEqual(saved.status_code, 302)
+        calls.assert_not_called()
         self.assertEqual(self._row("github")[:3], (None, None, "tuning"))
         self.assertEqual(self._row("homeassistant")[:3], (None, MUSE, "tuned"))
-        with connection.cursor() as cursor:
-            cursor.execute("""
-                UPDATE collector_integration SET model_override = %s WHERE integration_key = 'github'
-            """, [MUSE])
-        self.assertEqual(composer_client.model_for_integration("github"), MUSE)
-        _stage("github", _github_records())
-        reads = (
-            patch.object(staged, "connections", {"moab_ro": connection}),
-            patch.object(staged.shared, "connections", {"default": connection, "moab_ro": connection}),
-            patch("django.db.transaction.connections", {"default": connection, "moab_ro": connection}),
-        )
-        with reads[0], reads[1], reads[2], patch("apps.moab.composer_client.complete", side_effect=complete):
-            claimed = run_queued(connection)
-        self.assertEqual(claimed, "github")
-        override, tuned, state, bakeoff = self._row("github")
-        self.assertEqual((override, tuned, state), (None, SONNET, "tuned"))
-        self.assertEqual(bakeoff["status"], "scored")
-        self.assertTrue(bakeoff["applied"])
-        self.assertEqual(bakeoff["winner"], SONNET)
-        self.assertEqual(bakeoff["rationale"], rationale(bakeoff["candidates"]))
-        self.assertIn("assisted passes", bakeoff["rationale"])
-        self.assertEqual(self._row("render")[1], MUSE)
-        self.assertEqual(composer_client.model_for_integration("github"), SONNET)
-        self.assertEqual(composer_client.model_for_integration("render"), MUSE)
-        self.assertEqual(set(seen), {SONNET, MUSE})
-        page = self.client.get(reverse("console:partner_integrations"))
-        self.assertContains(page, 'data-model="anthropic/claude-sonnet-4.6"')
-        self.assertContains(page, "#E8EAF6")
-        detail = self.client.get(self.detail("github"))
-        self.assertContains(detail, "Tuned")
-        self.assertContains(detail, bakeoff["rationale"])
-        self.assertContains(detail, "passes")
 
     def test_enabling_an_already_tuned_row_does_not_queue_another_bakeoff(self):
         with patch("apps.moab.composer_client.complete") as calls:
@@ -258,7 +256,7 @@ class ModelRecordTests(TestCase):
         self.assertContains(detail, "#F3E5F5")
         self.assertContains(detail, 'value="meta/muse-wonder" selected')
 
-    def test_auto_tune_marks_the_row_and_leaves_the_battery_to_the_collector(self):
+    def test_auto_tune_marks_the_row_and_leaves_the_battery_to_the_cron(self):
         with patch("apps.moab.composer_client.complete") as calls:
             saved = self.client.post(self.detail("github"), {"action": "auto_tune"})
         self.assertEqual(saved.status_code, 302)
@@ -328,6 +326,8 @@ class ModelRecordTests(TestCase):
                 datasets={"results": {"rows": [{"ok": True}]}},
             )
 
+        # Generate is replaced, so this does not read staged facts. The layout test below
+        # is the one that reads through the moab_ro login.
         reads = (
             patch.object(staged, "connections", {"moab_ro": connection}),
             patch.object(staged.shared, "connections", {"default": connection, "moab_ro": connection}),
@@ -338,3 +338,277 @@ class ModelRecordTests(TestCase):
         self.assertEqual(set(calls), {"analytics"})
         self.assertEqual(self._row("analytics")[1:3], (SONNET, "tuned"))
         self.assertEqual(self._row("github")[2], "tuning")
+
+
+# Test-only login password. Not a deployment secret.
+MOAB_RO_PASSWORD = "bakeoff-moab-ro-test"
+
+
+@override_settings(**HOST)
+class DeploymentLayoutTests(RealCommitTestCase):
+    """Auto-tune and first enable finish on the deployment's reader role.
+
+    ``moab_ro`` is a second login with that role's read-only defaults. The test
+    connection is the writer. Nothing maps the staged-reader alias onto the writer.
+    """
+
+    @classmethod
+    def ensure_connection_patch_method(cls):
+        real_ensure_connection = BaseDatabaseWrapper.ensure_connection
+        parent = super().ensure_connection_patch_method()
+
+        def patched_ensure_connection(self, *args, **kwargs):
+            if self.alias == "moab_ro":
+                return real_ensure_connection(self, *args, **kwargs)
+            return parent(self, *args, **kwargs)
+
+        return patched_ensure_connection
+
+    @classmethod
+    def setUpClass(cls):
+        cls._cleaned = False
+        cls._alias_installed = False
+        cls._created_role = False
+        cls._previous_password = None
+        cls._restore_password = False
+        cls._extra_revokes = []
+        super().setUpClass()
+        try:
+            cls._install_moab_ro_connection()
+            cls._provision_moab_ro_role()
+        except Exception:
+            cls._cleanup_role()
+            raise
+        cls.addClassCleanup(cls._cleanup_role)
+
+    def setUp(self):
+        self.world = World()
+        call_command("seed_collector_config", org_node_id=self.world.acme_root.pk, stdout=StringIO())
+        self.client.force_login(self.world.olive)
+        patcher = patch.dict(os.environ, {KEY_ENV: Fernet.generate_key().decode()})
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        _stage("github", _github_records())
+
+    def detail(self, key="github"):
+        return reverse("console:partner_integration_detail", args=[key])
+
+    def _row(self, key="github"):
+        with connection.cursor() as cursor:
+            cursor.execute("""
+                SELECT model_override, tuned_model, tune_state, bakeoff
+                FROM collector_integration WHERE integration_key = %s
+            """, [key])
+            override, tuned, state, bakeoff = cursor.fetchone()
+        if isinstance(bakeoff, str):
+            bakeoff = json.loads(bakeoff)
+        return override, tuned, state, bakeoff
+
+    def _enable(self):
+        saved = self.client.post(self.detail(), {
+            "action": "save", "department": "operations", "GITHUB_TOKEN": "fixture-original",
+        })
+        self.assertEqual(saved.status_code, 302)
+
+    def _answers(self, sonnet_passes):
+        def complete(messages, *, model=None, **kwargs):
+            if sonnet_passes and model == SONNET:
+                return Completion(json.dumps(ENRICHED), model, 10, 20, 5, 0.02)
+            return Completion(json.dumps({"cannot_answer": "no"}), model, 10, 20, 5, 0.01)
+
+        return complete
+
+    def _run(self, complete, *, expect_read):
+        with connections["moab_ro"].cursor() as cursor:
+            cursor.execute("SELECT current_user")
+            self.assertEqual(cursor.fetchone()[0], "moab_ro")
+        with connection.cursor() as cursor:
+            cursor.execute("SELECT current_user")
+            self.assertNotEqual(cursor.fetchone()[0], "moab_ro")
+        with CaptureQueriesContext(connections["moab_ro"]) as captured, patch(
+            "apps.moab.composer_client.complete", side_effect=complete,
+        ):
+            call_command("run_model_bakeoff", stdout=StringIO())
+        # A refusal answers before it reads. A pass reads staged rows through moab_ro.
+        if expect_read:
+            self.assertTrue(any("v_shared_current_facts" in query["sql"] for query in captured.captured_queries))
+
+    def test_first_enable_and_auto_tune_complete_through_the_staged_reader(self):
+        self.assertEqual(self._row()[:3], (None, None, "never"))
+        with patch("apps.moab.composer_client.complete") as calls:
+            self._enable()
+            calls.assert_not_called()
+        self.assertEqual(self._row()[:3], (None, None, "tuning"))
+        self._run(self._answers(True), expect_read=True)
+        override, tuned, state, bakeoff = self._row()
+        self.assertEqual((override, tuned, state), (None, SONNET, "tuned"))
+        self.assertTrue(bakeoff["applied"])
+        self.assertEqual(bakeoff["winner"], SONNET)
+        self.assertIn("assisted passes", bakeoff["rationale"])
+        self.assertEqual(composer_client.model_for_integration("github"), SONNET)
+        self.assertEqual(self._row("homeassistant")[:3], (None, None, "never"))
+        page = self.client.get(reverse("console:partner_integrations"))
+        self.assertContains(page, 'data-model="anthropic/claude-sonnet-4.6"')
+        self.assertContains(page, "#E8EAF6")
+        detail = self.client.get(self.detail())
+        self.assertContains(detail, "Tuned")
+        self.assertContains(detail, bakeoff["rationale"])
+
+        with connection.cursor() as cursor:
+            cursor.execute(
+                "UPDATE collector_integration SET model_override = %s WHERE integration_key = 'github'",
+                [MUSE],
+            )
+        with patch("apps.moab.composer_client.complete") as calls:
+            saved = self.client.post(self.detail(), {"action": "auto_tune"})
+            calls.assert_not_called()
+        self.assertEqual(saved.status_code, 302)
+        self.assertEqual(self._row()[:3], (MUSE, SONNET, "tuning"))
+        self.assertEqual(composer_client.model_for_integration("github"), MUSE)
+        self._run(self._answers(True), expect_read=True)
+        override, tuned, state, bakeoff = self._row()
+        self.assertEqual((override, tuned, state), (None, SONNET, "tuned"))
+        self.assertTrue(bakeoff["applied"])
+        self.assertEqual(bakeoff["winner"], SONNET)
+        self.assertEqual(composer_client.model_for_integration("github"), SONNET)
+
+    def test_an_all_refusal_keeps_the_previous_selection_and_shows_the_scores(self):
+        with connection.cursor() as cursor:
+            cursor.execute("""
+                UPDATE collector_integration
+                SET model_override = %s, tuned_model = %s, tune_state = 'tuning', tune_due_at = NULL
+                WHERE integration_key = 'github'
+            """, [MUSE, SONNET])
+        self._run(self._answers(False), expect_read=False)
+        override, tuned, state, bakeoff = self._row()
+        self.assertEqual((override, tuned, state), (MUSE, SONNET, "tuning"))
+        self.assertEqual(bakeoff["status"], "scored")
+        self.assertFalse(bakeoff["applied"])
+        self.assertIsNone(bakeoff["winner"])
+        self.assertEqual(bakeoff["reason"], "no_assisted_pass")
+        self.assertTrue(bakeoff["candidates"])
+        self.assertTrue(all(item["passes"] == 0 for item in bakeoff["candidates"]))
+        self.assertEqual(composer_client.model_for_integration("github"), MUSE)
+        detail = self.client.get(self.detail())
+        self.assertContains(detail, 'id="tune-state">Tuning')
+        self.assertContains(detail, reason_text("no_assisted_pass"))
+        self.assertContains(detail, "0 passes")
+
+    @classmethod
+    def _install_moab_ro_connection(cls):
+        if "moab_ro" in connections.settings:
+            return
+        base = connections["default"].settings_dict
+        entry = {
+            "ENGINE": base["ENGINE"],
+            "NAME": base["NAME"],
+            "USER": "moab_ro",
+            "PASSWORD": MOAB_RO_PASSWORD,
+            "HOST": base["HOST"],
+            "PORT": base["PORT"],
+            "ATOMIC_REQUESTS": False,
+            "AUTOCOMMIT": True,
+            "CONN_MAX_AGE": 0,
+            "CONN_HEALTH_CHECKS": False,
+            "OPTIONS": dict(base.get("OPTIONS") or {}),
+            "TIME_ZONE": base.get("TIME_ZONE"),
+            "TEST": {
+                "CHARSET": None, "COLLATION": None, "MIGRATE": False, "MIRROR": "default", "NAME": None,
+            },
+        }
+        settings.DATABASES["moab_ro"] = entry
+        if connections.settings is not settings.DATABASES:
+            connections.settings["moab_ro"] = entry
+        cls._alias_installed = True
+
+    @classmethod
+    def _provision_moab_ro_role(cls):
+        password = connections.settings["moab_ro"]["PASSWORD"]
+        with connection.cursor() as cursor:
+            if connection.in_atomic_block or not connection.get_autocommit():
+                raise RuntimeError("moab_ro provisioning must run outside a transaction")
+            cursor.execute("SELECT rolpassword FROM pg_authid WHERE rolname = %s", ["moab_ro"])
+            row = cursor.fetchone()
+            if row is None:
+                cursor.execute(
+                    "CREATE ROLE moab_ro LOGIN PASSWORD %s "
+                    "NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS",
+                    [password],
+                )
+                cursor.execute("ALTER ROLE moab_ro SET search_path = public, operational, financial, people")
+                cursor.execute("ALTER ROLE moab_ro SET default_transaction_read_only = on")
+                cursor.execute("ALTER ROLE moab_ro SET lock_timeout = '2s'")
+                cursor.execute("ALTER ROLE moab_ro SET statement_timeout = '15s'")
+                cursor.execute("ALTER ROLE moab_ro SET idle_in_transaction_session_timeout = '15s'")
+                cls._created_role = True
+            elif cls._alias_installed:
+                cls._previous_password = row[0]
+                cls._restore_password = True
+                cursor.execute("ALTER ROLE moab_ro PASSWORD %s", [password])
+            database = connection.settings_dict["NAME"]
+            cls._grant_if_missing(
+                cursor,
+                "SELECT has_database_privilege('moab_ro', %s, 'CONNECT')",
+                [database],
+                sql.SQL("GRANT CONNECT ON DATABASE {} TO moab_ro").format(sql.Identifier(database)),
+                sql.SQL("REVOKE CONNECT ON DATABASE {} FROM moab_ro").format(sql.Identifier(database)),
+            )
+            cls._grant_if_missing(
+                cursor, "SELECT has_schema_privilege('moab_ro', 'public', 'USAGE')", [],
+                "GRANT USAGE ON SCHEMA public TO moab_ro", "REVOKE USAGE ON SCHEMA public FROM moab_ro",
+            )
+            cls._grant_if_missing(
+                cursor,
+                "SELECT has_table_privilege('moab_ro', 'public.v_shared_current_facts', 'SELECT')",
+                [],
+                "GRANT SELECT ON TABLE public.v_shared_current_facts TO moab_ro",
+                "REVOKE SELECT ON TABLE public.v_shared_current_facts FROM moab_ro",
+            )
+            cls._grant_if_missing(
+                cursor,
+                "SELECT has_function_privilege('moab_ro', 'public.fact_domain_key(text)', 'EXECUTE')",
+                [],
+                "GRANT EXECUTE ON FUNCTION public.fact_domain_key(text) TO moab_ro",
+                "REVOKE EXECUTE ON FUNCTION public.fact_domain_key(text) FROM moab_ro",
+            )
+
+    @classmethod
+    def _grant_if_missing(cls, cursor, check_sql, params, grant_sql, revoke_sql):
+        cursor.execute(check_sql, params)
+        if cursor.fetchone()[0]:
+            return
+        cursor.execute(grant_sql)
+        cls._extra_revokes.append(revoke_sql)
+
+    @classmethod
+    def _cleanup_role(cls):
+        if cls._cleaned:
+            return
+        cls._cleaned = True
+        if "moab_ro" in connections.settings and hasattr(connections._connections, "moab_ro"):
+            connections["moab_ro"].close()
+            delattr(connections._connections, "moab_ro")
+        connection.close()
+        connection.ensure_connection()
+        if not connection.get_autocommit():
+            connection.set_autocommit(True)
+        with connection.cursor() as cursor:
+            if cls._created_role:
+                cursor.execute("DROP OWNED BY moab_ro")
+                cursor.execute("DROP ROLE moab_ro")
+            else:
+                for revoke in cls._extra_revokes:
+                    cursor.execute(revoke)
+                if cls._restore_password:
+                    if cls._previous_password is None:
+                        cursor.execute("ALTER ROLE moab_ro PASSWORD NULL")
+                    else:
+                        cursor.execute(
+                            "UPDATE pg_authid SET rolpassword = %s WHERE rolname = 'moab_ro'",
+                            [cls._previous_password],
+                        )
+        if cls._alias_installed:
+            settings.DATABASES.pop("moab_ro", None)
+            if connections.settings is not settings.DATABASES:
+                connections.settings.pop("moab_ro", None)
+            cls._alias_installed = False

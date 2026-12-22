@@ -15,7 +15,7 @@ class RenderBlueprintStubTests(SimpleTestCase):
         self.assertIn("*** STUB ***", TEXT)
 
     def test_the_expected_resources_exist(self):
-        self.assertEqual(re.findall(r"^  - type: (\w+)", CODE, re.M), ["web", "worker", "keyvalue", "pserv", "cron", "cron"])
+        self.assertEqual(re.findall(r"^  - type: (\w+)", CODE, re.M), ["web", "worker", "keyvalue", "pserv", "cron", "cron", "cron"])
         self.assertEqual(re.findall(r"^  - name: (agora-\S+)", CODE, re.M), ["agora-shared", "agora-db"])
         self.assertIn('postgresMajorVersion: "16"', CODE)  # the version CI runs against
         self.assertIn("ipAllowList: []", CODE)  # private network only
@@ -101,6 +101,18 @@ class KernelDeployContractTests(SimpleTestCase):
             self.assertRegex(relay, rf"- key: RELAY_CREDENTIAL_{identity}\n\s+sync: false")
         self.assertNotRegex(CODE, r"RELAY_CREDENTIAL_\w+\n\s+(value|generateValue)")
 
+    def test_the_bakeoff_cron_uses_the_web_database_layout(self):
+        cron = service_block("agora-model-bakeoff")
+        self.assertIn('schedule: "* * * * *"', cron)
+        self.assertIn("python manage.py migrate --check --database agora_app && python manage.py run_model_bakeoff", cron)
+        self.assertIn("fromGroup: agora-shared", cron)
+        for key in (
+            "AGORA_APP_DATABASE_URL", "MOAB_RO_DATABASE_URL", "MOAB_APP_DATABASE_URL",
+            "AGORA_ISSUER", "COMPOSER_API_KEY", "COMPOSER_MODEL",
+        ):
+            self.assertRegex(cron, rf"- key: {key}\n\s+sync: false", key)
+        self.assertNotRegex(cron, r"AGORA_COLLECTOR_DATABASE_URL|AGORA_PROCESS_ROLE|REDIS")
+
     def test_collector_checks_its_schema_and_uses_only_its_own_credentials(self):
         worker = service_block("agora-collector")
         self.assertIn("startCommand: python manage.py migrate --check --database agora_collector"
@@ -113,7 +125,7 @@ class KernelDeployContractTests(SimpleTestCase):
         self.assertRegex(worker, r"- key: REDIS_URL\n\s+fromService:\n\s+type: keyvalue\n\s+name: agora-kv\n\s+property: connectionString")
 
     def test_collector_redis_is_not_given_to_web_outbox_or_relay(self):
-        for name in ("agora-web", "agora-outbox", "agora-relay"):
+        for name in ("agora-web", "agora-outbox", "agora-relay", "agora-model-bakeoff"):
             self.assertNotRegex(service_block(name), r"REDIS|AGORA_PROCESS_ROLE", name)
         group = re.search(r"(?ms)^envVarGroups:\n(.*?)^services:", CODE).group(1)
         self.assertNotRegex(group, r"REDIS|AGORA_PROCESS_ROLE")

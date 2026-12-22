@@ -72,7 +72,7 @@ def reason_text(code):
 
 
 def run_queued(connection, log=None):
-    """One due integration bakeoff. The collector tick is the only caller."""
+    """One due integration bakeoff. The model-bakeoff cron is the caller."""
     from .model_bakeoff import run_queued as bakeoff_run
 
     return bakeoff_run(connection, log=log)

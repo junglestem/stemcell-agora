@@ -8,8 +8,8 @@ and nothing else lists the models a tune may try.
 from dataclasses import dataclass
 
 # Measured Dec 22, 2026. These are the initial tuned selections, not a
-# request-time map: the migration and the collector seed write them once
-# onto rows that have never been tuned.
+# request-time map. Migration 0019 writes them once onto rows that already
+# existed. The recurring collector seed does not.
 INITIAL_TUNED = {
     "anthropic/claude-sonnet-4.6": (
         "github", "godaddy", "plaid", "prism", "proxmox", "quickbooks", "unifi_home", "websites",
@@ -101,10 +101,13 @@ def legend():
 
 
 def backfill_initial_tunes(cursor):
-    """Write the Dec 22 selections onto rows that have never been tuned.
+    """Write the Dec 22 selections onto legacy rows that have never been tuned.
 
-    A later tune or a manual override is left alone. Square is not in the
-    map, so it stays unset.
+    Migration 0019 is the caller, and it runs while the only rows are ones that
+    already existed. The recurring seed must not call this: a disabled row it
+    just inserted has to stay untuned so the first enable queues a bakeoff.
+    A later tune or a manual override is left alone. Square is not in the map,
+    so it stays unset.
     """
     for model, keys in INITIAL_TUNED.items():
         cursor.execute("""

@@ -11,7 +11,7 @@ Names only; see `.env.example` for the full list and `docs/oidc-clients.md`, `do
 | `DJANGO_SECRET_KEY` | shared runtime group and separately on the migration base | Render generates it |
 | `AGORA_APP_DATABASE_URL` | web, outbox cron | Private DSN authenticated as `agora_app` |
 | `DATABASE_URL` | migration base only | Private DSN authenticated as `agora_migrate` |
-| `MOAB_RO_DATABASE_URL`, `MOAB_APP_DATABASE_URL`, `CANOPY_APP_DATABASE_URL` | web only | Private DSNs authenticated as the corresponding module roles |
+| `MOAB_RO_DATABASE_URL`, `MOAB_APP_DATABASE_URL`, `CANOPY_APP_DATABASE_URL` | web; `MOAB_RO` and `MOAB_APP` also on the model-bakeoff cron | Private DSNs authenticated as the corresponding module roles |
 | `AGORA_ISSUER` | web, cron | `https://agora.<client>.jstem.io`. **Permanent** once clients bind to it. Settings refuse to start without it (an https URL on a `.jstem.io` host, a bare origin). |
 | `OIDC_RSA_PRIVATE_KEY` | web | PEM from `generate_oidc_key`, typed into the dashboard. `check --deploy` refuses to deploy without it. |
 | `OIDC_CLIENTS_FILE` | web | path of the secret-free client declarations ([oidc-clients.md](oidc-clients.md)) |
@@ -132,6 +132,12 @@ psql 'service=moab-readonly' -XAt -v ON_ERROR_STOP=1 -c "
 ```
 
 The command uses the `agora_collector` database alias, checks the configured sandbox realm, and refuses to overwrite an existing pair. Confirm that the QuickBooks integration is enabled with a five-minute cadence and the sandbox company in its target scope. After an unattended cycle that refreshes the pair, check that the encrypted row's `updated_at` advanced, the run settled, and the demo board finance panels show current sandbox data.
+
+## Model bakeoff
+
+`agora-model-bakeoff` runs `manage.py run_model_bakeoff` every minute. It uses the web database layout: `agora_app` for the deployment owner and the assisted profile, `moab_ro` for staged reads, plus `COMPOSER_API_KEY` and `COMPOSER_MODEL`. The collector worker does not run the battery. Its login cannot read the owner, and its default database is the dummy connection.
+
+Auto-tune and a first enable only mark the integration due. The cron runs one due battery. A winner is stored only when a candidate records an assisted pass. An all-refusal keeps the previous selection and leaves the scores on the row.
 
 ## jungleSTEM collector reconciliation
 

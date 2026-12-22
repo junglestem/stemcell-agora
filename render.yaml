@@ -186,6 +186,35 @@ services:
       - key: EMAIL_FROM               # the deployment's notifications mailbox address (the relay always sends as that mailbox, whatever From is submitted)
         sync: false
 
+  # One queued model tune per minute. This is the web database layout, not the collector:
+  # agora_app reads the owner and the assisted policy, moab_ro reads staged facts, and the
+  # composer settings live here. The collector's dummy default cannot run the battery.
+  - type: cron
+    name: agora-model-bakeoff
+    runtime: python
+    plan: starter
+    region: ohio
+    autoDeployTrigger: "off"
+    schedule: "* * * * *"
+    buildCommand: pip install -r requirements.txt
+    startCommand: python manage.py migrate --check --database agora_app && python manage.py run_model_bakeoff
+    envVars:
+      - key: PYTHON_VERSION
+        value: "3.12.12"
+      - fromGroup: agora-shared
+      - key: AGORA_APP_DATABASE_URL
+        sync: false
+      - key: MOAB_RO_DATABASE_URL
+        sync: false
+      - key: MOAB_APP_DATABASE_URL
+        sync: false
+      - key: AGORA_ISSUER
+        sync: false
+      - key: COMPOSER_API_KEY
+        sync: false
+      - key: COMPOSER_MODEL
+        sync: false
+
   # Render one-off jobs inherit a base service's environment and build.
   # This cron is only the base artifact. Its schedule runs a no-op.
   - type: cron

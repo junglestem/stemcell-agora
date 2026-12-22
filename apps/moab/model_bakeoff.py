@@ -3,11 +3,17 @@
 A fixed battery of assisted asks, each candidate in the model registry, repeated.
 The winner is the stored tuned model. Scoring order is assisted passes, then
 repeat-stability, then board richness and relevance. Cost breaks the remaining ties.
-The collector tick runs one queued tune. The request that enables an integration
-or presses Auto-tune only marks the row due.
+A tune counts only when some candidate records an assisted pass. An all-refusal
+keeps the previous selection and still stores the scores.
+
+The agora-model-bakeoff cron runs one queued tune. That process has the web
+database layout: agora_app for the owner and the assisted policy, moab_ro for
+staged reads. The collector worker does not. The request that enables an
+integration or presses Auto-tune only marks the row due.
 """
 import math
 
+from django.conf import settings
 from django.utils import timezone
 from psycopg.types.json import Jsonb
 
@@ -42,7 +48,9 @@ REASON_TEXT = {
     "staged_reads_unavailable": "Staged reads are not available to this process, so this tune has not run.",
     "no_owner": "This deployment has no owner, so this tune has not run.",
     "no_policy": "There is no assisted profile, so this tune has not run.",
+    "owner_reads_unavailable": "Owner and assisted-policy reads are not on this process, so this tune has not run.",
     "provider": "The model provider did not answer, so no winner was applied.",
+    "no_assisted_pass": "Every candidate recorded zero assisted passes, so the previous selection stays.",
 }
 
 
@@ -109,14 +117,38 @@ def summarize(runs):
     return summaries
 
 
+def _owner_alias_ready():
+    """Owner and policy rows are reachable only on a real Agora login.
+
+    The collector process sets ``AGORA_DB_ALIAS`` to the dummy default. Adding
+    composer settings and ``moab_ro`` there does not move these reads.
+    """
+    alias = settings.AGORA_DB_ALIAS
+    engine = settings.DATABASES.get(alias, {}).get("ENGINE", "")
+    return bool(engine) and not engine.endswith("dummy")
+
+
 def score_document(runs, *, unavailable, reason=""):
-    """The inspectable bakeoff record. A winner is applied only when every run finished."""
+    """The inspectable bakeoff record.
+
+    A winner is applied only when every run finished and some candidate recorded
+    an assisted pass. A finished all-refusal keeps its scores and does not pass
+    the onboarding gate. A nonempty candidate list is not that pass: the list
+    is filled even when every run refuses.
+    """
     candidates = summarize(runs)
-    applied = not unavailable and bool(candidates)
+    any_pass = any(item["passes"] > 0 for item in candidates)
+    applied = not unavailable and any_pass
+    if applied:
+        status, stored_reason = "scored", ""
+    elif unavailable or not runs:
+        status, stored_reason = "pending", (reason or "provider")
+    else:
+        status, stored_reason = "scored", "no_assisted_pass"
     winner = decide(candidates)[0] if applied else None
     return {
-        "status": "scored" if applied else "pending",
-        "reason": "" if applied else (reason or "provider"),
+        "status": status,
+        "reason": stored_reason,
         "at": timezone.now().isoformat(),
         "repeats": REPEATS,
         "applied": applied,
@@ -150,7 +182,7 @@ def run_queued(connection, *, log=None):
     """Run the next due tune, or record why this process cannot run one yet.
 
     Returns the integration key that was claimed, or None. One integration per
-    tick: a battery is many model calls, and the rest of the tick still polls.
+    cron run: a battery is many model calls.
     """
     due = _due(connection)
     if not due:
@@ -160,7 +192,7 @@ def run_queued(connection, *, log=None):
         for key in due:
             _write_pending(connection, key, blocker)
         if log:
-            log(f"collector model bakeoff waiting {blocker}")
+            log(f"model bakeoff waiting {blocker}")
         return None
     for key in due:
         if not _claim(connection, key):
@@ -170,7 +202,7 @@ def run_queued(connection, *, log=None):
         except Exception as exc:
             _write_pending(connection, key, type(exc).__name__)
             if log:
-                log(f"collector model bakeoff failed {type(exc).__name__}")
+                log(f"model bakeoff failed {type(exc).__name__}")
             elif log is None:
                 raise
         return key
@@ -205,6 +237,8 @@ def _blocker():
     from apps.moab.read_models import staged
     if "moab_ro" not in staged.connections:
         return "staged_reads_unavailable"
+    if not _owner_alias_ready():
+        return "owner_reads_unavailable"
     try:
         owner = access.deployment_owner()
     except Exception as exc:
@@ -253,6 +287,8 @@ def _run_one(connection, key):
                 WHERE integration_key = %s
             """, (document["winner"], Jsonb(document), key))
         else:
+            # Scores stay visible. The previous override and tuned model stay,
+            # and tune_state stays 'tuning', so the onboarding gate is not passed.
             cursor.execute("""
                 UPDATE public.collector_integration
                 SET bakeoff = %s, tune_due_at = now() + interval '15 minutes'

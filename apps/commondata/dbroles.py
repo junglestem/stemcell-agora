@@ -58,7 +58,8 @@ COMMAND_UPDATES = {
     "canopy_app": {"status", "published_at", "cancelled_at"},
     "agora_collector": {"status", "dispatched_at", "broker_acked_at", "device_acked_at", "last_error_class", "retry_count"},
 }
-# The collector writes a queued tune. It does not enable an integration or edit credentials.
+# Column-level UPDATE for a queued tune. The bakeoff cron runs the battery as
+# agora_app. This grant does not let the collector enable an integration or edit credentials.
 INTEGRATION_MODEL_COLUMNS = (
     "bakeoff", "model_override", "tune_due_at", "tune_state", "tuned_at", "tuned_model",
 )

@@ -125,15 +125,9 @@ def cycle(connection, *, now, environ, registry, transport=None, sleep=None, pro
             log(f"collector health events failed {type(exc).__name__}")
         else:
             raise
-    # A queued tune runs after the polls. The request that enabled the row only marked it due.
-    try:
-        from apps.moab.services import run_queued
-        run_queued(connection, log=log)
-    except Exception as exc:
-        if log:
-            log(f"collector model bakeoff failed {type(exc).__name__}")
-        else:
-            raise
+    # The bakeoff does not run here. This process has no composer settings, no
+    # moab_ro login, and its owner reads sit on the dummy default database.
+    # agora-model-bakeoff runs the queued tune on the web database layout.
     return attempted
 
 

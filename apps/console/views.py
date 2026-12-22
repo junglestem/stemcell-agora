@@ -83,7 +83,7 @@ _NAV_SECTION = {
     "sites": "sites", "observe_sites": "sites", "site_create": "sites", "customer_site_create": "sites", "site_retire": "sites",
     "companies": "companies", "company": "companies", "company_create": "companies", "company_retire": "companies",
     "company_logo_upload": "companies", "company_logo_save": "companies",
-    "company_logo_remove": "companies",
+    "company_logo_remove": "companies", "company_logo_slot": "companies", "company_logo_slot_remove": "companies",
     "units": "units", "unit_create": "units", "unit_edit": "units", "unit_active": "units", "units_seed": "units",
     "container_create": "units", "container_edit": "units", "container_active": "units", "pattern_edit": "units", "pattern_delete": "units",
     "tenant_audit": "audit", "logs": "logs", "departments": "departments",
@@ -362,34 +362,51 @@ def _logo_body(derived, label, message):
     }
 
 
+_LOGO_MODES = ("light", "dark")
+
+
+def _logo_mode(mode):
+    if mode not in _LOGO_MODES:
+        raise Http404("Not found.")
+    return mode
+
+
+def _company_logo_context(request, company, *, error="", advisory=""):
+    variants = tenancy.tenant_logo_variants(request.tenant)
+    return base_context(
+        request, company=company,
+        slots=[{"mode": mode, "url": variants.get(mode, "")} for mode in _LOGO_MODES],
+        logo_error=error, logo_advisory=advisory,
+        theme_choices=logo_theme.choices(request.tenant),
+        refresh_theme=is_htmx(request),
+    )
+
+
+def _render_company_logos(request, company, *, error="", advisory=""):
+    """The logos region. HTMX swaps it into #company-logos; a full navigation gets the company page."""
+    ctx = _company_logo_context(request, company, error=error, advisory=advisory)
+    if is_htmx(request):
+        return render(request, "console/_company_logos.html", ctx)
+    return render(request, "console/company.html", ctx)
+
+
+def _store_logo_slot(request, mode, data):
+    try:
+        failing = logo_theme.update_variants(request.tenant, {mode: data})
+    except LogoImageError as exc:
+        return str(exc), ""
+    if failing:
+        return "", f"The supplied logo may be hard to read in {' and '.join(failing)} mode."
+    return "", ""
+
+
 @tenant_scope
 @never_cache
 @require_http_methods(["GET", "HEAD", "POST"])
 def company(request, node_id):
     """The tenant company's record. The owner picks the theme here, beside the logo."""
     node = _tenant_company(request, node_id)
-    error = ""
-    advisory = ""
-    if request.method == "POST":
-        changes = {}
-        for mode in ("light", "dark"):
-            upload = request.FILES.get(mode)
-            if upload is not None:
-                changes[mode] = upload.read(MAX_BYTES + 1)
-            elif mode in request.POST.getlist("remove"):
-                changes[mode] = b""
-        if changes:
-            try:
-                modes = logo_theme.update_variants(request.tenant, changes)
-                if modes:
-                    advisory = f"The supplied logo may be hard to read in {' and '.join(modes)} mode."
-            except LogoImageError as exc:
-                error = str(exc)
-    return render(request, "console/company.html", base_context(
-        request, company=node, variants=tenancy.tenant_logo_variants(request.tenant).items(),
-        logo_error=error, logo_advisory=advisory,
-        theme_choices=logo_theme.choices(request.tenant),
-    ))
+    return render(request, "console/company.html", _company_logo_context(request, node))
 
 
 @tenant_scope
@@ -489,6 +506,32 @@ def company_logo_remove(request, node_id):
     _tenant_company(request, node_id)
     logo_theme.remove(request.tenant)
     return JsonResponse({"removed": True, "message": "Removed."})
+
+
+@tenant_scope
+@never_cache
+@require_POST
+def company_logo_slot(request, node_id, mode):
+    """Store one slot as soon as its file is chosen. The original bytes are kept."""
+    company = _tenant_company(request, node_id)
+    mode = _logo_mode(mode)
+    upload = request.FILES.get("file")
+    error, advisory = "Choose a PNG logo.", ""
+    if upload is not None:
+        data = upload.read(MAX_BYTES + 1)
+        if data:
+            error, advisory = _store_logo_slot(request, mode, data)
+    return _render_company_logos(request, company, error=error, advisory=advisory)
+
+
+@tenant_scope
+@never_cache
+@require_POST
+def company_logo_slot_remove(request, node_id, mode):
+    """Drop one slot. The other slot, when it has a file, stays."""
+    company = _tenant_company(request, node_id)
+    logo_theme.update_variants(request.tenant, {_logo_mode(mode): b""})
+    return _render_company_logos(request, company)
 
 
 # --- people ---------------------------------------------------------------------------------------------------------------------

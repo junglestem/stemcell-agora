@@ -86,9 +86,9 @@ def shell(request):
     ])
     logs = []
     if operator and ctx.get("can_see_logs"):
-        logs.append(link("Application logs", "console:logs", icon="logs", active=ctx["nav_current"] == "logs"))
+        logs.append(link("Workflow events", "console:logs", icon="logs", active=ctx["nav_current"] == "logs"))
     if operator and ctx.get("can_see_audit"):
-        logs.append(link("Audit", "console:tenant_audit", icon="audit", active=ctx["nav_current"] == "audit"))
+        logs.append(link("User events", "console:tenant_audit", icon="audit", active=ctx["nav_current"] == "audit"))
     if logs:
         monitor.append(group("Logs", logs, "scroll"))
     if canopy_visible:
@@ -96,7 +96,7 @@ def shell(request):
             "create_device", "update_device", "legacy_create_device", "legacy_update_device",
             "create_device_type", "update_device_type", "legacy_create_device_type", "legacy_update_device_type",
         }
-        monitor.append(group("Telemetry", [
+        monitor.append(group("Endpoint events", [
             link("Twins", "canopy_registry", "twins", icon="twins", active=section == "twins" or named in {
                 "create_twin", "update_twin", "legacy_create_twin", "legacy_update_twin",
             }),

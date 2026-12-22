@@ -105,8 +105,8 @@ class ReadAccessTests(LogBase):
         self.assertNotIn("<form", body.split("<table")[1])  # nothing to edit or delete in the table
 
     def test_the_nav_offers_logs_only_to_those_who_can_open_them(self):
-        self.assertIn('title="Application logs"', signed_in("adam@acme.example").get("/").content.decode())
-        self.assertNotIn('title="Application logs"', signed_in("uma@acme.example").get("/").content.decode())
+        self.assertIn('title="Workflow events"', signed_in("adam@acme.example").get("/").content.decode())
+        self.assertNotIn('title="Workflow events"', signed_in("uma@acme.example").get("/").content.decode())
 
     def test_only_one_route_serves_logs_and_it_is_a_read(self):
         from django.urls import resolve

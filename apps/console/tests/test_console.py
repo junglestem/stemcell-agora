@@ -549,7 +549,7 @@ class TenantScopeOnlyTests(ConsoleBase):
     def test_navigation_only_lists_sections_the_viewer_can_open(self):
         sid_home = self.html(self.sid_c, "/")
         self.assertIn('title="Users"', sid_home)
-        self.assertNotIn(">Audit<", sid_home)  # no identity.view at the corporate node
+        self.assertNotIn(">User events<", sid_home)  # no identity.view at the corporate node
         self.assertEqual(self.sid_c.get("/monitor/logs/audit/").status_code, 404)
         stranger = signed_in(self.wes.email)
         wes_home = stranger.get("/")
@@ -938,11 +938,11 @@ class CompanyAndSiteLinkTests(ConsoleBase):
         self.assertRegex(profile, r'<a href="/settings/">(?:(?!</a>)[\s\S])*<span>Account</span></a>')
         offsets = [sidebar.index(f'title="{label}"') for label in labels]
         self.assertEqual(offsets, sorted(offsets))
-        self.assertLess(sidebar.index('title="Application logs"'), sidebar.index('title="Audit"'))
-        self.assertLess(sidebar.index('title="Audit"'), sidebar.index('title="Telemetry"'))
+        self.assertLess(sidebar.index('title="Workflow events"'), sidebar.index('title="User events"'))
+        self.assertLess(sidebar.index('title="User events"'), sidebar.index('title="Endpoint events"'))
         monitor = next(group for group in body_context["shell_primary"] if group["label"] == "Monitor & Manage")
         self.assertEqual([child["label"] for child in monitor["children"]],
-                         ["Analytics", "Programs", "Tasks", "Reports", "Logs", "Telemetry"])
+                         ["Analytics", "Programs", "Tasks", "Reports", "Logs", "Endpoint events"])
         telemetry = monitor["children"][-1]
         self.assertEqual([child["label"] for child in telemetry["children"]],
                          ["Twins", "Gateways", "Tags", "Sensors", "Devices"])

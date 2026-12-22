@@ -484,12 +484,17 @@ class PlaidTests(SimpleTestCase):
 
 class QuickBooksTests(SimpleTestCase):
     def test_queries_the_sandbox_and_does_not_refresh(self):
+        queries = []
+
         def handler(method, url, kwargs):
             self.assertEqual(method, "GET")
             self.assertTrue(url.startswith("https://sandbox-quickbooks.api.intuit.com/"))
             self.assertEqual(kwargs["params"]["minorversion"], 75)
-            self.assertIn("SELECT * FROM", kwargs["params"]["query"])
-            entity = "Invoice" if "Invoice" in kwargs["params"]["query"] else "Payment" if "Payment" in kwargs["params"]["query"] else "Account"
+            query = kwargs["params"]["query"]
+            self.assertNotIn("WHERE", query)
+            self.assertNotIn("TxnDate", query)
+            entity = "Invoice" if "Invoice" in query else "Payment" if "Payment" in query else "Account"
+            queries.append(query)
             return 200, {"QueryResponse": {entity: [{"Id": entity[:1], "Name": entity}]}}, None
 
         with patch.object(quickbooks, "access_pair", return_value={
@@ -498,6 +503,11 @@ class QuickBooksTests(SimpleTestCase):
             outcome, calls = run(quickbooks.poll, {}, {
                 "QBO_REALM_ID": "1234", "QBO_ENVIRONMENT": "sandbox",
             }, handler)
+        self.assertEqual(queries, [
+            "SELECT * FROM Invoice ORDERBY Id STARTPOSITION 1 MAXRESULTS 1000",
+            "SELECT * FROM Payment ORDERBY Id STARTPOSITION 1 MAXRESULTS 1000",
+            "SELECT * FROM Account ORDERBY Name STARTPOSITION 1 MAXRESULTS 1000",
+        ])
         self.assertEqual({record.dataset for record in outcome.records}, {"invoice", "payment", "account"})
         self.assertTrue(all(record.scope == {"account": "1234"} for record in outcome.records))
         self.assertTrue(all(method == "GET" for method, _, _ in calls))

@@ -339,6 +339,96 @@ class ModelRecordTests(TestCase):
         self.assertEqual(self._row("analytics")[1:3], (SONNET, "tuned"))
         self.assertEqual(self._row("github")[2], "tuning")
 
+    def _passing_generation(self):
+        from apps.moab.integrations.generation import Generation
+        return Generation(
+            ok=True, assist_applied=True, queries=[object(), object()],
+            datasets={"results": {"rows": [{"ok": True}]}},
+        )
+
+    def _run_github(self, during=None):
+        called = {"n": 0}
+
+        def generate(*args, **kwargs):
+            called["n"] += 1
+            if called["n"] == 1 and during is not None:
+                during()
+            return self._passing_generation()
+
+        reads = (
+            patch.object(staged, "connections", {"moab_ro": connection}),
+            patch.object(staged.shared, "connections", {"default": connection, "moab_ro": connection}),
+            patch("django.db.transaction.connections", {"default": connection, "moab_ro": connection}),
+        )
+        with reads[0], reads[1], reads[2], patch(
+            "apps.moab.model_bakeoff.integrations.generate", side_effect=generate,
+        ):
+            self.assertEqual(run_queued(connection), "github")
+
+    def _due(self, key="github"):
+        with connection.cursor() as cursor:
+            cursor.execute("""
+                SELECT tune_generation, override_generation, tune_clear_generation, tune_due_at
+                FROM collector_integration WHERE integration_key = %s
+            """, [key])
+            return cursor.fetchone()
+
+    def test_auto_tune_clears_only_the_override_from_that_request(self):
+        saved = self.client.post(self.detail("github"), {"action": "set_model", "model": SONNET})
+        self.assertEqual(saved.status_code, 302)
+        queued = self.client.post(self.detail("github"), {"action": "auto_tune"})
+        self.assertEqual(queued.status_code, 302)
+        self.assertEqual(self._row("github")[:3], (SONNET, SONNET, "tuning"))
+        self._run_github()
+        override, tuned, state, bakeoff = self._row("github")
+        self.assertEqual((override, tuned, state), (None, SONNET, "tuned"))
+        self.assertTrue(bakeoff["applied"])
+        self.assertEqual(composer_client.model_for_integration("github"), SONNET)
+
+    def test_a_manual_choice_saved_after_auto_tune_survives_the_winner(self):
+        queued = self.client.post(self.detail("github"), {"action": "auto_tune"})
+        self.assertEqual(queued.status_code, 302)
+        with connection.cursor() as cursor:
+            cursor.execute("""
+                UPDATE collector_integration
+                SET tuned_model = NULL
+                WHERE integration_key = 'github'
+            """)
+
+        def choose_muse():
+            saved = self.client.post(self.detail("github"), {"action": "set_model", "model": MUSE})
+            self.assertEqual(saved.status_code, 302)
+
+        self._run_github(choose_muse)
+        override, tuned, state, bakeoff = self._row("github")
+        self.assertEqual((override, tuned, state), (MUSE, SONNET, "tuned"))
+        self.assertTrue(bakeoff["applied"])
+        self.assertEqual(bakeoff["winner"], SONNET)
+        self.assertEqual(composer_client.model_for_integration("github"), MUSE)
+        self.assertEqual(self._due()[1], 1)
+
+    def test_an_older_completion_does_not_consume_a_newer_auto_tune(self):
+        queued = self.client.post(self.detail("github"), {"action": "auto_tune"})
+        self.assertEqual(queued.status_code, 302)
+
+        def request_again():
+            again = self.client.post(self.detail("github"), {"action": "auto_tune"})
+            self.assertEqual(again.status_code, 302)
+
+        self._run_github(request_again)
+        override, tuned, state, bakeoff = self._row("github")
+        self.assertEqual((override, tuned, state), (None, SONNET, "tuning"))
+        self.assertIsNone(bakeoff)
+        generation, _override_generation, _clear, due = self._due()
+        self.assertEqual(generation, 2)
+        self.assertIsNone(due)
+        self._run_github()
+        override, tuned, state, bakeoff = self._row("github")
+        self.assertEqual((override, state), (None, "tuned"))
+        self.assertEqual(tuned, SONNET)
+        self.assertTrue(bakeoff["applied"])
+        self.assertEqual(self._due()[0], 2)
+
 
 # Test-only login password. Not a deployment secret.
 MOAB_RO_PASSWORD = "bakeoff-moab-ro-test"

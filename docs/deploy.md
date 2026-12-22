@@ -32,7 +32,7 @@ runs `migrate --check --database agora_app`, checks each runtime alias with `ver
 `sync_oidc_clients --vault-only`, and runs `check --deploy --fail-level ERROR`. A failure keeps the previous web version serving.
 
 Configure the GitHub environment `agora-render` with `RENDER_API_KEY` and the variables
-`RENDER_MIGRATION_BASE_ID`, `RENDER_WEB_ID`, and `RENDER_OUTBOX_ID`.
+`RENDER_MIGRATION_BASE_ID`, `RENDER_WEB_ID`, `RENDER_OUTBOX_ID`, and `RENDER_BAKEOFF_ID`.
 Set the repository variable `RENDER_AUTO_RELEASE=true` to run releases after successful main CI.
 Use the workflow dispatch on main for the initial release and to retry a release.
 
@@ -137,7 +137,9 @@ The command uses the `agora_collector` database alias, checks the configured san
 
 `agora-model-bakeoff` runs `manage.py run_model_bakeoff` every minute. It uses the web database layout: `agora_app` for the deployment owner and the assisted profile, `moab_ro` for staged reads, plus `COMPOSER_API_KEY` and `COMPOSER_MODEL`. The collector worker does not run the battery. Its login cannot read the owner, and its default database is the dummy connection.
 
-Auto-tune and a first enable only mark the integration due. The cron runs one due battery. A winner is stored only when a candidate records an assisted pass. An all-refusal keeps the previous selection and leaves the scores on the row.
+The Release Agora workflow deploys this cron after the migration job, using `RENDER_BAKEOFF_ID`. The cron API cannot pin a commit. The start command checks the schema, then runs one due tune. The release fails when that service ID is missing, so a schema change cannot ship while the tune process stays on the previous build.
+
+Auto-tune and a first enable only mark the integration due. The cron runs one due battery. A winner is stored only when a candidate records an assisted pass and the row is still the request that run claimed. That completion clears the manual override only when nobody saved a different choice after the request. An older completion leaves a newer Auto-tune queued. An all-refusal keeps the previous selection and leaves the scores on the row.
 
 ## jungleSTEM collector reconciliation
 

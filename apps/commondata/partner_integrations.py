@@ -168,11 +168,15 @@ def change_partner(*, actor, node, key, action, data):
             cursor.execute("UPDATE public.collector_integration SET enabled = false WHERE integration_key = %s", (key,))
             return
         if action == "auto_tune":
-            # The previous selection keeps serving. The bakeoff cron applies a winner
-            # only after a candidate records an assisted pass.
+            # The previous selection keeps serving. This request gets a new
+            # generation. A battery already running for an older generation
+            # cannot apply over this one, and it may clear only the override
+            # that was current when its own request was made.
             cursor.execute("""
                 UPDATE public.collector_integration
-                SET tune_state = 'tuning', tune_due_at = NULL
+                SET tune_state = 'tuning', tune_due_at = NULL,
+                    tune_generation = tune_generation + 1,
+                    tune_clear_generation = override_generation
                 WHERE integration_key = %s
             """, (key,))
             return
@@ -184,7 +188,7 @@ def change_partner(*, actor, node, key, action, data):
                 raise PartnerError("Choose a model from the list.")
             cursor.execute("""
                 UPDATE public.collector_integration
-                SET model_override = %s
+                SET model_override = %s, override_generation = override_generation + 1
                 WHERE integration_key = %s
             """, (model, key))
             return
@@ -222,7 +226,9 @@ def change_partner(*, actor, node, key, action, data):
             UPDATE public.collector_integration SET enabled = true, department_tenant_id = %s,
                 department_code = %s, settings = %s, target_scope = %s,
                 tune_state = CASE WHEN enabled OR tune_state <> 'never' THEN tune_state ELSE 'tuning' END,
-                tune_due_at = CASE WHEN enabled OR tune_state <> 'never' THEN tune_due_at ELSE NULL END
+                tune_due_at = CASE WHEN enabled OR tune_state <> 'never' THEN tune_due_at ELSE NULL END,
+                tune_generation = CASE WHEN enabled OR tune_state <> 'never' THEN tune_generation ELSE tune_generation + 1 END,
+                tune_clear_generation = CASE WHEN enabled OR tune_state <> 'never' THEN tune_clear_generation ELSE override_generation END
             WHERE integration_key = %s
         """, (node.tenant_id, department, Jsonb(document), Jsonb(scope), key))
 

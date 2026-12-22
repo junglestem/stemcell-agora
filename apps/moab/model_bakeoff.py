@@ -10,6 +10,11 @@ The agora-model-bakeoff cron runs one queued tune. That process has the web
 database layout: agora_app for the owner and the assisted policy, moab_ro for
 staged reads. The collector worker does not. The request that enables an
 integration or presses Auto-tune only marks the row due.
+
+A completion writes the winner only while the row is still the request that
+run claimed. It stores that winner without clearing a manual override saved
+after the request. An older completion does not mark a newer Auto-tune tuned
+and does not take its due time.
 """
 import math
 
@@ -195,12 +200,14 @@ def run_queued(connection, *, log=None):
             log(f"model bakeoff waiting {blocker}")
         return None
     for key in due:
-        if not _claim(connection, key):
+        claimed = _claim(connection, key)
+        if claimed is None:
             continue
+        generation, clear_generation = claimed
         try:
-            _run_one(connection, key)
+            _run_one(connection, key, generation, clear_generation)
         except Exception as exc:
-            _write_pending(connection, key, type(exc).__name__)
+            _write_pending(connection, key, type(exc).__name__, generation)
             if log:
                 log(f"model bakeoff failed {type(exc).__name__}")
             elif log is None:
@@ -220,15 +227,22 @@ def _due(connection):
 
 
 def _claim(connection, key):
+    """Lease the due row and return the request this run is allowed to finish.
+
+    ``tune_generation`` is the Auto-tune or first enable this claim observed.
+    ``tune_clear_generation`` is the manual-choice generation that request may
+    replace. A later save or a later Auto-tune moves those numbers, and this
+    run's completion no longer matches.
+    """
     with connection.cursor() as cursor:
         cursor.execute("""
             UPDATE public.collector_integration
             SET tune_due_at = now() + interval '30 minutes'
             WHERE integration_key = %s AND tune_state = 'tuning'
               AND (tune_due_at IS NULL OR tune_due_at <= now())
-            RETURNING integration_key
+            RETURNING tune_generation, tune_clear_generation
         """, (key,))
-        return cursor.fetchone() is not None
+        return cursor.fetchone()
 
 
 def _blocker():
@@ -251,21 +265,30 @@ def _blocker():
     return None
 
 
-def _write_pending(connection, key, reason):
+def _write_pending(connection, key, reason, generation=None):
     document = {
         "status": "pending", "reason": reason, "at": timezone.now().isoformat(),
         "repeats": REPEATS, "applied": False, "winner": None, "rationale": "",
         "candidates": [], "runs": [],
     }
     with connection.cursor() as cursor:
-        cursor.execute("""
-            UPDATE public.collector_integration
-            SET bakeoff = %s, tune_due_at = now() + interval '15 minutes'
-            WHERE integration_key = %s AND tune_state = 'tuning'
-        """, (Jsonb(document), key))
+        if generation is None:
+            cursor.execute("""
+                UPDATE public.collector_integration
+                SET bakeoff = %s, tune_due_at = now() + interval '15 minutes'
+                WHERE integration_key = %s AND tune_state = 'tuning'
+            """, (Jsonb(document), key))
+        else:
+            # A failure of the claimed request must not push a newer Auto-tune out.
+            cursor.execute("""
+                UPDATE public.collector_integration
+                SET bakeoff = %s, tune_due_at = now() + interval '15 minutes'
+                WHERE integration_key = %s AND tune_state = 'tuning'
+                  AND tune_generation = %s
+            """, (Jsonb(document), key, generation))
 
 
-def _run_one(connection, key):
+def _run_one(connection, key, generation, clear_generation):
     owner = access.deployment_owner()
     scope = scope_for(owner)
     policy = smart_board.generation_policy(owner, assisted=True)
@@ -280,20 +303,34 @@ def _run_one(connection, key):
     document = score_document(runs, unavailable=unavailable)
     with connection.cursor() as cursor:
         if document["applied"]:
+            # The winner is stored either way. The override is cleared only when
+            # it is still the one this request was allowed to replace.
             cursor.execute("""
                 UPDATE public.collector_integration
-                SET tuned_model = %s, model_override = NULL, tune_state = 'tuned',
-                    tuned_at = now(), tune_due_at = NULL, bakeoff = %s
+                SET tuned_model = %s,
+                    model_override = CASE
+                        WHEN override_generation = %s THEN NULL
+                        ELSE model_override
+                    END,
+                    tune_state = 'tuned',
+                    tuned_at = now(),
+                    tune_due_at = NULL,
+                    bakeoff = %s
                 WHERE integration_key = %s
-            """, (document["winner"], Jsonb(document), key))
+                  AND tune_state = 'tuning'
+                  AND tune_generation = %s
+            """, (document["winner"], clear_generation, Jsonb(document), key, generation))
         else:
             # Scores stay visible. The previous override and tuned model stay,
             # and tune_state stays 'tuning', so the onboarding gate is not passed.
+            # A newer Auto-tune keeps its own due time.
             cursor.execute("""
                 UPDATE public.collector_integration
                 SET bakeoff = %s, tune_due_at = now() + interval '15 minutes'
-                WHERE integration_key = %s AND tune_state = 'tuning'
-            """, (Jsonb(document), key))
+                WHERE integration_key = %s
+                  AND tune_state = 'tuning'
+                  AND tune_generation = %s
+            """, (Jsonb(document), key, generation))
     return document
 
 

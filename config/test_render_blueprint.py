@@ -1,6 +1,7 @@
 """render.yaml stub invariants: the resources it declares, one region, no previews, no credential value, no module flag, and
 the kernel's deploy contract (issuer and key are dashboard-only, mail credentials live on the cron service alone).
 Text-level checks (no YAML dependency in the app). Full schema validation is `tools/render/validate_blueprint.py`."""
+import importlib.util
 import re
 from pathlib import Path
 
@@ -132,3 +133,52 @@ class KernelDeployContractTests(SimpleTestCase):
 
     def test_no_secret_or_break_glass_credential_is_declared_anywhere(self):
         self.assertNotRegex(CODE, r"BREAKGLASS_PASSWORD|AGORA_BOOTSTRAP_PASSWORD|OIDC_CLIENT_SECRET")
+
+
+ROOT = Path(__file__).resolve().parent.parent
+SHA = "a" * 40
+
+
+def release_module():
+    spec = importlib.util.spec_from_file_location(
+        "agora_render_release", ROOT / "tools" / "render" / "release.py",
+    )
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+class ReleasePathTests(SimpleTestCase):
+    def test_the_release_deploys_the_bakeoff_cron_after_migration(self):
+        workflow = (ROOT / ".github" / "workflows" / "release.yml").read_text()
+        self.assertIn("RENDER_BAKEOFF_ID: ${{ vars.RENDER_BAKEOFF_ID }}", workflow)
+        base, deploys = release_module().release_plan({
+            "RELEASE_SHA": SHA,
+            "RENDER_MIGRATION_BASE_ID": "crn-base",
+            "RENDER_WEB_ID": "srv-web",
+            "RENDER_OUTBOX_ID": "crn-outbox",
+            "RENDER_BAKEOFF_ID": "crn-bakeoff",
+        })
+        self.assertEqual(base, "crn-base")
+        self.assertEqual(deploys, [
+            ("RENDER_WEB_ID", "srv-web", {"commitId": SHA}),
+            ("RENDER_OUTBOX_ID", "crn-outbox", {}),
+            ("RENDER_BAKEOFF_ID", "crn-bakeoff", {}),
+        ])
+
+    def test_the_bakeoff_cron_is_required_and_the_outbox_cron_stays_optional(self):
+        plan = release_module().release_plan
+        with self.assertRaises(SystemExit) as missing:
+            plan({
+                "RELEASE_SHA": SHA,
+                "RENDER_MIGRATION_BASE_ID": "crn-base",
+                "RENDER_WEB_ID": "srv-web",
+            })
+        self.assertIn("model bakeoff", str(missing.exception))
+        _base, deploys = plan({
+            "RELEASE_SHA": SHA,
+            "RENDER_MIGRATION_BASE_ID": "crn-base",
+            "RENDER_WEB_ID": "srv-web",
+            "RENDER_BAKEOFF_ID": "crn-bakeoff",
+        })
+        self.assertEqual([name for name, _service, _payload in deploys], ["RENDER_WEB_ID", "RENDER_BAKEOFF_ID"])

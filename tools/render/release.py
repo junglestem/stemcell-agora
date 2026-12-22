@@ -38,14 +38,32 @@ def deploy(service, payload):
     })
 
 
-def main():
-    commit = os.environ["RELEASE_SHA"]
+def release_plan(environ):
+    """The migration base, then the services deployed after its job succeeds.
+
+    Web deploys pin ``RELEASE_SHA``. Cron deploys cannot pin a commit, so the
+    plan leaves their payload empty and the caller checks the built commit.
+    The model bakeoff cron is required: a release that updates the schema and
+    the web service also updates the process that runs a tune.
+    """
+    commit = environ.get("RELEASE_SHA", "")
     if not re.fullmatch(r"[a-f0-9]{40}", commit):
         raise SystemExit("Expected a full release commit SHA")
-    base = os.environ["RENDER_MIGRATION_BASE_ID"]
-    web = os.environ["RENDER_WEB_ID"]
-    if not base.startswith("crn-") or not web.startswith("srv-"):
-        raise SystemExit("Configure the Render migration base and web service IDs")
+    base = environ.get("RENDER_MIGRATION_BASE_ID", "")
+    web = environ.get("RENDER_WEB_ID", "")
+    bakeoff = environ.get("RENDER_BAKEOFF_ID", "")
+    if not base.startswith("crn-") or not web.startswith("srv-") or not bakeoff.startswith("crn-"):
+        raise SystemExit("Configure the Render migration base, web service, and model bakeoff cron IDs")
+    deploys = [("RENDER_WEB_ID", web, {"commitId": commit})]
+    if outbox := environ.get("RENDER_OUTBOX_ID"):
+        deploys.append(("RENDER_OUTBOX_ID", outbox, {}))
+    deploys.append(("RENDER_BAKEOFF_ID", bakeoff, {}))
+    return base, deploys
+
+
+def main():
+    commit = os.environ["RELEASE_SHA"]
+    base, deploys = release_plan(os.environ)
     # Cron deploys build the latest main commit. Verify the completed build before using it.
     artifact = deploy(base, {})
     if artifact.get("commit", {}).get("id") != commit:
@@ -59,13 +77,11 @@ def main():
     print(f"Render migration job {job_id}", flush=True)
     wait(f"{path}/{job_id}", "succeeded", {"pending", "running"})
 
-    for variable in ("RENDER_WEB_ID", "RENDER_OUTBOX_ID"):
-        if service := os.environ.get(variable):
-            # Cron's API cannot pin a commit. Its command checks the schema before draining.
-            payload = {} if variable == "RENDER_OUTBOX_ID" else {"commitId": commit}
-            deployed = deploy(service, payload)
-            if deployed.get("commit", {}).get("id") != commit:
-                raise SystemExit(f"Render {variable} deployed a different commit")
+    for variable, service, payload in deploys:
+        # A cron command checks the schema before it runs. Its API cannot pin a commit.
+        deployed = deploy(service, payload)
+        if deployed.get("commit", {}).get("id") != commit:
+            raise SystemExit(f"Render {variable} deployed a different commit")
 
 
 if __name__ == "__main__":

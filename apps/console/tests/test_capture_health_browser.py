@@ -300,7 +300,7 @@ class CaptureHealthBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
             page.goto(url)
             page.evaluate("window.partnerListLoaded = true")
             sidecar = page.locator("dialog.shell-detail")
-            back = sidecar.get_by_role("button", name="Back to partner integrations")
+            back = sidecar.get_by_role("button", name="Back to integrations")
             unifi = page.locator("#unifi_home")
             unifi.get_by_role("link", name="UniFi Home").click()
             expect(sidecar).to_be_visible()
@@ -380,7 +380,7 @@ class CaptureHealthBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
               };
             }""")
             sidecar = page.locator("dialog.shell-detail")
-            back = sidecar.get_by_role("button", name="Back to partner integrations")
+            back = sidecar.get_by_role("button", name="Back to integrations")
 
             def open_card(key):
                 page.locator(f"#{key}").get_by_role("link").click()
@@ -492,7 +492,7 @@ class CaptureHealthBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
               };
             }""")
             sidecar = page.locator("dialog.shell-detail")
-            back = sidecar.get_by_role("button", name="Back to partner integrations")
+            back = sidecar.get_by_role("button", name="Back to integrations")
 
             def open_card():
                 page.locator("#github").get_by_role("link").click()

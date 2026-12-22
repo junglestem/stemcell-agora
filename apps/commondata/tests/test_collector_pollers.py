@@ -1,13 +1,15 @@
 import json
+import logging
 import tempfile
 from datetime import datetime, timezone
 from decimal import Decimal
+from io import StringIO
 from unittest.mock import patch
 
 from django.test import SimpleTestCase
 
 from apps.commondata.collector.errors import NotConfigured, PollError
-from apps.commondata.collector.http import Http, Response, status_error, throttle_wait
+from apps.commondata.collector.http import Http, Response, rate_limit_snapshot, status_error, throttle_wait
 from apps.commondata.collector.schedule import BACKOFF_CAP_SECONDS, backoff_seconds
 from apps.commondata.collector.project import guard, guard_text
 from apps.commondata.collector.scope import scope_allows
@@ -78,6 +80,17 @@ class ThrottleTests(SimpleTestCase):
         self.assertEqual(backoff_seconds(300, 0, 100000), 100000)
         # The first deferral is streak 0. A pre-policy failure count is not an input.
         self.assertEqual(backoff_seconds(300, 0, 1399), 1399)
+
+    def test_rate_limit_headers_keep_the_window_counts(self):
+        self.assertEqual(rate_limit_snapshot({
+            "RateLimit-Limit": "600, 600;w=1380",
+            "RateLimit-Remaining": "0",
+            "RateLimit-Reset": "1399",
+        }), {"limit": 600, "remaining": 0, "reset_seconds": 1399})
+        self.assertIsNone(rate_limit_snapshot({"Retry-After": "30"}))
+        error = status_error(Response(429, b"", {"RateLimit-Reset": "1399", "RateLimit-Remaining": "0"}))
+        self.assertEqual(error.retry_after, 1399)
+        self.assertEqual(error.rate_limit["remaining"], 0)
         self.assertEqual(backoff_seconds(300, 6, 1399), BACKOFF_CAP_SECONDS)
 
     def test_the_client_spreads_calls_across_the_interval(self):
@@ -783,6 +796,96 @@ class GoDaddyTests(SimpleTestCase):
             run(godaddy.poll, {"GODADDY_API_KEY": "key", "GODADDY_API_SECRET": "secret"}, {}, handler)
         self.assertEqual(caught.exception.error_class, "HTTP_429")
         self.assertEqual(caught.exception.retry_after, 90)
+
+    def test_rate_limit_headers_are_logged_on_success_and_on_429(self):
+        window = {"RateLimit-Limit": "600", "RateLimit-Remaining": "599", "RateLimit-Reset": "800"}
+
+        def handler(method, url, kwargs):
+            if url.endswith("/v1/domains"):
+                return 200, [{"domain": "example.com", "status": "ACTIVE"}], {"headers": window}
+            self.assertTrue(url.endswith("/records"))
+            return 200, [{"type": "A", "name": "@", "data": "1.2.3.4"}], {"headers": window}
+
+        captured = StringIO()
+        # Redirect the deployed handler without changing logger levels or routing.
+        for log_handler in logging.getLogger(godaddy.__name__).handlers:
+            self.enterContext(patch.object(log_handler, "stream", captured))
+        outcome, _calls = run(godaddy.poll, {"GODADDY_API_KEY": "key", "GODADDY_API_SECRET": "secret"}, {}, handler)
+        text = captured.getvalue()
+        self.assertIn("status=200 limit=600 remaining=599 reset=800 path=/v1/domains", text)
+        self.assertIn("status=200 limit=600 remaining=599 reset=800 path=/v1/domains/example.com/records", text)
+        self.assertEqual(outcome.rate_limit, {"limit": 600, "remaining": 599, "reset_seconds": 800})
+
+        def limited(method, url, kwargs):
+            self.assertTrue(url.endswith("/v1/domains"))
+            return 429, "", {"headers": {"RateLimit-Limit": "600", "RateLimit-Remaining": "0", "RateLimit-Reset": "1399"}}
+
+        with self.assertRaises(PollError) as caught:
+            run(godaddy.poll, {"GODADDY_API_KEY": "key", "GODADDY_API_SECRET": "secret"}, {}, limited)
+        self.assertGreaterEqual(caught.exception.retry_after, 1399)
+        self.assertEqual(caught.exception.rate_limit, {"limit": 600, "remaining": 0, "reset_seconds": 1399})
+        self.assertIn("status=429 limit=600 remaining=0 reset=1399 path=/v1/domains", captured.getvalue())
+
+    def test_a_429_without_a_stated_wait_uses_the_published_window(self):
+        def handler(method, url, kwargs):
+            return 429, "", None
+
+        with self.assertRaises(PollError) as caught:
+            run(godaddy.poll, {"GODADDY_API_KEY": "key", "GODADDY_API_SECRET": "secret"}, {}, handler)
+        self.assertEqual(caught.exception.retry_after, godaddy.WINDOW_SECONDS)
+
+    def test_a_closed_window_continues_the_same_domains_later(self):
+        def handler(method, url, kwargs):
+            if url.endswith("/v1/domains"):
+                return 200, [
+                    {"domain": "a.example", "status": "ACTIVE"},
+                    {"domain": "b.example", "status": "ACTIVE"},
+                ], {"headers": {"RateLimit-Limit": "600", "RateLimit-Remaining": "1", "RateLimit-Reset": "1399"}}
+            self.assertTrue(url.endswith("/a.example/records"))
+            return 200, [{"type": "A", "name": "@", "data": "1"}], {
+                "headers": {"RateLimit-Limit": "600", "RateLimit-Remaining": "0", "RateLimit-Reset": "1399"},
+            }
+
+        outcome, calls = run(godaddy.poll, {"GODADDY_API_KEY": "key", "GODADDY_API_SECRET": "secret"}, {}, handler)
+        self.assertEqual(sum(url.endswith("/records") for _, url, _kwargs in calls), 1)
+        self.assertEqual(outcome.resume_after, 1399)
+        self.assertEqual(outcome.cursor["pending"], ["b.example"])
+        self.assertTrue(outcome.cursor["list_done"])
+        self.assertTrue(any(record.dataset == "domain" and record.source_record == "b.example" for record in outcome.records))
+        self.assertFalse(any(record.source_record.startswith("b.example:") for record in outcome.records))
+
+        def resume(method, url, kwargs):
+            self.assertTrue(url.endswith("/b.example/records"))
+            self.assertFalse(url.endswith("/v1/domains"))
+            return 200, [{"type": "TXT", "name": "@", "data": "kept"}], {
+                "headers": {"RateLimit-Limit": "600", "RateLimit-Remaining": "500", "RateLimit-Reset": "100"},
+            }
+
+        continued, calls = run(
+            godaddy.poll, {"GODADDY_API_KEY": "key", "GODADDY_API_SECRET": "secret"}, {}, resume, cursor=outcome.cursor,
+        )
+        self.assertEqual(continued.cursor, {})
+        self.assertIsNone(continued.resume_after)
+        self.assertFalse(any(url.endswith("/v1/domains") for url in urls(calls)))
+        self.assertTrue(any(record.payload.get("type") == "TXT" for record in continued.records))
+
+    def test_a_sweep_past_the_window_budget_keeps_every_domain(self):
+        def handler(method, url, kwargs):
+            self.assertTrue(url.endswith("/v1/domains"))
+            return 200, [
+                {"domain": "a.example", "status": "ACTIVE"},
+                {"domain": "b.example", "status": "ACTIVE"},
+            ], {"headers": {"RateLimit-Limit": "600", "RateLimit-Remaining": "50", "RateLimit-Reset": "400"}}
+
+        with patch.object(godaddy, "WINDOW_REQUESTS", 1):
+            outcome, calls = run(godaddy.poll, {"GODADDY_API_KEY": "key", "GODADDY_API_SECRET": "secret"}, {}, handler)
+        self.assertEqual(len(calls), 1)
+        self.assertEqual(outcome.cursor["pending"], ["a.example", "b.example"])
+        self.assertEqual(outcome.resume_after, 400)
+        self.assertEqual(
+            sorted(record.source_record for record in outcome.records if record.dataset == "domain"),
+            ["a.example", "b.example"],
+        )
 
 
 class PorkbunTests(SimpleTestCase):

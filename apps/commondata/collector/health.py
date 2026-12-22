@@ -9,8 +9,7 @@ returns to its cadence and the open event stays open.
 
 Partial and Broken are written to the business-events panel through
 ``apps.notifications.services``. The row is cleared, not deleted, when coverage
-earns Connected again or the integration is disabled. A 429 leaves ``due_at``
-where the throttle put it.
+earns Connected again or the integration is disabled. Rate-limit waits keep their scheduled ``due_at``.
 """
 from datetime import timedelta
 
@@ -35,13 +34,13 @@ def reconcile_integration_health(connection, now):
             SELECT i.integration_key, i.enabled, i.org_node_id::text, n.tenant_id::text,
                    i.cadence_seconds, (s.integration_key IS NOT NULL),
                    s.due_at, COALESCE(s.partial_retries, 0), COALESCE(s.throttle_streak, 0),
-                   COALESCE(s.last_error_class, '')
+                   COALESCE(s.last_error_class, ''), COALESCE(s.waiting_for_reset, false)
             FROM public.collector_integration AS i
             JOIN public.tenancy_orgnode AS n ON n.id = i.org_node_id
             LEFT JOIN public.collector_state AS s ON s.integration_key = i.integration_key
         """)
         stored = cursor.fetchall()
-        for key, is_enabled, node_id, tenant_id, cadence, has_state, due_at, retries, streak, error_class in stored:
+        for key, is_enabled, node_id, tenant_id, cadence, has_state, due_at, retries, streak, error_class, waiting_for_reset in stored:
             retries = int(retries or 0)
             if not is_enabled:
                 status, detail = None, []
@@ -55,7 +54,7 @@ def reconcile_integration_health(connection, now):
                 if status == "Broken" and error_class:
                     detail = [error_class, *detail]
                 new_retries, new_due = _retry_update(
-                    status, retries, due_at, int(streak or 0), int(cadence), now,
+                    status, retries, due_at, bool(streak) or waiting_for_reset, int(cadence), now,
                 )
             if has_state and (new_due is not None or new_retries != retries):
                 _store_retry(cursor, key, new_retries, new_due)
@@ -65,11 +64,11 @@ def reconcile_integration_health(connection, now):
             )
 
 
-def _retry_update(status, retries, due_at, throttle_streak, cadence, now):
+def _retry_update(status, retries, due_at, rate_limit_wait, cadence, now):
     """The next partial-retry count and due time. ``None`` due means leave the row's clock alone."""
     if status == "Connected":
         return (0, None) if retries else (retries, None)
-    if status != "Partial" or throttle_streak:
+    if status != "Partial" or rate_limit_wait:
         return retries, None
     wait = min(PARTIAL_RETRY_SECONDS, max(int(cadence), 0))
     target = now + timedelta(seconds=wait)

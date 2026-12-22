@@ -20,7 +20,7 @@ from apps.commondata.capture_health import list_capture_health
 from apps.commondata.collector.dispatch import DISPATCH_INTERVAL, LOCK_KEY, dispatch_due
 from apps.commondata.collector.errors import NotConfigured, PollError
 from apps.commondata.collector.http import Response
-from apps.commondata.collector.pollers import proxmox, quickbooks, render
+from apps.commondata.collector.pollers import godaddy, proxmox, quickbooks, render
 from apps.commondata.collector.schedule import cycle
 from apps.commondata.collector.stage import Outcome, Record
 from apps.commondata.dbroles import relation_grants
@@ -454,6 +454,98 @@ class SchedulerTests(TestCase):
             with connection.cursor() as cursor:
                 cursor.execute("SELECT count(*) FROM collector_run WHERE integration_key = 'proxmox'")
                 self.assertEqual(cursor.fetchone()[0], 1)
+
+    def test_a_429_with_rate_limit_reset_waits_until_that_reset(self):
+        """The next due time is the server's RateLimit-Reset, not the 300 second cadence."""
+        self._only("godaddy")
+
+        def transport(method, url, **kwargs):
+            return Response(429, b"", {
+                "RateLimit-Limit": "600",
+                "RateLimit-Remaining": "0",
+                "RateLimit-Reset": "1399",
+            })
+
+        with patch.object(socket.socket, "connect", side_effect=AssertionError("unexpected dial-out")):
+            cycle(
+                connection, now=self.now, environ={"GODADDY_API_KEY": "key", "GODADDY_API_SECRET": "secret"},
+                registry={"godaddy": godaddy}, transport=transport, completed=lambda: self.now,
+            )
+            due, failures, success, error = self._state("godaddy")
+            self.assertEqual(error, "HTTP_429")
+            self.assertEqual(failures, 1)
+            self.assertIsNone(success)
+            self.assertGreaterEqual(due, self.now + timedelta(seconds=1399))
+            self.assertEqual(due, self.now + timedelta(seconds=1399))
+            cycle(
+                connection, now=due - timedelta(seconds=1),
+                environ={"GODADDY_API_KEY": "key", "GODADDY_API_SECRET": "secret"},
+                registry={"godaddy": godaddy}, transport=transport, completed=lambda: self.now,
+            )
+            self.assertEqual(self._state("godaddy")[0], due)
+            with connection.cursor() as cursor:
+                cursor.execute("SELECT count(*) FROM collector_run WHERE integration_key = 'godaddy'")
+                self.assertEqual(cursor.fetchone()[0], 1)
+                cursor.execute("SELECT rate_limit FROM collector_state WHERE integration_key = 'godaddy'")
+                stored_limit = cursor.fetchone()[0]
+                if isinstance(stored_limit, str):
+                    stored_limit = json.loads(stored_limit)
+                self.assertEqual(stored_limit, {"limit": 600, "remaining": 0, "reset_seconds": 1399})
+
+    def test_a_completed_godaddy_sweep_waits_until_the_reset(self):
+        self._only("godaddy")
+        credentials = {"GODADDY_API_KEY": "key", "GODADDY_API_SECRET": "secret"}
+
+        def transport(method, url, **kwargs):
+            if url.endswith("/v1/domains"):
+                return Response(200, b'[{"domain": "example.com"}]', {"RateLimit-Remaining": "1"})
+            self.assertTrue(url.endswith("/v1/domains/example.com/records"))
+            return Response(200, b'[{"type": "A", "name": "@", "data": "192.0.2.1"}]', {
+                "RateLimit-Limit": "600",
+                "RateLimit-Remaining": "0",
+                "RateLimit-Reset": "1399",
+            })
+
+        cycle(
+            connection, now=self.now, environ=credentials, registry={"godaddy": godaddy},
+            transport=transport, sleep=lambda _: None, completed=lambda: self.now,
+        )
+
+        self.assertEqual(self._state("godaddy"), (self.now + timedelta(seconds=1399), 0, self.now, None))
+        with connection.cursor() as cursor:
+            cursor.execute("SELECT cursor FROM collector_state WHERE integration_key = 'godaddy'")
+            stored = cursor.fetchone()[0]
+        self.assertEqual(json.loads(stored) if isinstance(stored, str) else stored, {})
+
+    def test_a_paced_continuation_waits_until_the_reset(self):
+        self._only("proxmox")
+
+        def poll(credentials, settings, **kwargs):
+            return Outcome(
+                [Record("node_status", "pve", {"name": "pve"})],
+                cursor={"pending": ["rest.example"]},
+                resume_after=1399,
+            )
+
+        registry = {"proxmox": SimpleNamespace(poll=poll)}
+        with patch.object(socket.socket, "connect", side_effect=AssertionError("unexpected dial-out")):
+            cycle(connection, now=self.now, environ={}, registry=registry, completed=lambda: self.now)
+            due, failures, success, error = self._state("proxmox")
+            self.assertEqual(failures, 0)
+            self.assertEqual(success, self.now)
+            self.assertIsNone(error)
+            self.assertEqual(due, self.now + timedelta(seconds=1399))
+            with connection.cursor() as cursor:
+                cursor.execute("SELECT cursor, throttle_streak FROM collector_state WHERE integration_key = 'proxmox'")
+                stored, streak = cursor.fetchone()
+            if isinstance(stored, str):
+                stored = json.loads(stored)
+            self.assertEqual(stored, {"pending": ["rest.example"]})
+            self.assertEqual(streak, 0)
+            self.assertFalse(cycle(
+                connection, now=self.now + DISPATCH_INTERVAL, environ={}, registry=registry, completed=lambda: self.now,
+            ))
+            self.assertEqual(self._state("proxmox")[0], due)
 
     def test_an_existing_failure_count_does_not_stretch_the_first_throttle(self):
         """The jungleSTEM GoDaddy row already has 797 cadence retries of HTTP 429.

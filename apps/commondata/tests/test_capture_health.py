@@ -420,6 +420,16 @@ class CaptureSignalTests(TestCase):
         self.assertEqual(_figure(godaddy, "failures")["value"], "797 · HTTP_429")
         self.assertTrue(_figure(godaddy, "failures")["warn"])
         self.assertEqual(_figure(godaddy, "success")["value"], "None")
+        self.assertEqual(_figure(godaddy, "ratelimit")["value"], "Not reported")
+        with connection.cursor() as cursor:
+            cursor.execute(
+                "UPDATE collector_state SET rate_limit = %s::jsonb WHERE integration_key = 'godaddy'",
+                ['{"limit": 600, "remaining": 0, "reset_seconds": 1399}'],
+            )
+        godaddy = next(item for item in list_capture_health() if item["key"] == "godaddy")
+        reported = _figure(godaddy, "ratelimit")
+        self.assertEqual(reported["value"], "600 limit · 0 left · resets in 1,399s")
+        self.assertTrue(reported["warn"])
         self.assertEqual(_figure(github, "failures")["value"], "0")
         self.assertEqual(_figure(github, "success")["when"], self.now)
         self.assertEqual(godaddy["badges"][0], _badge("api", "API", "Broken", "negative"))
@@ -469,8 +479,9 @@ class CaptureSignalTests(TestCase):
         ])
         self.assertEqual([item["slug"] for item in github["figures"]], [
             "captures", "changes", "records", "history", "ratio", "latency",
-            "dittos", "volatile", "staging", "failures", "success", "partial_retry",
+            "dittos", "volatile", "staging", "failures", "success", "partial_retry", "ratelimit",
         ])
+        self.assertEqual(_figure(github, "ratelimit")["value"], "Not reported")
         self.assertEqual(_figure(github, "ratio")["value"], "10.0")
         self.assertEqual(github["figures"][5]["slug"], "latency")
         totals = capture_totals(list_capture_health())

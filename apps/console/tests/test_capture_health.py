@@ -114,6 +114,17 @@ class CapturePageTests(ConsoleBase):
         self.assertIn(f'aria-label="Datasets | staged {staged} / exposed {exposed}"', body)
         self.assertIn('id="capture-failures-godaddy" class="capture-warn">797 · HTTP_429<', body)
         self.assertIn('id="capture-success-godaddy">None<', body)
+        self.assertIn('id="capture-ratelimit-github" class="capture-quiet">Not reported<', body)
+        with connection.cursor() as cursor:
+            cursor.execute(
+                "UPDATE collector_state SET rate_limit = %s::jsonb WHERE integration_key = 'godaddy'",
+                ['{"limit": 600, "remaining": 0, "reset_seconds": 1399}'],
+            )
+        body = self.html(self.olive_c, "/health/integration-health/")
+        self.assertIn(
+            'id="capture-ratelimit-godaddy" class="capture-warn">600 limit · 0 left · resets in 1,399s<',
+            body,
+        )
         self.assertIn('id="capture-api-godaddy"', body)
         self.assertIn('class="lv-badge lv-badge--negative" aria-label="API | Broken"', body)
         self.assertIn('<span class="lv-badge-label">API</span><span class="lv-badge-value">Broken</span>', body)

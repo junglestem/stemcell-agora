@@ -478,7 +478,7 @@ class SkeletonBootTests(TestCase):
         self.assertIn("background: transparent", bare)
         self.assertIn("appearance: none", bare)
         glyphs = re.search(
-            r"\.app-frame \.shell-dismiss:not\(\[data-policy-back\]\),\s*"
+            r"\.app-frame \.shell-dismiss:not\(\[data-policy-back\], \[data-shell-back\]\),\s*"
             r"\.app-signed-in \.abos-dropdown-close \{([^}]*)\}",
             css,
         ).group(1)
@@ -494,7 +494,7 @@ class SkeletonBootTests(TestCase):
         self.assertIn("color: var(--accent)", pointer)
         self.assertNotIn("outline", pointer)
         states = re.search(
-            r"\.app-frame \.shell-dismiss:not\(\[data-policy-back\]\):focus-visible,\s*"
+            r"\.app-frame \.shell-dismiss:not\(\[data-policy-back\], \[data-shell-back\]\):focus-visible,\s*"
             r"\.app-signed-in \.abos-dropdown-close:focus-visible \{([^}]*)\}",
             css,
         ).group(1)

@@ -127,7 +127,6 @@ PROJECTIONS = {
         "known_client": ("stat_alluser", "id:_id name hostname first_seen:i last_seen:i"),
         "guest": ("stat_guest", "id:_id name hostname start:i end:i"),
         "user": ("list_user", "id:_id name hostname"),
-        "session": ("stat_session", "id:_id start:i end:i bytes:n"),
         "authorization": ("stat_authorization", "id:_id start:i end:i"),
         "event": ("stat_event", "id:_id key message:msg time:i"),
         "alarm": ("list_alarm", "id:_id key message:msg time:i archived:b"),
@@ -151,11 +150,15 @@ PROJECTIONS = {
         "tag": ("rest_tag", "id:_id name"),
         "user_group_list": ("list_usergroup", "id:_id name"),
         "wireless_group": ("list_wlangroup", "id:_id name"),
-        "extension": ("list_extension", "id:_id name"),
         "user_group": ("rest_usergroup", "id:_id name"),
         "voucher": ("stat_voucher", "id:_id status duration:i"),
         "payment": ("stat_payment", "id:_id status amount:n currency"),
         "firmware_update": ("stat_fwupdate_latest-version", "model version"),
+        "radius_user": ("rest_account", "id:_id name vlan:i"),
+        "hotspot_operator": ("rest_hotspotop", "id:_id name"),
+        "radius_profile": ("rest_radiusprofile", "id:_id name"),
+        "site_setting": ("get_setting", "key"),
+        "signed_in_account": ("self", "id:_id name email"),
         **{
             f"{period}_{entity}_report": (f"stat_report_{dataset_period}.{suffix}", "time:i bytes:n tx_bytes:n rx_bytes:n")
             for period, dataset_period in (("five_minute", "5minutes"), ("hourly", "hourly"), ("daily", "daily"), ("monthly", "monthly"))

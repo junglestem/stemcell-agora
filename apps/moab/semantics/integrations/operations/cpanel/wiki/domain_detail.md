@@ -24,7 +24,7 @@ Alignment: https://schema.org/name
 
 ### domain_type
 
-The read catalog projects `domain_type` from the payload key `domain_type`. The pinned `Contents` schema names the kind `type`, with values `addon_domain`, `sub_domain`, and `parked_domain`. `MainDomainContents` names `type` and says `main_domain` is the only value. The pinned schemas do not list `domain_type`. This field cites no standard term.
+The read catalog projects `domain_type` from the payload key `domain_type`. The pinned `Contents` schema names the kind `type`. Its prose says `parked_domain` and its machine-readable enum says `parked_domains`. Both also list `addon_domain` and `sub_domain`. `MainDomainContents` names `type` and says `main_domain` is the only value. The pinned schemas do not list `domain_type`. This field cites no standard term.
 
 Preferred label: catalog domain type
 Synonyms: projected domain kind, domain type field

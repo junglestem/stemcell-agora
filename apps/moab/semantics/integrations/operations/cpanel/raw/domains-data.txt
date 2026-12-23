@@ -16,7 +16,7 @@ Response 200, application/json, format=list:
 Schema: ListOutput, each item Contents or MainDomainContents
 Properties the read catalog names, and the kind field the schemas actually list:
 - domain (string): The domain's name.
-- type (string): On Contents, the type of domain: addon_domain, sub_domain, or parked_domain. On MainDomainContents, main_domain is the only possible value.
+- type (string): On Contents, the prose says parked_domain and the machine-readable enum says parked_domains. Both also list addon_domain and sub_domain. On MainDomainContents, main_domain is the only possible value.
 
 The schemas do not list a domain_type property.
 

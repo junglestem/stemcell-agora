@@ -1519,6 +1519,44 @@ class HeartbeatSchedulerTests(TestCase):
         for key in ("github", "proxmox"):
             self.assertEqual(self._due(key)[0], nxt)
 
+    def test_start_bookkeeping_past_the_cut_does_not_spend_the_mark(self):
+        cut = datetime(2026, 12, 21, 12, 5, tzinfo=timezone.utc)
+        nxt = cut + timedelta(minutes=5)
+        self._only()
+        with connection.cursor() as cursor:
+            cursor.execute(
+                "INSERT INTO collector_state (integration_key, due_at) VALUES ('proxmox', %s)",
+                (cut,),
+            )
+        clock = ElapsedClock(cut, source=lambda: 0.0)
+        clock.advance(4.95)
+        calls = []
+        real_record = collector_schedule._record_mark
+
+        def poll(credentials, settings, **kwargs):
+            calls.append(kwargs["now"])
+            return Outcome([])
+
+        def record_mark(*args):
+            signature.assert_any_call(poll)
+            real_record(*args)
+            clock.advance(0.1)
+
+        with (
+            patch.object(collector_schedule.inspect, "signature", wraps=collector_schedule.inspect.signature) as signature,
+            patch.object(collector_schedule, "_record_mark", side_effect=record_mark) as record,
+        ):
+            dispatch_due(
+                connection, now=clock(), environ={}, wall=clock, pause=lambda seconds: None,
+                registry={"proxmox": SimpleNamespace(poll=poll)},
+            )
+        record.assert_called_once()
+        self.assertEqual(calls, [])
+        self.assertIsNone(self._run("proxmox"))
+        with connection.cursor() as cursor:
+            cursor.execute("SELECT due_at, last_fire_mark FROM collector_state WHERE integration_key = 'proxmox'")
+            self.assertEqual(cursor.fetchone(), (nxt, None))
+
     def test_a_sidecar_change_between_open_and_invocation_rejects_the_stale_call(self):
         """A manual poll opened at 12:02 does not start if the row changes before the call.
 

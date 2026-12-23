@@ -1278,22 +1278,12 @@ details.list-create > summary::-webkit-details-marker { display: none; }
 .lv-badge-value { padding: 2px 8px; }
 .lv-badge-value { background: var(--lv-surface); font-variant-numeric: tabular-nums; }
 .lv-badge-label { background: color-mix(in srgb, var(--lv-ink) 20%, var(--lv-surface)); }
-/* Reserve the value segment's width using the widest API verdict. */
-.lv-badge[aria-label^="API | "] {
-  display: inline-grid;
-  grid-template-columns: max-content max-content;
-}
-.lv-badge[aria-label^="API | "] > .lv-badge-value,
-.lv-badge[aria-label^="API | "]::after { grid-area: 1 / 2; }
-.lv-badge[aria-label^="API | "]::after {
-  content: "Connected";
-  visibility: hidden;
-  padding-inline: 8px;
-}
-.lv-badge[aria-label^="API | "]:has(.lv-badge-model) {
-  grid-template-columns: max-content max-content max-content;
-}
-.lv-badge[aria-label^="API | "] > .lv-badge-model { grid-area: 1 / 3; }
+/* The hidden samples are every value the segment can show. The cell stays as wide as the widest. */
+.lv-badge-value:has(> .lv-badge-sizer),
+.lv-badge-model:has(> .lv-badge-sizer) { display: inline-grid; }
+.lv-badge-copy,
+.lv-badge-sizer { grid-area: 1 / 1; }
+.lv-badge-sizer { visibility: hidden; user-select: none; }
 /* Model colors are inline variables from the model registry, not the health palette. */
 .lv-badge-model {
   padding: 2px 8px;

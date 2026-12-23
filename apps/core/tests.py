@@ -553,3 +553,59 @@ class TimeStandardTests(TestCase):
         self.assertEqual(str(services.zone_of("America/Denver")), "America/Denver")
         for bad in (None, "", "Not/AZone", "x" * 200, "../etc"):
             self.assertEqual(str(services.zone_of(bad)), "UTC")
+
+
+class BadgeWidthTests(SimpleTestCase):
+    """Integration badges reserve every value their segments can show."""
+
+    def render(self, badge, model=None):
+        return Template('{% include "core/labeled_value_badge.html" %}').render(
+            Context({"badge": badge, "model": model}),
+        )
+
+    def test_status_and_model_segments_reserve_every_value(self):
+        from apps.moab.model_registry import CANDIDATES, appearance
+
+        short = self.render(
+            {"slug": "api", "label": "API", "value": "—", "tone": "neutral"},
+            appearance("meta/muse-wonder"),
+        )
+        long = self.render(
+            {"label": "API", "value": "Connected", "tone": "positive"},
+            appearance(""),
+        )
+        for sample in ("Connected", "Partial", "Broken", "—"):
+            sizer = f'<span class="lv-badge-sizer" aria-hidden="true">{sample}</span>'
+            self.assertIn(sizer, short)
+            self.assertIn(sizer, long)
+        for spec in CANDIDATES:
+            sizer = f'<span class="lv-badge-sizer" aria-hidden="true">{spec.label}</span>'
+            self.assertIn(sizer, short)
+            self.assertIn(sizer, long)
+        self.assertIn('<span class="lv-badge-copy">—</span>', short)
+        self.assertIn('<span class="lv-badge-copy">Muse Wonder</span>', short)
+        self.assertIn('<span class="lv-badge-copy">Connected</span>', long)
+        self.assertIn('<span class="lv-badge-copy">—</span>', long)
+        self.assertIn('aria-label="API | — | Muse Wonder"', short)
+        self.assertIn('aria-label="API | Connected | —"', long)
+        self.assertEqual(tuple(spec.label for spec in CANDIDATES), appearance("meta/muse-wonder")["sizers"])
+
+    def test_beat_segment_reserves_the_widest_seconds_text(self):
+        from apps.core.badges import BEAT_MAX_SECONDS, beat_value
+
+        html = self.render({"slug": "beat", "label": "Beat", "value": "300s", "tone": "info"})
+        pinned = self.render({"label": "Beat", "value": "60s", "tone": "warning"})
+        widest = beat_value(BEAT_MAX_SECONDS)
+        sizer = f'<span class="lv-badge-sizer" aria-hidden="true">{widest}</span>'
+        self.assertEqual(widest, beat_value(10 * 24 * 3600))
+        self.assertEqual(widest, "864000s")
+        self.assertIn('<span class="lv-badge-copy">300s</span>', html)
+        self.assertIn('<span class="lv-badge-copy">60s</span>', pinned)
+        self.assertIn(sizer, html)
+        self.assertIn(sizer, pinned)
+        self.assertNotIn("lv-badge-model", html)
+
+    def test_other_badges_keep_their_value_text(self):
+        html = self.render({"slug": "mode", "label": "Mode", "value": "Shadow", "tone": "warning"})
+        self.assertIn('<span class="lv-badge-label">Mode</span><span class="lv-badge-value">Shadow</span>', html)
+        self.assertNotIn("lv-badge-sizer", html)

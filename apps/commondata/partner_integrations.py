@@ -22,6 +22,7 @@ from apps.commondata.integration_labels import connection_label
 from apps.commondata.management.commands.seed_collector_config import (
     INTEGRATIONS, SCOPE_SETTINGS, bind_scope, settings_document,
 )
+from apps.core.badges import API_UNKNOWN
 
 CATALOG = {
     key: (credentials, (*fields, "UNIFI_HOME_SITE_IDS") if key == "unifi_home" else fields, domain)
@@ -98,7 +99,7 @@ def partner_catalog(*, actor, node, selected=None):
             bakeoff_document = _document(bakeoff) if bakeoff else None
             api = coverage.get(key, (None,))[0]
             if not api:
-                api = {"label": "API", "value": "—", "tone": "neutral"}
+                api = {"slug": "api", "label": "API", "value": API_UNKNOWN, "tone": "neutral"}
             row = {
                 "key": key, "name": connection_label(key, NAMES.get(key, key.title()), document if key in current else None),
                 "enabled": enabled, "department": department,

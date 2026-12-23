@@ -49,7 +49,7 @@ class ChessGame(models.Model):
 class AnswerVote(models.Model):
     """One viewer's vote on one Analytics answer. A second vote replaces the first. Withdrawing keeps the row with an empty vote, so the export still has the trail.
 
-    `categories` and `explanation` are the latest thumbs-down miss. `history` is the append-only trail of vote and explanation events. `binding` is the answer identity the export returns (no question text, no Lang). `changed_at` is the time of the latest event, which the export cursor is built from.
+    `categories` and `explanation` are the latest thumbs-down miss. `history` is the append-only trail of vote and explanation events. A vote written before that trail is copied in as its first event, on the next change and by the history backfill, so the export revision moves and the original vote stays. `binding` is the answer identity the export returns (no question text, no Lang). `changed_at` is the time of the latest event, which the export cursor is built from.
     """
 
     owner_sub = models.CharField(max_length=64)

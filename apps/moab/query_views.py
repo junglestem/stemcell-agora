@@ -4,7 +4,7 @@ import json
 import logging
 
 from django.core import signing
-from django.db import router, transaction
+from django.db import IntegrityError, router, transaction
 from django.http import Http404, JsonResponse
 from django.utils import timezone
 from django.views.decorators.http import require_POST, require_safe
@@ -154,6 +154,50 @@ def _answer_key(token):
     return hashlib.sha256(json.dumps(material, sort_keys=True).encode()).hexdigest()
 
 
+def _lock_answer_vote(owner_sub, answer_key, *, create):
+    """The viewer's row for this answer, locked for the event append.
+
+    Two first votes can both see no row. The insert that loses `one_vote_per_user_per_answer` rolls back to the
+    savepoint and locks the row the other vote stored, and the event is appended there.
+    """
+
+    def locked():
+        return (
+            AnswerVote.objects.select_for_update()
+            .filter(owner_sub=owner_sub, answer_key=answer_key)
+            .first()
+        )
+
+    row = locked()
+    if row is not None or not create:
+        return row
+    alias = router.db_for_write(AnswerVote)
+    try:
+        with transaction.atomic(using=alias):
+            return AnswerVote.objects.create(owner_sub=owner_sub, answer_key=answer_key)
+    except IntegrityError:
+        row = locked()
+        if row is None:
+            raise
+        return row
+
+
+def _with_stored_vote(row, history):
+    """A vote stored before `history` existed is revision 1. Copy it in before the next event.
+
+    The export reports that vote as revision 1 while the trail is empty. The sweep keeps the highest revision per
+    record, so the next change has to export as a higher revision and still carry the original vote.
+    """
+    if row.vote not in ("up", "down"):
+        return history
+    if any(isinstance(entry, dict) and entry.get("kind") == "vote" for entry in history):
+        return history
+    moment = row.changed_at or row.updated_at
+    if moment is None:
+        return history
+    return [{"kind": "vote", "from": "", "vote": row.vote, "at": feedback_export._stamp(moment)}, *history]
+
+
 @require_POST
 def vote(request):
     """Record, change, withdraw, or read back this viewer's vote on one answer.
@@ -183,26 +227,28 @@ def vote(request):
     stamp = feedback_export._stamp(moment)
     alias = router.db_for_write(AnswerVote)
     with transaction.atomic(using=alias):
-        row = AnswerVote.objects.select_for_update().filter(owner_sub=scope.owner_sub, answer_key=key).first()
+        row = _lock_answer_vote(scope.owner_sub, key, create=choice in ("up", "down"))
         if row is None:
-            if choice == "" and not categories and not explanation:
-                return JsonResponse({"vote": ""})
-            row = AnswerVote(owner_sub=scope.owner_sub, answer_key=key)
+            return JsonResponse({"vote": ""})
         if not row.interaction:
             row.interaction = str(token.get("interaction") or "")
         if not row.binding:
             row.binding = feedback_export.binding_from_token(token, served_at=moment)
+        history = list(row.history) if isinstance(row.history, list) else []
         changed = choice != row.vote
+        if changed or categories or explanation:
+            history = _with_stored_vote(row, history)
         if changed:
-            row.history.append({"kind": "vote", "from": row.vote, "vote": choice, "at": stamp})
+            history.append({"kind": "vote", "from": row.vote, "vote": choice, "at": stamp})
             row.vote = choice
         if categories or explanation:
-            row.history.append({
+            history.append({
                 "kind": "explanation", "vote": "down", "categories": categories, "text": explanation, "at": stamp,
             })
             row.categories = categories
             row.explanation = explanation
         if changed or categories or explanation:
+            row.history = history
             row.changed_at = moment
             row.save()
         stored = row.vote

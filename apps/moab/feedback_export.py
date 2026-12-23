@@ -126,6 +126,7 @@ def binding_from_token(token, *, served_at) -> dict:
 
 
 def _events(row) -> list[dict]:
+    """Vote and explanation events. A stored vote whose trail is still empty is revision 1 of that vote."""
     out = []
     for entry in row.history or []:
         if isinstance(entry, dict) and entry.get("kind") in EVENT_KINDS and _aware(entry.get("at")) is not None:

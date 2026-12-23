@@ -1,8 +1,12 @@
 """Signed-in thumbs and miss explanations, and the read-only export the daily docs sweep pulls (#362)."""
+import importlib
 from datetime import timedelta
 from unittest import mock
 
+from django.apps import apps
 from django.core import signing
+from django.db import connection
+from django.db.models.query import QuerySet
 from django.test import Client, TestCase, override_settings
 
 from apps.moab import feedback_export as export_module
@@ -54,6 +58,20 @@ class FeedbackExportTests(TestCase):
         response = pull(**params)
         self.assertEqual(response.status_code, 200, response.content)
         return response.json()
+
+    def stored_before_history(self, interaction, vote="up"):
+        """A vote the way ABOS stored it before `history` existed: the vote is set and the trail is empty."""
+        sent = post_vote(self.client, self.owner, interaction, vote)
+        self.assertEqual(sent.status_code, 200, sent.content)
+        row = AnswerVote.objects.get(interaction=interaction)
+        row.history = []
+        row.changed_at = None
+        row.save(update_fields=["history", "changed_at"])
+        row.refresh_from_db()
+        self.assertEqual(row.history, [])
+        self.assertIsNone(row.changed_at)
+        self.assertEqual(row.vote, vote)
+        return row
 
     def test_a_signed_in_downvote_records_the_miss_and_exports_it(self):
         sent = post_vote(
@@ -178,6 +196,113 @@ class FeedbackExportTests(TestCase):
         follow = self.records(after=page["next"])
         self.assertEqual(follow["records"], [])
         self.assertEqual(follow["next"], page["next"])
+
+    def test_a_vote_stored_before_history_withdraws_at_a_higher_revision(self):
+        self.stored_before_history("board-legacy", "up")
+        page = self.records()
+        record, = page["records"]
+        self.assertEqual(record["revision"], 1)
+        self.assertEqual([(event["from"], event["vote"]) for event in record["vote"]["events"]], [("", "up")])
+        original = record["vote"]["events"][0]["at"]
+        same = post_vote(self.client, self.owner, "board-legacy", "up")
+        self.assertEqual(same.json(), {"vote": "up"})
+        self.assertEqual(AnswerVote.objects.get().history, [])
+        self.assertEqual(self.records()["next"], page["next"])
+
+        withdrawn = post_vote(self.client, self.owner, "board-legacy", "")
+        self.assertEqual(withdrawn.json(), {"vote": ""})
+        later = self.records(after=page["next"])
+        self.assertEqual(later["count"], 1)
+        record = later["records"][0]
+        self.assertEqual(record["revision"], 2)
+        self.assertEqual(record["vote"]["current"], "")
+        self.assertEqual(
+            [(event["from"], event["vote"]) for event in record["vote"]["events"]],
+            [("", "up"), ("up", "")],
+        )
+        self.assertEqual(record["vote"]["events"][0]["at"], original)
+        self.assertGreater(record["vote"]["events"][1]["at"], original)
+        done = self.records(after=later["next"])
+        self.assertEqual(done["records"], [])
+
+    def test_a_vote_stored_before_history_keeps_the_original_event_when_flipped(self):
+        self.stored_before_history("board-legacy-flip", "up")
+        cursor = self.records()["next"]
+        self.assertEqual(self.records()["records"][0]["revision"], 1)
+        flipped = post_vote(self.client, self.owner, "board-legacy-flip", "down", categories=["wrong_data"], text="Rome")
+        self.assertEqual(flipped.json(), {"vote": "down"})
+        later = self.records(after=cursor)
+        record = later["records"][0]
+        self.assertEqual(record["revision"], 3)
+        self.assertEqual(record["vote"]["current"], "down")
+        self.assertEqual(
+            [(event["from"], event["vote"]) for event in record["vote"]["events"]],
+            [("", "up"), ("up", "down")],
+        )
+        self.assertEqual(record["miss"]["explanation"], "Rome")
+        self.assertEqual(record["miss"]["explanations"][0]["categories"], ["wrong_data"])
+
+    def test_an_explanation_on_a_vote_stored_before_history_keeps_that_vote(self):
+        self.stored_before_history("board-legacy-miss", "down")
+        sent = post_vote(self.client, self.owner, "board-legacy-miss", "down", text="the list was short")
+        self.assertEqual(sent.status_code, 200, sent.content)
+        record, = self.records()["records"]
+        self.assertEqual(record["revision"], 2)
+        self.assertEqual(record["vote"]["current"], "down")
+        self.assertEqual([(event["from"], event["vote"]) for event in record["vote"]["events"]], [("", "down")])
+        self.assertEqual(record["miss"]["explanation"], "the list was short")
+
+    def test_the_backfill_records_a_stored_vote_without_moving_its_time(self):
+        row = self.stored_before_history("board-backfill", "down")
+        original = row.updated_at
+
+        class _editor:
+            connection = connection
+
+        seed_existing_votes = importlib.import_module("apps.moab.migrations.0016_answervote_history").seed_existing_votes
+        seed_existing_votes(apps, _editor())
+        seed_existing_votes(apps, _editor())
+        row.refresh_from_db()
+        self.assertEqual(row.updated_at, original)
+        self.assertEqual(row.changed_at, original)
+        self.assertEqual(row.history, [{
+            "kind": "vote", "from": "", "vote": "down", "at": export_module._stamp(original),
+        }])
+        page = self.records()
+        self.assertEqual(page["records"][0]["revision"], 1)
+        self.assertEqual(page["records"][0]["vote"]["events"][0]["at"], export_module._stamp(original))
+        self.assertEqual(post_vote(self.client, self.owner, "board-backfill", "").json(), {"vote": ""})
+        later = self.records(after=page["next"])["records"][0]
+        self.assertEqual(later["revision"], 2)
+        self.assertEqual([event["vote"] for event in later["vote"]["events"]], ["down", ""])
+
+    def test_two_first_votes_record_both_events_when_the_insert_conflicts(self):
+        """The second first vote misses the row, loses the unique insert, and appends under the row lock."""
+        post_vote(self.client, self.owner, "board-race", "up")
+        self.assertEqual(AnswerVote.objects.count(), 1)
+        seen = []
+        real_first = QuerySet.first
+
+        def first(qs):
+            if qs.model is AnswerVote and qs.query.select_for_update:
+                seen.append(True)
+                if len(seen) == 1:
+                    return None
+            return real_first(qs)
+
+        with mock.patch.object(QuerySet, "first", first):
+            sent = post_vote(self.client, self.owner, "board-race", "down")
+        self.assertEqual(sent.status_code, 200, sent.content)
+        self.assertEqual(sent.json(), {"vote": "down"})
+        self.assertEqual(seen, [True, True])
+        self.assertEqual(AnswerVote.objects.count(), 1)
+        record, = self.records()["records"]
+        self.assertEqual(record["revision"], 2)
+        self.assertEqual(record["vote"]["current"], "down")
+        self.assertEqual(
+            [(event["from"], event["vote"]) for event in record["vote"]["events"]],
+            [("", "up"), ("up", "down")],
+        )
 
 
 @override_settings(ALLOWED_HOSTS=[HOST])

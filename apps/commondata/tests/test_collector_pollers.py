@@ -1375,14 +1375,39 @@ class UniFiTests(SimpleTestCase):
             "/rest/account", "/rest/hotspotop", "/rest/radiusprofile", "/get/setting", "/self",
         ):
             self.assertTrue(any(url.endswith(f"/api/s/default{tail}") for url in requested), tail)
-        self.assertTrue(any(url.endswith("/api/stat/admin") for url in requested))
+        for path in unifi_home.CONTROLLER_EXCLUSIONS:
+            rendered = path.format(site="default")
+            self.assertFalse(any(url.endswith(rendered) for url in requested), path)
         account = next(record for record in outcome.records if record.dataset == "rest_account" and record.state == "settled")
         self.assertEqual(account.payload["password"], "radius-password-value")
         self.assertEqual(account.scope, {"site": "default"})
         profile = next(record for record in outcome.records if record.dataset == "rest_radiusprofile" and record.state == "settled")
         self.assertEqual(profile.payload["x_secret"], "radius-shared-secret")
-        for dataset in ("rest_hotspotop", "get_setting", "stat_admin", "self"):
+        for dataset in ("rest_hotspotop", "get_setting", "self"):
             self.assertTrue(any(record.dataset == dataset and record.state == "settled" for record in outcome.records), dataset)
+        excluded = {unifi_home._dataset(path) for path in unifi_home.CONTROLLER_EXCLUSIONS}
+        self.assertFalse(any(record.dataset in excluded for record in outcome.records))
+
+    def test_controller_confirmed_exclusions_are_recorded_and_not_issued(self):
+        """Bare session and extension are 400s. Admin is 403 for the view-only login."""
+        self.assertEqual(set(unifi_home.CONTROLLER_EXCLUSIONS), {
+            "/api/s/{site}/stat/session",
+            "/api/s/{site}/list/extension",
+            "/api/stat/admin",
+        })
+        issued = set(unifi_home.CLASSIC_ENDPOINTS)
+        classic = unifi_home.expected_datasets(
+            {}, {"UNIFI_HOME_USERNAME": "admin", "UNIFI_HOME_PASSWORD": "pw"},
+        )
+        for path, reason in unifi_home.CONTROLLER_EXCLUSIONS.items():
+            self.assertNotIn(path, issued)
+            self.assertIn("job-dclo61m1egvs73cn1d5g", reason)
+            self.assertNotIn(unifi_home._dataset(path), unifi_home.DATASETS)
+            self.assertNotIn(unifi_home._dataset(path), classic)
+        self.assertIn("400", unifi_home.CONTROLLER_EXCLUSIONS["/api/s/{site}/stat/session"])
+        self.assertIn("400", unifi_home.CONTROLLER_EXCLUSIONS["/api/s/{site}/list/extension"])
+        self.assertIn("403", unifi_home.CONTROLLER_EXCLUSIONS["/api/stat/admin"])
+        self.assertIn("view-only", unifi_home.CONTROLLER_EXCLUSIONS["/api/stat/admin"])
 
     def test_the_default_label_does_not_drop_the_integration_api_site(self):
         """Live binding is the classic name. The integration API's id is a UUID and its name is the display label."""

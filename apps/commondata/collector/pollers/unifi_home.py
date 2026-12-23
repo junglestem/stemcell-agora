@@ -8,12 +8,14 @@ endpoints. The record's site is the identity this call put in the path.
 
 Device statistics are requested for every device the list returns, including a device
 whose state is offline, updating, or absent. A non-success response is a failed
-``device_statistics`` row, and a success response is staged. Account, settings, and
-administrator paths are requested with the other classic reads. The wide-gate amendment
-on #286 and the audit on #289 require those paths to be staged. Secret-named fields on
-those payloads are redacted when the fact is written. A failure of one dataset does not
-drop the other reads from that cycle. Session cookies are kept for the persistence guard
-and are not staged.
+``device_statistics`` row, and a success response is staged. Account, hotspot, RADIUS,
+settings, and the signed-in account are requested with the other classic reads.
+Secret-named fields on those payloads are redacted when the fact is written. Three
+routes stay in ``CONTROLLER_EXCLUSIONS`` and are not requested: this controller returns
+400 to a bare ``stat/session`` and ``list/extension``, and 403 to ``/api/stat/admin``
+for the deployment's view-only login. A failure of one dataset does not drop the other
+reads from that cycle. Session cookies are kept for the persistence guard and are not
+staged.
 """
 from apps.commondata.collector.errors import NotConfigured, PollError, propagate_throttle
 from apps.commondata.collector.http import status_error
@@ -55,7 +57,7 @@ CLASSIC_SURFACE = (
 CLASSIC_READS = (
     "/api/stat/sites",
     "/api/s/{site}/stat/device-basic", "/api/s/{site}/stat/alluser", "/api/s/{site}/stat/guest", "/api/s/{site}/list/user",
-    "/api/s/{site}/stat/session", "/api/s/{site}/stat/authorization", "/api/s/{site}/stat/event", "/api/s/{site}/list/alarm",
+    "/api/s/{site}/stat/authorization", "/api/s/{site}/stat/event", "/api/s/{site}/list/alarm",
     "/api/s/{site}/cnt/alarm", "/api/s/{site}/stat/ips/event",
     "/api/s/{site}/stat/rogueap", "/api/s/{site}/rest/rogueknown", "/api/s/{site}/stat/current-channel", "/api/s/{site}/stat/ccode",
     "/api/s/{site}/stat/dpi", "/api/s/{site}/stat/sitedpi", "/api/s/{site}/stat/dashboard",
@@ -68,13 +70,31 @@ CLASSIC_READS = (
     "/api/s/{site}/rest/portforward", "/api/s/{site}/list/portforward", "/api/s/{site}/stat/portforward",
     "/api/s/{site}/rest/dynamicdns",
     "/api/s/{site}/rest/tag", "/api/s/{site}/list/usergroup", "/api/s/{site}/list/wlangroup",
-    "/api/s/{site}/list/extension", "/api/s/{site}/rest/usergroup",
+    "/api/s/{site}/rest/usergroup",
     "/api/s/{site}/stat/voucher", "/api/s/{site}/stat/payment",
     "/api/s/{site}/stat/fwupdate/latest-version",
     "/api/s/{site}/rest/account", "/api/s/{site}/rest/hotspotop", "/api/s/{site}/rest/radiusprofile",
-    "/api/s/{site}/get/setting", "/api/stat/admin", "/api/s/{site}/self",
+    "/api/s/{site}/get/setting", "/api/s/{site}/self",
 )
 CLASSIC_ENDPOINTS = CLASSIC_BASE + CLASSIC_SURFACE + CLASSIC_READS
+# Routes this controller confirmed, and this deployment's credential does not settle.
+# The bare request is the GET ``_classic_get`` sends, with no query and no body.
+# Evidence: agora-collector job job-dclo61m1egvs73cn1d5g, posted on PR #367.
+# https://github.com/junglestem/stemcell-agora/pull/367#issuecomment-7985179071
+CONTROLLER_EXCLUSIONS = {
+    "/api/s/{site}/stat/session": (
+        "Controller returns 400 to the bare request. Parameter rejection, not a missing route. "
+        "job job-dclo61m1egvs73cn1d5g."
+    ),
+    "/api/s/{site}/list/extension": (
+        "Controller returns 400 to the bare request. Parameter rejection, not a missing route. "
+        "job job-dclo61m1egvs73cn1d5g."
+    ),
+    "/api/stat/admin": (
+        "Controller returns 403 for the deployment's view-only login. The route exists; "
+        "the credential lacks the privilege. job job-dclo61m1egvs73cn1d5g."
+    ),
+}
 
 
 def expected_datasets(settings, credentials):

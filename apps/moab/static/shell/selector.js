@@ -74,6 +74,10 @@
     renderTiles();
   }
 
+  // shell.js holdContext is the one navigation guard. It reads a pending Apps order from here.
+  // This script loads first, so the click listener that navigates stays in shell.js.
+  let readPendingOrder = () => null;
+
   function mount(prefix) {
     const root = document.getElementById(prefix);
     if (!root) return null;
@@ -150,9 +154,9 @@
     // One Apps order at a time while the viewer stays, so a slow earlier save cannot land last.
     // Each order takes the next seq. The server keeps the highest, so an earlier response can
     // still arrive after a later order. A steady save is not keepalive: unload cancels it, and the
-    // next Apps page reads the preference row. Ordinary links wait until the server has accepted
-    // the order on screen, as shell.js holdContext does for a context save. An uncontrolled leave
-    // cannot wait, so pagehide sends the latest order again with keepalive.
+    // next Apps page reads the preference row. Ordinary links and sign-out wait in shell.js
+    // holdContext, together with a selection save. An uncontrolled leave cannot wait, so pagehide
+    // sends the latest order again with keepalive.
     const orderGrid = grids.find((grid) => grid.dataset.orderUrl);
     let orderSeq = 0, desiredOrder = null, desiredSeq = 0, sentSeq = 0, acknowledgedSeq = 0, inflight = null, lastSaveFailed = false;
     function nextOrderSeq() {
@@ -235,19 +239,18 @@
     function deliverLatest(keepalive) {
       return sendOrder(desiredOrder, desiredSeq, keepalive, !inflight);
     }
-    // The next page renders Apps from the preference row. Wait until the server has accepted the
-    // order on screen, including a save that is already in flight.
-    function holdOrder(event, resume) {
-      if (!uncommitted()) return;
-      event.preventDefault();
+    // The promise shell.js waits on. Null when the server already has the order on screen.
+    // The latest unsent order goes out now, including while an earlier save is still in flight.
+    function orderHold() {
+      if (!uncommitted()) return null;
       const flight = inflight;
       const pending = latestUnsent() || !flight || flight.seq !== desiredSeq || !flight.done
         ? deliverLatest(true)
         : flight.done;
-      pending.then(() => {
-        if (!uncommitted()) resume();
-        else deliverLatest(true).then(resume, resume);
-      }, resume);
+      return pending.then(() => {
+        if (!uncommitted()) return;
+        return deliverLatest(true).then(() => undefined, () => undefined);
+      }, () => undefined);
     }
     function saveSwap(item) {
       save();
@@ -259,14 +262,7 @@
       writeOrder();
     }
     if (orderGrid) {
-      document.addEventListener("click", (event) => {
-        if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
-        const link = event.target && event.target.closest ? event.target.closest("a[href]") : null;
-        if (!link || (link.target && link.target !== "_self") || link.hasAttribute("download")) return;
-        const href = link.getAttribute("href");
-        if (!href || href.charAt(0) === "#") return;
-        holdOrder(event, () => { window.location.assign(link.href); });
-      }, true);
+      readPendingOrder = orderHold;
       window.addEventListener("pagehide", () => {
         if (uncommitted()) deliverLatest(true);
       });
@@ -612,5 +608,9 @@
   }
   renderTiles();
   const nameOf = (key, fallback) => { const item = sources().find((i) => i.dataset.key === key); const label = item && item.querySelector(".src-label"); return label ? label.textContent : fallback !== undefined ? fallback : key; };
-  window.MoabSelection = { keys, cycle, cap: () => Math.max(0, ...drawers.map((d) => d.cap)), nameOf, replaceGroup, renderTiles, drawer: (prefix) => drawers.find((d) => d.prefix === prefix) || null };
+  window.MoabSelection = {
+    keys, cycle, cap: () => Math.max(0, ...drawers.map((d) => d.cap)), nameOf, replaceGroup, renderTiles,
+    drawer: (prefix) => drawers.find((d) => d.prefix === prefix) || null,
+    pendingOrderHold() { return readPendingOrder(); },
+  };
 })();

@@ -116,7 +116,6 @@ if os.environ.get("AGORA_PROCESS_ROLE", "web") == "collector":
         "url": _REDIS_URL,
         "immediate": False,
         "consumer": {
-            "workers": 2,
             "worker_type": "thread",
             "scheduler_interval": 5,
         },

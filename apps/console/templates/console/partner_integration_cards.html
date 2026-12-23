@@ -1,4 +1,7 @@
 {% load static %}
+{% if manual_pins >= 2 %}
+{% include "core/callout.html" with tone="warning" headline="Manual cadence pins" body="Auto is the usual cadence. A build-up of manual pins is worth a look." only %}
+{% endif %}
 {% for row in rows %}
   <article class="list-card capture-card" id="{{ row.key }}">
     <header class="list-heading">

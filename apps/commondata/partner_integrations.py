@@ -13,6 +13,7 @@ from apps.access import services as access
 from apps.commondata.capture_health import dataset_health
 from apps.commondata.collector import vault
 from apps.commondata.collector.errors import PollError
+from apps.commondata.collector.heartbeat import MAX_AUTO_SECONDS, beat_badge, effective_cadence, read_beat, require_seconds
 from apps.commondata.collector.pollers.analytics import parse_service_account
 from apps.commondata.collector.pollers.cpanel import normalize_host
 from apps.commondata.collector.pollers.qbo_auth import expires_at, validate
@@ -23,6 +24,7 @@ from apps.commondata.management.commands.seed_collector_config import (
     INTEGRATIONS, SCOPE_SETTINGS, bind_scope, settings_document,
 )
 from apps.core.badges import API_UNKNOWN, cadence_status_badge
+from apps.tenancy import services as tenancy
 
 CATALOG = {
     key: (credentials, (*fields, "UNIFI_HOME_SITE_IDS") if key == "unifi_home" else fields, domain)
@@ -55,7 +57,8 @@ def _owner(actor, node):
 def _rows(cursor, tenant):
     cursor.execute("""
         SELECT i.integration_key, i.enabled, i.department_code, i.credential_env, i.settings,
-               i.target_scope, i.cadence_seconds, i.model_override, i.tuned_model, i.tune_state, i.tuned_at,
+               i.target_scope, i.cadence_seconds, i.cadence_mode, i.aligned_beat_seconds,
+               i.model_override, i.tuned_model, i.tune_state, i.tuned_at,
                i.tune_due_at, i.bakeoff
         FROM public.collector_integration i
         JOIN public.tenancy_orgnode n ON n.id = i.org_node_id
@@ -85,15 +88,17 @@ def partner_catalog(*, actor, node, selected=None):
         current = _rows(cursor, node.tenant)
         coverage = dataset_health(cursor, current)
         departments = _departments(cursor, node.tenant)
+        beat = read_beat(cursor)
         rows = []
         for key, (credentials, fields, _) in CATALOG.items():
             (
-                enabled, department, declared, document, scope, cadence_seconds, override, tuned, tune_state,
-                tuned_at, _tune_due_at, bakeoff,
+                enabled, department, declared, document, scope, cadence_seconds, cadence_mode, aligned_beat,
+                override, tuned, tune_state, tuned_at, _tune_due_at, bakeoff,
             ) = current.get(key, (
-                False, None, credentials, settings_document(fields, {}), {}, None,
+                False, None, credentials, settings_document(fields, {}), {}, 300, "auto", 300,
                 None, None, "never", None, None, None,
             ))
+            seconds = effective_cadence(cadence_mode, cadence_seconds, aligned_beat, beat)
             tune_state = tune_state or "never"
             resolved = resolve_model(override, tuned, default_model)
             bakeoff_document = _document(bakeoff) if bakeoff else None
@@ -104,7 +109,11 @@ def partner_catalog(*, actor, node, selected=None):
                 "key": key, "name": connection_label(key, NAMES.get(key, key.title()), document if key in current else None),
                 "enabled": enabled, "department": department,
                 "api": api,
-                "list_badge": cadence_status_badge(api, cadence_seconds if key in current else None),
+                "cadence_mode": cadence_mode, "cadence_seconds": int(cadence_seconds),
+                "beat_seconds": beat, "beat": beat_badge(cadence_mode, seconds),
+                "list_badge": cadence_status_badge(
+                    api, int(cadence_seconds) if key in current else None, cadence_mode,
+                ),
                 "model": selection_appearance(override, tuned, default_model),
                 "model_id": resolved if resolved in known_models else "",
                 "tune_state": tune_state,
@@ -159,14 +168,15 @@ def change_partner(*, actor, node, key, action, data):
                 VALUES (%s, %s, %s, %s, %s) ON CONFLICT DO NOTHING
             """, (key, node.pk, domain, list(credentials), Jsonb(settings_document(fields, {}))))
         cursor.execute("""
-            SELECT i.enabled, i.credential_env, i.settings, i.target_scope, i.department_code
+            SELECT i.enabled, i.credential_env, i.settings, i.target_scope, i.department_code,
+                   i.cadence_mode
             FROM public.collector_integration i JOIN public.tenancy_orgnode n ON n.id = i.org_node_id
             WHERE i.integration_key = %s AND n.tenant_id = %s AND n.is_active FOR UPDATE OF i
         """, (key, node.tenant_id))
         row = cursor.fetchone()
         if row is None:
             raise PartnerError("Integration is unavailable.")
-        enabled, declared, current, scope, assigned = row
+        enabled, declared, current, scope, assigned, cadence_mode = row
         current, scope = _document(current), _document(scope)
         if action == "disable":
             cursor.execute("UPDATE public.collector_integration SET enabled = false WHERE integration_key = %s", (key,))
@@ -209,6 +219,8 @@ def change_partner(*, actor, node, key, action, data):
             return
         if action != "save":
             raise PartnerError("Credential is unavailable.")
+        beat_now = read_beat(cursor)
+        new_beat, cadence_plan = _clock_plan(data, beat_now, cadence_mode)
         values = {name: vault.environment_value(name, data) for name in names}
         document = current
         if not enabled and not assigned:
@@ -235,6 +247,61 @@ def change_partner(*, actor, node, key, action, data):
                 tune_clear_generation = CASE WHEN enabled OR tune_state <> 'never' THEN tune_clear_generation ELSE override_generation END
             WHERE integration_key = %s
         """, (node.tenant_id, department, Jsonb(document), Jsonb(scope), key))
+        if new_beat != beat_now:
+            tenancy.save_setting(node.tenant, tenancy.SYSTEM_HEARTBEAT, str(new_beat), actor_id=actor.pk)
+        _store_cadence(cursor, key, cadence_plan)
+        if new_beat != beat_now or cadence_plan is not None:
+            # Imported here so saving a clock does not load the scheduler at import time.
+            from apps.commondata.collector.schedule import rebase_ordinary_deadlines
+            rebase_ordinary_deadlines(
+                cursor, timezone.now(), only_key=None if new_beat != beat_now else key,
+            )
+
+
+def _clock_plan(data, beat, mode):
+    """The beat to store, and the cadence write. ``None`` leaves an automatic cadence alone.
+
+    A blank cadence returns a manual pin to Auto at the beat. A number pins that many seconds.
+    """
+    posted_beat = data.get("system_beat_seconds")
+    if posted_beat is None or str(posted_beat).strip() == "":
+        new_beat = beat
+    else:
+        try:
+            new_beat = require_seconds(posted_beat, maximum=MAX_AUTO_SECONDS)
+        except ValueError:
+            raise PartnerError("Enter the system beat as a whole number of seconds from 1 to 3600.") from None
+    posted = data.get("cadence_seconds")
+    if posted is None or str(posted).strip() == "":
+        if mode == "manual":
+            return new_beat, ("auto", new_beat, new_beat)
+        return new_beat, None
+    try:
+        seconds = require_seconds(posted)
+    except ValueError:
+        raise PartnerError(
+            "Enter the cadence as a whole number of seconds from 1 to 86400, or leave it empty for Auto.",
+        ) from None
+    return new_beat, ("manual", seconds)
+
+
+def _store_cadence(cursor, key, plan):
+    if plan is None:
+        return
+    if plan[0] == "auto":
+        _, seconds, aligned = plan
+        cursor.execute("""
+            UPDATE public.collector_integration
+            SET cadence_mode = 'auto', cadence_seconds = %s, aligned_beat_seconds = %s
+            WHERE integration_key = %s
+        """, (seconds, aligned, key))
+        return
+    _, seconds = plan
+    cursor.execute("""
+        UPDATE public.collector_integration
+        SET cadence_mode = 'manual', cadence_seconds = %s
+        WHERE integration_key = %s
+    """, (seconds, key))
 
 
 def _credential_required(key, name):

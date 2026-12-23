@@ -5,13 +5,14 @@ from django.core.management import call_command
 from django.core.management.base import BaseCommand
 from django.db import connections
 
+from apps.commondata.collector.heartbeat import MAX_WORKERS
 from apps.commondata.dbroles import require
 
 ALIAS = "agora_collector"
 
 
 class Command(BaseCommand):
-    help = "Run the collector Huey worker. Due polls follow each integration's cadence_seconds."
+    help = "Run the collector Huey worker. Due polls follow the deployment beat."
 
     def handle(self, **options):
         require(ALIAS in settings.DATABASES, "Set AGORA_COLLECTOR_DATABASE_URL to start the collector")
@@ -31,7 +32,7 @@ class Command(BaseCommand):
             self.log(f"collector started with {enabled} enabled integrations")
         else:
             self.log(f"collector started with {len(integrations)} disabled integrations")
-        call_command("run_huey")
+        call_command("run_huey", workers=min(enabled, MAX_WORKERS), worker_type="thread")
 
     def log(self, message):
         self.stdout.write(message)

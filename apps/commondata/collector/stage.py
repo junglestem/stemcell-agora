@@ -85,12 +85,16 @@ def stage_records(cursor, integration, records, now, *, complete=True, complete_
     Returns how many settled data observations this call inserted. ``_attempt`` rows and
     rows the unique key already held are not counted. A settled run stores that count so
     Health & Events does not infer staging from live table sizes.
+
+    A complete capture is a ditto when every admitted observation emitted a Ditto
+    marker and no source was retired.
     """
     records = list(records)
     secrets = integration.get("secrets") or []
     target_scope = integration.get("target_scope") or {}
     touched = {}
     staged = 0
+    admitted_count = 0
     measurements = []
     admitted = [record for record in records if _admits(integration, target_scope, record)]
     # A scope drop means this batch is not the poll the caller described. A failed row
@@ -111,6 +115,8 @@ def stage_records(cursor, integration, records, now, *, complete=True, complete_
         if cached is None or cached[1] != record.keep:
             cached = endpoints[record.dataset] = _endpoint(cursor, integration, record), record.keep
         endpoint_id = cached[0]
+        if _counts_as_staged(record):
+            admitted_count += 1
         source = guard_text(record.source_record, secrets) or "redacted"
         payload = guard(record.payload if record.payload is not None else {}, secrets) if record.state == "settled" else None
         prepared.append((endpoint_id, source, record, observed, payload))
@@ -149,8 +155,9 @@ def stage_records(cursor, integration, records, now, *, complete=True, complete_
                     "device": point["device"], "metric": point["field"].lower(),
                     "ts": observed.isoformat(), "value": point["value"],
                 })
+    retired = 0
     if capture and capture.can_retire and complete_datasets:
-        _retire_absent(
+        retired = _retire_absent(
             cursor, integration, capture, prepared, complete_datasets, unique, present_sources,
         )
     if capture:
@@ -178,6 +185,10 @@ def stage_records(cursor, integration, records, now, *, complete=True, complete_
             WHERE endpoint.id = %s
         """, (endpoint_id,))
         _prune(cursor, endpoint_id, record)
+    if isinstance(integration, dict) and complete and (staged or retired) and (not capture or capture.complete):
+        integration["ditto_capture"] = bool(
+            capture and admitted_count and capture.dittos == admitted_count and not retired
+        )
     return staged
 
 
@@ -244,10 +255,13 @@ def _retire_absent(cursor, integration, capture, prepared, complete_datasets, un
         WHERE integration_key = %s AND dataset = ANY(%s) AND org_node_id = %s AND rbac_domain = %s
     """, (integration["key"], sorted(set(complete_datasets) - unsafe),
           integration["org_node_id"], integration["rbac_domain"]))
+    retired = 0
     for endpoint, dataset in cursor.fetchall():
         sources = set(present[endpoint])
         sources.update(str(source) for source in carried.get(dataset, ()))
         capture.retire(endpoint, sources)
+        retired += cursor.rowcount
+    return retired
 
 
 def _insert_fact(cursor, endpoint_id, record, observed, secrets, source_record, payload, marker, fields, changed):

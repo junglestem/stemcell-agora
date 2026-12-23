@@ -50,6 +50,8 @@ VIEWS = [
     "v_shared_facts", "v_operational_facts",
     "v_shared_current_facts", "v_operational_current_facts",
     *(f"v_{table}" for table in REGISTRY),
+    # The collector reads the deployment beat here. It has no grant on the settings table.
+    "v_system_heartbeat",
 ]
 DML = {"SELECT", "INSERT", "UPDATE", "DELETE"}
 TABLE_PRIVILEGES = ("SELECT", "INSERT", "UPDATE", "DELETE", "TRUNCATE", "REFERENCES", "TRIGGER")
@@ -57,6 +59,15 @@ COLUMN_PRIVILEGES = ("SELECT", "INSERT", "UPDATE", "REFERENCES")
 COMMAND_UPDATES = {
     "canopy_app": {"status", "published_at", "cancelled_at"},
     "agora_collector": {"status", "dispatched_at", "broker_acked_at", "device_acked_at", "last_error_class", "retry_count"},
+}
+# Auto tuning writes the rung. The worker cannot enable a row, retarget it, or edit credentials.
+CADENCE_UPDATES = {
+    "agora_collector": ("aligned_beat_seconds", "cadence_seconds"),
+}
+# The owner's beat or pin is saved in the web transaction. That save may move an
+# ordinary deadline. The collector still owns every other column on the state row.
+DEADLINE_UPDATES = {
+    "agora_app": ("due_at",),
 }
 
 CAPTURE_UPDATES = {
@@ -96,6 +107,9 @@ def relation_grants(table):
             give(role, "SELECT")
     if table == "collector_integration":
         give("agora_app", *DML)
+        give("agora_collector", "SELECT")
+    if table == "v_system_heartbeat":
+        give("agora_app", "SELECT")
         give("agora_collector", "SELECT")
     # The collector worker has no agora_app login. It records integration-health
     # events and the matching admin-log line, and it clears the event in place.
@@ -209,6 +223,14 @@ def apply_grants(connection):
         cursor.execute("GRANT SELECT ON TABLE public.django_migrations TO " + ", ".join(MIGRATION_CHECK_ROLES))
         for role, columns in COMMAND_UPDATES.items():
             cursor.execute(f"GRANT UPDATE ({', '.join(sorted(columns))}) ON public.control_command TO {role}")
+        for role, columns in CADENCE_UPDATES.items():
+            cursor.execute(
+                f"GRANT UPDATE ({', '.join(sorted(columns))}) ON public.collector_integration TO {role}"
+            )
+        for role, columns in DEADLINE_UPDATES.items():
+            cursor.execute(
+                f"GRANT UPDATE ({', '.join(sorted(columns))}) ON public.collector_state TO {role}"
+            )
         cursor.execute(
             f"GRANT UPDATE ({', '.join(sorted(CAPTURE_UPDATES))}) ON public.collector_integration TO agora_collector"
         )
@@ -334,7 +356,13 @@ def verify_columns(cursor, role, oid, key, table_privileges):
             AND has_column_privilege(%s, attrelid, attnum, p)
     """, (list(COLUMN_PRIVILEGES), oid, role))
     actual = {(column, privilege) for column, privilege in cursor.fetchall() if privilege not in table_privileges}
-    expected = {(column, "UPDATE") for column in COMMAND_UPDATES.get(role, ())} if key == "control_command" else set()
+    expected = set()
+    if key == "control_command":
+        expected.update({(column, "UPDATE") for column in COMMAND_UPDATES.get(role, ())})
+    if key == "collector_integration":
+        expected.update({(column, "UPDATE") for column in CADENCE_UPDATES.get(role, ())})
+    if key == "collector_state":
+        expected.update({(column, "UPDATE") for column in DEADLINE_UPDATES.get(role, ())})
     if key == "collector_secret.oauth_token" and role == "agora_app":
         expected.add(("integration_key", "SELECT"))
     if key == "collector_integration" and role == "agora_collector":
@@ -365,6 +393,8 @@ def verify_view_dependencies(cursor, oid, name):
             *FACTS, "v_shared_current_facts", "facts_record_current",
             "collector_integration", "tenancy_orgnode", "tenancy_tenant",
         ))
+    elif name == "v_system_heartbeat":
+        allowed.update(("tenancy_tenantsettingversion", "tenancy_tenant"))
     else:
         allowed.add(name.removeprefix("v_"))
     require(all(schema == "public" and table in allowed for schema, table in cursor.fetchall()),

@@ -18,7 +18,8 @@ from apps.commondata.capture_health import (
     refresh_capture_stats,
     set_capture_mode,
 )
-from apps.commondata.collector.dispatch import DISPATCH_INTERVAL, dispatch_due
+from apps.commondata.collector.dispatch import DISPATCH_INTERVAL, ElapsedClock, dispatch_due
+from apps.commondata.collector.heartbeat import snap_down
 from apps.commondata.collector.pollers import github, unifi_home
 from apps.commondata.collector.schedule import LOAD, cycle
 from apps.commondata.collector.stage import Outcome, Record, stage_records
@@ -63,7 +64,7 @@ class CaptureDispatchTests(TestCase):
                         [mode],
                     )
                     cursor.execute("DELETE FROM collector_state WHERE integration_key = 'github'")
-                when = self.now + timedelta(minutes=("off", "shadow", "on").index(mode))
+                when = self.now + timedelta(seconds=300 * ("off", "shadow", "on").index(mode))
                 cycle(connection, now=when, environ={}, registry=registry)
                 with connection.cursor() as cursor:
                     cursor.execute("SELECT capture_mode FROM collector_integration WHERE integration_key = 'github'")
@@ -213,7 +214,7 @@ class CaptureSignalTests(TestCase):
         with connection.cursor() as cursor:
             cursor.execute("UPDATE collector_integration SET enabled = false")
             cursor.execute(
-                "UPDATE collector_integration SET enabled = true, cadence_seconds = 60 WHERE integration_key = %s",
+                "UPDATE collector_integration SET enabled = true, cadence_seconds = 60, cadence_mode = 'manual' WHERE integration_key = %s",
                 [key],
             )
 
@@ -246,14 +247,15 @@ class CaptureSignalTests(TestCase):
         cycle(connection, now=self.now, environ={}, registry=registry)
         self.assertEqual(_figure(_github(), "staging")["value"], "Settled and staging")
         written["on"] = False
-        cycle(connection, now=self.now + timedelta(minutes=2), environ={}, registry=registry)
+        # The 60s pin is due on its deadline. The poll keeps that phase, so the
+        # following deadline is one minute later and a half-minute tick is idle.
+        cycle(connection, now=self.now + timedelta(minutes=1), environ={}, registry=registry)
         staging = _figure(_github(), "staging")
         self.assertEqual(staging["value"], "Settled, staging nothing")
         self.assertTrue(staging["warn"])
         self.assertEqual(_github()["records_n"], 1)
-        # The next collector tick is not due, so it only refreshes the snapshot.
         self.assertFalse(cycle(
-            connection, now=self.now + timedelta(minutes=2, seconds=30), environ={}, registry=registry,
+            connection, now=self.now + timedelta(minutes=1, seconds=30), environ={}, registry=registry,
         ))
         held = _figure(_github(), "staging")
         self.assertEqual(held["value"], "Settled, staging nothing")
@@ -283,7 +285,7 @@ class CaptureSignalTests(TestCase):
         self.assertEqual(_figure(_github(), "staging")["value"], "Settled, staging nothing")
         self.assertEqual(_github()["history_n"], 0)
         phase["failed"] = True
-        cycle(connection, now=self.now + timedelta(minutes=2), environ={}, registry=registry)
+        cycle(connection, now=self.now + timedelta(minutes=1), environ={}, registry=registry)
         row = _github()
         staging = _figure(row, "staging")
         self.assertEqual(staging["value"], "Settled, staging nothing")
@@ -293,7 +295,7 @@ class CaptureSignalTests(TestCase):
         self.assertEqual(row["records_n"], 0)
         self.assertEqual(_latest_staged("github"), 0)
         self.assertFalse(cycle(
-            connection, now=self.now + timedelta(minutes=2, seconds=30), environ={}, registry=registry,
+            connection, now=self.now + timedelta(minutes=1, seconds=30), environ={}, registry=registry,
         ))
         held = _github()
         self.assertEqual(_figure(held, "staging")["value"], "Settled, staging nothing")
@@ -459,23 +461,28 @@ class CaptureSignalTests(TestCase):
         quickbooks = next(item for item in list_capture_health() if item["key"] == "quickbooks")
         godaddy = next(item for item in list_capture_health() if item["key"] == "godaddy")
         square = next(item for item in list_capture_health() if item["key"] == "square")
+        beat = _badge("beat", "Beat", "300s", "info")
         self.assertEqual(github["badges"], [
             _badge("api", "API", "Broken", "negative"),
             _badge("mode", "Mode", "On", "positive"),
             _badge("ratio", "Compression", "10×", "info"),
+            beat,
         ])
         self.assertEqual(quickbooks["badges"], [
             _badge("mode", "Mode", "Shadow", "warning"),
             _badge("ratio", "Compression", "1.5×", "info"),
+            beat,
         ])
         self.assertEqual(godaddy["badges"], [
             _badge("api", "API", "Broken", "negative"),
             _badge("mode", "Mode", "Off", "neutral"),
             _badge("ratio", "Compression", "—", "neutral"),
+            beat,
         ])
         self.assertEqual(square["badges"], [
             _badge("mode", "Mode", "Off", "neutral"),
             _badge("ratio", "Compression", "Not staged", "neutral"),
+            beat,
         ])
         self.assertEqual([item["slug"] for item in github["figures"]], [
             "captures", "changes", "records", "history", "ratio", "latency",
@@ -532,7 +539,7 @@ class DatasetCoverageTests(TestCase):
         def poll(credentials, settings, **kwargs):
             return Outcome(self._records(unifi_home.expected_datasets(settings, credentials)))
 
-        cycle(connection, now=self.now, environ={unifi_home.API_KEY: "fixture"},
+        cycle(connection, now=snap_down(self.now, 300), environ={unifi_home.API_KEY: "fixture"},
               registry={"unifi_home": SimpleNamespace(poll=poll)})
         row = next(row for row in list_capture_health() if row["key"] == "unifi_home")
         self.assertEqual(row["badges"][0], _badge("api", "API", "Connected", "positive"))
@@ -563,14 +570,16 @@ class DatasetCoverageTests(TestCase):
         self.assertEqual(_github()["badges"][0], _badge("api", "API", "Broken", "negative"))
 
     def test_a_healthy_poll_stays_connected_across_the_minute_wake_and_breaks_when_a_cycle_is_missed(self):
-        """GitHub starts at 12:00:02 and stages at 12:00:03. Cadence 300 puts due at 12:05:02.
+        """GitHub's first wake is 12:00:00, on the beat, and stages at 12:00:01.
 
-        The 12:05:00 wake is early, so the next poll starts at 12:06:02 and may run until
-        the row's timeout before it stages. Both health surfaces read this coverage.
-        ``staged_at`` is the database insert clock, which this test's dispatch clock is not,
-        so each settled poll is stamped at one second after its tick.
+        The 12:04:00 wake sleeps and invokes the 12:05:00 boundary. Staging follows
+        that invocation by one second. A 12:06:02 wake does not start the next poll:
+        that boundary is 12:10:00. Freshness still covers the cadence, one wake, and
+        the timeout. Missing 12:10 breaks the row. ``staged_at`` is the database
+        insert clock, which this test's dispatch clock is not.
         """
-        start = datetime(2026, 12, 21, 12, 0, 2, tzinfo=timezone.utc)
+        start = datetime(2026, 12, 21, 12, 0, tzinfo=timezone.utc)
+        boundary = datetime(2026, 12, 21, 12, 5, tzinfo=timezone.utc)
         completion = timedelta(seconds=1)
         clock = {"now": start}
         with connection.cursor() as cursor:
@@ -584,9 +593,15 @@ class DatasetCoverageTests(TestCase):
         self.assertEqual(DISPATCH_INTERVAL, timedelta(minutes=1))
         self.assertEqual((cadence, timeout), (300, 30))
 
+        stamps = []
+
         def poll(credentials, settings, **kwargs):
+            stamps.append(kwargs["now"])
             return Outcome([
-                Record(dataset, "one", {"ok": True}, scope={"account": "junglestem"})
+                Record(
+                    dataset, "one", {"ok": True, "cut": kwargs["now"].isoformat()},
+                    scope={"account": "junglestem"},
+                )
                 for dataset in github.DATASETS
             ])
 
@@ -600,7 +615,14 @@ class DatasetCoverageTests(TestCase):
 
         def dispatch_at(moment):
             clock["now"] = moment
-            dispatch_due(connection, now=moment, environ={}, registry={"github": SimpleNamespace(poll=poll)})
+            before = len(stamps)
+            dispatch_due(
+                connection, now=moment, environ={},
+                wall=ElapsedClock(moment, source=lambda: 0.0), pause=lambda seconds: None,
+                registry={"github": SimpleNamespace(poll=poll)},
+            )
+            if len(stamps) == before:
+                return
             with connection.cursor() as cursor:
                 cursor.execute("""
                     UPDATE facts_fact AS fact SET staged_at = %s
@@ -608,7 +630,7 @@ class DatasetCoverageTests(TestCase):
                     WHERE endpoint.id = fact.endpoint_id
                       AND endpoint.integration_key = 'github'
                       AND fact.observed_at = %s
-                """, [moment + completion, moment])
+                """, [stamps[-1] + completion, stamps[-1]])
 
         def expect(moment, badge, issues=()):
             clock["now"] = moment
@@ -625,26 +647,22 @@ class DatasetCoverageTests(TestCase):
             self.assertEqual(settled_runs(), 1)
             with connection.cursor() as cursor:
                 cursor.execute("SELECT due_at FROM collector_state WHERE integration_key = 'github'")
-                self.assertEqual(cursor.fetchone()[0], start + timedelta(seconds=cadence))
+                self.assertEqual(cursor.fetchone()[0], boundary)
 
-            early = datetime(2026, 12, 21, 12, 5, 0, tzinfo=timezone.utc)
-            clock["now"] = early
-            self.assertFalse(dispatch_due(
-                connection, now=early, environ={}, registry={"github": SimpleNamespace(poll=poll)},
-            ))
-            self.assertEqual(settled_runs(), 1)
-            # staged_at plus cadence, the old expiry, while the row is not due yet.
-            expect(datetime(2026, 12, 21, 12, 5, 3, tzinfo=timezone.utc), connected)
+            early = datetime(2026, 12, 21, 12, 4, tzinfo=timezone.utc)
+            dispatch_at(early)
+            self.assertEqual(stamps, [start, boundary])
+            self.assertEqual(settled_runs(), 2)
+            expect(boundary + completion, connected)
 
             late = datetime(2026, 12, 21, 12, 6, 2, tzinfo=timezone.utc)
-            # The 12:06 wake has started the poll and it has not staged. Timeout is still open.
-            expect(late + timedelta(seconds=timeout - 1), connected)
             dispatch_at(late)
-            expect(late + completion, connected)
+            self.assertEqual(stamps, [start, boundary])
             self.assertEqual(settled_runs(), 2)
+            expect(late, connected)
 
-            # Due again at 12:11:02. The 12:12:02 wake may run until the timeout. No third poll.
-            second_staged = late + completion
+            # The 12:05 poll staged at 12:05:01. Missing 12:10 still covers one wake and the timeout.
+            second_staged = boundary + completion
             held = second_staged + timedelta(seconds=cadence + timeout) + DISPATCH_INTERVAL
             expect(held, connected)
             expect(held + timedelta(seconds=1), broken, stale)

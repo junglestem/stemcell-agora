@@ -1,5 +1,10 @@
 """Initial values for tenant settings, used when provisioning and backfilling."""
 
+# The deployment capture clock, in seconds. Newest revision wins. The sibling
+# setting is the Smart Board policy, stored the same way.
+SYSTEM_HEARTBEAT = "system-heartbeat"
+SYSTEM_HEARTBEAT_V1 = "300"
+
 SMART_BOARD_POLICY_V1 = """You are building a data view in ABOS Analytics from the user's query and the data it returned.
 
 Default composition — smart dashboard. Unless the user's request names specific components, build a dashboard, not a single component:

@@ -18,6 +18,7 @@ from django.db import connections, transaction
 
 from apps.commondata.collector.capture import audit_mode
 from apps.commondata.collector.health import PARTIAL_RETRY_BOUND
+from apps.commondata.collector.heartbeat import beat_badge, effective_cadence, read_beat
 from apps.commondata.integration_labels import connection_label
 from apps.core.badges import API_BROKEN, API_CONNECTED, API_PARTIAL
 from apps.core.services import utcnow
@@ -170,15 +171,17 @@ def list_capture_health():
                    (state.integration_key IS NOT NULL),
                    state.consecutive_failures, state.last_success_at, state.last_error_class,
                    COALESCE(state.partial_retries, 0),
-                   state.rate_limit, i.settings
+                   state.rate_limit, i.settings,
+                   i.cadence_seconds, i.cadence_mode, i.aligned_beat_seconds
             FROM public.collector_integration AS i
             LEFT JOIN public.collector_capture_stat AS s ON s.integration_key = i.integration_key
             LEFT JOIN public.collector_state AS state ON state.integration_key = i.integration_key
             ORDER BY i.integration_key
         """)
         stored = cursor.fetchall()
+        beat = read_beat(cursor)
         coverage = dataset_health(cursor, [row[0] for row in stored if row[1]])
-    return [_present(row, INTEGRATION_NAMES, coverage.get(row[0])) for row in stored]
+    return [_present(row, INTEGRATION_NAMES, coverage.get(row[0]), beat) for row in stored]
 
 
 def dataset_health(cursor, keys, *, now=None):
@@ -189,9 +192,9 @@ def dataset_health(cursor, keys, *, now=None):
     in that cycle succeeded. Staging time also covers backdated source observations.
 
     A dataset stays fresh for its cadence, one collector wake, and the row's poll
-    timeout. The wake is the deployed Huey minute: the next poll cannot start until
-    a wake falls on or after ``due_at``, and ``staged_at`` is the insert clock after
-    that poll returns.
+    timeout. Dispatch waits inside a wake for a deadline in that minute. A deadline
+    in the following minute waits for the next wake, and the poll can then run until
+    its timeout. ``staged_at`` is the insert clock after it returns.
     """
     from apps.commondata.collector.dispatch import DISPATCH_INTERVAL
     from apps.commondata.collector.pollers import REGISTRY
@@ -199,7 +202,8 @@ def dataset_health(cursor, keys, *, now=None):
     if not keys:
         return {}
     cursor.execute("""
-        SELECT i.integration_key, i.settings, i.credential_env, i.cadence_seconds, i.timeout_seconds,
+        SELECT i.integration_key, i.settings, i.credential_env, i.cadence_seconds, i.cadence_mode,
+               i.aligned_beat_seconds, i.timeout_seconds,
                ARRAY(SELECT name FROM public.collector_credential WHERE integration_key = i.integration_key),
                s.resolved_credential_names, COALESCE(s.consecutive_failures, 0)
         FROM public.collector_integration AS i
@@ -207,11 +211,12 @@ def dataset_health(cursor, keys, *, now=None):
         WHERE i.enabled AND i.integration_key = ANY(%s)
     """, (list(keys),))
     configurations = cursor.fetchall()
+    beat = read_beat(cursor)
     now = now or utcnow()
     expected = {}
     failure_markers = {}
     requested = []
-    for key, document, declared, cadence, timeout, stored, resolved, _ in configurations:
+    for key, document, declared, cadence, mode, aligned, timeout, stored, resolved, _ in configurations:
         poller = REGISTRY.get(key)
         catalog = getattr(poller, "expected_datasets", None)
         markers = getattr(poller, "FAILURE_MARKERS", {})
@@ -226,9 +231,10 @@ def dataset_health(cursor, keys, *, now=None):
             datasets = catalog(json.loads(document) if isinstance(document, str) else document, credentials)
         expected[key] = sorted(set(datasets))
         failure_markers[key] = markers
-        # due_at is the tick that started the poll, plus cadence. The following wake
-        # can be a full minute later, and the poll then runs until its timeout.
-        cutoff = now - (timedelta(seconds=int(cadence) + int(timeout)) + DISPATCH_INTERVAL)
+        # due_at is the deadline the last poll scheduled. A deadline that falls in the
+        # next minute waits for that wake, and the poll then runs until its timeout.
+        seconds = effective_cadence(mode, cadence, aligned, beat)
+        cutoff = now - (timedelta(seconds=int(seconds) + int(timeout)) + DISPATCH_INTERVAL)
         reads = {*expected[key], *failure_markers[key].values(), "_attempt"}
         requested.extend((key, dataset, cutoff) for dataset in reads)
     if not requested:
@@ -258,7 +264,7 @@ def dataset_health(cursor, keys, *, now=None):
              for key, dataset, ever, latest, state, fresh in cursor.fetchall()}
     return {
         key: _dataset_status(key, expected[key], facts, failures, failure_markers[key])
-        for key, _, _, _, _, _, _, failures in configurations
+        for key, _, _, _, _, _, _, _, _, failures in configurations
     }
 
 
@@ -392,11 +398,12 @@ def _operator(actor):
         raise PermissionDenied
 
 
-def _present(row, names, coverage):
+def _present(row, names, coverage, beat):
     (key, enabled, mode, pinned, set_by, set_kind, set_at, reason,
      measured_at, captures, changes, records, history, staged_observations,
      latency_ms, latency_at, dedup_active, dittos, volatile,
-     has_state, failures, last_success, error_class, partial_retries, rate_limit, document) = row
+     has_state, failures, last_success, error_class, partial_retries, rate_limit, document,
+     cadence_seconds, cadence_mode, aligned_beat) = row
     measured = measured_at is not None
     dedup_active = bool(dedup_active)
     has_state = bool(has_state)
@@ -434,7 +441,10 @@ def _present(row, names, coverage):
         "error_class": error_class or "",
         "last_success_at": last_success if has_state else None,
         "partial_retries": int(partial_retries or 0),
-        "badges": _status_badges(mode, badge, measured, records, history),
+        "badges": _status_badges(
+            mode, badge, measured, records, history,
+            beat_badge(cadence_mode, effective_cadence(cadence_mode, cadence_seconds, aligned_beat, beat)),
+        ),
         "dataset_issues": issues,
         "latest_capture_at": latest_capture_at,
         "figures": [
@@ -611,11 +621,12 @@ _MODE_BADGES = {
 }
 
 
-def _status_badges(mode, api, measured, records, history):
+def _status_badges(mode, api, measured, records, history, clock):
     badges = [api] if api else []
     value, tone = _MODE_BADGES.get(mode, (mode, "neutral"))
     badges.append(_badge("mode", "Mode", value, tone))
     badges.append(_compression_badge(measured, records, history))
+    badges.append(clock)
     return badges
 
 

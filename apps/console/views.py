@@ -1059,7 +1059,8 @@ def partner_integrations(request):
         row["mark"] = integration_mark(row["key"])
     htmx = request.headers.get("HX-Request") == "true"
     template = "console/partner_integration_cards.html" if htmx else "console/partner_integrations.html"
-    return render(request, template, {"rows": rows})
+    manual_pins = sum(row["cadence_mode"] == "manual" for row in rows)
+    return render(request, template, {"rows": rows, "manual_pins": manual_pins})
 
 
 @login_required

@@ -369,6 +369,59 @@ class FeedbackExportTests(TestCase):
         self.assertEqual(done["records"], [])
         self.assertNotEqual(page["next"], cursor)
 
+    def test_an_explanation_without_a_vote_records_the_miss_while_the_downvote_holds(self):
+        """Send stores the miss on the downvote already held. It does not vote again."""
+        post_vote(self.client, self.owner, "board-explain", "down")
+        sent = post_vote(
+            self.client, self.owner, "board-explain", None,
+            categories=["wrong_data"], text="Rome only",
+        )
+        self.assertEqual(sent.status_code, 200, sent.content)
+        self.assertEqual(sent.json(), {"vote": "down"})
+        record, = self.records()["records"]
+        self.assertEqual(record["vote"]["current"], "down")
+        self.assertEqual([event["vote"] for event in record["vote"]["events"]], ["down"])
+        self.assertEqual(record["miss"]["explanation"], "Rome only")
+        self.assertEqual(record["miss"]["categories"], ["wrong_data"])
+        self.assertEqual(record["miss"]["explanations"][0]["vote"], "down")
+
+    def test_a_delayed_explanation_keeps_an_upvote_or_a_withdrawal(self):
+        """The explanation request lost the lock. The thumb that won it is what the digest exports.
+
+        Send does not vote. Once an upvote or a withdrawal is the row, the late miss is not applied
+        and the vote is not put back to down.
+        """
+        post_vote(self.client, self.owner, "board-late-up", "down")
+        self.assertEqual(post_vote(self.client, self.owner, "board-late-up", "up").json(), {"vote": "up"})
+        late = post_vote(
+            self.client, self.owner, "board-late-up", None,
+            categories=["wrong_data"], text="Rome looked wrong",
+        )
+        self.assertEqual(late.status_code, 200, late.content)
+        self.assertEqual(late.json(), {"vote": "up"})
+        self.assertEqual(AnswerVote.objects.get(interaction="board-late-up").vote, "up")
+        record, = [item for item in self.records()["records"] if item["interaction"] == "board-late-up"]
+        self.assertEqual(record["vote"]["current"], "up")
+        self.assertEqual([event["vote"] for event in record["vote"]["events"]], ["down", "up"])
+        self.assertEqual(record["miss"], {"categories": [], "explanation": "", "explanations": []})
+
+        post_vote(self.client, self.owner, "board-late-none", "down", text="kept")
+        self.assertEqual(post_vote(self.client, self.owner, "board-late-none", "").json(), {"vote": ""})
+        late = post_vote(
+            self.client, self.owner, "board-late-none", None,
+            text="arrived after the withdrawal",
+        )
+        self.assertEqual(late.status_code, 200, late.content)
+        self.assertEqual(late.json(), {"vote": ""})
+        row = AnswerVote.objects.get(interaction="board-late-none")
+        self.assertEqual(row.vote, "")
+        self.assertEqual(row.explanation, "kept")
+        record, = [item for item in self.records()["records"] if item["interaction"] == "board-late-none"]
+        self.assertEqual(record["vote"]["current"], "")
+        self.assertEqual([event["vote"] for event in record["vote"]["events"]], ["down", ""])
+        self.assertEqual(record["miss"]["explanation"], "kept")
+        self.assertEqual([event["text"] for event in record["miss"]["explanations"]], ["kept"])
+
 
 @override_settings(ALLOWED_HOSTS=[HOST])
 class FeedbackAccessTests(TestCase):

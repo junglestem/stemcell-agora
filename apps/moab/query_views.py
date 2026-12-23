@@ -227,7 +227,11 @@ def _event_moment(history, row):
 def vote(request):
     """Record, change, withdraw, or read back this viewer's vote on one answer.
 
-    A thumbs-down may carry a miss explanation (categories and words). Withdrawing keeps the row so the export still has the trail. Anonymous capture is not this path: a viewer with no owner is refused, and the route itself requires a signed-in entry.
+    A thumbs-down may carry a miss explanation (categories and words). An explanation sent on its own
+    is not a vote. Under the row lock it is written only while that downvote still applies, so a thumb
+    that landed first is not set back to down. Withdrawing keeps the row so the export still has the
+    trail. Anonymous capture is not this path: a viewer with no owner is refused, and the route itself
+    requires a signed-in entry.
     """
     scope = scope_for(request.user)
     if not scope.owner_sub:
@@ -235,47 +239,59 @@ def vote(request):
     body = _body(request)
     token = _answer(body, scope.owner_sub)
     key = _answer_key(token)
-    if "vote" not in body:
+    # Send posts categories and words with no vote. A body with neither is the read-back.
+    explaining = "vote" not in body and ("categories" in body or "text" in body)
+    if "vote" not in body and not explaining:
         stored = AnswerVote.objects.filter(owner_sub=scope.owner_sub, answer_key=key).values_list("vote", flat=True).first() or ""
         return JsonResponse({"vote": stored})
-    choice = body.get("vote")
-    if choice not in ("up", "down", ""):
-        return JsonResponse({"error": "A vote is up, down, or withdrawn."}, status=400)
     try:
         categories = feedback_export.clean_categories(body.get("categories"))
         explanation = feedback_export.clean_explanation(body.get("text", ""))
     except feedback_export.ExportRequestError as exc:
         return JsonResponse({"error": str(exc)}, status=400)
-    if (categories or explanation) and choice != "down":
-        return JsonResponse({"error": "Only a thumbs-down carries an explanation."}, status=400)
+    if explaining:
+        if not categories and not explanation:
+            return JsonResponse({"error": "Choose a category or write a few words, or skip."}, status=400)
+        choice = None
+    else:
+        choice = body.get("vote")
+        if choice not in ("up", "down", ""):
+            return JsonResponse({"error": "A vote is up, down, or withdrawn."}, status=400)
+        if (categories or explanation) and choice != "down":
+            return JsonResponse({"error": "Only a thumbs-down carries an explanation."}, status=400)
     alias = router.db_for_write(AnswerVote)
     with transaction.atomic(using=alias):
         row = _lock_answer_vote(scope.owner_sub, key, create=choice in ("up", "down"))
         if row is None:
             return JsonResponse({"vote": ""})
-        if not row.interaction:
-            row.interaction = str(token.get("interaction") or "")
-        history = list(row.history) if isinstance(row.history, list) else []
-        changed = choice != row.vote
-        if changed or categories or explanation:
-            history = _with_stored_vote(row, history)
-            moment = _event_moment(history, row)
-            stamp = feedback_export._stamp(moment)
-            if not row.binding:
-                row.binding = feedback_export.binding_from_token(token, served_at=moment)
-            if changed:
-                history.append({"kind": "vote", "from": row.vote, "vote": choice, "at": stamp})
-                row.vote = choice
-            if categories or explanation:
-                history.append({
-                    "kind": "explanation", "vote": "down", "categories": categories, "text": explanation, "at": stamp,
-                })
-                row.categories = categories
-                row.explanation = explanation
-            row.history = history
-            row.changed_at = moment
-            row.save()
-        stored = row.vote
+        # The thumb request can take this lock first. Applying the explanation then would
+        # vote down again after an upvote or a withdrawal the browser already showed.
+        if explaining and row.vote != "down":
+            stored = row.vote
+        else:
+            if not row.interaction:
+                row.interaction = str(token.get("interaction") or "")
+            history = list(row.history) if isinstance(row.history, list) else []
+            changed = (not explaining) and choice != row.vote
+            if changed or categories or explanation:
+                history = _with_stored_vote(row, history)
+                moment = _event_moment(history, row)
+                stamp = feedback_export._stamp(moment)
+                if not row.binding:
+                    row.binding = feedback_export.binding_from_token(token, served_at=moment)
+                if changed:
+                    history.append({"kind": "vote", "from": row.vote, "vote": choice, "at": stamp})
+                    row.vote = choice
+                if categories or explanation:
+                    history.append({
+                        "kind": "explanation", "vote": "down", "categories": categories, "text": explanation, "at": stamp,
+                    })
+                    row.categories = categories
+                    row.explanation = explanation
+                row.history = history
+                row.changed_at = moment
+                row.save()
+            stored = row.vote
     return JsonResponse({"vote": stored})
 
 

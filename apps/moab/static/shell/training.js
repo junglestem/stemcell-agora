@@ -113,7 +113,8 @@
         }
         const sent = revision;
         if (submit) submit.disabled = true;
-        post({ ...base, vote: "down", categories, text: explanation }).then((data) => {
+        // The miss is not another downvote. A thumb that lands first keeps the vote it stored.
+        post({ ...base, categories, text: explanation }).then((data) => {
           if (submit) submit.disabled = false;
           if (sent !== revision || miss.hidden) return;
           if (!data || data.error) {
@@ -124,8 +125,8 @@
             return;
           }
           closeForm();
-          pressed(article, data.vote || "down");
-          say("Thanks, recorded.", "ok");
+          pressed(article, data.vote || "");
+          say(data.vote ? "Thanks, recorded." : "Vote withdrawn.", "ok");
         });
       });
       const cancel = miss.querySelector(".feedback-cancel");

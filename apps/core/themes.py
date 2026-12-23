@@ -1,7 +1,6 @@
 """The platform theme registry.
 
-One list, in code. The jungleSTEM tenant is offered every theme. Every other tenant is offered the
-curated subset. jungleSTEM itself is on every list and is the fallback: it is not removable.
+One list, in code. Every tenant is offered every theme. jungleSTEM is the fallback: it is not removable.
 The logo entry is not its own theme. It is the jungleSTEM theme with the accent family taken from
 the tenant's uploaded logo. With no logo, that entry is not offered, and a stored logo choice
 resolves to jungleSTEM.
@@ -16,9 +15,9 @@ class ThemeError(ValueError):
 
 FALLBACK = "junglestem"
 LOGO = "logo"
-JUNGLESTEM_SLUG = "junglestem"
 
-# id → label. The logo label is the tenant's, filled in by the caller.
+# id → label, in picker order. The logo label is the tenant's, filled in by the caller.
+# This is the registry. The company picker offers every id in it.
 CATALOG = {
     FALLBACK: "jungleSTEM",
     LOGO: "",
@@ -27,10 +26,8 @@ CATALOG = {
     "kind": "Kind",
 }
 
-# Launch set, in picker order. Logo is omitted for a tenant that has no saved logo.
-FULL = (FALLBACK, LOGO, "signal", "elevation", "kind")
-# Curated subset for every tenant that is not the jungleSTEM tenant.
-CLIENT = (FALLBACK, LOGO, "elevation")
+# Picker order is the registry order. Logo is omitted for a tenant that has no saved logo.
+FULL = tuple(CATALOG)
 
 # Brand, surface, and accent tokens a pack may set. Status and E8c pairs are not in this list.
 COLOR_TOKENS = frozenset({
@@ -78,10 +75,15 @@ SEMANTIC_TOKENS = frozenset({
 
 
 def offer_ids(slug, *, logo_available):
-    """Theme ids this tenant's owner may pick, jungleSTEM first among them when the list is rebuilt."""
-    raw = FULL if slug == JUNGLESTEM_SLUG else CLIENT
+    """Every registry theme this tenant's owner may pick, in picker order.
+
+    `slug` names the tenant being asked. It does not narrow the list: the company page and the
+    logo refresh both render this function, and a second, shorter list is how a pack disappears.
+    The logo entry is omitted only when that tenant has no saved logo palette.
+    """
+    del slug
     chosen = []
-    for theme_id in raw:
+    for theme_id in FULL:
         if theme_id not in CATALOG:
             continue
         if theme_id == LOGO and not logo_available:

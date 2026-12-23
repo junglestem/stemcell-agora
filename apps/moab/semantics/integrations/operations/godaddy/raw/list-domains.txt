@@ -1,0 +1,45 @@
+GET /v1/domains
+Summary: Retrieve a list of Domains for the specified Shopper
+Operation: list
+Documentation: https://developer.godaddy.com/openapi/domains-v1.json
+
+Returns a paginated list of domains owned by the authenticated account. Supports filtering by status and optional inclusion of contacts, nameservers, and authCode in each record.
+
+Parameters:
+- X-Shopper-Id (header, string, optional): Shopper ID which owns the domain. NOTE: This is only required if you are a Reseller managing a domain purchased outside the scope of your reseller account.
+- statuses (query, array, optional): Only include results with `status` value in the specified set
+- statusGroups (query, array, optional): Only include results with `status` value in any of the specified groups
+- limit (query, integer, optional): Maximum number of domains to return
+- marker (query, string, optional): Marker Domain to use as the offset in results
+- includes (query, array, optional): Optional details to be included in the response
+- modifiedDate (query, string, optional): Only include results that have been modified since the specified date
+
+Response 200, application/json:
+Request was successful
+Schema: DomainSummary
+Properties:
+- authCode (string): Authorization code for transferring the Domain
+- contactAdmin (object Contact)
+- contactBilling (object Contact)
+- contactRegistrant (object Contact)
+- contactTech (object Contact)
+- createdAt (string): Date and time when this domain was created
+- deletedAt (string): Date and time when this domain was deleted
+- transferAwayEligibleAt (string): Date and time when this domain is eligible to transfer
+- domain (string): Name of the domain
+- domainId (number): Unique identifier for this Domain
+- expirationProtected (boolean): Whether or not the domain is protected from expiration
+- expires (string): Date and time when this domain will expire
+- exposeWhois (boolean): Whether or not the domain contact details should be shown in the WHOIS
+- holdRegistrar (boolean): Whether or not the domain is on-hold by the registrar
+- locked (boolean): Whether or not the domain is locked to prevent transfers
+- nameServers (array of string): Fully-qualified domain names for DNS servers
+- privacy (boolean): Whether or not the domain has privacy protection
+- registrarCreatedAt (string): Date and time when this domain was created by the registrar
+- renewAuto (boolean): Whether or not the domain is configured to automatically renew
+- renewDeadline (string): Date the domain must renew on
+- renewable (boolean): Whether or not the domain is eligble for renewal based on status
+- status (string): Processing status of the domain - **ACTIVE** — All is well. - **AWAITING*** — System is waiting for the end-user to complete an action. - **CANCELLED*** — Domain has been cancelled, and may or may not be reclaimable. - **CONFISCATED** — Domain has been confiscated, usually for abuse, chargeback, or fraud. - **DISABLED*** — Domain has been disabled. - **EXCLUDED*** — Domain has been excluded from Firehose registration. - **EXPIRED*** — Domain has expired. - **FAILED*** — Domain has failed a required action, and the system is no longer retrying. - **HELD*** — Domain has been placed on hold, and likely requires intervention from Support. - **LOCKED*** — Domain has been locked, and likely requires intervention from Support. - **PARKED*** — Domain has been parked, and likely requires intervention from Support. - **PENDING*** — Domain is working its way through an automated workflow. - **RESERVED*** — Domain is reserved, and likely requires intervention from Support. - **REVERTED** — Domain has been reverted, and likely requires intervention from Support. - **SUSPENDED*** — Domain has been suspended, and likely requires intervention from Support. - **TRANSFERRED*** — Domain has been transferred out. - **UNKNOWN** — Domain is in an unknown state. - **UNLOCKED*** — Domain has been unlocked, and likely requires intervention from Support. - **UNPARKED*** — Domain has been unparked, and likely requires intervention from Support. - **UPDATED*** — Domain ownership has been transferred to another account.
+- transferProtected (boolean): Whether or not the domain is protected from transfer
+
+The collector calls this operation with limit 1000 and, after a full page, marker set to the last domain. It stages each returned object as a domain row.

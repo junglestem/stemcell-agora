@@ -1,0 +1,24 @@
+GET /v1/domains/{domain}/records
+Summary: the collector reads the whole zone
+Operation: the pinned spec names the filtered read recordGet
+Documentation: https://developer.godaddy.com/openapi/domains-v1.json
+
+The collector calls GET /v1/domains/{domain}/records with no type and no name, and stages every object in the returned array.
+The pinned OpenAPI document does not list GET on /v1/domains/{domain}/records. That path is documented as PATCH (recordAdd) and PUT (recordReplace).
+The documented read is GET /v1/domains/{domain}/records/{type}/{name} (recordGet). Its description says the type and name filters are optional. Its path template marks both as required.
+recordGet summary: List DNS records for a domain
+Returns DNS records for the domain. Optionally filter by record type and name. Returns an array of DNSRecord objects.
+
+Response of recordGet, application/json: array of DNSRecord.
+DNSRecord properties:
+- data (string)
+- name (string)
+- port (integer): Service port (SRV only)
+- priority (integer): Record priority (MX and SRV only)
+- protocol (string): Service protocol (SRV only)
+- service (string): Service type (SRV only)
+- ttl (integer)
+- type (string enum=['A', 'AAAA', 'CAA', 'CNAME', 'MX', 'NS', 'SOA', 'SRV', 'TXT'])
+- weight (integer): Record weight (SRV only)
+
+The read catalog projects name, type, data, and ttl from each staged object. port, priority, protocol, service, and weight are staged on the payload and are not projected.

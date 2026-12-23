@@ -1,14 +1,17 @@
 # Integration packs
 
-One directory per prepared integration. The GitHub pack is the pattern. A later pack is the same shape and needs no new emitter code, as long as its datasets are the read catalog in `apps/moab/read_models/staged.py`.
+One directory per prepared integration. The GitHub pack is the pattern. A later pack keeps that wiki shape, and its datasets are the read catalog in `apps/moab/read_models/staged.py`. `emit_ossie` finds the pack in the flat folder or under its department.
 
 ```
-integrations/<integration>/
+integrations/<integration>/                         GitHub and Analytics, until the #343 retrofit
+integrations/<department>/<integration>/            a pack prepared after the Fluid Contextual Ontology amendment
   raw/PIN.txt          vendor docs pin: source URL, version, date
   raw/*.txt            that version's vendor documentation, text only
   wiki/index.md        what this pack is, and anything staged but not in the read catalog
   wiki/<dataset>.md    one page per read-catalog dataset
 ```
+
+The department folder is the Mecro home (`operations`, `finance`). The integration folder is the Micro pack. A term two Micro packs in one department both stage is defined once under `<department>/terms/` and the pack pages reference that file. A term a wider layer already defines is not given a second definition here. GitHub and Analytics stay in the flat folders until issue #343 moves them.
 
 `emit_ossie <integration>` compiles the wiki into Apache Ossie YAML. The YAML is not stored. The wiki is the source of the descriptions, the preferred labels, the synonyms, and any broader, narrower, or alignment line the page states. The read catalog is the check that every dataset and field is one this codebase stages. A missing dataset page, a page for a dataset the catalog does not have, a field the catalog does not project, or a term with no preferred label fails the command.
 

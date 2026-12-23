@@ -28,11 +28,28 @@ def _skos(node):
     return blocks[0]["data"] if len(blocks) == 1 else None
 
 
+def _alignment_blocks(node):
+    return [block for block in node["nonportable_extensions"] if block["vendor_name"] != "SKOS"]
+
+
 def _alignment(node):
-    blocks = [block for block in node["nonportable_extensions"] if block["vendor_name"] == "Schema.org"]
+    blocks = _alignment_blocks(node)
     if not blocks:
         return ""
     return blocks[0]["data"]["term"]
+
+
+def _vendor(node):
+    blocks = _alignment_blocks(node)
+    if not blocks:
+        return ""
+    return blocks[0]["vendor_name"]
+
+
+def _alignment_vendor(alignment):
+    if alignment.startswith("https://spec.edmcouncil.org/fibo/"):
+        return "FIBO"
+    return "Schema.org"
 
 
 class OssieEmitterTests(SimpleTestCase):
@@ -164,6 +181,77 @@ class OssieEmitterTests(SimpleTestCase):
         problems = coverage_problems(set(REGISTRY) | {"brand_new"})
         self.assertIn("brand_new: no pack and no gap-list row", problems)
 
+    def test_department_packs_map_onto_the_read_catalog(self):
+        homes = {
+            "godaddy": INTEGRATIONS / "operations" / "godaddy",
+            "homeassistant": INTEGRATIONS / "operations" / "homeassistant",
+            "porkbun": INTEGRATIONS / "operations" / "porkbun",
+            "plaid": INTEGRATIONS / "finance" / "plaid",
+        }
+        broader = {
+            ("godaddy", "domain"): ["registered domain"],
+            ("godaddy", "dns_record"): ["DNS record"],
+            ("porkbun", "domain"): ["registered domain"],
+            ("porkbun", "dns_record"): ["DNS record"],
+        }
+        dataset_alignment = {
+            ("plaid", "account"): "https://spec.edmcouncil.org/fibo/ontology/FBC/ProductsAndServices/ClientsAndAccounts/Account",
+            ("plaid", "transaction"): "https://spec.edmcouncil.org/fibo/ontology/FBC/ProductsAndServices/ClientsAndAccounts/IndividualTransaction",
+            ("homeassistant", "state"): "https://schema.org/PropertyValue",
+        }
+        plaid_fields = {
+            ("plaid", "account", "current"): "https://spec.edmcouncil.org/fibo/ontology/FBC/ProductsAndServices/ClientsAndAccounts/Balance",
+            ("plaid", "account", "available"): "https://spec.edmcouncil.org/fibo/ontology/FBC/ProductsAndServices/ClientsAndAccounts/Balance",
+            ("plaid", "account", "currency"): "https://spec.edmcouncil.org/fibo/ontology/FND/Accounting/CurrencyAmount/CurrencyIdentifier",
+            ("plaid", "transaction", "amount"): "https://spec.edmcouncil.org/fibo/ontology/FND/Accounting/CurrencyAmount/MonetaryAmount",
+            ("plaid", "transaction", "currency"): "https://spec.edmcouncil.org/fibo/ontology/FND/Accounting/CurrencyAmount/CurrencyIdentifier",
+        }
+        prepared = ossie.prepared_packs()
+        self.assertEqual(ossie.locate_pack("github"), INTEGRATIONS / "github")
+        self.assertEqual(ossie.locate_pack("analytics"), INTEGRATIONS / "analytics")
+        self.assertNotIn("operations", prepared)
+        self.assertNotIn("finance", prepared)
+        self.assertTrue((INTEGRATIONS / "operations" / "terms" / "registered-domain.md").is_file())
+        self.assertTrue((INTEGRATIONS / "operations" / "terms" / "dns-record.md").is_file())
+        self.assertFalse((INTEGRATIONS / "finance" / "terms").exists())
+        for name, home in homes.items():
+            self.assertIn(name, prepared)
+            self.assertEqual(ossie.locate_pack(name), home)
+            pin = (home / "raw" / "PIN.txt").read_text()
+            self.assertIn("API version:", pin)
+            document = loads(emit(name))
+            info = catalog(name)
+            self.assertEqual(document["name"], name)
+            self.assertEqual([item["name"] for item in document["datasets"]], list(info))
+            index = (home / "wiki" / "index.md").read_text()
+            self.assertIn("Bottom-up", index)
+            self.assertIn("Top-down", index)
+            for dataset in document["datasets"]:
+                expected = info[dataset["name"]]
+                page = (home / "wiki" / f"{dataset['name']}.md").read_text()
+                self.assertEqual(dataset["source"], f"staged.{name}.{expected['dataset']}")
+                self.assertEqual(dataset["primary_key"], ["source_record"])
+                self._term_matches(dataset, page, _alignment(dataset))
+                self.assertEqual(_skos(dataset).get("broader"), broader.get((name, dataset["name"])))
+                self.assertNotIn("narrower", _skos(dataset))
+                pinned = dataset_alignment.get((name, dataset["name"]), "")
+                if pinned:
+                    self.assertEqual(_alignment(dataset), pinned)
+                    self.assertEqual(_vendor(dataset), "FIBO" if name == "plaid" else "Schema.org")
+                got = {field["name"]: field for field in dataset["fields"]}
+                self.assertEqual(list(got), list(expected["fields"]))
+                for field_name, (datatype, path) in expected["fields"].items():
+                    field = got[field_name]
+                    self.assertEqual(field["datatype"], datatype)
+                    self.assertEqual(field["expression"], {"sql": path})
+                    self._term_matches(field, page, _alignment(field))
+                    self.assertNotIn("broader", _skos(field))
+                    self.assertNotIn("narrower", _skos(field))
+                    fibo = plaid_fields.get((name, dataset["name"], field_name), "")
+                    if fibo:
+                        self.assertEqual(_alignment(field), fibo)
+                        self.assertEqual(_vendor(field), "FIBO")
+
     def test_a_pack_outside_the_registry_fails_coverage(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp) / "integrations"
@@ -197,9 +285,10 @@ class OssieEmitterTests(SimpleTestCase):
         self.assertEqual(_alignment(node), alignment)
         if alignment:
             self.assertIn(alignment, page)
+            self.assertEqual(_vendor(node), _alignment_vendor(alignment))
             self.assertEqual(
                 [block["vendor_name"] for block in node["nonportable_extensions"]],
-                ["SKOS", "Schema.org"],
+                ["SKOS", _alignment_vendor(alignment)],
             )
         else:
             self.assertEqual([block["vendor_name"] for block in node["nonportable_extensions"]], ["SKOS"])

@@ -1,7 +1,10 @@
 """Compile one integration pack's wiki into Apache Ossie YAML.
 
-The wiki under ``integrations/<integration>/wiki`` is the source of descriptions, preferred labels, synonyms, and any
-broader or narrower relation or standard-term alignment the page states. The read catalog
+The wiki for a pack is the source of descriptions, preferred labels, synonyms, and any
+broader or narrower relation or standard-term alignment the page states. A pack prepared with the
+GitHub and Analytics pilots sits at ``integrations/<integration>/wiki``. A pack prepared after the
+Fluid Contextual Ontology amendment sits in its department folder,
+``integrations/<department>/<integration>/wiki``. The read catalog
 (``apps.moab.read_models.staged.SURFACES``) is the check that every emitted dataset and field is one this codebase
 stages. The YAML is an export, produced when asked, and is not a second copy to maintain.
 
@@ -82,11 +85,39 @@ def catalog(integration: str) -> dict[str, dict]:
     return found
 
 
-def prepared_packs(root: Path | None = None) -> tuple[str, ...]:
+def pack_directories(root: Path | None = None) -> tuple[Path, ...]:
+    """Every pack directory: a folder whose ``wiki/index.md`` exists, at the root or under a department."""
     root = root or INTEGRATIONS
-    return tuple(sorted(
-        path.name for path in root.iterdir() if path.is_dir() and (path / "wiki" / "index.md").is_file()
-    ))
+    if not root.is_dir():
+        return ()
+    found = []
+    for path in sorted(root.rglob("index.md")):
+        if path.parent.name != "wiki":
+            continue
+        pack = path.parent.parent
+        if pack == root:
+            continue
+        found.append(pack)
+    return tuple(found)
+
+
+def prepared_packs(root: Path | None = None) -> tuple[str, ...]:
+    names = [path.name for path in pack_directories(root)]
+    repeated = sorted({name for name in names if names.count(name) > 1})
+    if repeated:
+        raise OssieError([f"{name}: more than one pack directory" for name in repeated])
+    return tuple(sorted(names))
+
+
+def locate_pack(integration: str, root: Path | None = None) -> Path:
+    """The one pack directory for an integration key. A missing pack returns the flat path emit already rejects."""
+    root = root or INTEGRATIONS
+    matches = [path for path in pack_directories(root) if path.name == integration]
+    if len(matches) > 1:
+        raise OssieError([f"{integration}: more than one pack directory"])
+    if len(matches) == 1:
+        return matches[0]
+    return root / integration
 
 
 def gaps(path: Path | None = None) -> tuple[Gap, ...]:
@@ -122,8 +153,8 @@ def gaps(path: Path | None = None) -> tuple[Gap, ...]:
 
 def coverage_problems(registry_keys) -> list[str]:
     """A staged integration with neither a pack nor a gap-list row, or a row that names nothing staged."""
-    prepared = set(prepared_packs())
     try:
+        prepared = set(prepared_packs())
         covered = {gap.integration for gap in gaps()}
     except OssieError as exc:
         return exc.problems
@@ -146,7 +177,7 @@ def emit(integration: str, pack_dir: Path | None = None) -> str:
     if not isinstance(integration, str) or not _NAME.match(integration):
         raise OssieError([f"{integration!r}: not an integration key"])
     fields = catalog(integration)
-    root = Path(pack_dir) if pack_dir is not None else INTEGRATIONS / integration
+    root = Path(pack_dir) if pack_dir is not None else locate_pack(integration)
     problems = []
     pin = root / "raw" / "PIN.txt"
     if not pin.is_file() or "API version:" not in pin.read_text():
@@ -218,6 +249,12 @@ def _context(term, notes):
     return context
 
 
+def _alignment_vendor(alignment):
+    if alignment.startswith("https://spec.edmcouncil.org/fibo/"):
+        return "FIBO"
+    return "Schema.org"
+
+
 def _extensions(term):
     data = {"prefLabel": term.preferred, "altLabel": list(term.synonyms)}
     if term.broader:
@@ -226,7 +263,7 @@ def _extensions(term):
         data["narrower"] = list(term.narrower)
     blocks = [{"vendor_name": "SKOS", "data": data}]
     if term.alignment:
-        blocks.append({"vendor_name": "Schema.org", "data": {"term": term.alignment}})
+        blocks.append({"vendor_name": _alignment_vendor(term.alignment), "data": {"term": term.alignment}})
     return blocks
 
 

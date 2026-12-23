@@ -1,0 +1,19 @@
+Integration: plaid
+Vendor: Plaid
+API version: 2020-09-14
+Pinned: 2026-12-23
+Source: Plaid OpenAPI description 2020-09-14.yml
+Source URL: https://github.com/plaid/plaid-openapi/blob/549cec41d1c6709afeb3491abc666144387eef8c/2020-09-14.yml
+Source commit: 549cec41d1c6709afeb3491abc666144387eef8c
+Source commit date: 2026-12-18T20:17:44Z
+Info version: 2020-09-14_1.851.3
+Info title: The Plaid API
+SHA-256: bd162695493dc8faf3a020229ae4c683c10ddc471f706d026a1b1e8d1c158c8b
+License: not declared in the OpenAPI info object
+
+The collector sends Plaid-Version: 2020-09-14 and calls only the sandbox host. A re-pin replaces this directory wholesale. One version only.
+
+Each file is a text extract of one POST the collector calls. Response examples are omitted. Nested objects the read catalog projects are expanded one level. The wiki, not these files, says which of these fields the collector stages.
+
+- accounts-get.txt — POST /accounts/get
+- transactions-sync.txt — POST /transactions/sync

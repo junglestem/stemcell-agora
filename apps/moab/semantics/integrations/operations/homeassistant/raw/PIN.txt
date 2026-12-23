@@ -1,0 +1,17 @@
+Integration: homeassistant
+Vendor: Home Assistant
+API version: REST (no version header; the poller does not send one)
+Pinned: 2026-12-23
+Source: Home Assistant developer REST API page
+Source URL: https://github.com/home-assistant/developers.home-assistant/blob/c07cedb1ec0dcce7a936ff7608d4223c73a76934/docs/api/rest.md
+Source commit: c07cedb1ec0dcce7a936ff7608d4223c73a76934
+Source commit date: 2026-08-19T17:50:05Z
+SHA-256: 926e880ac7c29597981580fc5a3bce36a5625b9cb83f475b70080a8d387b8333
+License: the developers.home-assistant repository does not declare an SPDX license
+
+The collector reads GET /api/config and GET /api/states on the configured Home Assistant URL. A re-pin replaces this directory wholesale. One version only.
+
+Each file is a text extract of one GET the collector calls. The single-entity example is included only because it names attributes.friendly_name. The wiki, not these files, says which fields the collector stages.
+
+- get-config.txt — GET /api/config
+- get-states.txt — GET /api/states

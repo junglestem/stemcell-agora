@@ -772,37 +772,100 @@ class SchedulerTests(TestCase):
         dispatch_due(connection, now=self.now, environ={"SQUARE_ACCESS_TOKEN": "square-token-value"}, transport=_Transport(_square_handler))
         self._assert_square_rows_stay_on_their_node(domain, node_id)
 
-    def test_unifi_stages_client_and_device_when_the_binding_says_default(self):
+    def test_unifi_stages_the_missing_tranche_when_the_binding_says_default(self):
+        """Binding stays the classic name. Integration rows use the site UUID. Classic rows use ``default``."""
         site_id = "88f7af54-98f8-306a-a1c7-c9349722b1f6"
         device_id = "22222222-2222-2222-2222-222222222222"
+        offline_id = "33333333-3333-3333-3333-333333333333"
         client_id = "44444444-4444-4444-4444-444444444444"
         self._enable("unifi_home", {"site": ["default"]}, {"UNIFI_HOME_URL": "https://unifi.example.test"})
 
         def transport(method, url, **kwargs):
-            if url.endswith("/v1/sites"):
-                body = {"data": [{
-                    "id": site_id, "name": "Default", "internalReference": "default",
-                }], "totalCount": 1}
-            elif url.endswith("/devices"):
-                body = {"data": [{"id": device_id, "name": "Hall", "state": "online"}], "totalCount": 1}
-            elif url.endswith("/clients"):
-                body = {"data": [{"id": client_id, "name": "Phone", "type": "WIRELESS"}], "totalCount": 1}
-            elif url.endswith("/statistics/latest"):
-                body = {"uptimeSec": 9}
+            if url.endswith("/api/login"):
+                return Response(200, json.dumps({"meta": {"rc": "ok"}}), cookies={"unifises": "session-secret"})
+            if url.endswith("/logout"):
+                return Response(200, "{}")
+            if "/proxy/network/integration/" in url:
+                if url.endswith("/v1/sites"):
+                    body = {"data": [{
+                        "id": site_id, "name": "Default", "internalReference": "default",
+                    }], "totalCount": 1}
+                elif url.endswith("/devices"):
+                    body = {"data": [
+                        {"id": device_id, "name": "Hall", "state": "online"},
+                        {"id": offline_id, "name": "Closet", "state": "offline"},
+                    ], "totalCount": 2}
+                elif url.endswith("/clients"):
+                    body = {"data": [{"id": client_id, "name": "Phone", "type": "WIRELESS"}], "totalCount": 1}
+                elif url.endswith("/statistics/latest"):
+                    body = {"uptimeSec": 9 if device_id in url else 0}
+                else:
+                    body = {
+                        "id": device_id if device_id in url else offline_id,
+                        "name": "Hall" if device_id in url else "Closet",
+                        "firmwareVersion": "1.2.3",
+                    }
+                return Response(200, json.dumps(body))
+            if url.endswith("/api/self/sites"):
+                data = [{"name": "default", "desc": "Home"}]
+            elif url.endswith("/stat/device-basic"):
+                data = [{"_id": "basic-1", "name": "Hall", "model": "U6", "type": "uap"}]
+            elif url.endswith("/stat/alluser"):
+                data = [{"_id": "known-1", "name": "Phone", "hostname": "phone", "first_seen": 1, "last_seen": 2}]
+            elif url.endswith("/list/alarm"):
+                data = [{"_id": "alarm-1", "key": "EVT_AP_Restarted", "msg": "Access point restarted", "time": 3, "archived": False}]
+            elif url.endswith("/rest/account"):
+                data = [{"_id": "acct", "name": "wifi", "password": "radius-password-value"}]
+            elif url.endswith("/rest/radiusprofile"):
+                data = [{"_id": "rad", "name": "Default", "x_secret": "radius-shared-secret"}]
             else:
-                body = {"id": device_id, "name": "Hall", "firmwareVersion": "1.2.3"}
-            return Response(200, json.dumps(body))
+                data = [{"_id": "1", "name": "row"}]
+            return Response(200, json.dumps({"meta": {"rc": "ok"}, "data": data}))
 
-        dispatch_due(connection, now=self.now, environ={"UNIFI_HOME_API_KEY": "fixture-key"}, transport=transport)
+        dispatch_due(connection, now=self.now, environ={
+            "UNIFI_HOME_API_KEY": "fixture-key",
+            "UNIFI_HOME_USERNAME": "admin",
+            "UNIFI_HOME_PASSWORD": "pw",
+        }, transport=transport)
         with connection.cursor() as cursor:
+            cursor.execute(
+                "SELECT target_scope::text FROM collector_integration WHERE integration_key = 'unifi_home'",
+            )
+            self.assertEqual(json.loads(cursor.fetchone()[0]), {"site": ["default"]})
             cursor.execute("""
                 SELECT e.dataset, f.source_record
                 FROM facts_fact f JOIN facts_endpoint e ON e.id = f.endpoint_id
                 WHERE e.integration_key = 'unifi_home' AND f.state = 'settled'
             """)
             rows = set(cursor.fetchall())
-        self.assertIn(("client", f"{site_id}:{client_id}"), rows)
-        self.assertIn(("device", f"{site_id}:{device_id}"), rows)
+            cursor.execute("""
+                SELECT payload::text FROM facts_fact f
+                JOIN facts_endpoint e ON e.id = f.endpoint_id
+                WHERE e.integration_key = 'unifi_home' AND e.dataset = 'rest_account' AND f.state = 'settled'
+            """)
+            account = cursor.fetchone()[0]
+        for dataset, source in (
+            ("client", f"{site_id}:{client_id}"),
+            ("device", f"{site_id}:{device_id}"),
+            ("device", f"{site_id}:{offline_id}"),
+            ("device_detail", f"{site_id}:{device_id}"),
+            ("device_detail", f"{site_id}:{offline_id}"),
+            ("device_statistics", f"{site_id}:{device_id}"),
+            ("device_statistics", f"{site_id}:{offline_id}"),
+            ("stat_device-basic", "default:basic-1"),
+            ("stat_alluser", "default:known-1"),
+            ("list_alarm", "default:alarm-1"),
+            ("rest_account", "default:acct"),
+            ("rest_radiusprofile", "default:rad"),
+        ):
+            self.assertIn((dataset, source), rows)
+        self.assertIn("wifi", account)
+        self.assertIn('"present": true', account)
+        self.assertNotIn("radius-password-value", account)
+        stored = self._stored_text()
+        self.assertNotIn("radius-password-value", stored)
+        self.assertNotIn("radius-shared-secret", stored)
+        self.assertNotIn("session-secret", stored)
 
     def test_square_drops_a_declared_site_that_disagrees_with_the_payload(self):
         node_id, domain = self._enable("square", {}, {"SQUARE_ENVIRONMENT": "sandbox"})

@@ -6,11 +6,14 @@ same site by a UUID (``internalReference`` holds the classic name, ``name`` is t
 Matching the label and then stamping the UUID dropped client and device rows before they became
 endpoints. The record's site is the identity this call put in the path.
 
-``WITHHELD`` stays unrequested. Those paths return passwords, shared secrets, or administrator
-accounts, which is the recorded reason they are not staged. Wi-Fi passphrases and similar keys on
-the paths that are staged are redacted when the fact is written. A failure of one dataset does not
-drop the other reads from that cycle. Session cookies are kept for the persistence guard and are
-not staged.
+Device statistics are requested for every device the list returns, including a device
+whose state is offline, updating, or absent. A non-success response is a failed
+``device_statistics`` row, and a success response is staged. Account, settings, and
+administrator paths are requested with the other classic reads. The wide-gate amendment
+on #286 and the audit on #289 require those paths to be staged. Secret-named fields on
+those payloads are redacted when the fact is written. A failure of one dataset does not
+drop the other reads from that cycle. Session cookies are kept for the persistence guard
+and are not staged.
 """
 from apps.commondata.collector.errors import NotConfigured, PollError, propagate_throttle
 from apps.commondata.collector.http import status_error
@@ -68,15 +71,9 @@ CLASSIC_READS = (
     "/api/s/{site}/list/extension", "/api/s/{site}/rest/usergroup",
     "/api/s/{site}/stat/voucher", "/api/s/{site}/stat/payment",
     "/api/s/{site}/stat/fwupdate/latest-version",
+    "/api/s/{site}/rest/account", "/api/s/{site}/rest/hotspotop", "/api/s/{site}/rest/radiusprofile",
+    "/api/s/{site}/get/setting", "/api/stat/admin", "/api/s/{site}/self",
 )
-WITHHELD = {
-    "/api/s/{site}/rest/account": "RADIUS user accounts, with their passwords",
-    "/api/s/{site}/rest/hotspotop": "hotspot operator accounts, with their passwords",
-    "/api/s/{site}/rest/radiusprofile": "RADIUS server profiles, with their shared secrets",
-    "/api/s/{site}/get/setting": "every site setting, which includes the management, VPN and Wi-Fi secrets",
-    "/api/stat/admin": "the controller's administrator accounts and their email addresses",
-    "/api/s/{site}/self": "the signed-in administrator's own account",
-}
 CLASSIC_ENDPOINTS = CLASSIC_BASE + CLASSIC_SURFACE + CLASSIC_READS
 
 
@@ -167,8 +164,6 @@ def _api_key(http, root, api_key, verify):
                 ))
             else:
                 records.append(Record(DEVICE_DETAIL, f"{site_id}:{device_id}", detail, scope=scope))
-            if str(device.get("state") or "").lower() != "online":
-                continue
             try:
                 latest = _api_get(
                     http, base, headers, verify, "/v1/sites/{site}/devices/{device}/statistics/latest",
@@ -312,7 +307,7 @@ def _api_get(http, base, headers, verify, template, params=None, **parts):
 
 
 def _classic_get(http, root, headers, cookies, verify, template, **parts):
-    if template in WITHHELD or template not in CLASSIC_ENDPOINTS:
+    if template not in CLASSIC_ENDPOINTS:
         raise PollError("refused_path")
     path = template.format(**{key: segment(value, SITE_REF) for key, value in parts.items()})
     response = http.request("GET", root + path, headers=headers, cookies=cookies, verify=verify)

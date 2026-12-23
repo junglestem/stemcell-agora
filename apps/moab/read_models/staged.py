@@ -156,6 +156,12 @@ PROJECTIONS = {
         "voucher": ("stat_voucher", "id:_id status duration:i"),
         "payment": ("stat_payment", "id:_id status amount:n currency"),
         "firmware_update": ("stat_fwupdate_latest-version", "model version"),
+        "radius_user": ("rest_account", "id:_id name vlan:i"),
+        "hotspot_operator": ("rest_hotspotop", "id:_id name"),
+        "radius_profile": ("rest_radiusprofile", "id:_id name"),
+        "site_setting": ("get_setting", "key"),
+        "administrator": ("stat_admin", "id:_id name email"),
+        "signed_in_account": ("self", "id:_id name email"),
         **{
             f"{period}_{entity}_report": (f"stat_report_{dataset_period}.{suffix}", "time:i bytes:n tx_bytes:n rx_bytes:n")
             for period, dataset_period in (("five_minute", "5minutes"), ("hourly", "hourly"), ("daily", "daily"), ("monthly", "monthly"))

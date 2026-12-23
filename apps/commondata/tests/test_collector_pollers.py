@@ -1297,7 +1297,11 @@ class PorkbunTests(SimpleTestCase):
 
 
 class UniFiTests(SimpleTestCase):
-    def test_api_key_mode_stages_clients_and_skips_offline_statistics(self):
+    def test_api_key_mode_reads_statistics_for_every_device_state(self):
+        """Offline and updating devices are asked. A 404 is a failed row. A 200 is staged."""
+        offline = "33333333-3333-3333-3333-333333333333"
+        updating = "55555555-5555-5555-5555-555555555555"
+
         def handler(method, url, kwargs):
             self.assertNotIn("X-API-Key", json.dumps({key: value for key, value in kwargs.items() if key != "headers"}))
             if url.endswith("/v1/sites"):
@@ -1305,23 +1309,40 @@ class UniFiTests(SimpleTestCase):
             if url.endswith("/devices"):
                 return 200, {"data": [
                     {"id": DEVICE, "name": "switch", "state": "online"},
-                    {"id": "33333333-3333-3333-3333-333333333333", "name": "ap", "state": "offline"},
-                ], "totalCount": 2}, None
+                    {"id": offline, "name": "ap", "state": "offline"},
+                    {"id": updating, "name": "bridge", "state": "updating"},
+                ], "totalCount": 3}, None
             if url.endswith("/clients"):
                 return 200, {"data": [{"id": "44444444-4444-4444-4444-444444444444", "name": "phone"}], "totalCount": 1}, None
             if url.endswith("/statistics/latest"):
-                self.assertIn(DEVICE, url)
-                self.assertNotIn("33333333", url)
-                return 200, {"uptimeSec": 5}, None
+                if offline in url:
+                    return 404, {"error": "unavailable"}, None
+                return 200, {"uptimeSec": 5 if DEVICE in url else 1}, None
             return 200, {"firmwareVersion": "1.2.3"}, None
 
         outcome, calls = run(
             unifi_home.poll, {"UNIFI_HOME_API_KEY": "key"}, {"UNIFI_HOME_URL": "https://unifi.example.test"}, handler,
             target_scope={"site": SITE},
         )
+        statistic_urls = [url for url in urls(calls) if url.endswith("/statistics/latest")]
+        self.assertEqual(sorted(statistic_urls), sorted(
+            f"https://unifi.example.test/proxy/network/integration/v1/sites/{SITE}/devices/{device}/statistics/latest"
+            for device in (DEVICE, offline, updating)
+        ))
         self.assertTrue(any(record.dataset == "client" and record.payload["name"] == "phone" for record in outcome.records))
-        self.assertEqual(sum(url.endswith("/statistics/latest") for url in urls(calls)), 1)
-        self.assertFalse(any(path.split("{site}")[-1] in url for path in unifi_home.WITHHELD for url in urls(calls)))
+        settled = {
+            record.source_record: record.payload
+            for record in outcome.records
+            if record.dataset == "device_statistics" and record.state == "settled"
+        }
+        self.assertEqual(settled[f"{SITE}:{DEVICE}"]["uptimeSec"], 5)
+        self.assertEqual(settled[f"{SITE}:{updating}"]["uptimeSec"], 1)
+        failed = next(
+            record for record in outcome.records
+            if record.dataset == "device_statistics" and record.source_record == f"{SITE}:{offline}"
+        )
+        self.assertEqual(failed.state, "failed")
+        self.assertEqual(failed.error_class, "HTTP_404")
 
     def test_classic_mode_isolates_a_dataset_failure_and_drops_the_session(self):
         def handler(method, url, kwargs):
@@ -1334,6 +1355,10 @@ class UniFiTests(SimpleTestCase):
                 return 500, {}, None
             if url.endswith("/api/self/sites"):
                 return 200, {"meta": {"rc": "ok"}, "data": [{"name": "default", "desc": "Home"}]}, None
+            if url.endswith("/rest/account"):
+                return 200, {"meta": {"rc": "ok"}, "data": [{"_id": "acct", "name": "wifi", "password": "radius-password-value"}]}, None
+            if url.endswith("/rest/radiusprofile"):
+                return 200, {"meta": {"rc": "ok"}, "data": [{"_id": "rad", "name": "Default", "x_secret": "radius-shared-secret"}]}, None
             return 200, {"meta": {"rc": "ok"}, "data": [{"_id": "1", "name": "row"}]}, None
 
         outcome, calls = run(unifi_home.poll, {
@@ -1345,12 +1370,19 @@ class UniFiTests(SimpleTestCase):
         self.assertTrue(any(url.endswith("/logout") for url in urls(calls)))
         self.assertNotIn("session-secret", json.dumps([record.payload for record in outcome.records if record.payload]))
         self.assertIn("session-secret", outcome.secrets)
-        for template in unifi_home.WITHHELD:
-            tail = template.split("{site}")[-1]
-            if "{site}" in template:
-                self.assertFalse(any("/api/s/" in url and url.split("?")[0].endswith(tail) for url in urls(calls)))
-            else:
-                self.assertFalse(any(template in url.split("?")[0] for url in urls(calls)))
+        requested = [url.split("?")[0] for url in urls(calls)]
+        for tail in (
+            "/rest/account", "/rest/hotspotop", "/rest/radiusprofile", "/get/setting", "/self",
+        ):
+            self.assertTrue(any(url.endswith(f"/api/s/default{tail}") for url in requested), tail)
+        self.assertTrue(any(url.endswith("/api/stat/admin") for url in requested))
+        account = next(record for record in outcome.records if record.dataset == "rest_account" and record.state == "settled")
+        self.assertEqual(account.payload["password"], "radius-password-value")
+        self.assertEqual(account.scope, {"site": "default"})
+        profile = next(record for record in outcome.records if record.dataset == "rest_radiusprofile" and record.state == "settled")
+        self.assertEqual(profile.payload["x_secret"], "radius-shared-secret")
+        for dataset in ("rest_hotspotop", "get_setting", "stat_admin", "self"):
+            self.assertTrue(any(record.dataset == dataset and record.state == "settled" for record in outcome.records), dataset)
 
     def test_the_default_label_does_not_drop_the_integration_api_site(self):
         """Live binding is the classic name. The integration API's id is a UUID and its name is the display label."""

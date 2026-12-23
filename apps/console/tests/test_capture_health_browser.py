@@ -325,7 +325,7 @@ class CaptureHealthBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
             sidecar = page.locator("dialog.shell-detail")
             back = sidecar.get_by_role("button", name="Back to integrations")
             unifi = page.locator("#unifi_home")
-            unifi.get_by_role("link", name="UniFi Home").click()
+            unifi.get_by_role("link", name="UniFi").click()
             expect(sidecar).to_be_visible()
             expect(sidecar.locator('[name="UNIFI_HOME_API_KEY"]')).to_be_visible()
             expect(sidecar.get_by_role("button", name="Save")).to_be_visible()

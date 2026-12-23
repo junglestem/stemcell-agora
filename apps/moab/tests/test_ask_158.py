@@ -911,7 +911,7 @@ class AskReadTests(TestCase):
         self.assertEqual(dataset["source"]["outcome"], "matched")
 
     def test_scope_read_failure_names_each_selected_integration(self):
-        for key, name in (("homeassistant", "Home Assistant"), ("unifi_home", "UniFi Home"),
+        for key, name in (("homeassistant", "Home Assistant"), ("unifi_home", "UniFi"),
                           ("github", "GitHub")):
             with self.subTest(key=key), patch("apps.moab.query_views.scope_for", side_effect=RuntimeError):
                 response = self._ask("Show online devices", key, {})

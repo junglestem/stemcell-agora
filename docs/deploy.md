@@ -137,15 +137,25 @@ The command uses the `agora_collector` database alias, checks the configured san
 
 Auto-tune and a first enable only mark the integration due. `manage.py run_model_bakeoff` runs one due battery. It uses the web database layout: `agora_app` for the deployment owner and the assisted profile, `moab_ro` for staged reads, plus `COMPOSER_API_KEY` and `COMPOSER_MODEL` on `agora-web`. The collector worker does not run the battery. Its login cannot read the owner, and its default database is the dummy connection. Tune columns are written by `agora_app` only.
 
-jungleSTEM's running services are updated by Render's GitHub integration. Those deploys restart `agora-web`, `agora-collector`, and `agora-relay`. They do not run `tools/render/release.py`. This deployment does not have a separate bakeoff cron. The web process runs one tune a minute after gunicorn loads (`apps/moab/bakeoff_loop.py`). Two workers share the command's advisory lock, so one battery runs at a time. The loop uses the composer settings and the staged reader already on that web process.
+jungleSTEM's running services are updated by Render's GitHub integration. Those deploys restart `agora-web`, `agora-collector`, and `agora-relay`. They do not run `tools/render/release.py`, and web's `migrate --check` does not apply schema. This deployment does not have a separate bakeoff cron. After the migration below, the web process runs one tune a minute after gunicorn loads (`apps/moab/bakeoff_loop.py`). Two workers share the command's advisory lock, so one battery runs at a time. The loop uses the composer settings and the staged reader already on that web process.
 
-The web pre-deploy and the web start command run `migrate --check --database agora_app`. That check does not apply migrations. It refuses to start while 0019 or 0020 are unapplied. Before the web rollout, run the existing migration job on the migration base. That base's `DATABASE_URL` is the `agora_migrate` login, and the job is:
+### Operator sequence before the web deploy
+
+Hold the `agora-web` deploy of a commit until the migration job for that same commit has succeeded. The job runs from the release artifact on `agora-migration-base`, as `agora_migrate`. `DATABASE_URL` on that base is the `agora_migrate` login. Do not run the job on `agora-web`, and do not run it as `agora_app`. `agora_app` cannot apply the schema.
+
+1. Deploy the release commit to `agora-migration-base` and wait until that deploy is live. Its build writes `RENDER_GIT_COMMIT` to `.migration-build-sha`. That file is how the job checks it is running this commit's artifact, not an older build of the base. The base's auto-deploy is off, so this is a manual deploy of that commit.
+
+2. Start a one-off job on `agora-migration-base`. The job inherits that build and the base's `DATABASE_URL`. Its start command is:
 
 ```sh
-python manage.py migrate_agora
+test "$(cat .migration-build-sha)" = '<release sha>' && python manage.py migrate_agora
 ```
 
-The job takes the migration lock, applies the migrations (including 0019 and 0020), and checks the grants. Start the web rollout only after the job succeeds. `migrate --check` then passes and gunicorn starts the loop. Release Agora runs this same job, then deploys web. The GitHub path does not run Release Agora, so the same `migrate_agora` job has to succeed before that web deploy. `agora_app` cannot apply the schema.
+Replace `<release sha>` with the 40-character commit that web will deploy. Release Agora runs this same command (`tools/render/release.py`). The test fails closed when the artifact is a different commit, before `migrate_agora`. The job then takes the migration lock, applies the migrations (including 0019 and 0020), and checks the grants. Wait until the one-off job succeeds.
+
+3. Deploy that same commit to `agora-web` only after the job succeeds. Web pre-deploy and the web start command run `migrate --check --database agora_app`. That check does not apply migrations. It passes once 0019 and 0020 are applied, and gunicorn starts the loop with `COMPOSER_API_KEY`, `COMPOSER_MODEL`, and `MOAB_RO_DATABASE_URL` already on `agora-web`.
+
+Render's GitHub integration does not run steps 1 and 2. If it would deploy `agora-web` on a push to the watched branch, keep that deploy held until the one-off job for the same commit has succeeded, then deploy web. A pre-deploy failure leaves the previous web version serving. Do not add a bakeoff cron. Release Agora deploys the migration base, runs this job, and only then deploys web. The GitHub path has to perform that same order by hand.
 
 A winner is stored only when a candidate records an assisted pass and the row is still the request that run claimed. That completion clears the manual override only when nobody saved a different choice after the request. An older completion leaves a newer Auto-tune queued. An all-refusal keeps the previous selection and leaves the scores on the row. Cost for a candidate is the cost on that generation's usage record.
 

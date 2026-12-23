@@ -38,6 +38,20 @@ def deploy(service, payload):
     })
 
 
+def migration_job_command(commit, *, provision=False):
+    """One-off command for the migration base's release artifact.
+
+    The base build writes ``RENDER_GIT_COMMIT`` to ``.migration-build-sha``.
+    The job runs as that service's ``DATABASE_URL``, the ``agora_migrate`` login,
+    and only when the artifact is the commit about to roll out to web.
+    """
+    command = f"""test "$(cat .migration-build-sha)" = '{commit}' && """
+    if provision:
+        command += "python manage.py provision_db_roles && "
+    command += "python manage.py migrate_agora"
+    return command
+
+
 def release_plan(environ):
     """The migration base, then the services deployed after its job succeeds.
 
@@ -66,10 +80,7 @@ def main():
     artifact = deploy(base, {})
     if artifact.get("commit", {}).get("id") != commit:
         raise SystemExit("Migration base built a different commit. Release the current main SHA after its CI passes.")
-    command = f"""test "$(cat .migration-build-sha)" = '{commit}' && """
-    if os.environ.get("PROVISION_DATABASE") == "true":
-        command += "python manage.py provision_db_roles && "
-    command += "python manage.py migrate_agora"
+    command = migration_job_command(commit, provision=os.environ.get("PROVISION_DATABASE") == "true")
     path = f"/services/{base}/jobs"
     job_id = render(path, {"startCommand": command})["id"]
     print(f"Render migration job {job_id}", flush=True)

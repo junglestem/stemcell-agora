@@ -19,6 +19,29 @@ from apps.commondata.collector.vault import KEY_ENV
 from apps.core.services import utcnow
 from config.testkit import PASSWORD, RealCommitTestCase, World
 
+SONNET = "anthropic/claude-sonnet-4.6"
+MUSE = "meta/muse-wonder"
+
+
+def _store_tuned_model(*rows, enabled=()):
+    """Paint the model stored on the integration record.
+
+    A fresh seed leaves tuned_model and model_override empty, so every card
+    would resolve the same global default.
+    """
+    enabled = set(enabled)
+    with connection.cursor() as cursor:
+        for key, model in rows:
+            cursor.execute(
+                """
+                UPDATE collector_integration
+                SET tuned_model = %s, tune_state = 'tuned', model_override = NULL,
+                    enabled = CASE WHEN %s THEN true ELSE enabled END
+                WHERE integration_key = %s
+                """,
+                [model, key in enabled, key],
+            )
+
 
 @skipUnless(find_spec("playwright") and which("google-chrome"), "Playwright and Chrome render these surfaces")
 @override_settings(ALLOWED_HOSTS=["localhost"], SESSION_COOKIE_SECURE=False, CSRF_COOKIE_SECURE=False)
@@ -223,8 +246,7 @@ class CaptureHealthBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
 
         world = World()
         call_command("seed_collector_config", org_node_id=world.north.pk, verbosity=0)
-        with connection.cursor() as cursor:
-            cursor.execute("UPDATE collector_integration SET enabled = true WHERE integration_key = 'github'")
+        _store_tuned_model(("github", SONNET), enabled={"github"})
         self.client.force_login(world.olive)
         session = self.client.cookies[settings.SESSION_COOKIE_NAME]
 
@@ -287,6 +309,7 @@ class CaptureHealthBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
 
         world = World()
         call_command("seed_collector_config", org_node_id=world.north.pk, verbosity=0)
+        _store_tuned_model(("websites", SONNET))
         self.client.force_login(world.olive)
         session = self.client.cookies[settings.SESSION_COOKIE_NAME]
 
@@ -567,11 +590,10 @@ class CaptureHealthBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
 
         world = World()
         call_command("seed_collector_config", org_node_id=world.north.pk, verbosity=0)
-        with connection.cursor() as cursor:
-            cursor.execute(
-                "UPDATE collector_integration SET enabled = true "
-                "WHERE integration_key IN ('github', 'homeassistant')"
-            )
+        _store_tuned_model(
+            ("github", SONNET), ("homeassistant", MUSE),
+            enabled={"github", "homeassistant"},
+        )
         self.client.force_login(world.olive)
         session = self.client.cookies[settings.SESSION_COOKIE_NAME]
         measured = []
@@ -588,8 +610,8 @@ class CaptureHealthBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
                 "name": session.key, "value": session.value, "url": self.live_server_url,
             }])
             page.goto(self.live_server_url + reverse("console:partner_integrations"))
-            expect(page.locator("#github .lv-badge-model")).to_be_visible()
-            expect(page.locator("#homeassistant .lv-badge-model")).to_be_visible()
+            expect(page.locator('#github [aria-label="API | Broken | Claude Sonnet 4.6"]')).to_be_visible()
+            expect(page.locator('#homeassistant [aria-label="API | Broken | Muse Wonder"]')).to_be_visible()
 
             def paint(selector):
                 return page.locator(selector).evaluate("""el => {

@@ -184,9 +184,21 @@ class ReleasePathTests(SimpleTestCase):
 
     def test_the_github_web_rollout_checks_schema_after_the_migration_role(self):
         docs = (ROOT / "docs" / "deploy.md").read_text()
-        section = docs.split("## Model bakeoff", 1)[1].split("## ", 1)[0]
+        section = docs.split("## Model bakeoff", 1)[1].split("\n## ", 1)[0]
+        command = release_module().migration_job_command(SHA)
+        self.assertEqual(
+            command,
+            f"""test "$(cat .migration-build-sha)" = '{SHA}' && python manage.py migrate_agora""",
+        )
+        self.assertIn("python manage.py provision_db_roles && ", release_module().migration_job_command(SHA, provision=True))
         self.assertIn("python manage.py migrate_agora", section)
         self.assertIn("agora_migrate", section)
+        self.assertIn("agora-migration-base", section)
+        self.assertIn(".migration-build-sha", section)
+        self.assertIn("one-off job", section)
+        self.assertIn("release artifact", section)
+        self.assertIn('test "$(cat .migration-build-sha)" = \'<release sha>\' && python manage.py migrate_agora', section)
+        self.assertLess(section.index("python manage.py migrate_agora"), section.index("Deploy that same commit to `agora-web`"))
         self.assertIn("migrate --check", section)
         self.assertNotIn("agora-model-bakeoff", section)
         web = service_block("agora-web")

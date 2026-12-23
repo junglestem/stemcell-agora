@@ -9,6 +9,7 @@ from urllib.parse import urlsplit
 from uuid import uuid4
 
 import psycopg
+from cryptography.fernet import Fernet
 from psycopg import errors
 
 ROLES = ("agora_migrate", "agora_app", "agora_collector", "moab_ro", "moab_app", "canopy_app", "grafana_ro")
@@ -113,15 +114,22 @@ def main():
     with psycopg.connect(urls["agora_app"], autocommit=True) as connection:
         node = connection.execute("SELECT id FROM tenancy_orgnode").fetchone()[0]
     manage("seed_collector_config", "--org-node-id", str(node), env=web)
-    # The web layout can tick once schema is applied. Nothing is due, so this
-    # does not call the provider. Composer settings and moab_ro are the web process's.
-    tick = dict(web, COMPOSER_API_KEY="present", COMPOSER_MODEL="test/default")
-    ticked = subprocess.run(
-        [sys.executable, "manage.py", "run_model_bakeoff"], env=tick, check=True, capture_output=True, text=True,
-    )
-    if "model bakeoff ran" in ticked.stdout:
-        raise AssertionError(ticked.stdout)
     verify_collector_startup(collector)
+    # Schema is already applied by migrate_agora as agora_migrate, and agora_app
+    # cannot ALTER. Stage as the database owner, then run the web process: a
+    # sidecar first enable and a sidecar Auto-tune, each finished by one tick.
+    # Composer settings and moab_ro are that process's. The provider call is
+    # patched inside the handoff; this probe has no live composer credential.
+    # This enables GitHub, so it runs after the collector's disabled-catalog check.
+    shell = "import runpy; runpy.run_path('tools/ci/web_tune_handoff.py', run_name='__main__')"
+    manage("shell", "-c", shell, env=dict(os.environ, HANDOFF_STEP="stage"))
+    manage("shell", "-c", shell, env=dict(
+        web,
+        COMPOSER_API_KEY="present",
+        COMPOSER_MODEL="test/default",
+        COLLECTOR_VAULT_KEY=Fernet.generate_key().decode(),
+        HANDOFF_STEP="tick",
+    ))
     with psycopg.connect(urls["agora_app"], autocommit=True) as connection:
         connection.execute("""
             INSERT INTO collector_integration (integration_key, org_node_id, rbac_domain)

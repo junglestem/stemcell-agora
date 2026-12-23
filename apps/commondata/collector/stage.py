@@ -51,10 +51,12 @@ class Outcome:
 
     ``partial`` marks an incomplete poll even when individual observations settled.
     ``complete_datasets`` explicitly names authoritative enumerations, including empty ones.
+    ``present_sources`` holds ids enumerated on earlier polls of that same sweep, so the
+    poll that finishes it does not treat those rows as absent.
     """
 
     def __init__(self, records=None, cursor=None, failed=False, error_class=None, secrets=None,
-                 resume_after=None, rate_limit=None, complete_datasets=(), partial=False):
+                 resume_after=None, rate_limit=None, complete_datasets=(), partial=False, present_sources=None):
         self.records = list(records or [])
         self.cursor = cursor
         self.failed = failed
@@ -62,12 +64,16 @@ class Outcome:
         self.secrets = [secret for secret in (secrets or []) if isinstance(secret, str) and secret.strip()]
         self.resume_after = resume_after
         self.rate_limit = rate_limit
-        # Only datasets fully enumerated by this poll may retire missing records.
+        # Only datasets fully enumerated by this sweep may retire missing records.
         self.complete_datasets = frozenset(complete_datasets)
         self.partial = partial
+        self.present_sources = {
+            str(dataset): frozenset(str(source) for source in sources)
+            for dataset, sources in (present_sources or {}).items()
+        }
 
 
-def stage_records(cursor, integration, records, now, *, complete=True, complete_datasets=()):
+def stage_records(cursor, integration, records, now, *, complete=True, complete_datasets=(), present_sources=None):
     """Insert admitted facts and point each touched endpoint at its newest settled fact.
 
     Visibility (org node, domain, public) is assigned here. A reader sees a fact only when
@@ -87,7 +93,13 @@ def stage_records(cursor, integration, records, now, *, complete=True, complete_
     staged = 0
     measurements = []
     admitted = [record for record in records if _admits(integration, target_scope, record)]
-    complete = complete and len(admitted) == len(records) and all(record.state == "settled" for record in records)
+    # A scope drop means this batch is not the poll the caller described. A failed row
+    # that did not opt into capture is an isolated fact: QuickBooks records a validation
+    # fault per type and continues, and that fault does not make the finished lists incomplete.
+    # A failed snapshot row does.
+    complete = complete and len(admitted) == len(records) and all(
+        record.state == "settled" or not record.snapshot for record in records
+    )
     capture = None
     if any(record.snapshot for record in admitted) or (complete and complete_datasets):
         capture = Capture(cursor, integration, now, complete=complete)
@@ -138,7 +150,9 @@ def stage_records(cursor, integration, records, now, *, complete=True, complete_
                     "ts": observed.isoformat(), "value": point["value"],
                 })
     if capture and capture.can_retire and complete_datasets:
-        _retire_absent(cursor, integration, capture, prepared, complete_datasets, unique)
+        _retire_absent(
+            cursor, integration, capture, prepared, complete_datasets, unique, present_sources,
+        )
     if capture:
         capture.finish()
     if measurements:
@@ -210,20 +224,23 @@ def _endpoint(cursor, integration, record):
     return cursor.fetchone()[0]
 
 
-def _retire_absent(cursor, integration, capture, prepared, complete_datasets, unique):
+def _retire_absent(cursor, integration, capture, prepared, complete_datasets, unique, present_sources):
     present = defaultdict(set)
     unsafe = set()
     for endpoint, source, record, _, _ in prepared:
         present[endpoint].add(source)
         if not record.snapshot or source != record.source_record or unique[endpoint, source] != 1:
             unsafe.add(record.dataset)
+    carried = present_sources or {}
     cursor.execute("""
-        SELECT id FROM public.facts_endpoint
+        SELECT id, dataset FROM public.facts_endpoint
         WHERE integration_key = %s AND dataset = ANY(%s) AND org_node_id = %s AND rbac_domain = %s
     """, (integration["key"], sorted(set(complete_datasets) - unsafe),
           integration["org_node_id"], integration["rbac_domain"]))
-    for endpoint, in cursor.fetchall():
-        capture.retire(endpoint, present[endpoint])
+    for endpoint, dataset in cursor.fetchall():
+        sources = set(present[endpoint])
+        sources.update(str(source) for source in carried.get(dataset, ()))
+        capture.retire(endpoint, sources)
 
 
 def _insert_fact(cursor, endpoint_id, record, observed, secrets, source_record, payload, marker, fields, changed):

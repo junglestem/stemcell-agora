@@ -227,6 +227,7 @@ def _attempt(connection, row, *, now, environ, registry, transport, sleep, probe
                     complete=(not failed and not getattr(outcome, "partial", False)
                               and getattr(outcome, "resume_after", None) is None),
                     complete_datasets=complete_datasets,
+                    present_sources=getattr(outcome, "present_sources", None),
                 ) if outcome.records or complete_datasets else 0
                 _finish_cursor(
                     cursor, row, run_id, now,

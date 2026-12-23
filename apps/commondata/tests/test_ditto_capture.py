@@ -9,8 +9,10 @@ from django.test import TestCase
 
 from apps.commondata.capture_health import set_capture_mode
 from apps.commondata.collector.capture import BURN_IN, SHADOW_CAPTURES
+from apps.commondata.collector.pollers import quickbooks
 from apps.commondata.collector.schedule import cycle
 from apps.commondata.collector.stage import Outcome, Record
+from apps.commondata.tests.test_collector_pollers import EXCHANGE_RATE_ROW, Transport
 from apps.logs import services as logs
 from config.testkit import World
 
@@ -207,3 +209,145 @@ class DittoCaptureTests(TestCase):
         """, (late_time,))
         self.assertEqual(self.views("history")[-1], ("door", ditto_time, {"value": 2}))
         self.assertEqual(self.views("current"), self.views("history")[-1:])
+
+
+class QuickBooksDittoTests(TestCase):
+    """The deployed list entities go through capture. Transactions stay append-only.
+
+    A budget stop is not an enumeration, even of the pages already read. The poll that
+    finishes the sweep can retire, and it still counts ids that arrived on the earlier page.
+    """
+
+    def setUp(self):
+        self.world = World()
+        self.now = datetime(2026, 12, 20, 12, tzinfo=timezone.utc)
+        call_command("seed_collector_config", org_node_id=self.world.north.pk, verbosity=0)
+        self.sql("""
+            UPDATE collector_integration
+            SET enabled = true, cadence_seconds = 1,
+                settings = %s::jsonb, target_scope = %s::jsonb
+            WHERE integration_key = 'quickbooks'
+        """, (
+            json.dumps({"QBO_REALM_ID": "1234", "QBO_ENVIRONMENT": "sandbox"}),
+            json.dumps({"account": ["1234"]}),
+        ))
+        self.customers = [
+            {"Id": "A", "DisplayName": "Ada"},
+            {"Id": "B", "DisplayName": "Bea"},
+        ]
+        with patch("apps.commondata.capture_health.utcnow", return_value=self.now - timedelta(seconds=1)):
+            set_capture_mode(
+                actor=self.world.olive, integration_key="quickbooks", mode="on", hold="pinned", reason="Test.",
+            )
+
+    def sql(self, sql, params=()):
+        with connection.cursor() as cursor:
+            cursor.execute(sql, params)
+            return cursor.fetchall() if cursor.description else None
+
+    def handler(self, method, url, kwargs):
+        query = (kwargs.get("params") or {}).get("query")
+        if query:
+            entity = query.split(" FROM ", 1)[1].split(" ", 1)[0]
+            start = int(query.split("STARTPOSITION ", 1)[1].split(" ", 1)[0])
+            if entity == "OtherName":
+                return 400, {"Fault": {"Error": [{
+                    "Message": "QueryValidationError", "Detail": "not in this company", "code": "4001",
+                }], "type": "ValidationFault"}}, None
+            if entity == "ExchangeRate":
+                page = [EXCHANGE_RATE_ROW] if start == 1 else []
+            elif entity == "Customer":
+                page = self.customers[start - 1:start - 1 + quickbooks.PAGE_SIZE]
+            elif entity == "Invoice":
+                page = [{"Id": "inv-1", "TotalAmt": 5}] if start == 1 else []
+            elif entity == "Class":
+                page = [{"Id": "class-1", "Name": "Ops"}] if start == 1 else []
+            else:
+                page = [{"Id": entity}] if start == 1 else []
+            return 200, {"QueryResponse": {entity: page, "startPosition": start}}, None
+        if url.endswith("/companyinfo/1234"):
+            return 200, {"CompanyInfo": {"Id": "info-1", "CompanyName": "Fixture"}}, None
+        if url.endswith("/preferences"):
+            return 200, {"Preferences": {"Id": "pref-1"}}, None
+        raise AssertionError(url)
+
+    def sweep(self):
+        with patch.object(quickbooks, "access_pair", return_value={
+            "access_token": "fixture-access", "refresh_token": "fixture-refresh",
+        }):
+            self.assertTrue(cycle(
+                connection, now=self.now, registry={"quickbooks": quickbooks},
+                environ={"QBO_CLIENT_ID": "fixture-client", "QBO_CLIENT_SECRET": "fixture-secret"},
+                transport=Transport(self.handler), sleep=lambda _seconds: None, completed=lambda: self.now,
+            ))
+        self.now += timedelta(minutes=6)
+
+    def tail(self, dataset, source):
+        return self.sql("""
+            SELECT fact.marker, fact.payload::text
+            FROM facts_fact fact JOIN facts_endpoint endpoint ON endpoint.id = fact.endpoint_id
+            WHERE endpoint.integration_key = 'quickbooks' AND endpoint.dataset = %s AND fact.source_record = %s
+            ORDER BY fact.observed_at, fact.id
+        """, (dataset, source))
+
+    def observed(self, dataset, source):
+        return self.sql("""
+            SELECT fact.observed_at
+            FROM facts_fact fact JOIN facts_endpoint endpoint ON endpoint.id = fact.endpoint_id
+            WHERE endpoint.integration_key = 'quickbooks' AND endpoint.dataset = %s AND fact.source_record = %s
+            ORDER BY fact.observed_at DESC, fact.id DESC LIMIT 1
+        """, (dataset, source))[0][0]
+
+    def current(self):
+        self.sql(
+            "SELECT set_config('app.fact_grants', %s, true)",
+            (json.dumps({"finance": {"read": [str(self.world.north.pk)]}}),),
+        )
+        return {
+            (dataset, source): json.loads(payload)
+            for dataset, source, payload in self.sql("""
+                SELECT dataset, source_record, payload::text FROM v_shared_current_facts
+            """)
+        }
+
+    def test_unchanged_list_rows_ditto_and_a_partial_sweep_cannot_retire(self):
+        for _ in range(BURN_IN + 2):
+            self.sweep()
+        self.assertEqual(self.tail("customer", "A")[-1], ("ditto", None))
+        self.assertEqual(self.tail("customer", "B")[-1], ("ditto", None))
+        self.assertEqual(self.current()[("customer", "A")]["DisplayName"], "Ada")
+        invoice = self.tail("invoice", "inv-1")
+        self.assertGreater(len(invoice), 1)
+        self.assertTrue(all(marker == "" and payload for marker, payload in invoice))
+
+        self.customers[0]["DisplayName"] = "Ada Lovelace"
+        self.sweep()
+        self.assertEqual(self.tail("customer", "A")[-1][0], "")
+        self.assertEqual(self.current()[("customer", "A")]["DisplayName"], "Ada Lovelace")
+        self.assertEqual(self.tail("customer", "B")[-1][0], "ditto")
+        self.assertEqual(self.current()[("customer", "B")]["DisplayName"], "Bea")
+        self.assertIn("TotalAmt", self.tail("invoice", "inv-1")[-1][1])
+
+        opened_at = self.now
+        with patch.object(quickbooks, "PAGE_SIZE", 1), patch.object(quickbooks, "REQUEST_BUDGET", 3):
+            self.sweep()
+        self.assertEqual(self.observed("customer", "A"), opened_at)
+        self.assertNotIn("tombstone", {marker for marker, _payload in self.tail("customer", "B")})
+        self.assertEqual(self.current()[("customer", "B")]["DisplayName"], "Bea")
+        self.assertEqual(self.current()[("class", "class-1")]["Name"], "Ops")
+        stored = self.sql("SELECT cursor FROM collector_state WHERE integration_key = 'quickbooks'")[0][0]
+        if isinstance(stored, str):
+            stored = json.loads(stored)
+        self.assertEqual(stored["open"], ["A"])
+        self.assertNotIn("customer", stored["sweep"])
+
+        self.customers[:] = [self.customers[0]]
+        finished_at = self.now
+        self.sweep()
+        self.assertEqual(self.observed("customer", "A"), opened_at)
+        self.assertEqual(self.current()[("customer", "A")]["DisplayName"], "Ada Lovelace")
+        self.assertNotIn(("customer", "B"), self.current())
+        self.assertEqual(self.tail("customer", "B")[-1][0], "tombstone")
+        self.assertEqual(self.observed("customer", "B"), finished_at)
+        self.assertEqual(self.current()[("class", "class-1")]["Name"], "Ops")
+        self.assertTrue(all(marker != "tombstone" for marker, _payload in self.tail("invoice", "inv-1")))

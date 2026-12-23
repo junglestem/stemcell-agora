@@ -17,7 +17,7 @@ from apps.commondata.collector.dispatch import ElapsedClock, dispatch_due
 from apps.commondata.collector.errors import PollError
 from apps.commondata.collector.heartbeat import (
     DEFAULT_BEAT, effective_cadence, floor_due, migrated_cadence, nearest_beat, next_auto_due,
-    require_seconds, rung_index, snap_up, step_cadence,
+    require_seconds, snap_up, step_cadence,
 )
 from apps.commondata.collector.pollers import github, proxmox
 from apps.commondata.collector.schedule import cycle
@@ -37,7 +37,7 @@ class HeartbeatLadderTests(SimpleTestCase):
             0: 300, 60: 300, 300: 300,
             301: 600, 600: 600,
             601: 900, 900: 900,
-            901: 3000, 3000: 3000, 99999: 3000,
+            901: 1200, 3000: 3000, 99999: 3600,
         }
         for seconds, aligned in cases.items():
             self.assertEqual(migrated_cadence(seconds), (aligned, DEFAULT_BEAT), seconds)
@@ -48,11 +48,12 @@ class HeartbeatLadderTests(SimpleTestCase):
         self.assertEqual(effective_cadence("manual", 60, 300, 300), 60)
         self.assertEqual(step_cadence("auto", 300, 300, 300, 1), (600, 300))
         self.assertEqual(step_cadence("auto", 600, 300, 300, 1), (900, 300))
-        self.assertEqual(step_cadence("auto", 900, 300, 300, 1), (3000, 300))
-        self.assertEqual(step_cadence("auto", 3000, 300, 300, 1), (3000, 300))
-        self.assertEqual(step_cadence("auto", 3000, 300, 300, -1), (900, 300))
+        self.assertEqual(step_cadence("auto", 900, 300, 300, 1), (1200, 300))
+        self.assertEqual(step_cadence("auto", 3600, 300, 300, 1), (3600, 300))
+        self.assertEqual(step_cadence("auto", 3000, 300, 300, -1), (2700, 300))
         self.assertEqual(step_cadence("manual", 60, 300, 300, 1), (60, 300))
-        self.assertEqual(rung_index(600, 300), 1)
+        self.assertEqual(step_cadence("auto", 3400, 200, 200, 1), (3600, 200))
+        self.assertEqual(step_cadence("auto", 3600, 200, 200, 1), (3600, 200))
 
     def test_ordinary_due_lands_on_the_beat_and_a_hint_snaps_forward(self):
         boundary = datetime(2026, 12, 16, 12, 0, tzinfo=timezone.utc)
@@ -180,8 +181,10 @@ class HeartbeatSchedulerTests(TestCase):
         ))
         self.assertEqual(self._due()[0], due)
 
-    def test_auto_backs_off_and_returns_one_rung_at_a_time(self):
+    def test_throttles_preserve_cadence_and_events_step_toward_the_beat(self):
         self._only()
+        with connection.cursor() as cursor:
+            cursor.execute("UPDATE collector_integration SET cadence_seconds = 1200 WHERE integration_key = 'proxmox'")
         state = {"throttle": True, "n": 0}
 
         def poll(credentials, settings, **kwargs):
@@ -199,7 +202,7 @@ class HeartbeatSchedulerTests(TestCase):
             cycle(connection, now=moment, environ={}, registry=registry, completed=lambda: moment)
             backed.append(self._cadence()[1])
             moment = self._due()[0]
-        self.assertEqual(backed, [600, 900, 3000, 3000])
+        self.assertEqual(backed, [1200, 1200, 1200, 1200])
 
         state["throttle"] = False
         returned = []
@@ -281,63 +284,70 @@ class HeartbeatSchedulerTests(TestCase):
         self.assertEqual(self._cadence(), ("auto", 600, 300))
         self.assertEqual(tenancy.setting_versions(self.world.acme, tenancy.SYSTEM_HEARTBEAT).count(), 2)
 
-    def test_unchanged_snapshots_back_off_and_a_changed_payload_returns(self):
-        """Empty captures and identical snapshot payloads step out. A changed payload steps back.
-
-        Proxmox records carry no upstream timestamp and no revision, so each poll inserts a
-        fresh row. The rung follows the payload, and the inserted rows stay in history.
-        """
+    def test_complete_ditto_captures_tune_and_changes_reset_the_run(self):
         self._only()
-
-        def empty(credentials, settings, **kwargs):
-            return Outcome([])
-
-        cycle(connection, now=self.now, environ={}, registry={"proxmox": SimpleNamespace(poll=empty)})
-        self.assertEqual(self._cadence()[0:2], ("auto", 600))
-        self.assertEqual(self._due()[0], self.now + timedelta(seconds=600))
-
-        payload = {"name": "pve"}
         with connection.cursor() as cursor:
             cursor.execute("""
                 UPDATE collector_integration
-                SET cadence_seconds = 300, aligned_beat_seconds = 300, cadence_mode = 'auto'
+                SET capture_mode = 'on', capture_pinned = true, capture_set_kind = 'manual',
+                    capture_set_by = 'owner', capture_reason = 'test pin', capture_set_at = now()
                 WHERE integration_key = 'proxmox'
             """)
-            cursor.execute("DELETE FROM collector_state WHERE integration_key = 'proxmox'")
-            cursor.execute(
-                "UPDATE facts_endpoint SET latest_settled_fact_id = NULL WHERE integration_key = 'proxmox'",
-            )
-            cursor.execute("""
-                DELETE FROM facts_fact WHERE endpoint_id IN (
-                    SELECT id FROM facts_endpoint WHERE integration_key = 'proxmox'
-                )
-            """)
+        payload = {"name": "pve", "status": "down"}
 
         def poll(credentials, settings, **kwargs):
             return Outcome([
-                Record(dataset, "pve", dict(payload)) for dataset in proxmox.DATASETS
+                Record(dataset, "pve", dict(payload), snapshot=True) for dataset in proxmox.DATASETS
             ])
 
         registry = {"proxmox": SimpleNamespace(poll=poll)}
         cycle(connection, now=self.now, environ={}, registry=registry)
-        self.assertEqual(self._cadence()[0:2], ("auto", 300))
-        self.assertEqual(self._staged("proxmox"), len(proxmox.DATASETS))
-        self.assertEqual(self._facts("proxmox"), len(proxmox.DATASETS))
-        moment = self._due()[0]
-        backed = []
-        for _ in range(4):
-            cycle(connection, now=moment, environ={}, registry=registry)
-            backed.append(self._cadence()[1])
-            moment = self._due()[0]
-            self.assertEqual(self._staged("proxmox"), len(proxmox.DATASETS))
-        self.assertEqual(backed, [600, 900, 3000, 3000])
-        self.assertEqual(self._facts("proxmox"), len(proxmox.DATASETS) * 5)
+        with connection.cursor() as cursor:
+            cursor.execute("""
+                UPDATE collector_integration
+                SET capture_mode = 'on', capture_pinned = true,
+                    capture_evidence = jsonb_set(capture_evidence, '{samples}', '100')
+                WHERE integration_key = 'proxmox'
+            """)
+        for seconds in (300, 300, 600, 900):
+            cycle(connection, now=self._due()[0], environ={}, registry=registry)
+            self.assertEqual(self._cadence()[1], seconds)
 
         payload["status"] = "up"
-        cycle(connection, now=moment, environ={}, registry=registry)
-        self.assertEqual(self._cadence()[0:2], ("auto", 900))
-        self.assertEqual(self._due()[0], moment + timedelta(seconds=900))
-        self.assertEqual(self._facts("proxmox"), len(proxmox.DATASETS) * 6)
+        cycle(connection, now=self._due()[0], environ={}, registry=registry)
+        self.assertEqual(self._cadence()[1], 900)
+        payload["status"] = "down"
+        cycle(connection, now=self._due()[0], environ={}, registry=registry)
+        self.assertEqual(self._cadence()[1], 600)
+
+    def test_config_change_during_credential_resolution_refuses_the_prepared_poll(self):
+        self._only()
+        calls = []
+
+        def resolve(*args):
+            with connection.cursor() as cursor:
+                cursor.execute("UPDATE collector_integration SET enabled = false WHERE integration_key = 'proxmox'")
+            return {}
+
+        registry = {"proxmox": SimpleNamespace(poll=lambda *args, **kwargs: calls.append(kwargs["now"]))}
+        with patch.object(collector_schedule.vault, "resolve", side_effect=resolve):
+            cycle(connection, now=self.now, environ={}, registry=registry)
+        self.assertEqual(calls, [])
+        with connection.cursor() as cursor:
+            cursor.execute("SELECT count(*) FROM collector_run WHERE integration_key = 'proxmox'")
+            self.assertEqual(cursor.fetchone()[0], 0)
+
+    def test_reset_floor_blocks_the_early_side_of_the_window(self):
+        self._only()
+        self._remember("proxmox", self.now)
+        with connection.cursor() as cursor:
+            cursor.execute("UPDATE collector_state SET waiting_for_reset = true WHERE integration_key = 'proxmox'")
+        calls = []
+        registry = {"proxmox": SimpleNamespace(poll=lambda *args, **kwargs: calls.append(kwargs["now"]) or Outcome([]))}
+        cycle(connection, now=self.now - timedelta(seconds=1), environ={}, registry=registry)
+        self.assertEqual(calls, [])
+        cycle(connection, now=self.now, environ={}, registry=registry)
+        self.assertEqual(calls, [self.now])
 
     def test_a_pending_deadline_moves_when_the_cadence_changes(self):
         """The sidecar's 60s pin replaces a deadline that was already stored."""
@@ -426,6 +436,8 @@ class HeartbeatSchedulerTests(TestCase):
     def test_auto_tuning_commits_under_the_collector_role(self):
         """A rung change is an UPDATE the deployed worker can commit, with the state row."""
         self._only()
+        with connection.cursor() as cursor:
+            cursor.execute("UPDATE collector_integration SET cadence_seconds = 600 WHERE integration_key = 'proxmox'")
         role = _ensure_collector_role()
         self.assertFalse(role)
         with connection.cursor() as cursor:
@@ -587,10 +599,10 @@ class HeartbeatSchedulerTests(TestCase):
             completed=lambda: self.now,
         )
         due, streak = self._due()
-        # The saved beat is 600s. The 10s reset lands on 12:10, and the rung stays 1200.
+        # The saved beat is 600s. The 10s reset lands on 12:10 and the stored cadence is unchanged.
         self.assertEqual(due, self.now + timedelta(seconds=600))
         self.assertEqual(streak, 1)
-        self.assertEqual(self._cadence(), ("auto", 1200, 600))
+        self.assertEqual(self._cadence(), ("auto", 300, 300))
         self._assert_server_wait("github", server_due)
 
     def test_an_auto_poll_starts_on_the_boundary_and_a_slow_poll_shortens_the_next_wait(self):
@@ -759,8 +771,8 @@ class HeartbeatSchedulerTests(TestCase):
 
         The next cut is 12:10:00. A wake that can reach 12:10 sleeps until it
         and invokes the poll there. A wake at 12:11 with an older deadline does
-        not start off the grid either. A wake that lands on 12:10 takes that
-        one cut and does not replay 12:00.
+        not start off the grid either. The keeper also remembers the spent
+        12:10 mark when the stored deadline is moved back.
         """
         missed = datetime(2026, 12, 21, 12, 5, 6, tzinfo=timezone.utc)
         boundary = datetime(2026, 12, 21, 12, 5, tzinfo=timezone.utc)
@@ -820,9 +832,8 @@ class HeartbeatSchedulerTests(TestCase):
             connection, now=landed, environ={}, wall=clock, pause=lambda seconds: None,
             registry={"proxmox": SimpleNamespace(poll=seen("proxmox", 0))},
         )
-        self.assertEqual(seen.rows, [("proxmox", landed, landed, datetime(2026, 12, 21, 12, 0, tzinfo=timezone.utc))])
-        self.assertEqual(self._run("proxmox"), (landed, landed))
-        self.assertEqual(self._due()[0], datetime(2026, 12, 21, 12, 15, tzinfo=timezone.utc))
+        self.assertEqual(seen.rows, [])
+        self.assertIsNone(self._run("proxmox"))
 
     def test_a_missed_server_wait_moves_to_the_next_boundary(self):
         """A snapped floor is a beat. Six seconds later does not poll it, and the flag stays set."""
@@ -1511,14 +1522,15 @@ class HeartbeatSchedulerTests(TestCase):
     def test_a_reset_shorter_than_the_rung_uses_the_next_beat(self):
         """A 60s reset on the 600s rung is due at 12:10, not one cadence later.
 
-        The attempt at 12:05 steps the default rung to 600s. That rung stays for
-        the next ordinary poll. The server deadline is the first beat after the reset.
+        The stored cadence stays at 600s for the next ordinary poll. The server deadline is the first beat after the reset.
         A continuation whose remaining wait is shorter than the current cadence
         uses that same beat.
         """
         completed = datetime(2026, 12, 21, 12, 5, tzinfo=timezone.utc)
         nxt = datetime(2026, 12, 21, 12, 10, tzinfo=timezone.utc)
         self._only()
+        with connection.cursor() as cursor:
+            cursor.execute("UPDATE collector_integration SET cadence_seconds = 600 WHERE integration_key = 'proxmox'")
 
         def throttled(credentials, settings, **kwargs):
             raise PollError("HTTP_429", retry_after=60)

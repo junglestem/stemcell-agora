@@ -576,10 +576,8 @@ class SchedulerTests(TestCase):
     def test_an_existing_failure_count_does_not_stretch_the_first_throttle(self):
         """The jungleSTEM GoDaddy row already has 797 cadence retries of HTTP 429.
 
-        The first throttle waits the server hint, snapped to the beat. Later throttles
-        step the auto cadence out. That rung is the next ordinary poll. It does not
-        stretch a shorter server hint. The old failure count stays, and it does not
-        multiply the wait.
+        Throttles respect the server hint, snapped to the beat. The old failure count
+        stays and does not multiply the wait.
         """
         self._only("proxmox")
         with connection.cursor() as cursor:
@@ -625,10 +623,10 @@ class SchedulerTests(TestCase):
                 "JOIN collector_state s ON s.integration_key = i.integration_key "
                 "WHERE i.integration_key = 'proxmox'"
             )
-            self.assertEqual(cursor.fetchone(), (3000, 3))
+            self.assertEqual(cursor.fetchone(), (300, 3))
 
-    def test_repeated_429s_step_the_rung_and_keep_the_server_wait(self):
-        """A positive Retry-After stays the wait. The rung steps for the next ordinary poll."""
+    def test_repeated_429s_preserve_cadence_and_keep_the_server_wait(self):
+        """A positive Retry-After stays the wait. Ordinary cadence stays fixed."""
         self._only("proxmox")
 
         def poll(credentials, settings, **kwargs):
@@ -653,7 +651,7 @@ class SchedulerTests(TestCase):
                     rungs.append(cursor.fetchone()[0])
                 moment = due
         self.assertEqual(waits, [600, 600, 600])
-        self.assertEqual(rungs, [600, 900, 3000])
+        self.assertEqual(rungs, [300, 300, 300])
         self.assertEqual(failures, 3)
 
     def test_a_success_resets_the_failure_count_after_429s(self):
@@ -679,7 +677,7 @@ class SchedulerTests(TestCase):
         due, failures, success, error = self._state("proxmox")
         self.assertEqual(failures, 0)
         self.assertEqual(success, moment)
-        self.assertEqual(due, moment + timedelta(seconds=600))
+        self.assertEqual(due, moment + timedelta(seconds=300))
         self.assertIsNone(error)
 
     def test_a_429_after_elapsed_polling_waits_from_the_response(self):
@@ -1823,11 +1821,29 @@ class CollectorTests(SimpleTestCase):
                 patch.object(socket.socket, "connect", side_effect=AssertionError("unexpected dial-out")), \
                 patch.object(socket.socket, "connect_ex", side_effect=AssertionError("unexpected dial-out")):
             call_command("run_collector", stdout=output)
-        run_huey.assert_called_once_with("run_huey")
+        run_huey.assert_called_once_with("run_huey", workers=0, worker_type="thread")
         polled.assert_not_called()
         self.assertEqual(cursor.execute.call_count, 2)
         self.assertEqual(runtime.close.call_count, 1)
         self.assertEqual(output.getvalue().splitlines(), ["collector started with 2 disabled integrations"])
+
+    def test_collector_sizes_thread_workers_to_the_enabled_count_and_cap(self):
+        runtime = MagicMock()
+        cursor = runtime.cursor.return_value.__enter__.return_value
+        cursor.fetchone.return_value = ("agora_collector", "agora_collector")
+        with (
+            patch.dict(os.environ, {"AGORA_PROCESS_ROLE": "collector"}),
+            patch.dict(settings.DATABASES, {"agora_collector": {}}),
+            patch(f"{self.command}.connections", {"agora_collector": runtime}),
+            patch.object(settings, "HUEY", {"name": "agora-collector"}, create=True),
+            patch(f"{self.command}.call_command") as run_huey,
+        ):
+            for enabled, workers in ((3, 3), (18, 16)):
+                with self.subTest(enabled=enabled):
+                    cursor.fetchall.return_value = [(str(i), i < enabled) for i in range(20)]
+                    run_huey.reset_mock()
+                    call_command("run_collector", stdout=StringIO())
+                    run_huey.assert_called_once_with("run_huey", workers=workers, worker_type="thread")
 
     def test_huey_dispatch_is_collector_only_and_does_not_take_a_redis_lock(self):
         env = {

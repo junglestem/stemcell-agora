@@ -1,50 +1,13 @@
 """Schedule ``collector_integration`` rows from one collector dispatch.
 
-A row is eligible when it is enabled. The keeper, not a missing ``due_at``, decides whether it fires. The
-deployment beat (default 300s) is the grid. An automatic cadence is a rung on that grid
-(300s, 600s, 900s, 3000s at the default). A deadline left by the previous scheduler is put
-on the beat before that choice. An ordinary one moves to the nearest boundary. An active
-server wait snaps forward and is not shortened. A partial retry stays off the grid. The
-dispatcher resolves credentials for a future boundary before the wait, then starts that
-poll on the beat. Integrations that share the boundary are started together, so one slow
-read does not move the next start off the beat. Each member is guarded when it is
-invoked. One that has left the second is deferred on its own; the others still run.
-The poller's clock is the keeper's mark. A load that leaves that mark's
-five-second window defers those automatic rows to the next beat. The run records
-that member's invocation and the time the poll returned. Enabling, waking, or
-reconfiguring a row does not store its first deadline. The keeper is asked at
-selection. No deadline, and an ask outside the mark's window, means no call. A manual
-pin is the owner's seconds and can be shorter than the beat. A disabled row is not an
-attempt. One integration's failure does not stop the others. ``target_scope`` is the
-upstream account, site, or project the row may publish. Square and UniFi Home stage every
-site the credential returns. Every other integration drops a row outside that binding before
-visibility is assigned. Tokens and session cookies issued during the poll join the configured
-credentials in the persistence guard.
+Dispatch groups candidates for the keeper's mark. Each poll rechecks the current
+row after credential resolution. Ordinary marks have a five-second window.
+The invocation guard also enforces any server floor. Manual pins and coverage
+retries use their own deadlines.
 
-A 429 waits. ``due_at`` is the first beat at or after the server's ``Retry-After`` or
-``RateLimit-Reset``, counted from when that failure is recorded. Auto also steps one rung
-away from the beat, and that rung is what the next ordinary poll uses. It does not stretch
-a shorter server wait. The streak still counts throttles this policy has deferred, and it
-does not multiply the wait. Failures already on the row do not lengthen the first wait.
-Time already spent in the poll does not come out of the server's hint. A settled poll can
-still set ``resume_after`` when it stopped at the window: the next due is the first beat
-at or after that wait, and the streak stays clear. The cadence rung does not move for a
-continuation. The rows it read are staged, and the cursor keeps the rest.
-``rate_limit_per_minute``, when set, is the minimum gap between requests inside the cycle.
-The last response's RateLimit snapshot is stored on the state row for Health & Events.
-Requests inside one poll stay serial. ``concurrency_limit`` is a ceiling the poll already
-meets by doing one request at a time; it is not a fan-out. Integrations that share a
-boundary overlap so each of them is invoked on that beat. The guard for that beat is
-the clock read at the call, after the poll's signature and arguments are ready.
-That read stamps the run, and the poll call is the next step. A member whose call
-has left the mark's five-second window waits for the next one. A member the keeper
-did not accept never reaches that call.
-
-A settled run whose coverage is only partial is a different wait. The row is pulled
-forward by one collector wake, up to a fixed bound, and then left on its cadence.
-That retry polls the integration the same way the cadence does. It does not shorten
-the rate-limit wait and it does not narrow the datasets the poller fetches. That early
-due is not snapped onto the beat.
+Settled Ditto captures tune the ordinary cadence. Throttles and continuations
+schedule a separate wait measured from completion. Each poll records its real
+start and finish, and stages data only in its configured intake scope.
 """
 import inspect
 import json
@@ -60,8 +23,8 @@ from apps.commondata.collector import vault
 from apps.commondata.collector.health import reconcile_integration_health
 from apps.commondata.collector.errors import NotConfigured, PollError
 from apps.commondata.collector.heartbeat import (
-    TOLERANCE, ask, effective_cadence, floor_due, nearest_beat, next_auto_due, read_beat,
-    rung_index, snap_down, snap_up, step_cadence,
+    MAX_WORKERS, TOLERANCE, ask, effective_cadence, floor_due, nearest_beat, next_auto_due, read_beat,
+    snap_down, snap_up, step_cadence,
 )
 from apps.commondata.collector.http import Http
 from apps.commondata.collector.pollers.qbo_auth import CLIENT_ENV, KEY_ENV
@@ -77,11 +40,12 @@ LOAD = """
            i.org_node_id::text, i.rbac_domain, i.public, i.target_scope, i.rate_limit_per_minute,
            s.due_at, s.cursor, s.consecutive_failures, s.throttle_streak,
            i.cadence_mode, i.aligned_beat_seconds,
-           coalesce(s.partial_retries, 0), coalesce(s.waiting_for_reset, false)
+           coalesce(s.partial_retries, 0), coalesce(s.waiting_for_reset, false), i.xmin::text,
+           s.last_fire_mark
     FROM public.collector_integration i
     LEFT JOIN public.collector_state s ON s.integration_key = i.integration_key
-    ORDER BY i.integration_key
 """
+LOAD_ONE = LOAD + " WHERE i.integration_key = %s"
 
 
 def throttle_after(error_class, retry_after):
@@ -97,8 +61,7 @@ def backoff_seconds(cadence, streak, retry_after):
     """The wait before the beat snap. A server hint is never shortened.
 
     ``streak`` counts throttles the scheduler has already deferred. It does not multiply this
-    wait: auto back-off is one rung of the beat ladder, applied by the scheduler before this
-    floor is snapped onto the beat. A pre-policy failure count is not an input.
+    wait. The scheduler applies the server floor separately from automatic cadence. A pre-policy failure count is not an input.
     """
     del streak
     if retry_after is None:
@@ -133,13 +96,16 @@ def _reload_clock(cursor, row):
     """
     cursor.execute(
         """
-        SELECT COALESCE(cadence_mode, 'auto'), cadence_seconds, aligned_beat_seconds
-        FROM public.collector_integration
-        WHERE integration_key = %s
+        SELECT COALESCE(i.cadence_mode, 'auto'), i.cadence_seconds, i.aligned_beat_seconds,
+               COALESCE(s.consecutive_dittos, 0)
+        FROM public.collector_integration i
+        LEFT JOIN public.collector_state s USING (integration_key)
+        WHERE i.integration_key = %s
         """,
         (row["key"],),
     )
-    mode, cadence, aligned = cursor.fetchone()
+    mode, cadence, aligned, dittos = cursor.fetchone()
+    row["consecutive_dittos"] = dittos
     row["cadence_mode"] = mode
     row["cadence"] = int(cadence)
     row["aligned_beat"] = int(aligned)
@@ -368,35 +334,6 @@ def _closed(floor, wall):
     return moment if moment >= floor else floor
 
 
-_SPENT = set()
-
-
-def clear_spent():
-    """Forget yeses from an earlier wake. One wake spends each mark once."""
-    _SPENT.clear()
-
-
-def spend(key, mark):
-    """Record that this mark's yes has been used."""
-    if mark is None:
-        return
-    _SPENT.add((key, _as_utc(mark).replace(microsecond=0)))
-
-
-def was_spent(key, mark):
-    """True when this wake already accepted ``mark`` for ``key``."""
-    if mark is None:
-        return False
-    return (key, _as_utc(mark).replace(microsecond=0)) in _SPENT
-
-
-def _outside_mark(mark, wall):
-    """True when the wall clock is more than five seconds from the scheduled mark."""
-    if wall is None or mark is None:
-        return False
-    return abs((_as_utc(wall()) - _as_utc(mark)).total_seconds()) > TOLERANCE
-
-
 def _near_beat(moment, beat):
     """True when ``moment`` is within five seconds of a beat boundary."""
     moment = _as_utc(moment)
@@ -426,7 +363,7 @@ def housekeep(connection, now, log=None):
             raise
 
 
-def cycle(connection, *, now, environ, registry, transport=None, sleep=None, prober=None, log=None, clock=None, completed=None, wall=None, warmed=None, keep_spent=False):
+def cycle(connection, *, now, environ, registry, transport=None, sleep=None, prober=None, log=None, clock=None, completed=None, wall=None, warmed=None):
     """Poll every integration the keeper accepts. Returns whether any was selected.
 
     ``now`` is the ask. The wall clock is the guard and is not a second ask.
@@ -440,19 +377,17 @@ def cycle(connection, *, now, environ, registry, transport=None, sleep=None, pro
     partial retry start after them, at their own mark. ``warmed`` is credentials
     already resolved for this wake.
     """
-    if not keep_spent:
-        clear_spent()
     # The ask is the moment the worker brought to this call. Reading the wall
     # clock here would let the load itself move the decision. The guard later
     # in the attempt is the clock that can refuse the call.
     ask_at = _as_utc(now)
     with connection.cursor() as cursor:
-        cursor.execute(LOAD)
+        cursor.execute(LOAD + " ORDER BY i.integration_key")
         rows = cursor.fetchall()
         beat = read_beat(cursor)
     due = []
     for raw in rows:
-        if len(raw) < 2 or not raw[1]:
+        if not raw[1]:
             continue
         row = _integration(raw)
         row["beat"] = beat
@@ -475,15 +410,7 @@ def cycle(connection, *, now, environ, registry, transport=None, sleep=None, pro
         cohort = [row for row in members if _on_auto_mark(row, mark)]
         rest = [row for row in members if row not in cohort]
         rest.sort(key=lambda row: row["key"])
-        left = bool(cohort) and _outside_mark(mark, wall)
-        shared = len(cohort) >= 2 and not left
-        if left:
-            missed = True
-            # The load left the window before any member was opened. A first
-            # poll still has no deadline; store the next boundary here. A row
-            # that already had one is moved by the missed-auto pass below.
-            for row in cohort:
-                _arm_refused(connection, row, wall() if wall is not None else ask_at)
+        shared = len(cohort) >= 2
         if shared:
             try:
                 if _attempt_together(
@@ -496,7 +423,7 @@ def cycle(connection, *, now, environ, registry, transport=None, sleep=None, pro
                 # Recording a failure can itself fail. The other rows and the heartbeat still run.
                 if log:
                     log(f"collector cohort failed {type(exc).__name__}")
-        pending = rest if shared or left else cohort + rest
+        pending = rest if shared else cohort + rest
         for row in pending:
             try:
                 if _attempt(
@@ -545,6 +472,8 @@ def _integration(raw):
         "aligned_beat": raw[16] or 300,
         "partial_retries": raw[17] or 0,
         "waiting_for_reset": bool(raw[18]),
+        "revision": raw[19],
+        "last_fire_mark": raw[20],
         "secrets": [],
     }
 
@@ -562,20 +491,20 @@ def _on_auto_mark(row, mark):
     return snap_down(mark, row["beat"]) == mark
 
 
+def _server_wait(row):
+    return bool(row["waiting_for_reset"] or row["throttle_streak"])
+
+
 def _consult(row, moment):
     """The keeper's answer for this row. A stored due that was already spent is not a second yes."""
     beat = int(row.get("beat") or 300)
     mode = row.get("cadence_mode") or "auto"
     seconds = effective_cadence(mode, row.get("cadence"), row.get("aligned_beat"), beat)
     due = None if row.get("due_at") is None else _as_utc(row["due_at"])
-    yes, gap, mark = ask(
-        moment, beat, due=due, mode=mode, cadence=seconds, partial=bool(row.get("partial")), spent=False,
+    return ask(
+        moment, beat, due=due, mode=mode, cadence=seconds, partial=bool(row.get("partial")),
+        last_mark=row["last_fire_mark"], server_wait=_server_wait(row),
     )
-    if yes and due is not None and was_spent(row["key"], mark):
-        yes, gap, mark = ask(
-            moment, beat, due=due, mode=mode, cadence=seconds, partial=bool(row.get("partial")), spent=True,
-        )
-    return yes, gap, mark
 
 
 def _secrets(credentials, runtime):
@@ -588,7 +517,6 @@ def _secrets(credentials, runtime):
 
 
 def _attempt(connection, row, *, now, environ, registry, transport, sleep, prober, log, clock, completed, wall=None, warmed=None, started=None):
-    spend(row["key"], row.get("mark") or now)
     ctx = _open_poll(
         connection, row, now=now, environ=environ, registry=registry, transport=transport,
         sleep=sleep, prober=prober, log=log, clock=clock, completed=completed, wall=wall,
@@ -625,12 +553,15 @@ def _attempt_together(connection, rows, **kwargs):
     log = kwargs.get("log")
     wall = kwargs.get("wall")
     now = kwargs["now"]
-    if _outside_mark(now, wall):
-        return "missed"
     prepared = []
     missed_keys = []
-    for row in rows:
-        spend(row["key"], row.get("mark") or now)
+    results = {}
+    # QuickBooks uses the dispatch connection, so reserve a slot for its read.
+    parallel = MAX_WORKERS - int(any(row["key"] == "quickbooks" for row in rows))
+    threads = []
+    for row in sorted(rows, key=lambda row: row["key"] == "quickbooks"):
+        if len(threads) == parallel:
+            threads.pop(0).join()
         try:
             ctx = _open_poll(connection, row, **kwargs)
         except Exception as exc:
@@ -639,32 +570,20 @@ def _attempt_together(connection, rows, **kwargs):
             continue
         if ctx == "missed":
             missed_keys.append(row["key"])
-            continue
-        if ctx is not None:
+        elif ctx is not None:
             prepared.append(ctx)
-    if _outside_mark(now, wall):
-        for ctx in prepared:
-            _drop_run(connection, ctx["run_id"])
-            missed_keys.append(ctx["row"]["key"])
-        prepared = []
-    results = {}
-    threads = []
-    on_connection = []
-    for ctx in prepared:
-        if ctx["row"]["key"] == "quickbooks":
-            on_connection.append(ctx)
-            continue
-        thread = threading.Thread(
-            target=_stash_read, args=(ctx, results), name=f"collector-{ctx['row']['key']}",
-        )
-        thread.start()
-        threads.append(thread)
-    for ctx in on_connection:
-        _stash_read(ctx, results)
+            if row["key"] == "quickbooks":
+                _stash_read(ctx, results)
+            else:
+                thread = threading.Thread(
+                    target=_stash_read, args=(ctx, results), name=f"collector-{row['key']}",
+                )
+                thread.start()
+                threads.append(thread)
     for thread in threads:
         thread.join()
     ran = False
-    for ctx in prepared:
+    for ctx in sorted(prepared, key=lambda item: item["row"]["key"]):
         key = ctx["row"]["key"]
         read = results.get(key)
         if read is None:
@@ -739,7 +658,7 @@ def warm_boundary(connection, target, environ, warmed, wall=None):
     target = _as_utc(target).replace(microsecond=0)
     with connection.cursor() as cursor:
         cursor.execute("""
-            SELECT i.integration_key, i.credential_env, s.due_at
+            SELECT i.integration_key, i.credential_env, s.due_at, i.xmin::text
             FROM public.collector_integration i
             JOIN public.collector_state s ON s.integration_key = i.integration_key
             WHERE i.enabled
@@ -749,20 +668,23 @@ def warm_boundary(connection, target, environ, warmed, wall=None):
             ORDER BY i.integration_key
         """)
         due = [
-            (key, list(names or []))
-            for key, names, at in cursor.fetchall()
+            (key, list(names or []), revision)
+            for key, names, at, revision in cursor.fetchall()
             if _as_utc(at).replace(microsecond=0) == target
         ]
-    for key, names in due:
-        _cached_credentials(connection, {"key": key, "credential_env": names}, environ, warmed)
+    for key, names, revision in due:
+        _cached_credentials(
+            connection, {"key": key, "credential_env": names, "revision": revision}, environ, warmed,
+        )
 
 
 def _cached_credentials(connection, row, environ, warmed):
     """``(kind, payload)`` for this integration. ``warmed`` remembers the pair for the wake."""
     key = row["key"]
-    if warmed is not None and key in warmed:
-        return warmed[key]
     names = (*CLIENT_ENV, KEY_ENV) if key == "quickbooks" else row["credential_env"]
+    cache_key = (key, row.get("revision"), tuple(names))
+    if warmed is not None and cache_key in warmed:
+        return warmed[cache_key]
     try:
         result = ("ok", vault.resolve(connection, key, names, environ))
     except NotConfigured as exc:
@@ -772,7 +694,7 @@ def _cached_credentials(connection, row, environ, warmed):
     except Exception as exc:
         result = ("error", PollError(type(exc).__name__))
     if warmed is not None:
-        warmed[key] = result
+        warmed[cache_key] = result
     return result
 
 
@@ -814,22 +736,45 @@ def _open_poll(connection, row, *, now, environ, registry, transport, sleep, pro
     if poller is not None:
         kind, payload = _cached_credentials(connection, row, environ, warmed)
         if kind == "ok":
-            if _on_auto_mark(row, row.get("mark") or now) and _outside_mark(row.get("mark") or now, wall):
-                _arm_refused(connection, row, wall() if wall is not None else now)
-                return "missed"
             credentials = payload
         else:
             cred_error = (kind, payload)
-    if started is None:
-        started = _as_utc(wall()) if wall is not None else _as_utc(now)
-    run_id = _insert_run(connection, key, started)
-    if (
-        poller is not None and cred_error is None
-        and _on_auto_mark(row, row.get("mark") or now) and _outside_mark(row.get("mark") or now, wall)
-    ):
-        _drop_run(connection, run_id)
-        _arm_refused(connection, row, wall() if wall is not None else now)
-        return "missed"
+    with transaction.atomic(using=connection.alias):
+        with connection.cursor() as cursor:
+            _lock_row(cursor, key)
+            _clock_lock(cursor)
+            cursor.execute(LOAD_ONE, (key,))
+            raw = cursor.fetchone()
+            if raw is None or not raw[1]:
+                return None
+            current = _integration(raw)
+            current["beat"] = read_beat(cursor)
+            current["partial"] = _row_partial(current)
+        mark = row.get("mark") or now
+        if any(current[field] != row[field] for field in current):
+            # The prepared credentials and cohort belong to an obsolete row.
+            # The dispatch loop reloads and asks again before using a new answer.
+            return None
+        moment = _as_utc(wall()) if wall is not None else _as_utc(now)
+        yes, _, current_mark = _consult(current, moment)
+        if not yes or current_mark != mark:
+            if _on_auto_mark(current, mark) and moment > mark + timedelta(seconds=TOLERANCE):
+                _arm_refused(connection, row, moment)
+                return "missed"
+            return None
+        started = moment if started is None else started
+        run_id = _insert_run(connection, key, started)
+        arm = row["due_at"] is None and _on_auto_mark(row, mark)
+        with connection.cursor() as cursor:
+            cursor.execute("""
+                INSERT INTO public.collector_state (integration_key, last_fire_mark, due_at)
+                VALUES (%s, %s, %s)
+                ON CONFLICT (integration_key) DO UPDATE SET
+                    last_fire_mark = EXCLUDED.last_fire_mark,
+                    due_at = COALESCE(collector_state.due_at, EXCLUDED.due_at)
+            """, (key, mark, mark if arm else None))
+        if arm:
+            row["due_at"] = mark
     finished = _closed(started, wall)
     if poller is None:
         _fail(connection, row, run_id, now, PollError("unknown_integration"), log, completed=completed,
@@ -863,11 +808,6 @@ def _open_poll(connection, row, *, now, environ, registry, transport, sleep, pro
         "credentials": credentials, "http": http, "timeout": timeout, "sleep": sleep,
         "prober": prober,
     }
-    # On the dispatch thread, before an overlapping read starts. The worker must
-    # not take the clock lock: this transaction already holds it in tests, and
-    # the read would wait for itself. The guard in ``_read_poll`` is still the
-    # last clock read before the call.
-    _store_open_mark(ctx)
     return ctx
 
 
@@ -885,7 +825,10 @@ def _read_poll(ctx):
     wall = ctx["wall"]
     mark = row.get("mark") or ctx["now"]
     moment = _as_utc(wall()) if wall is not None else _as_utc(ctx["started"])
-    if _outside_mark(mark, wall):
+    floor = row["due_at"] if _server_wait(row) else None
+    if floor is not None and moment < _as_utc(floor):
+        return _HELD, None, None
+    if abs((moment - mark).total_seconds()) > TOLERANCE:
         if _on_auto_mark(row, mark):
             return _MISSED_ENTRY, None, None
         return _HELD, None, None
@@ -928,42 +871,6 @@ def _arm_refused(connection, row, moment):
                 WHERE collector_state.due_at IS NULL
             """, (key, nxt))
     row["due_at"] = nxt
-
-
-def _store_open_mark(ctx):
-    """Store the mark an automatic row is about to fire when it has no deadline yet.
-
-    This is the beat the keeper accepted, not a deadline computed at enable time.
-    The write finishes before the guard reads the clock.
-    """
-    row = ctx["row"]
-    if row.get("due_at") is not None:
-        return
-    if (row.get("cadence_mode") or "auto") == "manual" or row.get("partial"):
-        return
-    mark = row.get("mark")
-    if mark is None:
-        return
-    mark = _as_utc(mark).replace(microsecond=0)
-    key = row["key"]
-    connection = ctx["connection"]
-    with transaction.atomic(using=connection.alias):
-        with connection.cursor() as cursor:
-            _lock_row(cursor, key)
-            _clock_lock(cursor)
-            cursor.execute("""
-                INSERT INTO public.collector_state (integration_key, due_at)
-                VALUES (%s, %s)
-                ON CONFLICT (integration_key) DO UPDATE SET due_at = EXCLUDED.due_at
-                WHERE collector_state.due_at IS NULL
-            """, (key, mark))
-            cursor.execute(
-                "SELECT due_at FROM public.collector_state WHERE integration_key = %s",
-                (key,),
-            )
-            stored = cursor.fetchone()
-    if stored is not None and stored[0] is not None:
-        row["due_at"] = _as_utc(stored[0])
 
 
 def _bound_poll(ctx):
@@ -1056,8 +963,6 @@ def _close_poll(ctx, outcome, exc, finished):
                     )
                 else:
                     staged = 0
-                    row["admitted_observations"] = 0
-                    row["content_changed"] = False
                 _finish_cursor(
                     cursor, row, run_id, now,
                     outcome="failed" if failed else "settled",
@@ -1070,7 +975,6 @@ def _close_poll(ctx, outcome, exc, finished):
                     store_error=True,
                     # Failed polls still append history. Only a settled run records what it staged.
                     staged_observations=staged if not failed and isinstance(staged, int) else None,
-                    reported=len(outcome.records) if outcome.records else 0,
                     retry_after=throttle_after(error_class, getattr(outcome, "retry_after", None)) if failed else None,
                     resume_after=None if failed else getattr(outcome, "resume_after", None),
                     rate_limit=getattr(outcome, "rate_limit", None),
@@ -1113,57 +1017,35 @@ def _finish(connection, row, run_id, now, *, completed=None, finished=None, **fi
             _finish_cursor(cursor, row, run_id, now, completed=completed, finished=finished, **fields)
 
 
-def _cadence_direction(outcome, reported, staged, retry_after, resume_after, admitted=0, content_changed=False):
-    """+1 backs off, -1 returns toward the beat, 0 leaves the rung.
+def _tune_cadence(cursor, row, *, settled):
+    """Apply the Ditto hold band to a complete capture."""
+    beat = row["beat"]
+    mode = row["cadence_mode"]
+    cadence = effective_cadence(mode, row["cadence"], row["aligned_beat"], beat)
+    dittos = row["consecutive_dittos"]
+    if mode != "auto" or not settled or "ditto_capture" not in row:
+        return cadence, dittos
 
-    A throttle steps out. A settled poll whose content changed steps back.
-    A snapshot whose payload matches the one already stored is low observed
-    change, including when the new poll time inserts another row. Inserted
-    rows are not the signal. An empty capture steps out. A nonempty capture
-    whose admitted observations were already stored steps out too. Rows the
-    scope dropped, a continuation wait, a skip, and an ordinary failure do not
-    move the rung.
-    """
-    del staged
-    if retry_after is not None:
-        return 1
-    if outcome != "settled" or (resume_after is not None and resume_after > 0):
-        return 0
-    if content_changed:
-        return -1
-    if not reported or admitted:
-        return 1
-    return 0
+    if row["ditto_capture"]:
+        dittos = min(dittos + 1, 3)
+        direction = int(dittos >= 3)
+    else:
+        direction = -1 if dittos == 0 else 0
+        dittos = 0
 
-
-def _tune_cadence(cursor, row, *, outcome, reported, staged, retry_after, resume_after):
-    """Effective seconds for this due time. Auto writes the row only when the rung changes."""
-    beat = int(row.get("beat") or 300)
-    mode = row.get("cadence_mode") or "auto"
-    if mode == "auto":
-        direction = _cadence_direction(
-            outcome, reported, staged, retry_after, resume_after,
-            admitted=row.get("admitted_observations") or 0,
-            content_changed=row.get("content_changed", False),
-        )
-        if direction:
-            old_index = rung_index(row["cadence"], row["aligned_beat"])
-            new_seconds, new_aligned = step_cadence(
-                mode, row["cadence"], row["aligned_beat"], beat, direction,
-            )
-            if rung_index(new_seconds, new_aligned) != old_index:
-                cursor.execute("""
-                    UPDATE public.collector_integration
-                    SET cadence_seconds = %s, aligned_beat_seconds = %s
-                    WHERE integration_key = %s AND cadence_mode = 'auto'
-                """, (new_seconds, new_aligned, row["key"]))
-                if cursor.rowcount:
-                    row["cadence"] = new_seconds
-                    row["aligned_beat"] = new_aligned
-    return effective_cadence(mode, row["cadence"], row["aligned_beat"], beat)
+    if direction:
+        seconds, aligned = step_cadence(mode, row["cadence"], row["aligned_beat"], beat, direction)
+        if seconds != cadence:
+            cursor.execute("""
+                UPDATE public.collector_integration
+                SET cadence_seconds = %s, aligned_beat_seconds = %s
+                WHERE integration_key = %s
+            """, (seconds, aligned, row["key"]))
+            cadence = seconds
+    return cadence, dittos
 
 
-def _finish_cursor(cursor, row, run_id, now, *, outcome, error_class, failures, success_at, store_success, cursor_value, store_cursor, store_error, staged_observations=None, reported=0, retry_after=None, resume_after=None, rate_limit=None, completed=None, finished=None):
+def _finish_cursor(cursor, row, run_id, now, *, outcome, error_class, failures, success_at, store_success, cursor_value, store_cursor, store_error, staged_observations=None, retry_after=None, resume_after=None, rate_limit=None, completed=None, finished=None):
     # Row lock first, then the clock lock: the sidecar holds the integration row
     # before it rebases. The reload replaces the clock this poll started with.
     _lock_row(cursor, row["key"])
@@ -1175,10 +1057,7 @@ def _finish_cursor(cursor, row, run_id, now, *, outcome, error_class, failures, 
     # The streak counts handled throttles. It does not multiply the wait, and a pre-policy
     # failure count does not move this due time. A continuation wait is not a streak.
     waiting_for_reset = resume_after is not None and resume_after > 0
-    cadence = _tune_cadence(
-        cursor, row, outcome=outcome, reported=reported, staged=staged_observations,
-        retry_after=retry_after, resume_after=resume_after,
-    )
+    cadence, dittos = _tune_cadence(cursor, row, settled=outcome == "settled" and not waiting_for_reset)
     manual = (row.get("cadence_mode") or "auto") == "manual"
     if retry_after is not None:
         anchor = _recorded_at(now, completed)
@@ -1207,8 +1086,8 @@ def _finish_cursor(cursor, row, run_id, now, *, outcome, error_class, failures, 
     cursor.execute("""
         INSERT INTO public.collector_state
             (integration_key, due_at, cursor, last_success_at, consecutive_failures, last_error_class,
-             throttle_streak, resolved_credential_names, rate_limit, waiting_for_reset)
-        VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+             throttle_streak, resolved_credential_names, rate_limit, waiting_for_reset, consecutive_dittos)
+        VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
         ON CONFLICT (integration_key) DO UPDATE SET
             due_at = EXCLUDED.due_at,
             cursor = CASE WHEN %s THEN EXCLUDED.cursor ELSE collector_state.cursor END,
@@ -1217,12 +1096,13 @@ def _finish_cursor(cursor, row, run_id, now, *, outcome, error_class, failures, 
             last_error_class = CASE WHEN %s THEN EXCLUDED.last_error_class ELSE collector_state.last_error_class END,
             throttle_streak = EXCLUDED.throttle_streak,
             waiting_for_reset = EXCLUDED.waiting_for_reset,
+            consecutive_dittos = EXCLUDED.consecutive_dittos,
             resolved_credential_names = COALESCE(EXCLUDED.resolved_credential_names, collector_state.resolved_credential_names),
             rate_limit = CASE WHEN %s THEN EXCLUDED.rate_limit ELSE collector_state.rate_limit END
     """, (
         row["key"], due, Jsonb(cursor_value) if cursor_value is not None else None, success_at, failures, error_class,
         next_streak, row.get("resolved_credential_names"), Jsonb(stored_limit) if store_rate else None,
-        waiting_for_reset, store_cursor, store_success, store_error, store_rate,
+        waiting_for_reset, dittos, store_cursor, store_success, store_error, store_rate,
     ))
 
 

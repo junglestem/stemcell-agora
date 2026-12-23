@@ -29,7 +29,7 @@ queries, so a setup that leaves the mark's window is visible before an ordinary
 Auto poll is accepted.
 Enabling, waking, or reconfiguring an integration does not store a first
 deadline. The row is only eligible. The keeper is asked at the invocation.
-No stored answer is cached. A row with no deadline is not called unless the
+Only the keeper’s wait is cached between fresh asks. A row with no deadline is not called unless the
 ask is already within five seconds of a beat.
 A manual pin and a partial-coverage retry are not moved. A late pin keeps its
 phase and runs at the wake. A partial retry runs at its own due time. A snapped
@@ -56,8 +56,7 @@ from apps.commondata.collector.heartbeat import (
 )
 from apps.commondata.collector.pollers import REGISTRY
 from apps.commondata.collector.schedule import (
-    clear_spent, cycle, defer_missed_auto, housekeep, normalize_legacy_deadlines,
-    warm_boundary, was_spent,
+    cycle, defer_missed_auto, housekeep, normalize_legacy_deadlines, warm_boundary,
 )
 
 # Stable key for pg_try_advisory_lock. One collector dispatch at a time.
@@ -103,7 +102,7 @@ class ElapsedClock:
                 self._extra += float(seconds)
 
 
-def dispatch_due(connection, *, now=None, environ=None, registry=None, log=None, transport=None, sleep=None, prober=None, clock=None, completed=None, pause=None, wall=None):
+def dispatch_due(connection, *, now=None, environ=None, registry=None, log=None, transport=None, sleep=None, prober=None, clock=None, completed=None, pause=None, wall=None, answers=None):
     """Poll due integrations unless another dispatch already holds the overlap lock.
 
     ``now`` is the start of this tick. ``wall`` is the clock the waits are read
@@ -135,6 +134,7 @@ def dispatch_due(connection, *, now=None, environ=None, registry=None, log=None,
             registry=REGISTRY if registry is None else registry,
             log=log, transport=transport, sleep=sleep, prober=prober, clock=clock,
             completed=completed, pause=pause or _pause, wall=wall,
+            answers={} if answers is None else answers,
         )
     finally:
         _unlock(connection)
@@ -163,7 +163,7 @@ def _wait_until(clock, target, pause):
         clock.advance((target - wall).total_seconds())
 
 
-def _cover_wake(connection, start, *, pause, wall, **poll):
+def _cover_wake(connection, start, *, pause, wall, answers, **poll):
     """Ask the keeper from ``start`` through the beat on ``start`` plus one minute.
 
     The first wait is five seconds, unless the wake is already inside a mark's
@@ -177,8 +177,7 @@ def _cover_wake(connection, start, *, pause, wall, **poll):
     window_end = start + DISPATCH_INTERVAL
     attempted = False
     warmed = {}
-    opened = False
-    clear_spent()
+    initial = not answers
     while True:
         moment = _aware(wall())
         # Sleep returns a little late. The boundary on this wake's last instant
@@ -190,22 +189,18 @@ def _cover_wake(connection, start, *, pause, wall, **poll):
         moment = _aware(wall())
         if _past_window(moment, window_end):
             break
-        firing, target = _plan(connection, moment)
-        if not opened:
-            opened = True
-            # Already inside a mark's window: ask now. Waiting five seconds
-            # would push a late start out of the window and skip the mark.
-            if not firing:
-                first = _aware(start) + timedelta(seconds=FIRST_WAIT)
-                if moment < first:
-                    if _past_window(first, window_end):
-                        break
-                    _wait_until(wall, first, pause)
-                    continue
+        firing, target = _plan(connection, moment, answers)
+        if initial and target is None:
+            # Give first discovery one opportunity to see an integration enabled
+            # while the consumer starts.
+            initial = False
+            _wait_until(wall, _aware(start) + timedelta(seconds=FIRST_WAIT), pause)
+            continue
+        initial = False
         if firing:
             wall.running()
             ran = cycle(
-                connection, now=moment, wall=wall, warmed=warmed, keep_spent=True, **poll,
+                connection, now=moment, wall=wall, warmed=warmed, **poll,
             )
             attempted = ran or attempted
             # A preview yes that the load did not take must not spin the wake.
@@ -259,7 +254,7 @@ def _on_beat(moment, beat):
     return snap_down(whole, beat) == whole
 
 
-def _plan(connection, moment):
+def _plan(connection, moment, answers):
     """``(firing, target)``. ``target`` is the soonest instant the keeper would fire.
 
     The ask is pure. Spending a yes happens when the invocation commits to the
@@ -271,31 +266,37 @@ def _plan(connection, moment):
             SELECT i.integration_key, coalesce(i.cadence_mode, 'auto'),
                    i.cadence_seconds, i.aligned_beat_seconds, s.due_at,
                    coalesce(s.partial_retries, 0), coalesce(s.waiting_for_reset, false),
-                   coalesce(s.throttle_streak, 0)
+                   coalesce(s.throttle_streak, 0), i.xmin::text, s.last_fire_mark
             FROM public.collector_integration i
             LEFT JOIN public.collector_state s ON s.integration_key = i.integration_key
             WHERE i.enabled
         """)
         rows = cursor.fetchall()
         beat = read_beat(cursor)
-    if not rows:
-        return False, None
+    enabled = {row[0] for row in rows}
+    for key in answers.keys() - enabled:
+        del answers[key]
     firing = False
     soonest = None
-    for key, mode, cadence, aligned, due_at, partials, waiting, streak in rows:
+    for key, mode, cadence, aligned, due_at, partials, waiting, streak, revision, last_mark in rows:
+        cached = answers.get(key)
         due = None if due_at is None else _aware(due_at)
         partial = bool(partials) and not waiting and not streak
         seconds = effective_cadence(mode, cadence, aligned, beat)
-        yes, gap, mark = ask(
-            moment, beat, due=due, mode=mode, cadence=seconds, partial=partial, spent=False,
+        yes, gap, _ = ask(
+            moment, beat, due=due, mode=mode, cadence=seconds, partial=partial,
+            last_mark=last_mark, server_wait=bool(waiting or streak),
         )
-        if yes and was_spent(key, mark):
-            yes, gap, mark = ask(
-                moment, beat, due=due, mode=mode, cadence=seconds, partial=partial, spent=True,
-            )
-        if yes:
-            firing = True
-        when = moment + timedelta(seconds=gap)
+        signature = (revision, beat, due, partials, waiting, streak, last_mark)
+        if cached is None and not yes:
+            gap = min(gap, FIRST_WAIT)
+        elif cached is not None and cached[0] != signature:
+            del answers[key]
+        # Store the keeper's x for this wait. On resync, the fresh row always
+        # determines the answer, including when this signature has changed.
+        answers[key] = (signature, gap)
+        when = moment + timedelta(seconds=answers[key][1])
+        firing |= yes
         if soonest is None or when < soonest:
             soonest = when
     return firing, soonest

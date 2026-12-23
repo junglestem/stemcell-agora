@@ -1,16 +1,15 @@
 """The deployment's capture clock.
 
-One beat, in seconds, is the grid every automatic cadence lands on. The ladder is
-1×, 2×, 3×, and 10× that beat (300s, 600s, 900s, 3000s at the default). Auto only
-moves along those rungs. A manual pin is the owner's seconds, including a value
-shorter than the beat, and it is not rewritten when the beat changes.
+Automatic cadence is a whole multiple of the deployment beat, up to one hour.
+Manual pins use the owner's seconds and keep their own phase.
 
 Comparisons use UTC epoch boundaries. Local time is a display concern.
 """
 from datetime import datetime, timedelta, timezone
 
 DEFAULT_BEAT = 300
-RUNGS = (1, 2, 3, 10)
+MAX_AUTO_SECONDS = 3600
+MAX_WORKERS = 16
 MAX_SECONDS = 24 * 3600
 
 
@@ -28,13 +27,13 @@ def _aware(moment):
     return moment.astimezone(timezone.utc)
 
 
-def require_seconds(value):
-    """A whole number of seconds from 1 through one day, or ``ValueError``."""
+def require_seconds(value, *, maximum=MAX_SECONDS):
+    """A whole number of seconds from 1 through the specified maximum."""
     text = str(value).strip()
     if not text.isdecimal() or len(text) > 5:
         raise ValueError
     number = int(text)
-    if number < 1 or number > MAX_SECONDS:
+    if number < 1 or number > maximum:
         raise ValueError
     return number
 
@@ -42,63 +41,42 @@ def require_seconds(value):
 def parse_beat(text):
     """The stored beat, or the default when the text is not a legal seconds value."""
     try:
-        return require_seconds(text)
+        return require_seconds(text, maximum=MAX_AUTO_SECONDS)
     except ValueError:
         return DEFAULT_BEAT
 
 
 def migrated_cadence(seconds, beat=DEFAULT_BEAT):
-    """Ceil an existing seconds value onto the ladder. Never below one beat, never above 10×."""
+    """Align existing cadence to a whole beat within the automatic rails."""
     beat = _positive(beat)
-    try:
-        seconds = int(seconds or 0)
-    except (TypeError, ValueError):
-        seconds = 0
-    for rung in RUNGS:
-        if seconds <= rung * beat:
-            return rung * beat, beat
-    return RUNGS[-1] * beat, beat
+    return effective_cadence("auto", seconds, beat, beat), beat
 
 
-def rung_index(seconds, aligned_beat):
-    """The ladder step ``seconds`` occupied when it was aligned to ``aligned_beat``."""
+def _multiple(seconds, aligned_beat):
     beat = _positive(aligned_beat)
-    try:
-        ratio = int(seconds) / beat
-    except (TypeError, ValueError):
-        ratio = 1
-    for index, rung in enumerate(RUNGS):
-        if ratio <= rung:
-            return index
-    return len(RUNGS) - 1
+    return max(1, (int(seconds or 0) + beat - 1) // beat)
+
+
+def _top_multiple(beat):
+    return MAX_AUTO_SECONDS // beat
 
 
 def effective_cadence(mode, cadence_seconds, aligned_beat_seconds, beat):
-    """Seconds until the next ordinary poll. Manual is the pin. Auto is the rung on the current beat."""
+    """Rescale the saved multiple to the current beat and apply its rails."""
     beat = _positive(beat)
     if mode == "manual":
-        try:
-            seconds = int(cadence_seconds)
-        except (TypeError, ValueError):
-            seconds = beat
-        return max(1, min(seconds, MAX_SECONDS))
-    index = rung_index(cadence_seconds, aligned_beat_seconds)
-    return RUNGS[index] * beat
+        return max(1, min(int(cadence_seconds or beat), MAX_SECONDS))
+    return min(_multiple(cadence_seconds, aligned_beat_seconds), _top_multiple(beat)) * beat
 
 
 def step_cadence(mode, cadence_seconds, aligned_beat_seconds, beat, direction):
-    """One ladder step, expressed on the current beat.
-
-    ``direction`` 1 backs off, -1 returns toward the beat, and 0 re-expresses the
-    current rung. A manual pin is returned unchanged. The pair is
-    ``(cadence_seconds, aligned_beat_seconds)`` to store when the rung changes.
-    """
-    beat = _positive(beat)
+    """Move one step from the effective multiple on the current rails."""
     if mode == "manual":
         return int(cadence_seconds), int(aligned_beat_seconds)
-    index = rung_index(cadence_seconds, aligned_beat_seconds)
-    index = max(0, min(len(RUNGS) - 1, index + int(direction)))
-    return RUNGS[index] * beat, beat
+    beat = _positive(beat)
+    current = effective_cadence(mode, cadence_seconds, aligned_beat_seconds, beat) // beat
+    multiple = max(1, min(_top_multiple(beat), current + direction))
+    return multiple * beat, beat
 
 
 def snap_down(moment, beat):
@@ -151,7 +129,7 @@ def next_auto_due(anchor, cadence, beat):
 def beat_at(moment, beat, *, earliest=None, cadence=None, anchor=None):
     """The grid boundary the keeper is counting toward.
 
-    ``cadence`` is a later beat: an ordinary back-off, counted from ``anchor``.
+    ``cadence`` selects a later beat counted from ``anchor``.
     ``earliest`` is a server reset: the first boundary at or after that instant.
     With neither, a moment already inside a beat's second uses that beat, and
     any other second uses the next boundary.
@@ -174,7 +152,7 @@ FIRST_WAIT = 5
 TOLERANCE = 5
 
 
-def ask(moment, beat, *, due=None, mode="auto", cadence=None, partial=False, spent=False):
+def ask(moment, beat, *, due=None, mode="auto", cadence=None, partial=False, last_mark=None, server_wait=False):
     """``(yes, seconds_until_fire, mark)`` for one integration at ``moment``.
 
     The worker asks. This function is the answer. It does not sleep and it does
@@ -186,10 +164,18 @@ def ask(moment, beat, *, due=None, mode="auto", cadence=None, partial=False, spe
     """
     moment = _aware(moment)
     beat = _positive(beat)
+    if server_wait and due is not None and moment < _aware(due):
+        return False, _gap(moment, due), _aware(due)
     if (mode or "auto") == "manual" or partial:
         step = cadence if cadence is not None else beat
-        return _ask_own(moment, due, step, spent)
-    return _ask_auto(moment, beat, due=due, cadence=cadence, spent=spent)
+        answer = _ask_own(moment, due, step, spent=False)
+        if answer[0] and answer[2] == last_mark:
+            return _ask_own(moment, due, step, spent=True)
+        return answer
+    answer = _ask_auto(moment, beat, due=due, cadence=cadence, spent=False)
+    if answer[0] and answer[2] == last_mark:
+        return _ask_auto(moment, beat, due=due, cadence=cadence, spent=True)
+    return answer
 
 
 def _gap(moment, target):
@@ -229,12 +215,13 @@ def _ask_own(moment, due, cadence, spent):
         if spent:
             return False, _gap(moment, nxt), nxt
         return True, _gap(moment, nxt), mark
-    mark = _aware(due).replace(microsecond=0)
+    exact = _aware(due)
+    mark = exact.replace(microsecond=0)
     nxt = mark + timedelta(seconds=step)
+    if moment < exact:
+        return False, _gap(moment, exact), mark
     if _within(moment, mark) and not spent:
         return True, _gap(moment, nxt), mark
-    if moment < mark - timedelta(seconds=TOLERANCE):
-        return False, _gap(moment, mark), mark
     # Already past the window. A partial retry and a manual pin are not moved
     # onto the next beat, so this ask runs them. Waiting for a later step would
     # strand the retry between minute wakes.
@@ -281,7 +268,6 @@ def _ask_auto(moment, beat, *, due, cadence, spent):
 def floor_due(anchor, cadence, hint, beat):
     """The first beat at or after a positive server deadline.
 
-    Ordinary scheduling keeps the back-off rung and does not come through here.
     A positive hint is the server's own wait, counted from ``anchor``, even when
     that wait is shorter than the cadence. The hint is never shortened. Snapping
     only moves the due time later. A non-positive hint keeps the cadence.
@@ -310,6 +296,6 @@ def read_beat(cursor):
     if row is None or row[0] is None:
         return DEFAULT_BEAT
     beat = _positive(row[0])
-    if beat > MAX_SECONDS:
+    if beat > MAX_AUTO_SECONDS:
         return DEFAULT_BEAT
     return beat

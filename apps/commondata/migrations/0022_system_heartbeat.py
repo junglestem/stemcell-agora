@@ -6,6 +6,10 @@ from django.db import migrations
 # setting. agora_collector has no grant on the settings table itself.
 
 COLUMNS = """
+ALTER TABLE public.collector_state
+    ADD COLUMN consecutive_dittos integer NOT NULL DEFAULT 0,
+    ADD COLUMN last_fire_mark timestamptz;
+
 ALTER TABLE public.collector_integration
     ADD COLUMN cadence_mode text NOT NULL DEFAULT 'auto',
     ADD COLUMN aligned_beat_seconds integer NOT NULL DEFAULT 300,
@@ -16,6 +20,7 @@ ALTER TABLE public.collector_integration
 """
 
 DROP_COLUMNS = """
+ALTER TABLE public.collector_state DROP COLUMN last_fire_mark, DROP COLUMN consecutive_dittos;
 ALTER TABLE public.collector_integration
     DROP CONSTRAINT collector_integration_aligned_beat_check,
     DROP CONSTRAINT collector_integration_cadence_mode_check,
@@ -30,7 +35,7 @@ CREATE VIEW public.v_system_heartbeat WITH (security_barrier = true) AS
 SELECT CASE
     WHEN version.text ~ '^[0-9]+$'
      AND char_length(version.text) <= 5
-     AND version.text::bigint BETWEEN 1 AND 86400
+     AND version.text::bigint BETWEEN 1 AND 3600
     THEN version.text::integer
 END AS beat_seconds
 FROM public.tenancy_tenantsettingversion AS version
@@ -53,7 +58,7 @@ def normalize_deadlines(apps, schema_editor):
 
 
 def align_cadence(apps, schema_editor):
-    """Ceil each stored cadence onto the default ladder. The fleet at 300s stays at 300s."""
+    """Ceil each stored cadence onto the default beat rails. The fleet at 300s stays at 300s."""
     from apps.commondata.collector.heartbeat import migrated_cadence
 
     with schema_editor.connection.cursor() as cursor:

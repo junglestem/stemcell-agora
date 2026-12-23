@@ -342,7 +342,7 @@ class PartnerIntegrationTests(TestCase):
         self.assertEqual(tenancy.setting_versions(self.world.acme, tenancy.SYSTEM_HEARTBEAT).count(), 2)
         self.assertContains(self.client.post(self.detail("github"), {
             "action": "save", "department": "operations", "system_beat_seconds": "0",
-        }), "Enter the system beat as a whole number of seconds from 1 to 86400.", status_code=400)
+        }), "Enter the system beat as a whole number of seconds from 1 to 3600.", status_code=400)
 
     def test_a_blank_cadence_returns_a_pin_and_leaves_an_auto_back_off(self):
         self._seed()

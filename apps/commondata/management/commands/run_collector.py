@@ -5,6 +5,7 @@ from django.core.management import call_command
 from django.core.management.base import BaseCommand
 from django.db import connections
 
+from apps.commondata.collector.heartbeat import MAX_WORKERS
 from apps.commondata.dbroles import require
 
 ALIAS = "agora_collector"
@@ -31,7 +32,7 @@ class Command(BaseCommand):
             self.log(f"collector started with {enabled} enabled integrations")
         else:
             self.log(f"collector started with {len(integrations)} disabled integrations")
-        call_command("run_huey")
+        call_command("run_huey", workers=min(enabled, MAX_WORKERS), worker_type="thread")
 
     def log(self, message):
         self.stdout.write(message)

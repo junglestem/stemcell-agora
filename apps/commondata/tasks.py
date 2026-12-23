@@ -23,12 +23,15 @@ from huey.contrib.djhuey import periodic_task
 from apps.commondata.collector.dispatch import dispatch_due
 
 LOGGER = logging.getLogger("collector")
+ANSWERS = {}
 
 
 @periodic_task(crontab(minute="*"))
 def dispatch_due_polls():
     connection = connections["agora_collector"]
     try:
-        dispatch_due(connection, now=datetime.now(timezone.utc), environ=os.environ, log=LOGGER.info)
+        dispatch_due(
+            connection, now=datetime.now(timezone.utc), environ=os.environ, log=LOGGER.info, answers=ANSWERS,
+        )
     finally:
         connection.close()

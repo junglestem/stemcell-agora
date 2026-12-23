@@ -13,7 +13,7 @@ from apps.access import services as access
 from apps.commondata.capture_health import dataset_health
 from apps.commondata.collector import vault
 from apps.commondata.collector.errors import PollError
-from apps.commondata.collector.heartbeat import beat_badge, effective_cadence, read_beat, require_seconds
+from apps.commondata.collector.heartbeat import MAX_AUTO_SECONDS, beat_badge, effective_cadence, read_beat, require_seconds
 from apps.commondata.collector.pollers.analytics import parse_service_account
 from apps.commondata.collector.pollers.cpanel import normalize_host
 from apps.commondata.collector.pollers.qbo_auth import expires_at, validate
@@ -264,9 +264,9 @@ def _clock_plan(data, beat, mode):
         new_beat = beat
     else:
         try:
-            new_beat = require_seconds(posted_beat)
+            new_beat = require_seconds(posted_beat, maximum=MAX_AUTO_SECONDS)
         except ValueError:
-            raise PartnerError("Enter the system beat as a whole number of seconds from 1 to 86400.") from None
+            raise PartnerError("Enter the system beat as a whole number of seconds from 1 to 3600.") from None
     posted = data.get("cadence_seconds")
     if posted is None or str(posted).strip() == "":
         if mode == "manual":

@@ -4,7 +4,6 @@
 the current row of a record is its latest settled observation, held in ``facts_record_current`` and
 exposed to Ask as ``v_shared_current_facts``. Token-like keys are stored as ``{"present": true}``.
 """
-import json
 from collections import Counter, defaultdict
 
 from psycopg.types.json import Jsonb
@@ -87,8 +86,8 @@ def stage_records(cursor, integration, records, now, *, complete=True, complete_
     rows the unique key already held are not counted. A settled run stores that count so
     Health & Events does not infer staging from live table sizes.
 
-    ``content_changed`` is whether an admitted payload, or the set of source records,
-    differs from what was already current. Tuning reads that, not the insert.
+    A complete capture is a ditto when every admitted observation emitted a Ditto
+    marker and no source was retired.
     """
     records = list(records)
     secrets = integration.get("secrets") or []
@@ -96,9 +95,6 @@ def stage_records(cursor, integration, records, now, *, complete=True, complete_
     touched = {}
     staged = 0
     admitted_count = 0
-    content_changed = False
-    prior = {}
-    seen = {}
     measurements = []
     admitted = [record for record in records if _admits(integration, target_scope, record)]
     # A scope drop means this batch is not the poll the caller described. A failed row
@@ -121,8 +117,6 @@ def stage_records(cursor, integration, records, now, *, complete=True, complete_
         endpoint_id = cached[0]
         if _counts_as_staged(record):
             admitted_count += 1
-            if _content_changed(cursor, endpoint_id, record, secrets, prior, seen):
-                content_changed = True
         source = guard_text(record.source_record, secrets) or "redacted"
         payload = guard(record.payload if record.payload is not None else {}, secrets) if record.state == "settled" else None
         prepared.append((endpoint_id, source, record, observed, payload))
@@ -161,8 +155,9 @@ def stage_records(cursor, integration, records, now, *, complete=True, complete_
                     "device": point["device"], "metric": point["field"].lower(),
                     "ts": observed.isoformat(), "value": point["value"],
                 })
+    retired = 0
     if capture and capture.can_retire and complete_datasets:
-        _retire_absent(
+        retired = _retire_absent(
             cursor, integration, capture, prepared, complete_datasets, unique, present_sources,
         )
     if capture:
@@ -190,13 +185,10 @@ def stage_records(cursor, integration, records, now, *, complete=True, complete_
             WHERE endpoint.id = %s
         """, (endpoint_id,))
         _prune(cursor, endpoint_id, record)
-    for endpoint_id, keys in seen.items():
-        if set(prior.get(endpoint_id, {})) != keys:
-            content_changed = True
-    if isinstance(integration, dict):
-        # Admitted rows are observations this poll described. Tuning treats a match as stored.
-        integration["admitted_observations"] = admitted_count
-        integration["content_changed"] = content_changed
+    if isinstance(integration, dict) and complete and (staged or retired) and (not capture or capture.complete):
+        integration["ditto_capture"] = bool(
+            capture and admitted_count and capture.dittos == admitted_count and not retired
+        )
     return staged
 
 
@@ -234,55 +226,6 @@ def _counts_as_staged(record):
     return record.dataset != "_attempt" and record.state == "settled"
 
 
-def _content_changed(cursor, endpoint_id, record, secrets, prior, seen):
-    """Whether this observation is not already the current one for its source record."""
-    if record.source_revision is not None:
-        revision = guard_text(record.source_revision, secrets)
-        cursor.execute("""
-            SELECT 1 FROM public.facts_fact
-            WHERE endpoint_id = %s AND source_record = %s AND source_revision = %s
-            LIMIT 1
-        """, (endpoint_id, guard_text(record.source_record, secrets) or "redacted", revision))
-        return cursor.fetchone() is None
-    if endpoint_id not in prior:
-        prior[endpoint_id] = _current_snapshots(cursor, endpoint_id)
-    source = guard_text(record.source_record, secrets) or "redacted"
-    seen.setdefault(endpoint_id, set()).add(source)
-    payload = guard(record.payload if record.payload is not None else {}, secrets)
-    previous = prior[endpoint_id].get(source, _MISSING)
-    return previous is _MISSING or not _same_document(previous, payload)
-
-
-def _current_snapshots(cursor, endpoint_id):
-    """Latest settled payload of each source record that has no revision."""
-    cursor.execute("""
-        SELECT fact.source_record, fact.payload
-        FROM public.facts_record_current AS current
-        JOIN public.facts_fact AS fact ON fact.id = current.fact_id
-        WHERE current.endpoint_id = %s
-          AND fact.state = 'settled'
-          AND fact.source_revision IS NULL
-    """, (endpoint_id,))
-    return {source: payload for source, payload in cursor.fetchall()}
-
-
-def _same_document(stored, fresh):
-    """Payload equality after a jsonb round trip. Key order is not a change."""
-    return _plain(stored) == _plain(fresh)
-
-
-def _plain(value):
-    if isinstance(value, str):
-        try:
-            return json.loads(value)
-        except ValueError:
-            return value
-    return value
-
-
-_MISSING = object()
-
-
 def _endpoint(cursor, integration, record):
     cursor.execute("""
         INSERT INTO public.facts_endpoint
@@ -312,10 +255,13 @@ def _retire_absent(cursor, integration, capture, prepared, complete_datasets, un
         WHERE integration_key = %s AND dataset = ANY(%s) AND org_node_id = %s AND rbac_domain = %s
     """, (integration["key"], sorted(set(complete_datasets) - unsafe),
           integration["org_node_id"], integration["rbac_domain"]))
+    retired = 0
     for endpoint, dataset in cursor.fetchall():
         sources = set(present[endpoint])
         sources.update(str(source) for source in carried.get(dataset, ()))
         capture.retire(endpoint, sources)
+        retired += cursor.rowcount
+    return retired
 
 
 def _insert_fact(cursor, endpoint_id, record, observed, secrets, source_record, payload, marker, fields, changed):

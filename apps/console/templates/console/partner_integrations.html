@@ -4,11 +4,6 @@
 {% block head %}<script src="{% static 'console/partner-integrations.js' %}" defer></script>{% endblock %}
 {% block content %}
 <h1>Integrations</h1>
-<div id="model-legend">
-  {% for model in model_legend %}
-    {% include "core/model_half.html" %}
-  {% endfor %}
-</div>
 <div class="capture-grid" id="partner-integration-cards">
   {% include "console/partner_integration_cards.html" %}
 </div>

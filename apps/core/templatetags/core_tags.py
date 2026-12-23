@@ -4,7 +4,15 @@ from django import template
 from django.utils import dateformat, timezone
 from django.utils.html import format_html
 
+from apps.core.badges import value_sizers
+
 register = template.Library()
+
+
+@register.filter
+def badge_value_sizers(badge):
+    """The value strings the shared badge reserves width for."""
+    return value_sizers(badge)
 
 
 @register.simple_tag

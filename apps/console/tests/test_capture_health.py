@@ -129,7 +129,12 @@ class CapturePageTests(ConsoleBase):
         )
         self.assertIn('id="capture-api-godaddy"', body)
         self.assertIn('class="lv-badge lv-badge--negative" aria-label="API | Broken"', body)
-        self.assertIn('<span class="lv-badge-label">API</span><span class="lv-badge-value">Broken</span>', body)
+        self.assertIn(
+            '<span class="lv-badge-label">API</span><span class="lv-badge-value">'
+            '<span class="lv-badge-copy">Broken</span>',
+            body,
+        )
+        self.assertIn('<span class="lv-badge-sizer" aria-hidden="true">Connected</span>', body)
         state = self.html(self.olive_c, "/health/collector-state/")
         self.assertIn('id="capture-total-staging" class="capture-warn">1<', state)
         self.assertIn('id="capture-total-failures" class="capture-warn">797 · HTTP_429<', state)

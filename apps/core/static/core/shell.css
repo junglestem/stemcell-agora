@@ -1263,6 +1263,8 @@ details.list-create > summary::-webkit-details-marker { display: none; }
   --lv-ink: var(--muted);
   --lv-surface: var(--bubble);
   display: inline-flex;
+  /* The detail page puts this badge in a column flex stack. max-content keeps the pill as wide as its segments. */
+  width: max-content;
   align-items: stretch;
   overflow: hidden;
   border-radius: var(--radius-chip);
@@ -1278,22 +1280,12 @@ details.list-create > summary::-webkit-details-marker { display: none; }
 .lv-badge-value { padding: 2px 8px; }
 .lv-badge-value { background: var(--lv-surface); font-variant-numeric: tabular-nums; }
 .lv-badge-label { background: color-mix(in srgb, var(--lv-ink) 20%, var(--lv-surface)); }
-/* Reserve the value segment's width using the widest API verdict. */
-.lv-badge[aria-label^="API | "] {
-  display: inline-grid;
-  grid-template-columns: max-content max-content;
-}
-.lv-badge[aria-label^="API | "] > .lv-badge-value,
-.lv-badge[aria-label^="API | "]::after { grid-area: 1 / 2; }
-.lv-badge[aria-label^="API | "]::after {
-  content: "Connected";
-  visibility: hidden;
-  padding-inline: 8px;
-}
-.lv-badge[aria-label^="API | "]:has(.lv-badge-model) {
-  grid-template-columns: max-content max-content max-content;
-}
-.lv-badge[aria-label^="API | "] > .lv-badge-model { grid-area: 1 / 3; }
+/* The hidden samples are every value the segment can show. The cell stays as wide as the widest. */
+.lv-badge-value:has(> .lv-badge-sizer),
+.lv-badge-model:has(> .lv-badge-sizer) { display: inline-grid; }
+.lv-badge-copy,
+.lv-badge-sizer { grid-area: 1 / 1; }
+.lv-badge-sizer { visibility: hidden; user-select: none; }
 /* Model colors are inline variables from the model registry, not the health palette. */
 .lv-badge-model {
   padding: 2px 8px;
@@ -1306,12 +1298,14 @@ details.list-create > summary::-webkit-details-marker { display: none; }
   background: var(--model-fill-dark);
   color: var(--model-ink-dark);
 }
-#model-legend { display: flex; flex-wrap: wrap; gap: 8px; margin: 0 0 12px; }
 .lv-badge--positive { --lv-ink: var(--ok); --lv-surface: var(--success-surface); }
 .lv-badge--negative { --lv-ink: var(--danger); --lv-surface: var(--danger-surface); }
 .lv-badge--warning { --lv-ink: var(--warn); --lv-surface: var(--warning-surface); }
 .lv-badge--info { --lv-ink: var(--info-text); --lv-surface: var(--info-surface); }
 .lv-badge--neutral { --lv-ink: var(--muted); --lv-surface: var(--bubble); }
+/* Cadence ink. The segment background stays the health tone. Auto uses the standard text color. */
+.lv-badge-value[data-cadence-mode="auto"] { color: var(--text); }
+.lv-badge-value[data-cadence-mode="manual"] { color: var(--warn); }
 /* The Analytics document drop zone, shared so the company logo record can use the same control. */
 .upload-panel { max-width: 34rem; }
 .upload-drop { display: flex; flex-direction: column; align-items: center; gap: .5rem; padding: 1.6rem 1rem; border: 2px dashed var(--field-line); border-radius: var(--radius-card); text-align: center; color: var(--muted); }

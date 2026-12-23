@@ -22,6 +22,7 @@ from apps.commondata.integration_labels import connection_label
 from apps.commondata.management.commands.seed_collector_config import (
     INTEGRATIONS, SCOPE_SETTINGS, bind_scope, settings_document,
 )
+from apps.core.badges import API_UNKNOWN, cadence_status_badge
 
 CATALOG = {
     key: (credentials, (*fields, "UNIFI_HOME_SITE_IDS") if key == "unifi_home" else fields, domain)
@@ -54,7 +55,7 @@ def _owner(actor, node):
 def _rows(cursor, tenant):
     cursor.execute("""
         SELECT i.integration_key, i.enabled, i.department_code, i.credential_env, i.settings,
-               i.target_scope, i.model_override, i.tuned_model, i.tune_state, i.tuned_at,
+               i.target_scope, i.cadence_seconds, i.model_override, i.tuned_model, i.tune_state, i.tuned_at,
                i.tune_due_at, i.bakeoff
         FROM public.collector_integration i
         JOIN public.tenancy_orgnode n ON n.id = i.org_node_id
@@ -87,10 +88,10 @@ def partner_catalog(*, actor, node, selected=None):
         rows = []
         for key, (credentials, fields, _) in CATALOG.items():
             (
-                enabled, department, declared, document, scope, override, tuned, tune_state, tuned_at,
-                _tune_due_at, bakeoff,
+                enabled, department, declared, document, scope, cadence_seconds, override, tuned, tune_state,
+                tuned_at, _tune_due_at, bakeoff,
             ) = current.get(key, (
-                False, None, credentials, settings_document(fields, {}), {},
+                False, None, credentials, settings_document(fields, {}), {}, None,
                 None, None, "never", None, None, None,
             ))
             tune_state = tune_state or "never"
@@ -98,11 +99,12 @@ def partner_catalog(*, actor, node, selected=None):
             bakeoff_document = _document(bakeoff) if bakeoff else None
             api = coverage.get(key, (None,))[0]
             if not api:
-                api = {"label": "API", "value": "—", "tone": "neutral"}
+                api = {"slug": "api", "label": "API", "value": API_UNKNOWN, "tone": "neutral"}
             row = {
                 "key": key, "name": connection_label(key, NAMES.get(key, key.title()), document if key in current else None),
                 "enabled": enabled, "department": department,
                 "api": api,
+                "list_badge": cadence_status_badge(api, cadence_seconds if key in current else None),
                 "model": selection_appearance(override, tuned, default_model),
                 "model_id": resolved if resolved in known_models else "",
                 "tune_state": tune_state,

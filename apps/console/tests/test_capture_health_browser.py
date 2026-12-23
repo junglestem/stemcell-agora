@@ -262,7 +262,7 @@ class CaptureHealthBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
             expect(page.locator("#godaddy .list-heading img")).to_have_attribute(
                 "src", "/static/shell/img/integrations/domains.svg",
             )
-            expect(page.locator('#github .list-heading [aria-label="API | Broken | Claude Sonnet 4.6"]')).to_be_visible()
+            expect(page.locator('#github .list-heading [aria-label="API | 300s | Claude Sonnet 4.6"]')).to_be_visible()
             expect(page.locator("#github").get_by_role("switch", name="Enabled")).to_have_attribute("aria-checked", "true")
             expect(page.locator("#nodered").get_by_role("switch", name="Enabled")).to_have_attribute("aria-checked", "false")
             for choice, scheme in (("system", "light"), ("system", "dark"), ("light", "light"), ("dark", "dark")):
@@ -354,7 +354,7 @@ class CaptureHealthBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
             sidecar.get_by_role("button", name="Save").click()
             expect(sidecar).to_be_hidden()
             expect(toggle).to_have_attribute("aria-checked", "true")
-            expect(websites.locator('[aria-label="API | Broken | Claude Sonnet 4.6"]')).to_be_visible()
+            expect(websites.locator('[aria-label="API | 300s | Claude Sonnet 4.6"]')).to_be_visible()
             expect(page).to_have_url(url)
             self.assertTrue(page.evaluate("window.partnerListLoaded"))
             toggle.click()
@@ -610,8 +610,9 @@ class CaptureHealthBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
                 "name": session.key, "value": session.value, "url": self.live_server_url,
             }])
             page.goto(self.live_server_url + reverse("console:partner_integrations"))
-            expect(page.locator('#github [aria-label="API | Broken | Claude Sonnet 4.6"]')).to_be_visible()
-            expect(page.locator('#homeassistant [aria-label="API | Broken | Muse Wonder"]')).to_be_visible()
+            expect(page.locator('#github [aria-label="API | 300s | Claude Sonnet 4.6"]')).to_be_visible()
+            expect(page.locator('#homeassistant [aria-label="API | 300s | Muse Wonder"]')).to_be_visible()
+            expect(page.locator("#model-legend")).to_have_count(0)
 
             def paint(selector):
                 return page.locator(selector).evaluate("""el => {
@@ -681,11 +682,10 @@ class CaptureHealthBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
             expect(page.locator("html")).to_have_attribute("data-theme", "light")
             check("#github .lv-badge-model", (232, 234, 246))
             check("#homeassistant .lv-badge-model", (243, 229, 245))
-            check('#model-legend [data-model="anthropic/claude-sonnet-4.6"]', (232, 234, 246))
-            check('#model-legend [data-model="meta/muse-wonder"]', (243, 229, 245))
             page.locator("#github").screenshot(path="/tmp/model-indicator-github-light.png")
             page.locator("#github").get_by_role("link", name="GitHub").click()
             expect(page.locator("dialog.shell-detail")).to_be_visible()
+            expect(page.locator('#shell-detail [aria-label="API | Broken | Claude Sonnet 4.6"]')).to_be_visible()
             check("#shell-detail .lv-badge-model", (232, 234, 246))
             page.locator("#shell-detail .lv-badge").screenshot(path="/tmp/model-indicator-detail-light.png")
 
@@ -697,7 +697,6 @@ class CaptureHealthBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
             expect(page.locator("dialog.shell-detail")).to_be_hidden()
             check("#github .lv-badge-model", (26, 35, 126))
             check("#homeassistant .lv-badge-model", (74, 20, 140))
-            check('#model-legend [data-model="meta/muse-wonder"]', (74, 20, 140))
             page.locator("#homeassistant").screenshot(path="/tmp/model-indicator-muse-dark.png")
             browser.close()
         print("\n".join(measured))

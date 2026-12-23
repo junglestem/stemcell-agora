@@ -42,7 +42,9 @@ def load_ignores(today: datetime.date) -> list[str]:
 
 
 def main() -> int:
-    command = ["pip-audit", "--strict", "-r", str(REQUIREMENTS)]
+    # The runtime lock already pins transitive dependencies. Audit it directly
+    # so collection does not bootstrap another pip environment on the runner.
+    command = ["pip-audit", "--strict", "--no-deps", "--disable-pip", "-r", str(REQUIREMENTS)]
     for vuln_id in load_ignores(datetime.date.today()):
         command += ["--ignore-vuln", vuln_id]
     return subprocess.run(command).returncode

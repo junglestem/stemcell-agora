@@ -1263,6 +1263,8 @@ details.list-create > summary::-webkit-details-marker { display: none; }
   --lv-ink: var(--muted);
   --lv-surface: var(--bubble);
   display: inline-flex;
+  /* The detail page puts this badge in a column flex stack. max-content keeps the pill as wide as its segments. */
+  width: max-content;
   align-items: stretch;
   overflow: hidden;
   border-radius: var(--radius-chip);

@@ -558,9 +558,9 @@ class TimeStandardTests(TestCase):
 class BadgeWidthTests(SimpleTestCase):
     """Integration badges reserve every value their segments can show."""
 
-    def render(self, badge, model=None):
+    def render(self, badge, model=None, badge_id=""):
         return Template('{% include "core/labeled_value_badge.html" %}').render(
-            Context({"badge": badge, "model": model}),
+            Context({"badge": badge, "model": model, "badge_id": badge_id}),
         )
 
     def test_status_and_model_segments_reserve_every_value(self):
@@ -610,3 +610,91 @@ class BadgeWidthTests(SimpleTestCase):
         html = self.render({"slug": "mode", "label": "Mode", "value": "Shadow", "tone": "warning"})
         self.assertIn('<span class="lv-badge-label">Mode</span><span class="lv-badge-value">Shadow</span>', html)
         self.assertNotIn("lv-badge-sizer", html)
+
+    def test_detail_stack_keeps_the_badge_at_its_intrinsic_width(self):
+        """The detail stack is a column flex. Its badge stays as wide as the list badge, on the segments."""
+        chrome = which("google-chrome") or which("google-chrome-stable")
+        if not chrome:
+            self.skipTest("Chrome is required to measure rendered geometry")
+        names = ("Claude Sonnet 4.6", "Muse Wonder")
+        model = {
+            "id": "anthropic/claude-sonnet-4.6", "label": "Claude Sonnet 4.6",
+            "light_fill": "#E8EAF6", "light_ink": "#1A237E",
+            "dark_fill": "#1A237E", "dark_ink": "#E8EAF6", "sizers": names,
+        }
+        badge = {"slug": "api", "label": "API", "value": "Connected", "tone": "positive"}
+        list_badge = self.render(badge, model, badge_id="list-badge")
+        detail_badge = self.render(badge, model, badge_id="detail-badge")
+        root = Path(__file__).resolve().parents[2]
+        page = """<!doctype html>
+<html data-palette="junglestem">
+<head>
+<link rel="stylesheet" href="BASE">
+<link rel="stylesheet" href="SHELL">
+</head>
+<body>
+<div class="app-frame app-signed-in">
+<aside class="shell-sidebar"></aside>
+<main class="page">
+<article class="list-card capture-card">
+  <header class="list-heading">
+    <h2>GitHub</h2>
+    <div class="capture-card-actions">LIST_BADGE</div>
+  </header>
+</article>
+<section id="partner-integration-detail" class="stack">
+  <h1>GitHub</h1>
+  DETAIL_BADGE
+  <label>Department <select><option>Operations</option></select></label>
+</section>
+</main>
+</div>
+<script>
+function width(el) { return el.getBoundingClientRect().width; }
+function segments(badge) { return [...badge.children].map(width); }
+const list = document.querySelector("#list-badge");
+const detail = document.querySelector("#detail-badge");
+const stack = document.querySelector("#partner-integration-detail");
+const pre = document.createElement("pre");
+pre.id = "measure";
+pre.textContent = JSON.stringify({
+  list: width(list),
+  detail: width(detail),
+  stack: width(stack),
+  listSegments: segments(list),
+  detailSegments: segments(detail),
+  detailInStack: detail.parentElement === stack,
+});
+document.body.append(pre);
+</script>
+</body></html>"""
+        page = (
+            page.replace("BASE", (root / "apps/core/static/core/base.css").as_uri())
+            .replace("SHELL", (root / "apps/core/static/core/shell.css").as_uri())
+            .replace("LIST_BADGE", list_badge)
+            .replace("DETAIL_BADGE", detail_badge)
+        )
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "badge-width.html"
+            path.write_text(page)
+            dump = subprocess.run(
+                [chrome, "--headless", "--disable-gpu", "--no-sandbox", "--allow-file-access-from-files",
+                 "--window-size=1280,800", "--virtual-time-budget=3000", "--dump-dom", path.as_uri()],
+                check=True, capture_output=True, text=True,
+            ).stdout
+        start = dump.find('<pre id="measure">')
+        self.assertGreater(start, 0, dump[-400:])
+        payload = dump[start + len('<pre id="measure">'):dump.find("</pre>", start)]
+        measured = json.loads(payload)
+        self.assertTrue(measured["detailInStack"])
+        self.assertEqual(len(measured["listSegments"]), 3)
+        self.assertEqual(len(measured["detailSegments"]), 3)
+        for index, (list_width, detail_width) in enumerate(zip(
+            measured["listSegments"], measured["detailSegments"], strict=True,
+        )):
+            self.assertAlmostEqual(list_width, detail_width, delta=0.5, msg=index)
+        # .stack caps the detail column at 26rem. The badge stays on its segments inside that column.
+        self.assertAlmostEqual(measured["stack"], 26 * 16, delta=1)
+        self.assertAlmostEqual(measured["detail"], measured["list"], delta=1)
+        self.assertAlmostEqual(measured["detail"], sum(measured["detailSegments"]), delta=1)
+        self.assertLess(measured["detail"], measured["stack"] - 100)

@@ -24,17 +24,7 @@
   </nav>
   <div class="shell-sidebar-footer">
     <button id="shell-collapse" class="shell-link" type="button" aria-expanded="true" aria-label="Collapse" title="Collapse">{% include "core/icon.html" with icon="collapse" only %}<span>Collapse</span></button>
-    {% if shell_logo_variants or shell_logo %}
-    <div class="shell-tenant-logo">
-      {% if shell_logo_variants.light and shell_logo_variants.dark %}
-      <img class="shell-logo-light" src="{{ shell_logo_variants.light }}" alt="{{ shell_tenant|default:instance_name }} logo">
-      <img class="shell-logo-dark" src="{{ shell_logo_variants.dark }}" alt="{{ shell_tenant|default:instance_name }} logo">
-      {% elif shell_logo_variants.dark %}
-      <img src="{{ shell_logo_variants.dark }}" alt="{{ shell_tenant|default:instance_name }} logo">
-      {% else %}
-      <img src="{{ shell_logo }}" alt="{{ shell_tenant|default:instance_name }} logo">
-      {% endif %}
-    </div>{% endif %}
+    {% include "core/_shell_tenant_logo.html" %}
   </div>
 </aside>
 <dialog id="shell-search" class="shell-search" aria-label="Search navigation">

@@ -383,9 +383,10 @@ def _company_logo_context(request, company, *, error="", advisory=""):
 
 
 def _render_company_logos(request, company, *, error="", advisory=""):
-    """The logos region. HTMX swaps it into #company-logos; a full navigation gets the company page."""
+    """The logos region. HTMX swaps it into #company-logos and refreshes the sidebar logo; a full navigation gets the company page."""
     ctx = _company_logo_context(request, company, error=error, advisory=advisory)
     if is_htmx(request):
+        ctx["shell_logo_oob"] = True
         return render(request, "console/_company_logos.html", ctx)
     return render(request, "console/company.html", ctx)
 

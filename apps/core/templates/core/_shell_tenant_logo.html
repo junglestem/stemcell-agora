@@ -1,0 +1,15 @@
+{% if shell_logo_oob %}<div hx-swap-oob="delete:.shell-tenant-logo"></div>{% endif %}
+{% if shell_logo_variants or shell_logo %}
+{% if shell_logo_oob %}<div hx-swap-oob="beforeend:.shell-sidebar-footer">{% endif %}
+<div class="shell-tenant-logo">
+  {% if shell_logo_variants.light and shell_logo_variants.dark %}
+  <img class="shell-logo-light" src="{{ shell_logo_variants.light }}" alt="{{ shell_tenant|default:instance_name }} logo">
+  <img class="shell-logo-dark" src="{{ shell_logo_variants.dark }}" alt="{{ shell_tenant|default:instance_name }} logo">
+  {% elif shell_logo_variants.dark %}
+  <img src="{{ shell_logo_variants.dark }}" alt="{{ shell_tenant|default:instance_name }} logo">
+  {% else %}
+  <img src="{{ shell_logo }}" alt="{{ shell_tenant|default:instance_name }} logo">
+  {% endif %}
+</div>
+{% if shell_logo_oob %}</div>{% endif %}
+{% endif %}

@@ -1,3 +1,4 @@
+{% if shell_logo_oob %}{% include "core/_shell_tenant_logo.html" %}{% endif %}
 {% if logo_error %}{% include "core/callout.html" with tone="negative" headline="Upload failed" body=logo_error live="alert" only %}{% endif %}
 {% if logo_advisory %}{% include "core/callout.html" with headline="Logo contrast" body=logo_advisory live="status" only %}{% endif %}
 <div class="stack">

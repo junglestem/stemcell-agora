@@ -5,28 +5,40 @@
   const csrf = document.querySelector('meta[name="csrf-token"]').content;
 
   const opener = document.getElementById("edit-smart-board");
+  let leaveEditor = () => {};
   if (opener) {
     const card = opener.closest("dialog");
     const options = document.getElementById("scope-options");
     const editor = document.getElementById("smart-board-policy");
 
-    function leaveEditor() {
+    leaveEditor = () => {
       for (const request of [opener, ...editor.querySelectorAll("form")]) {
         window.htmx.trigger(request, "htmx:abort");
       }
       editor.hidden = true;
       editor.replaceChildren();
       options.hidden = false;
-      if (card.open) opener.focus();
-    }
+      // A disabled Edit policy control is not focusable. Back still returns focus when the board is on.
+      if (card.open && !opener.disabled) opener.focus();
+    };
 
     card.addEventListener("htmx:configRequest", event => {
       if (event.target !== opener && !editor.contains(event.target)) return;
       const keys = window.MoabSelection?.keys() || [];
       event.detail.parameters.context_source = keys.length === 1 ? keys[0] : "";
     });
+    editor.addEventListener("htmx:beforeSwap", event => {
+      if (event.target !== editor || !opener.disabled) return;
+      event.detail.shouldSwap = false;
+    });
     editor.addEventListener("htmx:afterSwap", event => {
       if (event.target !== editor || !card.open || !editor.hidden) return;
+      if (opener.disabled) {
+        editor.hidden = true;
+        editor.replaceChildren();
+        options.hidden = false;
+        return;
+      }
       options.hidden = true;
       editor.hidden = false;
       editor.querySelector("h3").focus({ preventScroll: true });
@@ -53,6 +65,10 @@
       if (!response.ok) throw new Error();
       const { preferences } = await response.json();
       toggle.setAttribute("aria-checked", String(preferences.smart_board));
+      if (opener) {
+        opener.disabled = preferences.smart_board !== true;
+        if (opener.disabled) leaveEditor();
+      }
     } catch {
       status.hidden = false;
       status.textContent = "Could not save the Smart Board preference.";

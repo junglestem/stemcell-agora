@@ -180,7 +180,7 @@
 .app-signed-in :is(.page, .shell-detail, .shell-search) button:where(:not([class])):hover:not(:disabled) {
   background: var(--elevation-0, var(--bubble));
 }
-.app-signed-in :is(.page, .shell-detail, .shell-search) button:where(.primary, :not([class])):disabled {
+.app-signed-in :is(.page, .shell-detail, .shell-search) button:where(.primary, .shell-ghost, :not([class])):disabled {
   opacity: .55;
   cursor: not-allowed;
 }
@@ -944,7 +944,7 @@ details.list-create > summary::-webkit-details-marker { display: none; }
   background: transparent;
   font-weight: 600;
 }
-.shell-ghost:hover { background: var(--bubble); border-color: transparent; }
+.shell-ghost:hover:not(:disabled) { background: var(--bubble); border-color: transparent; }
 .shell-ghost:focus-visible { outline: 1px solid var(--focus-ring); }
 
 /* Plaid's measured switch values, shared across all binary settings. */

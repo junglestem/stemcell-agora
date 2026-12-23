@@ -33,15 +33,15 @@
 <dialog id="scope-card" class="shell-detail" aria-labelledby="scope-card-title">
   <header><form method="dialog"><button type="submit" class="shell-dismiss" aria-label="Close scope">×</button></form></header>
   <h2 id="scope-card-title">Scope</h2>
-  <div id="scope-options">
   {% url 'moab_settings:preferences' as preferences_url %}
   {% include "core/switch.html" with id="smart-board" label="Smart Board" checked=smart_board_enabled url=preferences_url only %}
+  <p id="smart-board-status" role="status" hidden></p>
+  <div id="scope-options">
   {% if can_edit_smart_board %}
   <button type="button" class="shell-ghost" id="edit-smart-board" aria-controls="smart-board-policy"
           hx-get="{% url 'shell:smart_board_policy' %}" hx-target="#smart-board-policy"
-          hx-sync="#smart-board-policy:drop">Edit policy</button>
+          hx-sync="#smart-board-policy:drop"{% if not smart_board_enabled %} disabled{% endif %}>Edit policy</button>
   {% endif %}
-  <p id="smart-board-status" role="status" hidden></p>
 {% if selector %}
 <details class="scope-section" id="scope-apps" open>
   {% include "shell/_scope_summary.html" with id="selector-integrations-label" label="Apps" only %}

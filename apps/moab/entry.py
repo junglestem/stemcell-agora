@@ -184,7 +184,7 @@ def index(request, panel="board", source=None):
             document["selected"] for document in documents["documents"]),
         "signed_in": True,
         "smart_board_enabled": smart_board.enabled(request.user),
-        "can_edit_smart_board": access.is_tenant_operator(request.user, tenancy.deployment_tenant()),
+        "can_edit_smart_board": access.is_owner(request.user, tenancy.deployment_tenant()),
         "can_author_templates": dashboard_templates.author(request.user),
         "templates": dashboard_templates.library(request.user, scope),
         "template_nodes": dashboard_templates.audience_choices(request.user),

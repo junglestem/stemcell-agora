@@ -1,5 +1,6 @@
 """The tenant owner picks the theme on the company record. Every user of the tenant renders it."""
 import json
+import re
 
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.test import TestCase
@@ -7,6 +8,7 @@ from django.test import TestCase
 from apps.console.tests.test_logo_theme import png, signed_in
 from apps.core import services as core
 from apps.core import themes
+from apps.core.logo_color import theme_label
 from config import testkit
 from config.testkit import member
 
@@ -16,6 +18,13 @@ def opening(response):
     text = response.content.decode()
     head = text.split("<head", 1)[0]
     return head
+
+
+def option_ids(html):
+    match = re.search(r'<select id="tenant-theme"[^>]*>(.*?)</select>', html, re.S)
+    if match is None:
+        raise AssertionError("tenant theme select is missing")
+    return re.findall(r'value="([^"]+)"', match.group(1))
 
 
 class TenantThemeTests(TestCase):
@@ -36,10 +45,10 @@ class TenantThemeTests(TestCase):
         self.assertEqual(page.status_code, 200)
         body = page.content.decode()
         self.assertIn('id="tenant-theme"', body)
-        self.assertIn(">jungleSTEM<", body)
-        self.assertIn(">Elevation<", body)
-        self.assertNotIn(">Signal<", body)
-        self.assertNotIn(">Kind<", body)
+        for theme_id in themes.CATALOG:
+            if theme_id == themes.LOGO:
+                continue
+            self.assertIn(f">{themes.CATALOG[theme_id]}<", body)
         self.assertNotIn(">Acme Logo<", body)
 
         self.assertEqual(self.ada.get(self.record).status_code, 404)
@@ -62,18 +71,58 @@ class TenantThemeTests(TestCase):
             for label in (">Blue<", ">Violet<", ">Amber<", ">Teal<", ">Signal<", ">Kind<", ">Elevation<"):
                 self.assertNotIn(label, settings)
 
-        refused = self.olive.post(self.theme, {"theme": "signal"})
+        refused = self.olive.post(self.theme, {"theme": "showcase"})
         self.assertEqual(refused.status_code, 400)
         self.w.acme.refresh_from_db()
         self.assertEqual(self.w.acme.theme, "elevation")
 
-    def test_the_jungleSTEM_tenant_is_offered_the_packs_the_client_list_hides(self):
-        self.w.acme.slug = "junglestem"
-        self.w.acme.save(update_fields=["slug"])
-        body = self.olive.get(self.record).content.decode()
-        for label in (">jungleSTEM<", ">Signal<", ">Elevation<", ">Kind<"):
-            self.assertIn(label, body)
-        self.assertNotIn(">Acme Logo<", body)
+        chosen = self.olive.post(self.theme, {"theme": "signal"})
+        self.assertEqual(chosen.status_code, 302)
+        self.w.acme.refresh_from_db()
+        self.assertEqual(self.w.acme.theme, "signal")
+        self.assertIn('data-palette="signal"', opening(self.olive.get("/")))
+
+    def test_choices_cover_the_registry_on_the_page_and_the_refresh(self):
+        """Both render paths list the registry. A slug filter must not narrow either one."""
+        packs = tuple(theme_id for theme_id in themes.CATALOG if theme_id != themes.LOGO)
+        for slug in ("acme", "junglestem"):
+            self.w.acme.slug = slug
+            self.w.acme.theme = themes.FALLBACK
+            self.w.acme.save(update_fields=["slug", "theme"])
+            choices = core.theme_choices(self.w.acme)
+            self.assertEqual(tuple(row["id"] for row in choices), packs, slug)
+            page = self.olive.get(self.record).content.decode()
+            self.assertEqual(tuple(option_ids(page)), packs, slug)
+            for theme_id in packs:
+                self.assertIn(f">{themes.CATALOG[theme_id]}<", page)
+            self.assertNotIn(f">{theme_label(self.w.acme.name)}<", page)
+            self.assertEqual([row["id"] for row in choices if row["selected"]], [themes.FALLBACK])
+
+        self.w.acme.slug = "acme"
+        self.w.acme.theme = "kind"
+        self.w.acme.save(update_fields=["slug", "theme"])
+        uploaded = self.olive.post(
+            self.record + "logo/light/",
+            {"file": SimpleUploadedFile("green.png", png((46, 140, 30, 255)))},
+            HTTP_HX_REQUEST="true",
+        )
+        self.assertEqual(uploaded.status_code, 200)
+        covered = tuple(themes.CATALOG)
+        label = theme_label(self.w.acme.name)
+        fragment = uploaded.content.decode()
+        self.assertIn('hx-swap-oob="innerHTML:#tenant-theme"', fragment)
+        self.assertEqual(tuple(option_ids(fragment)), covered)
+        self.assertIn('<option value="kind" selected>Kind</option>', fragment)
+        self.assertIn(f'<option value="logo">{label}</option>', fragment)
+
+        choices = core.theme_choices(self.w.acme)
+        self.assertEqual(tuple(row["id"] for row in choices), covered)
+        self.assertEqual([row["id"] for row in choices if row["selected"]], ["kind"])
+        self.assertEqual(choices[covered.index(themes.LOGO)]["label"], label)
+        page = self.olive.get(self.record).content.decode()
+        self.assertEqual(tuple(option_ids(page)), covered)
+        self.assertIn('<option value="kind" selected>Kind</option>', page)
+        self.assertIn(f'<option value="logo">{label}</option>', page)
 
     def test_the_logo_palette_and_a_removed_theme_fall_back_to_jungleSTEM(self):
         green = png((46, 140, 30, 255))

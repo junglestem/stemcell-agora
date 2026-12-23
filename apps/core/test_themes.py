@@ -50,21 +50,21 @@ def _rgb(value):
 
 
 class ThemeRegistryTests(SimpleTestCase):
-    def test_the_jungleSTEM_tenant_is_offered_the_full_set(self):
-        self.assertEqual(themes.offer_ids("junglestem", logo_available=True), themes.FULL)
-        without_logo = themes.offer_ids("junglestem", logo_available=False)
-        self.assertEqual(without_logo, ("junglestem", "signal", "elevation", "kind"))
-        self.assertIn(themes.FALLBACK, without_logo)
-
-    def test_another_tenant_is_offered_the_curated_subset(self):
-        self.assertEqual(themes.offer_ids("acme", logo_available=False), ("junglestem", "elevation"))
-        self.assertEqual(themes.offer_ids("acme", logo_available=True), ("junglestem", "logo", "elevation"))
-        self.assertNotIn("signal", themes.offer_ids("globex", logo_available=True))
-        self.assertNotIn("kind", themes.offer_ids("globex", logo_available=True))
+    def test_every_tenant_is_offered_the_registry(self):
+        """The offer is the catalog. A slug must not grow a second, shorter list."""
+        self.assertEqual(themes.FULL, tuple(themes.CATALOG))
+        packs = tuple(theme_id for theme_id in themes.CATALOG if theme_id != themes.LOGO)
+        for slug in ("junglestem", "acme", "globex"):
+            self.assertEqual(themes.offer_ids(slug, logo_available=True), tuple(themes.CATALOG), slug)
+            without_logo = themes.offer_ids(slug, logo_available=False)
+            self.assertEqual(without_logo, packs, slug)
+            self.assertNotIn(themes.LOGO, without_logo)
+            self.assertIn(themes.FALLBACK, without_logo)
 
     def test_an_unavailable_choice_resolves_to_jungleSTEM(self):
         self.assertEqual(themes.resolve("elevation", slug="acme", logo_available=False), "elevation")
-        self.assertEqual(themes.resolve("signal", slug="acme", logo_available=True), "junglestem")
+        self.assertEqual(themes.resolve("signal", slug="acme", logo_available=True), "signal")
+        self.assertEqual(themes.resolve("kind", slug="globex", logo_available=False), "kind")
         self.assertEqual(themes.resolve("logo", slug="acme", logo_available=False), "junglestem")
         self.assertEqual(themes.resolve("logo", slug="acme", logo_available=True), "logo")
         self.assertEqual(themes.resolve("showcase", slug="junglestem", logo_available=True), "junglestem")

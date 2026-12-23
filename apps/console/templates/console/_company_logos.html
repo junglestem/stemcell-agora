@@ -19,7 +19,7 @@
             hx-post="{% url 'console:company_logo_slot_remove' company.pk slot.mode %}"
             hx-target="#company-logos" hx-swap="innerHTML"
             hx-sync="#company-logos:queue all" hx-disabled-elt="find button">{% csrf_token %}
-        <button type="submit" class="shell-dismiss ctx-x" aria-label="Remove {{ slot.mode }}-mode logo"><span>×</span></button>
+        <button type="submit" aria-label="Remove {{ slot.mode }}-mode logo">Remove</button>
       </form>
     </div>
     {% endif %}

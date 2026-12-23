@@ -127,6 +127,19 @@ def rerun(request):
     return JsonResponse(payload)
 
 
+@require_POST
+def clear_board(request):
+    sub = scope_for(request.user).owner_sub
+    if not sub:
+        raise Http404
+    binding = _body(request)
+    if "pin" in binding:
+        key = _owned_pin(sub, binding["pin"]).spec_key
+    else:
+        key = _board_identity(_answer(binding, sub)["spec"])
+    boards.save_board_state(sub, key, {}, [])
+    return JsonResponse({"cleared": True})
+
 
 def _applied_template(request, body):
     """The template constraining this ask, and whether the viewer's ask outranks it.

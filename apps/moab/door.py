@@ -17,6 +17,7 @@ monitor_routes = [
     path("monitor/analytics/sources/<slug:source>/", entry.index, {"panel": "source"}, name="source"),
     legacy_path("orient/sources/<slug:source>/", "shell:source"),
     path("monitor/analytics/ask/query", entry.require_entry(query_views.ask), name="ask"),
+    path("monitor/analytics/ask/clear", entry.require_entry(query_views.clear_board), name="clear_board"),
     path("monitor/analytics/context", entry.remember_context, name="context"),
     legacy_path("orient/ask/query", "shell:ask"),
     path("monitor/analytics/ask/vote", entry.require_entry(query_views.vote), name="vote"),

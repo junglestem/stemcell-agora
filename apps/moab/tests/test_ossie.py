@@ -28,11 +28,28 @@ def _skos(node):
     return blocks[0]["data"] if len(blocks) == 1 else None
 
 
+def _alignment_blocks(node):
+    return [block for block in node["nonportable_extensions"] if block["vendor_name"] != "SKOS"]
+
+
 def _alignment(node):
-    blocks = [block for block in node["nonportable_extensions"] if block["vendor_name"] == "Schema.org"]
+    blocks = _alignment_blocks(node)
     if not blocks:
         return ""
     return blocks[0]["data"]["term"]
+
+
+def _vendor(node):
+    blocks = _alignment_blocks(node)
+    if not blocks:
+        return ""
+    return blocks[0]["vendor_name"]
+
+
+def _alignment_vendor(alignment):
+    if alignment.startswith("https://spec.edmcouncil.org/fibo/"):
+        return "FIBO"
+    return "Schema.org"
 
 
 class OssieEmitterTests(SimpleTestCase):
@@ -182,6 +199,13 @@ class OssieEmitterTests(SimpleTestCase):
             ("plaid", "transaction"): "https://spec.edmcouncil.org/fibo/ontology/FBC/ProductsAndServices/ClientsAndAccounts/IndividualTransaction",
             ("homeassistant", "state"): "https://schema.org/PropertyValue",
         }
+        plaid_fields = {
+            ("plaid", "account", "current"): "https://spec.edmcouncil.org/fibo/ontology/FBC/ProductsAndServices/ClientsAndAccounts/Balance",
+            ("plaid", "account", "available"): "https://spec.edmcouncil.org/fibo/ontology/FBC/ProductsAndServices/ClientsAndAccounts/Balance",
+            ("plaid", "account", "currency"): "https://spec.edmcouncil.org/fibo/ontology/FND/Accounting/CurrencyAmount/CurrencyIdentifier",
+            ("plaid", "transaction", "amount"): "https://spec.edmcouncil.org/fibo/ontology/FND/Accounting/CurrencyAmount/MonetaryAmount",
+            ("plaid", "transaction", "currency"): "https://spec.edmcouncil.org/fibo/ontology/FND/Accounting/CurrencyAmount/CurrencyIdentifier",
+        }
         prepared = ossie.prepared_packs()
         self.assertEqual(ossie.locate_pack("github"), INTEGRATIONS / "github")
         self.assertEqual(ossie.locate_pack("analytics"), INTEGRATIONS / "analytics")
@@ -213,6 +237,7 @@ class OssieEmitterTests(SimpleTestCase):
                 pinned = dataset_alignment.get((name, dataset["name"]), "")
                 if pinned:
                     self.assertEqual(_alignment(dataset), pinned)
+                    self.assertEqual(_vendor(dataset), "FIBO" if name == "plaid" else "Schema.org")
                 got = {field["name"]: field for field in dataset["fields"]}
                 self.assertEqual(list(got), list(expected["fields"]))
                 for field_name, (datatype, path) in expected["fields"].items():
@@ -222,6 +247,10 @@ class OssieEmitterTests(SimpleTestCase):
                     self._term_matches(field, page, _alignment(field))
                     self.assertNotIn("broader", _skos(field))
                     self.assertNotIn("narrower", _skos(field))
+                    fibo = plaid_fields.get((name, dataset["name"], field_name), "")
+                    if fibo:
+                        self.assertEqual(_alignment(field), fibo)
+                        self.assertEqual(_vendor(field), "FIBO")
 
     def test_a_pack_outside_the_registry_fails_coverage(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -256,9 +285,10 @@ class OssieEmitterTests(SimpleTestCase):
         self.assertEqual(_alignment(node), alignment)
         if alignment:
             self.assertIn(alignment, page)
+            self.assertEqual(_vendor(node), _alignment_vendor(alignment))
             self.assertEqual(
                 [block["vendor_name"] for block in node["nonportable_extensions"]],
-                ["SKOS", "Schema.org"],
+                ["SKOS", _alignment_vendor(alignment)],
             )
         else:
             self.assertEqual([block["vendor_name"] for block in node["nonportable_extensions"]], ["SKOS"])

@@ -249,6 +249,12 @@ def _context(term, notes):
     return context
 
 
+def _alignment_vendor(alignment):
+    if alignment.startswith("https://spec.edmcouncil.org/fibo/"):
+        return "FIBO"
+    return "Schema.org"
+
+
 def _extensions(term):
     data = {"prefLabel": term.preferred, "altLabel": list(term.synonyms)}
     if term.broader:
@@ -257,7 +263,7 @@ def _extensions(term):
         data["narrower"] = list(term.narrower)
     blocks = [{"vendor_name": "SKOS", "data": data}]
     if term.alignment:
-        blocks.append({"vendor_name": "Schema.org", "data": {"term": term.alignment}})
+        blocks.append({"vendor_name": _alignment_vendor(term.alignment), "data": {"term": term.alignment}})
     return blocks
 
 

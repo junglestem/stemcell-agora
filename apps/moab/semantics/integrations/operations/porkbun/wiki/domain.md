@@ -17,7 +17,7 @@ Synonyms: staged domain key, zone key
 
 ### domain
 
-The domain name on this row. Bottom-up, it is the payload field `domain` in `raw/domain-list-all.txt`. The collector lowercases it before staging. Top-down, that string is the schema.org identifier (https://schema.org/identifier).
+The domain name on this row. Bottom-up, it is the payload field `domain` in `raw/domain-list-all.txt`. The collector lowercases the record key and retains this vendor value in the payload. Top-down, that string is the schema.org identifier (https://schema.org/identifier).
 
 Preferred label: Porkbun domain name
 Synonyms: registered name, apex name

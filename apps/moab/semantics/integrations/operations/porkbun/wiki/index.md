@@ -11,7 +11,7 @@ Synonyms: domain registrar, Porkbun DNS
 
 ## Outside the read catalog
 
-A domain payload also carries create and added dates, the TLD, security lock, WHOIS privacy, auto-renew, `apiAccess`, `notLocal`, and labels. A DNS record also carries `id`, `prio`, and `notes`. The retrieve response also carries a Cloudflare flag. Those stay on the payload and are not projected.
+A domain payload also carries create and added dates, the TLD, security lock, WHOIS privacy, auto-renew, `apiAccess`, `notLocal`, and labels. A DNS record also carries `id`, `prio`, and `notes`. Those stay on the staged payload and are not projected. The retrieve response also carries a Cloudflare flag on the response envelope, beside `records`. The collector stages each object from `records` and discards that envelope, so the flag is not staged.
 
 ## How a term is certified
 

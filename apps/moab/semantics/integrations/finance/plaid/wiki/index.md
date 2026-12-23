@@ -17,4 +17,4 @@ If an item payload echoes `access_token`, that key is redacted to a presence mar
 
 ## How a term is certified
 
-Bottom-up, each page is drafted from the staged payload, the matching extract under `raw/`, and the read catalog. Top-down, finance entities cite FIBO core classes, and identifier fields cite Schema.org. The emitter records every Alignment URL under a Schema.org vendor name. The sentence above each FIBO alignment names FIBO. These pages are drafts. Nothing here certifies an ontology version.
+Bottom-up, each page is drafted from the staged payload, the matching extract under `raw/`, and the read catalog. Top-down, finance entities cite FIBO core classes, and identifier fields cite Schema.org. The emitter records a FIBO Alignment URL under the FIBO vendor name and a Schema.org Alignment URL under the Schema.org vendor name. These pages are drafts. Nothing here certifies an ontology version.

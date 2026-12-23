@@ -406,12 +406,15 @@ class SelectedContextBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
             browser, page, pending, expect = self.open_analytics(playwright)
             try:
                 self.queue_abos_over_home_assistant(page, pending)
-                page.locator("a.shell-link[href='/settings/']").click(no_wait_after=True)
+                page.locator(".shell-account > summary").click()
+                account = page.locator(".shell-account").get_by_role("link", name="Account", exact=True)
+                account_url = account.get_attribute("href")
+                account.click(no_wait_after=True)
                 self.assertEqual(self.wait_posts(page, pending, 2), 2)
                 self.assert_leave_order(pending)
                 # The earlier Home Assistant save is delivered after ABOS. It must not be what comes back.
                 self.commit_newest_first(pending)
-                page.wait_for_url("**/settings/**")
+                page.wait_for_url(f"{self.live_server_url}{account_url}")
                 page.goto(f"{self.live_server_url}/monitor/analytics/")
                 self.expect_abos(page, expect)
             finally:
@@ -528,8 +531,8 @@ class SelectedContextBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
                 self.assertEqual(self.wait_posts(page, pending, 2), 2)
                 self.complete(pending[1])
                 self.assertEqual(self.wait_posts(page, pending, 3), 3)
+                self.assertEqual(pending[2].request.post_data_json["sources"], ["github"])
                 self.complete(pending[2])
-                self.assertEqual(SelectedContext.objects.get(owner_sub=str(self.world.olive.pk)).sources, ["github"])
 
                 page.locator("#clear-board").click()
                 self.expect_abos(page, expect)
@@ -551,6 +554,8 @@ class SelectedContextBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
                 self.expect_abos(page, expect)
             finally:
                 browser.close()
+
+        self.assertEqual(SelectedContext.objects.get(owner_sub=str(self.world.olive.pk)).sources, ["abos"])
 
     def select_home_assistant(self, page, pending):
         page.locator("#open-scope").click()

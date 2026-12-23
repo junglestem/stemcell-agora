@@ -25,9 +25,9 @@ Alignment: https://schema.org/identifier
 
 ### account_id
 
-The account this transaction posted to. Bottom-up, it is the payload field `account_id` in `raw/transactions-sync.txt`, the id of the account in which the pinned text says the transaction occurred. Top-down, that string is the schema.org identifier (https://schema.org/identifier).
+The account associated with this transaction. Bottom-up, it is the payload field `account_id` in `raw/transactions-sync.txt`, the id of the account in which the pinned text says the transaction occurred. Top-down, that string is the schema.org identifier (https://schema.org/identifier).
 
-Preferred label: posting account identifier
+Preferred label: associated account identifier
 Synonyms: transaction account id, account reference
 Alignment: https://schema.org/identifier
 
@@ -43,7 +43,7 @@ Synonyms: transaction description, payee text
 The transaction date. Bottom-up, it is the payload field `date` in `raw/transactions-sync.txt`. The pinned text says a pending transaction uses the day it occurred and a posted transaction uses the day it posted, both as `YYYY-MM-DD`. This field cites no standard term.
 
 Preferred label: transaction date
-Synonyms: posted date, activity date
+Synonyms: activity date
 
 ### amount
 

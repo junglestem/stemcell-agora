@@ -135,6 +135,14 @@
       </button>
     </div>
   </div>
+  <form class="feedback-form" hidden>
+    <fieldset class="feedback-cats"><legend>How could this answer have been better?</legend>
+      {% for value, label in feedback_categories %}<label><input type="checkbox" name="category" value="{{ value }}"> {{ label }}</label>{% endfor %}
+    </fieldset>
+    <textarea name="text" rows="3" maxlength="2000" placeholder="What did you want, and how did it miss?" aria-label="What did you want, and how did it miss?"></textarea>
+    <p class="feedback-error" role="alert" hidden></p>
+    <div class="feedback-actions"><button type="button" class="feedback-cancel">Skip</button><button type="submit" class="primary feedback-send">Send</button></div>
+  </form>
 </template>
 <script src="{% static 'shell/chart-hover.js' %}" defer></script>
 {% endblock %}

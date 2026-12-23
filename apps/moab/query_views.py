@@ -2,12 +2,15 @@
 import hashlib
 import json
 import logging
+from datetime import timedelta
 
 from django.core import signing
+from django.db import IntegrityError, router, transaction
 from django.http import Http404, JsonResponse
+from django.utils import timezone
 from django.views.decorators.http import require_POST, require_safe
 
-from . import integrations, query_history, smart_board
+from . import feedback_export, integrations, query_history, smart_board
 from .boards import services as boards, sharing
 from .boards.models import Pin
 from .document_views import scope_for
@@ -165,29 +168,143 @@ def _answer_key(token):
     return hashlib.sha256(json.dumps(material, sort_keys=True).encode()).hexdigest()
 
 
+def _lock_answer_vote(owner_sub, answer_key, *, create):
+    """The viewer's row for this answer, locked for the event append.
+
+    Two first votes can both see no row. The insert that loses `one_vote_per_user_per_answer` rolls back to the
+    savepoint and locks the row the other vote stored, and the event is appended there.
+    """
+
+    def locked():
+        return (
+            AnswerVote.objects.select_for_update()
+            .filter(owner_sub=owner_sub, answer_key=answer_key)
+            .first()
+        )
+
+    row = locked()
+    if row is not None or not create:
+        return row
+    alias = router.db_for_write(AnswerVote)
+    try:
+        with transaction.atomic(using=alias):
+            return AnswerVote.objects.create(owner_sub=owner_sub, answer_key=answer_key)
+    except IntegrityError:
+        row = locked()
+        if row is None:
+            raise
+        return row
+
+
+def _with_stored_vote(row, history):
+    """A vote stored before `history` existed is revision 1. Copy it in before the next event.
+
+    The export reports that vote as revision 1 while the trail is empty. The sweep keeps the highest revision per
+    record, so the next change has to export as a higher revision and still carry the original vote.
+    """
+    if row.vote not in ("up", "down"):
+        return history
+    if any(isinstance(entry, dict) and entry.get("kind") == "vote" for entry in history):
+        return history
+    moment = row.changed_at or row.updated_at
+    if moment is None:
+        return history
+    return [{"kind": "vote", "from": "", "vote": row.vote, "at": feedback_export._stamp(moment)}, *history]
+
+
+def _event_moment(history, row):
+    """The time of this revision, strictly after the export watermark.
+
+    The caller holds the row lock, including after a conflicting insert retries.
+    The export cursor is the newest event time. A stamp taken before the lock can
+    sit behind a revision that already committed, and a pull after that cursor
+    misses this one. A clock behind the stored revision still moves by one
+    microsecond, which Postgres orders later.
+    """
+    moment = timezone.now()
+    stored = [row.changed_at] if row.changed_at is not None else []
+    for entry in history:
+        if not isinstance(entry, dict) or entry.get("kind") not in feedback_export.EVENT_KINDS:
+            continue
+        stamped = feedback_export._aware(entry.get("at"))
+        if stamped is not None:
+            stored.append(stamped)
+    if stored:
+        watermark = max(stored)
+        if moment <= watermark:
+            moment = watermark + timedelta(microseconds=1)
+    return moment
+
+
 @require_POST
 def vote(request):
-    """Record, change, withdraw, or read back this viewer's vote on one answer."""
+    """Record, change, withdraw, or read back this viewer's vote on one answer.
+
+    A thumbs-down may carry a miss explanation (categories and words). An explanation sent on its own
+    is not a vote. Under the row lock it is written only while that downvote still applies, so a thumb
+    that landed first is not set back to down. Withdrawing keeps the row so the export still has the
+    trail. Anonymous capture is not this path: a viewer with no owner is refused, and the route itself
+    requires a signed-in entry.
+    """
     scope = scope_for(request.user)
     if not scope.owner_sub:
         return JsonResponse({"error": "Sign in to vote on an answer."}, status=403)
     body = _body(request)
     token = _answer(body, scope.owner_sub)
     key = _answer_key(token)
-    stored_qs = AnswerVote.objects.filter(owner_sub=scope.owner_sub, answer_key=key)
-    if "vote" not in body:
-        return JsonResponse({"vote": stored_qs.values_list("vote", flat=True).first() or ""})
-    choice = body.get("vote")
-    if choice in ("up", "down"):
-        AnswerVote.objects.update_or_create(
-            owner_sub=scope.owner_sub, answer_key=key, defaults={"vote": choice},
-        )
-        stored = choice
-    elif choice == "":
-        stored_qs.delete()
-        stored = ""
+    # Send posts categories and words with no vote. A body with neither is the read-back.
+    explaining = "vote" not in body and ("categories" in body or "text" in body)
+    if "vote" not in body and not explaining:
+        stored = AnswerVote.objects.filter(owner_sub=scope.owner_sub, answer_key=key).values_list("vote", flat=True).first() or ""
+        return JsonResponse({"vote": stored})
+    try:
+        categories = feedback_export.clean_categories(body.get("categories"))
+        explanation = feedback_export.clean_explanation(body.get("text", ""))
+    except feedback_export.ExportRequestError as exc:
+        return JsonResponse({"error": str(exc)}, status=400)
+    if explaining:
+        if not categories and not explanation:
+            return JsonResponse({"error": "Choose a category or write a few words, or skip."}, status=400)
+        choice = None
     else:
-        return JsonResponse({"error": "A vote is up, down, or withdrawn."}, status=400)
+        choice = body.get("vote")
+        if choice not in ("up", "down", ""):
+            return JsonResponse({"error": "A vote is up, down, or withdrawn."}, status=400)
+        if (categories or explanation) and choice != "down":
+            return JsonResponse({"error": "Only a thumbs-down carries an explanation."}, status=400)
+    alias = router.db_for_write(AnswerVote)
+    with transaction.atomic(using=alias):
+        row = _lock_answer_vote(scope.owner_sub, key, create=choice in ("up", "down"))
+        if row is None:
+            return JsonResponse({"vote": ""})
+        # The thumb request can take this lock first. Applying the explanation then would
+        # vote down again after an upvote or a withdrawal the browser already showed.
+        if explaining and row.vote != "down":
+            stored = row.vote
+        else:
+            if not row.interaction:
+                row.interaction = str(token.get("interaction") or "")
+            history = list(row.history) if isinstance(row.history, list) else []
+            changed = (not explaining) and choice != row.vote
+            if changed or categories or explanation:
+                history = _with_stored_vote(row, history)
+                moment = _event_moment(history, row)
+                stamp = feedback_export._stamp(moment)
+                if not row.binding:
+                    row.binding = feedback_export.binding_from_token(token, served_at=moment)
+                if changed:
+                    history.append({"kind": "vote", "from": row.vote, "vote": choice, "at": stamp})
+                    row.vote = choice
+                if categories or explanation:
+                    history.append({
+                        "kind": "explanation", "vote": "down", "categories": categories, "text": explanation, "at": stamp,
+                    })
+                    row.categories = categories
+                    row.explanation = explanation
+                row.history = history
+                row.changed_at = moment
+                row.save()
+            stored = row.vote
     return JsonResponse({"vote": stored})
 
 

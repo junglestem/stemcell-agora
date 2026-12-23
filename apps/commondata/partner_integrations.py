@@ -31,7 +31,7 @@ ONBOARDING_SCOPE_SETTINGS = {
     "analytics": ("account", "GA_PROPERTY_IDS"),
 }
 OPTIONAL_SETTINGS = {"NODERED_URL", "QBO_TIME_ZONE", "INFLUX_URL", "INFLUX_ORG", "INFLUX_PRISM_BUCKET"}
-NAMES = {"unifi_home": "UniFi Home", "cpanel": "cPanel", "quickbooks": "QuickBooks",
+NAMES = {"unifi_home": "UniFi", "cpanel": "cPanel", "quickbooks": "QuickBooks",
          "github": "GitHub", "nodered": "Node-RED", "godaddy": "GoDaddy", "prism": "PRISM",
          "analytics": "Google Analytics"}
 

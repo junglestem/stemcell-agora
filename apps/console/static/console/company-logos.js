@@ -161,16 +161,65 @@
         return true;
     }
 
+    function markedValue(select) {
+        const options = select && select.options ? select.options : [];
+        for (let i = 0; i < options.length; i++) {
+            if (options[i].hasAttribute("selected")) return options[i].value;
+        }
+        return options.length ? options[0].value : "";
+    }
+
     document.addEventListener("htmx:oobBeforeSwap", function (event) {
         const detail = event.detail || {};
         const target = detail.target;
         if (!target || target.id !== "tenant-theme") return;
+        const incoming = incomingThemeSelect(detail.fragment);
         const pending = target.value;
-        if (!pending || !selectOnly(incomingThemeSelect(detail.fragment), pending)) return;
+        // A choice the server no longer offers falls back to the option it marked.
+        // The swap inserts the new options ahead of the old ones, so the select's
+        // index can land on the wrong row once the old choice is gone.
+        const next = pending && selectOnly(incoming, pending) ? pending : markedValue(incoming);
+        if (!next) return;
         queueMicrotask(function () {
             const live = document.getElementById("tenant-theme");
-            if (!live || !optionWithValue(live, pending) || live.value === pending) return;
-            live.value = pending;
+            if (!live || !optionWithValue(live, next) || live.value === next) return;
+            live.value = next;
         });
+    });
+
+    // The same response carries the server's resolved palette. The shell wears it
+    // through <html> and #logo-theme, which a slot swap does not touch on its own.
+    // Applying that palette leaves the select alone, so a pending choice stays put.
+    function setFlag(root, state, name) {
+        if (state.hasAttribute(name)) root.setAttribute(name, state.getAttribute(name));
+        else root.removeAttribute(name);
+    }
+
+    function applyResolvedPalette(root) {
+        const state = root.querySelector("#logo-palette-sync");
+        if (!state) return;
+        const html = document.documentElement;
+        html.setAttribute("data-palette", state.getAttribute("data-palette") || "junglestem");
+        setFlag(html, state, "data-logo-palette");
+        setFlag(html, state, "data-logo-theme");
+        const held = root.querySelector("#logo-theme-sync");
+        const css = held ? held.textContent.trim() : "";
+        let style = document.getElementById("logo-theme");
+        if (!css) {
+            if (style) style.remove();
+            return;
+        }
+        if (!style) {
+            style = document.createElement("style");
+            style.id = "logo-theme";
+            document.head.appendChild(style);
+        }
+        style.textContent = css;
+    }
+
+    document.addEventListener("htmx:afterSwap", function (event) {
+        const target = event.detail && event.detail.target;
+        if (!target || target.id !== "company-logos") return;
+        applyResolvedPalette(target);
     });
 })();

@@ -7,6 +7,7 @@ from shutil import which
 from unittest import skipUnless
 
 from django.conf import settings
+from django.utils.html import escape
 from django.contrib.staticfiles.testing import StaticLiveServerTestCase
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.db import connection
@@ -401,6 +402,56 @@ class LogoThemeTests(TestCase):
         self.assertFalse(LogoTheme.objects.filter(tenant=self.w.acme).exists())
         self.assertEqual(self.olive.get("/tenant-logo/?mode=light").content, white)
 
+    def test_slot_response_carries_the_resolved_palette(self):
+        """A slot response names the palette the shell should wear, including the fallback."""
+        self.w.acme.theme = "logo"
+        self.w.acme.save(update_fields=["theme"])
+        green = png((46, 140, 30, 255))
+        blue = png((20, 80, 180, 255))
+        added = self._slot("light", green, "green.png")
+        green_css = core.theme_css(
+            LogoTheme.objects.get(tenant=self.w.acme).light,
+            LogoTheme.objects.get(tenant=self.w.acme).dark,
+        )
+        body = added.content.decode()
+        self.assertIn('id="logo-palette-sync"', body)
+        self.assertIn('data-palette="junglestem"', body)
+        self.assertIn('data-logo-palette="1"', body)
+        self.assertIn('data-logo-theme="1"', body)
+        self.assertIn(f'<div id="logo-theme-sync" hidden>{escape(green_css)}</div>', body)
+        self.assertIn('value="logo" selected', body)
+
+        replaced = self._slot("light", blue, "blue.png")
+        blue_css = core.theme_css(
+            LogoTheme.objects.get(tenant=self.w.acme).light,
+            LogoTheme.objects.get(tenant=self.w.acme).dark,
+        )
+        self.assertNotEqual(blue_css, green_css)
+        replaced_body = replaced.content.decode()
+        self.assertIn(f'<div id="logo-theme-sync" hidden>{escape(blue_css)}</div>', replaced_body)
+        self.assertNotIn(escape(green_css), replaced_body)
+        self.assertIn('data-logo-palette="1"', replaced_body)
+
+        cleared = self._clear_slot("light")
+        cleared_body = cleared.content.decode()
+        self.assertIn('data-palette="junglestem"', cleared_body)
+        self.assertNotIn("data-logo-palette", cleared_body)
+        self.assertNotIn("data-logo-theme", cleared_body)
+        self.assertIn('<div id="logo-theme-sync" hidden></div>', cleared_body)
+        self.assertIn('value="junglestem" selected', cleared_body)
+        self.w.acme.refresh_from_db()
+        self.assertEqual(self.w.acme.theme, "junglestem")
+
+        self.w.acme.theme = "elevation"
+        self.w.acme.save(update_fields=["theme"])
+        kept = self._slot("light", blue, "blue.png")
+        kept_body = kept.content.decode()
+        sync = kept_body.split('id="logo-palette-sync"', 1)[1].split(">", 1)[0]
+        self.assertIn('data-palette="elevation"', sync)
+        self.assertNotIn("data-logo-palette", sync)
+        self.assertIn('data-logo-theme="1"', sync)
+        self.assertIn('value="elevation" selected', kept_body)
+
     def test_saved_palettes_are_rewritten_from_the_stored_logo(self):
         import importlib
 
@@ -522,6 +573,99 @@ class LogoThemeBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
                 expect(logo).to_have_count(0)
                 self.assertEqual(page.evaluate("() => window.__logoSlot"), 1)
                 expect(page.get_by_role("button", name="Save logos")).to_have_count(0)
+            finally:
+                browser.close()
+
+    def test_replacing_or_removing_a_logo_refreshes_the_rendered_palette(self):
+        """A saved Logo palette updates in place, and removing the last file falls back without a reload."""
+        from pathlib import Path
+
+        from playwright.sync_api import expect, sync_playwright
+
+        world = testkit.World()
+        world.acme.name = "jungleSTEM"
+        world.acme.slug = "junglestem"
+        world.acme.save(update_fields=["name", "slug"])
+        self.client.force_login(world.olive)
+        session = self.client.cookies[settings.SESSION_COOKIE_NAME]
+        brand = (Path(__file__).resolve().parents[3] / "apps/core/static/core/img/junglestem-logo.png").read_bytes()
+        blue = png((20, 80, 180, 255))
+        brand_accent = core.derive_logo(brand)["light"]["accent"]
+        blue_accent = core.derive_logo(blue)["light"]["accent"]
+        record = f"{self.live_server_url}/organizations/companies/{world.acme_root.pk}/"
+
+        def worn(page, token):
+            return page.evaluate(
+                """(token) => {
+                    const link = document.querySelector('.shell-navigation a.shell-link[aria-current="page"]');
+                    const probe = document.createElement("span");
+                    probe.style.color = token;
+                    link.appendChild(probe);
+                    const resolved = getComputedStyle(probe).color;
+                    probe.remove();
+                    return { worn: getComputedStyle(link).color, resolved };
+                }""",
+                token,
+            )
+
+        with sync_playwright() as playwright:
+            browser = playwright.chromium.launch(executable_path=which("google-chrome"), args=["--no-sandbox"])
+            try:
+                page = browser.new_page()
+                page.context.add_cookies([{"name": session.key, "value": session.value, "url": self.live_server_url}])
+                page.goto(record)
+                page.evaluate("() => window.AgoraTheme.set('light')")
+                page.locator("#logo-slot-light input[type=file]").set_input_files({
+                    "name": "junglestem-logo.png", "mimeType": "image/png", "buffer": brand,
+                })
+                expect(page.locator("#logo-slot-light .company-logo-preview img")).to_be_visible()
+                page.locator("#tenant-theme").select_option("logo")
+                with page.expect_navigation():
+                    page.get_by_role("button", name="Save theme").click()
+                page.evaluate("() => window.AgoraTheme.set('light')")
+                expect(page.locator("html")).to_have_attribute("data-palette", "junglestem")
+                expect(page.locator("html")).to_have_attribute("data-logo-palette", "1")
+                brand_worn = worn(page, brand_accent)
+                self.assertEqual(brand_worn["worn"], brand_worn["resolved"], brand_accent)
+                stock = worn(page, "#2e5e1a")
+                self.assertNotEqual(brand_worn["worn"], stock["resolved"])
+                page.evaluate("() => { window.__logoSlot = 1 }")
+
+                page.locator("#tenant-theme-form .abos-dropdown-trigger").click()
+                page.get_by_role("option", name="Elevation", exact=True).click()
+                expect(page.locator("#tenant-theme")).to_have_value("elevation")
+                page.locator("#logo-slot-light input[type=file]").set_input_files({
+                    "name": "blue.png", "mimeType": "image/png", "buffer": blue,
+                })
+                page.wait_for_function(
+                    """(accent) => {
+                        const node = document.getElementById("logo-theme");
+                        return Boolean(node && node.textContent.includes(accent));
+                    }""",
+                    arg=blue_accent,
+                )
+                expect(page.locator("#tenant-theme")).to_have_value("elevation")
+                expect(page.locator("#tenant-theme-form .abos-dropdown-value")).to_have_text("Elevation")
+                expect(page.locator("html")).to_have_attribute("data-logo-palette", "1")
+                blue_worn = worn(page, blue_accent)
+                self.assertEqual(blue_worn["worn"], blue_worn["resolved"], blue_accent)
+                self.assertNotEqual(blue_worn["worn"], brand_worn["worn"])
+                self.assertEqual(page.evaluate("() => window.__logoSlot"), 1)
+
+                page.locator("#tenant-theme-form .abos-dropdown-trigger").click()
+                page.get_by_role("option", name="jungleSTEM Logo", exact=True).click()
+                expect(page.locator("#tenant-theme")).to_have_value("logo")
+                page.locator("#logo-slot-light .ctx-x").click()
+                expect(page.locator("#logo-slot-light .company-logo-preview")).to_have_count(0)
+                expect(page.locator("#tenant-theme")).to_have_value("junglestem")
+                expect(page.locator("#tenant-theme-form .abos-dropdown-value")).to_have_text("jungleSTEM")
+                self.assertIsNone(page.locator("html").get_attribute("data-logo-palette"))
+                self.assertIsNone(page.locator("html").get_attribute("data-logo-theme"))
+                expect(page.locator("#logo-theme")).to_have_count(0)
+                fallback = worn(page, "#2e5e1a")
+                self.assertEqual(fallback["worn"], fallback["resolved"])
+                self.assertNotEqual(fallback["worn"], blue_worn["worn"])
+                self.assertEqual(page.evaluate("() => window.__logoSlot"), 1)
             finally:
                 browser.close()
 

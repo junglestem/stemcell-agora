@@ -3,7 +3,7 @@ from django.urls import path
 
 from config.route_compat import legacy_path
 
-from . import document_views, entry, query_views, share_views, smart_board, template_views
+from . import document_views, entry, feedback_export, query_views, share_views, smart_board, template_views
 
 monitor_routes = [
     path("s/<str:token>/", share_views.public, name="shared_pin"),
@@ -21,6 +21,8 @@ monitor_routes = [
     legacy_path("orient/ask/query", "shell:ask"),
     path("monitor/analytics/ask/vote", entry.require_entry(query_views.vote), name="vote"),
     legacy_path("orient/ask/vote", "shell:vote"),
+    # The daily docs sweep reads this. A bearer token authorizes it. A session does not, so it is not behind require_entry.
+    path("feedback/export", feedback_export.feedback_export, name="feedback_export"),
     path("monitor/analytics/smart-board-policy", entry.require_entry(smart_board.editor), name="smart_board_policy"),
     path(
         "monitor/analytics/smart-board-policy/<int:version>/delete",

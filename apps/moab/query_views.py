@@ -4,10 +4,12 @@ import json
 import logging
 
 from django.core import signing
+from django.db import router, transaction
 from django.http import Http404, JsonResponse
+from django.utils import timezone
 from django.views.decorators.http import require_POST, require_safe
 
-from . import integrations, query_history, smart_board
+from . import feedback_export, integrations, query_history, smart_board
 from .boards import services as boards, sharing
 from .boards.models import Pin
 from .document_views import scope_for
@@ -154,27 +156,56 @@ def _answer_key(token):
 
 @require_POST
 def vote(request):
-    """Record, change, withdraw, or read back this viewer's vote on one answer."""
+    """Record, change, withdraw, or read back this viewer's vote on one answer.
+
+    A thumbs-down may carry a miss explanation (categories and words). Withdrawing keeps the row so the export still has the trail. Anonymous capture is not this path: a viewer with no owner is refused, and the route itself requires a signed-in entry.
+    """
     scope = scope_for(request.user)
     if not scope.owner_sub:
         return JsonResponse({"error": "Sign in to vote on an answer."}, status=403)
     body = _body(request)
     token = _answer(body, scope.owner_sub)
     key = _answer_key(token)
-    stored_qs = AnswerVote.objects.filter(owner_sub=scope.owner_sub, answer_key=key)
     if "vote" not in body:
-        return JsonResponse({"vote": stored_qs.values_list("vote", flat=True).first() or ""})
+        stored = AnswerVote.objects.filter(owner_sub=scope.owner_sub, answer_key=key).values_list("vote", flat=True).first() or ""
+        return JsonResponse({"vote": stored})
     choice = body.get("vote")
-    if choice in ("up", "down"):
-        AnswerVote.objects.update_or_create(
-            owner_sub=scope.owner_sub, answer_key=key, defaults={"vote": choice},
-        )
-        stored = choice
-    elif choice == "":
-        stored_qs.delete()
-        stored = ""
-    else:
+    if choice not in ("up", "down", ""):
         return JsonResponse({"error": "A vote is up, down, or withdrawn."}, status=400)
+    try:
+        categories = feedback_export.clean_categories(body.get("categories"))
+        explanation = feedback_export.clean_explanation(body.get("text", ""))
+    except feedback_export.ExportRequestError as exc:
+        return JsonResponse({"error": str(exc)}, status=400)
+    if (categories or explanation) and choice != "down":
+        return JsonResponse({"error": "Only a thumbs-down carries an explanation."}, status=400)
+    moment = timezone.now()
+    stamp = feedback_export._stamp(moment)
+    alias = router.db_for_write(AnswerVote)
+    with transaction.atomic(using=alias):
+        row = AnswerVote.objects.select_for_update().filter(owner_sub=scope.owner_sub, answer_key=key).first()
+        if row is None:
+            if choice == "" and not categories and not explanation:
+                return JsonResponse({"vote": ""})
+            row = AnswerVote(owner_sub=scope.owner_sub, answer_key=key)
+        if not row.interaction:
+            row.interaction = str(token.get("interaction") or "")
+        if not row.binding:
+            row.binding = feedback_export.binding_from_token(token, served_at=moment)
+        changed = choice != row.vote
+        if changed:
+            row.history.append({"kind": "vote", "from": row.vote, "vote": choice, "at": stamp})
+            row.vote = choice
+        if categories or explanation:
+            row.history.append({
+                "kind": "explanation", "vote": "down", "categories": categories, "text": explanation, "at": stamp,
+            })
+            row.categories = categories
+            row.explanation = explanation
+        if changed or categories or explanation:
+            row.changed_at = moment
+            row.save()
+        stored = row.vote
     return JsonResponse({"vote": stored})
 
 

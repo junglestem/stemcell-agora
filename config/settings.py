@@ -270,6 +270,10 @@ OIDC_RSA_PRIVATE_KEY = _secret("OIDC_RSA_PRIVATE_KEY")  # generated at deploy ti
 OIDC_RSA_PRIVATE_KEY_INACTIVE = _secret("OIDC_RSA_PRIVATE_KEY_INACTIVE")  # the retiring key during an overlap rotation
 OIDC_CLIENTS_FILE = os.environ.get("OIDC_CLIENTS_FILE", "")  # TOML declaring this stack's clients (see docs/oidc-clients.md)
 
+# The feedback export (#362): the read-only machine endpoint the daily sweep pulls (`GET /feedback/export`).
+# Closed (401) unless this bearer token is set. A session does not authorize it. Env/vault only (`render.yaml` `sync: false` on agora-web).
+FEEDBACK_EXPORT_TOKEN = os.environ.get("FEEDBACK_EXPORT_TOKEN", "").strip()
+
 # DOT's swappable models, pinned to its own (not swapped): its migrations read these names.
 OAUTH2_PROVIDER_APPLICATION_MODEL = "oauth2_provider.Application"
 OAUTH2_PROVIDER_ACCESS_TOKEN_MODEL = "oauth2_provider.AccessToken"

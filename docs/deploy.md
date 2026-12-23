@@ -23,6 +23,7 @@ Names only; see `.env.example` for the full list and `docs/oidc-clients.md`, `do
 | `EMAIL_*` | cron only | the outbox drain's send target: the relay's private address (wired by `fromService`), `EMAIL_HOST_USER=agora`, and `EMAIL_HOST_PASSWORD`, Agora's own generated relay credential. Agora's credential exists on the cron service alone; no Graph code or secret is in the web service or the cron |
 | `GRAPH_EMAIL_*`, `RELAY_CREDENTIAL_*` | `agora-relay` only | the mail relay's Microsoft Graph app and each submitting service's own credential ([mail-relay.md](mail-relay.md)). The Graph set is declared on the relay service and nowhere else, in no env group |
 | `STEMCELL_SUITE_DEPLOYMENT`, `STEMCELL_SUITE_APPS` | web | the registry behind the suite icon bar |
+| `FEEDBACK_EXPORT_TOKEN` | web | bearer token for `GET /feedback/export`, the read-only composer feedback the daily docs sweep pulls. Unset, the export is closed (401 to everyone, including a signed-in admin). The same value goes in the sweep's secret store. A token in the query string is not read |
 
 ## Deploy sequence
 

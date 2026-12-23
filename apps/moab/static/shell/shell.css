@@ -83,7 +83,7 @@
 .feedback-cats legend { padding:0; margin-bottom:.25rem; font-size:var(--type-12); line-height:var(--leading-12); color:var(--muted); }
 .feedback-cats label { display:inline-flex; align-items:center; gap:.35rem; }
 .feedback-form textarea { width:100%; resize:vertical; padding:.5rem .7rem; background:var(--panel); color:var(--text); border:1px solid var(--field-line); border-radius:var(--radius-row); font:inherit; }
-/* #279: pin, focus rings, and the unused vote form read the active display theme's --dt-* set. A cast thumb is ink (#158), not the accent. Colours only. */
+/* #279: pin, focus rings, and the miss form read the active display theme's --dt-* set. A cast thumb is ink (#158), not the accent. Colours only. */
 .response-actions :focus-visible, .feedback-form :focus-visible, .help-chips :focus-visible { outline-color:var(--dt-accent); }
 .board-screen :focus-visible { outline-color:var(--dt-accent); }
 .feedback-form button:hover { border-color:var(--dt-accent); }

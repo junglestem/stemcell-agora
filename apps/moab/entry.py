@@ -13,7 +13,7 @@ from django.views.decorators.http import require_POST, require_http_methods, req
 from apps.access import services as access
 from apps.tenancy import services as tenancy
 
-from . import composer_client, dashboard_templates, document_views, integrations, query_history, query_views, selected_context, smart_board
+from . import composer_client, dashboard_templates, document_views, feedback_export, integrations, query_history, query_views, selected_context, smart_board
 from .boards.models import UserPreference
 from .services import INTEGRATION_NAMES, entitled, integration_mark
 
@@ -167,6 +167,7 @@ def index(request, panel="board", source=None):
         "pins": pins,
         "query_history": query_history.read(scope.owner_sub, history_sources),
         "history_baseline": query_history.BASELINE,
+        "feedback_categories": feedback_export.MISS_CATEGORIES,
         "history_limit": query_history.LIMIT,
         "selected_context": shown or [query_history.BASELINE],
         "composer": {"configured": composer_client.configured()},

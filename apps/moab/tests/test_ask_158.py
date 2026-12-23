@@ -1064,7 +1064,9 @@ class AskReadTests(TestCase):
         self.assertContains(response, 'aria-label="Thumbs up"')
         self.assertContains(response, 'aria-label="Thumbs down"')
         self.assertContains(response, "data-vote=")
-        self.assertNotContains(response, "feedback-cats")
+        self.assertContains(response, "feedback-cats")
+        for category in ("wrong_scope", "wrong_data", "wrong_presentation", "data_missing"):
+            self.assertContains(response, f'value="{category}"')
         css = (ROOT / "apps/moab/static/shell/shell.css").read_text()
         thumb = css.split(".thumb {", 1)[1].split("}", 1)[0]
         self.assertIn("border-radius:0", thumb)

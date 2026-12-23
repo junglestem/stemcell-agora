@@ -23,6 +23,7 @@ from apps.commondata.integration_labels import connection_label
 from apps.commondata.management.commands.seed_collector_config import (
     INTEGRATIONS, SCOPE_SETTINGS, bind_scope, settings_document,
 )
+from apps.core.badges import API_UNKNOWN, cadence_status_badge
 from apps.tenancy import services as tenancy
 
 CATALOG = {
@@ -103,13 +104,16 @@ def partner_catalog(*, actor, node, selected=None):
             bakeoff_document = _document(bakeoff) if bakeoff else None
             api = coverage.get(key, (None,))[0]
             if not api:
-                api = {"label": "API", "value": "—", "tone": "neutral"}
+                api = {"slug": "api", "label": "API", "value": API_UNKNOWN, "tone": "neutral"}
             row = {
                 "key": key, "name": connection_label(key, NAMES.get(key, key.title()), document if key in current else None),
                 "enabled": enabled, "department": department,
                 "api": api,
                 "cadence_mode": cadence_mode, "cadence_seconds": int(cadence_seconds),
                 "beat_seconds": beat, "beat": beat_badge(cadence_mode, seconds),
+                "list_badge": cadence_status_badge(
+                    api, int(cadence_seconds) if key in current else None, cadence_mode,
+                ),
                 "model": selection_appearance(override, tuned, default_model),
                 "model_id": resolved if resolved in known_models else "",
                 "tune_state": tune_state,

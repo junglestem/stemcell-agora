@@ -46,6 +46,8 @@ class ModelSpec:
             "dark_fill": self.dark_fill,
             "dark_ink": self.dark_ink,
             "neutral": not self.id,
+            # Every registered name, so the model segment is one width everywhere.
+            "sizers": model_label_sizers(),
         }
 
 
@@ -53,6 +55,13 @@ CANDIDATES = (
     ModelSpec("anthropic/claude-sonnet-4.6", "Claude Sonnet 4.6", *SONNET_LIGHT, *SONNET_DARK),
     ModelSpec("meta/muse-wonder", "Muse Wonder", *MUSE_LIGHT, *MUSE_DARK),
 )
+
+
+def model_label_sizers():
+    """Every model name the badge can show."""
+    return tuple(spec.label for spec in CANDIDATES)
+
+
 NEUTRAL = ModelSpec("", "—", *NEUTRAL_LIGHT, *NEUTRAL_DARK)
 BY_ID = {spec.id: spec for spec in CANDIDATES}
 
@@ -93,11 +102,6 @@ def choices(default):
     if isinstance(default, str) and default.strip() and default not in BY_ID:
         rows.append({"id": default.strip(), "label": "Global default"})
     return rows
-
-
-def legend():
-    """The Integrations legend: one chip per registered model."""
-    return [spec.paint() for spec in CANDIDATES]
 
 
 def backfill_initial_tunes(cursor):

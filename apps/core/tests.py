@@ -553,3 +553,283 @@ class TimeStandardTests(TestCase):
         self.assertEqual(str(services.zone_of("America/Denver")), "America/Denver")
         for bad in (None, "", "Not/AZone", "x" * 200, "../etc"):
             self.assertEqual(str(services.zone_of(bad)), "UTC")
+
+
+class BadgeWidthTests(SimpleTestCase):
+    """Integration badges reserve every value their segments can show."""
+
+    def render(self, badge, model=None, badge_id=""):
+        return Template('{% include "core/labeled_value_badge.html" %}').render(
+            Context({"badge": badge, "model": model, "badge_id": badge_id}),
+        )
+
+    def test_status_and_model_segments_reserve_every_value(self):
+        names = ("Claude Sonnet 4.6", "Muse Wonder")
+        muse = {
+            "id": "meta/muse-wonder", "label": "Muse Wonder",
+            "light_fill": "#F3E5F5", "light_ink": "#4A148C",
+            "dark_fill": "#4A148C", "dark_ink": "#F3E5F5", "sizers": names,
+        }
+        neutral = {
+            "id": "neutral", "label": "—",
+            "light_fill": "#EEEEEE", "light_ink": "#424242",
+            "dark_fill": "#424242", "dark_ink": "#EEEEEE", "sizers": names,
+        }
+        short = self.render(
+            {"slug": "api", "label": "API", "value": "—", "tone": "neutral"}, muse,
+        )
+        long = self.render(
+            {"label": "API", "value": "Connected", "tone": "positive"}, neutral,
+        )
+        for sample in ("Connected", "Partial", "Broken", "—", "864000s", *names):
+            sizer = f'<span class="lv-badge-sizer" aria-hidden="true">{sample}</span>'
+            self.assertIn(sizer, short)
+            self.assertIn(sizer, long)
+        self.assertIn('<span class="lv-badge-copy">—</span>', short)
+        self.assertIn('<span class="lv-badge-copy">Muse Wonder</span>', short)
+        self.assertIn('<span class="lv-badge-copy">Connected</span>', long)
+        self.assertIn('aria-label="API | — | Muse Wonder"', short)
+        self.assertIn('aria-label="API | Connected | —"', long)
+
+    def test_list_cadence_keeps_the_health_tone_and_reserves_seconds(self):
+        from apps.core.badges import cadence_status_badge
+
+        health = {"slug": "api", "label": "API", "value": "Connected", "tone": "positive"}
+        auto = cadence_status_badge(health, 1800, "auto")
+        manual = cadence_status_badge(health, 60, "manual")
+        missing = cadence_status_badge(health, None, "manual")
+        self.assertEqual(auto["tone"], "positive")
+        self.assertEqual(manual["tone"], "positive")
+        self.assertEqual(auto["value"], "1800s")
+        self.assertEqual(manual["value"], "60s")
+        self.assertEqual(missing, {"slug": "cadence", "label": "API", "value": "—", "tone": "positive"})
+        widest = '<span class="lv-badge-sizer" aria-hidden="true">864000s</span>'
+        auto_html = self.render(auto)
+        manual_html = self.render(manual)
+        missing_html = self.render(missing)
+        self.assertIn('<span class="lv-badge-copy">1800s</span>', auto_html)
+        self.assertIn('data-cadence-mode="auto"', auto_html)
+        self.assertIn('class="lv-badge lv-badge--positive"', auto_html)
+        self.assertIn('data-cadence-mode="manual"', manual_html)
+        self.assertIn(widest, auto_html)
+        self.assertIn(widest, manual_html)
+        self.assertIn(widest, missing_html)
+        for word in ("Connected", "Partial", "Broken", "—"):
+            reserved = f'<span class="lv-badge-sizer" aria-hidden="true">{word}</span>'
+            self.assertIn(reserved, auto_html)
+            self.assertIn(reserved, manual_html)
+            self.assertIn(reserved, missing_html)
+        self.assertNotIn('<span class="lv-badge-copy">Connected</span>', auto_html)
+        self.assertIn('aria-label="API | 1800s"', auto_html)
+        self.assertNotIn("data-cadence-mode", missing_html)
+        self.assertNotIn("lv-badge-model", auto_html)
+
+    def test_cadence_text_color_follows_the_mode(self):
+        """Auto uses the standard text color. Manual uses warning ink. Both keep the health surface."""
+        from apps.core.badges import cadence_status_badge
+
+        chrome = which("google-chrome") or which("google-chrome-stable")
+        if not chrome:
+            self.skipTest("Chrome is required to measure rendered color")
+        health = {"slug": "api", "label": "API", "value": "Connected", "tone": "positive"}
+        auto = self.render(cadence_status_badge(health, 300, "auto"), badge_id="auto-badge")
+        manual = self.render(cadence_status_badge(health, 60, "manual"), badge_id="manual-badge")
+        root = Path(__file__).resolve().parents[2]
+        page = """<!doctype html>
+<html>
+<head>
+<link rel="stylesheet" href="BASE">
+<link rel="stylesheet" href="SHELL">
+</head>
+<body>
+<div class="app-frame app-signed-in">
+AUTO
+MANUAL
+</div>
+<script>
+function paint(color) {
+  const canvas = document.createElement("canvas");
+  canvas.width = 1; canvas.height = 1;
+  const ctx = canvas.getContext("2d");
+  ctx.fillStyle = "#000";
+  ctx.fillStyle = color;
+  ctx.fillRect(0, 0, 1, 1);
+  const [red, green, blue] = ctx.getImageData(0, 0, 1, 1).data;
+  return [red, green, blue].join(",");
+}
+function read(token) {
+  const probe = document.createElement("span");
+  probe.style.color = token;
+  document.querySelector(".app-signed-in").appendChild(probe);
+  const color = getComputedStyle(probe).color;
+  probe.remove();
+  return paint(color);
+}
+function sample(id) {
+  const badge = document.querySelector("#" + id);
+  const value = badge.querySelector(".lv-badge-value");
+  const label = badge.querySelector(".lv-badge-label");
+  return {
+    value: paint(getComputedStyle(value).color),
+    valueBg: paint(getComputedStyle(value).backgroundColor),
+    label: paint(getComputedStyle(label).color),
+    badgeBg: paint(getComputedStyle(badge).backgroundColor),
+  };
+}
+const pre = document.createElement("pre");
+pre.id = "measure";
+pre.textContent = JSON.stringify({
+  auto: sample("auto-badge"),
+  manual: sample("manual-badge"),
+  text: read("var(--text)"),
+  warn: read("var(--warn)"),
+  ok: read("var(--ok)"),
+  success: read("var(--success-surface)"),
+});
+document.body.append(pre);
+</script>
+</body></html>"""
+        page = (
+            page.replace("BASE", (root / "apps/core/static/core/base.css").as_uri())
+            .replace("SHELL", (root / "apps/core/static/core/shell.css").as_uri())
+            .replace("AUTO", auto)
+            .replace("MANUAL", manual)
+        )
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "cadence-ink.html"
+            path.write_text(page)
+            dump = subprocess.run(
+                [chrome, "--headless", "--disable-gpu", "--no-sandbox", "--allow-file-access-from-files",
+                 "--window-size=1280,800", "--virtual-time-budget=3000", "--dump-dom", path.as_uri()],
+                check=True, capture_output=True, text=True,
+            ).stdout
+        start = dump.find('<pre id="measure">')
+        self.assertGreater(start, 0, dump[-400:])
+        measured = json.loads(dump[start + len('<pre id="measure">'):dump.find("</pre>", start)])
+        self.assertEqual(measured["auto"]["value"], measured["text"])
+        self.assertEqual(measured["manual"]["value"], measured["warn"])
+        self.assertNotEqual(measured["auto"]["value"], measured["manual"]["value"])
+        self.assertEqual(measured["auto"]["valueBg"], measured["success"])
+        self.assertEqual(measured["manual"]["valueBg"], measured["success"])
+        self.assertEqual(measured["auto"]["badgeBg"], measured["success"])
+        self.assertEqual(measured["manual"]["badgeBg"], measured["success"])
+        self.assertEqual(measured["auto"]["label"], measured["ok"])
+        self.assertEqual(measured["manual"]["label"], measured["ok"])
+
+    def test_beat_segment_reserves_the_widest_seconds_text(self):
+        from apps.core.badges import BEAT_MAX_SECONDS, beat_value
+
+        html = self.render({"slug": "beat", "label": "Beat", "value": "300s", "tone": "info"})
+        pinned = self.render({"label": "Beat", "value": "60s", "tone": "warning"})
+        widest = beat_value(BEAT_MAX_SECONDS)
+        sizer = f'<span class="lv-badge-sizer" aria-hidden="true">{widest}</span>'
+        self.assertEqual(widest, beat_value(10 * 24 * 3600))
+        self.assertEqual(widest, "864000s")
+        self.assertIn('<span class="lv-badge-copy">300s</span>', html)
+        self.assertIn('<span class="lv-badge-copy">60s</span>', pinned)
+        self.assertIn(sizer, html)
+        self.assertIn(sizer, pinned)
+        self.assertNotIn("lv-badge-model", html)
+
+    def test_other_badges_keep_their_value_text(self):
+        html = self.render({"slug": "mode", "label": "Mode", "value": "Shadow", "tone": "warning"})
+        self.assertIn('<span class="lv-badge-label">Mode</span><span class="lv-badge-value">Shadow</span>', html)
+        self.assertNotIn("lv-badge-sizer", html)
+
+    def test_detail_stack_keeps_the_badge_at_its_intrinsic_width(self):
+        """The detail stack is a column flex. List and detail share one outer width."""
+        chrome = which("google-chrome") or which("google-chrome-stable")
+        if not chrome:
+            self.skipTest("Chrome is required to measure rendered geometry")
+        names = ("Claude Sonnet 4.6", "Muse Wonder")
+        model = {
+            "id": "anthropic/claude-sonnet-4.6", "label": "Claude Sonnet 4.6",
+            "light_fill": "#E8EAF6", "light_ink": "#1A237E",
+            "dark_fill": "#1A237E", "dark_ink": "#E8EAF6", "sizers": names,
+        }
+        from apps.core.badges import cadence_status_badge
+
+        health = {"slug": "api", "label": "API", "value": "Connected", "tone": "positive"}
+        list_badge = self.render(cadence_status_badge(health, 300, "auto"), model, badge_id="list-badge")
+        detail_badge = self.render(health, model, badge_id="detail-badge")
+        root = Path(__file__).resolve().parents[2]
+        page = """<!doctype html>
+<html data-palette="junglestem">
+<head>
+<link rel="stylesheet" href="BASE">
+<link rel="stylesheet" href="SHELL">
+</head>
+<body>
+<div class="app-frame app-signed-in">
+<aside class="shell-sidebar"></aside>
+<main class="page">
+<article class="list-card capture-card">
+  <header class="list-heading">
+    <h2>GitHub</h2>
+    <div class="capture-card-actions">LIST_BADGE</div>
+  </header>
+</article>
+<section id="partner-integration-detail" class="stack">
+  <h1>GitHub</h1>
+  DETAIL_BADGE
+  <label>Department <select><option>Operations</option></select></label>
+</section>
+</main>
+</div>
+<script>
+function width(el) { return el.getBoundingClientRect().width; }
+function segments(badge) { return [...badge.children].map(width); }
+const list = document.querySelector("#list-badge");
+const detail = document.querySelector("#detail-badge");
+const stack = document.querySelector("#partner-integration-detail");
+const pre = document.createElement("pre");
+pre.id = "measure";
+pre.textContent = JSON.stringify({
+  list: width(list),
+  detail: width(detail),
+  stack: width(stack),
+  listSegments: segments(list),
+  detailSegments: segments(detail),
+  detailInStack: detail.parentElement === stack,
+});
+document.body.append(pre);
+</script>
+</body></html>"""
+        page = (
+            page.replace("BASE", (root / "apps/core/static/core/base.css").as_uri())
+            .replace("SHELL", (root / "apps/core/static/core/shell.css").as_uri())
+            .replace("LIST_BADGE", list_badge)
+            .replace("DETAIL_BADGE", detail_badge)
+        )
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "badge-width.html"
+            path.write_text(page)
+            dump = subprocess.run(
+                [chrome, "--headless", "--disable-gpu", "--no-sandbox", "--allow-file-access-from-files",
+                 "--window-size=1280,800", "--virtual-time-budget=3000", "--dump-dom", path.as_uri()],
+                check=True, capture_output=True, text=True,
+            ).stdout
+        start = dump.find('<pre id="measure">')
+        self.assertGreater(start, 0, dump[-400:])
+        payload = dump[start + len('<pre id="measure">'):dump.find("</pre>", start)]
+        measured = json.loads(payload)
+        self.assertIn('<span class="lv-badge-copy">300s</span>', list_badge)
+        self.assertIn('<span class="lv-badge-copy">Connected</span>', detail_badge)
+        self.assertNotIn('<span class="lv-badge-copy">Connected</span>', list_badge)
+        self.assertNotIn('<span class="lv-badge-copy">300s</span>', detail_badge)
+        self.assertIn('aria-label="API | 300s | Claude Sonnet 4.6"', list_badge)
+        self.assertIn('aria-label="API | Connected | Claude Sonnet 4.6"', detail_badge)
+        self.assertTrue(measured["detailInStack"])
+        self.assertEqual(len(measured["listSegments"]), 3)
+        self.assertEqual(len(measured["detailSegments"]), 3)
+        for index in range(3):
+            self.assertAlmostEqual(
+                measured["listSegments"][index], measured["detailSegments"][index], delta=0.5,
+            )
+        self.assertAlmostEqual(measured["list"], measured["detail"], delta=1)
+        # .stack caps the detail column at 26rem. Each badge stays as wide as its own segments.
+        self.assertAlmostEqual(measured["stack"], 26 * 16, delta=1)
+        self.assertAlmostEqual(measured["list"], sum(measured["listSegments"]), delta=1)
+        self.assertAlmostEqual(measured["detail"], sum(measured["detailSegments"]), delta=1)
+        self.assertLess(measured["detail"], measured["stack"] - 100)
+        self.assertLess(measured["list"], measured["stack"] - 100)

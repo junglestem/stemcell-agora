@@ -37,7 +37,7 @@ from apps.commondata.services import (
 )
 from apps.locations import services as locations
 from apps.logs import services as logs
-from apps.moab.services import dataset_badges, integration_mark, legend
+from apps.moab.services import dataset_badges, integration_mark
 from apps.tenancy import services as tenancy
 from apps.units import services as units
 
@@ -1060,10 +1060,7 @@ def partner_integrations(request):
     htmx = request.headers.get("HX-Request") == "true"
     template = "console/partner_integration_cards.html" if htmx else "console/partner_integrations.html"
     manual_pins = sum(row["cadence_mode"] == "manual" for row in rows)
-    context = {"rows": rows, "manual_pins": manual_pins}
-    if not htmx:
-        context["model_legend"] = legend()
-    return render(request, template, context)
+    return render(request, template, {"rows": rows, "manual_pins": manual_pins})
 
 
 @login_required

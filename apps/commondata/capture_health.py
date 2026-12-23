@@ -20,6 +20,7 @@ from apps.commondata.collector.capture import audit_mode
 from apps.commondata.collector.health import PARTIAL_RETRY_BOUND
 from apps.commondata.collector.heartbeat import beat_badge, effective_cadence, read_beat
 from apps.commondata.integration_labels import connection_label
+from apps.core.badges import API_BROKEN, API_CONNECTED, API_PARTIAL
 from apps.core.services import utcnow
 
 logger = logging.getLogger(__name__)
@@ -289,11 +290,11 @@ def _dataset_status(key, datasets, facts, failures, markers):
     _, attempt, _, _ = facts[key, "_attempt"]
     unreachable = failures > 0 and attempt is not None and (latest_data is None or attempt >= latest_data)
     if unreachable or not fresh_count:
-        verdict = _badge("api", "API", "Broken", "negative")
+        verdict = _badge("api", "API", API_BROKEN, "negative")
     elif issues:
-        verdict = _badge("api", "API", "Partial", "warning")
+        verdict = _badge("api", "API", API_PARTIAL, "warning")
     else:
-        verdict = _badge("api", "API", "Connected", "positive")
+        verdict = _badge("api", "API", API_CONNECTED, "positive")
     # ``latest_data`` is the newest staged_at this freshness pass already compared
     # to the cadence window. Callers report it; they do not compute another one.
     return verdict, issues, latest_data

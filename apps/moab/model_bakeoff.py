@@ -8,9 +8,10 @@ keeps the previous selection and still stores the scores.
 
 The deployed web process runs one queued tune a minute. That process has the
 web database layout: agora_app for the owner and the assisted policy, moab_ro
-for staged reads. The blueprint cron runs the same command when it exists.
-The collector worker does not. The request that enables an integration or
-presses Auto-tune only marks the row due.
+for staged reads, and the web service's composer settings. Schema is already
+applied by migrate_agora as agora_migrate. The collector worker does not run
+the battery. The request that enables an integration or presses Auto-tune
+only marks the row due.
 
 A completion writes the winner only while the row is still the request that
 run claimed. It stores that winner without clearing a manual override saved
@@ -336,23 +337,7 @@ def _run_one(connection, key, generation, clear_generation):
 
 
 def _one_run(key, scope, policy, model, question, repeat):
-    spent = {"cost": 0.0, "known": True, "calls": 0}
-
-    def complete(*args, **kwargs):
-        result = composer_complete(*args, **kwargs)
-        spent["calls"] += 1
-        if isinstance(result.cost_usd, (int, float)):
-            spent["cost"] += float(result.cost_usd)
-        else:
-            spent["known"] = False
-        return result
-
-    composer_complete = composer.complete
-    composer.complete = complete
-    try:
-        generated = integrations.generate(question, key, scope, policy=policy, model=model)
-    finally:
-        composer.complete = composer_complete
+    generated = integrations.generate(question, key, scope, policy=policy, model=model)
     rows = _datasets_with_rows(generated)
     unavailable = not generated.ok and generated.outcome == "unavailable"
     passed = bool(generated.ok and generated.assist_applied and rows and not unavailable)
@@ -363,9 +348,23 @@ def _one_run(key, scope, policy, model, question, repeat):
         "specific": question != SHOW_DATA,
         "passed": passed,
         "richness": (len(generated.queries or ()) + rows) if passed else 0,
-        "cost": round(spent["cost"], 6) if spent["known"] and spent["calls"] else None,
+        "cost": _generation_cost(generated),
         "unavailable": unavailable,
     }
+
+
+def _generation_cost(generated):
+    """The cost on this generation's usage record, or None when it is unknown.
+
+    Only the completions that generation recorded are included. A foreground
+    completion on the same worker has its own record.
+    """
+    usage = getattr(generated, "usage", None) or {}
+    calls = usage.get("calls") or 0
+    cost = usage.get("cost")
+    if not calls or not usage.get("cost_known") or not isinstance(cost, (int, float)) or isinstance(cost, bool):
+        return None
+    return round(float(cost), 6)
 
 
 def _datasets_with_rows(generated):

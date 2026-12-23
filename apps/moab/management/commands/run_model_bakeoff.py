@@ -2,10 +2,10 @@
 
 The collector worker cannot: it has no composer settings, no ``moab_ro`` login,
 and owner and assisted-policy reads are routed to its dummy default database.
-The deployed web process calls this once a minute. The agora-model-bakeoff
-cron calls it too, when that service exists. It uses ``AGORA_DB_ALIAS``
+The deployed web process calls this once a minute. It uses ``AGORA_DB_ALIAS``
 (``agora_app`` when ``AGORA_APP_DATABASE_URL`` is set) for the owner, the policy,
-and the tune columns, and ``moab_ro`` for staged reads.
+and the tune columns, and ``moab_ro`` for staged reads. ``migrate_agora`` has
+already applied the schema as ``agora_migrate``.
 """
 from django.conf import settings
 from django.core.management.base import BaseCommand

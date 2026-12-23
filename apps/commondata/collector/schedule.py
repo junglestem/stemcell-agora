@@ -127,7 +127,7 @@ def cycle(connection, *, now, environ, registry, transport=None, sleep=None, pro
             raise
     # The bakeoff does not run here. This process has no composer settings, no
     # moab_ro login, and its owner reads sit on the dummy default database.
-    # agora-model-bakeoff runs the queued tune on the web database layout.
+    # The deployed web process runs the queued tune on the web database layout.
     return attempted
 
 

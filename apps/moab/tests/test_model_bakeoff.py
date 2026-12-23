@@ -317,7 +317,7 @@ class ModelRecordTests(TestCase):
         self.assertContains(detail, "#F3E5F5")
         self.assertContains(detail, 'value="meta/muse-wonder" selected')
 
-    def test_auto_tune_marks_the_row_and_leaves_the_battery_to_the_cron(self):
+    def test_auto_tune_marks_the_row_and_does_not_run_the_battery(self):
         with patch("apps.moab.composer_client.complete") as calls:
             saved = self.client.post(self.detail("github"), {"action": "auto_tune"})
         self.assertEqual(saved.status_code, 302)
@@ -622,6 +622,26 @@ class DeploymentLayoutTests(RealCommitTestCase):
         self.assertTrue(bakeoff["applied"])
         self.assertEqual(bakeoff["winner"], SONNET)
         self.assertEqual(composer_client.model_for_integration("github"), SONNET)
+
+    def test_a_foreground_completion_is_not_charged_to_the_candidate(self):
+        self._enable()
+
+        def complete(messages, *, model=None, **kwargs):
+            if model != "foreground/other":
+                # A request on this same worker enters complete while the candidate runs.
+                composer_client.complete(messages, model="foreground/other")
+            body = ENRICHED if model == SONNET else {"cannot_answer": "no"}
+            cost = 7.5 if model == "foreground/other" else 0.03
+            return Completion(json.dumps(body), model or "", 10, 20, 5, cost)
+
+        self._run(complete, expect_read=True)
+        _override, tuned, state, bakeoff = self._row()
+        self.assertEqual((tuned, state), (SONNET, "tuned"))
+        self.assertTrue(bakeoff["runs"])
+        for run in bakeoff["runs"]:
+            self.assertEqual(run["cost"], 0.03)
+        for candidate in bakeoff["candidates"]:
+            self.assertLess(candidate["cost"], 1)
 
     def test_an_all_refusal_keeps_the_previous_selection_and_shows_the_scores(self):
         with connection.cursor() as cursor:

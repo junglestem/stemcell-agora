@@ -53,6 +53,25 @@ class AssistedCompletionTests(SimpleTestCase):
         self.assertIn('PieChart("By item"', result.lang)
         self.assertEqual(result.usage["calls"], 1)
 
+    def test_reported_cost_stays_on_this_generation(self):
+        def respond(*args, **kwargs):
+            response = self.response([{"type": "text", "text": json.dumps(self.board)}])
+            response.json.return_value["usage"]["cost"] = 0.04
+            response.json.return_value["usage"]["prompt_tokens"] = 3
+            return response
+
+        result = self.ask(respond)
+        self.assertTrue(result.ok, result.refusal)
+        self.assertEqual(result.usage["calls"], 1)
+        self.assertEqual(result.usage["cost"], 0.04)
+        self.assertTrue(result.usage["cost_known"])
+
+    def test_a_completion_without_cost_leaves_the_generation_unknown(self):
+        result = self.ask(lambda *args, **kwargs: self.response(json.dumps(self.board)))
+        self.assertTrue(result.ok, result.refusal)
+        self.assertIsNone(result.usage["cost"])
+        self.assertFalse(result.usage["cost_known"])
+
     def test_output_retry_preserves_the_transcript_and_validation_repair(self):
         for fragment in ("", '{"queries": ['):
             with self.subTest(fragment=fragment):

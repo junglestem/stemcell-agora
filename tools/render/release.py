@@ -43,21 +43,19 @@ def release_plan(environ):
 
     Web deploys pin ``RELEASE_SHA``. Cron deploys cannot pin a commit, so the
     plan leaves their payload empty and the caller checks the built commit.
-    The model bakeoff cron is required: a release that updates the schema and
-    the web service also updates the process that runs a tune.
+    The migration job applies schema as ``agora_migrate`` before web starts.
+    The web process runs a tune. This deployment has no bakeoff cron.
     """
     commit = environ.get("RELEASE_SHA", "")
     if not re.fullmatch(r"[a-f0-9]{40}", commit):
         raise SystemExit("Expected a full release commit SHA")
     base = environ.get("RENDER_MIGRATION_BASE_ID", "")
     web = environ.get("RENDER_WEB_ID", "")
-    bakeoff = environ.get("RENDER_BAKEOFF_ID", "")
-    if not base.startswith("crn-") or not web.startswith("srv-") or not bakeoff.startswith("crn-"):
-        raise SystemExit("Configure the Render migration base, web service, and model bakeoff cron IDs")
+    if not base.startswith("crn-") or not web.startswith("srv-"):
+        raise SystemExit("Configure the Render migration base and web service IDs")
     deploys = [("RENDER_WEB_ID", web, {"commitId": commit})]
     if outbox := environ.get("RENDER_OUTBOX_ID"):
         deploys.append(("RENDER_OUTBOX_ID", outbox, {}))
-    deploys.append(("RENDER_BAKEOFF_ID", bakeoff, {}))
     return base, deploys
 
 

@@ -16,7 +16,7 @@ class RenderBlueprintStubTests(SimpleTestCase):
         self.assertIn("*** STUB ***", TEXT)
 
     def test_the_expected_resources_exist(self):
-        self.assertEqual(re.findall(r"^  - type: (\w+)", CODE, re.M), ["web", "worker", "keyvalue", "pserv", "cron", "cron", "cron"])
+        self.assertEqual(re.findall(r"^  - type: (\w+)", CODE, re.M), ["web", "worker", "keyvalue", "pserv", "cron", "cron"])
         self.assertEqual(re.findall(r"^  - name: (agora-\S+)", CODE, re.M), ["agora-shared", "agora-db"])
         self.assertIn('postgresMajorVersion: "16"', CODE)  # the version CI runs against
         self.assertIn("ipAllowList: []", CODE)  # private network only
@@ -102,20 +102,16 @@ class KernelDeployContractTests(SimpleTestCase):
             self.assertRegex(relay, rf"- key: RELAY_CREDENTIAL_{identity}\n\s+sync: false")
         self.assertNotRegex(CODE, r"RELAY_CREDENTIAL_\w+\n\s+(value|generateValue)")
 
-    def test_the_bakeoff_cron_uses_the_web_database_layout(self):
-        cron = service_block("agora-model-bakeoff")
-        self.assertIn('schedule: "* * * * *"', cron)
-        self.assertIn("python manage.py migrate --check --database agora_app && python manage.py run_model_bakeoff", cron)
-        self.assertIn("fromGroup: agora-shared", cron)
-        for key in (
-            "AGORA_APP_DATABASE_URL", "MOAB_RO_DATABASE_URL", "MOAB_APP_DATABASE_URL",
-            "AGORA_ISSUER", "COMPOSER_API_KEY", "COMPOSER_MODEL",
-        ):
-            self.assertRegex(cron, rf"- key: {key}\n\s+sync: false", key)
-        self.assertNotRegex(cron, r"AGORA_COLLECTOR_DATABASE_URL|AGORA_PROCESS_ROLE|REDIS")
+    def test_the_web_process_holds_the_tune_settings_and_does_not_apply_schema(self):
         web = service_block("agora-web")
-        for key in ("COMPOSER_API_KEY", "COMPOSER_MODEL"):
+        self.assertIn("python manage.py migrate --check --database agora_app", web)
+        self.assertNotIn("migrate_agora", web)
+        self.assertNotIn("run_model_bakeoff", web)
+        for key in ("AGORA_APP_DATABASE_URL", "MOAB_RO_DATABASE_URL", "COMPOSER_API_KEY", "COMPOSER_MODEL"):
             self.assertRegex(web, rf"- key: {key}\n\s+sync: false", key)
+        self.assertNotIn("agora-model-bakeoff", CODE)
+        base = service_block("agora-migration-base")
+        self.assertRegex(base, r"- key: DATABASE_URL\n\s+sync: false")
 
     def test_collector_checks_its_schema_and_uses_only_its_own_credentials(self):
         worker = service_block("agora-collector")
@@ -129,7 +125,7 @@ class KernelDeployContractTests(SimpleTestCase):
         self.assertRegex(worker, r"- key: REDIS_URL\n\s+fromService:\n\s+type: keyvalue\n\s+name: agora-kv\n\s+property: connectionString")
 
     def test_collector_redis_is_not_given_to_web_outbox_or_relay(self):
-        for name in ("agora-web", "agora-outbox", "agora-relay", "agora-model-bakeoff"):
+        for name in ("agora-web", "agora-outbox", "agora-relay"):
             self.assertNotRegex(service_block(name), r"REDIS|AGORA_PROCESS_ROLE", name)
         group = re.search(r"(?ms)^envVarGroups:\n(.*?)^services:", CODE).group(1)
         self.assertNotRegex(group, r"REDIS|AGORA_PROCESS_ROLE")
@@ -152,9 +148,11 @@ def release_module():
 
 
 class ReleasePathTests(SimpleTestCase):
-    def test_the_release_deploys_the_bakeoff_cron_after_migration(self):
+    def test_the_release_deploys_web_after_the_migration_job(self):
         workflow = (ROOT / ".github" / "workflows" / "release.yml").read_text()
-        self.assertIn("RENDER_BAKEOFF_ID: ${{ vars.RENDER_BAKEOFF_ID }}", workflow)
+        source = (ROOT / "tools" / "render" / "release.py").read_text()
+        self.assertNotIn("RENDER_BAKEOFF_ID", workflow)
+        self.assertLess(source.index("migrate_agora"), source.index("for variable, service, payload in deploys"))
         base, deploys = release_module().release_plan({
             "RELEASE_SHA": SHA,
             "RENDER_MIGRATION_BASE_ID": "crn-base",
@@ -166,22 +164,31 @@ class ReleasePathTests(SimpleTestCase):
         self.assertEqual(deploys, [
             ("RENDER_WEB_ID", "srv-web", {"commitId": SHA}),
             ("RENDER_OUTBOX_ID", "crn-outbox", {}),
-            ("RENDER_BAKEOFF_ID", "crn-bakeoff", {}),
         ])
 
-    def test_the_bakeoff_cron_is_required_and_the_outbox_cron_stays_optional(self):
+    def test_the_outbox_cron_stays_optional_and_a_bakeoff_cron_is_not_deployed(self):
         plan = release_module().release_plan
         with self.assertRaises(SystemExit) as missing:
             plan({
                 "RELEASE_SHA": SHA,
                 "RENDER_MIGRATION_BASE_ID": "crn-base",
-                "RENDER_WEB_ID": "srv-web",
             })
-        self.assertIn("model bakeoff", str(missing.exception))
+        self.assertIn("migration base", str(missing.exception))
         _base, deploys = plan({
             "RELEASE_SHA": SHA,
             "RENDER_MIGRATION_BASE_ID": "crn-base",
             "RENDER_WEB_ID": "srv-web",
             "RENDER_BAKEOFF_ID": "crn-bakeoff",
         })
-        self.assertEqual([name for name, _service, _payload in deploys], ["RENDER_WEB_ID", "RENDER_BAKEOFF_ID"])
+        self.assertEqual([name for name, _service, _payload in deploys], ["RENDER_WEB_ID"])
+
+    def test_the_github_web_rollout_checks_schema_after_the_migration_role(self):
+        docs = (ROOT / "docs" / "deploy.md").read_text()
+        section = docs.split("## Model bakeoff", 1)[1].split("## ", 1)[0]
+        self.assertIn("python manage.py migrate_agora", section)
+        self.assertIn("agora_migrate", section)
+        self.assertIn("migrate --check", section)
+        self.assertNotIn("agora-model-bakeoff", section)
+        web = service_block("agora-web")
+        self.assertIn("migrate --check --database agora_app", web)
+        self.assertNotIn("migrate_agora", web)

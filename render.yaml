@@ -47,14 +47,15 @@ services:
     runtime: python
     plan: starter
     region: ohio
-    autoDeployTrigger: "off"          # the release workflow runs migrations before triggering this deploy
+    autoDeployTrigger: "off"          # schema is applied by migrate_agora on the migration base before this rollout
     buildCommand: pip install -r requirements.txt && python manage.py collectstatic --noinput
     preDeployCommand: python manage.py migrate --check --database agora_app && python manage.py verify_db_roles --aliases && python manage.py sync_oidc_clients --vault-only && python manage.py check --deploy --fail-level ERROR
     # ShareLogger redacts /s/<token>/ in the access log and in error lines. The token is the anonymous credential; the default access format would record it on every visit and poll.
-    # Gunicorn also starts the minute model-tune loop. Render's GitHub deploys restart this service. They do not
-    # run the release workflow, and this deployment has no separate bakeoff cron.
+    # Schema is applied by migrate_agora as agora_migrate on the migration base, before this deploy.
+    # These commands only check. Gunicorn then starts the minute model-tune loop. Render's GitHub deploys restart
+    # this service. They do not run the release workflow, and this deployment has no separate bakeoff cron.
     startCommand: python manage.py migrate --check --database agora_app && gunicorn config.wsgi:application --bind 0.0.0.0:$PORT --workers 2 --access-logfile - --logger-class config.sharelog.ShareLogger
-    healthCheckPath: /healthz       # anonymous 200 JSON; touches the database, which pre-deploy has already migrated
+    healthCheckPath: /healthz       # anonymous 200 JSON; touches the database. migrate_agora has already applied schema
     envVars:
       - key: PYTHON_VERSION
         value: "3.12.12"
@@ -69,7 +70,7 @@ services:
         sync: false
       - key: CANOPY_APP_DATABASE_URL
         sync: false
-      # The gunicorn process runs the minute tune. These are the same composer settings the bakeoff cron declares.
+      # The gunicorn process runs the minute tune with these composer settings and MOAB_RO_DATABASE_URL.
       - key: COMPOSER_API_KEY
         sync: false
       - key: COMPOSER_MODEL
@@ -191,36 +192,6 @@ services:
       - key: EMAIL_HOST_PASSWORD      # Agora's own generated relay credential; the same value as RELAY_CREDENTIAL_AGORA on agora-relay
         sync: false
       - key: EMAIL_FROM               # the deployment's notifications mailbox address (the relay always sends as that mailbox, whatever From is submitted)
-        sync: false
-
-  # One queued model tune per minute, for a workspace that creates this cron. jungleSTEM's GitHub
-  # deploys do not create it; agora-web runs the same command. This is the web database layout:
-  # agora_app reads the owner and the assisted policy, moab_ro reads staged facts, and the
-  # composer settings live here. The collector's dummy default cannot run the battery.
-  - type: cron
-    name: agora-model-bakeoff
-    runtime: python
-    plan: starter
-    region: ohio
-    autoDeployTrigger: "off"
-    schedule: "* * * * *"
-    buildCommand: pip install -r requirements.txt
-    startCommand: python manage.py migrate --check --database agora_app && python manage.py run_model_bakeoff
-    envVars:
-      - key: PYTHON_VERSION
-        value: "3.12.12"
-      - fromGroup: agora-shared
-      - key: AGORA_APP_DATABASE_URL
-        sync: false
-      - key: MOAB_RO_DATABASE_URL
-        sync: false
-      - key: MOAB_APP_DATABASE_URL
-        sync: false
-      - key: AGORA_ISSUER
-        sync: false
-      - key: COMPOSER_API_KEY
-        sync: false
-      - key: COMPOSER_MODEL
         sync: false
 
   # Render one-off jobs inherit a base service's environment and build.

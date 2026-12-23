@@ -11,7 +11,7 @@ Names only; see `.env.example` for the full list and `docs/oidc-clients.md`, `do
 | `DJANGO_SECRET_KEY` | shared runtime group and separately on the migration base | Render generates it |
 | `AGORA_APP_DATABASE_URL` | web, outbox cron | Private DSN authenticated as `agora_app` |
 | `DATABASE_URL` | migration base only | Private DSN authenticated as `agora_migrate` |
-| `MOAB_RO_DATABASE_URL`, `MOAB_APP_DATABASE_URL`, `CANOPY_APP_DATABASE_URL` | web; `MOAB_RO` and `MOAB_APP` also on the model-bakeoff cron | Private DSNs authenticated as the corresponding module roles |
+| `MOAB_RO_DATABASE_URL`, `MOAB_APP_DATABASE_URL`, `CANOPY_APP_DATABASE_URL` | web | Private DSNs authenticated as the corresponding module roles |
 | `AGORA_ISSUER` | web, cron | `https://agora.<client>.jstem.io`. **Permanent** once clients bind to it. Settings refuse to start without it (an https URL on a `.jstem.io` host, a bare origin). |
 | `OIDC_RSA_PRIVATE_KEY` | web | PEM from `generate_oidc_key`, typed into the dashboard. `check --deploy` refuses to deploy without it. |
 | `OIDC_CLIENTS_FILE` | web | path of the secret-free client declarations ([oidc-clients.md](oidc-clients.md)) |
@@ -32,7 +32,7 @@ runs `migrate --check --database agora_app`, checks each runtime alias with `ver
 `sync_oidc_clients --vault-only`, and runs `check --deploy --fail-level ERROR`. A failure keeps the previous web version serving.
 
 Configure the GitHub environment `agora-render` with `RENDER_API_KEY` and the variables
-`RENDER_MIGRATION_BASE_ID`, `RENDER_WEB_ID`, `RENDER_OUTBOX_ID`, and `RENDER_BAKEOFF_ID`.
+`RENDER_MIGRATION_BASE_ID`, `RENDER_WEB_ID`, and `RENDER_OUTBOX_ID`.
 Set the repository variable `RENDER_AUTO_RELEASE=true` to run releases after successful main CI.
 Use the workflow dispatch on main for the initial release and to retry a release.
 
@@ -135,13 +135,19 @@ The command uses the `agora_collector` database alias, checks the configured san
 
 ## Model bakeoff
 
-Auto-tune and a first enable only mark the integration due. `manage.py run_model_bakeoff` runs one due battery. It uses the web database layout: `agora_app` for the deployment owner and the assisted profile, `moab_ro` for staged reads, plus `COMPOSER_API_KEY` and `COMPOSER_MODEL`. The collector worker does not run the battery. Its login cannot read the owner, and its default database is the dummy connection. Tune columns are written by `agora_app` only.
+Auto-tune and a first enable only mark the integration due. `manage.py run_model_bakeoff` runs one due battery. It uses the web database layout: `agora_app` for the deployment owner and the assisted profile, `moab_ro` for staged reads, plus `COMPOSER_API_KEY` and `COMPOSER_MODEL` on `agora-web`. The collector worker does not run the battery. Its login cannot read the owner, and its default database is the dummy connection. Tune columns are written by `agora_app` only.
 
-jungleSTEM's running services are updated by Render's GitHub integration. Those deploys restart `agora-web`, `agora-collector`, and `agora-relay`. They do not run `tools/render/release.py`, and this deployment has no bakeoff cron service. The web process therefore runs the same command once a minute after gunicorn loads (`apps/moab/bakeoff_loop.py`). Two workers share the command's advisory lock, so one battery runs at a time. The loop uses the composer settings already on that web process.
+jungleSTEM's running services are updated by Render's GitHub integration. Those deploys restart `agora-web`, `agora-collector`, and `agora-relay`. They do not run `tools/render/release.py`. This deployment does not have a separate bakeoff cron. The web process runs one tune a minute after gunicorn loads (`apps/moab/bakeoff_loop.py`). Two workers share the command's advisory lock, so one battery runs at a time. The loop uses the composer settings and the staged reader already on that web process.
 
-The blueprint still declares `agora-model-bakeoff` for a workspace that creates the cron. Its start command checks the schema, then runs one tune. Release Agora deploys that cron after the migration job when `RENDER_BAKEOFF_ID` is set. That workflow is not the path that updates the services above. A schema change on this deployment ships when Render redeploys `agora-web`. The web start command checks the schema before gunicorn, and the loop runs only in that process.
+The web pre-deploy and the web start command run `migrate --check --database agora_app`. That check does not apply migrations. It refuses to start while 0019 or 0020 are unapplied. Before the web rollout, run the existing migration job on the migration base. That base's `DATABASE_URL` is the `agora_migrate` login, and the job is:
 
-A winner is stored only when a candidate records an assisted pass and the row is still the request that run claimed. That completion clears the manual override only when nobody saved a different choice after the request. An older completion leaves a newer Auto-tune queued. An all-refusal keeps the previous selection and leaves the scores on the row.
+```sh
+python manage.py migrate_agora
+```
+
+The job takes the migration lock, applies the migrations (including 0019 and 0020), and checks the grants. Start the web rollout only after the job succeeds. `migrate --check` then passes and gunicorn starts the loop. Release Agora runs this same job, then deploys web. The GitHub path does not run Release Agora, so the same `migrate_agora` job has to succeed before that web deploy. `agora_app` cannot apply the schema.
+
+A winner is stored only when a candidate records an assisted pass and the row is still the request that run claimed. That completion clears the manual override only when nobody saved a different choice after the request. An older completion leaves a newer Auto-tune queued. An all-refusal keeps the previous selection and leaves the scores on the row. Cost for a candidate is the cost on that generation's usage record.
 
 ## jungleSTEM collector reconciliation
 

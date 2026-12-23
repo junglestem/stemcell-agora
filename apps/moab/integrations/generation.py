@@ -79,6 +79,27 @@ def _over_cap(selected: list) -> bool:
     return bool(cap) and len(selected) > cap
 
 
+def _note_usage(usage: dict, completion) -> None:
+    """Add one completion to this generation's own usage.
+
+    Cost stays on this record. A bakeoff reads it from the generation it
+    asked for, so another completion on the same process is not part of the
+    candidate's total. A completion that does not report cost makes the total
+    unknown rather than estimated.
+    """
+    reported = completion.cost_usd
+    known = usage["cost_known"] and isinstance(reported, (int, float)) and not isinstance(reported, bool)
+    usage["calls"] += 1
+    usage["tokens_in"] += completion.tokens_in
+    usage["tokens_out"] += completion.tokens_out
+    usage["model"] = completion.model
+    if known:
+        usage["cost"] = float(usage["cost"]) + float(reported)
+    else:
+        usage["cost"] = None
+        usage["cost_known"] = False
+
+
 def _ref(i: services.Integration) -> dict:
     """How an answer names a source: its key and friendly name, and (#321) `kind` when it is an uploaded document, so a label can say whose data a part is (a file, not an adapter's feed)."""
     return {"key": i.key, "display_name": i.display_name, **({"kind": i.kind} if i.kind != services.INTEGRATION else {})}
@@ -303,7 +324,7 @@ def _generate(question: str, key, scope: Scope, *, correction: str = "", previou
         {"role": "system", "content": f"{system}\n\n## Generation policy\n{block}"},
         {"role": "user", "content": prompt.user(question, correction=correction.strip()[:MAX_CORRECTION], previous=previous.strip()[:MAX_CORRECTION])},
     ]
-    usage = {"calls": 0, "tokens_in": 0, "tokens_out": 0, "model": None}
+    usage = {"calls": 0, "tokens_in": 0, "tokens_out": 0, "model": None, "cost": 0.0, "cost_known": True}
     problems: list[str] = []
     attempts = 0
     output_retry = assisted
@@ -314,7 +335,7 @@ def _generate(question: str, key, scope: Scope, *, correction: str = "", previou
         except composer.ProviderError as exc:
             logger.warning("integrations: the model provider did not answer (%s, %s)", exc.detail, exc.cause)
             return refuse(integration, "The model did not answer. Try again shortly.", usage=usage, integrations=selected, outcome="unavailable")
-        usage.update(calls=usage["calls"] + 1, tokens_in=usage["tokens_in"] + completion.tokens_in, tokens_out=usage["tokens_out"] + completion.tokens_out, model=completion.model)
+        _note_usage(usage, completion)
         reply = _object(completion.text)
         if assisted:
             incomplete = reply is None and (

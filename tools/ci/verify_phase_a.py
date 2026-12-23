@@ -33,6 +33,28 @@ def verify_collector_startup(env):
             worker.terminate()
 
 
+def assert_tune_schema(url):
+    """0019 and 0020 exist only after migrate_agora, which runs as agora_migrate."""
+    expected = {
+        "model_override", "tuned_model", "tune_state", "tuned_at", "tune_due_at", "bakeoff",
+        "tune_generation", "override_generation", "tune_clear_generation",
+    }
+    with psycopg.connect(url) as connection:
+        names = {row[0] for row in connection.execute("""
+            SELECT column_name FROM information_schema.columns
+            WHERE table_schema = 'public' AND table_name = 'collector_integration'
+              AND column_name = ANY(%s)
+        """, (list(expected),))}
+        applied = {row[0] for row in connection.execute("""
+            SELECT name FROM django_migrations
+            WHERE app = 'commondata' AND name = ANY(%s)
+        """, (["0019_integration_model", "0020_tune_generation"],))}
+    if names != expected or applied != {"0019_integration_model", "0020_tune_generation"}:
+        raise AssertionError(
+            f"migrate_agora did not apply the tune schema: columns={sorted(names)} migrations={sorted(applied)}"
+        )
+
+
 def assert_denied(connection, statement):
     try:
         connection.execute(statement)
@@ -67,6 +89,9 @@ def main():
     manage("migrate", "--check", "--database", "agora_app", env=web, succeeds=False)
     manage("migrate_agora", env=migrate)
     manage("migrate_agora", env=migrate)
+    assert_tune_schema(urls["agora_migrate"])
+    with psycopg.connect(urls["agora_app"], autocommit=True) as connection:
+        assert_denied(connection, "ALTER TABLE public.collector_integration ADD COLUMN tune_probe text")
     manage("verify_db_roles", "--catalog", env=migrate)
     manage("migrate", "--check", "--database", "agora_app", env=web)
     manage("verify_db_roles", "--aliases", env=web)
@@ -88,6 +113,14 @@ def main():
     with psycopg.connect(urls["agora_app"], autocommit=True) as connection:
         node = connection.execute("SELECT id FROM tenancy_orgnode").fetchone()[0]
     manage("seed_collector_config", "--org-node-id", str(node), env=web)
+    # The web layout can tick once schema is applied. Nothing is due, so this
+    # does not call the provider. Composer settings and moab_ro are the web process's.
+    tick = dict(web, COMPOSER_API_KEY="present", COMPOSER_MODEL="test/default")
+    ticked = subprocess.run(
+        [sys.executable, "manage.py", "run_model_bakeoff"], env=tick, check=True, capture_output=True, text=True,
+    )
+    if "model bakeoff ran" in ticked.stdout:
+        raise AssertionError(ticked.stdout)
     verify_collector_startup(collector)
     with psycopg.connect(urls["agora_app"], autocommit=True) as connection:
         connection.execute("""

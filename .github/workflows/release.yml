@@ -34,7 +34,6 @@ jobs:
       RENDER_MIGRATION_BASE_ID: ${{ vars.RENDER_MIGRATION_BASE_ID }}
       RENDER_WEB_ID: ${{ vars.RENDER_WEB_ID }}
       RENDER_OUTBOX_ID: ${{ vars.RENDER_OUTBOX_ID }}
-      RENDER_BAKEOFF_ID: ${{ vars.RENDER_BAKEOFF_ID }}
     steps:
       - uses: actions/checkout@v7.0.1
         with:

@@ -126,7 +126,7 @@ class LogoThemeTests(TestCase):
         lone = self._slot("dark", white, "white.png")
         self.assertContains(lone, "hard to read in light mode")
         self.assertContains(lone, "Remove dark-mode logo")
-        self.assertContains(lone, 'class="shell-dismiss ctx-x"')
+        self.assertContains(lone, '<button type="submit" aria-label="Remove dark-mode logo">Remove</button>')
         self.assertContains(lone, 'alt="Acme dark-mode logo"')
         self.assertContains(lone, 'hx-swap-oob="delete:.shell-tenant-logo"')
         self.assertContains(lone, 'hx-swap-oob="beforeend:.shell-sidebar-footer"')
@@ -528,7 +528,12 @@ class LogoThemeBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
                     page.locator(f"#logo-slot-{mode} input[type=file]").set_input_files({
                         "name": f"{mode}.png", "mimeType": "image/png", "buffer": png((255, 255, 255, 255), width=width, height=height),
                     })
-                    expect(page.locator(f"#logo-slot-{mode} .company-logo-preview img")).to_be_visible()
+                    preview = page.locator(f"#logo-slot-{mode} .company-logo-preview img")
+                    remove = page.get_by_role("button", name=f"Remove {mode}-mode logo")
+                    expect(preview).to_be_visible()
+                    expect(remove).to_have_text("Remove")
+                    image_box = preview.bounding_box()
+                    self.assertGreaterEqual(remove.bounding_box()["x"], image_box["x"] + image_box["width"])
                     if mode == "light":
                         expect(page.get_by_text("The supplied logo may be hard to read in light mode.")).to_be_visible()
                         expect(logo).to_have_count(1)
@@ -572,7 +577,7 @@ class LogoThemeBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
                     collapse.click()
                 page.evaluate("() => { window.__logoSlot = 1 }")
                 for mode in ("light", "dark"):
-                    page.locator(f"#logo-slot-{mode} .ctx-x").click()
+                    page.get_by_role("button", name=f"Remove {mode}-mode logo").click()
                     expect(page.locator(f"#logo-slot-{mode} .company-logo-preview")).to_have_count(0)
                     if mode == "light":
                         expect(logo).to_have_count(1)
@@ -656,7 +661,7 @@ class LogoThemeBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
                 self.assertNotEqual(blue_worn["worn"], brand_worn["worn"])
                 self.assertEqual(page.evaluate("() => window.__logoSlot"), 1)
 
-                page.locator("#logo-slot-light .ctx-x").click()
+                page.get_by_role("button", name="Remove light-mode logo").click()
                 expect(page.locator("#logo-slot-light .company-logo-preview")).to_have_count(0)
                 expect(page.locator("#tenant-theme")).to_have_value("junglestem")
                 expect(page.locator("#tenant-theme-form .abos-dropdown-value")).to_have_text("jungleSTEM")
@@ -724,7 +729,7 @@ class LogoThemeBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
                 expect(page.get_by_role("option", name="Elevation", exact=True)).to_have_attribute("aria-selected", "true")
                 page.keyboard.press("Escape")
 
-                page.locator("#logo-slot-light .ctx-x").click()
+                page.get_by_role("button", name="Remove light-mode logo").click()
                 expect(page.locator("#logo-slot-light .company-logo-preview")).to_have_count(0)
                 expect(page.locator('#tenant-theme option[value="logo"]')).to_have_count(0)
                 expect(theme).to_have_value("elevation")
@@ -804,7 +809,7 @@ class LogoThemeBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
                     "name": "replaced.png", "mimeType": "image/png", "buffer": replaced,
                 })
                 self.assertEqual(wait_held(page, 2), 2)
-                page.locator("#logo-slot-dark .ctx-x").click()
+                page.get_by_role("button", name="Remove dark-mode logo").click()
                 expect(pending).to_have_text("Dark-mode logo is waiting to be removed.")
                 self.assertFalse(any(url.rstrip("/").endswith("/logo/dark/remove") for url in posts))
                 release(state["held"][1])

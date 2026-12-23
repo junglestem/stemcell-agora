@@ -176,8 +176,8 @@ button:hover { border-color:var(--accent); }
 button.primary { border-radius:var(--primary-button-radius); background:var(--accent-fill); color:var(--on-accent); border-color:var(--accent-fill); }
 button.primary:hover { background:var(--accent-fill-hover); border-color:var(--accent-fill-hover); }
 
-.company-logo-preview { position: relative; width: fit-content; max-width: 227px; }
-.company-logo-preview img { display: block; max-width: 227px; max-height: 56px; width: auto; height: auto; object-fit: contain; }
+.company-logo-preview { display: flex; align-items: center; gap: .6rem; }
+.company-logo-preview img { display: block; min-width: 0; max-width: 227px; max-height: 56px; width: auto; height: auto; object-fit: contain; }
 .logo-dark { display:none; }
 @media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) .logo-dark { display:inline; } :root:not([data-theme="light"]) .logo-light { display:none; } }
 :root[data-theme="dark"] .logo-dark { display:inline; }

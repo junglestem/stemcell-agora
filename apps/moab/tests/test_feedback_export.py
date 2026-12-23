@@ -39,7 +39,7 @@ def pull(client=None, token=TOKEN, **params):
     return client.get(URL, params, **extra)
 
 
-@override_settings(FEEDBACK_EXPORT_TOKEN=TOKEN)
+@override_settings(FEEDBACK_EXPORT_TOKEN=TOKEN, ALLOWED_HOSTS=[HOST])
 class FeedbackExportTests(TestCase):
     @classmethod
     def setUpTestData(cls):
@@ -102,6 +102,8 @@ class FeedbackExportTests(TestCase):
     def test_a_withdrawn_vote_stays_in_the_export_with_no_current_vote(self):
         post_vote(self.client, self.owner, "board-none", "up")
         self.assertEqual(post_vote(self.client, self.owner, "board-none", "").json(), {"vote": ""})
+        self.assertEqual(AnswerVote.objects.count(), 1)
+        self.assertEqual(AnswerVote.objects.get().vote, "")
         self.assertEqual(post_vote(self.client, self.owner, "board-none", None).json(), {"vote": ""})
         record, = self.records()["records"]
         self.assertEqual(record["vote"]["current"], "")
@@ -178,6 +180,7 @@ class FeedbackExportTests(TestCase):
         self.assertEqual(follow["next"], page["next"])
 
 
+@override_settings(ALLOWED_HOSTS=[HOST])
 class FeedbackAccessTests(TestCase):
     @classmethod
     def setUpTestData(cls):

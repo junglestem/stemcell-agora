@@ -27,5 +27,4 @@
   {% endfor %}
 </div>
 {% if refresh_theme %}<select id="tenant-theme" name="theme" hx-swap-oob="innerHTML:#tenant-theme">{% for choice in theme_choices %}<option value="{{ choice.id }}"{% if choice.selected %} selected{% endif %}>{{ choice.label }}</option>{% endfor %}</select>
-<div id="logo-palette-sync" hidden data-palette="{{ tenant_palette|default:'junglestem' }}"{% if tenant_logo_palette %} data-logo-palette="1"{% endif %}{% if logo_theme_label %} data-logo-theme="1"{% endif %}></div>
-<div id="logo-theme-sync" hidden>{{ logo_theme_css }}</div>{% endif %}
+{% include "console/_company_palette.html" %}{% endif %}

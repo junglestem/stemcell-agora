@@ -9,6 +9,7 @@ from functools import wraps
 
 from django.apps import apps
 from django.contrib.auth.decorators import login_required
+from django.db import transaction
 from django.http import Http404, HttpResponse, HttpResponseRedirect, JsonResponse
 from django.shortcuts import redirect, render
 from django.urls import reverse
@@ -418,7 +419,10 @@ def company_theme(request, node_id):
     from apps.core.themes import ThemeError
 
     try:
-        logo_theme.set_theme(request.tenant, request.POST.get("theme", ""))
+        with transaction.atomic():
+            logo_theme.set_theme(request.tenant, request.POST.get("theme", ""))
+            if is_htmx(request):
+                return render(request, "console/_company_palette.html", base_context(request))
     except ThemeError as exc:
         return JsonResponse({"error": str(exc)}, status=400)
     return redirect("console:company", node_id)

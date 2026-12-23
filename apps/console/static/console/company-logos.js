@@ -131,7 +131,7 @@
     });
 
     // The slot response refreshes the theme options in place. Swapping the whole
-    // <select> would drop the owner's unsaved choice and leave the signed-in
+    // <select> would drop the owner's pending choice and leave the signed-in
     // dropdown bound to a removed control. Keep that choice when it is still offered.
     function incomingThemeSelect(fragment) {
         if (!fragment) return null;
@@ -178,7 +178,7 @@
         // A choice the server no longer offers falls back to the option it marked.
         // The swap inserts the new options ahead of the old ones, so the select's
         // index can land on the wrong row once the old choice is gone.
-        const next = pending && selectOnly(incoming, pending) ? pending : markedValue(incoming);
+        const next = optionWithValue(incoming, pending) ? pending : markedValue(incoming);
         if (!next) return;
         queueMicrotask(function () {
             const live = document.getElementById("tenant-theme");
@@ -217,9 +217,23 @@
         style.textContent = css;
     }
 
+    document.addEventListener("htmx:afterRequest", function (event) {
+        const { target, successful, requestConfig } = event.detail;
+        if (target?.id !== "company-theme-state" || successful) return;
+        const select = document.getElementById("tenant-theme");
+        if (select.value === requestConfig.parameters.theme) select.form.reset();
+    });
+
     document.addEventListener("htmx:afterSwap", function (event) {
         const target = event.detail && event.detail.target;
-        if (!target || target.id !== "company-logos") return;
+        if (!target || !["company-logos", "company-theme-state"].includes(target.id)) return;
         applyResolvedPalette(target);
+        if (target.id === "company-theme-state") {
+            const select = document.getElementById("tenant-theme");
+            const value = event.detail.requestConfig.parameters.theme;
+            const pending = select.value;
+            selectOnly(select, value);
+            select.value = pending;
+        }
     });
 })();

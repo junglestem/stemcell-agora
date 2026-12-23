@@ -1,0 +1,28 @@
+GET /DNS/parse_zone
+Summary: Return a parsed DNS zone
+Operation: DNS-parse_zone
+Documentation: https://api.docs.cpanel.net/specifications/cpanel.openapi/dns/dns-parse_zone.md
+Spec version: 11.140.0.0
+Readonly: true
+
+This function parses a given DNS zone. Most DNS zones contain only 7-bit ASCII. A zone may contain any binary sequence. An application that decodes this function's base64 output must handle octets that do not match one character encoding.
+
+Parameters:
+- zone (query, string, required): The name of one of the user's DNS zones. Example: example.com
+
+Response 200, application/json:
+Schema: result.data is Payload, an array of lines. The discriminator is type: record (ResponseRR), control (ResponseControl), or comment (ResponseComment).
+
+ResponseBase, on every line:
+- line_index (integer): The line's index in the zone file. Example: 22
+- type (string): record, control, or comment.
+
+ResponseRR, when type is record. Title: Resource Record.
+- record_type (string): The resource record's type. Example: MX
+- dname_b64 (string, base64): The resource record's owner, encoded to base64. A base64-decoded owner that lacks a trailing period is a subdomain of the zone. Example: dGV4YXMuY29tLg==
+- data_b64 (array of base64 string): The resource record's content, encoded to base64.
+- ttl (integer, minimum 0): The resource record's TTL (Time-to-Live). Example: 14400
+
+ResponseRR does not list a priority property.
+
+The collector calls this operation with zone set to each hosted domain except subdomains. It stages every line in the array, including control and comment lines.

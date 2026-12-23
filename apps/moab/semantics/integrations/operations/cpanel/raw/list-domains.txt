@@ -1,0 +1,22 @@
+GET /DomainInfo/list_domains
+Summary: Return cPanel account's domains
+Operation: DomainInfo-list_domains
+Documentation: https://api.docs.cpanel.net/specifications/cpanel.openapi/domain-information/domaininfo-list_domains.md
+Spec version: 11.140.0.0
+Readonly: true
+
+This function lists the cPanel account's domains. For this function to succeed, the /var/cpanel/userdata/username/main file must possess the correct permissions. If a permissions error occurs, this function returns blank values for all of its returns and does not return an error message.
+
+Parameters:
+- hide_temporary_domains (query, integer, optional, default 0): Whether to hide temporary domains from the response arrays. 1 hides them from addon_domains, sub_domains, parked_domains, and main_domain. 0 returns all domains, including the temporary domains. Enum: 1, 0.
+
+Response 200, application/json:
+Schema: result.data
+Properties:
+- addon_domains (array of string): An array of string values that lists the addon domains on the cPanel account.
+- main_domain (string, null): The cPanel account's main domain. Example: example.com
+- parked_domains (array of string): An array of string values that lists the parked domains on the cPanel account.
+- sub_domains (array of string): An array of string values that lists the subdomains on the cPanel account.
+- is_temporary (object): Whether the domain is a temporary domain.
+
+The collector calls this operation with no parameters. It stages one hosted-domain row per name, with kind main, addon, subdomain, or parked. It does not copy is_temporary.

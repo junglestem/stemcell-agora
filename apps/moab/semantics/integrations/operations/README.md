@@ -1,6 +1,6 @@
 # Operations
 
-Mecro home for the GoDaddy, Home Assistant, Porkbun, PRISM, Proxmox VE, and Render. Each integration's folder is its Micro pack.
+Mecro home for cPanel, GoDaddy, Home Assistant, Node-RED, Porkbun, PRISM, Proxmox VE, and Render. Each integration's folder is its Micro pack.
 
 A term staged by more than one of these packs is defined once under `terms/`. The pack pages reference that file. They do not restate it.
 

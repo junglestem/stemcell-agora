@@ -1,0 +1,25 @@
+GET /DomainInfo/domains_data
+Summary: Return all domains' hosting configuration
+Operation: DomainInfo-domains_data
+Documentation: https://api.docs.cpanel.net/specifications/cpanel.openapi/domain-information/domaininfo-domains_data.md
+Spec version: 11.140.0.0
+Readonly: true
+
+This function lists user data for the cPanel account's domains. It retrieves data from the /var/cpanel/userdata/user/domain file. Actual output may not contain all of the returns that this document lists.
+
+Parameters:
+- format (query, string, optional, default hash): hash returns objects grouped by domain type. list returns an array of objects, where each object is a domain. Enum: hash, list.
+- hide_temporary_domains (query, integer, optional, default 0): 1 hides temporary domains. 0 returns them. Enum: 1, 0.
+- return_https_redirects_status (query, integer, optional, default 0): 1 returns the secure-redirect status of addon domains. 0 does not. Enum: 1, 0.
+
+Response 200, application/json, format=list:
+Schema: ListOutput, each item Contents or MainDomainContents
+Properties the read catalog names, and the kind field the schemas actually list:
+- domain (string): The domain's name.
+- type (string): On Contents, the prose says parked_domain and the machine-readable enum says parked_domains. Both also list addon_domain and sub_domain. On MainDomainContents, main_domain is the only possible value.
+
+The schemas do not list a domain_type property.
+
+Other properties on those schemas, not expanded here: documentroot, servername, serveralias, serveradmin, ip, ipv6, user, group, owner, homedir, hascgi, usecanonicalname, userdirprotect, is_temporary, no_cache_update, and the https-redirect returns that appear only when return_https_redirects_status is 1.
+
+The collector calls this operation with format=list and no other parameters. It stages each object in the list.

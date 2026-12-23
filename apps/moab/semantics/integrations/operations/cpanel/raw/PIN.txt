@@ -1,0 +1,21 @@
+Integration: cpanel
+Vendor: cPanel
+API version: UAPI 11.140.0.0 (OpenAPI 3.0.2). Response examples report apiversion 3.
+Pinned: 2026-12-23
+Source: cPanel UAPI OpenAPI description
+Source URL: https://api.docs.cpanel.net/_bundle/specifications/cpanel.openapi.yaml
+Spec title: cPanel UAPI
+Spec version: 11.140.0.0
+OpenAPI: 3.0.2
+SHA-256: 0c1093b6f43548b147ab5fe8d2f39fcf4444cd4f9f433a0d78c46238c603190c
+License: cPanel License (https://cpanel.net/legal-notices/)
+
+The collector calls https://{host}:2083/execute/{function} with Authorization: cpanel {user}:{token}, Accept: application/json, and GET. It uses the five operations below. A re-pin replaces this directory wholesale. One version only.
+
+Each file is a text extract of one read the collector calls. The published operation pages leave some payloads as an unexpanded array or as any. These extracts add the component schemas those pages point at (ResponseRR, Contents, MainDomainContents). The wiki, not these files, says which fields the collector stages.
+
+- list-domains.txt — GET /DomainInfo/list_domains
+- domains-data.txt — GET /DomainInfo/domains_data
+- parse-zone.txt — GET /DNS/parse_zone
+- list-certs.txt — GET /SSL/list_certs
+- get-usages.txt — GET /ResourceUsage/get_usages

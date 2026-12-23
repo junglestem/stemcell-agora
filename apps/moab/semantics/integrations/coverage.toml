@@ -3,19 +3,9 @@
 # later, no_public_docs, auth_walled, or docs_too_thin.
 
 [[gap]]
-integration = "cpanel"
-status = "later"
-reason = "The cPanel UAPI reference is public. Prepare this pack by the GitHub pattern."
-
-[[gap]]
-integration = "nodered"
-status = "later"
-reason = "The Node-RED admin API reference is public. Prepare this pack by the GitHub pattern."
-
-[[gap]]
 integration = "unifi_home"
 status = "docs_too_thin"
-reason = "Ubiquiti publishes a UniFi Network integration API, and it does not document the classic controller datasets this collector stages (stat, rest, and list reads)."
+reason = "Checked Ubiquiti Network API v11.1.65 at https://developer.ui.com/llms.txt on 2026-12-23. That reference documents the integration API reads this collector calls (GET /v1/sites, devices, device detail, statistics/latest, and clients). It does not document the classic controller datasets this collector also stages under /api/s/{site}/stat, /rest, /list, /cnt, and /get. Those classic rows are most of the read catalog, so the vendor text is too thin to document the staged schema."
 
 [[gap]]
 integration = "websites"

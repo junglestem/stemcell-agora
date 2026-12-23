@@ -102,22 +102,33 @@ class ShellBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
             browser.close()
 
     def test_a_second_reorder_survives_navigation_while_the_first_save_is_pending(self):
-        # The first preference response stays out across a second Alt+Arrow and a real navigation.
-        # The later order has to leave on its own request: a write queued behind that response
-        # dies with the page, and delivering the first response afterwards must not restore it.
+        # The first preference response stays out across a second Alt+Arrow and a link to Analytics.
+        # The later order has to leave on its own request, and that page must not render Apps until
+        # the server has accepted it. Releasing both writes before the next Apps render hides the race:
+        # the destination would still be drawn from the previous preference for the whole visit.
         from playwright.sync_api import expect, sync_playwright
 
         world = World()
         call_command("seed_collector_config", org_node_id=world.acme_root.pk, verbosity=0)
         with connections[settings.AGORA_DB_ALIAS].cursor() as cursor:
-            cursor.execute("UPDATE collector_integration SET enabled = true WHERE integration_key IN ('github', 'godaddy')")
-        self.enterContext(patch("apps.moab.entry.INTEGRATION_NAMES", {"godaddy": "GoDaddy", "github": "GitHub"}))
+            cursor.execute(
+                "UPDATE collector_integration SET enabled = true WHERE integration_key IN ('cpanel', 'github', 'godaddy')",
+            )
+        self.enterContext(patch("apps.moab.entry.INTEGRATION_NAMES", {
+            "cpanel": "cPanel", "github": "GitHub", "godaddy": "GoDaddy",
+        }))
         self.enterContext(patch("apps.moab.entry.integrations.available", return_value=[
-            {"key": key, "description": "Test integration"} for key in ("github", "godaddy")
+            {"key": key, "description": "Test integration"} for key in ("cpanel", "github", "godaddy")
         ]))
         self.client.force_login(world.olive)
         session = self.client.cookies[settings.SESSION_COOKIE_NAME]
         url = f"{self.live_server_url}/monitor/analytics/"
+        latest = ["ABOS", "GoDaddy", "cPanel", "GitHub"]
+
+        def rendered_keys(html):
+            grid = re.search(r'id="selector-integrations"[^>]*>(.*?)</div>', html, re.S)
+            self.assertIsNotNone(grid)
+            return re.findall(r'data-key="([^"]+)"', grid.group(1))
 
         with sync_playwright() as playwright:
             browser = playwright.chromium.launch(executable_path=which("google-chrome"), args=["--no-sandbox"])
@@ -136,7 +147,7 @@ class ShellBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
                 page.goto(url)
                 apps = page.locator("#selector-integrations")
                 labels = apps.locator(".src-label")
-                expect(labels).to_have_text(["ABOS", "GitHub", "GoDaddy"])
+                expect(labels).to_have_text(["ABOS", "cPanel", "GitHub", "GoDaddy"])
                 page.locator("#open-scope").click()
                 apps.get_by_role("button", name="GoDaddy").press("Alt+ArrowLeft")
                 waited = 0
@@ -144,12 +155,13 @@ class ShellBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
                     page.wait_for_timeout(50)
                     waited += 50
                 self.assertEqual(len(pending), 1)
-                expect(labels).to_have_text(["ABOS", "GoDaddy", "GitHub"])
-                apps.get_by_role("button", name="GitHub").press("Alt+ArrowLeft")
+                expect(labels).to_have_text(["ABOS", "cPanel", "GoDaddy", "GitHub"])
+                apps.get_by_role("button", name="GoDaddy").press("Alt+ArrowLeft")
                 page.wait_for_timeout(200)
-                expect(labels).to_have_text(["ABOS", "GitHub", "GoDaddy"])
+                expect(labels).to_have_text(latest)
+                page.evaluate("() => { window.__appsDocument = 1 }")
                 page.locator("#scope-card button[aria-label='Close scope']").click()
-                page.locator("a.shell-link[title='Home']").click(no_wait_after=True)
+                page.locator("a.shell-link[title='Analytics']").click(no_wait_after=True)
                 waited = 0
                 while len(pending) < 2 and waited < 3000:
                     page.wait_for_timeout(50)
@@ -157,22 +169,35 @@ class ShellBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
                 self.assertEqual(len(pending), 2)
                 earlier = json.loads(pending[0].request.post_data)
                 later = json.loads(pending[1].request.post_data)
-                self.assertEqual(earlier["values"]["apps_order"], ["godaddy", "github"])
-                self.assertEqual(later["values"]["apps_order"], ["github", "godaddy"])
+                self.assertEqual(earlier["values"]["apps_order"], ["cpanel", "godaddy", "github"])
+                self.assertEqual(later["values"]["apps_order"], ["godaddy", "cpanel", "github"])
                 self.assertGreater(later["seq"], earlier["seq"])
+                # The latest save is still held. Analytics rendered now is the previous order, and
+                # the browser must still be on the page that made the change.
+                page.wait_for_timeout(400)
+                self.assertEqual(page.evaluate("() => window.__appsDocument || 0"), 1)
+                held = page.request.get(url)
+                self.assertEqual(held.status, 200)
+                self.assertEqual(rendered_keys(held.text()), ["cpanel", "github", "godaddy"])
+                self.assertEqual(page.evaluate("() => window.__appsDocument || 0"), 1)
                 newer = pending[1].fetch()
                 older = pending[0].fetch()
                 self.assertLess(newer.status, 400)
                 self.assertLess(older.status, 400)
-                pending[1].fulfill(response=newer)
+                # The server has both bodies. The browser still has not been told, so it must not
+                # have opened the Apps page that would have been drawn from the previous row.
+                self.assertEqual(page.evaluate("() => window.__appsDocument || 0"), 1)
                 pending[0].fulfill(response=older)
-                page.wait_for_function("() => location.pathname === '/'")
-                page.goto(url)
-                expect(labels).to_have_text(["ABOS", "GitHub", "GoDaddy"])
+                self.assertEqual(page.evaluate("() => window.__appsDocument || 0"), 1)
+                pending[1].fulfill(response=newer)
+                page.wait_for_function("() => !window.__appsDocument")
+                expect(labels).to_have_text(latest)
+                page.reload()
+                expect(labels).to_have_text(latest)
             finally:
                 browser.close()
         stored = UserPreference.objects.get(user_sub=str(world.olive.pk)).values
-        self.assertEqual(stored["apps_order"], ["github", "godaddy"])
+        self.assertEqual(stored["apps_order"], ["godaddy", "cpanel", "github"])
         self.assertGreater(stored["apps_order_seq"], earlier["seq"])
 
     def test_pinned_views_reuse_scope_icons(self):

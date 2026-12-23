@@ -59,7 +59,7 @@
         const home = region();
         const slot = item && item.slot && home ? home.querySelector("#" + CSS.escape(item.slot)) : null;
         if (item && item.remove) {
-            const button = slot && slot.querySelector(".ctx-x");
+            const button = slot && slot.querySelector('.company-logo-preview button[type="submit"]');
             if (!button) {
                 replayNext();
                 return;

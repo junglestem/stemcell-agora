@@ -17,7 +17,7 @@ Synonyms: staged domain key, zone key
 
 ### domain
 
-The domain name on this row. Bottom-up, it is the payload field `domain` in `raw/list-domains.txt`, described there as the name of the domain. The collector lowercases it before staging. Top-down, that string is the schema.org identifier (https://schema.org/identifier).
+The domain name on this row. Bottom-up, it is the payload field `domain` in `raw/list-domains.txt`, described there as the name of the domain. The collector lowercases the record key and retains this vendor value in the payload. Top-down, that string is the schema.org identifier (https://schema.org/identifier).
 
 Preferred label: GoDaddy domain name
 Synonyms: registered name, apex name
@@ -46,4 +46,4 @@ Synonyms: auto renew, renew automatically
 
 ## Notes
 
-Contacts, nameservers, lock, privacy, and the transfer auth code stay on the staged payload and are not projected.
+Contacts, nameservers, and the transfer `authCode` are optional `includes` on `GET /v1/domains`. This collector sends `limit` and, when paging, `marker`, and does not request them, so they are not on the staged payload. `locked` and `privacy` stay on the staged payload and are not projected.

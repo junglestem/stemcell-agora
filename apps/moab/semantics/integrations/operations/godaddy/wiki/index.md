@@ -11,7 +11,7 @@ Synonyms: domain registrar, GoDaddy DNS
 
 ## Outside the read catalog
 
-`DomainSummary` in `raw/list-domains.txt` carries contacts, nameservers, lock, privacy, and the transfer auth code. `DNSRecord` in `raw/list-records.txt` carries port, priority, protocol, service, and weight. The read catalog does not project those. The auth code is staged with the rest of the domain payload. Visibility is a read-time decision.
+The pinned `GET /v1/domains` text lists contacts, nameservers, and the transfer `authCode` as optional `includes` values. The collector sends `limit` and, when paging, `marker`. It does not send `includes`, so those fields are not requested and are not on the staged domain payload. `locked` and `privacy` are `DomainSummary` properties in `raw/list-domains.txt`. They stay on the object this collector stages, and the read catalog does not project them. `DNSRecord` in `raw/list-records.txt` carries port, priority, protocol, service, and weight. Those stay on the staged record payload and are not projected.
 
 The pinned spec does not list GET on `/v1/domains/{domain}/records`. It documents that path as PATCH and PUT, and documents the read as `GET /v1/domains/{domain}/records/{type}/{name}` with type and name optional in the description and required in the path template. The collector calls the unfiltered path. The staged record is still a `DNSRecord`.
 

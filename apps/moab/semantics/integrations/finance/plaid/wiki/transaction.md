@@ -47,10 +47,10 @@ Synonyms: posted date, activity date
 
 ### amount
 
-The settled amount in the transaction currency. Bottom-up, it is the payload field `amount` in `raw/transactions-sync.txt`, a number. The pinned text says that, except for Income, a positive amount means money moved out of the account. The read catalog projects it as a decimal. FIBO's MonetaryAmount is an amount of money in monetary units (https://spec.edmcouncil.org/fibo/ontology/FND/Accounting/CurrencyAmount/MonetaryAmount). This number is aligned to that class.
+The reported transaction amount in the transaction currency. Bottom-up, it is the payload field `amount` in `raw/transactions-sync.txt`, a number. The collector stages eligible added and modified transactions and does not filter on `pending`, so a pending row keeps the amount Plaid reported. The pinned text says that, except for Income, a positive amount means money moved out of the account, and that a pending amount can change before settlement. The read catalog projects it as a decimal. FIBO's MonetaryAmount is an amount of money in monetary units (https://spec.edmcouncil.org/fibo/ontology/FND/Accounting/CurrencyAmount/MonetaryAmount). This number is aligned to that class.
 
 Preferred label: transaction amount
-Synonyms: settled amount, money amount
+Synonyms: reported amount, money amount
 Alignment: https://spec.edmcouncil.org/fibo/ontology/FND/Accounting/CurrencyAmount/MonetaryAmount
 
 ### pending

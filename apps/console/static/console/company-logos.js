@@ -196,13 +196,13 @@
     }
 
     function applyResolvedPalette(root) {
-        const state = root.querySelector("#logo-palette-sync");
+        const state = root.querySelector("[data-logo-palette-sync]");
         if (!state) return;
         const html = document.documentElement;
         html.setAttribute("data-palette", state.getAttribute("data-palette") || "junglestem");
         setFlag(html, state, "data-logo-palette");
         setFlag(html, state, "data-logo-theme");
-        const held = root.querySelector("#logo-theme-sync");
+        const held = root.querySelector("[data-logo-theme-sync]");
         const css = held ? held.textContent.trim() : "";
         let style = document.getElementById("logo-theme");
         if (!css) {

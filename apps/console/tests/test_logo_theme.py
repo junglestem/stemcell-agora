@@ -425,11 +425,11 @@ class LogoThemeTests(TestCase):
             LogoTheme.objects.get(tenant=self.w.acme).dark,
         )
         body = added.content.decode()
-        self.assertIn('id="logo-palette-sync"', body)
+        self.assertIn('data-logo-palette-sync', body)
         self.assertIn('data-palette="junglestem"', body)
         self.assertIn('data-logo-palette="1"', body)
         self.assertIn('data-logo-theme="1"', body)
-        self.assertIn(f'<div id="logo-theme-sync" hidden>{escape(green_css)}</div>', body)
+        self.assertIn(f'<div data-logo-theme-sync hidden>{escape(green_css)}</div>', body)
         self.assertIn('value="logo" selected', body)
 
         replaced = self._slot("light", blue, "blue.png")
@@ -439,7 +439,7 @@ class LogoThemeTests(TestCase):
         )
         self.assertNotEqual(blue_css, green_css)
         replaced_body = replaced.content.decode()
-        self.assertIn(f'<div id="logo-theme-sync" hidden>{escape(blue_css)}</div>', replaced_body)
+        self.assertIn(f'<div data-logo-theme-sync hidden>{escape(blue_css)}</div>', replaced_body)
         self.assertNotIn(escape(green_css), replaced_body)
         self.assertIn('data-logo-palette="1"', replaced_body)
 
@@ -448,7 +448,7 @@ class LogoThemeTests(TestCase):
         self.assertIn('data-palette="junglestem"', cleared_body)
         self.assertNotIn("data-logo-palette", cleared_body)
         self.assertNotIn("data-logo-theme", cleared_body)
-        self.assertIn('<div id="logo-theme-sync" hidden></div>', cleared_body)
+        self.assertIn('<div data-logo-theme-sync hidden></div>', cleared_body)
         self.assertIn('value="junglestem" selected', cleared_body)
         self.w.acme.refresh_from_db()
         self.assertEqual(self.w.acme.theme, "junglestem")
@@ -457,7 +457,7 @@ class LogoThemeTests(TestCase):
         self.w.acme.save(update_fields=["theme"])
         kept = self._slot("light", blue, "blue.png")
         kept_body = kept.content.decode()
-        sync = kept_body.split('id="logo-palette-sync"', 1)[1].split(">", 1)[0]
+        sync = kept_body.split('data-logo-palette-sync', 1)[1].split(">", 1)[0]
         self.assertIn('data-palette="elevation"', sync)
         self.assertNotIn("data-logo-palette", sync)
         self.assertIn('data-logo-theme="1"', sync)

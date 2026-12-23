@@ -8,6 +8,7 @@ from django.core import signing
 from django.db import connection
 from django.db.models.query import QuerySet
 from django.test import Client, TestCase, override_settings
+from django.utils import timezone
 
 from apps.moab import feedback_export as export_module
 from apps.moab.models import AnswerVote
@@ -303,6 +304,70 @@ class FeedbackExportTests(TestCase):
             [(event["from"], event["vote"]) for event in record["vote"]["events"]],
             [("", "up"), ("up", "down")],
         )
+
+    def test_an_earlier_clock_after_the_row_lock_still_advances_the_cursor(self):
+        """A later lock can carry an earlier clock, including after the insert retry.
+
+        The export cursor is the newest event time. Storing that earlier clock would
+        leave the new revision on a cursor the sweep already passed.
+        """
+        sent = post_vote(self.client, self.owner, "board-clock", "up")
+        self.assertEqual(sent.status_code, 200, sent.content)
+        prior = self.records()
+        cursor = prior["next"]
+        self.assertEqual(prior["records"][0]["revision"], 1)
+        original = AnswerVote.objects.get().changed_at
+        earlier = original - timedelta(seconds=5)
+        advanced = original + timedelta(microseconds=1)
+        seen = []
+        real_now = timezone.now
+        real_first = QuerySet.first
+
+        def now():
+            # The reversed clock is visible only once the retry holds the row.
+            # A stamp taken before that still sees the ordinary clock.
+            return earlier if len(seen) >= 2 else real_now()
+
+        def first(qs):
+            if qs.model is AnswerVote and qs.query.select_for_update:
+                seen.append(True)
+                if len(seen) == 1:
+                    return None
+            return real_first(qs)
+
+        with (
+            mock.patch("apps.moab.query_views.timezone.now", side_effect=now),
+            mock.patch.object(QuerySet, "first", first),
+        ):
+            second = post_vote(
+                self.client, self.owner, "board-clock", "down",
+                categories=["wrong_data"], text="the list was short",
+            )
+        self.assertEqual(second.status_code, 200, second.content)
+        self.assertEqual(second.json(), {"vote": "down"})
+        self.assertEqual(seen, [True, True])
+        row = AnswerVote.objects.get()
+        self.assertEqual(row.changed_at, advanced)
+        page = self.records(after=cursor)
+        self.assertEqual(page["count"], 1)
+        record = page["records"][0]
+        self.assertEqual(record["revision"], 3)
+        self.assertEqual(record["vote"]["current"], "down")
+        self.assertEqual(
+            [(event["from"], event["vote"]) for event in record["vote"]["events"]],
+            [("", "up"), ("up", "down")],
+        )
+        self.assertEqual(record["vote"]["events"][0]["at"], prior["records"][0]["vote"]["events"][0]["at"])
+        self.assertEqual(record["miss"]["explanation"], "the list was short")
+        opened = export_module.parse_cursor(cursor)[0]
+        self.assertGreater(export_module._aware(record["changed_at"]), opened)
+        self.assertGreater(export_module._aware(record["vote"]["events"][-1]["at"]), opened)
+        self.assertGreater(export_module._aware(record["miss"]["explanations"][0]["at"]), opened)
+        self.assertNotEqual(record["vote"]["events"][-1]["at"], export_module._stamp(earlier))
+        self.assertNotEqual(record["miss"]["explanations"][0]["at"], export_module._stamp(earlier))
+        done = self.records(after=page["next"])
+        self.assertEqual(done["records"], [])
+        self.assertNotEqual(page["next"], cursor)
 
 
 @override_settings(ALLOWED_HOSTS=[HOST])

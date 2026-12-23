@@ -2,6 +2,7 @@
 import hashlib
 import json
 import logging
+from datetime import timedelta
 
 from django.core import signing
 from django.db import IntegrityError, router, transaction
@@ -198,6 +199,30 @@ def _with_stored_vote(row, history):
     return [{"kind": "vote", "from": "", "vote": row.vote, "at": feedback_export._stamp(moment)}, *history]
 
 
+def _event_moment(history, row):
+    """The time of this revision, strictly after the export watermark.
+
+    The caller holds the row lock, including after a conflicting insert retries.
+    The export cursor is the newest event time. A stamp taken before the lock can
+    sit behind a revision that already committed, and a pull after that cursor
+    misses this one. A clock behind the stored revision still moves by one
+    microsecond, which Postgres orders later.
+    """
+    moment = timezone.now()
+    stored = [row.changed_at] if row.changed_at is not None else []
+    for entry in history:
+        if not isinstance(entry, dict) or entry.get("kind") not in feedback_export.EVENT_KINDS:
+            continue
+        stamped = feedback_export._aware(entry.get("at"))
+        if stamped is not None:
+            stored.append(stamped)
+    if stored:
+        watermark = max(stored)
+        if moment <= watermark:
+            moment = watermark + timedelta(microseconds=1)
+    return moment
+
+
 @require_POST
 def vote(request):
     """Record, change, withdraw, or read back this viewer's vote on one answer.
@@ -223,8 +248,6 @@ def vote(request):
         return JsonResponse({"error": str(exc)}, status=400)
     if (categories or explanation) and choice != "down":
         return JsonResponse({"error": "Only a thumbs-down carries an explanation."}, status=400)
-    moment = timezone.now()
-    stamp = feedback_export._stamp(moment)
     alias = router.db_for_write(AnswerVote)
     with transaction.atomic(using=alias):
         row = _lock_answer_vote(scope.owner_sub, key, create=choice in ("up", "down"))
@@ -232,22 +255,23 @@ def vote(request):
             return JsonResponse({"vote": ""})
         if not row.interaction:
             row.interaction = str(token.get("interaction") or "")
-        if not row.binding:
-            row.binding = feedback_export.binding_from_token(token, served_at=moment)
         history = list(row.history) if isinstance(row.history, list) else []
         changed = choice != row.vote
         if changed or categories or explanation:
             history = _with_stored_vote(row, history)
-        if changed:
-            history.append({"kind": "vote", "from": row.vote, "vote": choice, "at": stamp})
-            row.vote = choice
-        if categories or explanation:
-            history.append({
-                "kind": "explanation", "vote": "down", "categories": categories, "text": explanation, "at": stamp,
-            })
-            row.categories = categories
-            row.explanation = explanation
-        if changed or categories or explanation:
+            moment = _event_moment(history, row)
+            stamp = feedback_export._stamp(moment)
+            if not row.binding:
+                row.binding = feedback_export.binding_from_token(token, served_at=moment)
+            if changed:
+                history.append({"kind": "vote", "from": row.vote, "vote": choice, "at": stamp})
+                row.vote = choice
+            if categories or explanation:
+                history.append({
+                    "kind": "explanation", "vote": "down", "categories": categories, "text": explanation, "at": stamp,
+                })
+                row.categories = categories
+                row.explanation = explanation
             row.history = history
             row.changed_at = moment
             row.save()

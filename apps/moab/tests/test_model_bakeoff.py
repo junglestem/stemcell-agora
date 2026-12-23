@@ -78,6 +78,40 @@ class ModelScoreTests(SimpleTestCase):
         richer = [_score(MUSE, 4, 2, 1, 0, 0.1), _score(SONNET, 4, 2, 3, 1, 0.9)]
         self.assertEqual(decide(richer)[0], SONNET)
         self.assertIn("richness", rationale(richer))
+
+    def test_a_deployed_tune_reports_scores_without_the_run_text(self):
+        from apps.moab.deployed_tune import enable_payload, first_enable_choice, never_tuned_gaps, score_record
+
+        record = score_record({
+            "winner": SONNET, "applied": True, "status": "scored", "reason": "", "rationale": "passes",
+            "candidates": [_score(SONNET, 6, 2, 12, 6, 0.2)],
+            "runs": [{"model": SONNET, "question": "Show my account balances and recent transactions"}],
+        })
+        self.assertNotIn("runs", record)
+        self.assertEqual(record["winner"], SONNET)
+        self.assertEqual(record["candidates"][0]["passes"], 6)
+        rows = [
+            {"key": "square", "enabled": False, "tune_state": "never", "ready": True},
+            {"key": "analytics", "enabled": False, "tune_state": "never", "ready": True},
+            {"key": "plaid", "enabled": True, "tune_state": "tuned", "ready": True},
+            {"key": "nodered", "enabled": False, "tune_state": "never", "ready": False,
+             "missing_credentials": ["NODERED_PASSWORD"], "missing_settings": []},
+        ]
+        self.assertEqual(first_enable_choice(rows), "analytics")
+        self.assertEqual(never_tuned_gaps(rows), [{
+            "integration": "nodered", "credentials": ["NODERED_PASSWORD"], "settings": [],
+        }])
+        self.assertEqual(first_enable_choice([rows[0]]), "square")
+        payload = enable_payload({
+            "department": "", "catalog_department": "finance",
+            "fields": ("SQUARE_ENVIRONMENT", "SQUARE_LOCATION_IDS"),
+            "settings": {
+                "SQUARE_ENVIRONMENT": "sandbox", "SQUARE_LOCATION_IDS": "L1",
+                "SQUARE_ACCESS_TOKEN": "secret-token",
+            },
+        })
+        self.assertEqual(payload["department"], "finance")
+        self.assertNotIn("SQUARE_ACCESS_TOKEN", payload)
         steadier = [_score(MUSE, 4, 1, 9, 9, 0.01), _score(SONNET, 4, 2, 1, 0, 0.9)]
         self.assertEqual(decide(steadier)[0], SONNET)
         self.assertIn("repeat-stability", rationale(steadier))
@@ -227,6 +261,16 @@ class ModelRecordTests(TestCase):
 
     def detail(self, key):
         return reverse("console:partner_integration_detail", args=[key])
+
+    def test_verify_deployed_tunes_stops_before_the_provider_without_the_web_role(self):
+        from django.core.management.base import CommandError
+
+        out = StringIO()
+        with patch("apps.moab.composer_client.complete") as calls, self.assertRaises(CommandError):
+            call_command("verify_deployed_tunes", stdout=out)
+        calls.assert_not_called()
+        self.assertIn("HANDOFF_RESULT", out.getvalue())
+        self.assertIn("owner_reads_unavailable", out.getvalue())
 
     def _row(self, key):
         with connection.cursor() as cursor:

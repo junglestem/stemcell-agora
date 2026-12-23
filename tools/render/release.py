@@ -17,8 +17,8 @@ def render(path, payload=None):
         return json.load(response)
 
 
-def wait(path, success, pending):
-    deadline = time.monotonic() + 900
+def wait(path, success, pending, timeout=900):
+    deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
         resource = render(path)
         status = resource["status"]
@@ -30,12 +30,12 @@ def wait(path, success, pending):
     raise SystemExit(f"Timed out waiting for Render {path}")
 
 
-def deploy(service, payload):
+def deploy(service, payload, timeout=900):
     path = f"/services/{service}/deploys"
     deploy_id = render(path, payload)["id"]
     return wait(f"{path}/{deploy_id}", "live", {
         "created", "queued", "build_in_progress", "update_in_progress", "pre_deploy_in_progress",
-    })
+    }, timeout)
 
 
 def migration_job_command(commit, *, provision=False):

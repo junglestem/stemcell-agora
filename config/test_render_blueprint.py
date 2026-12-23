@@ -2,6 +2,7 @@
 the kernel's deploy contract (issuer and key are dashboard-only, mail credentials live on the cron service alone).
 Text-level checks (no YAML dependency in the app). Full schema validation is `tools/render/validate_blueprint.py`."""
 import importlib.util
+import json
 import re
 from pathlib import Path
 
@@ -147,6 +148,53 @@ def release_module():
     return module
 
 
+def handoff_module():
+    spec = importlib.util.spec_from_file_location(
+        "agora_render_handoff", ROOT / "tools" / "render" / "verify_handoff.py",
+    )
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+class _HandoffFake:
+    def __init__(self, sha):
+        self.sha = sha
+        self.live = {}
+        self.calls = []
+
+    def set_branch(self, service_id, branch):
+        self.calls.append(("branch", service_id, branch))
+
+    def live_commit(self, service_id):
+        return self.live.get(service_id, "")
+
+    def deploy(self, service_id, payload, timeout):
+        self.calls.append(("deploy", service_id, dict(payload)))
+        self.live[service_id] = self.sha
+        return {"status": "live", "commit": {"id": self.sha}}
+
+    def job(self, service_id, command, timeout):
+        self.calls.append(("job", service_id, command))
+        return {"id": f"job-{len(self.calls)}", "status": "succeeded"}
+
+    def logs(self, owner_id, job_id, service_id):
+        return [
+            'HANDOFF_RESULT {"applied":true,"integration":"plaid","kind":"entry",'
+            '"winner":"anthropic/claude-sonnet-4.6"}'
+        ]
+
+    def create_tune(self, web, branch, sha):
+        self.calls.append(("create", branch))
+        return "crn-tune"
+
+    def settle(self, service_id):
+        self.calls.append(("settle", service_id))
+
+    def delete(self, service_id):
+        self.calls.append(("delete", service_id))
+
+
 class ReleasePathTests(SimpleTestCase):
     def test_the_release_deploys_web_after_the_migration_job(self):
         workflow = (ROOT / ".github" / "workflows" / "release.yml").read_text()
@@ -201,6 +249,103 @@ class ReleasePathTests(SimpleTestCase):
         self.assertLess(section.index("python manage.py migrate_agora"), section.index("Deploy that same commit to `agora-web`"))
         self.assertIn("migrate --check", section)
         self.assertNotIn("agora-model-bakeoff", section)
+        self.assertIn("python3 tools/render/verify_handoff.py", section)
+        self.assertIn("verify_deployed_tunes", section)
+        self.assertIn("HANDOFF_RESULT", section)
         web = service_block("agora-web")
         self.assertIn("migrate --check --database agora_app", web)
         self.assertNotIn("migrate_agora", web)
+
+    def test_the_operator_handoff_migrates_before_it_tunes_and_does_not_pin_a_cron(self):
+        module = handoff_module()
+        services = {
+            "agora-migration-base": {"id": "crn-base", "branch": "main", "ownerId": "tea-1"},
+            "agora-web": {"id": "srv-web", "branch": "main", "ownerId": "tea-1", "region": "ohio"},
+        }
+        present = set(module.REQUIRED_ENV)
+        behind = module.handoff_plan(
+            release_sha=SHA, branch="feat/345-model-bakeoff", services=services,
+            live_web_sha="b" * 40, web_contains_live=False, present_env_keys=present,
+        )
+        deploys = [step for step in behind if step["action"] == "deploy"]
+        self.assertEqual([step["service"] for step in deploys], ["agora-migration-base", "agora-tune-verify"])
+        self.assertEqual(deploys[0]["payload"], {})
+        self.assertNotIn("commitId", deploys[0]["payload"])
+        jobs = [step for step in behind if step["action"] == "job"]
+        self.assertLess(behind.index(jobs[0]), behind.index(jobs[1]))
+        self.assertEqual(jobs[0]["command"], module.release_module().migration_job_command(SHA))
+        self.assertEqual(jobs[1]["command"], "python manage.py verify_deployed_tunes")
+        self.assertEqual(behind[-1], {"action": "delete_service", "service": "agora-tune-verify"})
+        self.assertNotIn("srv-web", [step["service"] for step in deploys])
+        contained = module.handoff_plan(
+            release_sha=SHA, branch="feat/345-model-bakeoff", services=services,
+            live_web_sha="c" * 40, web_contains_live=True, present_env_keys=present,
+        )
+        web = next(step for step in contained if step["action"] == "deploy" and step["service"] == "agora-web")
+        self.assertEqual(web["payload"], {"commitId": SHA})
+        self.assertNotIn("agora-tune-verify", [step.get("service") for step in contained])
+        self.assertEqual(
+            module.handoff_plan(
+                release_sha=SHA, branch="feat/345-model-bakeoff", services={"agora-web": services["agora-web"]},
+                live_web_sha="", web_contains_live=False, present_env_keys=present,
+            ),
+            [{"action": "missing", "service": "agora-migration-base"}],
+        )
+        missing_env = module.handoff_plan(
+            release_sha=SHA, branch="feat/345-model-bakeoff", services=services,
+            live_web_sha="b" * 40, web_contains_live=False, present_env_keys=set(),
+        )
+        self.assertEqual(missing_env[-1]["action"], "missing_env")
+        self.assertIn("COMPOSER_API_KEY", missing_env[-1]["keys"])
+        self.assertIn("MOAB_RO_DATABASE_URL", missing_env[-1]["keys"])
+        secret = "composer-secret-value"
+        fake = _HandoffFake(SHA)
+        events = module.execute(behind, services={
+            **services,
+            "agora-web": {**services["agora-web"], "COMPOSER_API_KEY": secret},
+        }, client=fake, sha=SHA)
+        rendered = json.dumps(events)
+        self.assertNotIn(secret, rendered)
+        self.assertIn("plaid", rendered)
+        self.assertEqual(
+            [step["service"] for step in events if step.get("action") == "job"],
+            ["agora-migration-base", "agora-tune-verify"],
+        )
+        self.assertEqual(fake.calls[-1], ("delete", "crn-tune"))
+        self.assertEqual([call[2] for call in fake.calls if call[0] == "deploy"], [{}, {}])
+        self.assertIn(("settle", "crn-tune"), fake.calls)
+
+    def test_a_failed_tune_deletes_the_runner_and_hides_copied_settings(self):
+        module = handoff_module()
+        secret = "postgres://moab_ro:secret@db/moab"
+        self.assertEqual(module._public_render_error(
+            json.dumps({"message": f"cannot use {secret}"}).encode(),
+            {"envVars": [{"key": "MOAB_RO_DATABASE_URL", "value": secret}]},
+        ), "")
+        self.assertEqual(
+            module._public_render_error(json.dumps({"message": "runtime is required"}).encode(), {}),
+            "runtime is required",
+        )
+        services = {
+            "agora-migration-base": {"id": "crn-base", "branch": "feat/345-model-bakeoff", "ownerId": "tea-1"},
+            "agora-web": {"id": "srv-web", "branch": "main", "ownerId": "tea-1"},
+        }
+        steps = module.handoff_plan(
+            release_sha=SHA, branch="feat/345-model-bakeoff", services=services,
+            live_web_sha="b" * 40, web_contains_live=False, present_env_keys=set(module.REQUIRED_ENV),
+        )
+        fake = _HandoffFake(SHA)
+
+        def job(service_id, command, timeout):
+            fake.calls.append(("job", service_id, command))
+            status = "failed" if "verify_deployed_tunes" in command else "succeeded"
+            return {"id": "job-tune", "status": status}
+
+        fake.job = job
+        with self.assertRaises(SystemExit) as caught:
+            module.execute(steps, services={
+                **services, "agora-web": {**services["agora-web"], "COMPOSER_API_KEY": secret},
+            }, client=fake, sha=SHA)
+        self.assertIn("failed", str(caught.exception))
+        self.assertNotIn(secret, str(caught.exception))
+        self.assertEqual(fake.calls[-1], ("delete", "crn-tune"))

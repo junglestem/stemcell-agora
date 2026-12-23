@@ -139,23 +139,31 @@ Auto-tune and a first enable only mark the integration due. `manage.py run_model
 
 jungleSTEM's running services are updated by Render's GitHub integration. Those deploys restart `agora-web`, `agora-collector`, and `agora-relay`. They do not run `tools/render/release.py`, and web's `migrate --check` does not apply schema. This deployment does not have a separate bakeoff cron. After the migration below, the web process runs one tune a minute after gunicorn loads (`apps/moab/bakeoff_loop.py`). Two workers share the command's advisory lock, so one battery runs at a time. The loop uses the composer settings and the staged reader already on that web process.
 
-### Operator sequence before the web deploy
+### Operator command
 
 Hold the `agora-web` deploy of a commit until the migration job for that same commit has succeeded. The job runs from the release artifact on `agora-migration-base`, as `agora_migrate`. `DATABASE_URL` on that base is the `agora_migrate` login. Do not run the job on `agora-web`, and do not run it as `agora_app`. `agora_app` cannot apply the schema.
 
-1. Deploy the release commit to `agora-migration-base` and wait until that deploy is live. Its build writes `RENDER_GIT_COMMIT` to `.migration-build-sha`. That file is how the job checks it is running this commit's artifact, not an older build of the base. The base's auto-deploy is off, so this is a manual deploy of that commit.
+Run this from a clean checkout of the release branch, with that branch's tip equal to the release commit on origin, and with the Render API key for this workspace. A detached checkout stops before any deploy:
 
-2. Start a one-off job on `agora-migration-base`. The job inherits that build and the base's `DATABASE_URL`. Its start command is:
+```sh
+RENDER_API_KEY=... python3 tools/render/verify_handoff.py
+```
+
+That command is the whole handoff. It deploys the checkout's commit to `agora-migration-base`. Cron deploys cannot pin a commit, so the command points the base at this branch, waits until the build is live, and checks the built commit. The base's build writes `RENDER_GIT_COMMIT` to `.migration-build-sha`. The one-off job then inherits that build and the base's `DATABASE_URL`. Its start command is the same one Release Agora runs (`tools/render/release.py`):
 
 ```sh
 test "$(cat .migration-build-sha)" = '<release sha>' && python manage.py migrate_agora
 ```
 
-Replace `<release sha>` with the 40-character commit that web will deploy. Release Agora runs this same command (`tools/render/release.py`). The test fails closed when the artifact is a different commit, before `migrate_agora`. The job then takes the migration lock, applies the migrations (including 0019 and 0020), and checks the grants. Wait until the one-off job succeeds.
+The test fails closed when the artifact is a different commit, before `migrate_agora`. The job takes the migration lock, applies the migrations (including 0019 and 0020), and checks the grants.
 
-3. Deploy that same commit to `agora-web` only after the job succeeds. Web pre-deploy and the web start command run `migrate --check --database agora_app`. That check does not apply migrations. It passes once 0019 and 0020 are applied, and gunicorn starts the loop with `COMPOSER_API_KEY`, `COMPOSER_MODEL`, and `MOAB_RO_DATABASE_URL` already on `agora-web`.
+Deploy that same commit to `agora-web` only after the job succeeds, and only when this commit already contains the commit `agora-web` is serving. Web pre-deploy and the web start command run `migrate --check --database agora_app`. That check does not apply migrations. It passes once 0019 and 0020 are applied, and gunicorn starts the loop with `COMPOSER_API_KEY`, `COMPOSER_MODEL`, and `MOAB_RO_DATABASE_URL` already on `agora-web`. The command then starts a one-off on that web service: `python manage.py verify_deployed_tunes`. The one-off uses the deployed composer settings and the staged reader. It enables one disabled integration that has never been tuned and already has its credentials stored, then runs that battery. It also presses Auto-tune for Plaid and for Home Assistant and runs those batteries. Square is that first enable only when no other never-tuned row is ready.
 
-Render's GitHub integration does not run steps 1 and 2. If it would deploy `agora-web` on a push to the watched branch, keep that deploy held until the one-off job for the same commit has succeeded, then deploy web. A pre-deploy failure leaves the previous web version serving. Do not add a bakeoff cron. Release Agora deploys the migration base, runs this job, and only then deploys web. The GitHub path has to perform that same order by hand.
+When the release commit does not contain the live web commit, the command does not deploy `agora-web`, because that would replace the live site with an older commit. It copies the web service's composer settings and staged reader onto a temporary cron named `agora-tune-verify`, runs the same tune command there, and deletes that cron. The copied values are not printed.
+
+Each result is a line starting with `HANDOFF_RESULT`. Those lines are the score records: winner, applied, and the candidate passes, stability, richness, relevance, and cost. The command does not invent a winner. It prints every result line before it exits. A non-zero exit means an entry did not apply a winner; the lines already printed are the measurement. If `agora-migration-base` is missing, the command stops and names that cron and the `agora_migrate` `DATABASE_URL` it needs. If `agora-web` is missing a composer setting or `MOAB_RO_DATABASE_URL`, it names that setting and does not start the tune.
+
+Render's GitHub integration does not run this command. Do not add a bakeoff cron. Release Agora deploys the migration base, runs the migration job, and only then deploys web. This command is that order for the GitHub path, plus the tune.
 
 A winner is stored only when a candidate records an assisted pass and the row is still the request that run claimed. That completion clears the manual override only when nobody saved a different choice after the request. An older completion leaves a newer Auto-tune queued. An all-refusal keeps the previous selection and leaves the scores on the row. Cost for a candidate is the cost on that generation's usage record.
 

@@ -19,6 +19,29 @@ from apps.commondata.collector.vault import KEY_ENV
 from apps.core.services import utcnow
 from config.testkit import PASSWORD, RealCommitTestCase, World
 
+SONNET = "anthropic/claude-sonnet-4.6"
+MUSE = "meta/muse-wonder"
+
+
+def _store_tuned_model(*rows, enabled=()):
+    """Paint the model stored on the integration record.
+
+    A fresh seed leaves tuned_model and model_override empty, so every card
+    would resolve the same global default.
+    """
+    enabled = set(enabled)
+    with connection.cursor() as cursor:
+        for key, model in rows:
+            cursor.execute(
+                """
+                UPDATE collector_integration
+                SET tuned_model = %s, tune_state = 'tuned', model_override = NULL,
+                    enabled = CASE WHEN %s THEN true ELSE enabled END
+                WHERE integration_key = %s
+                """,
+                [model, key in enabled, key],
+            )
+
 
 @skipUnless(find_spec("playwright") and which("google-chrome"), "Playwright and Chrome render these surfaces")
 @override_settings(ALLOWED_HOSTS=["localhost"], SESSION_COOKIE_SECURE=False, CSRF_COOKIE_SECURE=False)
@@ -223,8 +246,7 @@ class CaptureHealthBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
 
         world = World()
         call_command("seed_collector_config", org_node_id=world.north.pk, verbosity=0)
-        with connection.cursor() as cursor:
-            cursor.execute("UPDATE collector_integration SET enabled = true WHERE integration_key = 'github'")
+        _store_tuned_model(("github", SONNET), enabled={"github"})
         self.client.force_login(world.olive)
         session = self.client.cookies[settings.SESSION_COOKIE_NAME]
 
@@ -240,7 +262,7 @@ class CaptureHealthBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
             expect(page.locator("#godaddy .list-heading img")).to_have_attribute(
                 "src", "/static/shell/img/integrations/domains.svg",
             )
-            expect(page.locator('#github .list-heading [aria-label="API | Broken"]')).to_be_visible()
+            expect(page.locator('#github .list-heading [aria-label="API | Broken | Claude Sonnet 4.6"]')).to_be_visible()
             expect(page.locator("#github").get_by_role("switch", name="Enabled")).to_have_attribute("aria-checked", "true")
             expect(page.locator("#nodered").get_by_role("switch", name="Enabled")).to_have_attribute("aria-checked", "false")
             for choice, scheme in (("system", "light"), ("system", "dark"), ("light", "light"), ("dark", "dark")):
@@ -287,6 +309,7 @@ class CaptureHealthBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
 
         world = World()
         call_command("seed_collector_config", org_node_id=world.north.pk, verbosity=0)
+        _store_tuned_model(("websites", SONNET))
         self.client.force_login(world.olive)
         session = self.client.cookies[settings.SESSION_COOKIE_NAME]
 
@@ -315,7 +338,7 @@ class CaptureHealthBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
             department = sidecar.locator('select[name="department"]')
 
             def choose_department(name):
-                sidecar.get_by_role("combobox").click()
+                sidecar.locator('abos-dropdown:has(select[name="department"])').get_by_role("combobox").click()
                 sidecar.get_by_role("option", name=name, exact=True).click()
 
             toggle.click()
@@ -331,7 +354,7 @@ class CaptureHealthBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
             sidecar.get_by_role("button", name="Save").click()
             expect(sidecar).to_be_hidden()
             expect(toggle).to_have_attribute("aria-checked", "true")
-            expect(websites.locator('[aria-label="API | Broken"]')).to_be_visible()
+            expect(websites.locator('[aria-label="API | Broken | Claude Sonnet 4.6"]')).to_be_visible()
             expect(page).to_have_url(url)
             self.assertTrue(page.evaluate("window.partnerListLoaded"))
             toggle.click()
@@ -419,7 +442,7 @@ class CaptureHealthBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
             expect(sidecar.locator('[name="GITHUB_TOKEN"]')).to_have_count(0)
             expect(page).to_have_url(url)
 
-            sidecar.get_by_role("combobox").click()
+            sidecar.locator('abos-dropdown:has(select[name="department"])').get_by_role("combobox").click()
             sidecar.get_by_role("option", name="Operations", exact=True).click()
             sidecar.get_by_role("button", name="Save").click()
             page.wait_for_function("() => window.__releaseMutations.length > 0")
@@ -558,3 +581,123 @@ class CaptureHealthBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
             """)
             ciphertext = bytes(cursor.fetchone()[0])
         self.assertEqual(Fernet(os.environ[KEY_ENV].encode()).decrypt(ciphertext), b"fixture-gap")
+
+    def test_model_half_contrast_is_the_rendered_color(self):
+        import re
+        from playwright.sync_api import expect, sync_playwright
+
+        from apps.core.logo_color import contrast
+
+        world = World()
+        call_command("seed_collector_config", org_node_id=world.north.pk, verbosity=0)
+        _store_tuned_model(
+            ("github", SONNET), ("homeassistant", MUSE),
+            enabled={"github", "homeassistant"},
+        )
+        self.client.force_login(world.olive)
+        session = self.client.cookies[settings.SESSION_COOKIE_NAME]
+        measured = []
+
+        def channels(color):
+            parts = [int(round(float(part))) for part in re.findall(r"[\d.]+", color)[:3]]
+            self.assertEqual(len(parts), 3, color)
+            return tuple(parts)
+
+        with sync_playwright() as playwright:
+            browser = playwright.chromium.launch(executable_path=which("google-chrome"), args=["--no-sandbox"])
+            page = browser.new_page()
+            page.context.add_cookies([{
+                "name": session.key, "value": session.value, "url": self.live_server_url,
+            }])
+            page.goto(self.live_server_url + reverse("console:partner_integrations"))
+            expect(page.locator('#github [aria-label="API | Broken | Claude Sonnet 4.6"]')).to_be_visible()
+            expect(page.locator('#homeassistant [aria-label="API | Broken | Muse Wonder"]')).to_be_visible()
+
+            def paint(selector):
+                return page.locator(selector).evaluate("""el => {
+                    const root = el.closest(".app-signed-in");
+                    // Chrome serializes oklch() unchanged. Contrast needs the sRGB
+                    // the browser paints, which a 1x1 canvas resolves (#284).
+                    const canvas = document.createElement("canvas");
+                    canvas.width = 1;
+                    canvas.height = 1;
+                    const ctx = canvas.getContext("2d");
+                    const painted = (color) => {
+                        ctx.clearRect(0, 0, 1, 1);
+                        ctx.fillStyle = "#000";
+                        ctx.fillStyle = color;
+                        ctx.fillRect(0, 0, 1, 1);
+                        const [red, green, blue] = ctx.getImageData(0, 0, 1, 1).data;
+                        return `rgb(${red}, ${green}, ${blue})`;
+                    };
+                    const read = (token) => {
+                        const probe = document.createElement("span");
+                        probe.style.color = token;
+                        root.appendChild(probe);
+                        const color = getComputedStyle(probe).color;
+                        probe.remove();
+                        return painted(color);
+                    };
+                    const badge = el.closest(".lv-badge");
+                    const title = (badge && badge.closest("article, section"))
+                        ? badge.closest("article, section").querySelector("h1, h2 a, h2")
+                        : document.querySelector("h1");
+                    const model = getComputedStyle(el);
+                    return {
+                        modelColor: painted(model.color),
+                        modelBg: painted(model.backgroundColor),
+                        valueColor: badge ? painted(getComputedStyle(badge.querySelector(".lv-badge-value")).color) : "",
+                        titleColor: painted(getComputedStyle(title).color),
+                        parentBg: badge ? painted(getComputedStyle(badge).backgroundColor) : "",
+                        danger: read("var(--danger)"),
+                        ok: read("var(--ok)"),
+                        warn: read("var(--warn)"),
+                        theme: document.documentElement.dataset.theme || "",
+                    };
+                }""")
+
+            def check(selector, fill):
+                sample = paint(selector)
+                self.assertEqual(channels(sample["modelBg"]), fill, sample)
+                ink_fill = contrast(channels(sample["modelColor"]), channels(sample["modelBg"]))
+                fill_title = contrast(channels(sample["modelBg"]), channels(sample["titleColor"]))
+                fill_value = None
+                if sample["valueColor"]:
+                    self.assertNotEqual(channels(sample["modelBg"]), channels(sample["parentBg"]))
+                    self.assertNotIn(channels(sample["modelBg"]), {
+                        channels(sample["danger"]), channels(sample["ok"]), channels(sample["warn"]),
+                    })
+                    fill_value = contrast(channels(sample["modelBg"]), channels(sample["valueColor"]))
+                    self.assertGreaterEqual(fill_value, 4.5, sample)
+                self.assertGreaterEqual(ink_fill, 4.5)
+                self.assertGreaterEqual(fill_title, 4.5)
+                measured.append(
+                    f"{selector} {sample['theme']}: ink/fill={ink_fill:.2f} "
+                    f"fill/value={fill_value if fill_value is None else round(fill_value, 2)} "
+                    f"fill/title={fill_title:.2f} fill={sample['modelBg']}"
+                )
+
+            page.evaluate("() => window.AgoraTheme.set('light')")
+            expect(page.locator("html")).to_have_attribute("data-theme", "light")
+            check("#github .lv-badge-model", (232, 234, 246))
+            check("#homeassistant .lv-badge-model", (243, 229, 245))
+            check('#model-legend [data-model="anthropic/claude-sonnet-4.6"]', (232, 234, 246))
+            check('#model-legend [data-model="meta/muse-wonder"]', (243, 229, 245))
+            page.locator("#github").screenshot(path="/tmp/model-indicator-github-light.png")
+            page.locator("#github").get_by_role("link", name="GitHub").click()
+            expect(page.locator("dialog.shell-detail")).to_be_visible()
+            check("#shell-detail .lv-badge-model", (232, 234, 246))
+            page.locator("#shell-detail .lv-badge").screenshot(path="/tmp/model-indicator-detail-light.png")
+
+            page.evaluate("() => window.AgoraTheme.set('dark')")
+            expect(page.locator("html")).to_have_attribute("data-theme", "dark")
+            check("#shell-detail .lv-badge-model", (26, 35, 126))
+            page.locator("#shell-detail .lv-badge").screenshot(path="/tmp/model-indicator-detail-dark.png")
+            page.locator("dialog.shell-detail").get_by_role("button", name="Back to integrations").click()
+            expect(page.locator("dialog.shell-detail")).to_be_hidden()
+            check("#github .lv-badge-model", (26, 35, 126))
+            check("#homeassistant .lv-badge-model", (74, 20, 140))
+            check('#model-legend [data-model="meta/muse-wonder"]', (74, 20, 140))
+            page.locator("#homeassistant").screenshot(path="/tmp/model-indicator-muse-dark.png")
+            browser.close()
+        print("\n".join(measured))

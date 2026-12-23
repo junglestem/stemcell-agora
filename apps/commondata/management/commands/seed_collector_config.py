@@ -9,7 +9,6 @@ from psycopg.types.json import Jsonb
 
 from apps.commondata.collector.scope import scope_values
 from apps.commondata.dbroles import require
-
 # Integration key, credential environment names, non-secret setting names, RBAC domain.
 # Every row is inserted disabled. ON CONFLICT DO NOTHING leaves an existing row, including its enabled flag, alone.
 INTEGRATIONS = (
@@ -166,4 +165,7 @@ class Command(BaseCommand):
                 """, (key, org_node_id, domain, list(credentials), Jsonb(document),
                       Jsonb(bind_scope(key, document))))
                 created += cursor.rowcount
+        # Dec 22 selections are applied once, by migration 0019, to rows that
+        # already existed. A row this command inserts stays untuned so the first
+        # enable queues a bakeoff.
         self.stdout.write(f"Created {created} disabled collector integrations")

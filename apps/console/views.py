@@ -37,7 +37,7 @@ from apps.commondata.services import (
 )
 from apps.locations import services as locations
 from apps.logs import services as logs
-from apps.moab.services import dataset_badges, integration_mark
+from apps.moab.services import dataset_badges, integration_mark, legend
 from apps.tenancy import services as tenancy
 from apps.units import services as units
 
@@ -1055,9 +1055,12 @@ def partner_integrations(request):
     rows = sorted(rows, key=lambda row: row["name"].casefold())
     for row in rows:
         row["mark"] = integration_mark(row["key"])
-    template = ("console/partner_integration_cards.html" if request.headers.get("HX-Request") == "true"
-                else "console/partner_integrations.html")
-    return render(request, template, {"rows": rows})
+    htmx = request.headers.get("HX-Request") == "true"
+    template = "console/partner_integration_cards.html" if htmx else "console/partner_integrations.html"
+    context = {"rows": rows}
+    if not htmx:
+        context["model_legend"] = legend()
+    return render(request, template, context)
 
 
 @login_required
@@ -1082,7 +1085,7 @@ def partner_integration_detail(request, key):
         else:
             if action == "reveal":
                 return JsonResponse({"value": value})
-            if action == "rotate":
+            if action in {"rotate", "auto_tune", "set_model"}:
                 return redirect("console:partner_integration_detail", key=key)
             return redirect("console:partner_integrations")
     rows, departments = partner_catalog(actor=request.user, node=request.root, selected=key)

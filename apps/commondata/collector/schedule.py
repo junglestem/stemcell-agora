@@ -125,6 +125,9 @@ def cycle(connection, *, now, environ, registry, transport=None, sleep=None, pro
             log(f"collector health events failed {type(exc).__name__}")
         else:
             raise
+    # The bakeoff does not run here. This process has no composer settings, no
+    # moab_ro login, and its owner reads sit on the dummy default database.
+    # The deployed web process runs the queued tune on the web database layout.
     return attempted
 
 

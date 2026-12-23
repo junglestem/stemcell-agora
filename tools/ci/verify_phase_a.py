@@ -9,6 +9,7 @@ from urllib.parse import urlsplit
 from uuid import uuid4
 
 import psycopg
+from cryptography.fernet import Fernet
 from psycopg import errors
 
 ROLES = ("agora_migrate", "agora_app", "agora_collector", "moab_ro", "moab_app", "canopy_app", "grafana_ro")
@@ -31,6 +32,28 @@ def verify_collector_startup(env):
             assert worker.poll() is None
         finally:
             worker.terminate()
+
+
+def assert_tune_schema(url):
+    """0019 and 0020 exist only after migrate_agora, which runs as agora_migrate."""
+    expected = {
+        "model_override", "tuned_model", "tune_state", "tuned_at", "tune_due_at", "bakeoff",
+        "tune_generation", "override_generation", "tune_clear_generation",
+    }
+    with psycopg.connect(url) as connection:
+        names = {row[0] for row in connection.execute("""
+            SELECT column_name FROM information_schema.columns
+            WHERE table_schema = 'public' AND table_name = 'collector_integration'
+              AND column_name = ANY(%s)
+        """, (list(expected),))}
+        applied = {row[0] for row in connection.execute("""
+            SELECT name FROM django_migrations
+            WHERE app = 'commondata' AND name = ANY(%s)
+        """, (["0019_integration_model", "0020_tune_generation"],))}
+    if names != expected or applied != {"0019_integration_model", "0020_tune_generation"}:
+        raise AssertionError(
+            f"migrate_agora did not apply the tune schema: columns={sorted(names)} migrations={sorted(applied)}"
+        )
 
 
 def assert_denied(connection, statement):
@@ -67,6 +90,9 @@ def main():
     manage("migrate", "--check", "--database", "agora_app", env=web, succeeds=False)
     manage("migrate_agora", env=migrate)
     manage("migrate_agora", env=migrate)
+    assert_tune_schema(urls["agora_migrate"])
+    with psycopg.connect(urls["agora_app"], autocommit=True) as connection:
+        assert_denied(connection, "ALTER TABLE public.collector_integration ADD COLUMN tune_probe text")
     manage("verify_db_roles", "--catalog", env=migrate)
     manage("migrate", "--check", "--database", "agora_app", env=web)
     manage("verify_db_roles", "--aliases", env=web)
@@ -89,6 +115,21 @@ def main():
         node = connection.execute("SELECT id FROM tenancy_orgnode").fetchone()[0]
     manage("seed_collector_config", "--org-node-id", str(node), env=web)
     verify_collector_startup(collector)
+    # Schema is already applied by migrate_agora as agora_migrate, and agora_app
+    # cannot ALTER. Stage as the database owner, then run the web process: a
+    # sidecar first enable and a sidecar Auto-tune, each finished by one tick.
+    # Composer settings and moab_ro are that process's. The provider call is
+    # patched inside the handoff; this probe has no live composer credential.
+    # This enables GitHub, so it runs after the collector's disabled-catalog check.
+    shell = "import runpy; runpy.run_path('tools/ci/web_tune_handoff.py', run_name='__main__')"
+    manage("shell", "-c", shell, env=dict(os.environ, HANDOFF_STEP="stage"))
+    manage("shell", "-c", shell, env=dict(
+        web,
+        COMPOSER_API_KEY="present",
+        COMPOSER_MODEL="test/default",
+        COLLECTOR_VAULT_KEY=Fernet.generate_key().decode(),
+        HANDOFF_STEP="tick",
+    ))
     with psycopg.connect(urls["agora_app"], autocommit=True) as connection:
         connection.execute("""
             INSERT INTO collector_integration (integration_key, org_node_id, rbac_domain)

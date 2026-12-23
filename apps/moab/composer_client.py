@@ -60,7 +60,43 @@ class Completion:
 
 
 def model_for_integration(key: str | None) -> str:
-    return settings.COMPOSER_MODELS_BY_INTEGRATION.get(key, settings.COMPOSER_MODEL)
+    """The model stored for this integration: override, then tuned winner, then the global default.
+
+    A question does not try another model when this one fails. ``key`` is None for an
+    ask that spans more than one integration, which stays on the global default.
+    """
+    from apps.moab.model_registry import resolve_model
+
+    if not key:
+        return settings.COMPOSER_MODEL
+    found = _stored_selection(key)
+    if found is None:
+        return settings.COMPOSER_MODEL
+    return resolve_model(found[0], found[1], settings.COMPOSER_MODEL) or settings.COMPOSER_MODEL
+
+
+def _stored_selection(key: str):
+    """``(override, tuned)`` from the integration record, or None when the row cannot be read.
+
+    A test that forbids database access has no record, so the caller uses the global default.
+    A real database error still propagates: this is not a second model to try.
+    """
+    from django.db import connections
+
+    alias = settings.AGORA_DB_ALIAS
+    if alias not in connections:
+        return None
+    try:
+        with connections[alias].cursor() as cursor:
+            cursor.execute(
+                "SELECT model_override, tuned_model FROM public.collector_integration WHERE integration_key = %s",
+                (key,),
+            )
+            return cursor.fetchone()
+    except Exception as exc:
+        if exc.__class__.__name__ != "DatabaseOperationForbidden":
+            raise
+        return None
 
 
 def configured(model: str | None = None) -> bool:

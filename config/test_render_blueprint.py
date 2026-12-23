@@ -3,8 +3,10 @@ the kernel's deploy contract (issuer and key are dashboard-only, mail credential
 Text-level checks (no YAML dependency in the app). Full schema validation is `tools/render/validate_blueprint.py`."""
 import importlib.util
 import json
+import os
 import re
 from pathlib import Path
+from unittest.mock import patch
 
 from django.test import SimpleTestCase
 
@@ -157,6 +159,72 @@ def handoff_module():
     return module
 
 
+def _handoff_line(entry, integration):
+    payload = {
+        "applied": True, "entry": entry, "integration": integration, "kind": "entry",
+        "winner": "anthropic/claude-sonnet-4.6",
+    }
+    return "HANDOFF_RESULT " + json.dumps(payload, sort_keys=True, separators=(",", ":"))
+
+
+COMPLETE_HANDOFF_LOGS = (
+    _handoff_line("first_enable", "square"),
+    _handoff_line("auto_tune", "plaid"),
+    _handoff_line("auto_tune", "homeassistant"),
+)
+PLAID_ONLY = (
+    'HANDOFF_RESULT {"applied":true,"entry":"auto_tune","integration":"plaid","kind":"entry",'
+    '"winner":"anthropic/claude-sonnet-4.6"}'
+)
+
+
+class _LogResponse:
+    def __init__(self, body):
+        self._body = body
+
+    def read(self):
+        return self._body
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *args):
+        return False
+
+
+class _JobLogClient:
+    """Render HTTP fake. The current job's log resource is separate from agora-web."""
+
+    def __init__(self, job_pages):
+        self.job_pages = list(job_pages)
+        self.resources = []
+        self.calls = 0
+        self._last = {"hasMore": False, "logs": []}
+
+    def __call__(self, request, timeout=60):
+        path = request.full_url.split("?", 1)[0]
+        if path.endswith("/jobs") and request.get_method() == "POST":
+            return _LogResponse(json.dumps({"id": "job-current"}).encode())
+        if path.endswith("/jobs/job-current"):
+            return _LogResponse(json.dumps({"id": "job-current", "status": "succeeded"}).encode())
+        if path.endswith("/logs"):
+            from urllib.parse import parse_qs, urlparse
+
+            resource = parse_qs(urlparse(request.full_url).query).get("resource", [])
+            self.resources.append(resource)
+            self.calls += 1
+            if resource == ["srv-web"]:
+                body = {"hasMore": False, "logs": [{"message": PLAID_ONLY}]}
+            elif resource == ["job-current"]:
+                page = self.job_pages.pop(0) if self.job_pages else self._last
+                body = page
+            else:
+                body = {"hasMore": False, "logs": []}
+            self._last = body
+            return _LogResponse(json.dumps(body).encode())
+        raise AssertionError(path)
+
+
 class _HandoffFake:
     def __init__(self, sha):
         self.sha = sha
@@ -178,11 +246,8 @@ class _HandoffFake:
         self.calls.append(("job", service_id, command))
         return {"id": f"job-{len(self.calls)}", "status": "succeeded"}
 
-    def logs(self, owner_id, job_id, service_id):
-        return [
-            'HANDOFF_RESULT {"applied":true,"integration":"plaid","kind":"entry",'
-            '"winner":"anthropic/claude-sonnet-4.6"}'
-        ]
+    def logs(self, owner_id, job_id):
+        return list(COMPLETE_HANDOFF_LOGS)
 
     def create_tune(self, web, branch, sha):
         self.calls.append(("create", branch))
@@ -307,6 +372,8 @@ class ReleasePathTests(SimpleTestCase):
         rendered = json.dumps(events)
         self.assertNotIn(secret, rendered)
         self.assertIn("plaid", rendered)
+        self.assertIn("first_enable", rendered)
+        self.assertIn("homeassistant", rendered)
         self.assertEqual(
             [step["service"] for step in events if step.get("action") == "job"],
             ["agora-migration-base", "agora-tune-verify"],
@@ -349,3 +416,49 @@ class ReleasePathTests(SimpleTestCase):
         self.assertIn("failed", str(caught.exception))
         self.assertNotIn(secret, str(caught.exception))
         self.assertEqual(fake.calls[-1], ("delete", "crn-tune"))
+
+    def test_empty_job_logs_do_not_accept_an_older_service_line(self):
+        module = handoff_module()
+        services = {"agora-web": {"id": "srv-web", "ownerId": "tea-1", "branch": "main"}}
+        steps = [{
+            "action": "job", "service": "agora-web", "command": module.VERIFY_COMMAND, "timeout": 30,
+        }]
+        empty = _JobLogClient([{"hasMore": False, "logs": []}])
+        with patch.dict(os.environ, {"RENDER_API_KEY": "render-test-key"}), patch.object(module.time, "sleep"):
+            client = module.RenderClient(opener=empty)
+            with self.assertRaises(SystemExit) as caught:
+                module.execute(steps, services=services, client=client, sha=SHA)
+        message = str(caught.exception)
+        self.assertIn("incomplete evidence", message)
+        self.assertIn("first_enable", message)
+        self.assertIn("auto_tune homeassistant", message)
+        self.assertNotIn("render-test-key", message)
+        self.assertTrue(empty.resources)
+        self.assertTrue(all(resource == ["job-current"] for resource in empty.resources))
+        self.assertNotIn(["srv-web"], empty.resources)
+
+        # One entry from this job is still incomplete. The older service line is not read.
+        partial = _JobLogClient([{"hasMore": False, "logs": [{"message": PLAID_ONLY}]}])
+        with patch.dict(os.environ, {"RENDER_API_KEY": "render-test-key"}), patch.object(module.time, "sleep"):
+            client = module.RenderClient(opener=partial)
+            with self.assertRaises(SystemExit) as partial_exit:
+                module.execute(steps, services=services, client=client, sha=SHA)
+        self.assertIn("incomplete evidence", str(partial_exit.exception))
+        self.assertIn("first_enable", str(partial_exit.exception))
+        self.assertNotIn(["srv-web"], partial.resources)
+
+        # The rest of this job's lines can arrive on later polls.
+        paged = _JobLogClient([
+            {"hasMore": False, "logs": [{"message": COMPLETE_HANDOFF_LOGS[0]}]},
+            {"hasMore": False, "logs": [{"message": COMPLETE_HANDOFF_LOGS[1]}]},
+            {"hasMore": False, "logs": [{"message": COMPLETE_HANDOFF_LOGS[2]}]},
+        ])
+        with patch.dict(os.environ, {"RENDER_API_KEY": "render-test-key"}), patch.object(module.time, "sleep"):
+            client = module.RenderClient(opener=paged)
+            events = module.execute(steps, services=services, client=client, sha=SHA)
+        rendered = json.dumps(events)
+        self.assertIn("first_enable", rendered)
+        self.assertIn("plaid", rendered)
+        self.assertIn("homeassistant", rendered)
+        self.assertEqual(paged.calls, 3)
+        self.assertTrue(all(resource == ["job-current"] for resource in paged.resources))

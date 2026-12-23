@@ -16,8 +16,10 @@ a temporary cron that inherits the web service's composer settings and staged
 reader. Those values are not printed. The temporary cron is deleted afterward.
 
 Plaid and Home Assistant scores are the HANDOFF_RESULT lines from that tune.
-This command does not invent them. A missing service or a missing web setting
-stops the command and names the gap.
+This command does not invent them. It reads those lines from the current job
+only, and it requires the first-enable entry plus the Plaid and Home Assistant
+entries. Service-wide logs are not evidence. A missing service or a missing
+web setting stops the command and names the gap.
 """
 import json
 import os
@@ -153,6 +155,18 @@ def parse_results(lines):
     return found
 
 
+def missing_entries(results):
+    """Entry records a finished tune job has to print. One of them is not enough."""
+    entries = [item for item in results if isinstance(item, dict) and item.get("kind") == "entry"]
+    missing = []
+    if not any(item.get("entry") == "first_enable" for item in entries):
+        missing.append("first_enable")
+    for key in ("plaid", "homeassistant"):
+        if not any(item.get("entry") == "auto_tune" and item.get("integration") == key for item in entries):
+            missing.append(f"auto_tune {key}")
+    return missing
+
+
 def execute(steps, *, services, client, sha):
     """Run a plan. Secret values stay inside the client. Returns the public events."""
     events = []
@@ -200,15 +214,18 @@ def execute(steps, *, services, client, sha):
                 _show(events[-1])
                 if step["command"] == VERIFY_COMMAND or "verify_deployed_tunes" in step["command"]:
                     results = parse_results(client.logs(
-                        services["agora-web"]["ownerId"], resource.get("id"), service_id,
+                        services["agora-web"]["ownerId"], resource.get("id"),
                     ))
                     events.extend(results)
                     for result in results:
                         _show(result)
                     if resource.get("status") != "succeeded":
                         raise SystemExit(f"{step['service']} job ended {resource.get('status')}")
-                    if not any(item.get("kind") == "entry" for item in results):
-                        raise SystemExit("the tune job succeeded but printed no score record")
+                    missing = missing_entries(results)
+                    if missing:
+                        raise SystemExit(
+                            "incomplete evidence from the current job: missing " + ", ".join(missing)
+                        )
                 elif resource.get("status") != "succeeded":
                     raise SystemExit(f"{step['service']} job ended {resource.get('status')}")
                 continue
@@ -408,41 +425,58 @@ class RenderClient:
     def delete(self, service_id):
         self.request("DELETE", f"/services/{service_id}")
 
-    def logs(self, owner_id, job_id, service_id):
-        for _attempt in range(6):
-            lines = self._log_page(owner_id, job_id, service_id)
-            if lines:
-                return lines
-            time.sleep(10)
-        return []
+    def logs(self, owner_id, job_id):
+        """Poll this job until its first-enable, Plaid, and Home Assistant lines are all present.
 
-    def _log_page(self, owner_id, job_id, service_id):
-        lines = []
-        started = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() - 7200))
-        for resource in (job_id, service_id):
-            if not resource or not owner_id:
-                continue
-            for text in ("HANDOFF_RESULT", None):
-                for start in (None, started):
-                    query = [
-                        ("ownerId", owner_id), ("resource", resource),
-                        ("direction", "backward"), ("limit", "100"),
-                    ]
-                    if text:
-                        query.append(("text", text))
-                    if start:
-                        query.append(("startTime", start))
-                    try:
-                        payload = self.request("GET", "/logs?" + urlencode(query))
-                    except SystemExit:
-                        continue
-                    for item in (payload or {}).get("logs") or []:
-                        message = item.get("message") or item.get("text") or ""
-                        if MARKER in message and message not in lines:
-                            lines.append(message)
-                    if lines:
-                        return lines
-        return lines
+        Render lists logs by resource, and a job id is a resource. The service id
+        is not: service-wide logs include older runs. An empty or partial page is
+        incomplete evidence, not a success.
+        """
+        if not job_id or not owner_id:
+            return []
+        collected = []
+        for attempt in range(6):
+            for message in self._job_messages(owner_id, job_id):
+                if MARKER in message and message not in collected:
+                    collected.append(message)
+            if not missing_entries(parse_results(collected)):
+                return collected
+            if attempt < 5:
+                time.sleep(10)
+        return collected
+
+    def _job_messages(self, owner_id, job_id):
+        messages = []
+        start = end = None
+        for _page in range(20):
+            query = [
+                ("ownerId", owner_id), ("resource", job_id),
+                ("direction", "backward"), ("limit", "100"),
+                ("text", "HANDOFF_RESULT"),
+            ]
+            if start:
+                query.append(("startTime", start))
+            if end:
+                query.append(("endTime", end))
+            try:
+                payload = self.request("GET", "/logs?" + urlencode(query)) or {}
+            except SystemExit:
+                break
+            if not isinstance(payload, dict):
+                break
+            for item in payload.get("logs") or []:
+                if not isinstance(item, dict):
+                    continue
+                message = item.get("message") or item.get("text") or ""
+                if message:
+                    messages.append(message)
+            if not payload.get("hasMore"):
+                break
+            start = payload.get("nextStartTime") or ""
+            end = payload.get("nextEndTime") or ""
+            if not start and not end:
+                break
+        return messages
 
     def _wait(self, path, done, timeout):
         deadline = time.monotonic() + timeout

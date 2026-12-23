@@ -534,6 +534,58 @@ class ModelRecordTests(TestCase):
         self.assertTrue(bakeoff["applied"])
         self.assertEqual(self._due()[0], 2)
 
+    def test_a_zero_row_update_reports_the_scores_as_not_applied(self):
+        from apps.moab.management.commands.verify_deployed_tunes import MARKER, Command
+
+        bumped = {"done": False}
+
+        def generate(*args, **kwargs):
+            if not bumped["done"]:
+                bumped["done"] = True
+                again = self.client.post(self.detail("github"), {"action": "auto_tune"})
+                self.assertEqual(again.status_code, 302)
+            return self._passing_generation()
+
+        reads = (
+            patch.object(staged, "connections", {"moab_ro": connection}),
+            patch.object(staged.shared, "connections", {"default": connection, "moab_ro": connection}),
+            patch("django.db.transaction.connections", {"default": connection, "moab_ro": connection}),
+        )
+        from apps.moab.model_bakeoff import _run_one
+
+        documents = []
+
+        def spy(*args, **kwargs):
+            document = _run_one(*args, **kwargs)
+            documents.append(document)
+            return document
+
+        out = StringIO()
+        command = Command(stdout=out, stderr=StringIO())
+        with reads[0], reads[1], reads[2], patch(
+            "apps.moab.model_bakeoff.integrations.generate", side_effect=generate,
+        ), patch("apps.moab.management.commands.verify_deployed_tunes._run_one", spy):
+            failed = command._entry(connection, [{"key": "github"}], "github", "auto_tune")
+        self.assertTrue(failed)
+        self.assertEqual(len(documents), 1)
+        self.assertFalse(documents[0]["applied"])
+        self.assertEqual(documents[0]["status"], "superseded")
+        self.assertEqual(documents[0]["reason"], "superseded")
+        self.assertEqual(documents[0]["winner"], SONNET)
+        self.assertTrue(any(item["passes"] > 0 for item in documents[0]["candidates"]))
+        lines = [line for line in out.getvalue().splitlines() if line.startswith(MARKER)]
+        self.assertEqual(len(lines), 1)
+        payload = json.loads(lines[0].split(MARKER, 1)[1].strip())
+        self.assertFalse(payload["applied"])
+        self.assertEqual(payload["status"], "superseded")
+        self.assertEqual(payload["reason"], "superseded")
+        self.assertEqual(payload["winner"], SONNET)
+        self.assertTrue(any(item["passes"] > 0 for item in payload["candidates"]))
+        override, tuned, state, bakeoff = self._row("github")
+        self.assertEqual((override, tuned, state), (None, SONNET, "tuning"))
+        self.assertIsNone(bakeoff)
+        self.assertEqual(self._due()[0], 2)
+
 
 # Test-only login password. Not a deployment secret.
 MOAB_RO_PASSWORD = "bakeoff-moab-ro-test"

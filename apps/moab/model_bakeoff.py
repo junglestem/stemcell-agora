@@ -16,7 +16,8 @@ only marks the row due.
 A completion writes the winner only while the row is still the request that
 run claimed. It stores that winner without clearing a manual override saved
 after the request. An older completion does not mark a newer Auto-tune tuned
-and does not take its due time.
+and does not take its due time. When that guarded write matches nothing, the
+returned scores stay visible and are not applied.
 """
 import math
 
@@ -58,6 +59,7 @@ REASON_TEXT = {
     "owner_reads_unavailable": "Owner and assisted-policy reads are not on this process, so this tune has not run.",
     "provider": "The model provider did not answer, so no winner was applied.",
     "no_assisted_pass": "Every candidate recorded zero assisted passes, so the previous selection stays.",
+    "superseded": "A newer Auto-tune was queued, so this run's winner was not applied.",
 }
 
 
@@ -333,7 +335,14 @@ def _run_one(connection, key, generation, clear_generation):
                   AND tune_state = 'tuning'
                   AND tune_generation = %s
             """, (Jsonb(document), key, generation))
-    return document
+        if cursor.rowcount:
+            return document
+    # The pre-write scores were not stored. A newer request owns the row.
+    reported = dict(document)
+    reported["applied"] = False
+    reported["status"] = "superseded"
+    reported["reason"] = "superseded"
+    return reported
 
 
 def _one_run(key, scope, policy, model, question, repeat):

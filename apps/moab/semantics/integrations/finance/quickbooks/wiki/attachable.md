@@ -1,0 +1,32 @@
+# attachable
+
+The collector stages this data as `attachable`. Metadata for a file or note attachment. The collector reads the metadata object. The collector queries this type through GET /v3/company/{realm}/query. See the `Attachable` element in `raw/IntuitRestServiceDef.xsd.txt`.
+
+Preferred label: QuickBooks attachable
+Synonyms: QBO attachable, Intuit Attachable
+Alignment: https://schema.org/CreativeWork
+
+## Fields
+
+### source_record
+
+The Intuit object `Id` converted to text.
+
+Preferred label: QuickBooks attachable record key
+Synonyms: collector key, staged identifier
+
+### id
+
+`Id` supplies this projection. Intuit object identifier in the company realm.
+
+Preferred label: object identifier
+Synonyms: QuickBooks id
+Alignment: https://schema.org/identifier
+
+### updated
+
+`MetaData.LastUpdatedTime` supplies this projection. Latest modification timestamp from Intuit metadata when present.
+
+Preferred label: last modified time
+Synonyms: last update timestamp
+Alignment: https://purl.org/dc/terms/modified

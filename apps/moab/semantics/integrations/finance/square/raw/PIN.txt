@@ -1,0 +1,10 @@
+Integration: square
+API version: Square-Version 2026-11-18 (REST v2)
+Pinned: 2026-12-23
+
+Source URL: https://raw.githubusercontent.com/square/connect-api-specification/674f83e43690f385ef89896309fa9f5d612f312a/api.json
+SHA-256: 76e7cc8ba3fd94c162a3339531aafe798d5556ac34ae03e8253df815b49305f1
+
+A re-pin replaces this directory wholesale.
+Square release commit 674f83e43690f385ef89896309fa9f5d612f312a. Each text file extracts one read operation and the relevant request, response, row, and money schemas. References to nested schemas outside that selection still point to the pinned source.
+License: Apache 2.0 (OpenAPI info.license).

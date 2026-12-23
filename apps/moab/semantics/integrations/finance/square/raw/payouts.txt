@@ -1,0 +1,238 @@
+{
+  "operations": {
+    "GET /v2/payouts": {
+      "tags": [
+        "Payouts"
+      ],
+      "summary": "ListPayouts",
+      "operationId": "ListPayouts",
+      "description": "Retrieves a list of all payouts for the default location.\nYou can filter payouts by location ID, status, time range, and order them in ascending or descending order.\nTo call this endpoint, set `PAYOUTS_READ` for the OAuth scope.",
+      "x-release-status": "PUBLIC",
+      "security": [
+        {
+          "oauth2": []
+        }
+      ],
+      "parameters": [
+        {
+          "name": "location_id",
+          "description": "The ID of the location for which to list the payouts.\nBy default, payouts are returned for the default (main) location associated with the seller.",
+          "schema": {
+            "type": "string"
+          },
+          "in": "query",
+          "required": false
+        },
+        {
+          "name": "status",
+          "description": "If provided, only payouts with the given status are returned.",
+          "schema": {
+            "$ref": "#/components/schemas/PayoutStatus"
+          },
+          "in": "query",
+          "required": false
+        },
+        {
+          "name": "begin_time",
+          "description": "The timestamp for the beginning of the payout creation time, in RFC 3339 format.\nInclusive. Default: The current time minus one year.",
+          "schema": {
+            "type": "string"
+          },
+          "in": "query",
+          "required": false
+        },
+        {
+          "name": "end_time",
+          "description": "The timestamp for the end of the payout creation time, in RFC 3339 format.\nDefault: The current time.",
+          "schema": {
+            "type": "string"
+          },
+          "in": "query",
+          "required": false
+        },
+        {
+          "name": "sort_order",
+          "description": "The order in which payouts are listed.",
+          "schema": {
+            "$ref": "#/components/schemas/SortOrder"
+          },
+          "in": "query",
+          "required": false
+        },
+        {
+          "name": "cursor",
+          "description": "A pagination cursor returned by a previous call to this endpoint.\nProvide this cursor to retrieve the next set of results for the original query.\nFor more information, see [Pagination](https://developer.squareup.com/docs/build-basics/common-api-patterns/pagination).\nIf request parameters change between requests, subsequent results may contain duplicates or missing records.",
+          "schema": {
+            "type": "string"
+          },
+          "in": "query",
+          "required": false
+        },
+        {
+          "name": "limit",
+          "description": "The maximum number of results to be returned in a single page.\nIt is possible to receive fewer results than the specified limit on a given page.\nThe default value of 100 is also the maximum allowed value. If the provided value is\ngreater than 100, it is ignored and the default value is used instead.\nDefault: `100`",
+          "schema": {
+            "type": "integer"
+          },
+          "in": "query",
+          "required": false
+        }
+      ],
+      "responses": {
+        "200": {
+          "description": "Success",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ListPayoutsResponse"
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "references": {
+    "#/components/schemas/ListPayoutsResponse": {
+      "type": "object",
+      "description": "The response to retrieve payout records entries.",
+      "x-release-status": "PUBLIC",
+      "properties": {
+        "payouts": {
+          "type": "array",
+          "items": {
+            "$ref": "#/components/schemas/Payout"
+          },
+          "description": "The requested list of payouts."
+        },
+        "cursor": {
+          "type": "string",
+          "description": "The pagination cursor to be used in a subsequent request. If empty, this is the final response.\nFor more information, see [Pagination](https://developer.squareup.com/docs/build-basics/common-api-patterns/pagination)."
+        },
+        "errors": {
+          "type": "array",
+          "items": {
+            "$ref": "#/components/schemas/Error"
+          },
+          "description": "Information about errors encountered during the request."
+        }
+      }
+    },
+    "#/components/schemas/Payout": {
+      "type": "object",
+      "description": "An accounting of the amount owed the seller and record of the actual transfer to their\nexternal bank account or to the Square balance.",
+      "x-release-status": "PUBLIC",
+      "required": [
+        "id",
+        "location_id"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "A unique ID for the payout.",
+          "minLength": 1
+        },
+        "status": {
+          "$ref": "#/components/schemas/PayoutStatus",
+          "description": "Indicates the payout status.\nSee [PayoutStatus](#type-payoutstatus) for possible values",
+          "nullable": true
+        },
+        "location_id": {
+          "type": "string",
+          "description": "The ID of the location associated with the payout.",
+          "minLength": 1
+        },
+        "created_at": {
+          "type": "string",
+          "description": "The timestamp of when the payout was created and submitted for deposit to the seller's banking destination, in RFC 3339 format."
+        },
+        "updated_at": {
+          "type": "string",
+          "description": "The timestamp of when the payout was last updated, in RFC 3339 format."
+        },
+        "amount_money": {
+          "$ref": "#/components/schemas/Money",
+          "description": "The amount of money involved in the payout. A positive amount indicates a deposit, and a negative amount indicates a withdrawal. This amount is never zero.",
+          "nullable": true
+        },
+        "destination": {
+          "$ref": "#/components/schemas/Destination",
+          "description": "Information about the banking destination (such as a bank account, Square checking account, or debit card)\nagainst which the payout was made.",
+          "nullable": true
+        },
+        "version": {
+          "type": "integer",
+          "description": "The version number, which is incremented each time an update is made to this payout record.\nThe version number helps developers receive event notifications or feeds out of order."
+        },
+        "type": {
+          "$ref": "#/components/schemas/PayoutType",
+          "description": "Indicates the payout type.\nSee [PayoutType](#type-payouttype) for possible values",
+          "nullable": true
+        },
+        "payout_fee": {
+          "type": "array",
+          "items": {
+            "$ref": "#/components/schemas/PayoutFee"
+          },
+          "description": "A list of transfer fees and any taxes on the fees assessed by Square for this payout.",
+          "nullable": true
+        },
+        "arrival_date": {
+          "type": "string",
+          "description": "The calendar date, in ISO 8601 format (YYYY-MM-DD), when the payout is due to arrive in the seller’s banking destination.",
+          "nullable": true
+        },
+        "end_to_end_id": {
+          "type": "string",
+          "description": "A unique ID for each `Payout` object that might also appear on the seller’s bank statement. You can use this ID to automate the process of reconciling each payout with the corresponding line item on the bank statement.",
+          "nullable": true
+        }
+      }
+    },
+    "#/components/schemas/Error": {
+      "type": "object",
+      "description": "Represents an error encountered during a request to the Connect API.\n\nSee [Handling errors](https://developer.squareup.com/docs/build-basics/handling-errors) for more information.",
+      "x-release-status": "PUBLIC",
+      "required": [
+        "category",
+        "code"
+      ],
+      "properties": {
+        "category": {
+          "$ref": "#/components/schemas/ErrorCategory",
+          "description": "The high-level category for the error.\nSee [ErrorCategory](#type-errorcategory) for possible values"
+        },
+        "code": {
+          "$ref": "#/components/schemas/ErrorCode",
+          "description": "The specific code of the error.\nSee [ErrorCode](#type-errorcode) for possible values"
+        },
+        "detail": {
+          "type": "string",
+          "description": "A human-readable description of the error for debugging purposes."
+        },
+        "field": {
+          "type": "string",
+          "description": "The name of the field provided in the original request (if any) that\nthe error pertains to."
+        }
+      }
+    },
+    "#/components/schemas/Money": {
+      "type": "object",
+      "description": "Represents an amount of money. `Money` fields can be signed or unsigned.\nFields that do not explicitly define whether they are signed or unsigned are\nconsidered unsigned and can only hold positive amounts. For signed fields, the\nsign of the value indicates the purpose of the money transfer. See\n[Working with Monetary Amounts](https://developer.squareup.com/docs/build-basics/working-with-monetary-amounts)\nfor more information.",
+      "x-release-status": "PUBLIC",
+      "properties": {
+        "amount": {
+          "type": "integer",
+          "description": "The amount of money, in the smallest denomination of the currency\nindicated by `currency`. For example, when `currency` is `USD`, `amount` is\nin cents. Monetary amounts can be positive or negative. See the specific\nfield description to determine the meaning of the sign in a particular case.",
+          "format": "int64",
+          "nullable": true
+        },
+        "currency": {
+          "$ref": "#/components/schemas/Currency",
+          "description": "The type of currency, in __ISO 4217 format__. For example, the currency\ncode for US dollars is `USD`.\n\nSee [Currency](entity:Currency) for possible values.\nSee [Currency](#type-currency) for possible values",
+          "nullable": true
+        }
+      }
+    }
+  }
+}

@@ -1,0 +1,539 @@
+{
+  "operations": {
+    "GET /services": {
+      "summary": "List services",
+      "description": "List services matching the provided filters. If no filters are provided, returns all services you have permissions to view.\n",
+      "operationId": "list-services",
+      "tags": [
+        "Services"
+      ],
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/nameParam"
+        },
+        {
+          "$ref": "#/components/parameters/serviceTypeParam"
+        },
+        {
+          "$ref": "#/components/parameters/environmentIdParam"
+        },
+        {
+          "$ref": "#/components/parameters/envParam"
+        },
+        {
+          "$ref": "#/components/parameters/regionParam"
+        },
+        {
+          "$ref": "#/components/parameters/suspendedParam"
+        },
+        {
+          "$ref": "#/components/parameters/createdBeforeParam"
+        },
+        {
+          "$ref": "#/components/parameters/createdAfterParam"
+        },
+        {
+          "$ref": "#/components/parameters/updatedBeforeParam"
+        },
+        {
+          "$ref": "#/components/parameters/updatedAfterParam"
+        },
+        {
+          "$ref": "#/components/parameters/ownerIdParam"
+        },
+        {
+          "$ref": "#/components/parameters/includePreviewsParam"
+        },
+        {
+          "$ref": "#/components/parameters/cursorParam"
+        },
+        {
+          "$ref": "#/components/parameters/limitParam"
+        }
+      ],
+      "responses": {
+        "200": {
+          "description": "OK",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/serviceList"
+              }
+            }
+          }
+        },
+        "401": {
+          "$ref": "#/components/responses/401Unauthorized"
+        },
+        "403": {
+          "$ref": "#/components/responses/403Forbidden"
+        },
+        "406": {
+          "$ref": "#/components/responses/406NotAcceptable"
+        },
+        "429": {
+          "$ref": "#/components/responses/429RateLimit"
+        },
+        "500": {
+          "$ref": "#/components/responses/500InternalServerError"
+        },
+        "503": {
+          "$ref": "#/components/responses/503ServiceUnavailable"
+        }
+      }
+    }
+  },
+  "references": {
+    "#/components/parameters/nameParam": {
+      "name": "name",
+      "in": "query",
+      "schema": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        }
+      },
+      "style": "form",
+      "explode": false,
+      "required": false,
+      "description": "Filter by name"
+    },
+    "#/components/parameters/serviceTypeParam": {
+      "name": "type",
+      "in": "query",
+      "schema": {
+        "type": "array",
+        "items": {
+          "$ref": "#/components/schemas/serviceType"
+        }
+      },
+      "style": "form",
+      "explode": false,
+      "required": false,
+      "description": "Filter for types of services"
+    },
+    "#/components/parameters/environmentIdParam": {
+      "name": "environmentId",
+      "in": "query",
+      "schema": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        }
+      },
+      "style": "form",
+      "explode": false,
+      "required": false,
+      "description": "Filter for resources that belong to an environment"
+    },
+    "#/components/parameters/envParam": {
+      "name": "env",
+      "in": "query",
+      "schema": {
+        "type": "array",
+        "items": {
+          "$ref": "#/components/schemas/serviceRuntime"
+        }
+      },
+      "style": "form",
+      "explode": false,
+      "required": false,
+      "deprecated": true,
+      "description": "Filter for environments (runtimes) of services (deprecated; use `runtime` instead)"
+    },
+    "#/components/parameters/regionParam": {
+      "name": "region",
+      "in": "query",
+      "schema": {
+        "type": "array",
+        "items": {
+          "$ref": "#/components/schemas/region"
+        }
+      },
+      "style": "form",
+      "explode": false,
+      "required": false,
+      "description": "Filter by resource region"
+    },
+    "#/components/parameters/suspendedParam": {
+      "name": "suspended",
+      "in": "query",
+      "schema": {
+        "type": "array",
+        "items": {
+          "type": "string",
+          "enum": [
+            "suspended",
+            "not_suspended"
+          ]
+        }
+      },
+      "style": "form",
+      "explode": false,
+      "required": false,
+      "description": "Filter resources based on whether they're suspended or not suspended"
+    },
+    "#/components/parameters/createdBeforeParam": {
+      "name": "createdBefore",
+      "in": "query",
+      "schema": {
+        "type": "string",
+        "format": "date-time"
+      },
+      "required": false,
+      "description": "Filter for resources created before a certain time (specified as an ISO 8601 timestamp)"
+    },
+    "#/components/parameters/createdAfterParam": {
+      "name": "createdAfter",
+      "in": "query",
+      "schema": {
+        "type": "string",
+        "format": "date-time"
+      },
+      "required": false,
+      "description": "Filter for resources created after a certain time (specified as an ISO 8601 timestamp)"
+    },
+    "#/components/parameters/updatedBeforeParam": {
+      "name": "updatedBefore",
+      "in": "query",
+      "schema": {
+        "type": "string",
+        "format": "date-time"
+      },
+      "required": false,
+      "description": "Filter for resources updated before a certain time (specified as an ISO 8601 timestamp)"
+    },
+    "#/components/parameters/updatedAfterParam": {
+      "name": "updatedAfter",
+      "in": "query",
+      "schema": {
+        "type": "string",
+        "format": "date-time"
+      },
+      "required": false,
+      "description": "Filter for resources updated after a certain time (specified as an ISO 8601 timestamp)"
+    },
+    "#/components/parameters/ownerIdParam": {
+      "name": "ownerId",
+      "in": "query",
+      "description": "The ID of the workspaces to return resources for",
+      "schema": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        }
+      },
+      "style": "form",
+      "explode": false,
+      "required": false
+    },
+    "#/components/parameters/includePreviewsParam": {
+      "name": "includePreviews",
+      "in": "query",
+      "schema": {
+        "type": "boolean",
+        "default": true
+      },
+      "required": false,
+      "description": "Include previews in the response"
+    },
+    "#/components/parameters/cursorParam": {
+      "name": "cursor",
+      "in": "query",
+      "required": false,
+      "description": "The position in the result list to start from when fetching paginated results. For details, see [Pagination](https://api-docs.render.com/reference/pagination).",
+      "schema": {
+        "type": "string"
+      }
+    },
+    "#/components/parameters/limitParam": {
+      "name": "limit",
+      "in": "query",
+      "required": false,
+      "description": "The maximum number of items to return. For details, see [Pagination](https://api-docs.render.com/reference/pagination).",
+      "schema": {
+        "type": "integer",
+        "default": 20,
+        "minimum": 1,
+        "maximum": 100,
+        "description": "Defaults to 20"
+      }
+    },
+    "#/components/schemas/serviceList": {
+      "type": "array",
+      "items": {
+        "$ref": "#/components/schemas/serviceWithCursor"
+      }
+    },
+    "#/components/responses/401Unauthorized": {
+      "description": "Authorization information is missing or invalid.",
+      "content": {
+        "application/json": {
+          "schema": {
+            "$ref": "#/components/schemas/error"
+          }
+        }
+      }
+    },
+    "#/components/responses/403Forbidden": {
+      "description": "You do not have permissions for the requested resource. If a scoped API token does not satisfy the endpoint's minimum scope requirements, the response has code insufficient_token_scope and its message lists all minimum required scopes. Broader scopes that include their permissions also satisfy the requirements. Passing this check does not guarantee access to the requested resource or to conditional operations.",
+      "content": {
+        "application/json": {
+          "schema": {
+            "$ref": "#/components/schemas/error"
+          }
+        }
+      }
+    },
+    "#/components/responses/406NotAcceptable": {
+      "description": "Unable to generate preferred media types as specified by Accept request header.",
+      "content": {
+        "application/json": {
+          "schema": {
+            "$ref": "#/components/schemas/error"
+          }
+        }
+      }
+    },
+    "#/components/responses/429RateLimit": {
+      "description": "Rate limit has been surpassed.\n\nRate-limited endpoints also return `RateLimit-Limit`, `RateLimit-Remaining`, and `RateLimit-Reset` on successful responses so clients can track their remaining quota.\n",
+      "headers": {
+        "Retry-After": {
+          "description": "Seconds to wait before retrying the request.",
+          "schema": {
+            "type": "integer"
+          }
+        },
+        "RateLimit-Limit": {
+          "description": "Maximum number of requests allowed in the current window.",
+          "schema": {
+            "type": "integer"
+          }
+        },
+        "RateLimit-Remaining": {
+          "description": "Number of requests remaining in the current window. `0` when the request rate limit is exceeded; may be nonzero for capacity limits or temporary conflicts.",
+          "schema": {
+            "type": "integer"
+          }
+        },
+        "RateLimit-Reset": {
+          "description": "Seconds until the current rate limit window resets.",
+          "schema": {
+            "type": "integer"
+          }
+        }
+      },
+      "content": {
+        "application/json": {
+          "schema": {
+            "$ref": "#/components/schemas/error"
+          }
+        }
+      }
+    },
+    "#/components/responses/500InternalServerError": {
+      "description": "An unexpected server error has occurred.",
+      "content": {
+        "application/json": {
+          "schema": {
+            "$ref": "#/components/schemas/error"
+          }
+        }
+      }
+    },
+    "#/components/responses/503ServiceUnavailable": {
+      "description": "Server currently unavailable.",
+      "content": {
+        "application/json": {
+          "schema": {
+            "$ref": "#/components/schemas/error"
+          }
+        }
+      }
+    },
+    "#/components/schemas/serviceType": {
+      "type": "string",
+      "enum": [
+        "static_site",
+        "web_service",
+        "private_service",
+        "background_worker",
+        "cron_job"
+      ]
+    },
+    "#/components/schemas/serviceRuntime": {
+      "type": "string",
+      "enum": [
+        "docker",
+        "elixir",
+        "go",
+        "node",
+        "python",
+        "ruby",
+        "rust",
+        "image"
+      ],
+      "description": "Runtime"
+    },
+    "#/components/schemas/region": {
+      "type": "string",
+      "enum": [
+        "frankfurt",
+        "oregon",
+        "ohio",
+        "singapore",
+        "virginia"
+      ],
+      "default": "oregon",
+      "description": "Defaults to \"oregon\""
+    },
+    "#/components/schemas/serviceWithCursor": {
+      "type": "object",
+      "required": [
+        "service",
+        "cursor"
+      ],
+      "properties": {
+        "service": {
+          "$ref": "#/components/schemas/service"
+        },
+        "cursor": {
+          "$ref": "#/components/schemas/cursor"
+        }
+      }
+    },
+    "#/components/schemas/error": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "message": {
+          "type": "string"
+        },
+        "code": {
+          "type": "string",
+          "description": "A stable, machine-readable identifier present on specific errors that clients can handle specially. Each endpoint documents the codes it can return. The errorCode schema lists the full vocabulary of codes."
+        }
+      }
+    },
+    "#/components/schemas/service": {
+      "type": "object",
+      "required": [
+        "id",
+        "name",
+        "ownerId",
+        "type",
+        "createdAt",
+        "dashboardUrl",
+        "updatedAt",
+        "suspended",
+        "suspenders",
+        "autoDeploy",
+        "notifyOnFail",
+        "slug",
+        "serviceDetails",
+        "rootDir"
+      ],
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "buildSourceId": {
+          "$ref": "#/paths/~1build-sources~1{buildSourceId}/parameters/0/schema",
+          "description": "The ID of the Build Source the service builds and deploys from, if any. A git-backed Build Source must be in the same region as the service."
+        },
+        "autoDeploy": {
+          "$ref": "#/components/schemas/autoDeploy"
+        },
+        "autoDeployTrigger": {
+          "$ref": "#/components/schemas/servicePOST/properties/autoDeployTrigger"
+        },
+        "branch": {
+          "type": "string"
+        },
+        "buildFilter": {
+          "$ref": "#/components/schemas/buildFilter"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "dashboardUrl": {
+          "type": "string",
+          "description": "The URL to view the service in the Render Dashboard"
+        },
+        "environmentId": {
+          "type": "string"
+        },
+        "imagePath": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "notifyOnFail": {
+          "$ref": "#/components/schemas/notifySetting"
+        },
+        "ownerId": {
+          "type": "string"
+        },
+        "registryCredential": {
+          "$ref": "#/components/schemas/registryCredentialSummary"
+        },
+        "repo": {
+          "type": "string"
+        },
+        "rootDir": {
+          "type": "string"
+        },
+        "slug": {
+          "type": "string"
+        },
+        "suspended": {
+          "type": "string",
+          "title": "serviceSuspendedState",
+          "enum": [
+            "suspended",
+            "not_suspended"
+          ]
+        },
+        "suspenders": {
+          "type": "array",
+          "items": {
+            "$ref": "#/components/schemas/suspenderType"
+          }
+        },
+        "type": {
+          "$ref": "#/components/schemas/serviceType"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "serviceDetails": {
+          "oneOf": [
+            {
+              "$ref": "#/components/schemas/staticSiteDetails"
+            },
+            {
+              "$ref": "#/components/schemas/webServiceDetails"
+            },
+            {
+              "$ref": "#/components/schemas/privateServiceDetails"
+            },
+            {
+              "$ref": "#/components/schemas/backgroundWorkerDetails"
+            },
+            {
+              "$ref": "#/components/schemas/cronJobDetails"
+            }
+          ]
+        }
+      }
+    },
+    "#/components/schemas/cursor": {
+      "type": "string"
+    }
+  }
+}

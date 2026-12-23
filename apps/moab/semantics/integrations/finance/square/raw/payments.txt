@@ -1,0 +1,516 @@
+{
+  "operations": {
+    "GET /v2/payments": {
+      "tags": [
+        "Payments"
+      ],
+      "summary": "ListPayments",
+      "operationId": "ListPayments",
+      "description": "Retrieves a list of payments taken by the account making the request.\n\nResults are eventually consistent, and new payments or changes to payments might take several\nseconds to appear.\n\nThe maximum results per page is 100.",
+      "x-release-status": "PUBLIC",
+      "security": [
+        {
+          "oauth2": [
+            "PAYMENTS_READ"
+          ]
+        }
+      ],
+      "parameters": [
+        {
+          "name": "begin_time",
+          "description": "Indicates the start of the time range to retrieve payments for, in RFC 3339 format.\nThe range is determined using the `created_at` field for each Payment.\nInclusive. Default: The current time minus one year.",
+          "schema": {
+            "type": "string"
+          },
+          "in": "query",
+          "required": false
+        },
+        {
+          "name": "end_time",
+          "description": "Indicates the end of the time range to retrieve payments for, in RFC 3339 format.  The\nrange is determined using the `created_at` field for each Payment.\n\nDefault: The current time.",
+          "schema": {
+            "type": "string"
+          },
+          "in": "query",
+          "required": false
+        },
+        {
+          "name": "sort_order",
+          "description": "The order in which results are listed by `ListPaymentsRequest.sort_field`:\n- `ASC` - Oldest to newest.\n- `DESC` - Newest to oldest (default).",
+          "schema": {
+            "type": "string"
+          },
+          "in": "query",
+          "required": false
+        },
+        {
+          "name": "cursor",
+          "description": "A pagination cursor returned by a previous call to this endpoint.\nProvide this cursor to retrieve the next set of results for the original query.\n\nFor more information, see [Pagination](https://developer.squareup.com/docs/build-basics/common-api-patterns/pagination).",
+          "schema": {
+            "type": "string"
+          },
+          "in": "query",
+          "required": false
+        },
+        {
+          "name": "location_id",
+          "description": "Limit results to the location supplied. By default, results are returned\nfor the default (main) location associated with the seller.",
+          "schema": {
+            "type": "string"
+          },
+          "in": "query",
+          "required": false
+        },
+        {
+          "name": "total",
+          "description": "The exact amount in the `total_money` for a payment.",
+          "schema": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "in": "query",
+          "required": false
+        },
+        {
+          "name": "last_4",
+          "description": "The last four digits of a payment card.",
+          "schema": {
+            "type": "string"
+          },
+          "in": "query",
+          "required": false
+        },
+        {
+          "name": "card_brand",
+          "description": "The brand of the payment card (for example, VISA).",
+          "schema": {
+            "type": "string"
+          },
+          "in": "query",
+          "required": false
+        },
+        {
+          "name": "limit",
+          "description": "The maximum number of results to be returned in a single page.\nIt is possible to receive fewer results than the specified limit on a given page.\n\nThe default value of 100 is also the maximum allowed value. If the provided value is \ngreater than 100, it is ignored and the default value is used instead.\n\nDefault: `100`",
+          "schema": {
+            "type": "integer"
+          },
+          "in": "query",
+          "required": false
+        },
+        {
+          "name": "is_offline_payment",
+          "description": "Whether the payment was taken offline or not.",
+          "schema": {
+            "type": "boolean",
+            "default": false
+          },
+          "in": "query",
+          "required": false
+        },
+        {
+          "name": "offline_begin_time",
+          "description": "Indicates the start of the time range for which to retrieve offline payments, in RFC 3339\nformat for timestamps. The range is determined using the\n`offline_payment_details.client_created_at` field for each Payment. If set, payments without a\nvalue set in `offline_payment_details.client_created_at` will not be returned.\n\nDefault: The current time.",
+          "schema": {
+            "type": "string"
+          },
+          "in": "query",
+          "required": false
+        },
+        {
+          "name": "offline_end_time",
+          "description": "Indicates the end of the time range for which to retrieve offline payments, in RFC 3339\nformat for timestamps. The range is determined using the\n`offline_payment_details.client_created_at` field for each Payment. If set, payments without a\nvalue set in `offline_payment_details.client_created_at` will not be returned.\n\nDefault: The current time.",
+          "schema": {
+            "type": "string"
+          },
+          "in": "query",
+          "required": false
+        },
+        {
+          "name": "updated_at_begin_time",
+          "description": "Indicates the start of the time range to retrieve payments for, in RFC 3339 format.  The\nrange is determined using the `updated_at` field for each Payment.",
+          "schema": {
+            "type": "string"
+          },
+          "in": "query",
+          "required": false
+        },
+        {
+          "name": "updated_at_end_time",
+          "description": "Indicates the end of the time range to retrieve payments for, in RFC 3339 format.  The\nrange is determined using the `updated_at` field for each Payment.",
+          "schema": {
+            "type": "string"
+          },
+          "in": "query",
+          "required": false
+        },
+        {
+          "name": "sort_field",
+          "description": "The field used to sort results by. The default is `CREATED_AT`.",
+          "schema": {
+            "$ref": "#/components/schemas/ListPaymentsRequestSortField"
+          },
+          "in": "query",
+          "required": false
+        }
+      ],
+      "responses": {
+        "200": {
+          "description": "Success",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ListPaymentsResponse"
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "references": {
+    "#/components/schemas/ListPaymentsResponse": {
+      "type": "object",
+      "description": "Defines the response returned by [ListPayments](api-endpoint:Payments-ListPayments).",
+      "x-release-status": "PUBLIC",
+      "properties": {
+        "errors": {
+          "type": "array",
+          "items": {
+            "$ref": "#/components/schemas/Error"
+          },
+          "description": "Information about errors encountered during the request."
+        },
+        "payments": {
+          "type": "array",
+          "items": {
+            "$ref": "#/components/schemas/Payment"
+          },
+          "description": "The requested list of payments."
+        },
+        "cursor": {
+          "type": "string",
+          "description": "The pagination cursor to be used in a subsequent request. If empty,\nthis is the final response.\n\nFor more information, see [Pagination](https://developer.squareup.com/docs/build-basics/common-api-patterns/pagination)."
+        }
+      }
+    },
+    "#/components/schemas/Error": {
+      "type": "object",
+      "description": "Represents an error encountered during a request to the Connect API.\n\nSee [Handling errors](https://developer.squareup.com/docs/build-basics/handling-errors) for more information.",
+      "x-release-status": "PUBLIC",
+      "required": [
+        "category",
+        "code"
+      ],
+      "properties": {
+        "category": {
+          "$ref": "#/components/schemas/ErrorCategory",
+          "description": "The high-level category for the error.\nSee [ErrorCategory](#type-errorcategory) for possible values"
+        },
+        "code": {
+          "$ref": "#/components/schemas/ErrorCode",
+          "description": "The specific code of the error.\nSee [ErrorCode](#type-errorcode) for possible values"
+        },
+        "detail": {
+          "type": "string",
+          "description": "A human-readable description of the error for debugging purposes."
+        },
+        "field": {
+          "type": "string",
+          "description": "The name of the field provided in the original request (if any) that\nthe error pertains to."
+        }
+      }
+    },
+    "#/components/schemas/Payment": {
+      "type": "object",
+      "description": "Represents a payment processed by the Square API.",
+      "x-release-status": "PUBLIC",
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "A unique ID for the payment.",
+          "maxLength": 192,
+          "readOnly": true
+        },
+        "created_at": {
+          "type": "string",
+          "description": "The timestamp of when the payment was created, in RFC 3339 format.",
+          "maxLength": 32,
+          "readOnly": true
+        },
+        "updated_at": {
+          "type": "string",
+          "description": "The timestamp of when the payment was last updated, in RFC 3339 format.",
+          "maxLength": 32,
+          "readOnly": true
+        },
+        "amount_money": {
+          "$ref": "#/components/schemas/Money",
+          "description": "The amount processed for this payment, not including `tip_money`.\n\nThe amount is specified in the smallest denomination of the applicable currency (for example,\nUS dollar amounts are specified in cents). For more information, see\n[Working with Monetary Amounts](https://developer.squareup.com/docs/build-basics/working-with-monetary-amounts).",
+          "nullable": true
+        },
+        "tip_money": {
+          "$ref": "#/components/schemas/Money",
+          "description": "The amount designated as a tip for the seller's staff.  \n\nTips for external vendors such as a 3rd party delivery courier must be recorded using Order.service_charges.\n\nThis amount is specified in the smallest denomination of the applicable currency (for example,\nUS dollar amounts are specified in cents). For more information, see\n[Working with Monetary Amounts](https://developer.squareup.com/docs/build-basics/working-with-monetary-amounts).",
+          "nullable": true
+        },
+        "total_money": {
+          "$ref": "#/components/schemas/Money",
+          "description": "The total amount for the payment, including `amount_money` and `tip_money`.\nThis amount is specified in the smallest denomination of the applicable currency (for example,\nUS dollar amounts are specified in cents). For more information, see\n[Working with Monetary Amounts](https://developer.squareup.com/docs/build-basics/working-with-monetary-amounts).",
+          "readOnly": true
+        },
+        "app_fee_money": {
+          "$ref": "#/components/schemas/Money",
+          "description": "The amount the developer is taking as a fee for facilitating the payment on behalf\nof the seller. This amount is specified in the smallest denomination of the applicable currency\n(for example, US dollar amounts are specified in cents). For more information,\nsee [Take Payments and Collect Fees](https://developer.squareup.com/docs/payments-api/take-payments-and-collect-fees).\n\nThe amount cannot be more than 90% of the `total_money` value.\n\nTo set this field, `PAYMENTS_WRITE_ADDITIONAL_RECIPIENTS` OAuth permission is required.\nFor more information, see [Permissions](https://developer.squareup.com/docs/payments-api/take-payments-and-collect-fees#permissions).",
+          "nullable": true
+        },
+        "app_fee_allocations": {
+          "type": "array",
+          "items": {
+            "$ref": "#/components/schemas/AppFeeAllocation"
+          },
+          "description": "Details pertaining to recipients of the application fee.",
+          "nullable": true
+        },
+        "approved_money": {
+          "$ref": "#/components/schemas/Money",
+          "description": "The amount of money approved for this payment. This value may change if Square chooses to\nobtain reauthorization as part of a call to [UpdatePayment](api-endpoint:Payments-UpdatePayment).",
+          "nullable": true
+        },
+        "processing_fee": {
+          "type": "array",
+          "items": {
+            "$ref": "#/components/schemas/ProcessingFee"
+          },
+          "description": "The processing fees and fee adjustments assessed by Square for this payment.",
+          "readOnly": true
+        },
+        "refunded_money": {
+          "$ref": "#/components/schemas/Money",
+          "description": "The total amount of the payment refunded to date. \n\nThis amount is specified in the smallest denomination of the applicable currency (for example,\nUS dollar amounts are specified in cents).",
+          "readOnly": true
+        },
+        "status": {
+          "type": "string",
+          "description": "Indicates whether the payment is APPROVED, PENDING, COMPLETED, CANCELED, or FAILED.",
+          "maxLength": 50,
+          "readOnly": true
+        },
+        "delay_duration": {
+          "type": "string",
+          "description": "The duration of time after the payment's creation when Square automatically applies the\n`delay_action` to the payment. This automatic `delay_action` applies only to payments that\ndo not reach a terminal state (COMPLETED, CANCELED, or FAILED) before the `delay_duration`\ntime period.\n\nThis field is specified as a time duration, in RFC 3339 format.\n\nNotes:\nThis feature is only supported for card payments.\n\nDefault:\n\n- Card-present payments: \"PT36H\" (36 hours) from the creation time.\n- Card-not-present payments: \"P7D\" (7 days) from the creation time.",
+          "readOnly": true
+        },
+        "delay_action": {
+          "type": "string",
+          "description": "The action to be applied to the payment when the `delay_duration` has elapsed.\n\nCurrent values include `CANCEL` and `COMPLETE`.",
+          "nullable": true
+        },
+        "delayed_until": {
+          "type": "string",
+          "description": "The read-only timestamp of when the `delay_action` is automatically applied,\nin RFC 3339 format.\n\nNote that this field is calculated by summing the payment's `delay_duration` and `created_at`\nfields. The `created_at` field is generated by Square and might not exactly match the\ntime on your local machine.",
+          "readOnly": true
+        },
+        "source_type": {
+          "type": "string",
+          "description": "The source type for this payment.\n\nCurrent values include `CARD`, `BANK_ACCOUNT`, `WALLET`, `BUY_NOW_PAY_LATER`, `SQUARE_ACCOUNT`,\n`CASH` and `EXTERNAL`. For information about these payment source types,\nsee [Take Payments](https://developer.squareup.com/docs/payments-api/take-payments).",
+          "maxLength": 50,
+          "readOnly": true
+        },
+        "card_details": {
+          "$ref": "#/components/schemas/CardPaymentDetails",
+          "description": "Details about a card payment. These details are only populated if the source_type is `CARD`.",
+          "nullable": true
+        },
+        "cash_details": {
+          "$ref": "#/components/schemas/CashPaymentDetails",
+          "description": "Details about a cash payment. These details are only populated if the source_type is `CASH`.",
+          "nullable": true
+        },
+        "bank_account_details": {
+          "$ref": "#/components/schemas/BankAccountPaymentDetails",
+          "description": "Details about a bank account payment. These details are only populated if the source_type is `BANK_ACCOUNT`.",
+          "readOnly": true
+        },
+        "electronic_money_details": {
+          "$ref": "#/components/schemas/ElectronicMoneyDetails",
+          "description": "Details specific to electronic money payments.",
+          "x-release-status": "BETA",
+          "nullable": true
+        },
+        "external_details": {
+          "$ref": "#/components/schemas/ExternalPaymentDetails",
+          "description": "Details about an external payment. The details are only populated \nif the `source_type` is `EXTERNAL`.",
+          "readOnly": true
+        },
+        "wallet_details": {
+          "$ref": "#/components/schemas/DigitalWalletDetails",
+          "description": "Details about an wallet payment. The details are only populated \nif the `source_type` is `WALLET`.",
+          "readOnly": true
+        },
+        "buy_now_pay_later_details": {
+          "$ref": "#/components/schemas/BuyNowPayLaterDetails",
+          "description": "Details about a Buy Now Pay Later payment. The details are only populated\nif the `source_type` is `BUY_NOW_PAY_LATER`. For more information, see \n[Afterpay Payments](https://developer.squareup.com/docs/payments-api/take-payments/afterpay-payments).",
+          "readOnly": true
+        },
+        "square_account_details": {
+          "$ref": "#/components/schemas/SquareAccountDetails",
+          "description": "Details about a Square Account payment. The details are only populated\nif the `source_type` is `SQUARE_ACCOUNT`.",
+          "readOnly": true
+        },
+        "location_id": {
+          "type": "string",
+          "description": "The ID of the location associated with the payment.",
+          "maxLength": 50,
+          "readOnly": true
+        },
+        "order_id": {
+          "type": "string",
+          "description": "The ID of the order associated with the payment.",
+          "maxLength": 192,
+          "readOnly": true
+        },
+        "reference_id": {
+          "type": "string",
+          "description": "An optional ID that associates the payment with an entity in\nanother system.",
+          "maxLength": 40,
+          "readOnly": true
+        },
+        "customer_id": {
+          "type": "string",
+          "description": "The ID of the customer associated with the payment. If the ID is \nnot provided in the `CreatePayment` request that was used to create the `Payment`, \nSquare may use information in the request \n(such as the billing and shipping address, email address, and payment source) \nto identify a matching customer profile in the Customer Directory. \nIf found, the profile ID is used. If a profile is not found, the \nAPI attempts to create an \n[instant profile](https://developer.squareup.com/docs/customers-api/what-it-does#instant-profiles). \nIf the API cannot create an \ninstant profile (either because the seller has disabled it or the \nseller's region prevents creating it), this field remains unset. Note that \nthis process is asynchronous and it may take some time before a \ncustomer ID is added to the payment.",
+          "maxLength": 191,
+          "readOnly": true
+        },
+        "employee_id": {
+          "type": "string",
+          "description": "__Deprecated__: Use `Payment.team_member_id` instead.\n\nAn optional ID of the employee associated with taking the payment.",
+          "maxLength": 192,
+          "readOnly": true,
+          "x-release-status": "DEPRECATED"
+        },
+        "team_member_id": {
+          "type": "string",
+          "description": "An optional ID of the [TeamMember](entity:TeamMember) associated with taking the payment.",
+          "maxLength": 192,
+          "nullable": true
+        },
+        "refund_ids": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "A list of `refund_id`s identifying refunds for the payment.",
+          "readOnly": true
+        },
+        "risk_evaluation": {
+          "$ref": "#/components/schemas/RiskEvaluation",
+          "description": "Provides information about the risk associated with the payment, as determined by Square.\nThis field is present for payments to sellers that have opted in to receive risk\nevaluations.",
+          "readOnly": true,
+          "x-release-status": "BETA"
+        },
+        "terminal_checkout_id": {
+          "type": "string",
+          "description": "An optional ID for a Terminal checkout that is associated with the payment.",
+          "readOnly": true,
+          "x-release-status": "BETA"
+        },
+        "buyer_email_address": {
+          "type": "string",
+          "description": "The buyer's email address.",
+          "maxLength": 255,
+          "readOnly": true
+        },
+        "billing_address": {
+          "$ref": "#/components/schemas/Address",
+          "description": "The buyer's billing address.",
+          "readOnly": true
+        },
+        "shipping_address": {
+          "$ref": "#/components/schemas/Address",
+          "description": "The buyer's shipping address.",
+          "readOnly": true
+        },
+        "note": {
+          "type": "string",
+          "description": "An optional note to include when creating a payment.",
+          "maxLength": 500,
+          "readOnly": true
+        },
+        "statement_description_identifier": {
+          "type": "string",
+          "description": "Additional payment information that gets added to the customer's card statement\nas part of the statement description.\n\nNote that the `statement_description_identifier` might get truncated on the statement description\nto fit the required information including the Square identifier (SQ *) and the name of the\nseller taking the payment.",
+          "readOnly": true
+        },
+        "capabilities": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Actions that can be performed on this payment:\n- `EDIT_AMOUNT_UP` - The payment amount can be edited up.\n- `EDIT_AMOUNT_DOWN` - The payment amount can be edited down.\n- `EDIT_TIP_AMOUNT_UP` - The tip amount can be edited up.\n- `EDIT_TIP_AMOUNT_DOWN` - The tip amount can be edited down.\n- `EDIT_DELAY_ACTION` - The delay_action can be edited.",
+          "readOnly": true
+        },
+        "receipt_number": {
+          "type": "string",
+          "description": "The payment's receipt number.\nThe field is missing if a payment is canceled.",
+          "maxLength": 4,
+          "readOnly": true
+        },
+        "receipt_url": {
+          "type": "string",
+          "description": "The URL for the payment's receipt.\nThe field is only populated for COMPLETED payments.",
+          "maxLength": 255,
+          "readOnly": true
+        },
+        "device_details": {
+          "$ref": "#/components/schemas/DeviceDetails",
+          "description": "Details about the device that took the payment.",
+          "readOnly": true
+        },
+        "application_details": {
+          "$ref": "#/components/schemas/ApplicationDetails",
+          "description": "Details about the application that took the payment.",
+          "readOnly": true
+        },
+        "buyer_currency_exchange": {
+          "$ref": "#/components/schemas/CurrencyExchange",
+          "description": "Details about the currency exchange for payments where the currency the buyer\npaid with differs from the currency the merchant received (e.g., bitcoin lightning payments).\n\nThis field will only be present when the buyer paid in a different currency than\nthe one used in the payment's total_money/amount_money fields.",
+          "readOnly": true
+        },
+        "is_offline_payment": {
+          "type": "boolean",
+          "description": "Whether or not this payment was taken offline.",
+          "readOnly": true
+        },
+        "offline_payment_details": {
+          "$ref": "#/components/schemas/OfflinePaymentDetails",
+          "description": "Additional information about the payment if it was taken offline.",
+          "readOnly": true
+        },
+        "version_token": {
+          "type": "string",
+          "description": "Used for optimistic concurrency. This opaque token identifies a specific version of the\n`Payment` object.",
+          "nullable": true
+        }
+      }
+    },
+    "#/components/schemas/Money": {
+      "type": "object",
+      "description": "Represents an amount of money. `Money` fields can be signed or unsigned.\nFields that do not explicitly define whether they are signed or unsigned are\nconsidered unsigned and can only hold positive amounts. For signed fields, the\nsign of the value indicates the purpose of the money transfer. See\n[Working with Monetary Amounts](https://developer.squareup.com/docs/build-basics/working-with-monetary-amounts)\nfor more information.",
+      "x-release-status": "PUBLIC",
+      "properties": {
+        "amount": {
+          "type": "integer",
+          "description": "The amount of money, in the smallest denomination of the currency\nindicated by `currency`. For example, when `currency` is `USD`, `amount` is\nin cents. Monetary amounts can be positive or negative. See the specific\nfield description to determine the meaning of the sign in a particular case.",
+          "format": "int64",
+          "nullable": true
+        },
+        "currency": {
+          "$ref": "#/components/schemas/Currency",
+          "description": "The type of currency, in __ISO 4217 format__. For example, the currency\ncode for US dollars is `USD`.\n\nSee [Currency](entity:Currency) for possible values.\nSee [Currency](#type-currency) for possible values",
+          "nullable": true
+        }
+      }
+    }
+  }
+}

@@ -13,31 +13,6 @@ status = "later"
 reason = "The Node-RED admin API reference is public. Prepare this pack by the GitHub pattern."
 
 [[gap]]
-integration = "prism"
-status = "later"
-reason = "The Grafana HTTP API and InfluxDB query references are public. The prism_sensor names are this collector's series and belong in the wiki."
-
-[[gap]]
-integration = "proxmox"
-status = "later"
-reason = "The Proxmox VE API viewer is public. Prepare this pack by the GitHub pattern."
-
-[[gap]]
-integration = "quickbooks"
-status = "later"
-reason = "The QuickBooks Online accounting API reference is public. Prepare this pack by the GitHub pattern."
-
-[[gap]]
-integration = "render"
-status = "later"
-reason = "The Render REST API reference is public. Prepare this pack by the GitHub pattern."
-
-[[gap]]
-integration = "square"
-status = "later"
-reason = "The Square API reference is public. Prepare this pack by the GitHub pattern."
-
-[[gap]]
 integration = "unifi_home"
 status = "docs_too_thin"
 reason = "Ubiquiti publishes a UniFi Network integration API, and it does not document the classic controller datasets this collector stages (stat, rest, and list reads)."

@@ -1,0 +1,270 @@
+{
+  "operations": {
+    "POST /v2/subscriptions/search": {
+      "tags": [
+        "Subscriptions"
+      ],
+      "summary": "SearchSubscriptions",
+      "operationId": "SearchSubscriptions",
+      "description": "Searches for subscriptions.\n\nResults are ordered chronologically by subscription creation date. If\nthe request specifies more than one location ID,\nthe endpoint orders the result\nby location ID, and then by creation date within each location. If no locations are given\nin the query, all locations are searched.\n\nYou can also optionally specify `customer_ids` to search by customer.\nIf left unset, all customers\nassociated with the specified locations are returned.\nIf the request specifies customer IDs, the endpoint orders results\nfirst by location, within location by customer ID, and within\ncustomer by subscription creation date.",
+      "x-release-status": "PUBLIC",
+      "security": [
+        {
+          "oauth2": [
+            "SUBSCRIPTIONS_READ"
+          ]
+        }
+      ],
+      "parameters": [],
+      "requestBody": {
+        "required": true,
+        "description": "An object containing the fields to POST for the request.\n\nSee the corresponding object definition for field details.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/SearchSubscriptionsRequest"
+            }
+          }
+        }
+      },
+      "responses": {
+        "200": {
+          "description": "Success",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SearchSubscriptionsResponse"
+              }
+            }
+          }
+        }
+      },
+      "x-endpoint-errors": [
+        {
+          "error-code": "CUSTOMER_NOT_FOUND"
+        }
+      ]
+    }
+  },
+  "references": {
+    "#/components/schemas/SearchSubscriptionsRequest": {
+      "type": "object",
+      "description": "Defines input parameters in a request to the \n[SearchSubscriptions](api-endpoint:Subscriptions-SearchSubscriptions) endpoint.",
+      "x-release-status": "PUBLIC",
+      "properties": {
+        "cursor": {
+          "type": "string",
+          "description": "When the total number of resulting subscriptions exceeds the limit of a paged response, \nspecify the cursor returned from a preceding response here to fetch the next set of results.\nIf the cursor is unset, the response contains the last page of the results.\n\nFor more information, see [Pagination](https://developer.squareup.com/docs/build-basics/common-api-patterns/pagination)."
+        },
+        "limit": {
+          "type": "integer",
+          "description": "The upper limit on the number of subscriptions to return\nin a paged response.",
+          "minimum": 1
+        },
+        "query": {
+          "$ref": "#/components/schemas/SearchSubscriptionsQuery",
+          "description": "A subscription query consisting of specified filtering conditions.\n\nIf this `query` field is unspecified, the `SearchSubscriptions` call will return all subscriptions."
+        },
+        "include": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "An option to include related information in the response. \n\nThe supported values are: \n\n- `actions`: to include scheduled actions on the targeted subscriptions.",
+          "x-release-status": "BETA"
+        }
+      }
+    },
+    "#/components/schemas/SearchSubscriptionsResponse": {
+      "type": "object",
+      "description": "Defines output parameters in a response from the\n[SearchSubscriptions](api-endpoint:Subscriptions-SearchSubscriptions) endpoint.",
+      "x-release-status": "PUBLIC",
+      "properties": {
+        "errors": {
+          "type": "array",
+          "items": {
+            "$ref": "#/components/schemas/Error"
+          },
+          "description": "Errors encountered during the request."
+        },
+        "subscriptions": {
+          "type": "array",
+          "items": {
+            "$ref": "#/components/schemas/Subscription"
+          },
+          "description": "The subscriptions matching the specified query expressions."
+        },
+        "cursor": {
+          "type": "string",
+          "description": "When the total number of resulting subscription exceeds the limit of a paged response, \nthe response includes a cursor for you to use in a subsequent request to fetch the next set of results.\nIf the cursor is unset, the response contains the last page of the results.\n\nFor more information, see [Pagination](https://developer.squareup.com/docs/build-basics/common-api-patterns/pagination)."
+        }
+      }
+    },
+    "#/components/schemas/Error": {
+      "type": "object",
+      "description": "Represents an error encountered during a request to the Connect API.\n\nSee [Handling errors](https://developer.squareup.com/docs/build-basics/handling-errors) for more information.",
+      "x-release-status": "PUBLIC",
+      "required": [
+        "category",
+        "code"
+      ],
+      "properties": {
+        "category": {
+          "$ref": "#/components/schemas/ErrorCategory",
+          "description": "The high-level category for the error.\nSee [ErrorCategory](#type-errorcategory) for possible values"
+        },
+        "code": {
+          "$ref": "#/components/schemas/ErrorCode",
+          "description": "The specific code of the error.\nSee [ErrorCode](#type-errorcode) for possible values"
+        },
+        "detail": {
+          "type": "string",
+          "description": "A human-readable description of the error for debugging purposes."
+        },
+        "field": {
+          "type": "string",
+          "description": "The name of the field provided in the original request (if any) that\nthe error pertains to."
+        }
+      }
+    },
+    "#/components/schemas/Subscription": {
+      "type": "object",
+      "description": "Represents a subscription purchased by a customer.\n\nFor more information, see\n[Manage Subscriptions](https://developer.squareup.com/docs/subscriptions-api/manage-subscriptions).",
+      "x-release-status": "PUBLIC",
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "The Square-assigned ID of the subscription.",
+          "maxLength": 255,
+          "readOnly": true
+        },
+        "location_id": {
+          "type": "string",
+          "description": "The ID of the location associated with the subscription.",
+          "readOnly": true
+        },
+        "plan_variation_id": {
+          "type": "string",
+          "description": "The ID of the subscribed-to [subscription plan variation](entity:CatalogSubscriptionPlanVariation).",
+          "readOnly": true
+        },
+        "customer_id": {
+          "type": "string",
+          "description": "The ID of the subscribing [customer](entity:Customer) profile.",
+          "readOnly": true
+        },
+        "start_date": {
+          "type": "string",
+          "description": "The `YYYY-MM-DD`-formatted date (for example, 2013-01-15) to start the subscription.",
+          "readOnly": true
+        },
+        "canceled_date": {
+          "type": "string",
+          "description": "The `YYYY-MM-DD`-formatted date (for example, 2013-01-15) to cancel the subscription, \nwhen the subscription status changes to `CANCELED` and the subscription billing stops.\n\nIf this field is not set, the subscription ends according its subscription plan.\n\nThis field cannot be updated, other than being cleared.",
+          "nullable": true
+        },
+        "charged_through_date": {
+          "type": "string",
+          "description": "The `YYYY-MM-DD`-formatted date up to when the subscriber is invoiced for the\nsubscription.\n\nAfter the invoice is sent for a given billing period,\nthis date will be the last day of the billing period.\nFor example,\nsuppose for the month of May a subscriber gets an invoice\n(or charged the card) on May 1. For the monthly billing scenario,\nthis date is then set to May 31.",
+          "readOnly": true
+        },
+        "status": {
+          "$ref": "#/components/schemas/SubscriptionStatus",
+          "description": "The current status of the subscription.\nSee [SubscriptionStatus](#type-subscriptionstatus) for possible values",
+          "readOnly": true
+        },
+        "tax_percentage": {
+          "type": "string",
+          "description": "The tax amount applied when billing the subscription. The\npercentage is expressed in decimal form, using a `'.'` as the decimal\nseparator and without a `'%'` sign. For example, a value of `7.5`\ncorresponds to 7.5%.",
+          "nullable": true
+        },
+        "invoice_ids": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "The IDs of the [invoices](entity:Invoice) created for the\nsubscription, listed in order when the invoices were created\n(newest invoices appear first).",
+          "readOnly": true
+        },
+        "price_override_money": {
+          "$ref": "#/components/schemas/Money",
+          "description": "A custom price which overrides the cost of a subscription plan variation with `STATIC` pricing.\nThis field does not affect itemized subscriptions with `RELATIVE` pricing. Instead, \nyou should edit the Subscription's [order template](https://developer.squareup.com/docs/subscriptions-api/manage-subscriptions#phases-and-order-templates).",
+          "nullable": true
+        },
+        "version": {
+          "type": "integer",
+          "description": "The version of the object. When updating an object, the version\nsupplied must match the version in the database, otherwise the write will\nbe rejected as conflicting.",
+          "format": "int64"
+        },
+        "created_at": {
+          "type": "string",
+          "description": "The timestamp when the subscription was created, in RFC 3339 format.",
+          "readOnly": true
+        },
+        "card_id": {
+          "type": "string",
+          "description": "The ID of the [subscriber's](entity:Customer) [card](entity:Card)\nused to charge for the subscription.",
+          "nullable": true
+        },
+        "timezone": {
+          "type": "string",
+          "description": "Timezone that will be used in date calculations for the subscription.\nDefaults to the timezone of the location based on `location_id`.\nFormat: the IANA Timezone Database identifier for the location timezone (for example, `America/Los_Angeles`).",
+          "readOnly": true
+        },
+        "source": {
+          "$ref": "#/components/schemas/SubscriptionSource",
+          "description": "The origination details of the subscription.",
+          "x-release-status": "BETA",
+          "nullable": true
+        },
+        "actions": {
+          "type": "array",
+          "items": {
+            "$ref": "#/components/schemas/SubscriptionAction"
+          },
+          "description": "The list of scheduled actions on this subscription. It is set only in the response from  \n[RetrieveSubscription](api-endpoint:Subscriptions-RetrieveSubscription) with the query parameter\nof `include=actions` or from \n[SearchSubscriptions](api-endpoint:Subscriptions-SearchSubscriptions) with the input parameter \nof `include:[\"actions\"]`.",
+          "x-release-status": "BETA",
+          "nullable": true
+        },
+        "monthly_billing_anchor_date": {
+          "type": "integer",
+          "description": "The day of the month on which the subscription will issue invoices and publish orders.",
+          "readOnly": true,
+          "x-release-status": "BETA"
+        },
+        "phases": {
+          "type": "array",
+          "items": {
+            "$ref": "#/components/schemas/Phase"
+          },
+          "description": "array of phases for this subscription",
+          "readOnly": true
+        },
+        "completed_date": {
+          "type": "string",
+          "description": "The `YYYY-MM-DD`-formatted date when the subscription enters a terminal state.",
+          "x-release-status": "BETA",
+          "nullable": true
+        }
+      }
+    },
+    "#/components/schemas/Money": {
+      "type": "object",
+      "description": "Represents an amount of money. `Money` fields can be signed or unsigned.\nFields that do not explicitly define whether they are signed or unsigned are\nconsidered unsigned and can only hold positive amounts. For signed fields, the\nsign of the value indicates the purpose of the money transfer. See\n[Working with Monetary Amounts](https://developer.squareup.com/docs/build-basics/working-with-monetary-amounts)\nfor more information.",
+      "x-release-status": "PUBLIC",
+      "properties": {
+        "amount": {
+          "type": "integer",
+          "description": "The amount of money, in the smallest denomination of the currency\nindicated by `currency`. For example, when `currency` is `USD`, `amount` is\nin cents. Monetary amounts can be positive or negative. See the specific\nfield description to determine the meaning of the sign in a particular case.",
+          "format": "int64",
+          "nullable": true
+        },
+        "currency": {
+          "$ref": "#/components/schemas/Currency",
+          "description": "The type of currency, in __ISO 4217 format__. For example, the currency\ncode for US dollars is `USD`.\n\nSee [Currency](entity:Currency) for possible values.\nSee [Currency](#type-currency) for possible values",
+          "nullable": true
+        }
+      }
+    }
+  }
+}

@@ -1,0 +1,286 @@
+{
+  "operations": {
+    "GET /v2/locations": {
+      "tags": [
+        "Locations"
+      ],
+      "summary": "ListLocations",
+      "operationId": "ListLocations",
+      "description": "Provides details about all of the seller's [locations](https://developer.squareup.com/docs/locations-api),\nincluding those with an inactive status. Locations are listed alphabetically by `name`.",
+      "x-release-status": "PUBLIC",
+      "x-unitTests": [
+        {
+          "expectedResponse": {
+            "headers": {},
+            "statusCode": "200",
+            "x-allowExtraHeaders": true,
+            "x-arrayCheckCount": false,
+            "x-arrayOrderedMatching": false,
+            "x-bodyMatchMode": "NONE",
+            "x-matchResponseSchema": true
+          },
+          "request": {
+            "method": "GET",
+            "uri": "/v2/locations"
+          },
+          "x-testEnabled": true,
+          "x-testName": "ListLocations",
+          "x-testShouldPass": true
+        }
+      ],
+      "security": [
+        {
+          "oauth2": [
+            "MERCHANT_PROFILE_READ"
+          ]
+        }
+      ],
+      "parameters": [],
+      "responses": {
+        "200": {
+          "description": "Success",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ListLocationsResponse"
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "references": {
+    "#/components/schemas/ListLocationsResponse": {
+      "type": "object",
+      "description": "Defines the fields that are included in the response body of a request\nto the [ListLocations](api-endpoint:Locations-ListLocations) endpoint.\n\nEither `errors` or `locations` is present in a given response (never both).",
+      "x-release-status": "PUBLIC",
+      "properties": {
+        "errors": {
+          "type": "array",
+          "items": {
+            "$ref": "#/components/schemas/Error"
+          },
+          "description": "Any errors that occurred during the request."
+        },
+        "locations": {
+          "type": "array",
+          "items": {
+            "$ref": "#/components/schemas/Location"
+          },
+          "description": "The business locations."
+        }
+      }
+    },
+    "#/components/schemas/Error": {
+      "type": "object",
+      "description": "Represents an error encountered during a request to the Connect API.\n\nSee [Handling errors](https://developer.squareup.com/docs/build-basics/handling-errors) for more information.",
+      "x-release-status": "PUBLIC",
+      "required": [
+        "category",
+        "code"
+      ],
+      "properties": {
+        "category": {
+          "$ref": "#/components/schemas/ErrorCategory",
+          "description": "The high-level category for the error.\nSee [ErrorCategory](#type-errorcategory) for possible values"
+        },
+        "code": {
+          "$ref": "#/components/schemas/ErrorCode",
+          "description": "The specific code of the error.\nSee [ErrorCode](#type-errorcode) for possible values"
+        },
+        "detail": {
+          "type": "string",
+          "description": "A human-readable description of the error for debugging purposes."
+        },
+        "field": {
+          "type": "string",
+          "description": "The name of the field provided in the original request (if any) that\nthe error pertains to."
+        }
+      }
+    },
+    "#/components/schemas/Location": {
+      "type": "object",
+      "description": "Represents one of a business' [locations](https://developer.squareup.com/docs/locations-api).",
+      "x-release-status": "PUBLIC",
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "A short generated string of letters and numbers that uniquely identifies this location instance.",
+          "maxLength": 32,
+          "readOnly": true
+        },
+        "name": {
+          "type": "string",
+          "description": "The name of the location.\nThis information appears in the Seller Dashboard as the nickname.\nA location name must be unique within a seller account.",
+          "maxLength": 255,
+          "nullable": true
+        },
+        "address": {
+          "$ref": "#/components/schemas/Address",
+          "description": "The physical address of the location.",
+          "nullable": true
+        },
+        "timezone": {
+          "type": "string",
+          "description": "The [IANA time zone](https://www.iana.org/time-zones) identifier for\nthe time zone of the location. For example, `America/Los_Angeles`.",
+          "maxLength": 30,
+          "nullable": true
+        },
+        "capabilities": {
+          "type": "array",
+          "items": {
+            "$ref": "#/components/schemas/LocationCapability"
+          },
+          "description": "The Square features that are enabled for the location.\nSee [LocationCapability](entity:LocationCapability) for possible values.\nSee [LocationCapability](#type-locationcapability) for possible values",
+          "readOnly": true
+        },
+        "status": {
+          "$ref": "#/components/schemas/LocationStatus",
+          "description": "The status of the location.\nSee [LocationStatus](#type-locationstatus) for possible values",
+          "nullable": true
+        },
+        "created_at": {
+          "type": "string",
+          "description": "The time when the location was created, in RFC 3339 format.\nFor more information, see [Working with Dates](https://developer.squareup.com/docs/build-basics/working-with-dates).",
+          "minLength": 20,
+          "maxLength": 25,
+          "readOnly": true
+        },
+        "merchant_id": {
+          "type": "string",
+          "description": "The ID of the merchant that owns the location.",
+          "maxLength": 32,
+          "readOnly": true
+        },
+        "country": {
+          "$ref": "#/components/schemas/Country",
+          "description": "The country of the location, in the two-letter format of ISO 3166. For example, `US` or `JP`.\n\nSee [Country](entity:Country) for possible values.\nSee [Country](#type-country) for possible values",
+          "readOnly": true
+        },
+        "language_code": {
+          "type": "string",
+          "description": "The language associated with the location, in\n[BCP 47 format](https://tools.ietf.org/html/bcp47#appendix-A).\nFor more information, see [Language Preferences](https://developer.squareup.com/docs/build-basics/general-considerations/language-preferences).",
+          "minLength": 2,
+          "maxLength": 5,
+          "nullable": true
+        },
+        "currency": {
+          "$ref": "#/components/schemas/Currency",
+          "description": "The currency used for all transactions at this location,\nin ISO 4217 format. For example, the currency code for US dollars is `USD`.\nSee [Currency](entity:Currency) for possible values.\nSee [Currency](#type-currency) for possible values",
+          "readOnly": true
+        },
+        "phone_number": {
+          "type": "string",
+          "description": "The phone number of the location. For example, `+1 855-700-6000`.",
+          "maxLength": 17,
+          "nullable": true
+        },
+        "business_name": {
+          "type": "string",
+          "description": "The name of the location's overall business. This name is present on receipts and other customer-facing branding, and can be changed no more than three times in a twelve-month period.",
+          "maxLength": 255,
+          "nullable": true
+        },
+        "type": {
+          "$ref": "#/components/schemas/LocationType",
+          "description": "The type of the location.\nSee [LocationType](#type-locationtype) for possible values",
+          "nullable": true
+        },
+        "website_url": {
+          "type": "string",
+          "description": "The website URL of the location.  For example, `https://squareup.com`.",
+          "maxLength": 255,
+          "nullable": true
+        },
+        "business_hours": {
+          "$ref": "#/components/schemas/BusinessHours",
+          "description": "The hours of operation for the location.",
+          "nullable": true
+        },
+        "business_email": {
+          "type": "string",
+          "description": "The email address of the location. This can be unique to the location and is not always the email address for the business owner or administrator.",
+          "maxLength": 255,
+          "nullable": true
+        },
+        "description": {
+          "type": "string",
+          "description": "The description of the location. For example, `Main Street location`.",
+          "maxLength": 1024,
+          "nullable": true
+        },
+        "twitter_username": {
+          "type": "string",
+          "description": "The Twitter username of the location without the '@' symbol. For example, `Square`.",
+          "minLength": 1,
+          "maxLength": 15,
+          "nullable": true
+        },
+        "instagram_username": {
+          "type": "string",
+          "description": "The Instagram username of the location without the '@' symbol. For example, `square`.",
+          "minLength": 1,
+          "maxLength": 30,
+          "nullable": true
+        },
+        "facebook_url": {
+          "type": "string",
+          "description": "The Facebook profile URL of the location. The URL should begin with 'facebook.com/'. For example, `https://www.facebook.com/square`.",
+          "maxLength": 255,
+          "nullable": true
+        },
+        "coordinates": {
+          "$ref": "#/components/schemas/Coordinates",
+          "description": "The physical coordinates (latitude and longitude) of the location.",
+          "nullable": true
+        },
+        "logo_url": {
+          "type": "string",
+          "description": "The URL of the logo image for the location. When configured in the Seller\nDashboard (Receipts section), the logo appears on transactions (such as receipts and invoices) that Square generates on behalf of the seller.\nThis image should have a roughly square (1:1) aspect ratio and should be at least 200x200 pixels.",
+          "maxLength": 255,
+          "readOnly": true
+        },
+        "pos_background_url": {
+          "type": "string",
+          "description": "The URL of the Point of Sale background image for the location.",
+          "maxLength": 255,
+          "readOnly": true
+        },
+        "mcc": {
+          "type": "string",
+          "description": "A four-digit number that describes the kind of goods or services sold at the location.\nThe [merchant category code (MCC)](https://developer.squareup.com/docs/locations-api#initialize-a-merchant-category-code) of the location as standardized by ISO 18245.\nFor example, `5045`, for a location that sells computer goods and software.",
+          "minLength": 4,
+          "maxLength": 4,
+          "x-release-status": "BETA",
+          "nullable": true
+        },
+        "full_format_logo_url": {
+          "type": "string",
+          "description": "The URL of a full-format logo image for the location. When configured in the Seller\nDashboard (Receipts section), the logo appears on transactions (such as receipts and invoices) that Square generates on behalf of the seller.\nThis image can be wider than it is tall and should be at least 1280x648 pixels.",
+          "readOnly": true
+        },
+        "tax_ids": {
+          "$ref": "#/components/schemas/TaxIds",
+          "description": "The tax IDs for this location.",
+          "readOnly": true,
+          "x-release-status": "BETA"
+        },
+        "custom_receipt_text": {
+          "type": "string",
+          "description": "The custom text that appears on receipts issued for this location.\nThis text can also be configured in the Seller Dashboard (Receipts section).",
+          "maxLength": 1000,
+          "x-release-status": "BETA",
+          "nullable": true
+        },
+        "return_policy": {
+          "type": "string",
+          "description": "The return policy that appears on receipts issued for this location.\nThis text can also be configured in the Seller Dashboard (Receipts section).",
+          "maxLength": 1000,
+          "x-release-status": "BETA",
+          "nullable": true
+        }
+      }
+    }
+  }
+}

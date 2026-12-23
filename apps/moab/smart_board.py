@@ -69,7 +69,7 @@ def generation_policy(user, *, assisted=None):
 @require_http_methods(["GET", "POST"])
 def editor(request):
     tenant = tenancy.deployment_tenant()
-    if not access.is_tenant_operator(request.user, tenant):
+    if not access.is_owner(request.user, tenant):
         raise PermissionDenied
     versions = tenancy.setting_versions(tenant, tenancy.SMART_BOARD_POLICY)
     error = None
@@ -274,7 +274,7 @@ def _save_lang(request, tenant):
 @require_POST
 def delete_revision(request, version):
     tenant = tenancy.deployment_tenant()
-    if not access.is_tenant_operator(request.user, tenant) or version < 2:
+    if not access.is_owner(request.user, tenant) or version < 2:
         raise PermissionDenied
     # The policy row and its audit live on the Agora database. The cached
     # selection lives on moab_app, so it is written after this transaction

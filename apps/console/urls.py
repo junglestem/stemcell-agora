@@ -21,7 +21,6 @@ urlpatterns = [
     path("organizations/companies/<uuid:node_id>/", views.company, name="company"),
     path("organizations/companies/<uuid:node_id>/theme/", views.company_theme, name="company_theme"),
     path("organizations/companies/<uuid:node_id>/logo/", views.company_logo_upload, name="company_logo_upload"),
-    path("organizations/companies/<uuid:node_id>/logo/derive/", views.company_logo_derive, name="company_logo_derive"),
     path("organizations/companies/<uuid:node_id>/logo/save/", views.company_logo_save, name="company_logo_save"),
     path("organizations/companies/<uuid:node_id>/logo/remove/", views.company_logo_remove, name="company_logo_remove"),
     path("tenant-logo/", views.tenant_logo_file, name="tenant_logo_file"),

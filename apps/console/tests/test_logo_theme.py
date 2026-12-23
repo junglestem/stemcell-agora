@@ -93,7 +93,7 @@ class LogoThemeTests(TestCase):
         self.assertNotIn("Acme Logo", settings)
         self.assertNotIn('value="logo"', settings)
 
-    def test_a_primary_only_save_requires_a_saved_logo(self):
+    def test_save_derives_primary_from_the_logo_even_if_a_primary_is_sent(self):
         refused = self.olive.post(self.record + "logo/save/", json.dumps({"primary": "#226622"}), content_type="application/json")
         self.assertEqual(refused.status_code, 400)
         self.assertEqual(refused.json()["error"], "Upload a logo before saving its theme.")
@@ -101,13 +101,13 @@ class LogoThemeTests(TestCase):
         self.assertFalse(TenantLogo.objects.filter(tenant=self.w.acme).exists())
         self.assertNotIn("Acme Logo", self.olive.get("/settings/").content.decode())
 
-        self._save_logo("#226622", (46, 140, 30, 255))
+        self._save_logo((46, 140, 30, 255))
         before = tenancy.tenant_logo(self.w.acme)
         adjusted = self.olive.post(self.record + "logo/save/", json.dumps({"primary": "#2244cc"}), content_type="application/json")
         self.assertEqual(adjusted.status_code, 200, adjusted.content)
         self.assertEqual(adjusted.json()["logo"], before)
         self.assertEqual(tenancy.tenant_logo(self.w.acme), before)
-        self.assertEqual(LogoTheme.objects.get(tenant=self.w.acme).primary, "#2244cc")
+        self.assertEqual(LogoTheme.objects.get(tenant=self.w.acme).primary, "#2e8c1e")
         self.assertEqual(TenantLogo.objects.filter(tenant=self.w.acme).count(), 1)
 
     def test_save_lists_the_tenant_theme_and_another_tenant_does_not_see_it(self):
@@ -155,7 +155,7 @@ class LogoThemeTests(TestCase):
         again = self.olive.post(self.record + "logo/save/", json.dumps({"primary": "#2244cc"}), content_type="application/json")
         self.assertEqual(again.status_code, 200, again.content)
         self.assertEqual(LogoTheme.objects.filter(tenant=self.w.acme).count(), 1)
-        self.assertEqual(LogoTheme.objects.get(tenant=self.w.acme).primary, "#2244cc")
+        self.assertEqual(LogoTheme.objects.get(tenant=self.w.acme).primary, "#2e8c1e")
 
         removed = self.olive.post(self.record + "logo/remove/")
         self.assertEqual(removed.status_code, 200)
@@ -163,24 +163,26 @@ class LogoThemeTests(TestCase):
         self.assertTrue(LogoTheme.objects.filter(tenant=globex).exists())
         self.assertNotIn("Acme Logo", self.olive.get("/settings/").content.decode())
 
-    def test_a_gray_adjustment_does_not_replace_a_saved_theme(self):
-        self._save_logo("#226622", (46, 140, 30, 255))
-        adjusted = self.olive.post(self.record + "logo/derive/", json.dumps({"primary": "#777777"}), content_type="application/json")
-        self.assertEqual(adjusted.status_code, 400)
-        self.assertIn("too close to gray", adjusted.json()["error"])
-        self.assertEqual(LogoTheme.objects.get(tenant=self.w.acme).primary, "#226622")
-        refused = self.olive.post(self.record + "logo/save/", json.dumps({"primary": "#777777"}), content_type="application/json")
+    def test_a_gray_file_does_not_replace_a_saved_theme(self):
+        self._save_logo((46, 140, 30, 255))
+        refused = self.olive.post(
+            self.record + "logo/save/",
+            {"primary": "#777777", "file": SimpleUploadedFile("gray.png", png((140, 140, 140, 255)))},
+        )
         self.assertEqual(refused.status_code, 400)
-        self.assertEqual(LogoTheme.objects.get(tenant=self.w.acme).primary, "#226622")
+        self.assertEqual(LogoTheme.objects.get(tenant=self.w.acme).primary, "#2e8c1e")
+        ignored = self.olive.post(self.record + "logo/save/", json.dumps({"primary": "#777777"}), content_type="application/json")
+        self.assertEqual(ignored.status_code, 200, ignored.content)
+        self.assertEqual(LogoTheme.objects.get(tenant=self.w.acme).primary, "#2e8c1e")
 
     def test_logo_is_not_a_personal_preference(self):
         before = self.olive.post("/settings/moab/preferences", json.dumps({"values": {"display_theme": "logo", "theme": "dark"}}), content_type="application/json")
         self.assertEqual(before.json()["preferences"].get("theme"), "dark")
         self.assertNotIn("display_theme", before.json()["preferences"])
 
-    def _save_logo(self, primary, pixel, name="logo.png"):
+    def _save_logo(self, pixel, name="logo.png"):
         payload = png(pixel)
-        saved = self.olive.post(self.record + "logo/save/", {"primary": primary, "file": SimpleUploadedFile(name, payload)})
+        saved = self.olive.post(self.record + "logo/save/", {"primary": "#2244cc", "file": SimpleUploadedFile(name, payload)})
         self.assertEqual(saved.status_code, 200, saved.content)
         logo = tenancy.tenant_logo(self.w.acme)
         self.assertEqual(saved.json()["logo"], logo)
@@ -195,13 +197,9 @@ class LogoThemeTests(TestCase):
         self.assertEqual(self.olive.get("/tenant-logo/").status_code, 404)
         self.assertIsNone(tenancy.tenant_logo(self.w.acme))
 
-        adjusted = self.olive.post(self.record + "logo/derive/", json.dumps({"primary": "#2244cc"}), content_type="application/json")
-        self.assertEqual(adjusted.status_code, 200, adjusted.content)
-        self.assertEqual(TenantLogo.objects.count(), 0)
-
-        stored = self._save_logo("#2244cc", (46, 140, 30, 255), "green.png")
+        stored = self._save_logo((46, 140, 30, 255), "green.png")
         self.assertEqual(TenantLogo.objects.get(tenant=self.w.acme).content, stored)
-        self.assertEqual(LogoTheme.objects.get(tenant=self.w.acme).primary, "#2244cc")
+        self.assertEqual(LogoTheme.objects.get(tenant=self.w.acme).primary, "#2e8c1e")
         first = tenancy.tenant_logo(self.w.acme)
         self.assertTrue(first.startswith("/tenant-logo/?v="))
         image = self.olive.get(first)
@@ -210,9 +208,10 @@ class LogoThemeTests(TestCase):
         self.assertEqual(image.content, stored)
         page = self.olive.get(self.record).content.decode()
         self.assertIn("Remove light-mode logo", page)
-        self.assertIn('value="#2244cc"', page)
+        self.assertNotIn("Palette primary", page)
+        self.assertNotIn('id="logo-primary"', page)
 
-        replaced = self._save_logo("#3366aa", (20, 80, 180, 255), "blue.png")
+        replaced = self._save_logo((20, 80, 180, 255), "blue.png")
         self.assertEqual(TenantLogo.objects.filter(tenant=self.w.acme).count(), 1)
         self.assertEqual(bytes(TenantLogo.objects.get(tenant=self.w.acme).content), replaced)
         self.assertNotEqual(tenancy.tenant_logo(self.w.acme), first)
@@ -220,7 +219,8 @@ class LogoThemeTests(TestCase):
 
         globex, _, _ = self.w.second_tenant()
         other = png((255, 0, 170, 255))
-        core.save_generated_logo(globex, "#ff00aa", {"accent": "oklch(40% 0.2 330)"}, {"accent": "oklch(80% 0.1 330)"}, other)
+        derived = core.derive_logo(other)
+        core.save_generated_logo(globex, derived["primary_hex"], derived["light"], derived["dark"], other)
         self.assertNotEqual(tenancy.tenant_logo(globex), tenancy.tenant_logo(self.w.acme))
         served = self.olive.get("/tenant-logo/").content
         self.assertEqual(served, replaced)
@@ -231,7 +231,7 @@ class LogoThemeTests(TestCase):
         self.assertEqual(kept.status_code, 200, kept.content)
         self.assertEqual(kept.json()["logo"], current)
         self.assertEqual(tenancy.tenant_logo(self.w.acme), current)
-        self.assertEqual(LogoTheme.objects.get(tenant=self.w.acme).primary, "#115533")
+        self.assertEqual(LogoTheme.objects.get(tenant=self.w.acme).primary, "#1450b4")
         self.assertEqual(bytes(TenantLogo.objects.get(tenant=self.w.acme).content), replaced)
 
         refused = self.olive.post(
@@ -239,7 +239,7 @@ class LogoThemeTests(TestCase):
             {"primary": "#226622", "file": SimpleUploadedFile("gray.png", png((140, 140, 140, 255)))},
         )
         self.assertEqual(refused.status_code, 400)
-        self.assertEqual(LogoTheme.objects.get(tenant=self.w.acme).primary, "#115533")
+        self.assertEqual(LogoTheme.objects.get(tenant=self.w.acme).primary, "#1450b4")
         self.assertEqual(bytes(TenantLogo.objects.get(tenant=self.w.acme).content), replaced)
 
         removed = self.olive.post(self.record + "logo/remove/")
@@ -275,11 +275,11 @@ class LogoThemeTests(TestCase):
                 cursor.execute(sql.SQL("GRANT USAGE ON SEQUENCE public.{} TO agora_app").format(sql.Identifier(sequence)))
             cursor.execute("SAVEPOINT runtime_role")
             try:
-                from apps.console.logo_theme import remove, save_primary
+                from apps.console.logo_theme import remove, save_logo
 
                 cursor.execute("SET ROLE agora_app")
                 self.assertEqual(shell_logo(None)["logo_theme_label"], "")
-                save_primary(self.w.acme, "#226622", png((46, 140, 30, 255)))
+                save_logo(self.w.acme, png((46, 140, 30, 255)))
                 rendered = shell_logo(None)
                 self.assertEqual(rendered["logo_theme_label"], "Acme Logo")
                 self.assertIn('data-logo-palette="1"', rendered["logo_theme_css"])
@@ -295,6 +295,74 @@ class LogoThemeTests(TestCase):
             except Exception:
                 cursor.execute("ROLLBACK TO SAVEPOINT runtime_role")
                 raise
+
+    def test_slot_saves_derive_the_light_logo_and_fall_back_to_dark(self):
+        white = png((255, 255, 255, 255))
+        blue = png((20, 80, 180, 255))
+        green = png((46, 140, 30, 255))
+        neutral = self.olive.post(self.record, {
+            "light": SimpleUploadedFile("white.png", white), "primary": "#ff00aa",
+        })
+        self.assertEqual(neutral.status_code, 200)
+        self.assertFalse(LogoTheme.objects.filter(tenant=self.w.acme).exists())
+        self.assertNotContains(neutral, "Palette primary")
+        both = self.olive.post(self.record, {
+            "light": SimpleUploadedFile("green.png", green),
+            "dark": SimpleUploadedFile("blue.png", blue),
+        })
+        self.assertEqual(both.status_code, 200)
+        self.assertEqual(LogoTheme.objects.get(tenant=self.w.acme).primary, "#2e8c1e")
+        self.assertNotContains(both, "Palette primary")
+        dark_only = self.olive.post(self.record, {"remove": "light"})
+        self.assertEqual(dark_only.status_code, 200)
+        self.assertEqual(LogoTheme.objects.get(tenant=self.w.acme).primary, "#1450b4")
+        kept = self.olive.post(self.record, {"light": SimpleUploadedFile("white.png", white)})
+        self.assertEqual(kept.status_code, 200)
+        self.assertEqual(LogoTheme.objects.get(tenant=self.w.acme).primary, "#1450b4")
+        gone = self.olive.post(self.record, {"remove": "dark"})
+        self.assertEqual(gone.status_code, 200)
+        self.assertFalse(LogoTheme.objects.filter(tenant=self.w.acme).exists())
+        self.assertEqual(self.olive.get("/tenant-logo/?mode=light").content, white)
+
+    def test_saved_palettes_are_rewritten_from_the_stored_logo(self):
+        import importlib
+
+        from django.apps import apps as django_apps
+
+        derive_saved_palettes = importlib.import_module(
+            "apps.core.migrations.0007_derive_saved_logo_palettes"
+        ).derive_saved_palettes
+
+        TenantLogo.objects.create(tenant=self.w.acme, content=png((46, 140, 30, 255)), dark_content=b"")
+        LogoTheme.objects.create(
+            tenant=self.w.acme, primary="#2244cc",
+            light={"accent": "oklch(40% 0.1 140)", "logo-plate": "#000000"},
+            dark={"accent": "oklch(80% 0.1 140)", "logo-plate": "#000000"},
+        )
+        globex, _, _ = self.w.second_tenant()
+        TenantLogo.objects.create(tenant=globex, content=b"", dark_content=png((20, 80, 180, 255)))
+        LogoTheme.objects.create(
+            tenant=globex, primary="#ff00aa",
+            light={"accent": "x", "logo-plate": "#ffffff"},
+            dark={"accent": "y", "logo-plate": "#ffffff"},
+        )
+        bare, _, _ = self.w.second_tenant("initech", "ian@initech.example")
+        LogoTheme.objects.create(
+            tenant=bare, primary="#112233",
+            light={"logo-plate": "#000000"}, dark={"logo-plate": "#000000"},
+        )
+
+        class Schema:
+            class connection:
+                alias = "default"
+
+        derive_saved_palettes(django_apps, Schema())
+        self.assertEqual(LogoTheme.objects.get(tenant=self.w.acme).primary, "#2e8c1e")
+        globex_theme = LogoTheme.objects.get(tenant=globex)
+        self.assertEqual(globex_theme.primary, "#1450b4")
+        self.assertEqual(globex_theme.light["logo-plate"], "#ffffff")
+        self.assertFalse(LogoTheme.objects.filter(tenant=bare).exists())
+        self.assertTrue(TenantLogo.objects.filter(tenant=self.w.acme).exists())
 
 
 @skipUnless(find_spec("playwright") and which("google-chrome"), "Playwright and Chrome are required")
@@ -340,3 +408,123 @@ class LogoThemeBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
                     collapse.click()
             finally:
                 browser.close()
+
+    def _compare_rendered_pair(self, use_brand_logo):
+        """jungleSTEM and Logo share rendered Plaid geometry. A different logo changes color only."""
+        from pathlib import Path
+
+        from django.urls import reverse
+        from playwright.sync_api import expect, sync_playwright
+
+        world = testkit.World()
+        if use_brand_logo:
+            world.acme.name = "jungleSTEM"
+            world.acme.slug = "junglestem"
+            world.acme.save(update_fields=["name", "slug"])
+        self.client.force_login(world.olive)
+        session = self.client.cookies[settings.SESSION_COOKIE_NAME]
+        if use_brand_logo:
+            logo_bytes = (Path(__file__).resolve().parents[3] / "apps/core/static/core/img/junglestem-logo.png").read_bytes()
+            upload_name = "junglestem-logo.png"
+        else:
+            logo_bytes = png((20, 80, 180, 255))
+            upload_name = "blue.png"
+        record = f"{self.live_server_url}/organizations/companies/{world.acme_root.pk}/"
+        square = self.live_server_url + reverse("console:partner_integration_detail", args=["square"])
+        with sync_playwright() as playwright:
+            browser = playwright.chromium.launch(executable_path=which("google-chrome"), args=["--no-sandbox"])
+            try:
+                page = browser.new_page()
+                page.context.add_cookies([{"name": session.key, "value": session.value, "url": self.live_server_url}])
+                page.goto(record)
+                expect(page.get_by_text("Palette primary")).to_have_count(0)
+                page.locator('input[name="light"]').set_input_files({
+                    "name": upload_name, "mimeType": "image/png", "buffer": logo_bytes,
+                })
+                with page.expect_navigation():
+                    page.get_by_role("button", name="Save logos").click()
+                expect(page.locator('#tenant-theme option[value="logo"]')).to_have_count(1)
+                expect(page.get_by_text("Palette primary")).to_have_count(0)
+
+                def measure():
+                    page.goto(square)
+                    expect(page.locator("#partner-integration-detail .abos-dropdown-trigger")).to_be_visible()
+                    page.evaluate("() => document.fonts.ready.then(() => undefined)")
+                    return {
+                        mode: page.evaluate(
+                            """(mode) => {
+                              window.AgoraTheme.set(mode);
+                              const input = document.querySelector('#partner-integration-detail input[type="password"]');
+                              const dropdown = document.querySelector('select[name="department"]').closest("abos-dropdown").querySelector(".abos-dropdown-trigger");
+                              const save = document.querySelector('button[form="configure-square"]');
+                              const card = document.querySelector("#partner-integration-detail .list-card");
+                              const shape = (element) => {
+                                const style = getComputedStyle(element);
+                                const box = element.getBoundingClientRect();
+                                return [box.width, box.height, ...[
+                                  "borderTopLeftRadius", "borderTopWidth", "borderTopStyle", "outlineStyle", "outlineWidth",
+                                  "outlineOffset", "padding", "fontFamily", "fontSize", "fontWeight", "boxShadow",
+                                ].map(name => style[name])];
+                              };
+                              const resting = [input, dropdown, save, card].map(shape);
+                              const fieldInk = getComputedStyle(input).borderTopColor;
+                              input.focus();
+                              const inputFocus = shape(input);
+                              const ink = getComputedStyle(input).borderTopColor;
+                              dropdown.focus();
+                              return {
+                                shapes: [...resting, inputFocus, shape(dropdown)],
+                                ink, fieldInk,
+                                labelFontSize: getComputedStyle(dropdown.closest("label")).fontSize,
+                                font: getComputedStyle(document.body).fontFamily,
+                                dropdownInk: getComputedStyle(dropdown).borderTopColor,
+                                fill: getComputedStyle(save).backgroundColor,
+                              };
+                            }""",
+                            mode,
+                        )
+                        for mode in ("light", "dark")
+                    }
+
+                stock = measure()
+                page.goto(record)
+                page.locator("#tenant-theme").select_option("logo")
+                with page.expect_navigation():
+                    page.get_by_role("button", name="Save theme").click()
+                expect(page.locator("html")).to_have_attribute("data-palette", "junglestem")
+                expect(page.locator("html")).to_have_attribute("data-logo-palette", "1")
+                logo_measured = measure()
+                for mode in ("light", "dark"):
+                    with self.subTest(mode=mode, brand=use_brand_logo):
+                        self.assertEqual(logo_measured[mode]["shapes"], stock[mode]["shapes"])
+                        for property_name in ("ink", "fieldInk", "dropdownInk", "font", "labelFontSize"):
+                            self.assertEqual(logo_measured[mode][property_name], stock[mode][property_name])
+                        self.assertEqual(stock[mode]["labelFontSize"], "14px")
+                        self.assertIn("Inter", stock[mode]["font"])
+                        if mode == "light":
+                            self.assertEqual(stock[mode]["fieldInk"], "rgb(201, 196, 184)")
+                            self.assertEqual(stock[mode]["ink"], "rgb(24, 24, 25)")
+                            self.assertEqual(stock[mode]["dropdownInk"], "rgb(24, 24, 25)")
+                        else:
+                            self.assertEqual(stock[mode]["fieldInk"], "rgb(102, 102, 101)")
+                            self.assertEqual(stock[mode]["ink"], "rgb(248, 246, 240)")
+                        input_shape, dropdown, save, _, input_focus, dropdown_focus = stock[mode]["shapes"]
+                        self.assertEqual(input_shape[1:4], [48, "6px", "1px"])
+                        self.assertEqual(dropdown[1:4], [48, "12px", "2px"])
+                        self.assertEqual(save[1:3], [40, "6px"])
+                        self.assertEqual(input_focus[3:6], ["2px", "solid", "none"])
+                        self.assertEqual(dropdown_focus[1:4], [48, "12px", "2px"])
+                        if not use_brand_logo:
+                            self.assertNotEqual(logo_measured[mode]["fill"], stock[mode]["fill"])
+            finally:
+                browser.close()
+        self.assertEqual(
+            LogoTheme.objects.get(tenant=world.acme).primary,
+            "#8dc63f" if use_brand_logo else "#1450b4",
+        )
+
+    def test_junglestem_logo_shares_rendered_plaid_shapes(self):
+        self._compare_rendered_pair(use_brand_logo=True)
+
+    def test_blue_logo_changes_rendered_color_only(self):
+        self._compare_rendered_pair(use_brand_logo=False)

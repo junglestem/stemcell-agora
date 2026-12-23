@@ -82,7 +82,7 @@ _NAV_SECTION = {
     "grant_add": "people", "grant_revoke": "people", "member_remove": "people", "account_state": "people",
     "sites": "sites", "observe_sites": "sites", "site_create": "sites", "customer_site_create": "sites", "site_retire": "sites",
     "companies": "companies", "company": "companies", "company_create": "companies", "company_retire": "companies",
-    "company_logo_upload": "companies", "company_logo_derive": "companies", "company_logo_save": "companies",
+    "company_logo_upload": "companies", "company_logo_save": "companies",
     "company_logo_remove": "companies",
     "units": "units", "unit_create": "units", "unit_edit": "units", "unit_active": "units", "units_seed": "units",
     "container_create": "units", "container_edit": "units", "container_active": "units", "pattern_edit": "units", "pattern_delete": "units",
@@ -370,12 +370,7 @@ def company(request, node_id):
     node = _tenant_company(request, node_id)
     error = ""
     advisory = ""
-    if request.method == "POST" and "primary" in request.POST:
-        try:
-            logo_theme.save_primary(request.tenant, request.POST["primary"])
-        except (LogoImageError, NoUsableColor) as exc:
-            error = str(exc)
-    elif request.method == "POST":
+    if request.method == "POST":
         changes = {}
         for mode in ("light", "dark"):
             upload = request.FILES.get(mode)
@@ -390,12 +385,9 @@ def company(request, node_id):
                     advisory = f"The supplied logo may be hard to read in {' and '.join(modes)} mode."
             except LogoImageError as exc:
                 error = str(exc)
-    row = logo_theme.saved(request.tenant)
     return render(request, "console/company.html", base_context(
         request, company=node, variants=tenancy.tenant_logo_variants(request.tenant).items(),
         logo_error=error, logo_advisory=advisory,
-        saved=row is not None,
-        primary_hex=row["primary"] if row else "",
         theme_choices=logo_theme.choices(request.tenant),
     ))
 
@@ -434,23 +426,8 @@ def company_logo_upload(request, node_id):
     return JsonResponse(_logo_body(derived, label, "Preview is on. Save to keep this palette."))
 
 
-@tenant_scope
-@require_POST
-def company_logo_derive(request, node_id):
-    _tenant_company(request, node_id)
-    try:
-        primary = json.loads(request.body).get("primary")
-        derived = logo_theme.preview_primary(primary)
-    except NoUsableColor as exc:
-        return JsonResponse({"error": str(exc)}, status=400)
-    except (LogoImageError, ValueError, TypeError, AttributeError):
-        return JsonResponse({"error": "Choose a color."}, status=400)
-    label = logo_theme.theme_label(request.tenant)
-    return JsonResponse(_logo_body(derived, label, "Preview is on. Save to keep this palette."))
-
-
 def _accepted_logo(request):
-    """The PNG sent with a save, or None when this save only adjusts the primary. Too-large is an error string."""
+    """The PNG sent with a save, or None when this save uses the stored logo. Too-large is an error string."""
     upload = request.FILES.get("file")
     if upload is None:
         return None, None
@@ -465,7 +442,7 @@ def _accepted_logo(request):
 def company_logo_save(request, node_id):
     """Save the generated theme. The file is stored when the owner sends it.
 
-    A primary alone updates the theme only when a logo is already saved.
+    A save without a file derives from the stored PNG. A posted primary is ignored.
     """
     _tenant_company(request, node_id)
     png, file_error = _accepted_logo(request)
@@ -476,13 +453,13 @@ def company_logo_save(request, node_id):
             values = json.loads(request.body or b"{}")
         else:
             values = request.POST
-        derived = logo_theme.save_primary(request.tenant, values.get("primary"), png, values.get("plate"))
+        derived = logo_theme.save_logo(request.tenant, png, values.get("plate"))
     except NoUsableColor as exc:
         return JsonResponse({"error": str(exc)}, status=400)
     except LogoImageError as exc:
         return JsonResponse({"error": str(exc)}, status=400)
     except (ValueError, TypeError, AttributeError):
-        return JsonResponse({"error": "Choose a color."}, status=400)
+        return JsonResponse({"error": "Choose a light or dark logo plate."}, status=400)
     label = logo_theme.theme_label(request.tenant)
     # `logo` is the sidebar src (#211). A color-only save keeps the stored PNG, so this is the current file.
     return JsonResponse({

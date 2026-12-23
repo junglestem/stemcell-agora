@@ -31,35 +31,29 @@ def deployment_has_logo_theme():
 
 def preview_file(data):
     """Tokens for an upload. Nothing is written."""
-    primary, analysis = core.analyze_logo(data)
-    return {
-        **core.derive(primary, empty_message=core.LOGO_MESSAGE, plate=analysis["recommended"]),
-        "plate": analysis["recommended"], "contrast": analysis,
-    }
+    return core.derive_logo(data)
 
 
-def preview_primary(primary):
-    """Re-derive from an adjusted primary. Nothing is written."""
-    return core.derive(primary, empty_message=core.GRAY_MESSAGE)
+def save_logo(tenant, png=None, plate=None):
+    """Store the palette the derivation algorithm produces for this tenant's logo.
 
-
-def save_primary(tenant, primary, png=None, plate=None):
-    """Replace the tenant's one generated theme. When `png` is the accepted logo, store that file with it."""
+    A posted color is not an input. A new file is derived before it is stored, so a file with no
+    usable color leaves the saved logo and palette untouched.
+    """
     if png is not None:
-        _, analysis = core.analyze_logo(png)
+        derived = core.derive_logo(png, plate)
+        core.save_generated_logo(tenant, derived["primary_hex"], derived["light"], derived["dark"], png)
     else:
-        analysis = saved_contrast(tenant)
-    if plate is None:
-        row = saved(tenant) if png is None else None
-        plate = core.plate_choice(row["light"]) if row else (analysis or {}).get("recommended", "dark")
-    if not isinstance(plate, str) or plate not in core.PLATES:
-        raise LogoImageError("Choose a light or dark logo plate.")
-    derived = core.derive(primary, empty_message=core.GRAY_MESSAGE, plate=plate)
-    core.save_generated_logo(tenant, derived["primary_hex"], derived["light"], derived["dark"], png)
-    return {
-        **derived, "plate": plate, "contrast": analysis,
-        "plate_css": core.plate_css(derived["light"], derived["dark"]),
-    }
+        light = core.tenant_logo_bytes(tenant, "light")
+        dark = core.tenant_logo_bytes(tenant, "dark")
+        if light is None and dark is None:
+            raise LogoImageError("Upload a logo before saving its theme.")
+        if plate is None:
+            row = saved(tenant)
+            plate = core.plate_choice(row["light"]) if row else None
+        derived = core.derive_supplied_logo(light or b"", dark or b"", plate)
+        core.save_generated_logo(tenant, derived["primary_hex"], derived["light"], derived["dark"], None)
+    return {**derived, "plate_css": core.plate_css(derived["light"], derived["dark"])}
 
 
 def saved_contrast(tenant):
@@ -111,16 +105,10 @@ def update_variants(tenant, changes):
     """Validate uploads, keep the original bytes, and report low contrast in the modes used."""
     palette, _ = core.present_theme(core.resolve_tenant_theme(tenant))
     reports = {}
-    primary = None
     for mode, data in changes.items():
         if data:
             reports[mode] = core.sidebar_contrast(data, SIDEBAR_SURFACES[palette])
-            if primary is None:
-                try:
-                    primary = core.derive(core.extract_primary(data))["primary_hex"]
-                except NoUsableColor:
-                    pass
-    occupied = core.save_logo_slots(tenant, changes, primary)
+    occupied = core.save_logo_slots(tenant, changes)
     if len(occupied) == 1 and reports:
         report = next(iter(reports.values()))
         return [mode for mode, fails in report.items() if fails]

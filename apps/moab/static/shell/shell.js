@@ -755,17 +755,29 @@
   }
   // Navigation and sign-out discard this page. Wait until the server has the selection on screen,
   // including when that save is already in flight, so the next board read is not the previous row.
+  // An Apps order still on the wire joins this wait. This listener is the one that stops the click:
+  // selector.js loads first and only reports the pending order.
+  function orderHold() {
+    const read = window.MoabSelection && window.MoabSelection.pendingOrderHold;
+    return typeof read === "function" ? read() : null;
+  }
   function holdContext(event, resume) {
-    if (!uncommitted()) return;
+    const order = orderHold();
+    if (!uncommitted() && !order) return;
     event.preventDefault();
     const flight = inflight;
-    const pending = latestUnsent() || !flight || flight.saveSeq !== desiredSeq || !flight.done
-      ? deliverLatest(true)
-      : flight.done;
-    pending.then(() => {
-      if (!uncommitted()) resume();
-      else deliverLatest(true).then(resume, resume);
-    }, resume);
+    let context;
+    if (!uncommitted()) context = Promise.resolve();
+    else {
+      const pending = latestUnsent() || !flight || flight.saveSeq !== desiredSeq || !flight.done
+        ? deliverLatest(true)
+        : flight.done;
+      context = pending.then(() => {
+        if (!uncommitted()) return;
+        return deliverLatest(true).then(() => undefined, () => undefined);
+      }, () => undefined);
+    }
+    Promise.all([context, order || Promise.resolve()]).then(resume, resume);
   }
   document.addEventListener("click", (event) => {
     if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;

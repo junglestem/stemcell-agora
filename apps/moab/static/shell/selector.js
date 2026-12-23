@@ -74,6 +74,10 @@
     renderTiles();
   }
 
+  // shell.js holdContext is the one navigation guard. It reads a pending Apps order from here.
+  // This script loads first, so the click listener that navigates stays in shell.js.
+  let readPendingOrder = () => null;
+
   function mount(prefix) {
     const root = document.getElementById(prefix);
     if (!root) return null;
@@ -147,6 +151,123 @@
       parent.replaceChild(a, markB);
       return true;
     }
+    // One Apps order at a time while the viewer stays, so a slow earlier save cannot land last.
+    // Each order takes the next seq. The server keeps the highest, so an earlier response can
+    // still arrive after a later order. A steady save is not keepalive: unload cancels it, and the
+    // next Apps page reads the preference row. Ordinary links and sign-out wait in shell.js
+    // holdContext, together with a selection save. An uncontrolled leave cannot wait, so pagehide
+    // sends the latest order again with keepalive.
+    const orderGrid = grids.find((grid) => grid.dataset.orderUrl);
+    let orderSeq = 0, desiredOrder = null, desiredSeq = 0, sentSeq = 0, acknowledgedSeq = 0, inflight = null, lastSaveFailed = false;
+    function nextOrderSeq() {
+      const now = Date.now();
+      orderSeq = now > orderSeq ? now : orderSeq + 1;
+      return orderSeq;
+    }
+    const orderKey = (order) => JSON.stringify(order || []);
+    function postOrder(order, seq, keepalive) {
+      const csrf = document.querySelector('meta[name="csrf-token"]').content;
+      return fetch(orderGrid.dataset.orderUrl, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "X-CSRFToken": csrf },
+        body: JSON.stringify({ values: { apps_order: order }, seq }),
+        keepalive: Boolean(keepalive),
+      });
+    }
+    function finishOrder(order, seq, ok) {
+      if (inflight && inflight.seq === seq) inflight = null;
+      const current = orderKey(order) === orderKey(desiredOrder);
+      if (!ok) {
+        // A keepalive copy of this same save may already have landed. Do not treat that as a newer order failing.
+        if (current && acknowledgedSeq < seq) lastSaveFailed = true;
+        else if (!current) writeOrder();
+        return false;
+      }
+      if (seq >= acknowledgedSeq) {
+        acknowledgedSeq = seq;
+        if (current) lastSaveFailed = false;
+      }
+      writeOrder();
+      return true;
+    }
+    // `own` is false when the latest order goes out while an earlier save is still in flight.
+    // That send must not take over `inflight`: the page is still waiting on the first request.
+    function sendOrder(order, seq, keepalive, own) {
+      if (own) {
+        inflight = { seq };
+        lastSaveFailed = false;
+      }
+      sentSeq = Math.max(sentSeq, seq);
+      const done = postOrder(order, seq, keepalive).then((response) => {
+        const ok = response.ok;
+        if (!ok) console.error(new Error("Could not save Apps order"));
+        if (own) return finishOrder(order, seq, ok);
+        const current = orderKey(order) === orderKey(desiredOrder);
+        if (ok && seq >= acknowledgedSeq) {
+          acknowledgedSeq = seq;
+          if (current) lastSaveFailed = false;
+        } else if (!ok && current && acknowledgedSeq < seq) lastSaveFailed = true;
+        return ok;
+      }, (error) => {
+        console.error(error);
+        if (own) return finishOrder(order, seq, false);
+        if (orderKey(order) === orderKey(desiredOrder) && acknowledgedSeq < seq) lastSaveFailed = true;
+        return false;
+      });
+      if (own && inflight && inflight.seq === seq) inflight.done = done;
+      return done;
+    }
+    function writeOrder() {
+      if (!orderGrid || inflight || desiredOrder === null) return;
+      if (acknowledgedSeq >= desiredSeq && !lastSaveFailed) return;
+      if (desiredSeq <= sentSeq && !lastSaveFailed) return;
+      sendOrder(desiredOrder, desiredSeq, false, true);
+    }
+    // A newer order has not been put on the wire. One that is already in flight is not unsent:
+    // leaving still has to wait for it, because that request has no keepalive and unload cancels it.
+    function latestUnsent() {
+      if (!orderGrid || desiredSeq === 0) return false;
+      if (inflight && inflight.seq === desiredSeq) return false;
+      if (desiredSeq <= sentSeq && !lastSaveFailed) return false;
+      if (acknowledgedSeq >= desiredSeq && !lastSaveFailed) return false;
+      return true;
+    }
+    function uncommitted() {
+      if (!orderGrid || desiredSeq === 0) return false;
+      return !(acknowledgedSeq >= desiredSeq && !lastSaveFailed);
+    }
+    function deliverLatest(keepalive) {
+      return sendOrder(desiredOrder, desiredSeq, keepalive, !inflight);
+    }
+    // The promise shell.js waits on. Null when the server already has the order on screen.
+    // The latest unsent order goes out now, including while an earlier save is still in flight.
+    function orderHold() {
+      if (!uncommitted()) return null;
+      const flight = inflight;
+      const pending = latestUnsent() || !flight || flight.seq !== desiredSeq || !flight.done
+        ? deliverLatest(true)
+        : flight.done;
+      return pending.then(() => {
+        if (!uncommitted()) return;
+        return deliverLatest(true).then(() => undefined, () => undefined);
+      }, () => undefined);
+    }
+    function saveSwap(item) {
+      save();
+      if (!orderGrid || item.parentElement !== orderGrid) return;
+      const order = items(orderGrid).map((tile) => tile.dataset.key);
+      if (orderKey(order) !== orderKey(desiredOrder)) lastSaveFailed = false;
+      desiredOrder = order;
+      desiredSeq = nextOrderSeq();
+      writeOrder();
+    }
+    if (orderGrid) {
+      readPendingOrder = orderHold;
+      window.addEventListener("pagehide", () => {
+        if (uncommitted()) deliverLatest(true);
+      });
+    }
+
     let dragging = null;
     const sameRow = (item) => dragging && dragging !== item && dragging.parentElement === item.parentElement;
     root.addEventListener("dragstart", (event) => {
@@ -173,14 +294,14 @@
       if (!item) return;
       event.preventDefault();
       item.classList.remove("dropmark");
-      if (sameRow(item) && swap(dragging, item)) save();
+      if (sameRow(item) && swap(dragging, item)) saveSwap(item);
     });
     root.addEventListener("keydown", (event) => {
       const item = within(event, SRC);
       if (!item || !event.altKey || event.ctrlKey || event.metaKey || event.shiftKey || (event.key !== "ArrowLeft" && event.key !== "ArrowRight")) return;
       const list = items(item.parentElement), at = list.indexOf(item), other = list[at + (event.key === "ArrowRight" ? 1 : -1)];
       event.preventDefault();
-      if (other && swap(item, other)) { (item.querySelector(".view-label") || item).focus(); save(); }
+      if (other && swap(item, other)) { (item.querySelector(".view-label") || item).focus(); saveSwap(item); }
     });
 
     // ---- integration tiles (#289) -----------------------------------------------------------------------------------------------------------------------------------------
@@ -487,5 +608,9 @@
   }
   renderTiles();
   const nameOf = (key, fallback) => { const item = sources().find((i) => i.dataset.key === key); const label = item && item.querySelector(".src-label"); return label ? label.textContent : fallback !== undefined ? fallback : key; };
-  window.MoabSelection = { keys, cycle, cap: () => Math.max(0, ...drawers.map((d) => d.cap)), nameOf, replaceGroup, renderTiles, drawer: (prefix) => drawers.find((d) => d.prefix === prefix) || null };
+  window.MoabSelection = {
+    keys, cycle, cap: () => Math.max(0, ...drawers.map((d) => d.cap)), nameOf, replaceGroup, renderTiles,
+    drawer: (prefix) => drawers.find((d) => d.prefix === prefix) || null,
+    pendingOrderHold() { return readPendingOrder(); },
+  };
 })();

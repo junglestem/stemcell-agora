@@ -10,15 +10,313 @@ from django.conf import settings
 from django.contrib.staticfiles.testing import StaticLiveServerTestCase
 from django.core.management import call_command
 from django.db import connections
-from django.test import SimpleTestCase, override_settings
+from django.test import SimpleTestCase, TestCase, override_settings
 
 from apps.canopy import services as canopy
+from apps.moab.boards.models import UserPreference
 from config.testkit import PASSWORD, RealCommitTestCase, World
+
+
+class AppsOrderPreferenceTests(TestCase):
+    """An Apps order that left the page later still wins when the earlier POST arrives afterwards."""
+
+    @classmethod
+    def setUpTestData(cls):
+        cls.world = World()
+
+    def setUp(self):
+        self.client.force_login(self.world.olive)
+
+    def post(self, body):
+        return self.client.post("/settings/moab/preferences", json.dumps(body), content_type="application/json")
+
+    def stored(self):
+        return UserPreference.objects.get(user_sub=str(self.world.olive.pk)).values
+
+    def test_an_older_order_does_not_replace_the_order_saved_while_leaving(self):
+        later = self.post({"values": {"apps_order": ["github", "godaddy"]}, "seq": 20})
+        self.assertEqual(later.status_code, 200)
+        self.assertEqual(later.json()["preferences"]["apps_order"], ["github", "godaddy"])
+        earlier = self.post({"values": {"apps_order": ["godaddy", "github"]}, "seq": 10})
+        self.assertEqual(earlier.status_code, 200)
+        self.assertEqual(earlier.json()["preferences"]["apps_order"], ["github", "godaddy"])
+        self.assertEqual(self.stored()["apps_order"], ["github", "godaddy"])
+        self.assertEqual(self.stored()["apps_order_seq"], 20)
+        self.assertEqual(
+            self.post({"values": {"apps_order": ["godaddy", "github"]}}).json()["preferences"]["apps_order"],
+            ["github", "godaddy"],
+        )
+        replaced = self.post({"values": {"apps_order": ["godaddy", "github"]}, "seq": 30})
+        self.assertEqual(replaced.json()["preferences"]["apps_order"], ["godaddy", "github"])
+        theme = self.post({"values": {"theme": "dark"}})
+        self.assertEqual(theme.json()["preferences"]["theme"], "dark")
+        self.assertEqual(theme.json()["preferences"]["apps_order"], ["godaddy", "github"])
+        for seq in (-1, True, 1.5, "10", None):
+            self.assertEqual(
+                self.post({"values": {"apps_order": ["github", "godaddy"]}, "seq": seq}).status_code, 400, seq,
+            )
+        self.assertEqual(self.stored()["apps_order"], ["godaddy", "github"])
+        self.assertEqual(self.stored()["apps_order_seq"], 30)
 
 
 @skipUnless(find_spec("playwright"), "Playwright is required for the browser regression")
 @override_settings(ALLOWED_HOSTS=["localhost"], SESSION_COOKIE_SECURE=False, CSRF_COOKIE_SECURE=False)
 class ShellBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
+    def test_analytics_apps_order_defaults_to_display_name_and_persists(self):
+        from playwright.sync_api import expect, sync_playwright
+
+        world = World()
+        call_command("seed_collector_config", org_node_id=world.acme_root.pk, verbosity=0)
+        with connections[settings.AGORA_DB_ALIAS].cursor() as cursor:
+            cursor.execute("UPDATE collector_integration SET enabled = true WHERE integration_key IN ('github', 'godaddy')")
+        self.enterContext(patch("apps.moab.entry.INTEGRATION_NAMES", {"godaddy": "GoDaddy", "github": "GitHub"}))
+        self.enterContext(patch("apps.moab.entry.integrations.available", return_value=[
+            {"key": key, "description": "Test integration"} for key in ("github", "godaddy")
+        ]))
+        self.client.force_login(world.olive)
+        session = self.client.cookies[settings.SESSION_COOKIE_NAME]
+        url = f"{self.live_server_url}/monitor/analytics/"
+
+        with sync_playwright() as playwright:
+            browser = playwright.chromium.launch(executable_path=which("google-chrome"), args=["--no-sandbox"])
+            page = browser.new_page()
+            page.context.add_cookies([{"name": session.key, "value": session.value, "url": self.live_server_url}])
+            page.goto(url)
+            apps = page.locator("#selector-integrations")
+            labels = apps.locator(".src-label")
+            expect(labels).to_have_text(["ABOS", "GitHub", "GoDaddy"])
+            page.locator("#open-scope").click()
+            preferences_url = self.live_server_url + apps.get_attribute("data-order-url")
+            with page.expect_response(preferences_url) as saved:
+                apps.get_by_role("button", name="GoDaddy").press("Alt+ArrowLeft")
+            self.assertTrue(saved.value.ok)
+            page.reload()
+            expect(labels).to_have_text(["ABOS", "GoDaddy", "GitHub"])
+
+            fresh_page = browser.new_page()
+            fresh_page.context.add_cookies([
+                {"name": session.key, "value": session.value, "url": self.live_server_url},
+            ])
+            fresh_page.goto(url)
+            expect(fresh_page.locator("#selector-integrations .src-label")).to_have_text(["ABOS", "GoDaddy", "GitHub"])
+            browser.close()
+
+    def test_a_second_reorder_survives_navigation_while_the_first_save_is_pending(self):
+        # The first preference response stays out across a second Alt+Arrow and a link to Analytics.
+        # The later order has to leave on its own request, and that page must not render Apps until
+        # the server has accepted it. Releasing both writes before the next Apps render hides the race:
+        # the destination would still be drawn from the previous preference for the whole visit.
+        from playwright.sync_api import expect, sync_playwright
+
+        world = World()
+        call_command("seed_collector_config", org_node_id=world.acme_root.pk, verbosity=0)
+        with connections[settings.AGORA_DB_ALIAS].cursor() as cursor:
+            cursor.execute(
+                "UPDATE collector_integration SET enabled = true WHERE integration_key IN ('cpanel', 'github', 'godaddy')",
+            )
+        self.enterContext(patch("apps.moab.entry.INTEGRATION_NAMES", {
+            "cpanel": "cPanel", "github": "GitHub", "godaddy": "GoDaddy",
+        }))
+        self.enterContext(patch("apps.moab.entry.integrations.available", return_value=[
+            {"key": key, "description": "Test integration"} for key in ("cpanel", "github", "godaddy")
+        ]))
+        self.client.force_login(world.olive)
+        session = self.client.cookies[settings.SESSION_COOKIE_NAME]
+        url = f"{self.live_server_url}/monitor/analytics/"
+        latest = ["ABOS", "GoDaddy", "cPanel", "GitHub"]
+
+        def rendered_keys(html):
+            grid = re.search(r'id="selector-integrations"[^>]*>(.*?)</div>', html, re.S)
+            self.assertIsNotNone(grid)
+            return re.findall(r'data-key="([^"]+)"', grid.group(1))
+
+        with sync_playwright() as playwright:
+            browser = playwright.chromium.launch(executable_path=which("google-chrome"), args=["--no-sandbox"])
+            try:
+                page = browser.new_page()
+                page.context.add_cookies([{"name": session.key, "value": session.value, "url": self.live_server_url}])
+                pending = []
+
+                def hold(route):
+                    if route.request.method != "POST" or "apps_order" not in (route.request.post_data or ""):
+                        route.continue_()
+                        return
+                    pending.append(route)
+
+                page.route("**/settings/moab/preferences", hold)
+                page.goto(url)
+                apps = page.locator("#selector-integrations")
+                labels = apps.locator(".src-label")
+                expect(labels).to_have_text(["ABOS", "cPanel", "GitHub", "GoDaddy"])
+                page.locator("#open-scope").click()
+                apps.get_by_role("button", name="GoDaddy").press("Alt+ArrowLeft")
+                waited = 0
+                while len(pending) < 1 and waited < 3000:
+                    page.wait_for_timeout(50)
+                    waited += 50
+                self.assertEqual(len(pending), 1)
+                expect(labels).to_have_text(["ABOS", "cPanel", "GoDaddy", "GitHub"])
+                apps.get_by_role("button", name="GoDaddy").press("Alt+ArrowLeft")
+                page.wait_for_timeout(200)
+                expect(labels).to_have_text(latest)
+                page.evaluate("() => { window.__appsDocument = 1 }")
+                page.locator("#scope-card button[aria-label='Close scope']").click()
+                page.locator("a.shell-link[title='Analytics']").click(no_wait_after=True)
+                waited = 0
+                while len(pending) < 2 and waited < 3000:
+                    page.wait_for_timeout(50)
+                    waited += 50
+                self.assertEqual(len(pending), 2)
+                earlier = json.loads(pending[0].request.post_data)
+                later = json.loads(pending[1].request.post_data)
+                self.assertEqual(earlier["values"]["apps_order"], ["cpanel", "godaddy", "github"])
+                self.assertEqual(later["values"]["apps_order"], ["godaddy", "cpanel", "github"])
+                self.assertGreater(later["seq"], earlier["seq"])
+                # The latest save is still held. Analytics rendered now is the previous order, and
+                # the browser must still be on the page that made the change.
+                page.wait_for_timeout(400)
+                self.assertEqual(page.evaluate("() => window.__appsDocument || 0"), 1)
+                held = page.request.get(url)
+                self.assertEqual(held.status, 200)
+                self.assertEqual(rendered_keys(held.text()), ["cpanel", "github", "godaddy"])
+                self.assertEqual(page.evaluate("() => window.__appsDocument || 0"), 1)
+                newer = pending[1].fetch()
+                older = pending[0].fetch()
+                self.assertLess(newer.status, 400)
+                self.assertLess(older.status, 400)
+                # The server has both bodies. The browser still has not been told, so it must not
+                # have opened the Apps page that would have been drawn from the previous row.
+                self.assertEqual(page.evaluate("() => window.__appsDocument || 0"), 1)
+                pending[0].fulfill(response=older)
+                self.assertEqual(page.evaluate("() => window.__appsDocument || 0"), 1)
+                pending[1].fulfill(response=newer)
+                page.wait_for_function("() => !window.__appsDocument")
+                expect(labels).to_have_text(latest)
+                page.reload()
+                expect(labels).to_have_text(latest)
+            finally:
+                browser.close()
+        stored = UserPreference.objects.get(user_sub=str(world.olive.pk)).values
+        self.assertEqual(stored["apps_order"], ["godaddy", "cpanel", "github"])
+        self.assertGreater(stored["apps_order_seq"], earlier["seq"])
+
+    def test_navigation_waits_for_the_selection_after_the_apps_order_is_saved(self):
+        # selector.js loads before shell.js. A separate Apps listener that stops the click and then
+        # assigns the location leaves while the selection POST is still pending, so Analytics renders
+        # the previous selection. Releasing the Apps save first has to keep this page; the next page
+        # renders only after the selection save, with the new selection and the new order.
+        from playwright.sync_api import expect, sync_playwright
+
+        from apps.moab.models import SelectedContext
+
+        world = World()
+        UserPreference.objects.filter(user_sub=str(world.olive.pk)).delete()
+        SelectedContext.objects.filter(owner_sub=str(world.olive.pk)).delete()
+        call_command("seed_collector_config", org_node_id=world.acme_root.pk, verbosity=0)
+        with connections[settings.AGORA_DB_ALIAS].cursor() as cursor:
+            cursor.execute("UPDATE collector_integration SET enabled = true WHERE integration_key IN ('github', 'godaddy')")
+        self.enterContext(patch("apps.moab.entry.INTEGRATION_NAMES", {"godaddy": "GoDaddy", "github": "GitHub"}))
+        self.enterContext(patch("apps.moab.entry.integrations.available", return_value=[
+            {"key": key, "description": "Test integration"} for key in ("github", "godaddy")
+        ]))
+        self.client.force_login(world.olive)
+        session = self.client.cookies[settings.SESSION_COOKIE_NAME]
+        url = f"{self.live_server_url}/monitor/analytics/"
+
+        def rendered_keys(html):
+            grid = re.search(r'id="selector-integrations"[^>]*>(.*?)</div>', html, re.S)
+            self.assertIsNotNone(grid)
+            return re.findall(r'data-key="([^"]+)"', grid.group(1))
+
+        def pressed(html, marker):
+            tag = re.search(marker + r'[^>]*>', html)
+            self.assertIsNotNone(tag, marker)
+            return 'aria-pressed="true"' in tag.group(0)
+
+        try:
+            with sync_playwright() as playwright:
+                browser = playwright.chromium.launch(executable_path=which("google-chrome"), args=["--no-sandbox"])
+                try:
+                    page = browser.new_page()
+                    page.context.add_cookies([{"name": session.key, "value": session.value, "url": self.live_server_url}])
+                    context_pending = []
+                    order_pending = []
+
+                    def hold_context(route):
+                        if route.request.method != "POST":
+                            route.continue_()
+                            return
+                        context_pending.append(route)
+
+                    def hold_order(route):
+                        if route.request.method != "POST" or "apps_order" not in (route.request.post_data or ""):
+                            route.continue_()
+                            return
+                        order_pending.append(route)
+
+                    page.route("**/monitor/analytics/context", hold_context)
+                    page.route("**/settings/moab/preferences", hold_order)
+                    page.goto(url)
+                    apps = page.locator("#selector-integrations")
+                    labels = apps.locator(".src-label")
+                    expect(labels).to_have_text(["ABOS", "GitHub", "GoDaddy"])
+                    page.locator("#open-scope").click()
+                    apps.locator("[data-key='github']").click()
+                    waited = 0
+                    while len(context_pending) < 1 and waited < 3000:
+                        page.wait_for_timeout(50)
+                        waited += 50
+                    self.assertEqual(len(context_pending), 1)
+                    self.assertEqual(json.loads(context_pending[0].request.post_data)["sources"], ["github"])
+                    apps.get_by_role("button", name="GoDaddy").press("Alt+ArrowLeft")
+                    waited = 0
+                    while len(order_pending) < 1 and waited < 3000:
+                        page.wait_for_timeout(50)
+                        waited += 50
+                    self.assertEqual(len(order_pending), 1)
+                    self.assertEqual(json.loads(order_pending[0].request.post_data)["values"]["apps_order"], ["godaddy", "github"])
+                    expect(labels).to_have_text(["ABOS", "GoDaddy", "GitHub"])
+                    page.evaluate("() => { window.__boardDocument = 1 }")
+                    page.locator("#scope-card button[aria-label='Close scope']").click()
+                    page.locator("a.shell-link[title='Analytics']").click(no_wait_after=True)
+                    page.wait_for_timeout(400)
+                    self.assertEqual(len(context_pending), 1)
+                    self.assertEqual(len(order_pending), 1)
+                    self.assertEqual(page.evaluate("() => window.__boardDocument || 0"), 1)
+                    saved_order = order_pending[0].fetch()
+                    self.assertLess(saved_order.status, 400)
+                    order_pending[0].fulfill(response=saved_order)
+                    # The Apps preference has landed. The selection POST is still held, so Analytics
+                    # rendered now would show the new order and the previous selection.
+                    page.wait_for_timeout(400)
+                    self.assertEqual(page.evaluate("() => window.__boardDocument || 0"), 1)
+                    held = page.request.get(url)
+                    self.assertEqual(held.status, 200)
+                    self.assertEqual(rendered_keys(held.text()), ["godaddy", "github"])
+                    self.assertTrue(pressed(held.text(), r'id="scope-baseline"'))
+                    self.assertFalse(pressed(held.text(), r'data-key="github"'))
+                    saved_context = context_pending[0].fetch()
+                    self.assertLess(saved_context.status, 400)
+                    context_pending[0].fulfill(response=saved_context)
+                    page.wait_for_function("() => !window.__boardDocument")
+                    expect(labels).to_have_text(["ABOS", "GoDaddy", "GitHub"])
+                    expect(page.locator("#context-tiles .ctx-label")).to_have_text("GitHub")
+                    expect(page.locator("#scope-baseline")).to_have_attribute("aria-pressed", "false")
+                    expect(apps.locator("[data-key='github']")).to_have_attribute("aria-pressed", "true")
+                    page.reload()
+                    expect(labels).to_have_text(["ABOS", "GoDaddy", "GitHub"])
+                    expect(page.locator("#context-tiles .ctx-label")).to_have_text("GitHub")
+                finally:
+                    browser.close()
+            self.assertEqual(SelectedContext.objects.get(owner_sub=str(world.olive.pk)).sources, ["github"])
+            self.assertEqual(
+                UserPreference.objects.get(user_sub=str(world.olive.pk)).values["apps_order"],
+                ["godaddy", "github"],
+            )
+        finally:
+            SelectedContext.objects.filter(owner_sub=str(world.olive.pk)).delete()
+            UserPreference.objects.filter(user_sub=str(world.olive.pk)).delete()
+
     def test_pinned_views_reuse_scope_icons(self):
         from playwright.sync_api import expect, sync_playwright
 

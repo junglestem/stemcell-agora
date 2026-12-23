@@ -57,10 +57,10 @@ def stage_records(cursor, integration, records, now):
     """Insert admitted facts and point each touched endpoint at its newest settled fact.
 
     Visibility (org node, domain, public) is assigned here. A reader sees a fact only when
-    that visibility admits them. Square stages every returned row: an empty binding and a
-    site binding are not intake cuts. Its declared site still has to match the payload, and
-    a location's declared site has to be that location's id. Every other integration still
-    drops a row whose upstream identity is outside ``target_scope``.
+    that visibility admits them. Square and UniFi Home stage every returned row: an empty
+    binding and a site binding are not intake cuts. A declared site still has to match the
+    payload. A Square location's declared site has to be that location's id. Every other
+    integration still drops a row whose upstream identity is outside ``target_scope``.
 
     Returns how many settled data observations this call inserted. ``_attempt`` rows and
     rows the unique key already held are not counted. A settled run stores that count so
@@ -112,21 +112,28 @@ def stage_records(cursor, integration, records, now):
     return staged
 
 
+# Square and UniFi Home publish every site the credential returned. The configured
+# label is not an intake list. UniFi's integration API site id is not the classic name
+# stored on ``target_scope``.
+_WIDE_INTAKE = frozenset({"square", "unifi_home"})
+
+
 def _admits(integration, target_scope, record):
     """Whether this observation is inserted.
 
-    Square does not consult ``target_scope``. Passing the record's own declaration as the
-    binding keeps the payload check and accepts a site the integration did not list. A
-    location row is that location: its id and its declared site are the same identity.
+    Square and UniFi Home do not consult ``target_scope``. Passing the record's own
+    declaration as the binding keeps the payload check and accepts a site the integration
+    did not list. A Square location row is that location: its id and its declared site
+    are the same identity.
     """
     attempt = record.dataset == "_attempt"
-    if attempt or integration.get("key") != "square":
+    if attempt or integration.get("key") not in _WIDE_INTAKE:
         return scope_allows(
             target_scope, record.scope, attempt=attempt, payload=record.payload,
         )
     if not scope_allows(record.scope or {}, record.scope, payload=record.payload):
         return False
-    if record.dataset != "locations" or record.state != "settled":
+    if integration.get("key") != "square" or record.dataset != "locations" or record.state != "settled":
         return True
     payload = record.payload if isinstance(record.payload, dict) else {}
     identity = payload.get("id")

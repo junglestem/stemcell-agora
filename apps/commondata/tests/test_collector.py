@@ -772,6 +772,38 @@ class SchedulerTests(TestCase):
         dispatch_due(connection, now=self.now, environ={"SQUARE_ACCESS_TOKEN": "square-token-value"}, transport=_Transport(_square_handler))
         self._assert_square_rows_stay_on_their_node(domain, node_id)
 
+    def test_unifi_stages_client_and_device_when_the_binding_says_default(self):
+        site_id = "88f7af54-98f8-306a-a1c7-c9349722b1f6"
+        device_id = "22222222-2222-2222-2222-222222222222"
+        client_id = "44444444-4444-4444-4444-444444444444"
+        self._enable("unifi_home", {"site": ["default"]}, {"UNIFI_HOME_URL": "https://unifi.example.test"})
+
+        def transport(method, url, **kwargs):
+            if url.endswith("/v1/sites"):
+                body = {"data": [{
+                    "id": site_id, "name": "Default", "internalReference": "default",
+                }], "totalCount": 1}
+            elif url.endswith("/devices"):
+                body = {"data": [{"id": device_id, "name": "Hall", "state": "online"}], "totalCount": 1}
+            elif url.endswith("/clients"):
+                body = {"data": [{"id": client_id, "name": "Phone", "type": "WIRELESS"}], "totalCount": 1}
+            elif url.endswith("/statistics/latest"):
+                body = {"uptimeSec": 9}
+            else:
+                body = {"id": device_id, "name": "Hall", "firmwareVersion": "1.2.3"}
+            return Response(200, json.dumps(body))
+
+        dispatch_due(connection, now=self.now, environ={"UNIFI_HOME_API_KEY": "fixture-key"}, transport=transport)
+        with connection.cursor() as cursor:
+            cursor.execute("""
+                SELECT e.dataset, f.source_record
+                FROM facts_fact f JOIN facts_endpoint e ON e.id = f.endpoint_id
+                WHERE e.integration_key = 'unifi_home' AND f.state = 'settled'
+            """)
+            rows = set(cursor.fetchall())
+        self.assertIn(("client", f"{site_id}:{client_id}"), rows)
+        self.assertIn(("device", f"{site_id}:{device_id}"), rows)
+
     def test_square_drops_a_declared_site_that_disagrees_with_the_payload(self):
         node_id, domain = self._enable("square", {}, {"SQUARE_ENVIRONMENT": "sandbox"})
 

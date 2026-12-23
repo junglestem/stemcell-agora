@@ -1352,11 +1352,41 @@ class UniFiTests(SimpleTestCase):
             else:
                 self.assertFalse(any(template in url.split("?")[0] for url in urls(calls)))
 
-    def test_a_site_outside_the_binding_is_not_fetched(self):
+    def test_the_default_label_does_not_drop_the_integration_api_site(self):
+        """Live binding is the classic name. The integration API's id is a UUID and its name is the display label."""
+        site_id = "88f7af54-98f8-306a-a1c7-c9349722b1f6"
+
+        def handler(method, url, kwargs):
+            if url.endswith("/v1/sites"):
+                return 200, {"data": [{
+                    "id": site_id, "name": "Default", "internalReference": "default",
+                }], "totalCount": 1}, None
+            if url.endswith("/devices"):
+                self.assertIn(site_id, url)
+                return 200, {"data": [{"id": DEVICE, "name": "Hall", "state": "online"}], "totalCount": 1}, None
+            if url.endswith("/clients"):
+                return 200, {"data": [{"id": "44444444-4444-4444-4444-444444444444", "name": "Phone"}], "totalCount": 1}, None
+            if url.endswith("/statistics/latest"):
+                return 200, {"uptimeSec": 5}, None
+            return 200, {"firmwareVersion": "1.2.3", "id": DEVICE, "name": "Hall"}, None
+
+        outcome, calls = run(
+            unifi_home.poll, {"UNIFI_HOME_API_KEY": "key"}, {"UNIFI_HOME_URL": "https://unifi.example.test"}, handler,
+            target_scope={"site": ["default"]},
+        )
+        self.assertTrue(any(
+            record.dataset == "client" and record.payload["name"] == "Phone" and record.scope == {"site": site_id}
+            for record in outcome.records
+        ))
+        self.assertTrue(any(
+            record.dataset == "device" and record.scope == {"site": site_id} for record in outcome.records
+        ))
+        self.assertTrue(any(site_id in url for url in urls(calls)))
+
+    def test_every_site_the_credential_returns_is_fetched(self):
         other = "99999999-9999-9999-9999-999999999999"
 
         def handler(method, url, kwargs):
-            self.assertNotIn(other, url)
             if url.endswith("/v1/sites"):
                 return 200, {"data": [{"id": SITE, "name": "Home"}, {"id": other, "name": "Guest"}], "totalCount": 2}, None
             if "/devices" in url or "/clients" in url:
@@ -1365,11 +1395,57 @@ class UniFiTests(SimpleTestCase):
 
         outcome, calls = run(
             unifi_home.poll, {"UNIFI_HOME_API_KEY": "key"}, {"UNIFI_HOME_URL": "https://unifi.example.test"}, handler,
-            target_scope={"site": SITE},
+            target_scope={"site": ["default"]},
         )
         self.assertTrue(any(record.scope == {"site": SITE} for record in outcome.records))
-        self.assertFalse(any(other in json.dumps(record.payload) for record in outcome.records if record.payload))
-        self.assertFalse(any(record.scope == {"site": other} for record in outcome.records))
+        self.assertTrue(any(record.scope == {"site": other} for record in outcome.records))
+        self.assertTrue(any(other in url for url in urls(calls)))
+
+    def test_classic_reads_a_site_that_is_not_named_default(self):
+        def handler(method, url, kwargs):
+            if url.endswith("/api/login"):
+                return 200, {"meta": {"rc": "ok"}}, {"cookies": {"unifises": "session-secret"}}
+            if url.endswith("/logout"):
+                return 200, {}, None
+            if url.endswith("/stat/device"):
+                return 500, {}, None
+            if url.endswith("/api/self/sites") or url.endswith("/api/stat/sites"):
+                return 200, {"meta": {"rc": "ok"}, "data": [{"name": "hq", "desc": "Home"}]}, None
+            return 200, {"meta": {"rc": "ok"}, "data": [{"_id": "1", "name": "phone"}]}, None
+
+        outcome, calls = run(unifi_home.poll, {
+            "UNIFI_HOME_USERNAME": "admin", "UNIFI_HOME_PASSWORD": "pw",
+        }, {"UNIFI_HOME_URL": "https://unifi.example.test"}, handler, target_scope={"site": ["default"]})
+        self.assertTrue(any("/api/s/hq/stat/sta" in url for url in urls(calls)))
+        self.assertTrue(any(
+            record.dataset == "device" and record.state == "failed" and record.scope == {"site": "hq"}
+            for record in outcome.records
+        ))
+        self.assertTrue(any(
+            record.dataset == "client" and record.state == "settled" and record.scope == {"site": "hq"}
+            for record in outcome.records
+        ))
+        self.assertTrue(any(record.dataset == "stat_health" and record.state == "settled" for record in outcome.records))
+        self.assertTrue(any(record.dataset == "stat_sites" and record.scope == {"site": "hq"} for record in outcome.records))
+
+    def test_an_api_key_does_not_suppress_classic_reads(self):
+        def handler(method, url, kwargs):
+            if url.endswith("/api/login"):
+                return 401, {}, None
+            if url.endswith("/v1/sites"):
+                return 200, {"data": [{"id": SITE, "name": "Default", "internalReference": "default"}], "totalCount": 1}, None
+            if url.endswith("/devices"):
+                return 200, {"data": [{"id": DEVICE, "name": "Hall", "state": "offline"}], "totalCount": 1}, None
+            if url.endswith("/clients"):
+                return 200, {"data": [{"id": "44444444-4444-4444-4444-444444444444", "name": "Phone"}], "totalCount": 1}, None
+            return 200, {"firmwareVersion": "1.2.3"}, None
+
+        outcome, calls = run(unifi_home.poll, {
+            "UNIFI_HOME_API_KEY": "key", "UNIFI_HOME_USERNAME": "admin", "UNIFI_HOME_PASSWORD": "pw",
+        }, {"UNIFI_HOME_URL": "https://unifi.example.test"}, handler, target_scope={"site": ["default"]})
+        self.assertTrue(any(record.dataset == "client" and record.payload["name"] == "Phone" for record in outcome.records))
+        self.assertTrue(any(url.endswith("/api/login") for url in urls(calls)))
+        self.assertFalse(outcome.failed)
 
     def test_http_and_disabled_verification_are_refused(self):
         def handler(method, url, kwargs):
@@ -1383,12 +1459,26 @@ class UniFiTests(SimpleTestCase):
                 run(unifi_home.poll, {"UNIFI_HOME_API_KEY": "key"}, document, handler, target_scope={"site": SITE})
             self.assertEqual(caught.exception.error_class, "insecure_target")
 
-    def test_an_unbound_controller_is_not_read(self):
+    def test_a_controller_without_a_site_binding_is_still_read(self):
         def handler(method, url, kwargs):
-            raise AssertionError("unbound controller was dialed")
+            if url.endswith("/v1/sites"):
+                return 200, {"data": [{"id": SITE, "name": "Home"}], "totalCount": 1}, None
+            if "/devices" in url or "/clients" in url:
+                return 200, {"data": [], "totalCount": 0}, None
+            return 200, {"firmwareVersion": "1.2.3"}, None
+
+        outcome, calls = run(
+            unifi_home.poll, {"UNIFI_HOME_API_KEY": "key"}, {"UNIFI_HOME_URL": "https://unifi.example.test"}, handler,
+        )
+        self.assertTrue(calls)
+        self.assertTrue(any(record.dataset == "site" and record.scope == {"site": SITE} for record in outcome.records))
+
+    def test_missing_credentials_are_not_read(self):
+        def handler(method, url, kwargs):
+            raise AssertionError("unconfigured controller was dialed")
 
         with self.assertRaises(NotConfigured):
-            run(unifi_home.poll, {"UNIFI_HOME_API_KEY": "key"}, {"UNIFI_HOME_URL": "https://unifi.example.test"}, handler)
+            run(unifi_home.poll, {}, {"UNIFI_HOME_URL": "https://unifi.example.test"}, handler)
 
 
 class WebsitesTests(SimpleTestCase):

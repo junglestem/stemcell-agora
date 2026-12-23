@@ -354,6 +354,54 @@ class AskReadTests(TestCase):
         self.assertEqual(proxmox.rows[0]["name"], "pve")
         self.assertEqual(proxmox.source["outcome"], "matched")
 
+    def test_owner_reads_unassigned_unifi_clients_devices_and_github(self):
+        """#280 left every integration unassigned. The owner's fact read still returns those rows."""
+        with connection.cursor() as cursor:
+            cursor.execute("""
+                UPDATE collector_integration
+                SET department_tenant_id = NULL, department_code = NULL
+                WHERE integration_key IN ('unifi_home', 'github')
+            """)
+            cursor.execute("""
+                SELECT integration_key, department_code FROM collector_integration
+                WHERE integration_key IN ('unifi_home', 'github') ORDER BY integration_key
+            """)
+            self.assertEqual(cursor.fetchall(), [("github", None), ("unifi_home", None)])
+        site = "88f7af54-98f8-306a-a1c7-c9349722b1f6"
+        _stage("unifi_home", [
+            Record("client", f"{site}:phone", {"id": "phone", "name": "Phone", "type": "WIRELESS"}, scope={"site": site}),
+            Record("device", f"{site}:ap", {"id": "ap", "name": "Hall", "model": "U6", "state": "ONLINE"}, scope={"site": site}),
+        ], {"site": ["default"]})
+        _stage("github", [Record("repository", "stemcell-agora", {
+            "name": "stemcell-agora", "full_name": "junglestem/stemcell-agora",
+            "description": "Agora", "default_branch": "main", "private": False,
+            "owner": {"login": "junglestem"},
+        }, scope={"account": "junglestem"})])
+        with connection.cursor() as cursor:
+            cursor.execute("""
+                SELECT dataset FROM facts_endpoint
+                WHERE integration_key = 'unifi_home' AND dataset IN ('client', 'device')
+                ORDER BY dataset
+            """)
+            self.assertEqual([row[0] for row in cursor.fetchall()], ["client", "device"])
+        client = self._read("unifi_home", "client")
+        device = self._read("unifi_home", "device")
+        repository = self._read("github", "repository")
+        self.assertEqual(client.source["outcome"], "matched")
+        self.assertEqual(client.rows[0]["name"], "Phone")
+        self.assertEqual(device.source["outcome"], "matched")
+        self.assertEqual(device.rows[0]["name"], "Hall")
+        self.assertEqual(device.rows[0]["state"], "online")
+        self.assertEqual(repository.source["outcome"], "matched")
+        self.assertEqual(repository.rows[0]["name"], "stemcell-agora")
+        reader = member(
+            self.world.olive, self.world.acme, "ops-reader@acme.example",
+            (self.world.acme_root, "department.operations.view"),
+        )
+        with self._patched()[0], self._patched()[1], self._patched()[2]:
+            hidden = integrations.get("unifi_home").read("client", document_views.scope_for(reader))
+        self.assertEqual(hidden.rows, [])
+
     def test_plaid_show_data_keeps_rows_one_chart_and_distinct_additions(self):
         """Assisted Show data paints Items, Accounts, and Transactions once, then distinct views.
 
@@ -480,7 +528,7 @@ class AskReadTests(TestCase):
     def test_every_unifi_dataset_is_bound_in_the_composer_schema(self):
         classic = {
             path.removeprefix("/api/s/{site}/").removeprefix("/api/").replace("/", "_")
-            for path in unifi_home.CLASSIC_SURFACE + unifi_home.UNSTAGED_READS
+            for path in unifi_home.CLASSIC_SURFACE + unifi_home.CLASSIC_READS
         }
         expected = classic | {"site", "device", "client", "device_detail", "device_statistics"}
         surface = staged.SURFACES["unifi_home"]

@@ -2,8 +2,9 @@
 
 A row is due when it is enabled and it has no ``due_at`` yet or that time has passed. Cadence is
 ``cadence_seconds`` on the row (default 300). A disabled row is not an attempt. One integration's
-failure does not stop the others. ``target_scope`` is the upstream account, site, or project the
-row may publish; staging drops anything else before it assigns visibility. Tokens and session
+failure does not stop the others. ``target_scope`` is the upstream account, site, or project
+the row may publish. Square and UniFi Home stage every site the credential returns. Every
+other integration drops a row outside that binding before visibility is assigned. Tokens and session
 cookies issued during the poll join the configured credentials in the persistence guard.
 
 A 429 waits. ``due_at`` is at least the server's ``Retry-After`` or ``RateLimit-Reset``, counted

@@ -23,7 +23,8 @@ class DittoCaptureTests(TestCase):
         self.now = datetime(2026, 12, 20, 12, tzinfo=timezone.utc)
         call_command("seed_collector_config", org_node_id=self.world.north.pk, verbosity=0)
         self.sql("""
-            UPDATE collector_integration SET enabled = true, cadence_seconds = 1
+            UPDATE collector_integration
+            SET enabled = true, cadence_seconds = 1, cadence_mode = 'manual'
             WHERE integration_key = 'homeassistant'
         """)
 
@@ -224,7 +225,7 @@ class QuickBooksDittoTests(TestCase):
         call_command("seed_collector_config", org_node_id=self.world.north.pk, verbosity=0)
         self.sql("""
             UPDATE collector_integration
-            SET enabled = true, cadence_seconds = 1,
+            SET enabled = true, cadence_seconds = 1, cadence_mode = 'manual',
                 settings = %s::jsonb, target_scope = %s::jsonb
             WHERE integration_key = 'quickbooks'
         """, (

@@ -13,9 +13,8 @@ earns Connected again or the integration is disabled. Rate-limit waits keep thei
 """
 from datetime import timedelta
 
-# One collector wake. ``dispatch.DISPATCH_INTERVAL`` is one minute, so a shorter
-# delay would not run any sooner. The wait actually used is the shorter of this
-# and the row's own cadence, so a faster row is never held back.
+# Not the beat. Partial coverage is retried after one minute, or sooner when the
+# row's own cadence is shorter. That early due is not snapped onto the beat.
 PARTIAL_RETRY_SECONDS = 60
 PARTIAL_RETRY_BOUND = 3
 
@@ -71,7 +70,8 @@ def _retry_update(status, retries, due_at, rate_limit_wait, cadence, now):
     if status != "Partial" or rate_limit_wait:
         return retries, None
     wait = min(PARTIAL_RETRY_SECONDS, max(int(cadence), 0))
-    target = now + timedelta(seconds=wait)
+    # One collector wake, on a whole second. Elapsed microseconds are not part of the pull-forward.
+    target = now.replace(microsecond=0) + timedelta(seconds=wait)
     # Already due, or due sooner than this retry: do not spend a bounded attempt, and do not delay the row.
     if retries >= PARTIAL_RETRY_BOUND or due_at is None or due_at <= target:
         return retries, None

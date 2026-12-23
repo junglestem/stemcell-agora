@@ -20,6 +20,7 @@ from apps.commondata.capture_health import (
     note_staged_read,
     set_capture_mode,
 )
+from apps.commondata.collector.heartbeat import effective_cadence, read_beat
 from apps.commondata.collector.vault import VaultError
 from apps.commondata.integration_labels import ENVIRONMENT_SETTINGS, connection_label
 from apps.commondata.partner_integrations import PartnerError, change_partner, partner_catalog
@@ -303,7 +304,8 @@ def moab_publication(integration):
         return empty
     with connections[alias].cursor() as cursor:
         cursor.execute("""
-            SELECT run.outcome, run.error_class, run.finished_at, integration.cadence_seconds, integration.target_scope
+            SELECT run.outcome, run.error_class, run.finished_at, integration.cadence_seconds,
+                   integration.cadence_mode, integration.aligned_beat_seconds, integration.target_scope
             FROM public.collector_integration AS integration
             LEFT JOIN LATERAL (
                 SELECT outcome, error_class, finished_at
@@ -315,12 +317,14 @@ def moab_publication(integration):
             WHERE integration.integration_key = %s
         """, (integration,))
         row = cursor.fetchone()
+        beat = read_beat(cursor) if row is not None else None
     if row is None:
         return empty
-    outcome, error_class, finished_at, cadence, scope = row
+    outcome, error_class, finished_at, cadence, mode, aligned, scope = row
     return {
         "outcome": outcome, "error_class": error_class, "finished_at": finished_at,
-        "cadence_seconds": int(cadence or 0), "bindings": _named_bindings(scope),
+        "cadence_seconds": effective_cadence(mode, cadence, aligned, beat),
+        "bindings": _named_bindings(scope),
     }
 
 

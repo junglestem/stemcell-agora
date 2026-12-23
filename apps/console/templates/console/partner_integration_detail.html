@@ -6,6 +6,7 @@
 <section id="partner-integration-detail" class="stack">
   <h1>{{ row.name }}</h1>
   {% include "core/labeled_value_badge.html" with badge=row.api model=row.model only %}
+  {% include "core/labeled_value_badge.html" with badge=row.beat only %}
   {% if error %}<p class="errorlist" role="alert">{{ error }}</p>{% endif %}
   {% if row.enabled %}
   <form method="post" action="{% url 'console:partner_integration_detail' row.key %}">
@@ -27,6 +28,12 @@
         <option value="{{ code }}"{% if code == row.department %} selected{% endif %}>{{ name }}</option>
         {% endfor %}
       </select>
+    </label>
+    <label>System beat (seconds)
+      <input type="number" name="system_beat_seconds" min="1" max="86400" step="1" required value="{{ row.beat_seconds }}">
+    </label>
+    <label>Cadence (seconds)
+      <input type="number" name="cadence_seconds" min="1" max="86400" step="1" placeholder="Auto"{% if row.cadence_mode == "manual" %} value="{{ row.cadence_seconds }}"{% endif %}>
     </label>
     {% for field in row.settings %}
       <label>{{ field.name }} <input name="{{ field.name }}" value="{{ field.value|default_if_none:'' }}"{% if field.required %} required{% endif %}></label>

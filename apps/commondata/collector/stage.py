@@ -4,6 +4,7 @@
 the current row of a record is its latest settled observation, held in ``facts_record_current`` and
 exposed to Ask as ``v_shared_current_facts``. Token-like keys are stored as ``{"present": true}``.
 """
+import json
 from collections import Counter, defaultdict
 
 from psycopg.types.json import Jsonb
@@ -85,12 +86,19 @@ def stage_records(cursor, integration, records, now, *, complete=True, complete_
     Returns how many settled data observations this call inserted. ``_attempt`` rows and
     rows the unique key already held are not counted. A settled run stores that count so
     Health & Events does not infer staging from live table sizes.
+
+    ``content_changed`` is whether an admitted payload, or the set of source records,
+    differs from what was already current. Tuning reads that, not the insert.
     """
     records = list(records)
     secrets = integration.get("secrets") or []
     target_scope = integration.get("target_scope") or {}
     touched = {}
     staged = 0
+    admitted_count = 0
+    content_changed = False
+    prior = {}
+    seen = {}
     measurements = []
     admitted = [record for record in records if _admits(integration, target_scope, record)]
     # A scope drop means this batch is not the poll the caller described. A failed row
@@ -111,6 +119,10 @@ def stage_records(cursor, integration, records, now, *, complete=True, complete_
         if cached is None or cached[1] != record.keep:
             cached = endpoints[record.dataset] = _endpoint(cursor, integration, record), record.keep
         endpoint_id = cached[0]
+        if _counts_as_staged(record):
+            admitted_count += 1
+            if _content_changed(cursor, endpoint_id, record, secrets, prior, seen):
+                content_changed = True
         source = guard_text(record.source_record, secrets) or "redacted"
         payload = guard(record.payload if record.payload is not None else {}, secrets) if record.state == "settled" else None
         prepared.append((endpoint_id, source, record, observed, payload))
@@ -178,6 +190,13 @@ def stage_records(cursor, integration, records, now, *, complete=True, complete_
             WHERE endpoint.id = %s
         """, (endpoint_id,))
         _prune(cursor, endpoint_id, record)
+    for endpoint_id, keys in seen.items():
+        if set(prior.get(endpoint_id, {})) != keys:
+            content_changed = True
+    if isinstance(integration, dict):
+        # Admitted rows are observations this poll described. Tuning treats a match as stored.
+        integration["admitted_observations"] = admitted_count
+        integration["content_changed"] = content_changed
     return staged
 
 
@@ -213,6 +232,55 @@ def _admits(integration, target_scope, record):
 def _counts_as_staged(record):
     """A data observation. Poll-attempt markers and failed facts are not one."""
     return record.dataset != "_attempt" and record.state == "settled"
+
+
+def _content_changed(cursor, endpoint_id, record, secrets, prior, seen):
+    """Whether this observation is not already the current one for its source record."""
+    if record.source_revision is not None:
+        revision = guard_text(record.source_revision, secrets)
+        cursor.execute("""
+            SELECT 1 FROM public.facts_fact
+            WHERE endpoint_id = %s AND source_record = %s AND source_revision = %s
+            LIMIT 1
+        """, (endpoint_id, guard_text(record.source_record, secrets) or "redacted", revision))
+        return cursor.fetchone() is None
+    if endpoint_id not in prior:
+        prior[endpoint_id] = _current_snapshots(cursor, endpoint_id)
+    source = guard_text(record.source_record, secrets) or "redacted"
+    seen.setdefault(endpoint_id, set()).add(source)
+    payload = guard(record.payload if record.payload is not None else {}, secrets)
+    previous = prior[endpoint_id].get(source, _MISSING)
+    return previous is _MISSING or not _same_document(previous, payload)
+
+
+def _current_snapshots(cursor, endpoint_id):
+    """Latest settled payload of each source record that has no revision."""
+    cursor.execute("""
+        SELECT fact.source_record, fact.payload
+        FROM public.facts_record_current AS current
+        JOIN public.facts_fact AS fact ON fact.id = current.fact_id
+        WHERE current.endpoint_id = %s
+          AND fact.state = 'settled'
+          AND fact.source_revision IS NULL
+    """, (endpoint_id,))
+    return {source: payload for source, payload in cursor.fetchall()}
+
+
+def _same_document(stored, fresh):
+    """Payload equality after a jsonb round trip. Key order is not a change."""
+    return _plain(stored) == _plain(fresh)
+
+
+def _plain(value):
+    if isinstance(value, str):
+        try:
+            return json.loads(value)
+        except ValueError:
+            return value
+    return value
+
+
+_MISSING = object()
 
 
 def _endpoint(cursor, integration, record):

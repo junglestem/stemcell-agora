@@ -1294,6 +1294,18 @@ details.list-create > summary::-webkit-details-marker { display: none; }
   grid-template-columns: max-content max-content max-content;
 }
 .lv-badge[aria-label^="API | "] > .lv-badge-model { grid-area: 1 / 3; }
+/* The beat value matches the status segment: one width on every row, the longest cadence. */
+.lv-badge[aria-label^="Beat | "] {
+  display: inline-grid;
+  grid-template-columns: max-content max-content;
+}
+.lv-badge[aria-label^="Beat | "] > .lv-badge-value,
+.lv-badge[aria-label^="Beat | "]::after { grid-area: 1 / 2; }
+.lv-badge[aria-label^="Beat | "]::after {
+  content: "864000s";
+  visibility: hidden;
+  padding-inline: 8px;
+}
 /* Model colors are inline variables from the model registry, not the health palette. */
 .lv-badge-model {
   padding: 2px 8px;

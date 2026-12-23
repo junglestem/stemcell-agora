@@ -11,7 +11,7 @@ ALIAS = "agora_collector"
 
 
 class Command(BaseCommand):
-    help = "Run the collector Huey worker. Due polls follow each integration's cadence_seconds."
+    help = "Run the collector Huey worker. Due polls follow the deployment beat."
 
     def handle(self, **options):
         require(ALIAS in settings.DATABASES, "Set AGORA_COLLECTOR_DATABASE_URL to start the collector")

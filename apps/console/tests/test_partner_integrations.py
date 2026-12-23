@@ -16,6 +16,7 @@ from apps.access import services as access
 from apps.commondata import services as shared
 from apps.commondata.collector.pollers import github
 from apps.commondata.collector.pollers.qbo_auth import access_pair
+from apps.commondata.collector.heartbeat import snap_down
 from apps.commondata.collector.schedule import cycle
 from apps.commondata.collector.stage import Record, stage_records
 from apps.commondata.collector.vault import ANALYTICS_KEY, KEY_ENV, resolve
@@ -220,8 +221,11 @@ class PartnerIntegrationTests(TestCase):
             cursor.execute("SELECT department_code FROM collector_integration WHERE integration_key = 'github'")
             self.assertEqual(cursor.fetchone(), ("finance",))
         poll = Mock(return_value=[])
-        cycle(connection, now=datetime.now(timezone.utc), registry={"github": Mock(poll=poll)},
-              environ={KEY_ENV: self.key.decode(), "GITHUB_TOKEN": "fixture-legacy"})
+        cycle(
+            connection, now=snap_down(datetime.now(timezone.utc), 300),
+            registry={"github": Mock(poll=poll)},
+            environ={KEY_ENV: self.key.decode(), "GITHUB_TOKEN": "fixture-legacy"},
+        )
         self.assertEqual(poll.call_args.args[0], {"GITHUB_TOKEN": "fixture-replacement"})
 
     def test_backport_is_per_integration_idempotent_and_reversible_without_output(self):
@@ -295,3 +299,104 @@ class PartnerIntegrationTests(TestCase):
         self.assertEqual(pair["refresh_token"], "fixture-refresh")
         http.request.assert_not_called()
         self.assertNotContains(self.client.get(self.detail("quickbooks")), "fixture-refresh")
+
+    def _seed(self):
+        call_command("seed_collector_config", org_node_id=self.world.acme_root.pk, stdout=StringIO())
+
+    def _assign(self, key):
+        with connection.cursor() as cursor:
+            cursor.execute("""
+                UPDATE collector_integration
+                SET enabled = true, department_tenant_id = %s, department_code = 'operations'
+                WHERE integration_key = %s
+            """, [self.world.acme.pk, key])
+
+    def test_the_beat_tag_and_the_seconds_fields_live_on_the_sidecar(self):
+        from apps.tenancy import services as tenancy
+
+        self._seed()
+        self._assign("github")
+        detail = self.client.get(self.detail("github"))
+        self.assertContains(detail, 'aria-label="Beat | 300s"')
+        self.assertContains(detail, 'class="lv-badge lv-badge--info"')
+        self.assertContains(detail, 'name="system_beat_seconds"')
+        self.assertContains(detail, 'name="cadence_seconds"')
+        self.assertContains(detail, 'placeholder="Auto"')
+        self.assertEqual(self.client.post(self.detail("github"), {
+            "action": "save", "department": "operations",
+            "system_beat_seconds": "300", "cadence_seconds": "60",
+        }).status_code, 302)
+        pinned = self.client.get(self.detail("github"))
+        self.assertContains(pinned, 'aria-label="Beat | 60s"')
+        self.assertContains(pinned, 'class="lv-badge lv-badge--warning"')
+        self.assertEqual(tenancy.setting_versions(self.world.acme, tenancy.SYSTEM_HEARTBEAT).count(), 1)
+        self.assertEqual(self.client.post(self.detail("github"), {
+            "action": "save", "department": "operations",
+            "system_beat_seconds": "600", "cadence_seconds": "60",
+        }).status_code, 302)
+        self.assertEqual(tenancy.setting_versions(self.world.acme, tenancy.SYSTEM_HEARTBEAT).count(), 2)
+        self.assertEqual(self.client.post(self.detail("github"), {
+            "action": "save", "department": "operations",
+            "system_beat_seconds": "600", "cadence_seconds": "60",
+        }).status_code, 302)
+        self.assertEqual(tenancy.setting_versions(self.world.acme, tenancy.SYSTEM_HEARTBEAT).count(), 2)
+        self.assertContains(self.client.post(self.detail("github"), {
+            "action": "save", "department": "operations", "system_beat_seconds": "0",
+        }), "Enter the system beat as a whole number of seconds from 1 to 86400.", status_code=400)
+
+    def test_a_blank_cadence_returns_a_pin_and_leaves_an_auto_back_off(self):
+        self._seed()
+        self._assign("github")
+        self.client.post(self.detail("github"), {
+            "action": "save", "department": "operations", "cadence_seconds": "60",
+        })
+        self.assertEqual(self.client.post(self.detail("github"), {
+            "action": "disable",
+        }).status_code, 302)
+        with connection.cursor() as cursor:
+            cursor.execute(
+                "SELECT cadence_mode, cadence_seconds FROM collector_integration WHERE integration_key = 'github'",
+            )
+            self.assertEqual(cursor.fetchone(), ("manual", 60))
+            cursor.execute("""
+                UPDATE collector_integration
+                SET enabled = true, cadence_mode = 'auto', cadence_seconds = 900, aligned_beat_seconds = 300
+                WHERE integration_key = 'github'
+            """)
+        self.assertEqual(self.client.post(self.detail("github"), {
+            "action": "save", "department": "operations", "system_beat_seconds": "300",
+        }).status_code, 302)
+        with connection.cursor() as cursor:
+            cursor.execute(
+                "SELECT cadence_mode, cadence_seconds, aligned_beat_seconds FROM collector_integration WHERE integration_key = 'github'",
+            )
+            self.assertEqual(cursor.fetchone(), ("auto", 900, 300))
+        with connection.cursor() as cursor:
+            cursor.execute("""
+                UPDATE collector_integration
+                SET cadence_mode = 'manual', cadence_seconds = 60
+                WHERE integration_key = 'github'
+            """)
+        self.assertEqual(self.client.post(self.detail("github"), {
+            "action": "save", "department": "operations", "system_beat_seconds": "300",
+        }).status_code, 302)
+        with connection.cursor() as cursor:
+            cursor.execute(
+                "SELECT cadence_mode, cadence_seconds FROM collector_integration WHERE integration_key = 'github'",
+            )
+            self.assertEqual(cursor.fetchone(), ("auto", 300))
+
+    def test_two_manual_pins_are_called_out_on_the_list(self):
+        self._seed()
+        with connection.cursor() as cursor:
+            cursor.execute("""
+                UPDATE collector_integration
+                SET cadence_mode = 'manual', cadence_seconds = 60
+                WHERE integration_key IN ('github', 'godaddy')
+            """)
+        self.assertContains(self.client.get(self.url), "Manual cadence pins")
+        with connection.cursor() as cursor:
+            cursor.execute("""
+                UPDATE collector_integration SET cadence_mode = 'auto' WHERE integration_key = 'godaddy'
+            """)
+        self.assertNotContains(self.client.get(self.url), "Manual cadence pins")

@@ -1059,7 +1059,8 @@ def partner_integrations(request):
         row["mark"] = integration_mark(row["key"])
     htmx = request.headers.get("HX-Request") == "true"
     template = "console/partner_integration_cards.html" if htmx else "console/partner_integrations.html"
-    context = {"rows": rows}
+    manual_pins = sum(row["cadence_mode"] == "manual" for row in rows)
+    context = {"rows": rows, "manual_pins": manual_pins}
     if not htmx:
         context["model_legend"] = legend()
     return render(request, template, context)

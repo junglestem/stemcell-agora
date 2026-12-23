@@ -1,0 +1,31 @@
+{% if shell_logo_oob %}{% include "core/_shell_tenant_logo.html" %}{% endif %}
+{% if logo_error %}{% include "core/callout.html" with tone="negative" headline="Upload failed" body=logo_error live="alert" only %}{% endif %}
+{% if logo_advisory %}{% include "core/callout.html" with headline="Logo contrast" body=logo_advisory live="status" only %}{% endif %}
+<div class="stack">
+  {% for slot in slots %}
+  <div id="logo-slot-{{ slot.mode }}">
+    <form method="post" class="stack" enctype="multipart/form-data"
+          action="{% url 'console:company_logo_slot' company.pk slot.mode %}"
+          hx-post="{% url 'console:company_logo_slot' company.pk slot.mode %}"
+          hx-encoding="multipart/form-data"
+          hx-target="#company-logos" hx-swap="innerHTML" hx-trigger="change"
+          hx-sync="#company-logos:queue all" hx-disabled-elt="find input">{% csrf_token %}
+      <label>{{ slot.mode|title }}-mode logo <input type="file" name="file" accept="image/png,.png"></label>
+    </form>
+    {% if slot.url %}
+    <div class="company-logo-preview">
+      <img src="{{ slot.url }}" alt="{{ company.name }} {{ slot.mode }}-mode logo">
+      <form method="post" class="inline" action="{% url 'console:company_logo_slot_remove' company.pk slot.mode %}"
+            hx-post="{% url 'console:company_logo_slot_remove' company.pk slot.mode %}"
+            hx-target="#company-logos" hx-swap="innerHTML"
+            hx-sync="#company-logos:queue all" hx-disabled-elt="find button">{% csrf_token %}
+        <button type="submit" class="shell-dismiss ctx-x" aria-label="Remove {{ slot.mode }}-mode logo"><span>×</span></button>
+      </form>
+    </div>
+    {% endif %}
+  </div>
+  {% endfor %}
+</div>
+{% if refresh_theme %}<select id="tenant-theme" name="theme" hx-swap-oob="innerHTML:#tenant-theme">{% for choice in theme_choices %}<option value="{{ choice.id }}"{% if choice.selected %} selected{% endif %}>{{ choice.label }}</option>{% endfor %}</select>
+<div id="logo-palette-sync" hidden data-palette="{{ tenant_palette|default:'junglestem' }}"{% if tenant_logo_palette %} data-logo-palette="1"{% endif %}{% if logo_theme_label %} data-logo-theme="1"{% endif %}></div>
+<div id="logo-theme-sync" hidden>{{ logo_theme_css }}</div>{% endif %}

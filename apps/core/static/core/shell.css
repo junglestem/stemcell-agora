@@ -575,6 +575,16 @@ details[open] > summary > .shell-chevron svg { transform: rotate(180deg); }
   color: var(--accent);
 }
 .shell-dismiss svg { width: 18px; height: 18px; }
+/* The context-tag dismiss on the company logo. PR #353 centers the glyph in this hit area. */
+.app-frame .company-logo-preview .shell-dismiss.ctx-x {
+  position: absolute;
+  top: 50%;
+  right: .35rem;
+  width: 1.4rem;
+  height: 1.4rem;
+  translate: 0 -50%;
+}
+.app-frame .company-logo-preview .shell-dismiss.ctx-x > span { translate: 0 -4.5px; }
 .shell-detail h2 { font-size: var(--type-24); line-height: var(--leading-24); }
 @media (prefers-reduced-motion: reduce) { .shell-detail { transition: none; } }
 #appearance-settings { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; }

@@ -314,7 +314,7 @@ class TenantLogoSidebarTests(ConsoleBase):
         TenantLogo.objects.create(tenant=globex, content=png((10, 20, 200, 255)))
         self.assertEqual(self.olive_c.get(src).content, data)
 
-        removed = self.olive_c.post(record, {"remove": "light"})
+        removed = self.olive_c.post(record + "logo/light/remove/")
         self.assertEqual(removed.status_code, 200)
         self.assertFalse(TenantLogo.objects.filter(tenant=self.w.acme).exists())
         self.assertFalse(LogoTheme.objects.filter(tenant=self.w.acme).exists())
@@ -349,7 +349,7 @@ class TenantLogoSidebarTests(ConsoleBase):
         page = self.html(self.olive_c, record)
         self.assertIn("Remove light-mode logo", page)
         self.assertNotIn("Palette primary", page)
-        removed = self.olive_c.post(record, {"remove": "light"})
+        removed = self.olive_c.post(record + "logo/light/remove/")
         self.assertEqual(removed.status_code, 200, removed.content)
         self.assertFalse(TenantLogo.objects.filter(tenant=self.w.acme).exists())
         cleared = self.aside(self.html(self.olive_c, "/"))

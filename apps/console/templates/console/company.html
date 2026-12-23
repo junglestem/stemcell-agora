@@ -1,5 +1,7 @@
 {% extends "console/base.html" %}
+{% load static %}
 {% block title %}{{ company.name }} · Companies{% endblock %}
+{% block head %}<script src="{% static 'console/company-logos.js' %}" defer></script>{% endblock %}
 {% block content %}
 <h1>{{ company.name }}</h1>
 <p class="muted">Tenant company</p>
@@ -13,18 +15,8 @@
 </form>
 <h2>Logo</h2>
 <p>Both slots accept RGB or RGBA PNG files up to 2 MB and 4 megapixels. The desktop sidebar fits each logo within 227 × 56 px and uses a narrower box on small screens. Smaller logos stay at their original size. A single file is shown in both modes. The Logo theme's colors come from the logo.</p>
-{% if logo_error %}{% include "core/callout.html" with tone="negative" headline="Upload failed" body=logo_error live="alert" only %}{% endif %}
-{% if logo_advisory %}{% include "core/callout.html" with headline="Logo contrast" body=logo_advisory live="status" only %}{% endif %}
-<form method="post" enctype="multipart/form-data" class="stack">
-  {% csrf_token %}
-  <label>Light-mode logo <input type="file" name="light" accept="image/png,.png"></label>
-  <label>Dark-mode logo <input type="file" name="dark" accept="image/png,.png"></label>
-  {% for mode, url in variants %}
-  <div class="company-logo-preview">
-    <img src="{{ url }}" alt="{{ company.name }} {{ mode }}-mode logo">
-  </div>
-  <label><input type="checkbox" name="remove" value="{{ mode }}"> Remove {{ mode }}-mode logo</label>
-  {% endfor %}
-  <div class="row"><button type="submit" class="primary">Save logos</button></div>
-</form>
+<div id="company-logos">
+  {% include "console/_company_logos.html" %}
+</div>
+<p id="company-logo-pending" class="muted" role="status" hidden></p>
 {% endblock %}

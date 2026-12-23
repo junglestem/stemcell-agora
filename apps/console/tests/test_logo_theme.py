@@ -7,6 +7,7 @@ from shutil import which
 from unittest import skipUnless
 
 from django.conf import settings
+from django.utils.html import escape
 from django.contrib.staticfiles.testing import StaticLiveServerTestCase
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.db import connection
@@ -65,22 +66,99 @@ class LogoThemeTests(TestCase):
         company = locations.create_company(self.w.olive, self.w.acme, "Eagle Foods")
         self.assertEqual(self.olive.get(f"/organizations/companies/{company.pk}/").status_code, 404)
 
+    def _slot(self, mode, payload, name="logo.png"):
+        return self.olive.post(
+            f"{self.record}logo/{mode}/",
+            {"file": SimpleUploadedFile(name, payload)},
+            HTTP_HX_REQUEST="true",
+        )
+
+    def _clear_slot(self, mode):
+        return self.olive.post(f"{self.record}logo/{mode}/remove/", HTTP_HX_REQUEST="true")
+
     def test_variant_upload_advises_without_altering_or_rejecting_neutral_art(self):
         white = png((255, 255, 255, 255))
         brown = png((62, 37, 22, 255))
-        self.assertEqual(self.ada.post(self.record, {"dark": SimpleUploadedFile("white.png", white)}).status_code, 404)
-        lone = self.olive.post(self.record, {"dark": SimpleUploadedFile("white.png", white)})
+        page = self.olive.get(self.record)
+        self.assertContains(page, "Save theme")
+        self.assertContains(page, 'id="company-logos"')
+        self.assertContains(page, 'hx-encoding="multipart/form-data"')
+        self.assertContains(page, 'hx-target="#company-logos"')
+        self.assertContains(page, 'hx-trigger="change"')
+        self.assertContains(page, 'hx-swap="innerHTML"')
+        self.assertContains(page, 'hx-sync="#company-logos:queue all"')
+        self.assertNotContains(page, 'hx-sync="#company-logos:drop"')
+        self.assertContains(page, 'id="company-logo-pending"')
+        self.assertContains(page, "console/company-logos.js")
+        self.assertNotContains(page, "Save logos")
+        self.assertNotContains(page, 'name="remove"')
+        ignored = self.olive.post(self.record, {"dark": SimpleUploadedFile("white.png", white)})
+        self.assertNotContains(ignored, "Save logos")
+        self.assertEqual(TenantLogo.objects.count(), 0)
+        self.assertEqual(self.ada.post(self.record + "logo/dark/", {"file": SimpleUploadedFile("white.png", white)}).status_code, 404)
+        self.assertEqual(self.olive.post(self.record + "logo/print/", {"file": SimpleUploadedFile("white.png", white)}).status_code, 404)
+        refused = self._slot("light", b"not a png", "notes.txt")
+        self.assertContains(refused, "Upload failed")
+        self.assertContains(refused, "That file is not a PNG logo.")
+        self.assertNotContains(refused, 'id="tenant-theme-form"')
+        self.assertContains(refused, 'hx-swap-oob="innerHTML:#tenant-theme"')
+        self.assertEqual(TenantLogo.objects.count(), 0)
+        light_only = self._slot("light", brown, "brown.png")
+        sidebar = light_only.content.decode()
+        sidebar = sidebar[sidebar.index('hx-swap-oob="beforeend:.shell-sidebar-footer"'):sidebar.index('class="stack"')]
+        self.assertIn('class="shell-tenant-logo"', sidebar)
+        self.assertIn('alt="Acme logo"', sidebar)
+        self.assertNotIn("mode=", sidebar)
+        self.assertNotIn("shell-logo-", sidebar)
+        self._clear_slot("light")
+        self.assertEqual(TenantLogo.objects.count(), 0)
+        lone = self._slot("dark", white, "white.png")
         self.assertContains(lone, "hard to read in light mode")
         self.assertContains(lone, "Remove dark-mode logo")
-        self.assertNotContains(lone, 'class="shell-logo-dark"')
-        both = self.olive.post(self.record, {"light": SimpleUploadedFile("brown.png", brown)})
+        self.assertContains(lone, 'class="shell-dismiss ctx-x"')
+        self.assertContains(lone, 'alt="Acme dark-mode logo"')
+        self.assertContains(lone, 'hx-swap-oob="delete:.shell-tenant-logo"')
+        self.assertContains(lone, 'hx-swap-oob="beforeend:.shell-sidebar-footer"')
+        self.assertContains(lone, 'class="shell-tenant-logo"')
+        self.assertContains(lone, 'alt="Acme logo"')
+        self.assertContains(lone, "mode=dark")
+        self.assertNotContains(lone, "shell-logo-light")
+        self.assertNotContains(lone, "shell-logo-dark")
+        self.assertNotContains(lone, "Save logos")
+        self.assertNotContains(lone, 'name="remove"')
+        self.assertNotContains(lone, "<html")
+        shown = self.olive.get(self.record)
+        self.assertContains(shown, "shell-tenant-logo")
+        self.assertNotContains(shown, 'class="shell-logo-dark"')
+        self.assertEqual(self.olive.get("/tenant-logo/?mode=dark").content, white)
+        both = self._slot("light", brown, "brown.png")
         self.assertNotContains(both, "hard to read")
+        self.assertContains(both, "Remove light-mode logo")
+        self.assertContains(both, "Remove dark-mode logo")
+        self.assertContains(both, 'hx-swap-oob="beforeend:.shell-sidebar-footer"')
         self.assertContains(both, 'class="shell-logo-light"')
         self.assertContains(both, 'class="shell-logo-dark"')
+        shown = self.olive.get(self.record)
+        self.assertContains(shown, 'class="shell-logo-light"')
+        self.assertContains(shown, 'class="shell-logo-dark"')
         self.assertEqual(self.olive.get("/tenant-logo/?mode=light").content, brown)
         self.assertEqual(self.olive.get("/tenant-logo/?mode=dark").content, white)
-        empty = self.olive.post(self.record, {"remove": ["light", "dark"]})
+        self.assertEqual(bytes(TenantLogo.objects.get(tenant=self.w.acme).content), brown)
+        self.assertEqual(bytes(TenantLogo.objects.get(tenant=self.w.acme).dark_content), white)
+        cleared = self._clear_slot("light")
+        self.assertNotContains(cleared, "Remove light-mode logo")
+        self.assertContains(cleared, "Remove dark-mode logo")
+        self.assertContains(cleared, 'hx-swap-oob="beforeend:.shell-sidebar-footer"')
+        self.assertContains(cleared, 'class="shell-tenant-logo"')
+        self.assertNotContains(cleared, "shell-logo-light")
+        self.assertNotContains(cleared, "shell-logo-dark")
+        self.assertEqual(self.olive.get("/tenant-logo/?mode=dark").content, white)
+        empty = self._clear_slot("dark")
+        self.assertNotContains(empty, "Remove dark-mode logo")
+        self.assertContains(empty, 'hx-swap-oob="delete:.shell-tenant-logo"')
         self.assertNotContains(empty, 'class="shell-tenant-logo"')
+        self.assertNotContains(empty, "beforeend:.shell-sidebar-footer")
+        self.assertNotContains(self.olive.get(self.record), 'class="shell-tenant-logo"')
         self.assertEqual(self.olive.get("/tenant-logo/").status_code, 404)
 
     def test_a_neutral_logo_saves_nothing(self):
@@ -300,29 +378,79 @@ class LogoThemeTests(TestCase):
         white = png((255, 255, 255, 255))
         blue = png((20, 80, 180, 255))
         green = png((46, 140, 30, 255))
-        neutral = self.olive.post(self.record, {
-            "light": SimpleUploadedFile("white.png", white), "primary": "#ff00aa",
-        })
+        neutral = self.olive.post(
+            f"{self.record}logo/light/",
+            {"file": SimpleUploadedFile("white.png", white), "primary": "#ff00aa"},
+            HTTP_HX_REQUEST="true",
+        )
         self.assertEqual(neutral.status_code, 200)
         self.assertFalse(LogoTheme.objects.filter(tenant=self.w.acme).exists())
         self.assertNotContains(neutral, "Palette primary")
-        both = self.olive.post(self.record, {
-            "light": SimpleUploadedFile("green.png", green),
-            "dark": SimpleUploadedFile("blue.png", blue),
-        })
+        self._slot("light", green, "green.png")
+        both = self._slot("dark", blue, "blue.png")
         self.assertEqual(both.status_code, 200)
         self.assertEqual(LogoTheme.objects.get(tenant=self.w.acme).primary, "#2e8c1e")
         self.assertNotContains(both, "Palette primary")
-        dark_only = self.olive.post(self.record, {"remove": "light"})
+        dark_only = self._clear_slot("light")
         self.assertEqual(dark_only.status_code, 200)
         self.assertEqual(LogoTheme.objects.get(tenant=self.w.acme).primary, "#1450b4")
-        kept = self.olive.post(self.record, {"light": SimpleUploadedFile("white.png", white)})
+        kept = self._slot("light", white, "white.png")
         self.assertEqual(kept.status_code, 200)
         self.assertEqual(LogoTheme.objects.get(tenant=self.w.acme).primary, "#1450b4")
-        gone = self.olive.post(self.record, {"remove": "dark"})
+        gone = self._clear_slot("dark")
         self.assertEqual(gone.status_code, 200)
         self.assertFalse(LogoTheme.objects.filter(tenant=self.w.acme).exists())
         self.assertEqual(self.olive.get("/tenant-logo/?mode=light").content, white)
+
+    def test_slot_response_carries_the_resolved_palette(self):
+        """A slot response names the palette the shell should wear, including the fallback."""
+        self.w.acme.theme = "logo"
+        self.w.acme.save(update_fields=["theme"])
+        green = png((46, 140, 30, 255))
+        blue = png((20, 80, 180, 255))
+        added = self._slot("light", green, "green.png")
+        green_css = core.theme_css(
+            LogoTheme.objects.get(tenant=self.w.acme).light,
+            LogoTheme.objects.get(tenant=self.w.acme).dark,
+        )
+        body = added.content.decode()
+        self.assertIn('id="logo-palette-sync"', body)
+        self.assertIn('data-palette="junglestem"', body)
+        self.assertIn('data-logo-palette="1"', body)
+        self.assertIn('data-logo-theme="1"', body)
+        self.assertIn(f'<div id="logo-theme-sync" hidden>{escape(green_css)}</div>', body)
+        self.assertIn('value="logo" selected', body)
+
+        replaced = self._slot("light", blue, "blue.png")
+        blue_css = core.theme_css(
+            LogoTheme.objects.get(tenant=self.w.acme).light,
+            LogoTheme.objects.get(tenant=self.w.acme).dark,
+        )
+        self.assertNotEqual(blue_css, green_css)
+        replaced_body = replaced.content.decode()
+        self.assertIn(f'<div id="logo-theme-sync" hidden>{escape(blue_css)}</div>', replaced_body)
+        self.assertNotIn(escape(green_css), replaced_body)
+        self.assertIn('data-logo-palette="1"', replaced_body)
+
+        cleared = self._clear_slot("light")
+        cleared_body = cleared.content.decode()
+        self.assertIn('data-palette="junglestem"', cleared_body)
+        self.assertNotIn("data-logo-palette", cleared_body)
+        self.assertNotIn("data-logo-theme", cleared_body)
+        self.assertIn('<div id="logo-theme-sync" hidden></div>', cleared_body)
+        self.assertIn('value="junglestem" selected', cleared_body)
+        self.w.acme.refresh_from_db()
+        self.assertEqual(self.w.acme.theme, "junglestem")
+
+        self.w.acme.theme = "elevation"
+        self.w.acme.save(update_fields=["theme"])
+        kept = self._slot("light", blue, "blue.png")
+        kept_body = kept.content.decode()
+        sync = kept_body.split('id="logo-palette-sync"', 1)[1].split(">", 1)[0]
+        self.assertIn('data-palette="elevation"', sync)
+        self.assertNotIn("data-logo-palette", sync)
+        self.assertIn('data-logo-theme="1"', sync)
+        self.assertIn('value="elevation" selected', kept_body)
 
     def test_saved_palettes_are_rewritten_from_the_stored_logo(self):
         import importlib
@@ -382,13 +510,38 @@ class LogoThemeBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
                 page.goto(f"{self.live_server_url}/organizations/companies/{world.acme_root.pk}/")
                 logo = page.locator(".shell-tenant-logo")
                 expect(logo).to_have_count(0)
+                expect(page.get_by_role("button", name="Save logos")).to_have_count(0)
+                expect(page.get_by_role("button", name="Save theme")).to_be_visible()
+                page.evaluate("() => { window.__logoSlot = 1 }")
                 for mode, width, height in (("light", 400, 100), ("dark", 8, 8)):
-                    page.locator(f'input[name="{mode}"]').set_input_files({
+                    page.locator(f"#logo-slot-{mode} input[type=file]").set_input_files({
                         "name": f"{mode}.png", "mimeType": "image/png", "buffer": png((255, 255, 255, 255), width=width, height=height),
                     })
-                page.get_by_role("button", name="Save logos").click()
-                expect(page.get_by_text("The supplied logo may be hard to read in light mode.")).to_be_visible()
+                    expect(page.locator(f"#logo-slot-{mode} .company-logo-preview img")).to_be_visible()
+                    if mode == "light":
+                        expect(page.get_by_text("The supplied logo may be hard to read in light mode.")).to_be_visible()
+                        expect(logo).to_have_count(1)
+                        fallback = logo.locator("img")
+                        expect(fallback).to_have_count(1)
+                        expect(logo.locator(".shell-logo-light, .shell-logo-dark")).to_have_count(0)
+                        self.assertNotIn("mode=", fallback.get_attribute("src"))
+                        for theme in ("light", "dark"):
+                            page.evaluate("(theme) => document.documentElement.dataset.theme = theme", theme)
+                            expect(fallback).to_be_visible()
+                    else:
+                        expect(logo.locator("img")).to_have_count(2)
+                        self.assertIn("mode=light", logo.locator(".shell-logo-light").get_attribute("src"))
+                        self.assertIn("mode=dark", logo.locator(".shell-logo-dark").get_attribute("src"))
+                        for theme, shown, hidden in (
+                            ("light", ".shell-logo-light", ".shell-logo-dark"),
+                            ("dark", ".shell-logo-dark", ".shell-logo-light"),
+                        ):
+                            page.evaluate("(theme) => document.documentElement.dataset.theme = theme", theme)
+                            expect(logo.locator(shown)).to_be_visible()
+                            expect(logo.locator(hidden)).to_be_hidden()
                 expect(page.get_by_text("227 × 56 px", exact=False)).to_be_visible()
+                self.assertEqual(page.evaluate("() => window.__logoSlot"), 1)
+                page.reload()
                 self.assertEqual(227, logo.evaluate("""element => {
                     const style = getComputedStyle(element);
                     return element.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
@@ -406,8 +559,251 @@ class LogoThemeBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
                     expect(logo).to_be_hidden()
                     self.assertEqual(top, collapse.bounding_box()["y"])
                     collapse.click()
+                page.evaluate("() => { window.__logoSlot = 1 }")
+                for mode in ("light", "dark"):
+                    page.locator(f"#logo-slot-{mode} .ctx-x").click()
+                    expect(page.locator(f"#logo-slot-{mode} .company-logo-preview")).to_have_count(0)
+                    if mode == "light":
+                        expect(logo).to_have_count(1)
+                        expect(logo.locator(".shell-logo-light, .shell-logo-dark")).to_have_count(0)
+                        self.assertIn("mode=dark", logo.locator("img").get_attribute("src"))
+                        for theme in ("light", "dark"):
+                            page.evaluate("(theme) => document.documentElement.dataset.theme = theme", theme)
+                            expect(logo.locator("img")).to_be_visible()
+                expect(logo).to_have_count(0)
+                self.assertEqual(page.evaluate("() => window.__logoSlot"), 1)
+                expect(page.get_by_role("button", name="Save logos")).to_have_count(0)
             finally:
                 browser.close()
+
+    def test_replacing_or_removing_a_logo_refreshes_the_rendered_palette(self):
+        """A saved Logo palette updates in place, and removing the last file falls back without a reload."""
+        from pathlib import Path
+
+        from playwright.sync_api import expect, sync_playwright
+
+        world = testkit.World()
+        world.acme.name = "jungleSTEM"
+        world.acme.slug = "junglestem"
+        world.acme.save(update_fields=["name", "slug"])
+        self.client.force_login(world.olive)
+        session = self.client.cookies[settings.SESSION_COOKIE_NAME]
+        brand = (Path(__file__).resolve().parents[3] / "apps/core/static/core/img/junglestem-logo.png").read_bytes()
+        blue = png((20, 80, 180, 255))
+        brand_accent = core.derive_logo(brand)["light"]["accent"]
+        blue_accent = core.derive_logo(blue)["light"]["accent"]
+        record = f"{self.live_server_url}/organizations/companies/{world.acme_root.pk}/"
+
+        def worn(page, token):
+            return page.evaluate(
+                """(token) => {
+                    const link = document.querySelector('.shell-navigation a.shell-link[aria-current="page"]');
+                    const probe = document.createElement("span");
+                    probe.style.color = token;
+                    link.appendChild(probe);
+                    const resolved = getComputedStyle(probe).color;
+                    probe.remove();
+                    return { worn: getComputedStyle(link).color, resolved };
+                }""",
+                token,
+            )
+
+        with sync_playwright() as playwright:
+            browser = playwright.chromium.launch(executable_path=which("google-chrome"), args=["--no-sandbox"])
+            try:
+                page = browser.new_page()
+                page.context.add_cookies([{"name": session.key, "value": session.value, "url": self.live_server_url}])
+                page.goto(record)
+                page.evaluate("() => window.AgoraTheme.set('light')")
+                page.locator("#logo-slot-light input[type=file]").set_input_files({
+                    "name": "junglestem-logo.png", "mimeType": "image/png", "buffer": brand,
+                })
+                expect(page.locator("#logo-slot-light .company-logo-preview img")).to_be_visible()
+                page.locator("#tenant-theme").select_option("logo")
+                with page.expect_navigation():
+                    page.get_by_role("button", name="Save theme").click()
+                page.evaluate("() => window.AgoraTheme.set('light')")
+                expect(page.locator("html")).to_have_attribute("data-palette", "junglestem")
+                expect(page.locator("html")).to_have_attribute("data-logo-palette", "1")
+                brand_worn = worn(page, brand_accent)
+                self.assertEqual(brand_worn["worn"], brand_worn["resolved"], brand_accent)
+                stock = worn(page, "#2e5e1a")
+                self.assertNotEqual(brand_worn["worn"], stock["resolved"])
+                page.evaluate("() => { window.__logoSlot = 1 }")
+
+                page.locator("#tenant-theme-form .abos-dropdown-trigger").click()
+                page.get_by_role("option", name="Elevation", exact=True).click()
+                expect(page.locator("#tenant-theme")).to_have_value("elevation")
+                page.locator("#logo-slot-light input[type=file]").set_input_files({
+                    "name": "blue.png", "mimeType": "image/png", "buffer": blue,
+                })
+                page.wait_for_function(
+                    """(accent) => {
+                        const node = document.getElementById("logo-theme");
+                        return Boolean(node && node.textContent.includes(accent));
+                    }""",
+                    arg=blue_accent,
+                )
+                expect(page.locator("#tenant-theme")).to_have_value("elevation")
+                expect(page.locator("#tenant-theme-form .abos-dropdown-value")).to_have_text("Elevation")
+                expect(page.locator("html")).to_have_attribute("data-logo-palette", "1")
+                blue_worn = worn(page, blue_accent)
+                self.assertEqual(blue_worn["worn"], blue_worn["resolved"], blue_accent)
+                self.assertNotEqual(blue_worn["worn"], brand_worn["worn"])
+                self.assertEqual(page.evaluate("() => window.__logoSlot"), 1)
+
+                page.locator("#tenant-theme-form .abos-dropdown-trigger").click()
+                page.get_by_role("option", name="jungleSTEM Logo", exact=True).click()
+                expect(page.locator("#tenant-theme")).to_have_value("logo")
+                page.locator("#logo-slot-light .ctx-x").click()
+                expect(page.locator("#logo-slot-light .company-logo-preview")).to_have_count(0)
+                expect(page.locator("#tenant-theme")).to_have_value("junglestem")
+                expect(page.locator("#tenant-theme-form .abos-dropdown-value")).to_have_text("jungleSTEM")
+                self.assertIsNone(page.locator("html").get_attribute("data-logo-palette"))
+                self.assertIsNone(page.locator("html").get_attribute("data-logo-theme"))
+                expect(page.locator("#logo-theme")).to_have_count(0)
+                fallback = worn(page, "#2e5e1a")
+                self.assertEqual(fallback["worn"], fallback["resolved"])
+                self.assertNotEqual(fallback["worn"], blue_worn["worn"])
+                self.assertEqual(page.evaluate("() => window.__logoSlot"), 1)
+            finally:
+                browser.close()
+
+    def test_a_pending_theme_survives_a_logo_slot_action(self):
+        """An unsaved theme stays selected across a slot upload, a rejection, and a remove."""
+        from playwright.sync_api import expect, sync_playwright
+
+        world = testkit.World()
+        self.client.force_login(world.olive)
+        session = self.client.cookies[settings.SESSION_COOKIE_NAME]
+        record = f"{self.live_server_url}/organizations/companies/{world.acme_root.pk}/"
+        with sync_playwright() as playwright:
+            browser = playwright.chromium.launch(executable_path=which("google-chrome"), args=["--no-sandbox"])
+            try:
+                page = browser.new_page()
+                page.context.add_cookies([{"name": session.key, "value": session.value, "url": self.live_server_url}])
+                page.goto(record)
+                theme = page.locator("#tenant-theme")
+                trigger = page.locator("#tenant-theme-form .abos-dropdown-value")
+                expect(theme).to_have_value("junglestem")
+                expect(page.locator('#tenant-theme option[value="logo"]')).to_have_count(0)
+                page.locator("#tenant-theme-form .abos-dropdown-trigger").click()
+                page.get_by_role("option", name="Elevation", exact=True).click()
+                expect(theme).to_have_value("elevation")
+                expect(trigger).to_have_text("Elevation")
+
+                page.locator("#logo-slot-light input[type=file]").set_input_files({
+                    "name": "notes.txt", "mimeType": "text/plain", "buffer": b"not a png",
+                })
+                expect(page.get_by_text("That file is not a PNG logo.")).to_be_visible()
+                expect(theme).to_have_value("elevation")
+                expect(trigger).to_have_text("Elevation")
+                expect(page.locator('#tenant-theme option[value="logo"]')).to_have_count(0)
+
+                page.locator("#logo-slot-light input[type=file]").set_input_files({
+                    "name": "green.png", "mimeType": "image/png", "buffer": png((46, 140, 30, 255)),
+                })
+                expect(page.locator("#logo-slot-light .company-logo-preview img")).to_be_visible()
+                expect(page.locator('#tenant-theme option[value="logo"]')).to_have_count(1)
+                expect(theme).to_have_value("elevation")
+                expect(trigger).to_have_text("Elevation")
+                page.locator("#tenant-theme-form .abos-dropdown-trigger").click()
+                expect(page.get_by_role("option", name="Acme Logo", exact=True)).to_be_visible()
+                expect(page.get_by_role("option", name="Elevation", exact=True)).to_have_attribute("aria-selected", "true")
+                page.keyboard.press("Escape")
+
+                page.locator("#logo-slot-light .ctx-x").click()
+                expect(page.locator("#logo-slot-light .company-logo-preview")).to_have_count(0)
+                expect(page.locator('#tenant-theme option[value="logo"]')).to_have_count(0)
+                expect(theme).to_have_value("elevation")
+                expect(trigger).to_have_text("Elevation")
+
+                with page.expect_navigation():
+                    page.get_by_role("button", name="Save theme").click()
+                expect(page.locator("html")).to_have_attribute("data-palette", "elevation")
+                expect(page.locator("#tenant-theme")).to_have_value("elevation")
+                expect(page.locator("#tenant-theme-form .abos-dropdown-value")).to_have_text("Elevation")
+            finally:
+                browser.close()
+        world.acme.refresh_from_db()
+        self.assertEqual(world.acme.theme, "elevation")
+
+    def test_a_second_slot_action_during_a_slow_upload_is_applied(self):
+        """A dark-mode choice or remove while the light-mode post is held is sent after it, not dropped."""
+        from playwright.sync_api import expect, sync_playwright
+
+        world = testkit.World()
+        self.client.force_login(world.olive)
+        session = self.client.cookies[settings.SESSION_COOKIE_NAME]
+        light = png((255, 255, 255, 255), width=400, height=100)
+        dark = png((8, 8, 8, 255), width=8, height=8)
+        replaced = png((20, 80, 180, 255), width=400, height=100)
+        state = {"hold_light": True, "held": []}
+        posts = []
+
+        def route_logo(route):
+            request = route.request
+            if request.method == "POST" and "/logo/" in request.url:
+                posts.append(request.url.split("?")[0])
+            if state["hold_light"] and request.method == "POST" and request.url.rstrip("/").endswith("/logo/light"):
+                state["held"].append(route)
+                return
+            route.continue_()
+
+        def wait_held(page, count):
+            waited = 0
+            while len(state["held"]) < count and waited < 3000:
+                page.wait_for_timeout(50)
+                waited += 50
+            return len(state["held"])
+
+        def release(route):
+            response = route.fetch()
+            route.fulfill(response=response)
+            self.assertLess(response.status, 400)
+
+        with sync_playwright() as playwright:
+            browser = playwright.chromium.launch(executable_path=which("google-chrome"), args=["--no-sandbox"])
+            try:
+                page = browser.new_page()
+                page.context.add_cookies([{"name": session.key, "value": session.value, "url": self.live_server_url}])
+                page.route("**/logo/**", route_logo)
+                page.goto(f"{self.live_server_url}/organizations/companies/{world.acme_root.pk}/")
+                page.evaluate("() => { window.__logoSlot = 1 }")
+                pending = page.locator("#company-logo-pending")
+                page.locator("#logo-slot-light input[type=file]").set_input_files({
+                    "name": "light.png", "mimeType": "image/png", "buffer": light,
+                })
+                self.assertEqual(wait_held(page, 1), 1)
+                page.locator("#logo-slot-dark input[type=file]").set_input_files({
+                    "name": "dark.png", "mimeType": "image/png", "buffer": dark,
+                })
+                expect(pending).to_have_text("Dark-mode logo is waiting to upload.")
+                self.assertEqual(posts, [f"{self.live_server_url}/organizations/companies/{world.acme_root.pk}/logo/light/"])
+                release(state["held"][0])
+                expect(page.locator("#logo-slot-light .company-logo-preview img")).to_be_visible()
+                expect(page.locator("#logo-slot-dark .company-logo-preview img")).to_be_visible()
+                expect(pending).to_be_hidden()
+                dark_url = f"{self.live_server_url}/organizations/companies/{world.acme_root.pk}/logo/dark/"
+                self.assertEqual(posts.count(dark_url), 1)
+                page.locator("#logo-slot-light input[type=file]").set_input_files({
+                    "name": "replaced.png", "mimeType": "image/png", "buffer": replaced,
+                })
+                self.assertEqual(wait_held(page, 2), 2)
+                page.locator("#logo-slot-dark .ctx-x").click()
+                expect(pending).to_have_text("Dark-mode logo is waiting to be removed.")
+                self.assertFalse(any(url.rstrip("/").endswith("/logo/dark/remove") for url in posts))
+                release(state["held"][1])
+                expect(page.locator("#logo-slot-dark .company-logo-preview")).to_have_count(0)
+                expect(page.locator("#logo-slot-light .company-logo-preview img")).to_be_visible()
+                expect(pending).to_be_hidden()
+                self.assertEqual(sum(url.rstrip("/").endswith("/logo/dark/remove") for url in posts), 1)
+                self.assertEqual(page.evaluate("() => window.__logoSlot"), 1)
+            finally:
+                browser.close()
+        stored = TenantLogo.objects.get(tenant=world.acme)
+        self.assertEqual(bytes(stored.content), replaced)
+        self.assertEqual(bytes(stored.dark_content), b"")
 
     def _compare_rendered_pair(self, use_brand_logo):
         """jungleSTEM and Logo share rendered Plaid geometry. A different logo changes color only."""
@@ -438,11 +834,11 @@ class LogoThemeBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
                 page.context.add_cookies([{"name": session.key, "value": session.value, "url": self.live_server_url}])
                 page.goto(record)
                 expect(page.get_by_text("Palette primary")).to_have_count(0)
-                page.locator('input[name="light"]').set_input_files({
+                expect(page.get_by_role("button", name="Save logos")).to_have_count(0)
+                page.locator("#logo-slot-light input[type=file]").set_input_files({
                     "name": upload_name, "mimeType": "image/png", "buffer": logo_bytes,
                 })
-                with page.expect_navigation():
-                    page.get_by_role("button", name="Save logos").click()
+                expect(page.locator("#logo-slot-light .company-logo-preview img")).to_be_visible()
                 expect(page.locator('#tenant-theme option[value="logo"]')).to_have_count(1)
                 expect(page.get_by_text("Palette primary")).to_have_count(0)
 

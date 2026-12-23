@@ -12,7 +12,7 @@ from django.core.management.base import BaseCommand, CommandError
 from django.db import connections
 
 from apps.moab.deployed_tune import (
-    AUTO_TUNE, enable_payload, first_enable_choice, never_tuned_gaps, readiness, score_record,
+    AUTO_TUNE, enable_payload, first_enable_choice, never_tuned_gaps, score_record,
 )
 from apps.moab.management.commands.run_model_bakeoff import LOCK_KEY, _try_lock, _unlock
 from apps.moab.model_bakeoff import _claim, _run_one, _write_pending
@@ -63,7 +63,7 @@ class Command(BaseCommand):
 
     def _entry(self, connection, rows, key, entry):
         from apps.access import services as access
-        from apps.commondata.partner_integrations import PartnerError, change_partner
+        from apps.commondata.services import PartnerError, change_partner
         from apps.tenancy import services as tenancy
 
         owner = access.deployment_owner()
@@ -145,37 +145,6 @@ def _runtime():
 
 
 def _rows(connection):
-    from apps.commondata.collector import vault
-    from apps.commondata.management.commands.seed_collector_config import INTEGRATIONS
-    from apps.commondata.partner_integrations import CATALOG, _document
+    from apps.commondata.services import integration_tune_rows
 
-    catalog = {key: (credentials, fields, domain) for key, credentials, fields, domain in INTEGRATIONS}
-    with connection.cursor() as cursor:
-        cursor.execute("""
-            SELECT integration_key, enabled, tune_state, COALESCE(department_code, ''), settings
-            FROM public.collector_integration
-            ORDER BY integration_key
-        """)
-        stored_rows = cursor.fetchall()
-        rows = []
-        for key, enabled, tune_state, department, document in stored_rows:
-            if key not in catalog:
-                continue
-            credentials, fields, domain = catalog[key]
-            names = vault.credential_names(credentials)
-            stored = set(vault.stored_credentials(cursor, key, names)) if names else set()
-            settings_doc = _document(document) or {}
-            missing_credentials, missing_settings = readiness(key, stored, settings_doc)
-            rows.append({
-                "key": key,
-                "enabled": bool(enabled),
-                "tune_state": tune_state or "never",
-                "department": department,
-                "catalog_department": domain,
-                "fields": CATALOG[key][1],
-                "settings": settings_doc if isinstance(settings_doc, dict) else {},
-                "ready": not missing_credentials and not missing_settings,
-                "missing_credentials": missing_credentials,
-                "missing_settings": missing_settings,
-            })
-    return rows
+    return integration_tune_rows(connection)

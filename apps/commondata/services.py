@@ -380,3 +380,67 @@ def assign_integration_department(*, actor, tenant, integration_key, code):
             raise access.PolicyDenied("unknown_integration", "Choose an existing integration.")
     access.record_audit("integration.department", actor=actor, tenant=tenant,
                         after={"integration": integration_key, "department": code})
+
+
+def integration_tune_rows(connection):
+    """Collector rows a deployed bakeoff may inspect.
+
+    Credential ciphertext stays in the vault. The row lists credential and setting
+    names that are still missing, and the stored non-secret settings.
+    """
+    from apps.commondata.collector import vault
+    from apps.commondata.partner_integrations import CATALOG, _document
+
+    with connection.cursor() as cursor:
+        cursor.execute("""
+            SELECT integration_key, enabled, tune_state, COALESCE(department_code, ''), settings
+            FROM public.collector_integration
+            ORDER BY integration_key
+        """)
+        stored_rows = cursor.fetchall()
+        rows = []
+        for key, enabled, tune_state, department, document in stored_rows:
+            if key not in CATALOG:
+                continue
+            credentials, fields, domain = CATALOG[key]
+            names = vault.credential_names(credentials)
+            stored = set(vault.stored_credentials(cursor, key, names)) if names else set()
+            settings_doc = _document(document) or {}
+            if not isinstance(settings_doc, dict):
+                settings_doc = {}
+            missing_credentials, missing_settings = _tune_gaps(key, names, stored, settings_doc, fields)
+            rows.append({
+                "key": key,
+                "enabled": bool(enabled),
+                "tune_state": tune_state or "never",
+                "department": department,
+                "catalog_department": domain,
+                "fields": fields,
+                "settings": settings_doc,
+                "ready": not missing_credentials and not missing_settings,
+                "missing_credentials": missing_credentials,
+                "missing_settings": missing_settings,
+            })
+    return rows
+
+
+def _tune_gaps(key, names, stored, document, fields):
+    """Credential and setting names still required before a first enable."""
+    from apps.commondata.partner_integrations import OPTIONAL_SETTINGS, _credential_required
+
+    missing_credentials = [
+        name for name in names
+        if _credential_required(key, name) and name not in stored
+    ]
+    if key == "unifi_home" and "UNIFI_HOME_API_KEY" not in stored and not {
+        "UNIFI_HOME_USERNAME", "UNIFI_HOME_PASSWORD",
+    } <= stored:
+        missing_credentials = [
+            name for name in ("UNIFI_HOME_API_KEY", "UNIFI_HOME_USERNAME", "UNIFI_HOME_PASSWORD")
+            if name not in stored
+        ]
+    missing_settings = [
+        name for name in fields
+        if name not in OPTIONAL_SETTINGS and not str(document.get(name) or "").strip()
+    ]
+    return missing_credentials, missing_settings

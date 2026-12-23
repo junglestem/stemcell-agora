@@ -26,35 +26,6 @@ def score_record(document):
     }
 
 
-def readiness(key, stored_names, settings_doc):
-    """Credential and setting names still required before a first enable.
-
-    The names are the gap. The stored values are not returned.
-    """
-    from apps.commondata.collector import vault
-    from apps.commondata.partner_integrations import CATALOG, OPTIONAL_SETTINGS, _credential_required
-
-    credentials, fields, _domain = CATALOG[key]
-    stored = set(stored_names)
-    missing_credentials = [
-        name for name in vault.credential_names(credentials)
-        if _credential_required(key, name) and name not in stored
-    ]
-    if key == "unifi_home" and "UNIFI_HOME_API_KEY" not in stored and not {
-        "UNIFI_HOME_USERNAME", "UNIFI_HOME_PASSWORD",
-    } <= stored:
-        missing_credentials = [
-            name for name in ("UNIFI_HOME_API_KEY", "UNIFI_HOME_USERNAME", "UNIFI_HOME_PASSWORD")
-            if name not in stored
-        ]
-    document = settings_doc or {}
-    missing_settings = [
-        name for name in fields
-        if name not in OPTIONAL_SETTINGS and not str(document.get(name) or "").strip()
-    ]
-    return missing_credentials, missing_settings
-
-
 def first_enable_choice(rows):
     """One disabled, never-tuned row that already has its credentials and settings.
 

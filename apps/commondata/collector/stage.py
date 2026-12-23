@@ -287,7 +287,8 @@ def _prune_where(cursor, endpoint_id, condition, params):
               AND fact.id IS DISTINCT FROM endpoint.latest_settled_fact_id
               AND NOT EXISTS (
                   SELECT FROM public.facts_record_current current
-                  WHERE current.endpoint_id = fact.endpoint_id AND current.fact_id = fact.id
+                  WHERE current.endpoint_id = fact.endpoint_id
+                    AND fact.id IN (current.fact_id, current.last_observation_id)
               )
               AND ({condition})
         ), retained AS (

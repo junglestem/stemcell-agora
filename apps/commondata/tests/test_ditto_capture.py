@@ -81,6 +81,10 @@ class DittoCaptureTests(TestCase):
             ("door", last, {"closed": True}), ("event", last, {"value": 7}),
         ])
         self.assertEqual(self.views("current"), self.views("history")[-2:])
+        self.assertEqual(
+            self.sql("SELECT id FROM v_shared_current_facts WHERE source_record = 'door'"),
+            self.sql("SELECT id FROM facts_fact WHERE marker = 'ditto'"),
+        )
         self.assertEqual(self.sql("""
             SELECT dedup_active, dittos, volatile_fields FROM collector_capture_stat
             WHERE integration_key = 'homeassistant'

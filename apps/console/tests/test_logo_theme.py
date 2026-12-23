@@ -76,11 +76,22 @@ class LogoThemeTests(TestCase):
     def _clear_slot(self, mode):
         return self.olive.post(f"{self.record}logo/{mode}/remove/", HTTP_HX_REQUEST="true")
 
+    def test_htmx_theme_applies_and_rejected_theme_preserves_it(self):
+        endpoint = self.record + "theme/"
+        applied = self.olive.post(endpoint, {"theme": "elevation"}, HTTP_HX_REQUEST="true")
+        self.assertContains(applied, 'data-palette="elevation"')
+        self.assertNotContains(applied, "<html")
+        rejected = self.olive.post(endpoint, {"theme": "logo"}, HTTP_HX_REQUEST="true")
+        self.assertEqual(rejected.status_code, 400)
+        self.assertEqual(self.ada.post(endpoint, {"theme": "kind"}, HTTP_HX_REQUEST="true").status_code, 404)
+        self.assertContains(self.olive.get(self.record), 'data-palette="elevation"')
+        self.assertContains(self.olive.get(self.record), '<option value="elevation" selected>Elevation</option>')
+
     def test_variant_upload_advises_without_altering_or_rejecting_neutral_art(self):
         white = png((255, 255, 255, 255))
         brown = png((62, 37, 22, 255))
         page = self.olive.get(self.record)
-        self.assertContains(page, "Save theme")
+        self.assertNotContains(page, "Save theme")
         self.assertContains(page, 'id="company-logos"')
         self.assertContains(page, 'hx-encoding="multipart/form-data"')
         self.assertContains(page, 'hx-target="#company-logos"')
@@ -414,11 +425,11 @@ class LogoThemeTests(TestCase):
             LogoTheme.objects.get(tenant=self.w.acme).dark,
         )
         body = added.content.decode()
-        self.assertIn('id="logo-palette-sync"', body)
+        self.assertIn('data-logo-palette-sync', body)
         self.assertIn('data-palette="junglestem"', body)
         self.assertIn('data-logo-palette="1"', body)
         self.assertIn('data-logo-theme="1"', body)
-        self.assertIn(f'<div id="logo-theme-sync" hidden>{escape(green_css)}</div>', body)
+        self.assertIn(f'<div data-logo-theme-sync hidden>{escape(green_css)}</div>', body)
         self.assertIn('value="logo" selected', body)
 
         replaced = self._slot("light", blue, "blue.png")
@@ -428,16 +439,16 @@ class LogoThemeTests(TestCase):
         )
         self.assertNotEqual(blue_css, green_css)
         replaced_body = replaced.content.decode()
-        self.assertIn(f'<div id="logo-theme-sync" hidden>{escape(blue_css)}</div>', replaced_body)
+        self.assertIn(f'<div data-logo-theme-sync hidden>{escape(blue_css)}</div>', replaced_body)
         self.assertNotIn(escape(green_css), replaced_body)
         self.assertIn('data-logo-palette="1"', replaced_body)
 
         cleared = self._clear_slot("light")
         cleared_body = cleared.content.decode()
         self.assertIn('data-palette="junglestem"', cleared_body)
-        self.assertNotIn("data-logo-palette", cleared_body)
-        self.assertNotIn("data-logo-theme", cleared_body)
-        self.assertIn('<div id="logo-theme-sync" hidden></div>', cleared_body)
+        self.assertNotIn('data-logo-palette="1"', cleared_body)
+        self.assertNotIn('data-logo-theme="1"', cleared_body)
+        self.assertIn('<div data-logo-theme-sync hidden></div>', cleared_body)
         self.assertIn('value="junglestem" selected', cleared_body)
         self.w.acme.refresh_from_db()
         self.assertEqual(self.w.acme.theme, "junglestem")
@@ -446,7 +457,7 @@ class LogoThemeTests(TestCase):
         self.w.acme.save(update_fields=["theme"])
         kept = self._slot("light", blue, "blue.png")
         kept_body = kept.content.decode()
-        sync = kept_body.split('id="logo-palette-sync"', 1)[1].split(">", 1)[0]
+        sync = kept_body.split('data-logo-palette-sync', 1)[1].split(">", 1)[0]
         self.assertIn('data-palette="elevation"', sync)
         self.assertNotIn("data-logo-palette", sync)
         self.assertIn('data-logo-theme="1"', sync)
@@ -511,7 +522,7 @@ class LogoThemeBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
                 logo = page.locator(".shell-tenant-logo")
                 expect(logo).to_have_count(0)
                 expect(page.get_by_role("button", name="Save logos")).to_have_count(0)
-                expect(page.get_by_role("button", name="Save theme")).to_be_visible()
+                expect(page.get_by_role("button", name="Save theme")).to_have_count(0)
                 page.evaluate("() => { window.__logoSlot = 1 }")
                 for mode, width, height in (("light", 400, 100), ("dark", 8, 8)):
                     page.locator(f"#logo-slot-{mode} input[type=file]").set_input_files({
@@ -620,8 +631,6 @@ class LogoThemeBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
                 })
                 expect(page.locator("#logo-slot-light .company-logo-preview img")).to_be_visible()
                 page.locator("#tenant-theme").select_option("logo")
-                with page.expect_navigation():
-                    page.get_by_role("button", name="Save theme").click()
                 page.evaluate("() => window.AgoraTheme.set('light')")
                 expect(page.locator("html")).to_have_attribute("data-palette", "junglestem")
                 expect(page.locator("html")).to_have_attribute("data-logo-palette", "1")
@@ -631,9 +640,6 @@ class LogoThemeBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
                 self.assertNotEqual(brand_worn["worn"], stock["resolved"])
                 page.evaluate("() => { window.__logoSlot = 1 }")
 
-                page.locator("#tenant-theme-form .abos-dropdown-trigger").click()
-                page.get_by_role("option", name="Elevation", exact=True).click()
-                expect(page.locator("#tenant-theme")).to_have_value("elevation")
                 page.locator("#logo-slot-light input[type=file]").set_input_files({
                     "name": "blue.png", "mimeType": "image/png", "buffer": blue,
                 })
@@ -644,17 +650,12 @@ class LogoThemeBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
                     }""",
                     arg=blue_accent,
                 )
-                expect(page.locator("#tenant-theme")).to_have_value("elevation")
-                expect(page.locator("#tenant-theme-form .abos-dropdown-value")).to_have_text("Elevation")
                 expect(page.locator("html")).to_have_attribute("data-logo-palette", "1")
                 blue_worn = worn(page, blue_accent)
                 self.assertEqual(blue_worn["worn"], blue_worn["resolved"], blue_accent)
                 self.assertNotEqual(blue_worn["worn"], brand_worn["worn"])
                 self.assertEqual(page.evaluate("() => window.__logoSlot"), 1)
 
-                page.locator("#tenant-theme-form .abos-dropdown-trigger").click()
-                page.get_by_role("option", name="jungleSTEM Logo", exact=True).click()
-                expect(page.locator("#tenant-theme")).to_have_value("logo")
                 page.locator("#logo-slot-light .ctx-x").click()
                 expect(page.locator("#logo-slot-light .company-logo-preview")).to_have_count(0)
                 expect(page.locator("#tenant-theme")).to_have_value("junglestem")
@@ -669,8 +670,8 @@ class LogoThemeBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
             finally:
                 browser.close()
 
-    def test_a_pending_theme_survives_a_logo_slot_action(self):
-        """An unsaved theme stays selected across a slot upload, a rejection, and a remove."""
+    def test_theme_applies_without_navigation_and_survives_logo_slot_actions(self):
+        """An applied theme persists across logo slot actions and navigation."""
         from playwright.sync_api import expect, sync_playwright
 
         world = testkit.World()
@@ -688,7 +689,17 @@ class LogoThemeBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
                 expect(theme).to_have_value("junglestem")
                 expect(page.locator('#tenant-theme option[value="logo"]')).to_have_count(0)
                 page.locator("#tenant-theme-form .abos-dropdown-trigger").click()
+                page.evaluate("window.themeDocumentMarker = true")
                 page.get_by_role("option", name="Elevation", exact=True).click()
+                expect(page.locator("html")).to_have_attribute("data-palette", "elevation")
+                self.assertTrue(page.evaluate("window.themeDocumentMarker"))
+                page.route("**/theme/", lambda route: route.fulfill(status=500))
+                page.locator("#tenant-theme-form .abos-dropdown-trigger").click()
+                with page.expect_response(lambda response: response.url.endswith("/theme/")):
+                    page.get_by_role("option", name="jungleSTEM", exact=True).click()
+                expect(theme).to_have_value("elevation")
+                expect(page.locator("html")).to_have_attribute("data-palette", "elevation")
+                page.unroute("**/theme/")
                 expect(theme).to_have_value("elevation")
                 expect(trigger).to_have_text("Elevation")
 
@@ -696,6 +707,7 @@ class LogoThemeBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
                     "name": "notes.txt", "mimeType": "text/plain", "buffer": b"not a png",
                 })
                 expect(page.get_by_text("That file is not a PNG logo.")).to_be_visible()
+                expect(page.locator("#company-logos.htmx-settling")).to_have_count(0)
                 expect(theme).to_have_value("elevation")
                 expect(trigger).to_have_text("Elevation")
                 expect(page.locator('#tenant-theme option[value="logo"]')).to_have_count(0)
@@ -718,11 +730,13 @@ class LogoThemeBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
                 expect(theme).to_have_value("elevation")
                 expect(trigger).to_have_text("Elevation")
 
-                with page.expect_navigation():
-                    page.get_by_role("button", name="Save theme").click()
                 expect(page.locator("html")).to_have_attribute("data-palette", "elevation")
                 expect(page.locator("#tenant-theme")).to_have_value("elevation")
                 expect(page.locator("#tenant-theme-form .abos-dropdown-value")).to_have_text("Elevation")
+                page.goto(f"{self.live_server_url}/organizations/companies/")
+                page.goto(record)
+                expect(page.locator("html")).to_have_attribute("data-palette", "elevation")
+                expect(theme).to_have_value("elevation")
             finally:
                 browser.close()
         world.acme.refresh_from_db()
@@ -885,8 +899,6 @@ class LogoThemeBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
                 stock = measure()
                 page.goto(record)
                 page.locator("#tenant-theme").select_option("logo")
-                with page.expect_navigation():
-                    page.get_by_role("button", name="Save theme").click()
                 expect(page.locator("html")).to_have_attribute("data-palette", "junglestem")
                 expect(page.locator("html")).to_have_attribute("data-logo-palette", "1")
                 logo_measured = measure()

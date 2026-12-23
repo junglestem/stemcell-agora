@@ -5,13 +5,15 @@
 {% block content %}
 <h1>{{ company.name }}</h1>
 <p class="muted">Tenant company</p>
-<form method="post" action="{% url 'console:company_theme' company.pk %}" id="tenant-theme-form" class="row">{% csrf_token %}
+<form method="post" action="{% url 'console:company_theme' company.pk %}" id="tenant-theme-form" class="row"
+      hx-post="{% url 'console:company_theme' company.pk %}" hx-trigger="change from:#tenant-theme"
+      hx-target="#company-theme-state" hx-sync="#company-logos:queue all">{% csrf_token %}
   <label for="tenant-theme">Theme
     <select id="tenant-theme" name="theme">
       {% for choice in theme_choices %}<option value="{{ choice.id }}"{% if choice.selected %} selected{% endif %}>{{ choice.label }}</option>{% endfor %}
     </select>
   </label>
-  <button type="submit">Save theme</button>
+  <div id="company-theme-state" hidden></div>
 </form>
 <h2>Logo</h2>
 <p>Both slots accept RGB or RGBA PNG files up to 2 MB and 4 megapixels. The desktop sidebar fits each logo within 227 × 56 px and uses a narrower box on small screens. Smaller logos stay at their original size. A single file is shown in both modes. The Logo theme's colors come from the logo.</p>

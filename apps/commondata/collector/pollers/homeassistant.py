@@ -29,9 +29,12 @@ def poll(credentials, settings, *, now, timeout, state_cursor, http, sleep=None,
     states = get(STATES_PATH)
     if not isinstance(config, dict) or not isinstance(states, list):
         raise PollError("invalid_response")
-    records = [Record(CONFIG_DATASET, "config", config)]
+    records = [Record(CONFIG_DATASET, "config", config, snapshot=True)]
+    complete = True
     for index, item in enumerate(states):
         if not isinstance(item, dict):
             raise PollError("invalid_response")
-        records.append(Record(STATE_DATASET, source_id(item, index, "entity_id"), item))
-    return Outcome(records)
+        stable = isinstance(item.get("entity_id"), str) and bool(item["entity_id"].strip())
+        complete = complete and stable
+        records.append(Record(STATE_DATASET, source_id(item, index, "entity_id"), item, snapshot=stable))
+    return Outcome(records, complete_datasets=DATASETS if complete else (), partial=not complete)

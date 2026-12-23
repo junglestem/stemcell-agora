@@ -4,11 +4,8 @@ The collector writes the count snapshot the way the websites adapter stages its 
 health observations: ordinary queries, then a row the application reads. The pages do
 not count fact tables and do not use database-admin statistics.
 
-``capture_mode`` is stored and displayed. Collector dispatch does not read it. A manual
-mode choice pins the row (``capture_pinned``). Automatic, with the mode left unchanged,
-clears the pin. #198's promotion worker is the writer that will set ``capture_set_kind``
-to ``worker``; this module only records manual choices. Dedup counters stay null and
-``dedup_active`` stays false until that engine fills them.
+A manual mode choice pins the row. Automatic releases it to the collector's
+promotion worker. Both writers serialize changes on the integration row.
 """
 import json
 import logging
@@ -19,6 +16,7 @@ from django.conf import settings
 from django.core.exceptions import PermissionDenied
 from django.db import connections, transaction
 
+from apps.commondata.collector.capture import audit_mode
 from apps.commondata.collector.health import PARTIAL_RETRY_BOUND
 from apps.core.services import utcnow
 
@@ -29,8 +27,8 @@ HOLDS = ("pinned", "automatic")
 PIN_REASON = "Set from Integration health."
 RELEASE_REASON = "Handed back to the promotion worker."
 CAPTURE_MODE_NOTE = (
-    "Capture mode is stored on the collector row for the promotion worker. "
-    "It does not change what the collector writes. Choosing Off, Shadow, or On pins the integration. "
+    "Off appends full observations. Shadow measures potential savings while appending full observations. "
+    "On can store unchanged observations as references. Changing the mode pins the integration. "
     "Automatic applies when the mode is left unchanged, and hands it back to the worker. "
     "An enabled integration reads as staging nothing when its latest settled run inserted no data "
     "observations. Poll-attempt rows are not data. History appended by a failed poll, or removed by "
@@ -83,7 +81,7 @@ _REFRESH = """
         -- made QuickBooks look staged when the fleet audit found only those rows.
         SELECT endpoint.integration_key,
                count(*) FILTER (
-                   WHERE fact.state = 'settled' AND endpoint.dataset <> '_attempt'
+                   WHERE fact.state = 'settled' AND fact.is_change AND fact.marker <> 'ditto' AND endpoint.dataset <> '_attempt'
                ) AS changes,
                count(*) FILTER (WHERE endpoint.dataset <> '_attempt') AS history_rows
         FROM public.facts_fact AS fact
@@ -343,17 +341,17 @@ def set_capture_mode(*, actor, integration_key, mode, hold, reason):
         raise CaptureModeError("The actor identity is too long to store.")
 
     alias = settings.AGORA_DB_ALIAS
-    with connections[alias].cursor() as cursor:
+    with transaction.atomic(using=alias), connections[alias].cursor() as cursor:
         cursor.execute("""
             SELECT capture_mode, capture_pinned, capture_set_by, capture_set_kind, capture_reason,
-                   capture_set_at IS NULL
+                   capture_set_at IS NULL, org_node_id
             FROM public.collector_integration
-            WHERE integration_key = %s
+            WHERE integration_key = %s FOR NO KEY UPDATE
         """, (integration_key,))
         current = cursor.fetchone()
         if current is None:
             raise CaptureModeError("Unknown integration.")
-        stored_mode, stored_pinned, stored_by, stored_kind, stored_reason, never = current
+        stored_mode, stored_pinned, stored_by, stored_kind, stored_reason, never, node_id = current
         if mode != stored_mode:
             pinned, chosen, why = True, mode, text or PIN_REASON
         elif hold == "pinned":
@@ -364,12 +362,21 @@ def set_capture_mode(*, actor, integration_key, mode, hold, reason):
             pinned, chosen, why = False, stored_mode, text or RELEASE_REASON
         if (chosen, pinned, who, "manual", why) == (stored_mode, stored_pinned, stored_by, stored_kind, stored_reason):
             return "unchanged"
+        now = utcnow()
         cursor.execute("""
             UPDATE public.collector_integration
             SET capture_mode = %s, capture_pinned = %s, capture_set_by = %s,
                 capture_set_kind = 'manual', capture_set_at = %s, capture_reason = %s
             WHERE integration_key = %s
-        """, (chosen, pinned, who, utcnow(), why, integration_key))
+        """, (chosen, pinned, who, now, why, integration_key))
+        if chosen != stored_mode:
+            audit_mode(cursor, integration_key, node_id, stored_mode, chosen, why, now, actor=actor)
+        if chosen == "off":
+            cursor.execute("""
+                UPDATE public.collector_capture_stat
+                SET dedup_active = false, dittos = NULL, volatile_fields = NULL
+                WHERE integration_key = %s
+            """, (integration_key,))
     return "updated"
 
 

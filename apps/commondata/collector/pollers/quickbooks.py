@@ -9,6 +9,13 @@ dedicated endpoints. A production host is refused before any request. A type the
 API rejects is recorded as a failed row and the cycle continues. Authentication,
 throttle, and transport failures still fail the cycle. Every row is bound to
 the realm in the request URL.
+
+``ALL_STATUS_ENTITIES`` are the stable lists: one upstream id, including inactive
+rows. Those rows opt into capture. A transaction, an exchange-rate observation,
+and every other occurrence stays append-only. A list is authoritative only after
+every page has been read. A request-budget stop keeps the ids already seen and
+does not retire anything; the poll that finishes the sweep does, and it still
+counts the ids from the earlier pages.
 """
 import re
 from decimal import Decimal
@@ -158,9 +165,12 @@ def poll(credentials, settings, *, now, timeout, state_cursor, http, sleep=None,
     pair = access_pair(connection, credentials, realm, now, http)
     headers = {"Authorization": f"Bearer {pair['access_token']}", "Accept": "application/json"}
     secrets = [pair["access_token"], pair["refresh_token"]]
-    resume_index, resume_start = _resume(state_cursor)
+    resume_index, resume_start, sweep, open_ids, trusted = _resume(state_cursor)
+    # Ids from earlier polls of this sweep. This poll's rows are not copied in.
+    prior_sweep = {key: list(ids) for key, ids in sweep.items()}
+    prior_open = list(open_ids)
     records = []
-    seen = set()
+    seen = set(open_ids)
     made = 0
     position = 0
     pause = sleep or _pause
@@ -171,9 +181,10 @@ def poll(credentials, settings, *, now, timeout, state_cursor, http, sleep=None,
         page_start = resume_start if position == resume_index else 1
         if position != resume_index:
             seen = set()
+            open_ids = []
         while True:
             if made >= REQUEST_BUDGET:
-                return Outcome(records, cursor={"index": position, "start": page_start}, secrets=secrets)
+                return _stopped(records, position, page_start, sweep, open_ids, secrets, trusted)
             if made:
                 pause(PACE_SECONDS)
             try:
@@ -186,27 +197,100 @@ def poll(credentials, settings, *, now, timeout, state_cursor, http, sleep=None,
                 )
                 records.extend(page)
                 made += 1
+                if entity in ALL_STATUS_ENTITIES:
+                    open_ids.extend(record.source_record for record in page)
                 if done:
+                    if entity in ALL_STATUS_ENTITIES:
+                        sweep[entity.lower()] = open_ids
+                        open_ids = []
                     break
             except _EntityRefused as refused:
                 records.append(_refused(entity, realm, refused.error_class))
                 made += 1
+                # A fault is not an enumeration. Drop the pages already seen.
+                open_ids = []
                 break
         seen = set()
         position += 1
-    return Outcome(records, cursor={"index": 0, "start": 1}, secrets=secrets)
+    return _finished(
+        records, secrets, trusted=trusted, sweep=sweep, prior_sweep=prior_sweep,
+        prior_open=prior_open, resume_index=resume_index,
+    )
 
 
 def _resume(state_cursor):
+    """Page to continue, lists already finished, the open page's ids, and whether they are complete.
+
+    A cursor from before this bookkeeping, or one that disagrees with itself, still
+    resumes the page. It cannot retire: the ids from the pages it did not record are gone.
+    """
     if not isinstance(state_cursor, dict):
-        return 0, 1
+        return 0, 1, {}, [], True
     index = state_cursor.get("index")
     start = state_cursor.get("start")
-    if type(index) is not int or type(start) is not int:
-        return 0, 1
-    if index < 0 or index >= len(READS) or start < 1:
-        return 0, 1
-    return index, start
+    if type(index) is not int or type(start) is not int or index < 0 or index >= len(READS) or start < 1:
+        return 0, 1, {}, [], True
+    fresh = index == 0 and start == 1 and "sweep" not in state_cursor and "open" not in state_cursor
+    if fresh and state_cursor.get("untrusted") is not True:
+        return 0, 1, {}, [], True
+    if state_cursor.get("untrusted") is True or not _sweep_ok(state_cursor.get("sweep", {})):
+        return index, start, {}, [], False
+    if not _ids_ok(state_cursor.get("open", [])):
+        return index, start, {}, [], False
+    sweep = state_cursor.get("sweep", {})
+    open_ids = state_cursor.get("open", [])
+    if (start == 1 and open_ids) or (start > 1 and not open_ids):
+        return index, start, {}, [], False
+    if open_ids and not _list_entity(index):
+        return index, start, {}, [], False
+    return (
+        index, start,
+        {key: list(ids) for key, ids in sweep.items()},
+        list(open_ids),
+        True,
+    )
+
+
+def _list_entity(index):
+    entity, kind = READS[index]
+    return kind == "query" and entity in ALL_STATUS_ENTITIES
+
+
+def _ids_ok(value):
+    if not isinstance(value, list) or len(value) != len(set(value)):
+        return False
+    return all(type(item) is str and item != "" for item in value)
+
+
+def _sweep_ok(sweep):
+    if not isinstance(sweep, dict):
+        return False
+    allowed = {name.lower() for name in ALL_STATUS_ENTITIES}
+    return all(key in allowed and _ids_ok(ids) for key, ids in sweep.items())
+
+
+def _stopped(records, index, start, sweep, open_ids, secrets, trusted):
+    """The budget closed the sweep early. Nothing read so far may retire a pointer."""
+    if not trusted:
+        cursor = {"index": index, "start": start, "untrusted": True}
+    else:
+        cursor = {"index": index, "start": start, "sweep": {key: list(ids) for key, ids in sweep.items()}}
+        if open_ids:
+            cursor["open"] = list(open_ids)
+    return Outcome(records, cursor=cursor, secrets=secrets, partial=True)
+
+
+def _finished(records, secrets, *, trusted, sweep, prior_sweep, prior_open, resume_index):
+    """The sweep walked every type. Lists finished on an earlier poll still count as present."""
+    if not trusted:
+        return Outcome(records, cursor={"index": 0, "start": 1}, secrets=secrets, partial=True)
+    present = {key: list(ids) for key, ids in prior_sweep.items()}
+    if prior_open:
+        present[READS[resume_index][0].lower()] = list(prior_open)
+    return Outcome(
+        records, cursor={"index": 0, "start": 1}, secrets=secrets,
+        complete_datasets=tuple(sweep), present_sources=present,
+    )
 
 
 def _statement(entity, start):
@@ -240,7 +324,10 @@ def _query_page(http, host, headers, entity, realm, start, seen):
         if record_id in seen:
             raise PollError("invalid_response")
         seen.add(record_id)
-        records.append(Record(entity.lower(), record_id, row, scope=_realm_scope(row, realm)))
+        records.append(Record(
+            entity.lower(), record_id, row, scope=_realm_scope(row, realm),
+            snapshot=entity in ALL_STATUS_ENTITIES,
+        ))
     done = len(rows) < PAGE_SIZE
     return records, 1 if done else start + len(rows), done
 

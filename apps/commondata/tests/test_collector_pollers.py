@@ -685,7 +685,14 @@ class QuickBooksTests(SimpleTestCase):
         self.assertEqual(requested, list(INTUIT_OBJECTS))
         self.assertEqual(paused, [quickbooks.PACE_SECONDS] * (len(INTUIT_OBJECTS) - 1))
         self.assertFalse(outcome.failed)
+        self.assertFalse(outcome.partial)
         self.assertEqual(outcome.cursor, {"index": 0, "start": 1})
+        self.assertEqual(outcome.present_sources, {})
+        stable = frozenset(name.lower() for name in quickbooks.ALL_STATUS_ENTITIES)
+        self.assertEqual(outcome.complete_datasets, stable)
+        self.assertTrue(all(
+            record.snapshot is (record.dataset in stable) for record in outcome.records
+        ))
         self.assertEqual(
             {record.dataset for record in outcome.records}, set(quickbooks.DATASETS),
         )
@@ -750,8 +757,17 @@ class QuickBooksTests(SimpleTestCase):
         accounts = [record for record in outcome.records if record.dataset == "account"]
         self.assertEqual(len(accounts), quickbooks.PAGE_SIZE + 1)
         self.assertEqual(accounts[-1].source_record, "a-last")
+        self.assertTrue(all(record.snapshot for record in accounts))
         self.assertTrue(any(record.dataset == "preferences" for record in outcome.records))
+        self.assertFalse(any(record.snapshot for record in outcome.records if record.dataset == "invoice"))
         self.assertTrue(any(record.dataset == "invoice" for record in outcome.records))
+        # Lists before Account were not read. Account itself starts at page 1, so its
+        # enumeration is whole. The skipped lists are not authoritative.
+        self.assertFalse(outcome.partial)
+        self.assertIn("account", outcome.complete_datasets)
+        self.assertNotIn("customer", outcome.complete_datasets)
+        self.assertNotIn("invoice", outcome.complete_datasets)
+        self.assertEqual(outcome.present_sources, {})
         self.assertEqual(outcome.cursor, {"index": 0, "start": 1})
         self.assertFalse(outcome.failed)
 
@@ -768,7 +784,11 @@ class QuickBooksTests(SimpleTestCase):
             [record.dataset for record in first.records],
             ["recurringtransaction", "customer"],
         )
-        self.assertEqual(first.cursor, {"index": 2, "start": 1})
+        self.assertFalse(first.records[0].snapshot)
+        self.assertTrue(first.records[1].snapshot)
+        self.assertTrue(first.partial)
+        self.assertEqual(first.complete_datasets, frozenset())
+        self.assertEqual(first.cursor, {"index": 2, "start": 1, "sweep": {"customer": ["Customer"]}})
         with patch.object(quickbooks, "REQUEST_BUDGET", 2):
             second, paused = self._poll(handler, cursor=first.cursor)
         self.assertEqual(paused, [quickbooks.PACE_SECONDS])
@@ -776,7 +796,16 @@ class QuickBooksTests(SimpleTestCase):
             [record.dataset for record in second.records],
             ["customertype", "employee"],
         )
-        self.assertEqual(second.cursor, {"index": 4, "start": 1})
+        self.assertTrue(second.partial)
+        self.assertEqual(second.complete_datasets, frozenset())
+        self.assertEqual(second.cursor, {
+            "index": 4, "start": 1,
+            "sweep": {
+                "customer": ["Customer"],
+                "customertype": ["CustomerType"],
+                "employee": ["Employee"],
+            },
+        })
 
     def test_a_refused_type_keeps_the_other_datasets(self):
         def handler(method, url, kwargs):
@@ -823,6 +852,60 @@ class QuickBooksTests(SimpleTestCase):
         self.assertEqual(
             {record.dataset for record in outcome.records}, set(quickbooks.DATASETS),
         )
+        self.assertFalse(outcome.partial)
+        self.assertEqual(
+            outcome.complete_datasets,
+            frozenset(name.lower() for name in quickbooks.ALL_STATUS_ENTITIES),
+        )
+        self.assertFalse(any(record.snapshot for record in outcome.records if record.state == "failed"))
+
+    def test_a_refused_list_is_omitted_and_a_split_page_stays_open(self):
+        def handler(method, url, kwargs):
+            query = kwargs["params"].get("query")
+            if query and qbo_query_entity(query) == "Class":
+                return 400, {"Fault": {"Error": [{
+                    "Message": "QueryValidationError", "Detail": "Class is not available", "code": "4001",
+                }], "type": "ValidationFault"}}, None
+            if query:
+                entity = qbo_query_entity(query)
+                start = int(query.split("STARTPOSITION ", 1)[1].split(" ", 1)[0])
+                if entity == "ExchangeRate":
+                    page = [EXCHANGE_RATE_ROW] if start == 1 else []
+                    return 200, {"QueryResponse": {"ExchangeRate": page, "startPosition": start}}, None
+                if entity == "Customer":
+                    rows = [{"Id": "A"}, {"Id": "B"}]
+                    page = rows[start - 1:start - 1 + quickbooks.PAGE_SIZE]
+                    return 200, {"QueryResponse": {"Customer": page, "startPosition": start}}, None
+                page = [{"Id": entity}] if start == 1 else []
+                return 200, {"QueryResponse": {entity: page, "startPosition": start}}, None
+            if url.endswith("/preferences"):
+                return 200, {"Preferences": {"Id": "pref-1"}}, None
+            if "/companyinfo/" in url:
+                return 200, {"CompanyInfo": {"Id": "info-1"}}, None
+            raise AssertionError(url)
+
+        with patch.object(quickbooks, "PAGE_SIZE", 1), patch.object(quickbooks, "REQUEST_BUDGET", 3):
+            first, _paused = self._poll(handler)
+        self.assertTrue(first.partial)
+        self.assertEqual(first.complete_datasets, frozenset())
+        self.assertEqual(first.cursor["index"], 1)
+        self.assertEqual(first.cursor["start"], 2)
+        self.assertEqual(first.cursor["open"], ["A"])
+        self.assertNotIn("customer", first.cursor["sweep"])
+        second, _paused = self._poll(handler, cursor=first.cursor)
+        self.assertFalse(second.partial)
+        self.assertEqual(second.cursor, {"index": 0, "start": 1})
+        self.assertNotIn("class", second.complete_datasets)
+        self.assertIn("customer", second.complete_datasets)
+        self.assertNotIn("invoice", second.complete_datasets)
+        self.assertEqual(set(second.present_sources), {"customer"})
+        self.assertEqual(second.present_sources["customer"], frozenset({"A"}))
+        self.assertEqual(
+            [record.source_record for record in second.records if record.dataset == "customer"],
+            ["B"],
+        )
+        self.assertFalse(any(record.snapshot for record in second.records if record.dataset == "invoice"))
+        self.assertTrue(any(record.dataset == "class" and record.state == "failed" for record in second.records))
 
     def test_authentication_and_throttle_fail_the_cycle(self):
         def denied(method, url, kwargs):

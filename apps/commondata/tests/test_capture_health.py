@@ -1,4 +1,4 @@
-"""Capture mode is stored and ignored by dispatch. Stats are a collector snapshot."""
+"""Capture controls and staged Health & Events statistics."""
 from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -46,7 +46,7 @@ class CaptureDispatchTests(TestCase):
     def test_dispatch_query_does_not_read_capture_mode(self):
         self.assertNotIn("capture_mode", LOAD)
 
-    def test_mode_does_not_change_what_a_poll_writes(self):
+    def test_unclassified_records_always_append(self):
         def poll(credentials, settings, **kwargs):
             # The seeded GitHub row publishes only the junglestem account. An unscoped
             # record would be dropped, which would hide a real change in what a poll writes.

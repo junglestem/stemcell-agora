@@ -369,11 +369,11 @@ class SchedulerTests(TestCase):
         def proxmox_poll(credentials, settings, **kwargs):
             return Outcome([Record("node_status", "pve", {"name": "pve"})])
 
-        def explode(cursor, integration, records, now):
+        def explode(cursor, integration, records, now, **kwargs):
             if integration["key"] == "github":
                 raise RuntimeError("stage blew up")
             from apps.commondata.collector.stage import stage_records
-            stage_records(cursor, integration, records, now)
+            return stage_records(cursor, integration, records, now, **kwargs)
 
         with patch("apps.commondata.collector.schedule.stage_records", side_effect=explode), \
                 patch.object(socket.socket, "connect", side_effect=AssertionError("unexpected dial-out")):

@@ -63,13 +63,13 @@ def ask(request):
         scope = scope_for(request.user)
         template, explicit = _applied_template(request, body)
         if template:
-            keys = selected = template["spec"]["keys"]
-        query_history.record(scope, selected, question)
+            keys = template["spec"]["keys"]
+        query_history.record(scope, keys if template else selected, question)
         if not has_source and not template:
             return JsonResponse({"error": "Choose a data source to ask about."}, status=400)
         binding = body.get("steer")
         if isinstance(binding, dict) and scope.owner_sub:
-            changed = _steer(scope, question, binding)
+            changed = _steer(scope, question, binding, selected if has_source else keys)
             if changed is not None:
                 return changed
         generated = integrations.generate(
@@ -305,11 +305,16 @@ def pin_remove(request, pk):
 
 
 
-def _steer(scope, question, binding):
+def _steer(scope, question, binding, selected):
     try:
         saved_pin = _owned_pin(scope.owner_sub, binding["pin"]) if "pin" in binding else None
         spec = saved_pin.spec if saved_pin else _answer(binding, scope.owner_sub)["spec"]
     except Http404:
+        return None
+    board_keys = spec["keys"]
+    if isinstance(board_keys, str):
+        board_keys = [board_keys]
+    if set(selected or []) != set(board_keys or []):
         return None
     key = saved_pin.spec_key if saved_pin else _board_identity(spec)
     params, layout = boards.board_state(scope.owner_sub, key)

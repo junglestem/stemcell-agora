@@ -409,6 +409,7 @@
   // The board whose state the conversation can drive (#362, WS10): the newest answer, when it is a board the viewer can re-run (a signed-in viewer's answer or pin). Words said while it is on screen
   // travel with its binding (the server's own handle for it, never a query); the server reads them as an instruction to the board, and a message that is not one is answered as any question is.
   let onBoard = null;
+  let contextEpoch = 0;
 
   // The reply to words that steered the board: its own sentence in the flow (composed by the server from the edits it accepted), and, when the state changed, the fresh board drawn in place.
   function steered(data, slot) {
@@ -450,6 +451,7 @@
       document.querySelector(`#template-views .view[data-key="${CSS.escape(appliedId)}"] .view-label`)?.setAttribute("aria-current", "true");
     }
     const helping = HELP.test(text);
+    const askedContext = contextEpoch;
     const mine = epoch;
     // The sources a question is asked across: everything switched on (one is the single-integration path, several are answered together, #285), or the ones a correction re-asks against.
     // A help request is scoped by the whole selection, below. Nothing on is the question box as it always was.
@@ -465,6 +467,10 @@
     let result = null;
     try { result = await post(form.dataset.url, { question: text, timezone: localZone(), interaction: interaction(), ...scope, ...help, ...steer, ...applied, ...(helping ? {} : correction) }); } catch (e) { /* fetch rejected: offline, aborted */ }
     if (mine !== epoch) return;  // the board was erased: its chalk is already silenced
+    if (askedContext !== contextEpoch) {
+      updateThread(() => slot.remove());
+      return;
+    }
     const data = result?.data;
     // A 400 names the mistake in result.data.error (choose a source, the length limit). Show that sentence and leave the board in place. Any other failure is the empty state.
     if (result && result.status === 400 && result.data && result.data.error) {
@@ -563,7 +569,7 @@
     frame.show(shown, (canvas) => draw(canvas, shown, { board: true }), "Expanded from the conversation · the answer above is unchanged");
   }
 
-  // Erase clears the displayed board and closes its training interaction while keeping sources and saved views.
+  // Erase clears the displayed board, closes its training interaction, and returns the saved context to ABOS.
   function clear() {
     closePin();
     epoch += 1;
@@ -575,6 +581,10 @@
     boardId = null;  // the next board is a new interaction: whatever the server held open for this one is no longer addressed
     say("");
     if (window.MoabTraining) window.MoabTraining.cleared();
+    // Clear must save ABOS even if the visible selection was already ABOS.
+    const before = desiredSeq;
+    window.MoabSelection?.reset();
+    if (desiredSeq === before) persistContext(true);
   }
 
   async function openTemplate(id, title) {
@@ -620,12 +630,12 @@
   // One write for every context change (scope card, cycling, dismiss). The first paint does not post:
   // selector.js renders before this listener exists, and the script already holds what the server drew.
   // Saves run one at a time, in the order the viewer made them, so a slow earlier save cannot land last.
-  // `acknowledged` is the last serial the server accepted. `desired` is the selection on screen, and a
-  // failed save does not change it: an earlier failure must not pretend a newer selection was never made.
+  // `desired` is the selection on screen. A failed save does not change it.
   // Each selection takes the next `seq`. The server keeps the highest one, so the save sent on the way
   // out still wins when the earlier request arrives after the page is gone.
-  let acknowledged = JSON.stringify(JSON.parse($("selected-context")?.textContent || "[]"));
-  let desired = acknowledged;
+  let desired = JSON.stringify(JSON.parse($("selected-context")?.textContent || "[]"));
+  const contextKeys = () => JSON.stringify([...picked()].sort());
+  let boardContext = contextKeys();
   let acknowledgedSeq = 0;
   let desiredSeq = 0;
   let sentSeq = 0;
@@ -637,29 +647,28 @@
     seq = now > seq ? now : seq + 1;
     return seq;
   }
-  function persistContext() {
-    const sources = picked().length ? picked() : [baseline];
-    const serial = JSON.stringify(sources);
-    if (!form.dataset.context || (serial === desired && !lastSaveFailed)) return;
-    if (serial !== desired) {
+  function persistContext(force = false) {
+    const sources = picked();
+    const serial = JSON.stringify(sources.length ? sources : [baseline]);
+    if (!form.dataset.context || (serial === desired && !lastSaveFailed && !force)) return;
+    if (serial !== desired || force) {
       lastSaveFailed = false;
       desiredSeq = nextSeq();
     }
     desired = serial;
     writeContext();
   }
-  function finish(serial, saveSeq, ok) {
+  function finish(saveSeq, ok) {
     if (inflight && inflight.saveSeq === saveSeq) inflight = null;
     if (!ok) {
       // A keepalive copy of this same save may already have landed. Do not treat that as a failure.
-      if (serial === desired && acknowledgedSeq < saveSeq) lastSaveFailed = true;
-      else if (serial !== desired) writeContext();
+      if (saveSeq === desiredSeq && acknowledgedSeq < saveSeq) lastSaveFailed = true;
+      else if (saveSeq !== desiredSeq) writeContext();
       return false;
     }
     if (saveSeq >= acknowledgedSeq) {
-      acknowledged = serial;
       acknowledgedSeq = saveSeq;
-      if (serial === desired) lastSaveFailed = false;
+      if (saveSeq === desiredSeq) lastSaveFailed = false;
     }
     writeContext();
     return true;
@@ -678,17 +687,16 @@
     const done = postContext(serial, saveSeq, keepalive).then(
       (result) => {
         const ok = Boolean(result && result.ok);
-        if (own) return finish(serial, saveSeq, ok);
+        if (own) return finish(saveSeq, ok);
         if (ok && saveSeq >= acknowledgedSeq) {
-          acknowledged = serial;
           acknowledgedSeq = saveSeq;
-          if (serial === desired) lastSaveFailed = false;
-        } else if (!ok && serial === desired && acknowledgedSeq < saveSeq) lastSaveFailed = true;
+          if (saveSeq === desiredSeq) lastSaveFailed = false;
+        } else if (!ok && saveSeq === desiredSeq && acknowledgedSeq < saveSeq) lastSaveFailed = true;
         return ok;
       },
       () => {
-        if (own) return finish(serial, saveSeq, false);
-        if (serial === desired && acknowledgedSeq < saveSeq) lastSaveFailed = true;
+        if (own) return finish(saveSeq, false);
+        if (saveSeq === desiredSeq && acknowledgedSeq < saveSeq) lastSaveFailed = true;
         return false;
       },
     );
@@ -697,7 +705,7 @@
   }
   function writeContext() {
     if (inflight) return;
-    if (desired === acknowledged && !lastSaveFailed) return;
+    if (desiredSeq <= acknowledgedSeq && !lastSaveFailed) return;
     if (desiredSeq <= sentSeq && !lastSaveFailed) return;
     sendContext(desired, desiredSeq, false, true);
   }
@@ -753,6 +761,12 @@
     if (uncommitted()) deliverLatest(true);
   });
   $("context-tiles")?.addEventListener("contextchange", () => {
+    const context = contextKeys();
+    if (context !== boardContext) {
+      boardContext = context;
+      contextEpoch += 1;
+      onBoard = null;
+    }
     const source = activeSource();
     if (source !== historySource) resetRecall();
     historySource = source;

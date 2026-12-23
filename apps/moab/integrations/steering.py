@@ -22,6 +22,7 @@ from .. import composer_client as composer
 from apps.core.services import utcnow
 
 from ..scope import Scope
+from ..services import INTEGRATION_NAMES
 from ..components import services as registry
 
 from . import generation as generate, prompt
@@ -37,6 +38,8 @@ PERIODS = {"week": "the last 7 days", "month": "the last 30 days", "quarter": "t
 RULES = """You steer an existing dashboard (a BOARD) for the person looking at it. They said something in the conversation. Decide whether it is an instruction about THIS board (filter it, change the period, pick one value, clear what is chosen, add, remove or move a widget) and, if it is, which edits to make. You never answer a question about the data, never write a figure, and never change what the board's queries read.
 
 A plain request for data such as "Show data" is a new question even when a board is visible. Only treat it as an edit when it asks to change a control or the layout of this board.
+
+If the message names a data source outside this board's sources, reply with {{"not_a_board_instruction": true}}, even if it sounds like a filter or asks for status.
 
 Reply with ONE JSON object, and nothing else, of one of these forms:
   {{"not_a_board_instruction": true}}  the message asks for data (a new question, or a follow-up that needs different rows or fields than the board's queries select) or is anything else that is not an edit to this board; it will be answered the normal way
@@ -258,6 +261,8 @@ def steer(utterance: str, key, raw_queries, lang: str, summary: str, params: dic
     manifest = registry.manifest_for(scope, surface="integration")
     board, components = describe_board(base, params, base.layout_words, selected, manifest)
     offers = registry.controls.offerings(base.lang)
+    keys = [key] if isinstance(key, str) else key or []
+    board = {"sources": {source: INTEGRATION_NAMES.get(source, source) for source in keys}, **board}
     system = RULES.format(max_edits=MAX_EDITS, components=components, rules=registry.composition.board_prompt_block(), today=utcnow().date().isoformat(), board=json.dumps(board, indent=1))
     messages = [{"role": "system", "content": system}, {"role": "user", "content": text}]
     usage = {"calls": 0, "tokens_in": 0, "tokens_out": 0, "model": None}

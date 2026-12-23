@@ -321,7 +321,7 @@ def moab_has_settled_facts(integration, dataset=None):
                 FROM public.facts_fact AS fact
                 JOIN public.facts_endpoint AS endpoint ON endpoint.id = fact.endpoint_id
                 WHERE endpoint.integration_key = %s
-                  AND fact.state = 'settled'
+                  AND fact.state = 'settled' AND fact.marker <> 'tombstone'
                   AND (%s::text IS NULL OR endpoint.dataset = %s)
             )
         """, (integration, dataset, dataset))

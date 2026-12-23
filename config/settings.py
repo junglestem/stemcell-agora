@@ -331,12 +331,13 @@ LOGGING = {
     "disable_existing_loggers": False,
     "filters": {"password_grant_notice": {"()": "apps.oidc.logfilters.DropPasswordGrantNotice"}},
     "handlers": {
-        "godaddy_console": {"class": "logging.StreamHandler", "level": "INFO", "stream": "ext://sys.stderr"},
+        "collector_console": {"class": "logging.StreamHandler", "level": "INFO", "stream": "ext://sys.stderr"},
     },
     "loggers": {
         "oauth2_provider": {"filters": ["password_grant_notice"]},
+        "collector": {"handlers": ["collector_console"], "level": "INFO", "propagate": False},
         "apps.commondata.collector.pollers.godaddy": {
-            "handlers": ["godaddy_console"],
+            "handlers": ["collector_console"],
             "level": "INFO",
             "propagate": False,
         },

@@ -976,6 +976,8 @@ def logs_view(request):
 def tenant_audit(request):
     try:
         entries = access.audit_entries(request.user, request.tenant)
+        entries += logs.capture_audit_entries(request.user, request.tenant)
+        entries = sorted(entries, key=lambda entry: entry.at, reverse=True)[:100]
     except access.PolicyDenied:
         raise Http404("Not found.")
     return render(request, "console/audit.html", base_context(request, entries=entries, scope_title=f"User events: {request.tenant.name}"))

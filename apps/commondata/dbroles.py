@@ -45,7 +45,7 @@ CONTACTS = ["registry_notification_target", "registry_notification_route"]
 FACTS = ["facts_endpoint", "facts_fact", "facts_record_current"]
 COLLECTOR_STATE = ["collector_state", "collector_run"]
 # Count snapshot. The collector writes it. The web role records staged-read latency
-# on the same row because moab_ro cannot write. Dedup columns stay null until #198.
+# on the same row because moab_ro cannot write. Dedup counters are written by the capture engine.
 VIEWS = [
     "v_shared_facts", "v_operational_facts",
     "v_shared_current_facts", "v_operational_current_facts",
@@ -57,6 +57,11 @@ COLUMN_PRIVILEGES = ("SELECT", "INSERT", "UPDATE", "REFERENCES")
 COMMAND_UPDATES = {
     "canopy_app": {"status", "published_at", "cancelled_at"},
     "agora_collector": {"status", "dispatched_at", "broker_acked_at", "device_acked_at", "last_error_class", "retry_count"},
+}
+
+CAPTURE_UPDATES = {
+    "capture_evidence", "capture_mode", "capture_set_at", "capture_set_by",
+    "capture_set_kind", "capture_reason",
 }
 
 
@@ -204,6 +209,9 @@ def apply_grants(connection):
         cursor.execute("GRANT SELECT ON TABLE public.django_migrations TO " + ", ".join(MIGRATION_CHECK_ROLES))
         for role, columns in COMMAND_UPDATES.items():
             cursor.execute(f"GRANT UPDATE ({', '.join(sorted(columns))}) ON public.control_command TO {role}")
+        cursor.execute(
+            f"GRANT UPDATE ({', '.join(sorted(CAPTURE_UPDATES))}) ON public.collector_integration TO agora_collector"
+        )
         cursor.execute("GRANT SELECT (integration_key) ON collector_secret.oauth_token TO agora_app")
         # The worker reads the integration's node only to attach the health event. Not the rest of the org row.
         cursor.execute("GRANT SELECT (id, tenant_id) ON public.tenancy_orgnode TO agora_collector")
@@ -329,6 +337,8 @@ def verify_columns(cursor, role, oid, key, table_privileges):
     expected = {(column, "UPDATE") for column in COMMAND_UPDATES.get(role, ())} if key == "control_command" else set()
     if key == "collector_secret.oauth_token" and role == "agora_app":
         expected.add(("integration_key", "SELECT"))
+    if key == "collector_integration" and role == "agora_collector":
+        expected.update((column, "UPDATE") for column in CAPTURE_UPDATES)
     if key == "tenancy_orgnode" and role == "agora_collector":
         expected.update({("id", "SELECT"), ("tenant_id", "SELECT")})
     require(actual == expected, f"Unexpected column ACL: {role} on {key}: {actual}")

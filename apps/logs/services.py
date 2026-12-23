@@ -4,6 +4,7 @@ Reading is gated by `logs.view` (tenant administrators, site managers for their 
 (a tenant-wide entry, with no node, at the tenant root), so a site manager sees their site's lines and an administrator sees all.
 There is no write path from the view and no delete path except the retention trim."""
 from datetime import datetime, timedelta
+from types import SimpleNamespace
 
 from django.utils import timezone
 
@@ -15,6 +16,7 @@ from .models import LogEntry
 VIEW_HOURS = 48  # the rolling window the in-app view shows
 RETENTION_MONTHS = 12  # how long entries are kept
 KINDS = frozenset(k for k, _ in LogEntry.KINDS)
+CAPTURE_MODE_ACTION = "capture_mode.change"
 
 
 def record(tenant, kind, summary, *, node=None, subject="", actor=None, detail=None, at=None, using=None) -> LogEntry:
@@ -61,6 +63,26 @@ def recent(actor, tenant, *, now=None, limit=500) -> list[LogEntry]:
             if len(out) >= limit:
                 break
     return out
+
+
+def capture_audit_entries(actor, tenant, *, limit=100):
+    """Capture switches for the existing tenant Audit table, visible at their own node."""
+    if not can_view(actor, tenant):
+        return []
+    auth = access.authority(actor)
+    nodes = {node.pk: node for node in tenancy.nodes_of(tenant)}
+    readable = [node_id for node_id, node in nodes.items() if "logs.view" in auth.permissions_at(node)]
+    switches = LogEntry.objects.filter(
+        tenant=tenant, node_id__in=readable, detail__action=CAPTURE_MODE_ACTION,
+    )[:limit]
+    return [
+        SimpleNamespace(
+            at=entry.at, action=f"{entry.summary}. {entry.detail['reason']}",
+            target_email=entry.subject, actor_email=entry.actor_email or entry.detail["set_by"],
+            node=nodes[entry.node_id], tenant=tenant, detail=entry.detail, role="",
+        )
+        for entry in switches
+    ]
 
 
 def retention_cutoff(now=None) -> datetime:

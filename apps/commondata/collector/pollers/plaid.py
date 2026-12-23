@@ -56,7 +56,7 @@ def poll(credentials, settings, *, now, timeout, state_cursor, http, sleep=None,
         raise PollError("missing_scope")
     scope = {"account": item_id}
     account_ids = set()
-    records = [Record(ITEM_DATASET, source_id(item, "item", "item_id"), item, scope=scope)]
+    records = [Record(ITEM_DATASET, source_id(item, "item", "item_id"), item, scope=scope, snapshot=True)]
     for index, row in enumerate(rows):
         if not isinstance(row, dict):
             raise PollError("invalid_response")
@@ -64,7 +64,7 @@ def poll(credentials, settings, *, now, timeout, state_cursor, http, sleep=None,
         if not isinstance(account_id, str) or not account_id:
             raise PollError("missing_scope")
         account_ids.add(account_id)
-        records.append(Record(ACCOUNT_DATASET, source_id(row, index, "account_id"), row, scope=scope))
+        records.append(Record(ACCOUNT_DATASET, source_id(row, index, "account_id"), row, scope=scope, snapshot=True))
     for index, row in enumerate(_sync(http, host, headers, token)):
         account_id = row.get("account_id")
         if not isinstance(account_id, str) or not account_id:
@@ -72,7 +72,7 @@ def poll(credentials, settings, *, now, timeout, state_cursor, http, sleep=None,
         if account_id not in account_ids:
             continue
         records.append(Record(TRANSACTION_DATASET, source_id(row, index, "transaction_id"), row, scope=scope))
-    return Outcome(records)
+    return Outcome(records, complete_datasets=(ITEM_DATASET, ACCOUNT_DATASET))
 
 
 def _call(http, host, path, headers, body):

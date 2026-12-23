@@ -135,11 +135,13 @@ The command uses the `agora_collector` database alias, checks the configured san
 
 ## Model bakeoff
 
-`agora-model-bakeoff` runs `manage.py run_model_bakeoff` every minute. It uses the web database layout: `agora_app` for the deployment owner and the assisted profile, `moab_ro` for staged reads, plus `COMPOSER_API_KEY` and `COMPOSER_MODEL`. The collector worker does not run the battery. Its login cannot read the owner, and its default database is the dummy connection.
+Auto-tune and a first enable only mark the integration due. `manage.py run_model_bakeoff` runs one due battery. It uses the web database layout: `agora_app` for the deployment owner and the assisted profile, `moab_ro` for staged reads, plus `COMPOSER_API_KEY` and `COMPOSER_MODEL`. The collector worker does not run the battery. Its login cannot read the owner, and its default database is the dummy connection. Tune columns are written by `agora_app` only.
 
-The Release Agora workflow deploys this cron after the migration job, using `RENDER_BAKEOFF_ID`. The cron API cannot pin a commit. The start command checks the schema, then runs one due tune. The release fails when that service ID is missing, so a schema change cannot ship while the tune process stays on the previous build.
+jungleSTEM's running services are updated by Render's GitHub integration. Those deploys restart `agora-web`, `agora-collector`, and `agora-relay`. They do not run `tools/render/release.py`, and this deployment has no bakeoff cron service. The web process therefore runs the same command once a minute after gunicorn loads (`apps/moab/bakeoff_loop.py`). Two workers share the command's advisory lock, so one battery runs at a time. The loop uses the composer settings already on that web process.
 
-Auto-tune and a first enable only mark the integration due. The cron runs one due battery. A winner is stored only when a candidate records an assisted pass and the row is still the request that run claimed. That completion clears the manual override only when nobody saved a different choice after the request. An older completion leaves a newer Auto-tune queued. An all-refusal keeps the previous selection and leaves the scores on the row.
+The blueprint still declares `agora-model-bakeoff` for a workspace that creates the cron. Its start command checks the schema, then runs one tune. Release Agora deploys that cron after the migration job when `RENDER_BAKEOFF_ID` is set. That workflow is not the path that updates the services above. A schema change on this deployment ships when Render redeploys `agora-web`. The web start command checks the schema before gunicorn, and the loop runs only in that process.
+
+A winner is stored only when a candidate records an assisted pass and the row is still the request that run claimed. That completion clears the manual override only when nobody saved a different choice after the request. An older completion leaves a newer Auto-tune queued. An all-refusal keeps the previous selection and leaves the scores on the row.
 
 ## jungleSTEM collector reconciliation
 

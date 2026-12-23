@@ -6,10 +6,11 @@ repeat-stability, then board richness and relevance. Cost breaks the remaining t
 A tune counts only when some candidate records an assisted pass. An all-refusal
 keeps the previous selection and still stores the scores.
 
-The agora-model-bakeoff cron runs one queued tune. That process has the web
-database layout: agora_app for the owner and the assisted policy, moab_ro for
-staged reads. The collector worker does not. The request that enables an
-integration or presses Auto-tune only marks the row due.
+The deployed web process runs one queued tune a minute. That process has the
+web database layout: agora_app for the owner and the assisted policy, moab_ro
+for staged reads. The blueprint cron runs the same command when it exists.
+The collector worker does not. The request that enables an integration or
+presses Auto-tune only marks the row due.
 
 A completion writes the winner only while the row is still the request that
 run claimed. It stores that winner without clearing a manual override saved

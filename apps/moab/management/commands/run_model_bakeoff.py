@@ -2,7 +2,8 @@
 
 The collector worker cannot: it has no composer settings, no ``moab_ro`` login,
 and owner and assisted-policy reads are routed to its dummy default database.
-This command is the agora-model-bakeoff cron. It uses ``AGORA_DB_ALIAS``
+The deployed web process calls this once a minute. The agora-model-bakeoff
+cron calls it too, when that service exists. It uses ``AGORA_DB_ALIAS``
 (``agora_app`` when ``AGORA_APP_DATABASE_URL`` is set) for the owner, the policy,
 and the tune columns, and ``moab_ro`` for staged reads.
 """

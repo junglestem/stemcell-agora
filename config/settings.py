@@ -158,8 +158,8 @@ TEMPLATES = [
 # A runtime process routes Agora explicitly and keeps Django's fallback inert.
 # The isolated migration job and local one-connection test setup use default.
 # The collector branch below leaves that default dummy. Owner and assisted-policy
-# reads follow it, so the model bakeoff cron (AGORA_APP_DATABASE_URL plus moab_ro)
-# is the process that runs a tune. The collector does not.
+# reads follow it, so a tune runs on the web process (AGORA_APP_DATABASE_URL plus
+# moab_ro), including the gunicorn loop this deployment restarts. The collector does not.
 AGORA_DB_ALIAS = "agora_app" if os.environ.get("AGORA_APP_DATABASE_URL") else "default"
 if AGORA_DB_ALIAS == "agora_app":
     DATABASES = {

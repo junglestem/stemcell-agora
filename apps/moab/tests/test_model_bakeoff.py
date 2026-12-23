@@ -16,10 +16,10 @@ from django.urls import reverse
 from psycopg import sql
 
 from apps.commondata.collector.vault import KEY_ENV
-from apps.commondata.dbroles import INTEGRATION_MODEL_COLUMNS
+from apps.commondata.dbroles import DML, relation_grants
 from apps.commondata.management.commands.seed_collector_config import INTEGRATIONS
 from apps.core.logo_color import _parse_hex, _srgb_oklch, contrast
-from apps.moab import composer_client
+from apps.moab import bakeoff_loop, composer_client
 from apps.moab.composer_client import Completion, ProviderError
 from apps.moab.model_bakeoff import (
     SHOW_DATA, _blocker, decide, questions_for, rationale, reason_text, run_queued, score_document,
@@ -142,10 +142,71 @@ class ModelScoreTests(SimpleTestCase):
             self.assertGreaterEqual(contrast(_parse_hex("#181819"), light_fill), 4.5)
             self.assertGreaterEqual(contrast(_parse_hex("#f8f6f0"), dark_fill), 4.5)
 
-    def test_the_collector_updates_only_the_tune_columns(self):
-        self.assertEqual(INTEGRATION_MODEL_COLUMNS, (
-            "bakeoff", "model_override", "tune_due_at", "tune_state", "tuned_at", "tuned_model",
+    def test_tune_writes_belong_to_agora_app(self):
+        grants = relation_grants("collector_integration")
+        self.assertEqual(grants["agora_app"], set(DML))
+        self.assertEqual(grants["agora_collector"], {"SELECT"})
+
+
+class BakeoffLoopTests(SimpleTestCase):
+    def setUp(self):
+        bakeoff_loop._started = False
+
+    def test_only_the_deployed_web_process_starts_the_loop(self):
+        web = {"AGORA_APP_DATABASE_URL": "postgres://agora_app@db/agora", "AGORA_PROCESS_ROLE": "web"}
+        gunicorn = ["/usr/bin/gunicorn", "config.wsgi:application"]
+        self.assertTrue(bakeoff_loop.should_start(web, gunicorn))
+        self.assertFalse(bakeoff_loop.should_start(
+            {"AGORA_APP_DATABASE_URL": web["AGORA_APP_DATABASE_URL"], "AGORA_PROCESS_ROLE": "collector"},
+            gunicorn,
         ))
+        self.assertFalse(bakeoff_loop.should_start({"AGORA_PROCESS_ROLE": "web"}, gunicorn))
+        self.assertFalse(bakeoff_loop.should_start(web, ["manage.py", "run_collector"]))
+        self.assertFalse(bakeoff_loop.should_start(web, ["python", "-m", "relay"]))
+
+    def test_start_launches_one_daemon_on_the_web_process(self):
+        launched = []
+
+        class FakeThread:
+            def __init__(self, target, name, daemon):
+                self.target = target
+                self.name = name
+                self.daemon = daemon
+
+            def start(self):
+                launched.append(self)
+
+        environ = {"AGORA_APP_DATABASE_URL": "postgres://agora_app@db/agora"}
+        argv = ["gunicorn", "config.wsgi:application"]
+        with patch.object(bakeoff_loop.threading, "Thread", FakeThread):
+            self.assertTrue(bakeoff_loop.start(environ, argv))
+            self.assertFalse(bakeoff_loop.start(environ, argv))
+        self.assertEqual(len(launched), 1)
+        self.assertEqual(launched[0].name, "agora-model-bakeoff")
+        self.assertTrue(launched[0].daemon)
+        bakeoff_loop._started = False
+        self.assertFalse(bakeoff_loop.start(
+            {"AGORA_PROCESS_ROLE": "collector", "AGORA_APP_DATABASE_URL": environ["AGORA_APP_DATABASE_URL"]},
+            argv,
+        ))
+        self.assertEqual(len(launched), 1)
+
+    def test_a_failed_tick_stays_on_the_minute_schedule(self):
+        calls = []
+
+        def run():
+            calls.append("tick")
+            raise RuntimeError("postgres://agora_app:secret@db/agora")
+
+        def sleep(seconds):
+            calls.append(seconds)
+            raise StopIteration
+
+        with patch("sys.stderr", StringIO()) as err:
+            with self.assertRaises(StopIteration):
+                bakeoff_loop.loop(run=run, sleep=sleep)
+        self.assertEqual(calls, ["tick", bakeoff_loop.INTERVAL_SECONDS])
+        self.assertEqual(err.getvalue(), "model bakeoff tick failed RuntimeError\n")
 
 
 @override_settings(**HOST)

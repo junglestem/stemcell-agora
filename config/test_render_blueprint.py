@@ -113,6 +113,9 @@ class KernelDeployContractTests(SimpleTestCase):
         ):
             self.assertRegex(cron, rf"- key: {key}\n\s+sync: false", key)
         self.assertNotRegex(cron, r"AGORA_COLLECTOR_DATABASE_URL|AGORA_PROCESS_ROLE|REDIS")
+        web = service_block("agora-web")
+        for key in ("COMPOSER_API_KEY", "COMPOSER_MODEL"):
+            self.assertRegex(web, rf"- key: {key}\n\s+sync: false", key)
 
     def test_collector_checks_its_schema_and_uses_only_its_own_credentials(self):
         worker = service_block("agora-collector")

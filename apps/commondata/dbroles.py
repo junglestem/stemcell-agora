@@ -58,11 +58,6 @@ COMMAND_UPDATES = {
     "canopy_app": {"status", "published_at", "cancelled_at"},
     "agora_collector": {"status", "dispatched_at", "broker_acked_at", "device_acked_at", "last_error_class", "retry_count"},
 }
-# Column-level UPDATE for a queued tune. The bakeoff cron runs the battery as
-# agora_app. This grant does not let the collector enable an integration or edit credentials.
-INTEGRATION_MODEL_COLUMNS = (
-    "bakeoff", "model_override", "tune_due_at", "tune_state", "tuned_at", "tuned_model",
-)
 
 
 def relation_grants(table):
@@ -209,10 +204,6 @@ def apply_grants(connection):
         cursor.execute("GRANT SELECT ON TABLE public.django_migrations TO " + ", ".join(MIGRATION_CHECK_ROLES))
         for role, columns in COMMAND_UPDATES.items():
             cursor.execute(f"GRANT UPDATE ({', '.join(sorted(columns))}) ON public.control_command TO {role}")
-        cursor.execute(
-            "GRANT UPDATE (" + ", ".join(INTEGRATION_MODEL_COLUMNS) + ") "
-            "ON public.collector_integration TO agora_collector"
-        )
         cursor.execute("GRANT SELECT (integration_key) ON collector_secret.oauth_token TO agora_app")
         # The worker reads the integration's node only to attach the health event. Not the rest of the org row.
         cursor.execute("GRANT SELECT (id, tenant_id) ON public.tenancy_orgnode TO agora_collector")
@@ -336,8 +327,6 @@ def verify_columns(cursor, role, oid, key, table_privileges):
     """, (list(COLUMN_PRIVILEGES), oid, role))
     actual = {(column, privilege) for column, privilege in cursor.fetchall() if privilege not in table_privileges}
     expected = {(column, "UPDATE") for column in COMMAND_UPDATES.get(role, ())} if key == "control_command" else set()
-    if key == "collector_integration" and role == "agora_collector":
-        expected.update((column, "UPDATE") for column in INTEGRATION_MODEL_COLUMNS)
     if key == "collector_secret.oauth_token" and role == "agora_app":
         expected.add(("integration_key", "SELECT"))
     if key == "tenancy_orgnode" and role == "agora_collector":

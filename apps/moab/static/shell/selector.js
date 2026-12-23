@@ -314,8 +314,9 @@
     function beginTileRename(item) {
       if (!renamable(item) || item.classList.contains("renaming")) return;
       const label = item.querySelector(".src-label"), original = label.textContent, grid = item.parentElement;
+      const suffix = item.dataset.nameSuffix || "";
       const input = document.createElement("input");
-      input.type = "text"; input.className = "src-edit"; input.maxLength = MAX_NAME; input.value = original; input.setAttribute("aria-label", "Name for this data source (empty restores the default)");
+      input.type = "text"; input.className = "src-edit"; input.maxLength = MAX_NAME; input.value = original.slice(0, original.length - suffix.length); input.setAttribute("aria-label", "Name for this data source (empty restores the default)");
       input.style.left = item.offsetLeft + "px"; input.style.top = item.offsetTop + "px"; input.style.width = item.offsetWidth + "px";
       item.classList.add("renaming");
       item.draggable = false;
@@ -330,7 +331,7 @@
         item.classList.remove("renaming");
         item.draggable = true;
         if (!keep) return;
-        const typed = input.value.replace(/\s+/g, " ").trim().slice(0, MAX_NAME), name = typed || item.dataset.defaultName;  // empty: back to the default
+        const typed = input.value.replace(/\s+/g, " ").trim().slice(0, MAX_NAME), name = (typed || item.dataset.defaultName) + suffix;  // empty: back to the default
         if (name === original) return;
         label.textContent = name;
         const mono = item.querySelector(".mono");

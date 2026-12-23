@@ -6,7 +6,7 @@ validates what it proposes (queries against the schema, the dashboard against th
 with the schema's field metadata for the OpenUI canvas to render. A second integration is one more `register`; nothing here maps a business phrase to a field."""
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Callable, Mapping, Protocol
 
 from ..scope import Scope
@@ -107,6 +107,15 @@ def readable(integration: Integration, scope: Scope) -> bool:
     return scope.can_read(integration.domain)
 
 
+def connection_labels(sources: list[Integration], scope: Scope) -> list[Integration]:
+    from apps.commondata.services import integration_labels
+
+    names = integration_labels({i.key: i.display_name for i in sources
+                                if i.kind == INTEGRATION and i.key in scope.integration_keys})
+    return [replace(i, display_name=names[i.key])
+            if i.key in names and names[i.key] != i.display_name else i for i in sources]
+
+
 def catalog(scope: Scope | None = None, *, dynamic: bool = False) -> list[Integration]:
     """Every registered integration, in registration order, with its whole declared schema (for the help guide). With a scope, only the ones that viewer may read; with none, all of them.
     `dynamic` (needs a scope) adds the viewer's per-user sources (their documents, #321): the selector's external group and the help guide's data dictionary are about registered integrations
@@ -114,12 +123,12 @@ def catalog(scope: Scope | None = None, *, dynamic: bool = False) -> list[Integr
     found = [i for i in _registered.values() if scope is None or readable(i, scope)]
     if dynamic and scope is not None:
         found += [i for provider in _providers for i in provider.list(scope)]
-    return found
+    return connection_labels(found, scope) if scope is not None else found
 
 
 def available(scope: Scope) -> list[dict]:
     """The integrations this viewer may pick, for the dropdown: key (the option's value), display name (what it reads as) and a sentence. Ones outside the viewer's scope do not exist for them."""
-    return [{"key": i.key, "display_name": i.display_name, "description": i.description, "demo": i.demo} for i in _registered.values() if readable(i, scope)]
+    return [{"key": i.key, "display_name": i.display_name, "description": i.description, "demo": i.demo} for i in catalog(scope)]
 
 
 def selection_cap() -> int:

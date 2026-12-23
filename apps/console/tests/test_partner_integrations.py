@@ -106,6 +106,41 @@ class PartnerIntegrationTests(TestCase):
         self.assertContains(health, "client (never staged)")
         self.assertContains(health, "device (never staged)")
 
+    def test_labels_follow_the_current_connection_environment(self):
+        self.assertNotContains(self.client.get(self.url), "QuickBooks Demo")
+        call_command("seed_collector_config", org_node_id=self.world.acme_root.pk, stdout=StringIO())
+        with connection.cursor() as cursor:
+            cursor.execute("""
+                UPDATE collector_integration
+                SET settings = CASE integration_key
+                    WHEN 'quickbooks' THEN settings - 'QBO_ENVIRONMENT'
+                    ELSE '{"SQUARE_ENVIRONMENT": "Sandbox"}'::jsonb
+                END, enabled = true
+                WHERE integration_key IN ('quickbooks', 'square')
+            """)
+
+        health_url = reverse("console:integration_health")
+        board_url = reverse("shell:source", args=["quickbooks"])
+        for url in (self.url, health_url, board_url):
+            page = self.client.get(url)
+            self.assertContains(page, "QuickBooks Demo")
+            self.assertContains(page, "Square Demo")
+        self.assertEqual(page.context["board_title"], "QuickBooks Demo")
+
+        with connection.cursor() as cursor:
+            cursor.execute("""
+                UPDATE collector_integration
+                SET settings = settings || '{"QBO_ENVIRONMENT": "production"}'::jsonb
+                WHERE integration_key = 'quickbooks'
+            """)
+
+        for url in (self.url, health_url, board_url):
+            page = self.client.get(url)
+            self.assertContains(page, "QuickBooks")
+            self.assertNotContains(page, "QuickBooks Demo")
+            self.assertContains(page, "Square Demo")
+        self.assertEqual(page.context["board_title"], "QuickBooks")
+
     def test_unassigned_integration_is_owner_only(self):
         call_command("seed_collector_config", org_node_id=self.world.acme_root.pk, stdout=StringIO())
         grants = {("operations", "read", self.world.acme_root.pk)}

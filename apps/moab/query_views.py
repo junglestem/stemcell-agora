@@ -5,7 +5,7 @@ import logging
 from datetime import timedelta
 
 from django.core import signing
-from django.db import IntegrityError, router, transaction
+from django.db import DatabaseError, IntegrityError, router, transaction
 from django.http import Http404, JsonResponse
 from django.utils import timezone
 from django.views.decorators.http import require_POST, require_safe
@@ -14,7 +14,7 @@ from . import feedback_export, integrations, query_history, smart_board
 from .boards import services as boards, sharing
 from .boards.models import Pin
 from .document_views import scope_for
-from .services import INTEGRATION_NAMES
+from .services import INTEGRATION_NAMES, integration_names
 from .models import AnswerVote
 
 logger = logging.getLogger(__name__)
@@ -98,7 +98,12 @@ def ask(request):
     except Exception as exc:
         logger.exception("ask failed")
         selected = [keys] if isinstance(keys, str) else keys
-        names = ", ".join(dict.fromkeys(INTEGRATION_NAMES[key] for key in selected if key in INTEGRATION_NAMES))
+        source_keys = [key for key in selected if key in INTEGRATION_NAMES]
+        try:
+            labels = integration_names(source_keys)
+        except DatabaseError:
+            labels = {key: INTEGRATION_NAMES[key] for key in source_keys}
+        names = ", ".join(dict.fromkeys(labels.values()))
         text = f"{names or 'The selected source'} could not be read ({type(exc).__name__})."
         return JsonResponse({
             "outcome": "unavailable", "error": text, "refusal_text": text, "datasets": {}, "title": "",

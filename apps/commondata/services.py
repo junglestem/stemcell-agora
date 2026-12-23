@@ -21,6 +21,7 @@ from apps.commondata.capture_health import (
     set_capture_mode,
 )
 from apps.commondata.collector.vault import VaultError
+from apps.commondata.integration_labels import ENVIRONMENT_SETTINGS, connection_label
 from apps.commondata.partner_integrations import PartnerError, change_partner, partner_catalog
 from apps.tenancy import services as tenancy
 
@@ -154,6 +155,20 @@ def moab_integration_keys(grants, *, actor=None, enabled_only=False):
             key for key, node, department in cursor.fetchall()
             if owner or ("*", "read", node) in grants or (department, "read", node) in grants
         )
+
+
+def integration_labels(names):
+    """Qualify labels for the requested keys using their current connection."""
+    keys = ENVIRONMENT_SETTINGS.keys() & names.keys()
+    if not keys:
+        return names
+    with connections[settings.AGORA_DB_ALIAS].cursor() as cursor:
+        cursor.execute("""
+            SELECT integration_key, settings FROM public.collector_integration
+            WHERE integration_key = ANY(%s)
+        """, (sorted(keys),))
+        labels = {key: connection_label(key, names[key], document) for key, document in cursor.fetchall()}
+    return {**names, **labels}
 
 
 def collector_datasets():

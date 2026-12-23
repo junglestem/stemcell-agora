@@ -7,7 +7,7 @@
         {{ row.name }}
       </a></h2>
       <div class="capture-card-actions">
-        {% include "core/labeled_value_badge.html" with badge=row.api model=row.model only %}
+        {% include "core/labeled_value_badge.html" with badge=row.list_badge model=row.model only %}
         <form method="{% if row.enabled %}post{% else %}get{% endif %}" action="{% url 'console:partner_integration_detail' row.key %}"{% if not row.enabled %} data-shell-detail{% endif %}>
           {% if row.enabled %}{% csrf_token %}<input type="hidden" name="action" value="disable">{% endif %}
           {% with switch_id="enable-"|add:row.key %}

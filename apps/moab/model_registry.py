@@ -104,11 +104,6 @@ def choices(default):
     return rows
 
 
-def legend():
-    """The Integrations legend: one chip per registered model."""
-    return [spec.paint() for spec in CANDIDATES]
-
-
 def backfill_initial_tunes(cursor):
     """Write the Dec 22 selections onto legacy rows that have never been tuned.
 

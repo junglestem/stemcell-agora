@@ -1298,12 +1298,14 @@ details.list-create > summary::-webkit-details-marker { display: none; }
   background: var(--model-fill-dark);
   color: var(--model-ink-dark);
 }
-#model-legend { display: flex; flex-wrap: wrap; gap: 8px; margin: 0 0 12px; }
 .lv-badge--positive { --lv-ink: var(--ok); --lv-surface: var(--success-surface); }
 .lv-badge--negative { --lv-ink: var(--danger); --lv-surface: var(--danger-surface); }
 .lv-badge--warning { --lv-ink: var(--warn); --lv-surface: var(--warning-surface); }
 .lv-badge--info { --lv-ink: var(--info-text); --lv-surface: var(--info-surface); }
 .lv-badge--neutral { --lv-ink: var(--muted); --lv-surface: var(--bubble); }
+/* Cadence ink. The segment background stays the health tone. Auto uses the standard text color. */
+.lv-badge-value[data-cadence-mode="auto"] { color: var(--text); }
+.lv-badge-value[data-cadence-mode="manual"] { color: var(--warn); }
 /* The Analytics document drop zone, shared so the company logo record can use the same control. */
 .upload-panel { max-width: 34rem; }
 .upload-drop { display: flex; flex-direction: column; align-items: center; gap: .5rem; padding: 1.6rem 1rem; border: 2px dashed var(--field-line); border-radius: var(--radius-card); text-align: center; color: var(--muted); }

@@ -23,14 +23,31 @@ def beat_value(seconds):
     return f"{int(seconds)}s"
 
 
+def cadence_status_badge(status, seconds, mode="auto"):
+    """The list status segment: the health tone, with the cadence as its text.
+
+    ``seconds`` is the integration's effective cadence. ``None`` means the
+    integration has no cadence, and the segment keeps the em dash. A manual
+    pin changes the cadence ink only. The tone stays the health color.
+    """
+    tone = status.get("tone") if isinstance(status, dict) else "neutral"
+    label = (status.get("label") if isinstance(status, dict) else "") or "API"
+    badge = {"slug": "cadence", "label": label, "value": API_UNKNOWN, "tone": tone or "neutral"}
+    if seconds is None:
+        return badge
+    badge["value"] = beat_value(seconds)
+    badge["cadence_mode"] = "manual" if mode == "manual" else "auto"
+    return badge
+
+
 def value_sizers(badge):
-    """Every value string a status or beat segment can show, or nothing."""
+    """Every value string a status, cadence, or beat segment can show, or nothing."""
     if not isinstance(badge, dict):
         return ()
     slug = badge.get("slug") or ""
     label = badge.get("label") or ""
+    if slug in {"beat", "cadence"} or label == "Beat":
+        return (beat_value(BEAT_MAX_SECONDS),)
     if slug == "api" or label == "API":
         return API_STATUS_VALUES
-    if slug == "beat" or label == "Beat":
-        return (beat_value(BEAT_MAX_SECONDS),)
     return ()

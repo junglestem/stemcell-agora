@@ -1519,6 +1519,87 @@ class HeartbeatSchedulerTests(TestCase):
         for key in ("github", "proxmox"):
             self.assertEqual(self._due(key)[0], nxt)
 
+    def test_a_sidecar_change_between_open_and_invocation_rejects_the_stale_call(self):
+        """A manual poll opened at 12:02 does not start if the row changes before the call.
+
+        Signature binding is the preparation between open and invocation. Releasing
+        the pin, or disabling the row, commits there. The start decision reloads
+        the row and does not call.
+        """
+        opened = datetime(2026, 12, 21, 12, 2, tzinfo=timezone.utc)
+
+        def drive(change):
+            self._only()
+            with connection.cursor() as cursor:
+                cursor.execute("""
+                    UPDATE collector_integration
+                    SET cadence_mode = 'manual', cadence_seconds = 120, enabled = true
+                    WHERE integration_key = 'proxmox'
+                """)
+                cursor.execute("DELETE FROM collector_run WHERE integration_key = 'proxmox'")
+                cursor.execute(
+                    "INSERT INTO collector_state (integration_key, due_at) VALUES ('proxmox', %s)",
+                    (opened,),
+                )
+            calls = []
+            applied = {"done": False}
+            errors = []
+
+            def poll(credentials, settings, **kwargs):
+                calls.append(kwargs["now"])
+                return Outcome([])
+
+            real_signature = collector_schedule.inspect.signature
+
+            def signature(func):
+                bound = real_signature(func)
+                # One commit. A later save would dirty the row again, and a frozen
+                # clock would keep selecting it after the stale call was refused.
+                if func is poll and not applied["done"]:
+                    applied["done"] = True
+                    try:
+                        change()
+                    except Exception as exc:
+                        errors.append(f"{type(exc).__name__}: {exc}")
+                        raise
+                return bound
+
+            clock = ElapsedClock(opened, source=lambda: 0.0)
+            with patch("apps.commondata.collector.schedule.inspect.signature", signature):
+                dispatch_due(
+                    connection, now=opened, environ={}, wall=clock, pause=lambda seconds: None,
+                    registry={"proxmox": SimpleNamespace(poll=poll)},
+                )
+            self.assertTrue(applied["done"])
+            self.assertEqual(errors, [])
+            self.assertEqual(calls, [])
+            self.assertIsNone(self._run("proxmox"))
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    "SELECT last_fire_mark FROM collector_state WHERE integration_key = 'proxmox'",
+                )
+                self.assertIsNone(cursor.fetchone()[0])
+
+        def release():
+            change_partner(
+                actor=self.world.olive, node=self.world.north, key="proxmox", action="save",
+                data={"department": "operations", "cadence_seconds": ""},
+            )
+
+        def disable():
+            change_partner(
+                actor=self.world.olive, node=self.world.north, key="proxmox", action="disable", data={},
+            )
+
+        with self.subTest(change="pin release"):
+            drive(release)
+            self.assertEqual(self._cadence()[0], "auto")
+        with self.subTest(change="disable"):
+            drive(disable)
+            with connection.cursor() as cursor:
+                cursor.execute("SELECT enabled FROM collector_integration WHERE integration_key = 'proxmox'")
+                self.assertFalse(cursor.fetchone()[0])
+
     def test_a_reset_shorter_than_the_rung_uses_the_next_beat(self):
         """A 60s reset on the 600s rung is due at 12:10, not one cadence later.
 

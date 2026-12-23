@@ -35,6 +35,10 @@ from apps.commondata.collector.stage import Outcome, Record, stage_records
 # lock is 118102 and is taken first; this one is taken while that row lock is held.
 CLOCK_LOCK = 118103
 
+# The dispatch connection is one session. Cohort threads borrow it for the start
+# decision and release it before the poll, so the network reads still overlap.
+_CONNECTION_GATE = threading.Lock()
+
 LOAD = """
     SELECT i.integration_key, i.enabled, i.cadence_seconds, i.timeout_seconds, i.credential_env, i.settings,
            i.org_node_id::text, i.rbac_domain, i.public, i.target_scope, i.rate_limit_per_minute,
@@ -371,11 +375,13 @@ def cycle(connection, *, now, environ, registry, transport=None, sleep=None, pro
     are started together on it. The load can leave that mark's five-second
     window. Those rows are then deferred to the next beat instead of being
     started on the later read. A slow
-    poll does not move the next of those starts off the mark. Each entry prepares
-    its call, then reads the clock. Only an entry that has left the window is
-    deferred, and that read is the last step before the call. A manual pin and a
-    partial retry start after them, at their own mark. ``warmed`` is credentials
-    already resolved for this wake.
+    poll does not move the next of those starts off the mark. Each entry binds
+    its call, then the start decision reloads the row under the row and clock
+    locks. That decision asks the keeper, records the mark, and checks the
+    server floor, and the call is the next step. Only an entry that has left
+    the window is deferred. A manual pin and a partial retry start after the
+    cohort, at their own mark. ``warmed`` is credentials already resolved for
+    this wake.
     """
     # The ask is the moment the worker brought to this call. Reading the wall
     # clock here would let the load itself move the decision. The guard later
@@ -592,7 +598,9 @@ def _attempt_together(connection, rows, **kwargs):
             missed_keys.append(key)
             continue
         if read[0] is _HELD:
-            _drop_run(connection, ctx["run_id"])
+            run_id = ctx.get("run_id")
+            if run_id is not None:
+                _drop_run(connection, run_id)
             continue
         # The poll was entered. A later recording failure must not defer this member.
         ran = True
@@ -613,7 +621,9 @@ def _entry_missed(ctx, read):
     """Drop a run whose invocation missed the cut. ``True`` when nothing was called."""
     if read[0] is not _MISSED_ENTRY:
         return False
-    _drop_run(ctx["connection"], ctx["run_id"])
+    run_id = ctx.get("run_id")
+    if run_id is not None:
+        _drop_run(ctx["connection"], run_id)
     return True
 
 
@@ -629,7 +639,9 @@ def _finish_entry(ctx):
     if _entry_missed(ctx, read):
         return "missed"
     if read[0] is _HELD:
-        _drop_run(ctx["connection"], ctx["run_id"])
+        run_id = ctx.get("run_id")
+        if run_id is not None:
+            _drop_run(ctx["connection"], run_id)
         return None
     try:
         _close_poll(ctx, *read)
@@ -719,13 +731,22 @@ def _insert_run(connection, key, started):
 
 
 def _open_poll(connection, row, *, now, environ, registry, transport, sleep, prober, log, clock, completed, wall, warmed=None, started=None):
-    """Resolve credentials, then insert the run. ``None`` means it was already recorded.
+    """Resolve credentials for one opened poll. ``None`` means it will not be called.
 
-    ``"missed"`` means the boundary's second was left before the poll. Nothing is
-    inserted in that case, or the inserted run is removed. ``now`` stays the
-    scheduled cut. ``started`` is replaced with this entry's invocation when the
-    poll is called.
+    ``"missed"`` means the boundary's second was left before preparation finished.
+    A poll that can still be called does not record its mark here. The invocation
+    records that mark, after signature binding. ``now`` stays the scheduled cut.
     """
+    with _CONNECTION_GATE:
+        return _open_prepared(
+            connection, row, now=now, environ=environ, registry=registry, transport=transport,
+            sleep=sleep, prober=prober, log=log, clock=clock, completed=completed, wall=wall,
+            warmed=warmed, started=started,
+        )
+
+
+def _open_prepared(connection, row, *, now, environ, registry, transport, sleep, prober, log, clock, completed, wall, warmed=None, started=None):
+    """Credential resolution and the early refuse. The connection gate is already held."""
     key = row["key"]
     try:
         poller = registry[key]
@@ -751,7 +772,7 @@ def _open_poll(connection, row, *, now, environ, registry, transport, sleep, pro
             current["beat"] = read_beat(cursor)
             current["partial"] = _row_partial(current)
         mark = row.get("mark") or now
-        if any(current[field] != row[field] for field in current):
+        if not _same_row(current, row):
             # The prepared credentials and cohort belong to an obsolete row.
             # The dispatch loop reloads and asks again before using a new answer.
             return None
@@ -763,18 +784,13 @@ def _open_poll(connection, row, *, now, environ, registry, transport, sleep, pro
                 return "missed"
             return None
         started = moment if started is None else started
-        run_id = _insert_run(connection, key, started)
-        arm = row["due_at"] is None and _on_auto_mark(row, mark)
-        with connection.cursor() as cursor:
-            cursor.execute("""
-                INSERT INTO public.collector_state (integration_key, last_fire_mark, due_at)
-                VALUES (%s, %s, %s)
-                ON CONFLICT (integration_key) DO UPDATE SET
-                    last_fire_mark = EXCLUDED.last_fire_mark,
-                    due_at = COALESCE(collector_state.due_at, EXCLUDED.due_at)
-            """, (key, mark, mark if arm else None))
-        if arm:
-            row["due_at"] = mark
+        # A callable poll spends its yes at the invocation, not here. Recording
+        # it now would let a pin release during signature binding keep the call.
+        if poller is not None and cred_error is None:
+            run_id = None
+        else:
+            run_id = _insert_run(connection, key, started)
+            _record_mark(connection, row, key, mark)
     finished = _closed(started, wall)
     if poller is None:
         _fail(connection, row, run_id, now, PollError("unknown_integration"), log, completed=completed,
@@ -803,41 +819,141 @@ def _open_poll(connection, row, *, now, environ, registry, transport, sleep, pro
     # only, so health can select the same credential-dependent catalog.
     row["resolved_credential_names"] = sorted(name for name, value in credentials.items() if value and value.strip())
     ctx = {
-        "connection": connection, "row": row, "now": now, "started": started, "wall": wall, "log": log,
-        "clock": clock, "completed": completed, "run_id": run_id, "poller": poller,
+        "connection": _real_connection(connection), "row": row, "now": now, "started": started, "wall": wall, "log": log,
+        "clock": clock, "completed": completed, "poller": poller,
         "credentials": credentials, "http": http, "timeout": timeout, "sleep": sleep,
         "prober": prober,
     }
     return ctx
 
 
-def _read_poll(ctx):
-    """Invoke this entry. Preparation finishes before the mark is read.
+def _same_row(current, row):
+    """The reloaded row still matches the attempt. Local secret values are not part of it."""
+    return all(field == "secrets" or current[field] == row[field] for field in current)
 
-    Signature inspection and argument filtering bind the call first. The open
-    mark was stored on the dispatch thread before this read. The clock read
-    here is the guard and this run's start. The poll is the next step. A member
-    that has left the mark's five-second window returns ``_MISSED_ENTRY`` and
-    the poller is not called. The finish time is read after the poll returns.
+
+def _record_mark(connection, row, key, mark):
+    """Spend this yes. The caller holds the row lock and the clock lock."""
+    arm = row["due_at"] is None and _on_auto_mark(row, mark)
+    with connection.cursor() as cursor:
+        cursor.execute("""
+            INSERT INTO public.collector_state (integration_key, last_fire_mark, due_at)
+            VALUES (%s, %s, %s)
+            ON CONFLICT (integration_key) DO UPDATE SET
+                last_fire_mark = EXCLUDED.last_fire_mark,
+                due_at = COALESCE(collector_state.due_at, EXCLUDED.due_at)
+        """, (key, mark, mark if arm else None))
+    if arm:
+        row["due_at"] = mark
+
+
+def _real_connection(connection):
+    """The wrapper behind ``django.db.connection``.
+
+    Call this on the dispatch thread. The test handle is a proxy, and reading
+    that proxy on a cohort thread opens a second session. That session then
+    waits on the clock lock the dispatch transaction already holds.
     """
-    invoke = _bound_poll(ctx)
+    from django.db import connections
+    return connections[connection.alias]
+
+
+def _borrow_dispatch_connection(connection):
+    """Point this thread's Django alias at the dispatch connection.
+
+    Cohort threads do not own that connection. ``transaction.atomic`` looks the
+    alias up on the calling thread, so the start decision installs it for the
+    critical section and removes it before the poll runs.
+    """
+    if threading.get_ident() == connection._thread_ident:
+        return False
+    from django.db import connections
+    connection.inc_thread_sharing()
+    setattr(connections._connections, connection.alias, connection)
+    return True
+
+
+def _return_dispatch_connection(connection, borrowed):
+    if not borrowed:
+        return
+    from django.db import connections
+    try:
+        delattr(connections._connections, connection.alias)
+    except AttributeError:
+        pass
+    connection.dec_thread_sharing()
+
+
+def _start_poll(ctx):
+    """Eligibility, the keeper mark, and the server floor, under the locks.
+
+    Signature binding has already finished. Nothing about the row is read again
+    between this decision and the call. A pin release, a mode or cadence change,
+    or a disable since the poll was opened rejects the call and records nothing.
+    ``None`` means the call may start.
+    """
+    connection = ctx["connection"]
     row = ctx["row"]
+    key = row["key"]
     wall = ctx["wall"]
     mark = row.get("mark") or ctx["now"]
-    moment = _as_utc(wall()) if wall is not None else _as_utc(ctx["started"])
-    floor = row["due_at"] if _server_wait(row) else None
-    if floor is not None and moment < _as_utc(floor):
-        return _HELD, None, None
-    if abs((moment - mark).total_seconds()) > TOLERANCE:
-        if _on_auto_mark(row, mark):
-            return _MISSED_ENTRY, None, None
-        return _HELD, None, None
-    ctx["started"] = moment
+    with _CONNECTION_GATE:
+        borrowed = _borrow_dispatch_connection(connection)
+        try:
+            with transaction.atomic(using=connection.alias):
+                with connection.cursor() as cursor:
+                    _lock_row(cursor, key)
+                    _clock_lock(cursor)
+                    cursor.execute(LOAD_ONE, (key,))
+                    raw = cursor.fetchone()
+                    if raw is None or not raw[1]:
+                        return _HELD, None, None
+                    current = _integration(raw)
+                    current["beat"] = read_beat(cursor)
+                    current["partial"] = _row_partial(current)
+                if not _same_row(current, row):
+                    return _HELD, None, None
+                moment = _as_utc(wall()) if wall is not None else _as_utc(ctx["started"])
+                floor = current["due_at"] if _server_wait(current) else None
+                if floor is not None and moment < _as_utc(floor):
+                    return _HELD, None, None
+                yes, _, current_mark = _consult(current, moment)
+                if not yes or current_mark != mark:
+                    if _on_auto_mark(current, mark) and moment > _as_utc(mark) + timedelta(seconds=TOLERANCE):
+                        _arm_refused(connection, row, moment)
+                        return _MISSED_ENTRY, None, None
+                    return _HELD, None, None
+                if abs((moment - _as_utc(mark)).total_seconds()) > TOLERANCE:
+                    if _on_auto_mark(current, mark):
+                        return _MISSED_ENTRY, None, None
+                    return _HELD, None, None
+                run_id = _insert_run(connection, key, moment)
+                _record_mark(connection, row, key, mark)
+                ctx["run_id"] = run_id
+                ctx["started"] = moment
+        finally:
+            _return_dispatch_connection(connection, borrowed)
+    return None
+
+
+def _read_poll(ctx):
+    """Bind the call, decide under the locks, then invoke.
+
+    Signature inspection and argument filtering finish first. The start decision
+    is the last step before the call. A member that has left the mark's
+    five-second window returns ``_MISSED_ENTRY`` and the poller is not called.
+    The finish time is read after the poll returns.
+    """
+    invoke = _bound_poll(ctx)
+    decision = _start_poll(ctx)
+    if decision is not None:
+        return decision
+    moment = ctx["started"]
     try:
         outcome = invoke()
     except Exception as exc:
-        return None, exc, _closed(moment, wall)
-    return outcome, None, _closed(moment, wall)
+        return None, exc, _closed(moment, ctx["wall"])
+    return outcome, None, _closed(moment, ctx["wall"])
 
 
 def _arm_refused(connection, row, moment):
@@ -876,8 +992,8 @@ def _arm_refused(connection, row, moment):
 def _bound_poll(ctx):
     """The poll callable with its signature already applied.
 
-    Building this is preparation. Calling it does not inspect or filter again,
-    so the guard in ``_read_poll`` is the last step before the poll runs.
+    Building this is preparation. Calling it does not inspect or filter again.
+    The start decision in ``_read_poll`` is the last step before the poll runs.
     """
     row = ctx["row"]
     kwargs = {

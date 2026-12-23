@@ -15,8 +15,13 @@ from django.core.management import call_command
 from django.db import connection, connections
 from django.test import TestCase, override_settings
 
+from apps.moab.boards import services as boards
+from apps.moab.boards.models import Pin, SavedBoardState
 from apps.moab.documents.services import key_of, upload
+from apps.moab.integrations.generation import Generation
+from apps.moab.integrations.steering import Steered
 from apps.moab.models import SelectedContext
+from apps.moab.query_views import answer_token, scope_for
 from config.testkit import PASSWORD, RealCommitTestCase, World, member
 
 HOST = "agora.junglestem.jstem.io"
@@ -126,6 +131,85 @@ class SelectedContextTests(TestCase):
         self.client.post("/logout/", HTTP_HOST=HOST)
         self.client.force_login(self.owner)
         self.assert_open(self.open_board())
+
+    def test_ask_steers_only_when_the_selected_sources_match_the_board(self):
+        scope = scope_for(self.owner)
+        for board_keys, selection, should_steer in (
+            ("homeassistant", {"integration": "homeassistant"}, True),
+            (["homeassistant", "github"], {"integrations": ["github", "homeassistant"]}, True),
+            ("homeassistant", {"integration": "proxmox"}, False),
+            (["homeassistant", "github"], {"integration": "homeassistant"}, False),
+        ):
+            with self.subTest(board_keys=board_keys, selection=selection):
+                spec = {"keys": board_keys, "queries": [], "lang": "", "summary": ""}
+                binding = {"answer": answer_token(scope, spec, "First question")}
+                with (
+                    patch("apps.moab.integrations.steer", return_value=Steered("read", "Board state")) as steer,
+                    patch("apps.moab.integrations.generate", return_value=Generation()) as generate,
+                ):
+                    response = self.client.post(
+                        "/monitor/analytics/ask/query",
+                        {"question": "Show status", "steer": binding, **selection},
+                        content_type="application/json",
+                        HTTP_HOST=HOST,
+                    )
+                self.assertEqual(response.status_code, 200)
+                if should_steer:
+                    steer.assert_called_once()
+                    generate.assert_not_called()
+                    self.assertEqual(response.json()["steer"]["reply"], "Board state")
+                else:
+                    steer.assert_not_called()
+                    generate.assert_called_once()
+                    self.assertEqual(generate.call_args.args[1], selection["integration"])
+
+    def test_clear_removes_only_the_bound_board_state_before_reasking(self):
+        selection = {"integration": "homeassistant"}
+        self.post_context(["homeassistant"])
+        context_before = SelectedContext.objects.values().get()
+        sub = str(self.owner.pk)
+        ask_url = "/monitor/analytics/ask/query"
+        question = {"question": "Show status", **selection}
+        generated = Generation(ok=True, lang="original board")
+        layout = [{"op": "remove", "target": "status"}]
+        params = {"status": "open"}
+
+        def post(url, body):
+            response = self.client.post(url, body, content_type="application/json", HTTP_HOST=HOST)
+            self.assertEqual(response.status_code, 200, response.content)
+            return response.json()
+
+        with (
+            patch("apps.moab.integrations.generate", return_value=generated),
+            patch("apps.moab.integrations.payload", return_value={"shape": "board", "lang": generated.lang}),
+            patch("apps.moab.integrations.steer", return_value=Steered(
+                "steered", "Updated board", accepted=params, layout=layout, generation=generated,
+            )),
+            patch("apps.moab.query_views._render", return_value=(
+                generated, {"shape": "board", "lang": "edited board", "controls": {"params": params}}, params,
+            )) as render,
+        ):
+            original = post(ask_url, question)
+            binding = {"answer": original["feedback_token"]}
+            post(ask_url, {"question": "Filter and remove the status widget", "steer": binding, **selection})
+            key = SavedBoardState.objects.get(owner_sub=sub).key
+            pin = Pin.objects.create(owner_sub=sub, spec_key=key, title="Status", kind=Pin.INTEGRATION)
+            boards.save_board_state(sub, "other board", params, layout)
+
+            edited = post(ask_url, question)
+            self.assertEqual(edited["lang"], "edited board")
+            self.assertEqual(render.call_args.kwargs, {"params": params, "layout": layout})
+
+            post("/monitor/analytics/ask/clear", binding)
+            render.reset_mock()
+            reopened = post(ask_url, question)
+            self.assertEqual(reopened["lang"], original["lang"])
+            render.assert_not_called()
+
+        self.assertFalse(SavedBoardState.objects.filter(owner_sub=sub, key=key).exists())
+        self.assertEqual(boards.board_state(sub, "other board"), (params, layout))
+        self.assertTrue(Pin.objects.filter(pk=pin.pk).exists())
+        self.assertEqual(SelectedContext.objects.values().get(), context_before)
 
     def test_a_document_context_reopens_after_login(self):
         stored = upload(str(self.owner.pk), "notes.csv", b"name,total\nA,1\n")
@@ -372,12 +456,15 @@ class SelectedContextBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
             browser, page, pending, expect = self.open_analytics(playwright)
             try:
                 self.queue_abos_over_home_assistant(page, pending)
-                page.locator("a.shell-link[href='/settings/']").click(no_wait_after=True)
+                page.locator(".shell-account > summary").click()
+                account = page.locator(".shell-account").get_by_role("link", name="Account", exact=True)
+                account_url = account.get_attribute("href")
+                account.click(no_wait_after=True)
                 self.assertEqual(self.wait_posts(page, pending, 2), 2)
                 self.assert_leave_order(pending)
                 # The earlier Home Assistant save is delivered after ABOS. It must not be what comes back.
                 self.commit_newest_first(pending)
-                page.wait_for_url("**/settings/**")
+                page.wait_for_url(f"{self.live_server_url}{account_url}")
                 page.goto(f"{self.live_server_url}/monitor/analytics/")
                 self.expect_abos(page, expect)
             finally:
@@ -451,6 +538,80 @@ class SelectedContextBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
             finally:
                 browser.close()
         self.assertEqual(SelectedContext.objects.get(owner_sub=str(self.world.olive.pk)).sources, ["abos"])
+
+    def test_switch_drops_steering_and_clear_keeps_github_after_reload_and_login(self):
+        from playwright.sync_api import sync_playwright
+
+        with sync_playwright() as playwright:
+            browser, page, pending, expect = self.open_analytics(playwright)
+            try:
+                self.select_home_assistant(page, pending)
+                self.complete(pending[0])
+                asks = []
+
+                def answer(route):
+                    asks.append(route.request.post_data_json)
+                    if "steer" in asks[-1]:
+                        route.fulfill(json={"steer": {"status": "read", "reply": "Board state"}})
+                    else:
+                        route.fulfill(json={"shape": "board", "lang": "test", "feedback_token": "answer"})
+
+                page.route("**/ask/query", answer)
+                page.route("**/ask/clear", lambda route: route.fulfill(json={"cleared": True}))
+                page.evaluate("""() => {
+                    window.MoabCanvas.mount = (canvas) => { canvas.textContent = "Test board"; };
+                }""")
+                question = page.locator("#question")
+                question.fill("First question")
+                question.press("Enter")
+                expect(page.get_by_text("Test board", exact=True)).to_be_visible()
+                question.fill("What is filtered?")
+                question.press("Enter")
+                expect(page.get_by_text("Board state", exact=True)).to_be_visible()
+                self.assertEqual(asks[1]["steer"]["answer"], "answer")
+
+                page.locator("#open-scope").click()
+                page.locator("#scope-baseline").click()
+                page.locator("#selector-integrations [data-key='github']").click()
+                page.locator("#scope-card button[aria-label='Close scope']").click()
+                question.fill("Show status")
+                question.press("Enter")
+                expect(page.get_by_text("Test board", exact=True)).to_have_count(2)
+                self.assertEqual(asks[2]["integration"], "github")
+                self.assertNotIn("steer", asks[2])
+                self.assertEqual(self.wait_posts(page, pending, 2), 2)
+                self.complete(pending[1])
+                self.assertEqual(self.wait_posts(page, pending, 3), 3)
+                self.assertEqual(pending[2].request.post_data_json["sources"], ["github"])
+                self.complete(pending[2])
+
+                with page.expect_request("**/ask/clear") as cleared:
+                    page.locator("#clear-board").click()
+                self.assertEqual(cleared.value.post_data_json["answer"], "answer")
+                expect(page.locator("#context-tiles .ctx-label")).to_have_text("GitHub")
+                expect(page.locator("#thread .msg")).to_have_count(0)
+                question.fill("Show status")
+                question.press("Enter")
+                expect(page.get_by_text("Test board", exact=True)).to_have_count(1)
+                self.assertEqual(asks[3]["integration"], "github")
+                self.assertNotIn("steer", asks[3])
+                page.reload()
+                expect(page.locator("#context-tiles .ctx-label")).to_have_text("GitHub")
+
+                page.locator(".shell-account > summary").click()
+                page.locator("form[action='/logout/'] button").click()
+                page.wait_for_url("**/login/**")
+                page.locator("input[name=email]").fill(self.world.olive.email)
+                page.locator("input[name=password]").fill(PASSWORD)
+                page.locator("form.login button[type=submit]").click()
+                page.wait_for_function("() => location.pathname === '/'")
+                page.goto(f"{self.live_server_url}/monitor/analytics/")
+                expect(page.locator("#context-tiles .ctx-label")).to_have_text("GitHub")
+                self.assertEqual(len(pending), 3)
+            finally:
+                browser.close()
+
+        self.assertEqual(SelectedContext.objects.get(owner_sub=str(self.world.olive.pk)).sources, ["github"])
 
     def select_home_assistant(self, page, pending):
         page.locator("#open-scope").click()

@@ -31,6 +31,19 @@
     return { ok: response.ok, status: response.status, data: await response.json().catch(() => ({})) };
   }
 
+  const boardWrites = new Set();
+  let clearing = null;
+
+  async function writeBoard(url, body) {
+    const pending = post(url, body);
+    boardWrites.add(pending);
+    try {
+      return await pending;
+    } finally {
+      boardWrites.delete(pending);
+    }
+  }
+
   // The board's interaction id (#50), sent with every question so the server can hold a clarification for the board ("Yes" answers it). A signed-in board takes it
   // from training.js, which also votes on it; a board without that script (a kiosk visitor) keeps its own, minted the same way, and the wiper replaces it. Either
   // way it is only a name for the board: the binding itself lives in the server's session and the browser can never submit one.
@@ -77,7 +90,8 @@
     return async (params, opts) => {
       const mine = epoch;
       const refresh = Boolean(opts && opts.refresh);  // the timer's re-run is not a choice: the server keeps no state from it
-      const { ok, status, data } = await post(form.dataset.rerun, { ...binding, ...(params == null ? {} : { params }), timezone: localZone(), ...(refresh ? { refresh: true } : {}) });  // no `params` is an open (Expand): the server draws the state it holds and writes nothing; `{}` is the viewer's clear
+      const run = params != null && !refresh ? writeBoard : post;
+      const { ok, status, data } = await run(form.dataset.rerun, { ...binding, ...(params == null ? {} : { params }), timezone: localZone(), ...(refresh ? { refresh: true } : {}) });  // no `params` is an open (Expand): the server draws the state it holds and writes nothing; `{}` is the viewer's clear
       if (mine !== epoch) return { error: "" };
       return ok ? data : { error: data.error || "Could not re-run this view.", status };
     };
@@ -409,6 +423,7 @@
   // The board whose state the conversation can drive (#362, WS10): the newest answer, when it is a board the viewer can re-run (a signed-in viewer's answer or pin). Words said while it is on screen
   // travel with its binding (the server's own handle for it, never a query); the server reads them as an instruction to the board, and a message that is not one is answered as any question is.
   let onBoard = null;
+  let contextEpoch = 0;
 
   // The reply to words that steered the board: its own sentence in the flow (composed by the server from the edits it accepted), and, when the state changed, the fresh board drawn in place.
   function steered(data, slot) {
@@ -442,6 +457,10 @@
 
   // Network and parse failures take the same path as an HTTP error: the pending bubble is replaced, never left spinning.
   async function ask(text, correction = {}) {
+    const mine = epoch;
+    const askedContext = contextEpoch;
+    if (clearing) await clearing;
+    if (mine !== epoch || askedContext !== contextEpoch) return;
     // closePin drops the board on screen. An applied template stays applied until clear, another view, or a source change.
     const appliedId = pinnedResult?.dataset.template || "";
     closePin();
@@ -450,7 +469,6 @@
       document.querySelector(`#template-views .view[data-key="${CSS.escape(appliedId)}"] .view-label`)?.setAttribute("aria-current", "true");
     }
     const helping = HELP.test(text);
-    const mine = epoch;
     // The sources a question is asked across: everything switched on (one is the single-integration path, several are answered together, #285), or the ones a correction re-asks against.
     // A help request is scoped by the whole selection, below. Nothing on is the question box as it always was.
     const sources = helping ? [] : correction.integrations || (correction.integration ? [correction.integration] : picked());
@@ -463,8 +481,13 @@
     // A template still applied constrains this generation to its layout. Help is not a data question, so it does not send the template.
     const applied = !helping && appliedId ? { template: appliedId } : {};
     let result = null;
-    try { result = await post(form.dataset.url, { question: text, timezone: localZone(), interaction: interaction(), ...scope, ...help, ...steer, ...applied, ...(helping ? {} : correction) }); } catch (e) { /* fetch rejected: offline, aborted */ }
+    const send = steer.steer ? writeBoard : post;
+    try { result = await send(form.dataset.url, { question: text, timezone: localZone(), interaction: interaction(), ...scope, ...help, ...steer, ...applied, ...(helping ? {} : correction) }); } catch (e) { /* fetch rejected: offline, aborted */ }
     if (mine !== epoch) return;  // the board was erased: its chalk is already silenced
+    if (askedContext !== contextEpoch) {
+      updateThread(() => slot.remove());
+      return;
+    }
     const data = result?.data;
     // A 400 names the mistake in result.data.error (choose a source, the length limit). Show that sentence and leave the board in place. Any other failure is the empty state.
     if (result && result.status === 400 && result.data && result.data.error) {
@@ -563,10 +586,11 @@
     frame.show(shown, (canvas) => draw(canvas, shown, { board: true }), "Expanded from the conversation · the answer above is unchanged");
   }
 
-  // Erase clears the displayed board and closes its training interaction while keeping sources and saved views.
+  // Erase clears the conversation and its board state while keeping the selected sources.
   function clear() {
+    const binding = onBoard?.binding;
     closePin();
-    epoch += 1;
+    const clearedEpoch = ++epoch;
     releaseStages(thread);
     for (const canvas of Array.from(thread.querySelectorAll(".canvas"))) window.MoabCanvas.unmount(canvas);
     for (const message of Array.from(thread.querySelectorAll(".msg"))) message.remove();
@@ -575,6 +599,16 @@
     boardId = null;  // the next board is a new interaction: whatever the server held open for this one is no longer addressed
     say("");
     if (window.MoabTraining) window.MoabTraining.cleared();
+    if (binding) {
+      // Finish writes already on the wire before deleting the board state.
+      clearing = Promise.allSettled(boardWrites)
+        .then(() => post(form.dataset.clear, binding, true))
+        .then((result) => result.ok, () => false)
+        .then((ok) => {
+          clearing = null;
+          if (!ok && epoch === clearedEpoch) say("Could not reset the board's saved state.");
+        });
+    }
   }
 
   async function openTemplate(id, title) {
@@ -624,6 +658,8 @@
   // failed save does not change it: an earlier failure must not pretend a newer selection was never made.
   // Each selection takes the next `seq`. The server keeps the highest one, so the save sent on the way
   // out still wins when the earlier request arrives after the page is gone.
+  const contextKeys = () => JSON.stringify([...picked()].sort());
+  let boardContext = contextKeys();
   let acknowledged = JSON.stringify(JSON.parse($("selected-context")?.textContent || "[]"));
   let desired = acknowledged;
   let acknowledgedSeq = 0;
@@ -753,6 +789,12 @@
     if (uncommitted()) deliverLatest(true);
   });
   $("context-tiles")?.addEventListener("contextchange", () => {
+    const context = contextKeys();
+    if (context !== boardContext) {
+      boardContext = context;
+      contextEpoch += 1;
+      onBoard = null;
+    }
     const source = activeSource();
     if (source !== historySource) resetRecall();
     historySource = source;

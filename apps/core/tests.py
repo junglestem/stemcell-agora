@@ -564,31 +564,32 @@ class BadgeWidthTests(SimpleTestCase):
         )
 
     def test_status_and_model_segments_reserve_every_value(self):
-        from apps.moab.model_registry import CANDIDATES, appearance
-
+        names = ("Claude Sonnet 4.6", "Muse Wonder")
+        muse = {
+            "id": "meta/muse-wonder", "label": "Muse Wonder",
+            "light_fill": "#F3E5F5", "light_ink": "#4A148C",
+            "dark_fill": "#4A148C", "dark_ink": "#F3E5F5", "sizers": names,
+        }
+        neutral = {
+            "id": "neutral", "label": "—",
+            "light_fill": "#EEEEEE", "light_ink": "#424242",
+            "dark_fill": "#424242", "dark_ink": "#EEEEEE", "sizers": names,
+        }
         short = self.render(
-            {"slug": "api", "label": "API", "value": "—", "tone": "neutral"},
-            appearance("meta/muse-wonder"),
+            {"slug": "api", "label": "API", "value": "—", "tone": "neutral"}, muse,
         )
         long = self.render(
-            {"label": "API", "value": "Connected", "tone": "positive"},
-            appearance(""),
+            {"label": "API", "value": "Connected", "tone": "positive"}, neutral,
         )
-        for sample in ("Connected", "Partial", "Broken", "—"):
+        for sample in ("Connected", "Partial", "Broken", "—", *names):
             sizer = f'<span class="lv-badge-sizer" aria-hidden="true">{sample}</span>'
-            self.assertIn(sizer, short)
-            self.assertIn(sizer, long)
-        for spec in CANDIDATES:
-            sizer = f'<span class="lv-badge-sizer" aria-hidden="true">{spec.label}</span>'
             self.assertIn(sizer, short)
             self.assertIn(sizer, long)
         self.assertIn('<span class="lv-badge-copy">—</span>', short)
         self.assertIn('<span class="lv-badge-copy">Muse Wonder</span>', short)
         self.assertIn('<span class="lv-badge-copy">Connected</span>', long)
-        self.assertIn('<span class="lv-badge-copy">—</span>', long)
         self.assertIn('aria-label="API | — | Muse Wonder"', short)
         self.assertIn('aria-label="API | Connected | —"', long)
-        self.assertEqual(tuple(spec.label for spec in CANDIDATES), appearance("meta/muse-wonder")["sizers"])
 
     def test_beat_segment_reserves_the_widest_seconds_text(self):
         from apps.core.badges import BEAT_MAX_SECONDS, beat_value

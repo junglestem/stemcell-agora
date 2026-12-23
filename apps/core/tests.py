@@ -581,7 +581,7 @@ class BadgeWidthTests(SimpleTestCase):
         long = self.render(
             {"label": "API", "value": "Connected", "tone": "positive"}, neutral,
         )
-        for sample in ("Connected", "Partial", "Broken", "—", *names):
+        for sample in ("Connected", "Partial", "Broken", "—", "864000s", *names):
             sizer = f'<span class="lv-badge-sizer" aria-hidden="true">{sample}</span>'
             self.assertIn(sizer, short)
             self.assertIn(sizer, long)
@@ -614,7 +614,13 @@ class BadgeWidthTests(SimpleTestCase):
         self.assertIn(widest, auto_html)
         self.assertIn(widest, manual_html)
         self.assertIn(widest, missing_html)
-        self.assertNotIn("Connected", auto_html)
+        for word in ("Connected", "Partial", "Broken", "—"):
+            reserved = f'<span class="lv-badge-sizer" aria-hidden="true">{word}</span>'
+            self.assertIn(reserved, auto_html)
+            self.assertIn(reserved, manual_html)
+            self.assertIn(reserved, missing_html)
+        self.assertNotIn('<span class="lv-badge-copy">Connected</span>', auto_html)
+        self.assertIn('aria-label="API | 1800s"', auto_html)
         self.assertNotIn("data-cadence-mode", missing_html)
         self.assertNotIn("lv-badge-model", auto_html)
 
@@ -731,7 +737,7 @@ document.body.append(pre);
         self.assertNotIn("lv-badge-sizer", html)
 
     def test_detail_stack_keeps_the_badge_at_its_intrinsic_width(self):
-        """The detail stack is a column flex. Its badge stays as wide as the list badge, on the segments."""
+        """The detail stack is a column flex. List and detail share one outer width."""
         chrome = which("google-chrome") or which("google-chrome-stable")
         if not chrome:
             self.skipTest("Chrome is required to measure rendered geometry")
@@ -807,13 +813,20 @@ document.body.append(pre);
         self.assertGreater(start, 0, dump[-400:])
         payload = dump[start + len('<pre id="measure">'):dump.find("</pre>", start)]
         measured = json.loads(payload)
+        self.assertIn('<span class="lv-badge-copy">300s</span>', list_badge)
+        self.assertIn('<span class="lv-badge-copy">Connected</span>', detail_badge)
+        self.assertNotIn('<span class="lv-badge-copy">Connected</span>', list_badge)
+        self.assertNotIn('<span class="lv-badge-copy">300s</span>', detail_badge)
+        self.assertIn('aria-label="API | 300s | Claude Sonnet 4.6"', list_badge)
+        self.assertIn('aria-label="API | Connected | Claude Sonnet 4.6"', detail_badge)
         self.assertTrue(measured["detailInStack"])
         self.assertEqual(len(measured["listSegments"]), 3)
         self.assertEqual(len(measured["detailSegments"]), 3)
-        # The label and the model stay the same width. The list value is the seconds sample.
-        self.assertAlmostEqual(measured["listSegments"][0], measured["detailSegments"][0], delta=0.5)
-        self.assertAlmostEqual(measured["listSegments"][2], measured["detailSegments"][2], delta=0.5)
-        self.assertGreater(abs(measured["listSegments"][1] - measured["detailSegments"][1]), 1)
+        for index in range(3):
+            self.assertAlmostEqual(
+                measured["listSegments"][index], measured["detailSegments"][index], delta=0.5,
+            )
+        self.assertAlmostEqual(measured["list"], measured["detail"], delta=1)
         # .stack caps the detail column at 26rem. Each badge stays as wide as its own segments.
         self.assertAlmostEqual(measured["stack"], 26 * 16, delta=1)
         self.assertAlmostEqual(measured["list"], sum(measured["listSegments"]), delta=1)

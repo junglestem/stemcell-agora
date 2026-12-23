@@ -23,6 +23,11 @@ def beat_value(seconds):
     return f"{int(seconds)}s"
 
 
+# The list prints a cadence in this segment and the detail prints a status word.
+# Both reserve the same strings, so the segment has one width on every surface.
+VALUE_SEGMENT_SIZERS = (*API_STATUS_VALUES, beat_value(BEAT_MAX_SECONDS))
+
+
 def cadence_status_badge(status, seconds, mode="auto"):
     """The list status segment: the health tone, with the cadence as its text.
 
@@ -41,13 +46,17 @@ def cadence_status_badge(status, seconds, mode="auto"):
 
 
 def value_sizers(badge):
-    """Every value string a status, cadence, or beat segment can show, or nothing."""
+    """Every value string a status, cadence, or beat segment can show, or nothing.
+
+    Cadence and status share ``VALUE_SEGMENT_SIZERS``. The beat tag stays on
+    its own seconds sample.
+    """
     if not isinstance(badge, dict):
         return ()
     slug = badge.get("slug") or ""
     label = badge.get("label") or ""
-    if slug in {"beat", "cadence"} or label == "Beat":
+    if slug == "beat" or label == "Beat":
         return (beat_value(BEAT_MAX_SECONDS),)
-    if slug == "api" or label == "API":
-        return API_STATUS_VALUES
+    if slug in {"api", "cadence"} or label == "API":
+        return VALUE_SEGMENT_SIZERS
     return ()

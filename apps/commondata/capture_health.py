@@ -18,6 +18,7 @@ from django.db import connections, transaction
 
 from apps.commondata.collector.capture import audit_mode
 from apps.commondata.collector.health import PARTIAL_RETRY_BOUND
+from apps.commondata.integration_labels import connection_label
 from apps.core.services import utcnow
 
 logger = logging.getLogger(__name__)
@@ -168,7 +169,7 @@ def list_capture_health():
                    (state.integration_key IS NOT NULL),
                    state.consecutive_failures, state.last_success_at, state.last_error_class,
                    COALESCE(state.partial_retries, 0),
-                   state.rate_limit
+                   state.rate_limit, i.settings
             FROM public.collector_integration AS i
             LEFT JOIN public.collector_capture_stat AS s ON s.integration_key = i.integration_key
             LEFT JOIN public.collector_state AS state ON state.integration_key = i.integration_key
@@ -394,7 +395,7 @@ def _present(row, names, coverage):
     (key, enabled, mode, pinned, set_by, set_kind, set_at, reason,
      measured_at, captures, changes, records, history, staged_observations,
      latency_ms, latency_at, dedup_active, dittos, volatile,
-     has_state, failures, last_success, error_class, partial_retries, rate_limit) = row
+     has_state, failures, last_success, error_class, partial_retries, rate_limit, document) = row
     measured = measured_at is not None
     dedup_active = bool(dedup_active)
     has_state = bool(has_state)
@@ -408,7 +409,7 @@ def _present(row, names, coverage):
         badge, issues, latest_capture_at = None, [], None
     return {
         "key": key,
-        "name": names.get(key, key),
+        "name": connection_label(key, names.get(key, key), document),
         "enabled": bool(enabled),
         "enabled_label": "Enabled" if enabled else "Disabled",
         "mode": mode,

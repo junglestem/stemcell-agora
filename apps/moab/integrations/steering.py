@@ -22,7 +22,7 @@ from .. import composer_client as composer
 from apps.core.services import utcnow
 
 from ..scope import Scope
-from ..services import INTEGRATION_NAMES
+from ..services import integration_names
 from ..components import services as registry
 
 from . import generation as generate, prompt
@@ -262,7 +262,7 @@ def steer(utterance: str, key, raw_queries, lang: str, summary: str, params: dic
     board, components = describe_board(base, params, base.layout_words, selected, manifest)
     offers = registry.controls.offerings(base.lang)
     keys = [key] if isinstance(key, str) else key or []
-    board = {"sources": {source: INTEGRATION_NAMES.get(source, source) for source in keys}, **board}
+    board = {"sources": integration_names(keys), **board}
     system = RULES.format(max_edits=MAX_EDITS, components=components, rules=registry.composition.board_prompt_block(), today=utcnow().date().isoformat(), board=json.dumps(board, indent=1))
     messages = [{"role": "system", "content": system}, {"role": "user", "content": text}]
     usage = {"calls": 0, "tokens_in": 0, "tokens_out": 0, "model": None}

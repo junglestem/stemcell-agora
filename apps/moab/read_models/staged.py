@@ -9,7 +9,7 @@ from apps.commondata import services as shared
 from apps.core.services import utcnow
 
 from .. import integrations
-from ..entry import INTEGRATION_NAMES
+from ..services import INTEGRATION_NAMES, integration_names
 from . import cpanel
 from .outcomes import empty_read, settled_source, unavailable
 
@@ -351,7 +351,7 @@ def _stored(key, dataset, scope):
 
 
 def _read(key, entity, scope):
-    name = INTEGRATION_NAMES.get(key, key)
+    name = integration_names([key])[key] if key in scope.integration_keys else INTEGRATION_NAMES.get(key, key)
     dataset = SURFACES[key][entity][0] if entity in SURFACES[key] else entity
     if not _readable(key, scope) or entity not in SURFACES[key]:
         return integrations.EntityRead([], unavailable(key, dataset, f"{name} is not available."))

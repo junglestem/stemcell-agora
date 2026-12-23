@@ -71,7 +71,7 @@ def _selected(key, scope: Scope) -> list[services.Integration] | None:
         if k not in seen:
             seen.add(k)
             found.append(integration)
-    return found or None
+    return services.connection_labels(found, scope) if found else None
 
 
 def _over_cap(selected: list) -> bool:
@@ -399,6 +399,7 @@ def _needs_selection(raw: list, selected: list[services.Integration], scope: Sco
             named.append(found)
     if not named:
         return refuse(selected[0], "I could not tell which data source that question is about. Try rephrasing it, or select the data source it needs.", usage=usage, integrations=selected)
+    named = services.connection_labels(named, scope)
     names = _names([i.display_name for i in named])
     return refuse(
         selected[0], f"That question points at {names}, which {'is' if len(named) == 1 else 'are'} not selected. Select {'it' if len(named) == 1 else 'them'} in the data source panel, then ask again. Your selection is unchanged.",

@@ -15,7 +15,7 @@ from apps.tenancy import services as tenancy
 
 from . import composer_client, dashboard_templates, document_views, feedback_export, integrations, query_history, query_views, selected_context, smart_board
 from .boards.models import UserPreference
-from .services import INTEGRATION_NAMES, entitled, integration_mark
+from .services import INTEGRATION_NAMES, entitled, integration_mark, integration_names
 
 
 
@@ -137,12 +137,12 @@ def index(request, panel="board", source=None):
     if source is not None and (source not in INTEGRATION_NAMES or source not in scope.integration_keys):
         raise Http404
     tiles = []
-    for key, name in INTEGRATION_NAMES.items():
-        if key not in scope.integration_keys:
-            continue
+    names = integration_names((key for key in INTEGRATION_NAMES if key in scope.integration_keys), names=INTEGRATION_NAMES)
+    for key, name in names.items():
         item = offered.get(key)
         tiles.append({
-            **integration_mark(key), "default_name": name, "title": item["description"] if item else "Query reader unavailable",
+            **integration_mark(key, label=name), "default_name": INTEGRATION_NAMES[key],
+            "name_suffix": name[len(INTEGRATION_NAMES[key]):], "title": item["description"] if item else "Query reader unavailable",
             "state": "ready" if item else "unavailable", "selected": key == source,
         })
     documents = document_views.drawer_for(scope)
@@ -176,7 +176,7 @@ def index(request, panel="board", source=None):
         positions = {key: index for index, key in enumerate(order)}
         app_tiles.sort(key=lambda tile: positions.get(tile["key"], len(positions)))
     return render(request, "shell/board.html", {
-        "board_title": INTEGRATION_NAMES[source] if source else "Analytics",
+        "board_title": names[source] if source else "Analytics",
         "board_panel": panel,
         "selector": {"integrations": app_tiles},
         "abos_mark": ABOS_MARK,

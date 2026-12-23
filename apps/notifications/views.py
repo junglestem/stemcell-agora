@@ -7,6 +7,7 @@ from django.utils import timezone
 from django.views.decorators.cache import never_cache
 from django.views.decorators.http import require_POST, require_safe
 
+from apps.commondata.services import integration_labels
 from apps.core.stat_table import count_label, sort_state
 from apps.tenancy import services as tenancy
 
@@ -113,6 +114,15 @@ def events(request):
     if choice not in {value for value, _label in RANGES}:
         choice = "all"
     panel = services.events_for(request.user, tenant, since=_range_start(choice)) if tenant else services.Panel(False, False, [])
+    health_titles = []
+    for event in panel.events:
+        if event.event_type == services.NotificationEvent.INTEGRATION_HEALTH:
+            name, separator, status = event.title.rpartition(" is ")
+            if separator and status in {"Partial", "Broken"}:
+                health_titles.append((event, name, status))
+    labels = integration_labels({event.subtitle: name for event, name, _ in health_titles})
+    for event, _, status in health_titles:
+        event.title = f"{labels[event.subtitle]} is {status}"
     event_table, shown = _event_table(request, panel, panel.events)
     return render(request, "notifications/events.html", {
         "permitted": panel.permitted, "subscribed": panel.subscribed, "events": shown, "event_table": event_table,

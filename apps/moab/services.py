@@ -1,5 +1,6 @@
 from apps.access import services as access
 from apps.accounts import services as accounts
+from apps.commondata.services import integration_labels
 from apps.tenancy import services as tenancy
 
 from . import integrations
@@ -26,12 +27,18 @@ ICON_NAMES = {"godaddy": "domains", "cpanel": "hosting", "porkbun": "registrar",
 ON_DARK_ICONS = {"prism", "square", "github", "render", "godaddy", "plaid", "proxmox"}
 
 
-def integration_mark(key):
+def integration_names(keys, *, names=None):
+    if names is None:
+        names = INTEGRATION_NAMES
+    return integration_labels({key: names.get(key, key) for key in keys})
+
+
+def integration_mark(key, *, label=None):
     name = ICON_NAMES.get(key, key)
     extension = "png" if key == "prism" else "svg"
     return {
         "key": key,
-        "name": INTEGRATION_NAMES[key],
+        "name": label if label is not None else INTEGRATION_NAMES[key],
         "icon": f"shell/img/integrations/{name}.{extension}",
         "on_dark": key in ON_DARK_ICONS,
         "hue": 7,
@@ -61,7 +68,7 @@ def dataset_badges():
 
 def source_links(user):
     keys = scope_for(user).integration_keys & {item.key for item in integrations.catalog()}
-    return [(key, label) for key, label in INTEGRATION_NAMES.items() if key in keys and key != "nodered"]
+    return list(integration_names(key for key in INTEGRATION_NAMES if key in keys and key != "nodered").items())
 
 
 def reason_text(code):

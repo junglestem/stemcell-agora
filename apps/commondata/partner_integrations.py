@@ -18,6 +18,7 @@ from apps.commondata.collector.pollers.cpanel import normalize_host
 from apps.commondata.collector.pollers.qbo_auth import expires_at, validate
 from apps.commondata.collector.pollers.quickbooks import HOSTS, REALM
 from apps.commondata.collector.scope import scope_values
+from apps.commondata.integration_labels import connection_label
 from apps.commondata.management.commands.seed_collector_config import (
     INTEGRATIONS, SCOPE_SETTINGS, bind_scope, settings_document,
 )
@@ -99,7 +100,8 @@ def partner_catalog(*, actor, node, selected=None):
             if not api:
                 api = {"label": "API", "value": "—", "tone": "neutral"}
             row = {
-                "key": key, "name": NAMES.get(key, key.title()), "enabled": enabled, "department": department,
+                "key": key, "name": connection_label(key, NAMES.get(key, key.title()), document if key in current else None),
+                "enabled": enabled, "department": department,
                 "api": api,
                 "model": selection_appearance(override, tuned, default_model),
                 "model_id": resolved if resolved in known_models else "",

@@ -100,7 +100,7 @@ class LogoThemeTests(TestCase):
         self.assertContains(refused, "Upload failed")
         self.assertContains(refused, "That file is not a PNG logo.")
         self.assertNotContains(refused, 'id="tenant-theme-form"')
-        self.assertContains(refused, 'hx-swap-oob="outerHTML:#tenant-theme"')
+        self.assertContains(refused, 'hx-swap-oob="innerHTML:#tenant-theme"')
         self.assertEqual(TenantLogo.objects.count(), 0)
         light_only = self._slot("light", brown, "brown.png")
         sidebar = light_only.content.decode()
@@ -524,6 +524,65 @@ class LogoThemeBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
                 expect(page.get_by_role("button", name="Save logos")).to_have_count(0)
             finally:
                 browser.close()
+
+    def test_a_pending_theme_survives_a_logo_slot_action(self):
+        """An unsaved theme stays selected across a slot upload, a rejection, and a remove."""
+        from playwright.sync_api import expect, sync_playwright
+
+        world = testkit.World()
+        self.client.force_login(world.olive)
+        session = self.client.cookies[settings.SESSION_COOKIE_NAME]
+        record = f"{self.live_server_url}/organizations/companies/{world.acme_root.pk}/"
+        with sync_playwright() as playwright:
+            browser = playwright.chromium.launch(executable_path=which("google-chrome"), args=["--no-sandbox"])
+            try:
+                page = browser.new_page()
+                page.context.add_cookies([{"name": session.key, "value": session.value, "url": self.live_server_url}])
+                page.goto(record)
+                theme = page.locator("#tenant-theme")
+                trigger = page.locator("#tenant-theme-form .abos-dropdown-value")
+                expect(theme).to_have_value("junglestem")
+                expect(page.locator('#tenant-theme option[value="logo"]')).to_have_count(0)
+                page.locator("#tenant-theme-form .abos-dropdown-trigger").click()
+                page.get_by_role("option", name="Elevation", exact=True).click()
+                expect(theme).to_have_value("elevation")
+                expect(trigger).to_have_text("Elevation")
+
+                page.locator("#logo-slot-light input[type=file]").set_input_files({
+                    "name": "notes.txt", "mimeType": "text/plain", "buffer": b"not a png",
+                })
+                expect(page.get_by_text("That file is not a PNG logo.")).to_be_visible()
+                expect(theme).to_have_value("elevation")
+                expect(trigger).to_have_text("Elevation")
+                expect(page.locator('#tenant-theme option[value="logo"]')).to_have_count(0)
+
+                page.locator("#logo-slot-light input[type=file]").set_input_files({
+                    "name": "green.png", "mimeType": "image/png", "buffer": png((46, 140, 30, 255)),
+                })
+                expect(page.locator("#logo-slot-light .company-logo-preview img")).to_be_visible()
+                expect(page.locator('#tenant-theme option[value="logo"]')).to_have_count(1)
+                expect(theme).to_have_value("elevation")
+                expect(trigger).to_have_text("Elevation")
+                page.locator("#tenant-theme-form .abos-dropdown-trigger").click()
+                expect(page.get_by_role("option", name="Acme Logo", exact=True)).to_be_visible()
+                expect(page.get_by_role("option", name="Elevation", exact=True)).to_have_attribute("aria-selected", "true")
+                page.keyboard.press("Escape")
+
+                page.locator("#logo-slot-light .ctx-x").click()
+                expect(page.locator("#logo-slot-light .company-logo-preview")).to_have_count(0)
+                expect(page.locator('#tenant-theme option[value="logo"]')).to_have_count(0)
+                expect(theme).to_have_value("elevation")
+                expect(trigger).to_have_text("Elevation")
+
+                with page.expect_navigation():
+                    page.get_by_role("button", name="Save theme").click()
+                expect(page.locator("html")).to_have_attribute("data-palette", "elevation")
+                expect(page.locator("#tenant-theme")).to_have_value("elevation")
+                expect(page.locator("#tenant-theme-form .abos-dropdown-value")).to_have_text("Elevation")
+            finally:
+                browser.close()
+        world.acme.refresh_from_db()
+        self.assertEqual(world.acme.theme, "elevation")
 
     def test_a_second_slot_action_during_a_slow_upload_is_applied(self):
         """A dark-mode choice or remove while the light-mode post is held is sent after it, not dropped."""

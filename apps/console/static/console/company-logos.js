@@ -129,4 +129,48 @@
         replayOnSettle = false;
         replayNext();
     });
+
+    // The slot response refreshes the theme options in place. Swapping the whole
+    // <select> would drop the owner's unsaved choice and leave the signed-in
+    // dropdown bound to a removed control. Keep that choice when it is still offered.
+    function incomingThemeSelect(fragment) {
+        if (!fragment) return null;
+        if (fragment.id === "tenant-theme") return fragment;
+        return fragment.querySelector ? fragment.querySelector("#tenant-theme") : null;
+    }
+
+    function optionWithValue(select, value) {
+        const options = select && select.options ? select.options : [];
+        for (let i = 0; i < options.length; i++) {
+            if (options[i].value === value) return options[i];
+        }
+        return null;
+    }
+
+    function selectOnly(select, value) {
+        const match = optionWithValue(select, value);
+        if (!match) return false;
+        const options = select.options;
+        for (let i = 0; i < options.length; i++) {
+            const option = options[i];
+            const chosen = option === match;
+            option.selected = chosen;
+            if (chosen) option.setAttribute("selected", "");
+            else option.removeAttribute("selected");
+        }
+        return true;
+    }
+
+    document.addEventListener("htmx:oobBeforeSwap", function (event) {
+        const detail = event.detail || {};
+        const target = detail.target;
+        if (!target || target.id !== "tenant-theme") return;
+        const pending = target.value;
+        if (!pending || !selectOnly(incomingThemeSelect(detail.fragment), pending)) return;
+        queueMicrotask(function () {
+            const live = document.getElementById("tenant-theme");
+            if (!live || !optionWithValue(live, pending) || live.value === pending) return;
+            live.value = pending;
+        });
+    });
 })();

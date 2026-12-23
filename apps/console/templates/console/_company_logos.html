@@ -26,4 +26,4 @@
   </div>
   {% endfor %}
 </div>
-{% if refresh_theme %}<select id="tenant-theme" name="theme" hx-swap-oob="outerHTML:#tenant-theme">{% for choice in theme_choices %}<option value="{{ choice.id }}"{% if choice.selected %} selected{% endif %}>{{ choice.label }}</option>{% endfor %}</select>{% endif %}
+{% if refresh_theme %}<select id="tenant-theme" name="theme" hx-swap-oob="innerHTML:#tenant-theme">{% for choice in theme_choices %}<option value="{{ choice.id }}"{% if choice.selected %} selected{% endif %}>{{ choice.label }}</option>{% endfor %}</select>{% endif %}

@@ -1,0 +1,179 @@
+Source: IntuitBaseTypes.xsd from Intuit v3-minor-version-75.zip.
+Selected declarations and field documentation.
+
+<xs:complexType xmlns:xs="http://www.w3.org/2001/XMLSchema" name="IntuitEntity" abstract="true">
+  <xs:annotation>
+    <xs:documentation xml:lang="en">
+                Product: ALL
+                Description: Base type of any top level Intuit Entity of small business type.
+            </xs:documentation>
+  </xs:annotation>
+  <xs:sequence>
+    <xs:element name="Id" type="id" minOccurs="0">
+      <xs:annotation>
+        <xs:documentation xml:lang="en">
+                        Product: ALL
+                        Description: Unique Identifier for an Intuit entity (object). [br /]Required for the update operation.
+                        Required: ALL
+                        Filterable: ALL
+                    </xs:documentation>
+      </xs:annotation>
+    </xs:element>
+    <xs:element name="SyncToken" type="xs:string" minOccurs="0">
+      <xs:annotation>
+        <xs:documentation xml:lang="en">
+                        Product: ALL
+                        Description: Version number of the entity.  The SyncToken is used to lock the entity for use by one application at a time. As soon as an application modifies an entity, its SyncToken is incremented; another application's request to modify the entity with the same SyncToken will fail. Only the latest version of the entity is maintained by Data Services.  An attempt to modify an entity specifying an older SyncToken will fail. [br /]Required for the update operation.
+                        Required: ALL
+                    </xs:documentation>
+      </xs:annotation>
+    </xs:element>
+    <xs:element name="MetaData" type="ModificationMetaData" minOccurs="0">
+      <xs:annotation>
+        <xs:documentation>
+                        Product: ALL
+                        Description: Descriptive information about the entity.  The MetaData values are set by Data Services and are read only for all applications.
+                    </xs:documentation>
+      </xs:annotation>
+    </xs:element>
+    <xs:element name="CustomField" type="CustomField" minOccurs="0" maxOccurs="unbounded">
+      <xs:annotation>
+        <xs:documentation>
+                        Product: QBW
+                        Description: Custom field (or data extension).
+                        Filterable: QBW
+                    </xs:documentation>
+      </xs:annotation>
+    </xs:element>
+    <xs:element name="AttachableRef" maxOccurs="unbounded" minOccurs="0" type="AttachableRef">
+      <xs:annotation>
+        <xs:documentation> Specifies entity name of the attachment from where the attachment was requested
+                    </xs:documentation>
+      </xs:annotation>
+    </xs:element>
+  </xs:sequence>
+  <xs:attribute name="domain" type="xs:string" use="optional">
+    <xs:annotation>
+      <xs:documentation>
+                    Product: ALL
+                    Description: Domain in which the entity belongs.
+                </xs:documentation>
+    </xs:annotation>
+  </xs:attribute>
+  <xs:attribute name="status" type="EntityStatusEnum" use="optional">
+    <xs:annotation>
+      <xs:documentation>
+                    Product: ALL
+                    Description: System status of the entity. Output only field.[br /]
+                    Filterable: ALL
+                </xs:documentation>
+    </xs:annotation>
+  </xs:attribute>
+  <xs:attribute name="sparse" type="xs:boolean" use="optional">
+    <xs:annotation>
+      <xs:documentation>
+                    Product: ALL
+                    Description: True if the entity representation has a partial set of elements. Output only field.
+                </xs:documentation>
+    </xs:annotation>
+  </xs:attribute>
+</xs:complexType>
+
+complexType CustomFieldDefinition
+  Base: IntuitEntity
+  Product: ALL Description: The definition of a custom field for an Intuit type to add additional columns dynamically on a existing Intuit entities. This entity is not extended from IntuitEntity so that it can be manipulated by specifying the DefinitionId.
+
+complexType StringTypeCustomFieldDefinition
+  Base: CustomFieldDefinition
+  Product: ALL Description: Provides for strong-typing of the StringType CustomField.
+
+complexType NumberTypeCustomFieldDefinition
+  Base: CustomFieldDefinition
+  Product: ALL Description: Provides for strong-typing of the NumberType CustomField.
+
+complexType DateTypeCustomFieldDefinition
+  Base: CustomFieldDefinition
+  Product: ALL Description: Provides for strong-typing of the DateType CustomField.
+
+complexType BooleanTypeCustomFieldDefinition
+  Base: CustomFieldDefinition
+  Product: ALL Description: Provides for strong-typing of the BooleanType CustomField.
+
+<xs:complexType xmlns:xs="http://www.w3.org/2001/XMLSchema" name="ModificationMetaData">
+  <xs:annotation>
+    <xs:documentation>
+                Product: ALL
+                Description: Metadata for the instance of the entity. All properties are read only.
+            </xs:documentation>
+  </xs:annotation>
+  <xs:sequence>
+    <xs:element name="CreatedByRef" type="ReferenceType" minOccurs="0" maxOccurs="1">
+      <xs:annotation>
+        <xs:documentation xml:lang="en">
+                        Product: QBW
+                        Description: Reference to the user who created the data. Read only property.
+                    </xs:documentation>
+      </xs:annotation>
+    </xs:element>
+    <xs:element name="CreateTime" type="xs:dateTime" minOccurs="0">
+      <xs:annotation>
+        <xs:documentation xml:lang="en">
+                        Product: ALL
+                        Description: Time the entity was created in the source domain (QBD or QBO). Read only property.
+                        Filterable: ALL
+                        Sortable: ALL
+                    </xs:documentation>
+      </xs:annotation>
+    </xs:element>
+    <xs:element name="LastModifiedByRef" type="ReferenceType" minOccurs="0" maxOccurs="1">
+      <xs:annotation>
+        <xs:documentation xml:lang="en">
+                        Product: QBW
+                        Description: Reference to the user who last modified the entity. Read only property.
+                    </xs:documentation>
+      </xs:annotation>
+    </xs:element>
+    <xs:element name="LastUpdatedTime" type="xs:dateTime" minOccurs="0">
+      <xs:annotation>
+        <xs:documentation xml:lang="en">
+                        Product: ALL
+                        Description: Time the entity was last updated in the source domain (QBD or QBO). Read only property.
+                        Filterable: ALL
+                        Sortable: ALL
+                    </xs:documentation>
+      </xs:annotation>
+    </xs:element>
+    <xs:element name="LastChangedInQB" type="xs:dateTime" minOccurs="0">
+      <xs:annotation>
+        <xs:documentation xml:lang="en">
+                        Product: QBW
+                        Description: Time the entity was last updated in QB. Read only property.
+                    </xs:documentation>
+      </xs:annotation>
+    </xs:element>
+    <xs:element name="Synchronized" type="xs:boolean" minOccurs="0">
+      <xs:annotation>
+        <xs:documentation>
+                        Product: QBW
+                        Description: If true, the data on the cloud has been synchronized with QuickBooks for Windows. If false, the data has been created or updated on the cloud but has not been synchronized with QuickBooks for Windows. Read-only field.
+                        Filterable: QBW
+                    </xs:documentation>
+      </xs:annotation>
+    </xs:element>
+  </xs:sequence>
+</xs:complexType>
+
+<xs:complexType xmlns:xs="http://www.w3.org/2001/XMLSchema" name="ReferenceType">
+  <xs:annotation>
+    <xs:documentation>
+                Product: ALL
+                Description: Reference type of all IDs that are taken as input or output.
+            </xs:documentation>
+  </xs:annotation>
+  <xs:simpleContent>
+    <xs:extension base="id">
+      <xs:attribute name="name" type="xs:string" use="optional" />
+      <xs:attribute name="type" type="xs:string" use="optional" />
+    </xs:extension>
+  </xs:simpleContent>
+</xs:complexType>

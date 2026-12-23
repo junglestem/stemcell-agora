@@ -1,0 +1,254 @@
+{
+  "operations": {
+    "GET /v2/customers": {
+      "tags": [
+        "Customers"
+      ],
+      "summary": "ListCustomers",
+      "operationId": "ListCustomers",
+      "description": "Lists customer profiles associated with a Square account.\n\nUnder normal operating conditions, newly created or updated customer profiles become available\nfor the listing operation in well under 30 seconds. Occasionally, propagation of the new or updated\nprofiles can take closer to one minute or longer, especially during network incidents and outages.",
+      "x-release-status": "PUBLIC",
+      "security": [
+        {
+          "oauth2": [
+            "CUSTOMERS_READ"
+          ]
+        }
+      ],
+      "parameters": [
+        {
+          "name": "cursor",
+          "description": "A pagination cursor returned by a previous call to this endpoint.\nProvide this cursor to retrieve the next set of results for your original query.\n\nFor more information, see [Pagination](https://developer.squareup.com/docs/build-basics/common-api-patterns/pagination).",
+          "schema": {
+            "type": "string"
+          },
+          "in": "query",
+          "required": false
+        },
+        {
+          "name": "limit",
+          "description": "The maximum number of results to return in a single page. This limit is advisory. The response might contain more or fewer results.\nIf the specified limit is less than 1 or greater than 100, Square returns a `400 VALUE_TOO_LOW` or `400 VALUE_TOO_HIGH` error. The default value is 100.\n\nFor more information, see [Pagination](https://developer.squareup.com/docs/build-basics/common-api-patterns/pagination).",
+          "schema": {
+            "type": "integer"
+          },
+          "in": "query",
+          "required": false
+        },
+        {
+          "name": "sort_field",
+          "description": "Indicates how customers should be sorted.\n\nThe default value is `DEFAULT`.",
+          "schema": {
+            "$ref": "#/components/schemas/CustomerSortField"
+          },
+          "in": "query",
+          "required": false
+        },
+        {
+          "name": "sort_order",
+          "description": "Indicates whether customers should be sorted in ascending (`ASC`) or\ndescending (`DESC`) order.\n\nThe default value is `ASC`.",
+          "schema": {
+            "$ref": "#/components/schemas/SortOrder"
+          },
+          "in": "query",
+          "required": false
+        },
+        {
+          "name": "count",
+          "description": "Indicates whether to return the total count of customers in the `count` field of the response.\n\nThe default value is `false`.",
+          "schema": {
+            "type": "boolean",
+            "default": false
+          },
+          "in": "query",
+          "required": false
+        }
+      ],
+      "responses": {
+        "200": {
+          "description": "Success",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ListCustomersResponse"
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "references": {
+    "#/components/schemas/ListCustomersResponse": {
+      "type": "object",
+      "description": "Defines the fields that are included in the response body of\na request to the `ListCustomers` endpoint.\n\nEither `errors` or `customers` is present in a given response (never both).",
+      "x-release-status": "PUBLIC",
+      "properties": {
+        "errors": {
+          "type": "array",
+          "items": {
+            "$ref": "#/components/schemas/Error"
+          },
+          "description": "Any errors that occurred during the request."
+        },
+        "customers": {
+          "type": "array",
+          "items": {
+            "$ref": "#/components/schemas/Customer"
+          },
+          "description": "The customer profiles associated with the Square account or an empty object (`{}`) if none are found.\nOnly customer profiles with public information (`given_name`, `family_name`, `company_name`, `email_address`, or\n`phone_number`) are included in the response."
+        },
+        "cursor": {
+          "type": "string",
+          "description": "A pagination cursor to retrieve the next set of results for the\noriginal query. A cursor is only present if the request succeeded and additional results\nare available.\n\nFor more information, see [Pagination](https://developer.squareup.com/docs/build-basics/common-api-patterns/pagination)."
+        },
+        "count": {
+          "type": "integer",
+          "description": "The total count of customers associated with the Square account. Only customer profiles with public information\n(`given_name`, `family_name`, `company_name`, `email_address`, or `phone_number`) are counted. This field is present\nonly if `count` is set to `true` in the request.",
+          "format": "int64"
+        }
+      },
+      "x-sq-sdk-sample-code": {
+        "csharp": "/sdk_samples/ListCustomers/ListCustomersResponse.csharp",
+        "java": "/sdk_samples/ListCustomers/ListCustomersResponse.java",
+        "javascript": "/sdk_samples/ListCustomers/ListCustomersResponse.javascript",
+        "php": "/sdk_samples/ListCustomers/ListCustomersResponse.php",
+        "python": "/sdk_samples/ListCustomers/ListCustomersResponse.python",
+        "ruby": "/sdk_samples/ListCustomers/ListCustomersResponse.ruby"
+      }
+    },
+    "#/components/schemas/Error": {
+      "type": "object",
+      "description": "Represents an error encountered during a request to the Connect API.\n\nSee [Handling errors](https://developer.squareup.com/docs/build-basics/handling-errors) for more information.",
+      "x-release-status": "PUBLIC",
+      "required": [
+        "category",
+        "code"
+      ],
+      "properties": {
+        "category": {
+          "$ref": "#/components/schemas/ErrorCategory",
+          "description": "The high-level category for the error.\nSee [ErrorCategory](#type-errorcategory) for possible values"
+        },
+        "code": {
+          "$ref": "#/components/schemas/ErrorCode",
+          "description": "The specific code of the error.\nSee [ErrorCode](#type-errorcode) for possible values"
+        },
+        "detail": {
+          "type": "string",
+          "description": "A human-readable description of the error for debugging purposes."
+        },
+        "field": {
+          "type": "string",
+          "description": "The name of the field provided in the original request (if any) that\nthe error pertains to."
+        }
+      }
+    },
+    "#/components/schemas/Customer": {
+      "type": "object",
+      "description": "Represents a Square customer profile in the Customer Directory of a Square seller.",
+      "x-release-status": "PUBLIC",
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "A unique Square-assigned ID for the customer profile.\n\nIf you need this ID for an API request, use the ID returned when you created the customer profile or call the [SearchCustomers](api-endpoint:Customers-SearchCustomers) \nor [ListCustomers](api-endpoint:Customers-ListCustomers) endpoint."
+        },
+        "created_at": {
+          "type": "string",
+          "description": "The timestamp when the customer profile was created, in RFC 3339 format.",
+          "readOnly": true
+        },
+        "updated_at": {
+          "type": "string",
+          "description": "The timestamp when the customer profile was last updated, in RFC 3339 format.",
+          "readOnly": true
+        },
+        "given_name": {
+          "type": "string",
+          "description": "The given name (that is, the first name) associated with the customer profile.",
+          "nullable": true
+        },
+        "family_name": {
+          "type": "string",
+          "description": "The family name (that is, the last name) associated with the customer profile.",
+          "nullable": true
+        },
+        "nickname": {
+          "type": "string",
+          "description": "A nickname for the customer profile.",
+          "nullable": true
+        },
+        "company_name": {
+          "type": "string",
+          "description": "A business name associated with the customer profile.",
+          "nullable": true
+        },
+        "email_address": {
+          "type": "string",
+          "description": "The email address associated with the customer profile.",
+          "nullable": true
+        },
+        "address": {
+          "$ref": "#/components/schemas/Address",
+          "description": "The physical address associated with the customer profile.",
+          "nullable": true
+        },
+        "phone_number": {
+          "type": "string",
+          "description": "The phone number associated with the customer profile.",
+          "nullable": true
+        },
+        "birthday": {
+          "type": "string",
+          "description": "The birthday associated with the customer profile, in `YYYY-MM-DD` format. For example, `1998-09-21`\nrepresents September 21, 1998, and `0000-09-21` represents September 21 (without a birth year).",
+          "nullable": true
+        },
+        "reference_id": {
+          "type": "string",
+          "description": "An optional second ID used to associate the customer profile with an\nentity in another system.",
+          "nullable": true
+        },
+        "note": {
+          "type": "string",
+          "description": "A custom note associated with the customer profile.",
+          "nullable": true
+        },
+        "preferences": {
+          "$ref": "#/components/schemas/CustomerPreferences",
+          "description": "Represents general customer preferences.",
+          "nullable": true
+        },
+        "creation_source": {
+          "$ref": "#/components/schemas/CustomerCreationSource",
+          "description": "The method used to create the customer profile.\nSee [CustomerCreationSource](#type-customercreationsource) for possible values",
+          "nullable": true
+        },
+        "group_ids": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "The IDs of [customer groups](entity:CustomerGroup) the customer belongs to.",
+          "nullable": true
+        },
+        "segment_ids": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "The IDs of [customer segments](entity:CustomerSegment) the customer belongs to.",
+          "nullable": true
+        },
+        "version": {
+          "type": "integer",
+          "description": "The Square-assigned version number of the customer profile. The version number is incremented each time an update is committed to the customer profile, except for changes to customer segment membership.",
+          "format": "int64"
+        },
+        "tax_ids": {
+          "$ref": "#/components/schemas/CustomerTaxIds",
+          "description": "The tax ID associated with the customer profile. This field is present only for customers of sellers in EU countries or the United Kingdom. \nFor more information, see [Customer tax IDs](https://developer.squareup.com/docs/customers-api/what-it-does#customer-tax-ids).",
+          "nullable": true
+        }
+      }
+    }
+  }
+}

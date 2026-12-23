@@ -1,0 +1,11 @@
+Integration: quickbooks
+API version: QuickBooks Online Accounting API v3, minorversion=75
+Pinned: 2026-12-23
+
+Source URL: https://static.developer.intuit.com/resources/v3-minor-version-75.zip
+SHA-256: 3cff962883b8f265f62506e6afd88591e0f0e81085d315f9e5c7fd5c711b9f23
+Source URL: https://static.developer.intuit.com/output_html/qbo/docs/learn/explore-the-quickbooks-online-api/data-queries.html
+SHA-256: 7f13f2b828815cdd3efc31e545c65f1fd23b440bea155610df411f8e0f92a114
+
+A re-pin replaces this directory wholesale.
+The Intuit minor-version guide links the exact version 75 archive. The .xsd.txt files extract the object declarations and projected field documentation from the archive. They list schema types, while the staged wiki distinguishes the operations Agora attempts from types an individual realm actually returns.

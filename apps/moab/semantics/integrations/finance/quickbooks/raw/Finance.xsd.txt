@@ -1,0 +1,238 @@
+Source: Finance.xsd from Intuit v3-minor-version-75.zip.
+Selected declarations and field documentation.
+
+complexType QbdtEntityIdMapping
+  Base: IntuitEntity
+  Provides the mapping between ListId and TxnId in Desktop to the same Entity Id in QBO. These mappings are available for only companies that have migrated from Desktop to QBO
+
+complexType Company
+  Base: IntuitEntity
+  Describes Company information
+
+complexType CompanyInfo
+  Base: IntuitEntity
+  Describes Company information
+
+complexType Transaction
+  Base: IntuitEntity
+  Product: ALL Description: Transaction is the base class of all transactions.
+  DocNumber (xs:string)
+    Product: ALL Description: QBO: Reference number for the transaction. If DocNumber is not provided, and the Custom Transaction Number is set to "Off", QBO assigns a document number using the next-in-sequence algorithm for Sales transactions. Otherwise the value will remaing null. Alternatively, you can also pass in "AUTO_GENERATE" in this field to force QBO to auto-sequence the document number for Invoices, Estimates and Sales Receipt.[br /]The maximum length for DocNumber is 21 characters. The default value is an empty String. Filter support not provided for Payment. Description: QBW: The primary document number for this transaction. DocNumber is exposed to end users.[br /]If it is not provided, QuickBooks business logic will assign the document number using the "next in sequence" algorithm.[br /]Max. length is 11 characters for Payment, Bill, ItemReceipt and VendorCredit. Max. length is 20 characters for other entities. Filterable: QBO InputType: ReadWrite ValidRange: QBW: max=11 ValidRange: QBO: max=21
+  TxnDate (xs:date)
+    Product: ALL Description: QBO: The date entered by the user when this transaction occurred. [br /]Often, it is the date when the transaction is created in the system. [br /]For "posting" transactions, this is the posting date that affects the financial statements. If the date is not supplied, the current date on the server is used. Description: QBW: The nominal, user entered, date of the transaction. [br /]Often, but not required to be, the date the transaction was created in the system. [br /]For "posting" transactions, this is the posting date that affects financial statements. Filterable: ALL Sortable: ALL InputType: ReadWrite
+  CurrencyRef (ReferenceType)
+    Product: ALL Description: Reference to the Currency in which all amounts on the associated transaction are expressed.[br /] InputType: ReadWrite
+
+complexType Invoice
+  Base: SalesTransaction
+  Product: QBO Description: The Invoice entity represents an invoice to a customer. Invoice could be based on salesterm with invoice and due dates for payment. Invoice supports sales tax, and shipping charges as a special line item. Invoice can be printed and emailed to a customer. Business Rules: [li] An invoice must have at least one line that describes the item and an amount.[/li][li] An invoice must have a reference to a customer in the header.[/li] Product: QBW Description: An Invoice is a financial transaction representing a request for payment for goods or services that have been sold. An invoice is a form that records the details of a customer's purchase, such as quantity and price of the goods or services. An invoice records the amount owed by a customer who does not pay in full at the time of purchase. If full payment is received at the time of purchase, the sale may be recorded as a sales receipt, not an invoice. An invoice must contain a valid customer reference in the CustomerId field and at least one line item. The referenced customer must already exist in the QuickBooks company at the desktop and any line items must also already exists in the QuickBooks company, or the attempt to sync will fail.[br /]In general, it is a good practice to specify all the header fields if you have the data. You should always specify the ARAccountId; otherwise a default AR account will be used and this may give you unexpected results.[/br] If you want to apply one tax to all the transaction line items, use the TaxId or TaxGroupId field. If you want to use more than one tax, you need to use Tax Line items instead. Business Rules: [li] An invoice must have at least one line that describes the item. [/li][li] If an account is specified in the header, the account must be of the Accounts Receivable (AR) type. [/li][li] An invoice must have a reference to a customer in the header.[/li]
+
+complexType SalesReceipt
+  Base: SalesTransaction
+  SalesReceipt Transaction entity
+
+complexType Estimate
+  Base: SalesTransaction
+  Transaction entity is the base class of all transactions
+
+complexType EmailDeliveryInfo
+  Base: IntuitEntity
+  Product: QBO Description: Specifies various fields required for emailing different transaction
+
+complexType Tag
+  Base: IntuitEntity
+  Product: ALL Description: A Tag applied to a transaction
+
+complexType FixedAsset
+  Base: IntuitEntity
+  An asset you do not expect to convert to cash during one year of normal operations. A fixed asset is usually something that is necessary for the operation of your business, such as a truck, cash register, or computer.
+
+complexType TaxCode
+  Base: IntuitEntity
+  Product: ALL Description: A tax code is used to track the taxable or non-taxable status of products, services, and customers. You can assign a sales tax code to each of your products, services, and customers based on their taxable or non-taxable status. You can then use these codes to generate reports that provide information to the tax agencies about the taxable or non-taxable status of certain sales. [br]See [a href="http://ipp.developer.intuit.com/0010_Intuit_Partner_Platform/0060_Financial_Management_Services_(v3)/01100_Global_Tax_Model"]Global Tax Model[/a].
+
+complexType TaxRate
+  Base: IntuitEntity
+  Product: ALL Description: A sales tax rate specifies the tax rate for the specific TaxCode.[br]See [a href="http://ipp.developer.intuit.com/0010_Intuit_Partner_Platform/0060_Financial_Management_Services_(v3)/01100_Global_Tax_Model"]Global Tax Model[/a].
+
+complexType Account
+  Base: IntuitEntity
+  Account is a component of a Chart Of Accounts, and is part of a Ledger. Used to record a total monetary amount allocated against a specific use. Accounts are one of five basic types: asset, liability, revenue (income), expenses, or equity.
+  Name (xs:string)
+    User recognizable name for the Account.[br /] Product: ALL Required: ALL Filterable: QBW ValidRange: QBW: Max=31 ValidRange: QBO: Max=100
+  Active (xs:boolean)
+    Product: ALL Description: Whether or not active inactive accounts may be hidden from most display purposes and may not be posted to. Filterable: QBW
+  AccountType (AccountTypeEnum)
+    Product: ALL Description: Type is a detailed account classification that specifies the use of this account. 16 type of account subtypes available in AccountTypeEnum Filterable: QBW Required: ALL
+  CurrentBalance (xs:decimal)
+    Product: ALL Description: Specifies the balance amount for the current Account. Valid for Balance Sheet accounts. InputType: QBW: ReadOnly
+  CurrencyRef (ReferenceType)
+    Product: ALL Description: Reference to the Currency that this account will hold the amounts in.
+
+complexType MasterAccount
+  Base: Account
+  Master Account is the list of accounts in the master list. The master list is the complete list of accounts prescribed by the French Government. These accounts can be created in the company on a need basis. The account create API needs to be used to create an account.
+
+complexType Purchase
+  Base: Transaction
+  Financial Transaction information that pertains to the entire Check.
+
+complexType Bill
+  Base: PurchaseByVendor
+  Bill is an AP transaction representing a request-for-payment from a third party for goods/services rendered and/or received
+
+complexType VendorCredit
+  Base: PurchaseByVendor
+  Bill is an AP transaction representing a request-for-payment from a third party for goods/services rendered and/or received
+
+complexType StatementCharge
+  Base: Transaction
+  Financial transaction representing a request for payment for goods or services that have been sold.
+
+complexType Class
+  Base: IntuitEntity
+  Classes provide a way to track different segments of the business, and to break down the income and expenses for each segment. Classes can apply to all transactions, so they're not tied to a particular client or project.
+
+complexType JournalCode
+  Base: IntuitEntity
+  Journal Code is a compliance requirement in FR. A journal code is assigned to each transaction and it depends on whether it is a income or a expense.
+
+complexType Payment
+  Base: Transaction
+  Financial transaction representing a payment from a customer applied to one or more sales transactions
+  CustomerRef (ReferenceType)
+    Product: ALL Description: Represents Customer (or Job)Reference Filterable: QBW
+  TotalAmt (xs:decimal)
+    Product: ALL Description: Indicates the total amount of the entity associated. This includes the total of all the payments from the Payment Details. [b]QuickBooks Notes[/b][br /] Non QB-writable. Filterable: QBW Sortable: QBW
+
+complexType PaymentMethod
+  Base: IntuitEntity
+  Method of payment for received goods.
+
+complexType Department
+  Base: IntuitEntity
+  Department provide a way to track different segments of the business, and to break down the income and expenses for each segment. Department can apply to all transactions, so they're not tied to a particular client or project.
+
+complexType InventoryAdjustment
+  Base: Transaction
+  Product: QBO Description: The Inventory Adjustment request element
+
+complexType Item
+  Base: IntuitEntity
+  Product: QBO Description: The Item resource represents any product or service that is sold or purchased. Inventory items are not currently supported. Product: QBW Description: An item is a thing that your company buys, sells, or re-sells, such as products, shipping and handling charges, discounts, and sales tax (if applicable). An item is shown as a line on an invoice or other sales form. The Item.Type property, which specifies how the item is used, may have one of the following values: [li]Assembly: The Assembly item allows you combine inventory part items and other assembly items (subassemblies) into a single item by defining a Bill of Materials, that lists the component parts of the assembly item. You can also include the cost of building the assembly item by adding the non-inventory part items, service items, and other charge items to the Bill of Materials. [/li][li] Fixed Asset: The Fixed Asset item represents those business assets that you do not convert to cash one year of normal operation. A fixed asset is usually something that is integral to your business operations. For example, a truck or computer. [/li][li]Group: The Group item helps you to quickly enter a group of individual items that you often purchase or sell together. [li]Inventory: The Inventory item is used to track merchandise which your business purchases, stocks as inventory, and re-sells. QuickBooks tracks the current number of inventory items in stock and the average value of the inventory after the purchase and sale of every item. [/li][li]Other Charge: The Other Charge item is used to charge customers for the mileage expense.[/li] [li]Product The Product item is used to record the sales information of a product. [/li][li]Payment: The Payment item subtracts the amount of a customer payment from the total amount of an invoice or statement. You must create a payment item if you receive payment for an invoice or statement in parts. If you receive full payment at the time of sale, use a sales receipt form instead of an invoice with a payment item.[/li] [li]Service: The Service item is used for the services that you charge on the purchase. For example, including specialized labor, consulting hours, and professional fees. [/li][li]Subtotal: The Subtotal item is used when you want the total of all the items. You can use this item to apply a percentage discount or surcharge.[/li] Business Rules: [li]The item name must be unique. [/li][li]The item type must not be NULL. [/li][li]The item cannot define both unit price and unit price percent simultaneously. [/li][li]For the Service, Product, and Other Charge items, you must specify the ID or name of the expense account or both. [/li][li]If the purchase order cost is specified for the Service, Product, and Other Charge items, you must specify the ID or name of the expense account or both.[/li] For the Inventory and Assembly items, you must specify: [li]the ID or name of the income account or both [/li][li]the ID or name of the cogs account or both [/li][li]the ID or name of the asset account or both [/li][li]For the Group item, you must specify the tax ID or tax name or both.[/li] For the Fixed Asset item, you must: [li]set the asset account type to Asset[/li] [li]specify the purchase date [/li][li]specify the ID or name of the income account or both[/li]
+
+complexType Term
+  Base: IntuitEntity
+  Product: ALL Description: The Term entity represents the terms under which a sale is made, typically expressed in the form of days due after the goods are received. Optionally, a discount of the total amount may be applied if payment is made within a stipulated time. For example, net 30 indicates that payment is due within 30 days. A term of 2%/15 net 60 indicates that payment is due within 60 days, with a discount of 2% if payment is made within 15 days. Term also supports: an absolute due date, a number of days from a start date, a percent discount, or an absolute discount.
+
+complexType BillPayment
+  Base: Transaction
+  Financial transaction representing a Payment by check issued to pay one or more bills received from 3rd party (vendor) for purchased goods or services.
+
+complexType Deposit
+  Base: Transaction
+  Transaction recording a payment from the customer held in the Undeposited Funds account into the Bank account.
+
+complexType Transfer
+  Base: Transaction
+  Financial transaction representing transfer of funds between accounts. Non QB-writable.
+
+complexType PurchaseOrder
+  Base: PurchaseByVendor
+  PurchaseOrder is a non-posting transaction representing a request to purchase goods or services from a third party.
+
+complexType SalesOrder
+  Base: SalesTransaction
+  Product: QBW Description: A sales order is a financial transaction that represents a request received from a customer to purchase products or services. Sales orders help you manage the sale of products and services your customers order. For example, a sales order tracks inventory that is on back order for a customer. Sales Orders are supported only in QuickBooks Premier (desktop) and above. However, if you are accessing a company file created in Premier and above from a lesser edition of QuickBooks (such as Pro), you can do queries against SalesOrders. Using sales orders is optional. Endpoint: services.intuit.com Business Rules: [li]A sales order must have at least one line that describes the item. [/li][li]A sales order must have a reference to a customer in the [/li][li]If you submit a query with the filter IncludeDiscountLineDetails, the system retrieves either DiscountAmount or DiscountRatePercent with associated values[/li]
+
+complexType CreditMemo
+  Base: SalesTransaction
+  Financial transaction representing a refund (or credit) of payment or part of a payment for goods or services that have been sold.
+
+complexType RefundReceipt
+  Base: SalesTransaction
+  Financial transaction representing a refund (or credit) of payment or part of a payment for goods or services that have been sold.
+
+complexType CreditCardPaymentTxn
+  Base: Transaction
+  Financial transaction representing recording of a Credit Card balance payment.
+
+complexType CompanyCurrency
+  Base: IntuitEntity
+  Company currency are the currencies used by the company. Each Company Currency describes the properties of that currency.
+
+complexType ExchangeRate
+  Base: IntuitEntity
+  Describes properties of an exchange rate between source and target currencies.
+  SourceCurrencyCode (xs:string)
+    Product: QBO Description: Universal 3-letter code of source currency from which exchange rate is required, usually LHS of the equation. Example: 1 USD = 65 INR. Here USD would be the source currency. Max Length: 3
+  TargetCurrencyCode (xs:string)
+    Product: QBO Description: Universal 3-letter currency code of target currency against which exchange rate is required, usually RHS of the equation. Usually this would be the home currency. Max Length: 3
+  Rate (xs:decimal)
+    Product: QBO Description: Exchange rate to be set between these two currencies for the mentioned date.
+  AsOfDate (xs:date)
+    Product: QBO Description: Date as on which the exchange rate needs to be set.
+
+complexType SalesRep
+  Base: IntuitEntity
+  Product: QBW Description: The SalesRep entity allows you to identify sales representatives and track their transactions. A sales representative can be an employee, a vendor, or an independent contractor. You can associate sales representatives with sales deals to track their transactions.
+
+complexType PriceLevel
+  Base: IntuitEntity
+  Product: QBW Description: You can use price levels to specify custom pricing for specific customers. Once you create a price level for a customer, QuickBooks will automatically use the custom price in new invoices, sales receipts, sales orders or credit memos for that customer. You can override this automatic feature, however, when you create the invoices, sales receipts, etc. The user can now specify a price level on line items in the following supported sales transactions: invoices, sales receipts, credit memos, and sales orders. Notice that the response data for the affected sales transaction does not list the price level that was used. The response simply lists the Rate for the item, which was set using the price level.
+
+complexType JournalEntry
+  Base: Transaction
+  Accounting transaction, consists of journal lines, each of which is either a debit or a credit. The total of the debits must equal the total of the credits.
+
+complexType TimeActivity
+  Base: IntuitEntity
+  A record of time worked by a vendor or employee.
+
+complexType InventorySite
+  Base: IntuitEntity
+  Product: QBW Description: The InventorySite resource represents a location where inventory is stored. Endpoint: inventorysite Business Rules: [li]The site name must be unique.[/li]
+
+complexType Task
+  Base: IntuitEntity
+  Product: QBW Description: A specific task to be completed, maps to a ToDo record in QuickBooks.
+
+complexType UserAlert
+  Base: IntuitEntity
+  Product: ALL Description: A specific user alert to be notified to Quickbooks user, maps to a ToDo record in QuickBooks.
+
+complexType Preferences
+  Base: IntuitEntity
+  Defines Preference strongly typed object with extensions
+
+complexType Attachable
+  Base: IntuitEntity
+  Product: ALL Description: Describes the details of the attachment.
+
+complexType Budget
+  Base: IntuitEntity
+  Describes Budget specifications
+
+complexType TDSMetadata
+  Base: IntuitEntity
+  Product: QBO Description: Describes metadata associated with TDS entity.
+
+complexType ReimburseCharge
+  Base: Transaction
+  Product: QBO Description: Reimburse charge object for QBO
+
+complexType ChargeCredit
+  Base: Transaction
+  Financial transaction representing a request for credit on payment for goods or services that have been sold.
+
+complexType TaxReturn
+  Base: IntuitEntity
+  Product: QBO Description: Represents a Tax Return that is filed with a Tax Agency.
+
+complexType TaxClassification
+  Base: IntuitEntity
+  Product: ALL Description: Tax classification segregates different items into different classifications and the tax classification is one of the key parameters to determine appropriate tax on transactions involving items. Tax classifications are sourced by either tax governing authorities as in India/Malaysia or externally like Exactor. "Fuel", "Garments" and "Soft drinks" are a few examples of tax classification in layman terms. User can choose a specific tax classification for an item while creating it.
+
+complexType TaxPayment
+  Base: IntuitEntity
+  Product: QBO Description: Tax Payment/Refund made against filed taxReturn.

@@ -1,0 +1,30 @@
+Source: IntuitNamesTypes.xsd from Intuit v3-minor-version-75.zip.
+Selected declarations and field documentation.
+
+complexType Customer
+  Base: NameBase
+  Product: ALL Description: QBO: The Customer entityrepresents the consumer of the service or the product that your business offers. QBO allows categorizing the customers in a way that is meaningful to the business. For example, you can set up a category of customers to indicate which industry a customer represents, the geographic location of a customer, or how a customer came to know about the business. The categorization can be then used for reports or mails. Description: QBW: The Customer entity is a consumer of the service or product that your business offers. While creating a customer, avoid entering job data. If you enter a job data, the system can prevent you from adding more jobs for that customer. You must first create the customer, and then create a job using that customer as a parent. Business Rules: [li]The customer name must be unique.[/li][li]The customer name must not contain a colon (:).[/li][li]The e-mail address of the customer must contain "@" and "." (dot).[/li][li]The customer address field is mandatory.[/li]
+
+complexType Vendor
+  Base: NameBase
+  Describes the Party as a Vendor Role view
+
+complexType CustomerType
+  Base: IntuitEntity
+  Product: ALL Description: Customer types allow categorizing customers in ways that are meaningful to the business. For example, one could set up customer types so that they indicate which industry a customer represents, a customer's geographic location, or how a customer first heard about the business. The categorization then can be used for reporting or mailings.
+
+complexType Employee
+  Base: NameBase
+  Describes the Party as a Employee Role view
+
+complexType OtherName
+  Base: NameBase
+  Describes the Other Name (aka Payee). QBD only
+
+complexType VendorType
+  Base: IntuitEntity
+  Vendor types allow categorizing vendors in ways that are meaningful to the business. For example, one could set up vendor types so that they indicate a vendor's industry or geographic location. The categorization then can be used for reporting.
+
+complexType TaxAgency
+  Base: Vendor
+  Product: ALL Description: Represents a tax agency to whom sales/purchase/VAT taxes collected are paid

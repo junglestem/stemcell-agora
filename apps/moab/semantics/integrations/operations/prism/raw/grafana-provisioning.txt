@@ -1,0 +1,235 @@
+{
+  "operations": {
+    "GET /api/v1/provisioning/alert-rules": {
+      "tags": [
+        "provisioning",
+        "stable"
+      ],
+      "summary": "Get all the alert rules.",
+      "operationId": "RouteGetAlertRules",
+      "responses": {
+        "200": {
+          "description": "ProvisionedAlertRules",
+          "schema": {
+            "$ref": "#/definitions/ProvisionedAlertRules"
+          }
+        }
+      }
+    }
+  },
+  "references": {
+    "#/definitions/ProvisionedAlertRules": {
+      "type": "array",
+      "items": {
+        "$ref": "#/definitions/ProvisionedAlertRule"
+      }
+    },
+    "#/definitions/ProvisionedAlertRule": {
+      "type": "object",
+      "required": [
+        "orgID",
+        "folderUID",
+        "ruleGroup",
+        "title",
+        "condition",
+        "data",
+        "noDataState",
+        "execErrState",
+        "for"
+      ],
+      "properties": {
+        "annotations": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          }
+        },
+        "condition": {
+          "type": "string"
+        },
+        "data": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/AlertQuery"
+          }
+        },
+        "execErrState": {
+          "type": "string",
+          "enum": [
+            "OK",
+            "Alerting",
+            "Error"
+          ]
+        },
+        "folderUID": {
+          "type": "string"
+        },
+        "for": {
+          "type": "string",
+          "format": "duration"
+        },
+        "id": {
+          "type": "integer",
+          "format": "int64"
+        },
+        "isPaused": {
+          "type": "boolean"
+        },
+        "keep_firing_for": {
+          "type": "string",
+          "format": "duration"
+        },
+        "labels": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          }
+        },
+        "missingSeriesEvalsToResolve": {
+          "type": "integer",
+          "format": "int64"
+        },
+        "noDataState": {
+          "type": "string",
+          "enum": [
+            "Alerting",
+            "NoData",
+            "OK"
+          ]
+        },
+        "notification_settings": {
+          "$ref": "#/definitions/AlertRuleNotificationSettings"
+        },
+        "orgID": {
+          "type": "integer",
+          "format": "int64"
+        },
+        "provenance": {
+          "$ref": "#/definitions/Provenance"
+        },
+        "record": {
+          "$ref": "#/definitions/Record"
+        },
+        "ruleGroup": {
+          "type": "string",
+          "maxLength": 190,
+          "minLength": 1
+        },
+        "title": {
+          "type": "string",
+          "maxLength": 190,
+          "minLength": 1
+        },
+        "uid": {
+          "type": "string",
+          "maxLength": 40,
+          "minLength": 1,
+          "pattern": "^[a-zA-Z0-9-_]+$"
+        },
+        "updated": {
+          "type": "string",
+          "format": "date-time",
+          "readOnly": true
+        }
+      }
+    },
+    "#/definitions/AlertQuery": {
+      "type": "object",
+      "title": "AlertQuery represents a single query associated with an alert definition.",
+      "properties": {
+        "datasourceUid": {
+          "description": "Grafana data source unique identifier; it should be '__expr__' for a Server Side Expression operation.",
+          "type": "string"
+        },
+        "model": {
+          "description": "JSON is the raw JSON query and includes the above properties as well as custom properties.",
+          "type": "object"
+        },
+        "queryType": {
+          "description": "QueryType is an optional identifier for the type of query.\nIt can be used to distinguish different types of queries.",
+          "type": "string"
+        },
+        "refId": {
+          "description": "RefID is the unique identifier of the query, set by the frontend call.",
+          "type": "string"
+        },
+        "relativeTimeRange": {
+          "$ref": "#/definitions/RelativeTimeRange"
+        }
+      }
+    },
+    "#/definitions/AlertRuleNotificationSettings": {
+      "type": "object",
+      "required": [
+        "receiver"
+      ],
+      "properties": {
+        "active_time_intervals": {
+          "description": "Override the times when notifications should not be muted. These must match the name of a mute time interval defined\nin the alertmanager configuration time_intervals section. All notifications will be suppressed unless they are sent\nat the time that matches any interval.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "group_by": {
+          "description": "Override the labels by which incoming alerts are grouped together. For example, multiple alerts coming in for\ncluster=A and alertname=LatencyHigh would be batched into a single group. To aggregate by all possible labels\nuse the special value '...' as the sole label name.\nThis effectively disables aggregation entirely, passing through all alerts as-is. This is unlikely to be what\nyou want, unless you have a very low alert volume or your upstream notification system performs its own grouping.\nMust include 'alertname' and 'grafana_folder' if not using '...'.",
+          "type": "array",
+          "default": [
+            "alertname",
+            "grafana_folder"
+          ],
+          "items": {
+            "type": "string"
+          }
+        },
+        "group_interval": {
+          "description": "Override how long to wait before sending a notification about new alerts that are added to a group of alerts for\nwhich an initial notification has already been sent. (Usually ~5m or more.)",
+          "type": "string"
+        },
+        "group_wait": {
+          "description": "Override how long to initially wait to send a notification for a group of alerts. Allows to wait for an\ninhibiting alert to arrive or collect more initial alerts for the same group. (Usually ~0s to few minutes.)",
+          "type": "string"
+        },
+        "mute_time_intervals": {
+          "description": "Override the times when notifications should be muted. These must match the name of a mute time interval defined\nin the alertmanager configuration time_intervals section. When muted it will not send any notifications, but\notherwise acts normally.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "receiver": {
+          "description": "Name of the receiver to send notifications to.",
+          "type": "string"
+        },
+        "repeat_interval": {
+          "description": "Override how long to wait before sending a notification again if it has already been sent successfully for an\nalert. (Usually ~3h or more).\nNote that this parameter is implicitly bound by Alertmanager's `--data.retention` configuration flag.\nNotifications will be resent after either repeat_interval or the data retention period have passed, whichever\noccurs first. `repeat_interval` should not be less than `group_interval`.",
+          "type": "string"
+        }
+      }
+    },
+    "#/definitions/Provenance": {
+      "type": "string"
+    },
+    "#/definitions/Record": {
+      "type": "object",
+      "required": [
+        "metric",
+        "from"
+      ],
+      "properties": {
+        "from": {
+          "description": "Which expression node should be used as the input for the recorded metric.",
+          "type": "string"
+        },
+        "metric": {
+          "description": "Name of the recorded metric.",
+          "type": "string"
+        },
+        "target_datasource_uid": {
+          "description": "Which data source should be used to write the output of the recording rule, specified by UID.",
+          "type": "string"
+        }
+      }
+    }
+  }
+}

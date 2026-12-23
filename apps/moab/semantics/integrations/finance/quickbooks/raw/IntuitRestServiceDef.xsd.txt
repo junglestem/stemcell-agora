@@ -1,0 +1,156 @@
+Source: IntuitRestServiceDef.xsd from Intuit v3-minor-version-75.zip.
+Selected declarations and field documentation.
+
+<xs:element xmlns:xs="http://www.w3.org/2001/XMLSchema" name="IntuitObject" type="IntuitEntity" abstract="true" />
+
+<xs:element xmlns:xs="http://www.w3.org/2001/XMLSchema" name="IntuitResponse" type="IntuitResponse" />
+
+<xs:element xmlns:xs="http://www.w3.org/2001/XMLSchema" name="RecurringTransaction" type="RecurringTransaction" substitutionGroup="IntuitObject" />
+
+<xs:element xmlns:xs="http://www.w3.org/2001/XMLSchema" name="Customer" type="Customer" substitutionGroup="IntuitObject" />
+
+<xs:element xmlns:xs="http://www.w3.org/2001/XMLSchema" name="CustomerType" type="CustomerType" substitutionGroup="IntuitObject" />
+
+<xs:element xmlns:xs="http://www.w3.org/2001/XMLSchema" name="Employee" type="Employee" substitutionGroup="IntuitObject" />
+
+<xs:element xmlns:xs="http://www.w3.org/2001/XMLSchema" name="Vendor" type="Vendor" substitutionGroup="IntuitObject" />
+
+<xs:element xmlns:xs="http://www.w3.org/2001/XMLSchema" name="OtherName" type="OtherName" substitutionGroup="IntuitObject" />
+
+<xs:element xmlns:xs="http://www.w3.org/2001/XMLSchema" name="Estimate" type="Estimate" substitutionGroup="IntuitObject" />
+
+<xs:element xmlns:xs="http://www.w3.org/2001/XMLSchema" name="SalesOrder" type="SalesOrder" substitutionGroup="IntuitObject" />
+
+<xs:element xmlns:xs="http://www.w3.org/2001/XMLSchema" name="SalesReceipt" type="SalesReceipt" substitutionGroup="IntuitObject" />
+
+<xs:element xmlns:xs="http://www.w3.org/2001/XMLSchema" name="PurchaseOrder" type="PurchaseOrder" substitutionGroup="IntuitObject" />
+
+<xs:element xmlns:xs="http://www.w3.org/2001/XMLSchema" name="Purchase" type="Purchase" substitutionGroup="IntuitObject" />
+
+<xs:element xmlns:xs="http://www.w3.org/2001/XMLSchema" name="BillPayment" type="BillPayment" substitutionGroup="IntuitObject" />
+
+<xs:element xmlns:xs="http://www.w3.org/2001/XMLSchema" name="Payment" type="Payment" substitutionGroup="IntuitObject" />
+
+<xs:element xmlns:xs="http://www.w3.org/2001/XMLSchema" name="CreditMemo" type="CreditMemo" substitutionGroup="IntuitObject" />
+
+<xs:element xmlns:xs="http://www.w3.org/2001/XMLSchema" name="StatementCharge" type="StatementCharge" substitutionGroup="IntuitObject" />
+
+<xs:element xmlns:xs="http://www.w3.org/2001/XMLSchema" name="ChargeCredit" type="ChargeCredit" substitutionGroup="IntuitObject" />
+
+<xs:element xmlns:xs="http://www.w3.org/2001/XMLSchema" name="CreditCardPaymentTxn" type="CreditCardPaymentTxn" substitutionGroup="IntuitObject" />
+
+<xs:element xmlns:xs="http://www.w3.org/2001/XMLSchema" name="ReimburseCharge" type="ReimburseCharge" substitutionGroup="IntuitObject" />
+
+<xs:element xmlns:xs="http://www.w3.org/2001/XMLSchema" name="PaymentMethod" type="PaymentMethod" substitutionGroup="IntuitObject" />
+
+<xs:element xmlns:xs="http://www.w3.org/2001/XMLSchema" name="Term" type="Term" substitutionGroup="IntuitObject" />
+
+<xs:element xmlns:xs="http://www.w3.org/2001/XMLSchema" name="JournalEntry" type="JournalEntry" substitutionGroup="IntuitObject" />
+
+<xs:element xmlns:xs="http://www.w3.org/2001/XMLSchema" name="Transfer" type="Transfer" substitutionGroup="IntuitObject" />
+
+<xs:element xmlns:xs="http://www.w3.org/2001/XMLSchema" name="Deposit" type="Deposit" substitutionGroup="IntuitObject" />
+
+<xs:element xmlns:xs="http://www.w3.org/2001/XMLSchema" name="Class" type="Class" substitutionGroup="IntuitObject" />
+
+<xs:element xmlns:xs="http://www.w3.org/2001/XMLSchema" name="TimeActivity" type="TimeActivity" substitutionGroup="IntuitObject" />
+
+<xs:element xmlns:xs="http://www.w3.org/2001/XMLSchema" name="Item" type="Item" substitutionGroup="IntuitObject" />
+
+<xs:element xmlns:xs="http://www.w3.org/2001/XMLSchema" name="TaxClassification" type="TaxClassification" substitutionGroup="IntuitObject" />
+
+<xs:element xmlns:xs="http://www.w3.org/2001/XMLSchema" name="TaxCode" type="TaxCode" substitutionGroup="IntuitObject" />
+
+<xs:element xmlns:xs="http://www.w3.org/2001/XMLSchema" name="TaxPayment" type="TaxPayment" substitutionGroup="IntuitObject" />
+
+<xs:element xmlns:xs="http://www.w3.org/2001/XMLSchema" name="TaxReturn" type="TaxReturn" substitutionGroup="IntuitObject" />
+
+<xs:element xmlns:xs="http://www.w3.org/2001/XMLSchema" name="TaxRate" type="TaxRate" substitutionGroup="IntuitObject" />
+
+<xs:element xmlns:xs="http://www.w3.org/2001/XMLSchema" name="VendorCredit" type="VendorCredit" substitutionGroup="IntuitObject" />
+
+<xs:element xmlns:xs="http://www.w3.org/2001/XMLSchema" name="SalesRep" type="SalesRep" substitutionGroup="IntuitObject" />
+
+<xs:element xmlns:xs="http://www.w3.org/2001/XMLSchema" name="InventorySite" type="InventorySite" substitutionGroup="IntuitObject" />
+
+<xs:element xmlns:xs="http://www.w3.org/2001/XMLSchema" name="Task" type="Task" substitutionGroup="IntuitObject" />
+
+<xs:element xmlns:xs="http://www.w3.org/2001/XMLSchema" name="UserAlert" type="UserAlert" substitutionGroup="IntuitObject" />
+
+<xs:element xmlns:xs="http://www.w3.org/2001/XMLSchema" name="VendorType" type="VendorType" substitutionGroup="IntuitObject" />
+
+<xs:element xmlns:xs="http://www.w3.org/2001/XMLSchema" name="PriceLevel" type="PriceLevel" substitutionGroup="IntuitObject" />
+
+<xs:element xmlns:xs="http://www.w3.org/2001/XMLSchema" name="Company" type="Company" substitutionGroup="IntuitObject" />
+
+<xs:element xmlns:xs="http://www.w3.org/2001/XMLSchema" name="CompanyInfo" type="CompanyInfo" substitutionGroup="IntuitObject" />
+
+<xs:element xmlns:xs="http://www.w3.org/2001/XMLSchema" name="FixedAsset" type="FixedAsset" substitutionGroup="IntuitObject" />
+
+<xs:element xmlns:xs="http://www.w3.org/2001/XMLSchema" name="RefundReceipt" type="RefundReceipt" substitutionGroup="IntuitObject" />
+
+<xs:element xmlns:xs="http://www.w3.org/2001/XMLSchema" name="Account" type="Account" substitutionGroup="IntuitObject" />
+
+<xs:element xmlns:xs="http://www.w3.org/2001/XMLSchema" name="Preferences" type="Preferences" substitutionGroup="IntuitObject" />
+
+<xs:element xmlns:xs="http://www.w3.org/2001/XMLSchema" name="Invoice" type="Invoice" substitutionGroup="IntuitObject" />
+
+<xs:element xmlns:xs="http://www.w3.org/2001/XMLSchema" name="EmailDeliveryInfo" type="EmailDeliveryInfo" substitutionGroup="IntuitObject" />
+
+<xs:element xmlns:xs="http://www.w3.org/2001/XMLSchema" name="Department" type="Department" substitutionGroup="IntuitObject" />
+
+<xs:element xmlns:xs="http://www.w3.org/2001/XMLSchema" name="Bill" type="Bill" substitutionGroup="IntuitObject" />
+
+<xs:element xmlns:xs="http://www.w3.org/2001/XMLSchema" name="Attachable" type="Attachable" substitutionGroup="IntuitObject" />
+
+<xs:element xmlns:xs="http://www.w3.org/2001/XMLSchema" name="InventoryAdjustment" type="InventoryAdjustment" substitutionGroup="IntuitObject" />
+
+<xs:element xmlns:xs="http://www.w3.org/2001/XMLSchema" name="BooleanTypeCustomFieldDefinition" type="BooleanTypeCustomFieldDefinition" substitutionGroup="IntuitObject" />
+
+<xs:element xmlns:xs="http://www.w3.org/2001/XMLSchema" name="CustomFieldDefinition" type="CustomFieldDefinition" substitutionGroup="IntuitObject" />
+
+<xs:element xmlns:xs="http://www.w3.org/2001/XMLSchema" name="DateTypeCustomFieldDefinition" type="DateTypeCustomFieldDefinition" substitutionGroup="IntuitObject" />
+
+<xs:element xmlns:xs="http://www.w3.org/2001/XMLSchema" name="NumberTypeCustomFieldDefinition" type="NumberTypeCustomFieldDefinition" substitutionGroup="IntuitObject" />
+
+<xs:element xmlns:xs="http://www.w3.org/2001/XMLSchema" name="StringTypeCustomFieldDefinition" type="StringTypeCustomFieldDefinition" substitutionGroup="IntuitObject" />
+
+<xs:element xmlns:xs="http://www.w3.org/2001/XMLSchema" name="Status" type="Status" substitutionGroup="IntuitObject" />
+
+<xs:element xmlns:xs="http://www.w3.org/2001/XMLSchema" name="SyncActivity" type="SyncActivity" substitutionGroup="IntuitObject" />
+
+<xs:element xmlns:xs="http://www.w3.org/2001/XMLSchema" name="Budget" type="Budget" substitutionGroup="IntuitObject" />
+
+<xs:element xmlns:xs="http://www.w3.org/2001/XMLSchema" name="TaxAgency" type="TaxAgency" substitutionGroup="IntuitObject" />
+
+<xs:element xmlns:xs="http://www.w3.org/2001/XMLSchema" name="TDSMetadata" type="TDSMetadata" substitutionGroup="IntuitObject" />
+
+<xs:element xmlns:xs="http://www.w3.org/2001/XMLSchema" name="CompanyCurrency" type="CompanyCurrency" substitutionGroup="IntuitObject" />
+
+<xs:element xmlns:xs="http://www.w3.org/2001/XMLSchema" name="ExchangeRate" type="ExchangeRate" substitutionGroup="IntuitObject" />
+
+<xs:element xmlns:xs="http://www.w3.org/2001/XMLSchema" name="JournalCode" type="JournalCode" substitutionGroup="IntuitObject" />
+
+<xs:element xmlns:xs="http://www.w3.org/2001/XMLSchema" name="QbdtEntityIdMapping" type="QbdtEntityIdMapping" substitutionGroup="IntuitObject" />
+
+<xs:element xmlns:xs="http://www.w3.org/2001/XMLSchema" name="MasterAccount" type="MasterAccount" substitutionGroup="IntuitObject" />
+
+<xs:element xmlns:xs="http://www.w3.org/2001/XMLSchema" name="Tag" type="Tag" substitutionGroup="IntuitObject" />
+
+complexType IntuitResponse
+  IntuitResponse is a holder of all types of entities that come as part of response
+
+complexType QueryResponse
+  QueryResponse entity describing the response of query
+
+complexType RecurringTransaction
+  Base: IntuitEntity
+  The Recurrence Transaction Object
+
+complexType Status
+  Base: IntuitEntity
+  Product: QBW Description: generic meta data response for any add mod
+
+complexType SyncActivity
+  Base: IntuitEntity
+  Product: QBW Description: Provides upload/writeback activity for a given period of time. Query activity using StartSyncTMS OR EndSyncTMS

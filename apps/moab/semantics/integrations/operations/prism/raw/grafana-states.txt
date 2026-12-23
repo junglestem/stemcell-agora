@@ -1,0 +1,138 @@
+{
+  "operations": {
+    "GET /api/prometheus/grafana/api/v1/rules": {
+      "description": "gets the evaluation statuses of all rules",
+      "tags": [
+        "prometheus"
+      ],
+      "operationId": "RouteGetGrafanaRuleStatuses",
+      "parameters": [
+        {
+          "type": "boolean",
+          "default": false,
+          "description": "Include Grafana specific labels as part of the response.",
+          "name": "includeInternalLabels",
+          "in": "query"
+        },
+        {
+          "type": "string",
+          "description": "Filter the list of rules to those that belong to the specified dashboard UID.",
+          "name": "DashboardUID",
+          "in": "query"
+        },
+        {
+          "type": "integer",
+          "format": "int64",
+          "description": "Filter the list of rules to those that belong to the specified panel ID. Dashboard UID must be specified.",
+          "name": "PanelID",
+          "in": "query"
+        }
+      ],
+      "responses": {
+        "200": {
+          "description": "RuleResponse",
+          "schema": {
+            "$ref": "#/definitions/RuleResponse"
+          }
+        }
+      }
+    }
+  },
+  "references": {
+    "#/definitions/RuleResponse": {
+      "type": "object",
+      "required": [
+        "status"
+      ],
+      "properties": {
+        "data": {
+          "$ref": "#/definitions/RuleDiscovery"
+        },
+        "error": {
+          "type": "string"
+        },
+        "errorType": {
+          "$ref": "#/definitions/ErrorType"
+        },
+        "status": {
+          "type": "string"
+        }
+      }
+    },
+    "#/definitions/RuleDiscovery": {
+      "type": "object",
+      "required": [
+        "groups"
+      ],
+      "properties": {
+        "groupNextToken": {
+          "type": "string"
+        },
+        "groups": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/RuleGroup"
+          }
+        },
+        "totals": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "integer",
+            "format": "int64"
+          }
+        }
+      }
+    },
+    "#/definitions/ErrorType": {
+      "type": "string",
+      "title": "ErrorType models the different API error types."
+    },
+    "#/definitions/RuleGroup": {
+      "type": "object",
+      "required": [
+        "name",
+        "file",
+        "folderUid",
+        "rules",
+        "interval"
+      ],
+      "properties": {
+        "evaluationTime": {
+          "type": "number",
+          "format": "double"
+        },
+        "file": {
+          "type": "string"
+        },
+        "folderUid": {
+          "type": "string"
+        },
+        "interval": {
+          "type": "number",
+          "format": "double"
+        },
+        "lastEvaluation": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "name": {
+          "type": "string"
+        },
+        "rules": {
+          "description": "In order to preserve rule ordering, while exposing type (alerting or recording)\nspecific properties, both alerting and recording rules are exposed in the\nsame array.",
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/AlertingRule"
+          }
+        },
+        "totals": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "integer",
+            "format": "int64"
+          }
+        }
+      }
+    }
+  }
+}

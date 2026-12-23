@@ -1,0 +1,236 @@
+{
+  "operations": {
+    "GET /api/v1/rules/history": {
+      "description": "Allows to query alerting state history.\nIn addition to defined query parameters it accepts filter by labels. The query parameter name must start with 'labels_'\nExample: /v1/rules/history?labels_myKey1=myValue1&labels_myKey2=myValue2",
+      "produces": [
+        "application/json"
+      ],
+      "tags": [
+        "history"
+      ],
+      "summary": "Query state history.",
+      "operationId": "RouteGetStateHistory",
+      "parameters": [
+        {
+          "type": "integer",
+          "format": "int64",
+          "description": "The timestamp of the start point of the time range the history is obtained.",
+          "name": "from",
+          "in": "query"
+        },
+        {
+          "type": "integer",
+          "format": "int64",
+          "description": "The timestamp of the end point of the time range the history is obtained.",
+          "name": "to",
+          "in": "query"
+        },
+        {
+          "type": "integer",
+          "format": "int64",
+          "description": "Limits the number of records that needs to be returned.",
+          "name": "limit",
+          "in": "query"
+        },
+        {
+          "type": "string",
+          "description": "Filter by rule UID. Required the state history is configured to use annotations for storage.",
+          "name": "ruleUID",
+          "in": "query"
+        },
+        {
+          "type": "string",
+          "description": "Filter by rules that are or were assigned to the specific dashboard.",
+          "name": "DashboardUID",
+          "in": "query"
+        },
+        {
+          "type": "integer",
+          "format": "int64",
+          "description": "Filter by dashboard's panel ID. Requires Dashboard UID to be specified.",
+          "name": "PanelID",
+          "in": "query"
+        }
+      ],
+      "responses": {
+        "200": {
+          "$ref": "#/responses/StateHistory"
+        },
+        "403": {
+          "description": "ForbiddenError",
+          "schema": {
+            "$ref": "#/definitions/ForbiddenError"
+          }
+        },
+        "404": {
+          "description": "NotFound",
+          "schema": {
+            "$ref": "#/definitions/NotFound"
+          }
+        },
+        "500": {
+          "description": "Failure",
+          "schema": {
+            "$ref": "#/definitions/Failure"
+          }
+        }
+      }
+    }
+  },
+  "references": {
+    "#/responses/StateHistory": {
+      "description": "",
+      "schema": {
+        "$ref": "#/definitions/Frame"
+      }
+    },
+    "#/definitions/ForbiddenError": {
+      "type": "object",
+      "properties": {
+        "body": {
+          "$ref": "#/definitions/PublicError"
+        }
+      }
+    },
+    "#/definitions/NotFound": {
+      "type": "object"
+    },
+    "#/definitions/Failure": {
+      "$ref": "#/definitions/ResponseDetails"
+    },
+    "#/definitions/Frame": {
+      "description": "Each Field is well typed by its FieldType and supports optional Labels.\n\nA Frame is a general data container for Grafana. A Frame can be table data\nor time series data depending on its content and field types.",
+      "type": "object",
+      "title": "Frame is a columnar data structure where each column is a Field.",
+      "properties": {
+        "Fields": {
+          "description": "Fields are the columns of a frame.\nAll Fields must be of the same the length when marshalling the Frame for transmission.\nThere should be no `nil` entries in the Fields slice (making them pointers was a mistake).",
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/Field"
+          }
+        },
+        "Meta": {
+          "$ref": "#/definitions/FrameMeta"
+        },
+        "Name": {
+          "description": "Name is used in some Grafana visualizations.",
+          "type": "string"
+        },
+        "RefID": {
+          "description": "RefID is a property that can be set to match a Frame to its originating query.",
+          "type": "string"
+        }
+      }
+    },
+    "#/definitions/PublicError": {
+      "description": "PublicError is derived from Error and only contains information\navailable to the end user.",
+      "type": "object",
+      "properties": {
+        "extra": {
+          "type": "object",
+          "additionalProperties": {}
+        },
+        "message": {
+          "type": "string"
+        },
+        "messageId": {
+          "type": "string"
+        },
+        "statusCode": {
+          "type": "integer",
+          "format": "int64"
+        }
+      }
+    },
+    "#/definitions/ResponseDetails": {
+      "type": "object",
+      "properties": {
+        "msg": {
+          "type": "string"
+        }
+      }
+    },
+    "#/definitions/Field": {
+      "description": "A Field is essentially a slice of various types with extra properties and methods.\nSee NewField() for supported types.\n\nThe slice data in the Field is a not exported, so methods on the Field are used to to manipulate its data.",
+      "type": "object",
+      "title": "Field represents a typed column of data within a Frame.",
+      "properties": {
+        "config": {
+          "$ref": "#/definitions/FieldConfig"
+        },
+        "labels": {
+          "$ref": "#/definitions/FrameLabels"
+        },
+        "name": {
+          "description": "Name is default identifier of the field. The name does not have to be unique, but the combination\nof name and Labels should be unique for proper behavior in all situations.",
+          "type": "string"
+        }
+      }
+    },
+    "#/definitions/FrameMeta": {
+      "description": "https://github.com/grafana/grafana/blob/master/packages/grafana-data/src/types/data.ts#L11\nNOTE -- in javascript this can accept any `[key: string]: any;` however\nthis interface only exposes the values we want to be exposed",
+      "type": "object",
+      "title": "FrameMeta matches:",
+      "properties": {
+        "channel": {
+          "description": "Channel is the path to a stream in grafana live that has real-time updates for this data.",
+          "type": "string"
+        },
+        "custom": {
+          "description": "Custom datasource specific values."
+        },
+        "dataTopic": {
+          "$ref": "#/definitions/DataTopic"
+        },
+        "executedQueryString": {
+          "description": "ExecutedQueryString is the raw query sent to the underlying system. All macros and templating\nhave been applied.  When metadata contains this value, it will be shown in the query inspector.",
+          "type": "string"
+        },
+        "notices": {
+          "description": "Notices provide additional information about the data in the Frame that\nGrafana can display to the user in the user interface.",
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/Notice"
+          }
+        },
+        "path": {
+          "description": "Path is a browsable path on the datasource.",
+          "type": "string"
+        },
+        "pathSeparator": {
+          "description": "PathSeparator defines the separator pattern to decode a hierarchy. The default separator is '/'.",
+          "type": "string"
+        },
+        "preferredVisualisationPluginId": {
+          "description": "PreferredVisualizationPluginId sets the panel plugin id to use to render the data when using Explore. If\nthe plugin cannot be found will fall back to PreferredVisualization.",
+          "type": "string"
+        },
+        "preferredVisualisationType": {
+          "$ref": "#/definitions/VisType"
+        },
+        "stats": {
+          "description": "Stats is an array of query result statistics.",
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/QueryStat"
+          }
+        },
+        "type": {
+          "$ref": "#/definitions/FrameType"
+        },
+        "typeVersion": {
+          "$ref": "#/definitions/FrameTypeVersion"
+        },
+        "uniqueRowIdFields": {
+          "description": "Array of field indices which values create a unique id for each row. Ideally this should be globally unique ID\nbut that isn't guarantied. Should help with keeping track and deduplicating rows in visualizations, especially\nwith streaming data with frequent updates.",
+          "type": "array",
+          "items": {
+            "type": "integer",
+            "format": "int64"
+          }
+        }
+      }
+    }
+  }
+}

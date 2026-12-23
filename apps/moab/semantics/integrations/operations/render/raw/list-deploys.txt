@@ -1,0 +1,391 @@
+{
+  "operations": {
+    "GET /services/{serviceId}/deploys": {
+      "summary": "List deploys",
+      "description": "List deploys matching the provided filters. If no filters are provided, all deploys for the service are returned.\n",
+      "operationId": "list-deploys",
+      "tags": [
+        "Deploys"
+      ],
+      "parameters": [
+        {
+          "name": "status",
+          "in": "query",
+          "schema": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/deployStatus"
+            }
+          },
+          "required": false,
+          "description": "Filter for deploys with the specified statuses"
+        },
+        {
+          "name": "createdBefore",
+          "in": "query",
+          "schema": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "required": false,
+          "description": "Filter for deploys created before a certain time (specified as an ISO 8601 timestamp)"
+        },
+        {
+          "name": "createdAfter",
+          "in": "query",
+          "schema": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "required": false,
+          "description": "Filter for deploys created after a certain time (specified as an ISO 8601 timestamp)"
+        },
+        {
+          "name": "updatedBefore",
+          "in": "query",
+          "schema": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "required": false,
+          "description": "Filter for deploys updated before a certain time (specified as an ISO 8601 timestamp)"
+        },
+        {
+          "name": "updatedAfter",
+          "in": "query",
+          "schema": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "required": false,
+          "description": "Filter for deploys updated after a certain time (specified as an ISO 8601 timestamp)"
+        },
+        {
+          "name": "finishedBefore",
+          "in": "query",
+          "schema": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "required": false,
+          "description": "Filter for deploys finished before a certain time (specified as an ISO 8601 timestamp)"
+        },
+        {
+          "name": "finishedAfter",
+          "in": "query",
+          "schema": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "required": false,
+          "description": "Filter for deploys finished after a certain time (specified as an ISO 8601 timestamp)"
+        },
+        {
+          "$ref": "#/components/parameters/cursorParam"
+        },
+        {
+          "$ref": "#/components/parameters/limitParam"
+        }
+      ],
+      "responses": {
+        "200": {
+          "description": "OK",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/deployList"
+              }
+            }
+          }
+        },
+        "401": {
+          "$ref": "#/components/responses/401Unauthorized"
+        },
+        "403": {
+          "$ref": "#/components/responses/403Forbidden"
+        },
+        "404": {
+          "$ref": "#/components/responses/404NotFound"
+        },
+        "406": {
+          "$ref": "#/components/responses/406NotAcceptable"
+        },
+        "410": {
+          "$ref": "#/components/responses/410Gone"
+        },
+        "429": {
+          "$ref": "#/components/responses/429RateLimit"
+        },
+        "500": {
+          "$ref": "#/components/responses/500InternalServerError"
+        },
+        "503": {
+          "$ref": "#/components/responses/503ServiceUnavailable"
+        }
+      }
+    }
+  },
+  "references": {
+    "#/components/schemas/deployStatus": {
+      "type": "string",
+      "enum": [
+        "created",
+        "queued",
+        "build_in_progress",
+        "update_in_progress",
+        "live",
+        "deactivated",
+        "build_failed",
+        "update_failed",
+        "canceled",
+        "pre_deploy_in_progress",
+        "pre_deploy_failed"
+      ]
+    },
+    "#/components/parameters/cursorParam": {
+      "name": "cursor",
+      "in": "query",
+      "required": false,
+      "description": "The position in the result list to start from when fetching paginated results. For details, see [Pagination](https://api-docs.render.com/reference/pagination).",
+      "schema": {
+        "type": "string"
+      }
+    },
+    "#/components/parameters/limitParam": {
+      "name": "limit",
+      "in": "query",
+      "required": false,
+      "description": "The maximum number of items to return. For details, see [Pagination](https://api-docs.render.com/reference/pagination).",
+      "schema": {
+        "type": "integer",
+        "default": 20,
+        "minimum": 1,
+        "maximum": 100,
+        "description": "Defaults to 20"
+      }
+    },
+    "#/components/schemas/deployList": {
+      "type": "array",
+      "items": {
+        "$ref": "#/components/schemas/deployWithCursor"
+      }
+    },
+    "#/components/responses/401Unauthorized": {
+      "description": "Authorization information is missing or invalid.",
+      "content": {
+        "application/json": {
+          "schema": {
+            "$ref": "#/components/schemas/error"
+          }
+        }
+      }
+    },
+    "#/components/responses/403Forbidden": {
+      "description": "You do not have permissions for the requested resource. If a scoped API token does not satisfy the endpoint's minimum scope requirements, the response has code insufficient_token_scope and its message lists all minimum required scopes. Broader scopes that include their permissions also satisfy the requirements. Passing this check does not guarantee access to the requested resource or to conditional operations.",
+      "content": {
+        "application/json": {
+          "schema": {
+            "$ref": "#/components/schemas/error"
+          }
+        }
+      }
+    },
+    "#/components/responses/404NotFound": {
+      "description": "Unable to find the requested resource.",
+      "content": {
+        "application/json": {
+          "schema": {
+            "$ref": "#/components/schemas/error"
+          }
+        }
+      }
+    },
+    "#/components/responses/406NotAcceptable": {
+      "description": "Unable to generate preferred media types as specified by Accept request header.",
+      "content": {
+        "application/json": {
+          "schema": {
+            "$ref": "#/components/schemas/error"
+          }
+        }
+      }
+    },
+    "#/components/responses/410Gone": {
+      "description": "The requested resource is no longer available.",
+      "content": {
+        "application/json": {
+          "schema": {
+            "$ref": "#/components/schemas/error"
+          }
+        }
+      }
+    },
+    "#/components/responses/429RateLimit": {
+      "description": "Rate limit has been surpassed.\n\nRate-limited endpoints also return `RateLimit-Limit`, `RateLimit-Remaining`, and `RateLimit-Reset` on successful responses so clients can track their remaining quota.\n",
+      "headers": {
+        "Retry-After": {
+          "description": "Seconds to wait before retrying the request.",
+          "schema": {
+            "type": "integer"
+          }
+        },
+        "RateLimit-Limit": {
+          "description": "Maximum number of requests allowed in the current window.",
+          "schema": {
+            "type": "integer"
+          }
+        },
+        "RateLimit-Remaining": {
+          "description": "Number of requests remaining in the current window. `0` when the request rate limit is exceeded; may be nonzero for capacity limits or temporary conflicts.",
+          "schema": {
+            "type": "integer"
+          }
+        },
+        "RateLimit-Reset": {
+          "description": "Seconds until the current rate limit window resets.",
+          "schema": {
+            "type": "integer"
+          }
+        }
+      },
+      "content": {
+        "application/json": {
+          "schema": {
+            "$ref": "#/components/schemas/error"
+          }
+        }
+      }
+    },
+    "#/components/responses/500InternalServerError": {
+      "description": "An unexpected server error has occurred.",
+      "content": {
+        "application/json": {
+          "schema": {
+            "$ref": "#/components/schemas/error"
+          }
+        }
+      }
+    },
+    "#/components/responses/503ServiceUnavailable": {
+      "description": "Server currently unavailable.",
+      "content": {
+        "application/json": {
+          "schema": {
+            "$ref": "#/components/schemas/error"
+          }
+        }
+      }
+    },
+    "#/components/schemas/deployWithCursor": {
+      "type": "object",
+      "properties": {
+        "deploy": {
+          "$ref": "#/components/schemas/deploy"
+        },
+        "cursor": {
+          "$ref": "#/components/schemas/cursor"
+        }
+      }
+    },
+    "#/components/schemas/error": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "message": {
+          "type": "string"
+        },
+        "code": {
+          "type": "string",
+          "description": "A stable, machine-readable identifier present on specific errors that clients can handle specially. Each endpoint documents the codes it can return. The errorCode schema lists the full vocabulary of codes."
+        }
+      }
+    },
+    "#/components/schemas/deploy": {
+      "type": "object",
+      "required": [
+        "id"
+      ],
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "buildId": {
+          "type": "string",
+          "description": "The ID of the build this deploy shipped. Only present for deploys of a build from a Build Source."
+        },
+        "commit": {
+          "type": "object",
+          "properties": {
+            "id": {
+              "type": "string"
+            },
+            "message": {
+              "type": "string"
+            },
+            "createdAt": {
+              "type": "string",
+              "format": "date-time"
+            }
+          }
+        },
+        "image": {
+          "description": "Image information used when creating the deploy. Not present for Git-backed deploys",
+          "type": "object",
+          "properties": {
+            "ref": {
+              "description": "Image reference used when creating the deploy",
+              "type": "string"
+            },
+            "sha": {
+              "description": "SHA that the image reference was resolved to when creating the deploy",
+              "type": "string"
+            },
+            "registryCredential": {
+              "description": "Name of credential used to pull the image, if provided",
+              "type": "string"
+            }
+          }
+        },
+        "status": {
+          "$ref": "#/components/schemas/deployStatus"
+        },
+        "trigger": {
+          "type": "string",
+          "enum": [
+            "api",
+            "blueprint_sync",
+            "deploy_hook",
+            "deployed_by_render",
+            "manual",
+            "other",
+            "new_commit",
+            "rollback",
+            "service_resumed",
+            "service_updated"
+          ]
+        },
+        "startedAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "finishedAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      }
+    },
+    "#/components/schemas/cursor": {
+      "type": "string"
+    }
+  }
+}

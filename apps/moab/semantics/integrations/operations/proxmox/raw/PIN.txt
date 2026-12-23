@@ -1,0 +1,9 @@
+Integration: proxmox
+API version: Proxmox VE REST /api2/json (vendor reference snapshot 9.3.1)
+Pinned: 2026-12-23
+
+Source URL: https://pve.proxmox.com/pve-docs/api-viewer/apidoc.js
+SHA-256: 172b34839ab65da9e57df6f7738f6cb0aae44f4ebaff683cd987348708304ea2
+
+A re-pin replaces this directory wholesale.
+The configured host supplies the server release. The collector selects the /api2/json interface and sends no server-release selector. The viewer snapshot contains the six GET operations used by the collector.

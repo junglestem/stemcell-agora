@@ -1,0 +1,360 @@
+{
+  "operations": {
+    "POST /v2/orders/search": {
+      "tags": [
+        "Orders"
+      ],
+      "summary": "SearchOrders",
+      "operationId": "SearchOrders",
+      "description": "Search all orders for one or more locations. Orders include all sales,\nreturns, and exchanges regardless of how or when they entered the Square\necosystem (such as Point of Sale, Invoices, and Connect APIs).\n\n`SearchOrders` requests need to specify which locations to search and define a\n[SearchOrdersQuery](entity:SearchOrdersQuery) object that controls\nhow to sort or filter the results. Your `SearchOrdersQuery` can:\n\n  Set filter criteria.\n  Set the sort order.\n  Determine whether to return results as complete `Order` objects or as\n[OrderEntry](entity:OrderEntry) objects.\n\nNote that details for orders processed with Square Point of Sale while in\noffline mode might not be transmitted to Square for up to 72 hours. Offline\norders have a `created_at` value that reflects the time the order was\ntransmitted to Square and created server-side, not the time the order was\ncreated on the Point of Sale device.",
+      "x-release-status": "PUBLIC",
+      "security": [
+        {
+          "oauth2": [
+            "ORDERS_READ"
+          ]
+        }
+      ],
+      "parameters": [],
+      "requestBody": {
+        "required": true,
+        "description": "An object containing the fields to POST for the request.\n\nSee the corresponding object definition for field details.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/SearchOrdersRequest"
+            }
+          }
+        }
+      },
+      "responses": {
+        "200": {
+          "description": "Success",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SearchOrdersResponse"
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "references": {
+    "#/components/schemas/SearchOrdersRequest": {
+      "type": "object",
+      "x-release-status": "PUBLIC",
+      "properties": {
+        "location_ids": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "The location IDs for the orders to query. All locations must belong to\nthe same merchant.\n\nMax: 10 location IDs."
+        },
+        "cursor": {
+          "type": "string",
+          "description": "A pagination cursor returned by a previous call to this endpoint.\nProvide this cursor to retrieve the next set of results for your original query.\nFor more information, see [Pagination](https://developer.squareup.com/docs/build-basics/common-api-patterns/pagination)."
+        },
+        "query": {
+          "$ref": "#/components/schemas/SearchOrdersQuery",
+          "description": "Query conditions used to filter or sort the results. Note that when\nretrieving additional pages using a cursor, you must use the original query."
+        },
+        "limit": {
+          "type": "integer",
+          "description": "The maximum number of results to be returned in a single page.\n\nDefault: `500`\nMax: `1000`"
+        },
+        "return_entries": {
+          "type": "boolean",
+          "description": "A Boolean that controls the format of the search results. If `true`,\n`SearchOrders` returns [OrderEntry](entity:OrderEntry) objects. If `false`, `SearchOrders`\nreturns complete order objects.\n\nDefault: `false`."
+        }
+      }
+    },
+    "#/components/schemas/SearchOrdersResponse": {
+      "type": "object",
+      "description": "Either the `order_entries` or `orders` field is set, depending on whether\n`return_entries` is set on the [SearchOrdersRequest](api-endpoint:Orders-SearchOrders).",
+      "x-release-status": "PUBLIC",
+      "properties": {
+        "order_entries": {
+          "type": "array",
+          "items": {
+            "$ref": "#/components/schemas/OrderEntry"
+          },
+          "description": "A list of [OrderEntries](entity:OrderEntry) that fit the query\nconditions. The list is populated only if `return_entries` is set to `true` in the request."
+        },
+        "orders": {
+          "type": "array",
+          "items": {
+            "$ref": "#/components/schemas/Order"
+          },
+          "description": "A list of\n[Order](entity:Order) objects that match the query conditions. The list is populated only if\n`return_entries` is set to `false` in the request."
+        },
+        "cursor": {
+          "type": "string",
+          "description": "The pagination cursor to be used in a subsequent request. If unset,\nthis is the final response.\nFor more information, see [Pagination](https://developer.squareup.com/docs/build-basics/common-api-patterns/pagination)."
+        },
+        "errors": {
+          "type": "array",
+          "items": {
+            "$ref": "#/components/schemas/Error"
+          },
+          "description": "[Errors](entity:Error) encountered during the search."
+        }
+      }
+    },
+    "#/components/schemas/Order": {
+      "type": "object",
+      "description": "Contains all information related to a single order to process with Square,\nincluding line items that specify the products to purchase. `Order` objects also\ninclude information about any associated tenders, refunds, and returns.\n\nAll Connect V2 Transactions have all been converted to Orders including all associated\nitemization data.",
+      "x-release-status": "PUBLIC",
+      "required": [
+        "location_id"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "The order's unique ID.",
+          "readOnly": true
+        },
+        "location_id": {
+          "type": "string",
+          "description": "The ID of the seller location that this order is associated with.",
+          "minLength": 1
+        },
+        "reference_id": {
+          "type": "string",
+          "description": "A client-specified ID to associate an entity in another system\nwith this order.",
+          "maxLength": 40,
+          "nullable": true
+        },
+        "source": {
+          "$ref": "#/components/schemas/OrderSource",
+          "description": "The latest source details of the order.\n\nThis field reflects the most recent source that interacted with or modified the order,\nand may change during the order lifecycle. For example:\n- An order created via API (source.name = \"MyPOS\") paid with Square Terminal may have\nsource updated to reflect the Terminal application (which uses REGISTER, like POS)\n- An order updated or completed by a different application may have source updated\nto reflect that application.\n\nTo preserve the original source from order creation regardless of subsequent updates,\nuse the `creation_source` field instead.",
+          "nullable": true
+        },
+        "customer_id": {
+          "type": "string",
+          "description": "The ID of the [customer](entity:Customer) associated with the order.\n\nYou should specify a `customer_id` on the order (or the payment) to ensure that transactions\nare reliably linked to customers. Omitting this field might result in the creation of new\n[instant profiles](https://developer.squareup.com/docs/customers-api/what-it-does#instant-profiles).",
+          "maxLength": 191,
+          "x-release-status": "BETA",
+          "nullable": true
+        },
+        "line_items": {
+          "type": "array",
+          "items": {
+            "$ref": "#/components/schemas/OrderLineItem"
+          },
+          "description": "The line items included in the order.",
+          "nullable": true
+        },
+        "taxes": {
+          "type": "array",
+          "items": {
+            "$ref": "#/components/schemas/OrderLineItemTax"
+          },
+          "description": "The list of all taxes associated with the order.\n\nTaxes can be scoped to either `ORDER` or `LINE_ITEM`. For taxes with `LINE_ITEM` scope, an\n`OrderLineItemAppliedTax` must be added to each line item that the tax applies to. For taxes\nwith `ORDER` scope, the server generates an `OrderLineItemAppliedTax` for every line item.\n\nOn reads, each tax in the list includes the total amount of that tax applied to the order.\n\n__IMPORTANT__: If `LINE_ITEM` scope is set on any taxes in this field, using the deprecated\n`line_items.taxes` field results in an error. Use `line_items.applied_taxes`\ninstead.",
+          "nullable": true
+        },
+        "discounts": {
+          "type": "array",
+          "items": {
+            "$ref": "#/components/schemas/OrderLineItemDiscount"
+          },
+          "description": "The list of all discounts associated with the order.\n\nDiscounts can be scoped to either `ORDER` or `LINE_ITEM`. For discounts scoped to `LINE_ITEM`,\nan `OrderLineItemAppliedDiscount` must be added to each line item that the discount applies to.\nFor discounts with `ORDER` scope, the server generates an `OrderLineItemAppliedDiscount`\nfor every line item.\n\n__IMPORTANT__: If `LINE_ITEM` scope is set on any discounts in this field, using the deprecated\n`line_items.discounts` field results in an error. Use `line_items.applied_discounts`\ninstead.",
+          "nullable": true
+        },
+        "service_charges": {
+          "type": "array",
+          "items": {
+            "$ref": "#/components/schemas/OrderServiceCharge"
+          },
+          "description": "A list of service charges applied to the order.",
+          "nullable": true
+        },
+        "fulfillments": {
+          "type": "array",
+          "items": {
+            "$ref": "#/components/schemas/Fulfillment"
+          },
+          "description": "Details about order fulfillment.\n\nOrders can only be created with at most one fulfillment. However, orders returned\nby the API might contain multiple fulfillments.",
+          "nullable": true
+        },
+        "returns": {
+          "type": "array",
+          "items": {
+            "$ref": "#/components/schemas/OrderReturn"
+          },
+          "description": "A collection of items from sale orders being returned in this one. Normally part of an\nitemized return or exchange. There is exactly one `Return` object per sale `Order` being\nreferenced.",
+          "readOnly": true,
+          "x-release-status": "BETA"
+        },
+        "return_amounts": {
+          "$ref": "#/components/schemas/OrderMoneyAmounts",
+          "description": "The rollup of the returned money amounts.",
+          "readOnly": true,
+          "x-release-status": "BETA"
+        },
+        "net_amounts": {
+          "$ref": "#/components/schemas/OrderMoneyAmounts",
+          "description": "The net money amounts (sale money - return money).",
+          "readOnly": true,
+          "x-release-status": "BETA"
+        },
+        "rounding_adjustment": {
+          "$ref": "#/components/schemas/OrderRoundingAdjustment",
+          "description": "A positive rounding adjustment to the total of the order. This adjustment is commonly\nused to apply cash rounding when the minimum unit of account is smaller than the lowest physical\ndenomination of the currency.",
+          "readOnly": true,
+          "x-release-status": "BETA"
+        },
+        "tenders": {
+          "type": "array",
+          "items": {
+            "$ref": "#/components/schemas/Tender"
+          },
+          "description": "The tenders that were used to pay for the order.",
+          "readOnly": true,
+          "x-release-status": "BETA"
+        },
+        "refunds": {
+          "type": "array",
+          "items": {
+            "$ref": "#/components/schemas/Refund"
+          },
+          "description": "The refunds that are part of this order.",
+          "readOnly": true,
+          "x-release-status": "BETA"
+        },
+        "metadata": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          },
+          "description": "Application-defined data attached to this order. Metadata fields are intended\nto store descriptive references or associations with an entity in another system or store brief\ninformation about the object. Square does not process this field; it only stores and returns it\nin relevant API calls. Do not use metadata to store any sensitive information (such as personally\nidentifiable information or card details).\n\nKeys written by applications must be 60 characters or less and must be in the character set\n`[a-zA-Z0-9_-]`. Entries can also include metadata generated by Square. These keys are prefixed\nwith a namespace, separated from the key with a ':' character.\n\nValues have a maximum length of 255 characters.\n\nAn application can have up to 10 entries per metadata field.\n\nEntries written by applications are private and can only be read or modified by the same\napplication.\n\nFor more information, see  [Metadata](https://developer.squareup.com/docs/build-basics/metadata).",
+          "x-release-status": "BETA",
+          "nullable": true
+        },
+        "created_at": {
+          "type": "string",
+          "description": "The timestamp for when the order was created, at server side, in RFC 3339 format (for example, \"2016-09-04T23:59:33.123Z\").",
+          "readOnly": true
+        },
+        "updated_at": {
+          "type": "string",
+          "description": "The timestamp for when the order was last updated, at server side, in RFC 3339 format (for example, \"2016-09-04T23:59:33.123Z\").",
+          "readOnly": true
+        },
+        "closed_at": {
+          "type": "string",
+          "description": "The timestamp for when the order reached a terminal [state](entity:OrderState), in RFC 3339 format (for example \"2016-09-04T23:59:33.123Z\").",
+          "readOnly": true
+        },
+        "state": {
+          "$ref": "#/components/schemas/OrderState",
+          "description": "The current state of the order.\nSee [OrderState](#type-orderstate) for possible values",
+          "nullable": true
+        },
+        "version": {
+          "type": "integer",
+          "description": "The version number, which is incremented each time an update is committed to the order.\nOrders not created through the API do not include a version number and\ntherefore cannot be updated.\n\n[Read more about working with versions](https://developer.squareup.com/docs/orders-api/manage-orders/update-orders).",
+          "x-release-status": "BETA"
+        },
+        "total_money": {
+          "$ref": "#/components/schemas/Money",
+          "description": "The total amount of money to collect for the order.",
+          "readOnly": true
+        },
+        "total_tax_money": {
+          "$ref": "#/components/schemas/Money",
+          "description": "The total amount of tax money to collect for the order.",
+          "readOnly": true
+        },
+        "total_discount_money": {
+          "$ref": "#/components/schemas/Money",
+          "description": "The total amount of discount money to collect for the order.",
+          "readOnly": true
+        },
+        "total_tip_money": {
+          "$ref": "#/components/schemas/Money",
+          "description": "The total amount of tip money to collect for the order.",
+          "readOnly": true
+        },
+        "total_service_charge_money": {
+          "$ref": "#/components/schemas/Money",
+          "description": "The total amount of money collected in service charges for the order.\n\nNote: `total_service_charge_money` is the sum of `applied_money` fields for each individual\nservice charge. Therefore, `total_service_charge_money` only includes inclusive tax amounts,\nnot additive tax amounts.",
+          "readOnly": true
+        },
+        "ticket_name": {
+          "type": "string",
+          "description": "A short-term identifier for the order (such as a customer first name,\ntable number, or auto-generated order number that resets daily).",
+          "maxLength": 255,
+          "x-release-status": "BETA",
+          "nullable": true
+        },
+        "pricing_options": {
+          "$ref": "#/components/schemas/OrderPricingOptions",
+          "description": "Pricing options for an order. The options affect how the order's price is calculated.\nThey can be used, for example, to apply automatic price adjustments that are based on\npreconfigured [pricing rules](entity:CatalogPricingRule).",
+          "nullable": true
+        },
+        "rewards": {
+          "type": "array",
+          "items": {
+            "$ref": "#/components/schemas/OrderReward"
+          },
+          "description": "A set-like list of Rewards that have been added to the Order.",
+          "readOnly": true,
+          "x-release-status": "BETA"
+        },
+        "net_amount_due_money": {
+          "$ref": "#/components/schemas/Money",
+          "description": "The net amount of money due on the order.",
+          "readOnly": true
+        }
+      }
+    },
+    "#/components/schemas/Error": {
+      "type": "object",
+      "description": "Represents an error encountered during a request to the Connect API.\n\nSee [Handling errors](https://developer.squareup.com/docs/build-basics/handling-errors) for more information.",
+      "x-release-status": "PUBLIC",
+      "required": [
+        "category",
+        "code"
+      ],
+      "properties": {
+        "category": {
+          "$ref": "#/components/schemas/ErrorCategory",
+          "description": "The high-level category for the error.\nSee [ErrorCategory](#type-errorcategory) for possible values"
+        },
+        "code": {
+          "$ref": "#/components/schemas/ErrorCode",
+          "description": "The specific code of the error.\nSee [ErrorCode](#type-errorcode) for possible values"
+        },
+        "detail": {
+          "type": "string",
+          "description": "A human-readable description of the error for debugging purposes."
+        },
+        "field": {
+          "type": "string",
+          "description": "The name of the field provided in the original request (if any) that\nthe error pertains to."
+        }
+      }
+    },
+    "#/components/schemas/Money": {
+      "type": "object",
+      "description": "Represents an amount of money. `Money` fields can be signed or unsigned.\nFields that do not explicitly define whether they are signed or unsigned are\nconsidered unsigned and can only hold positive amounts. For signed fields, the\nsign of the value indicates the purpose of the money transfer. See\n[Working with Monetary Amounts](https://developer.squareup.com/docs/build-basics/working-with-monetary-amounts)\nfor more information.",
+      "x-release-status": "PUBLIC",
+      "properties": {
+        "amount": {
+          "type": "integer",
+          "description": "The amount of money, in the smallest denomination of the currency\nindicated by `currency`. For example, when `currency` is `USD`, `amount` is\nin cents. Monetary amounts can be positive or negative. See the specific\nfield description to determine the meaning of the sign in a particular case.",
+          "format": "int64",
+          "nullable": true
+        },
+        "currency": {
+          "$ref": "#/components/schemas/Currency",
+          "description": "The type of currency, in __ISO 4217 format__. For example, the currency\ncode for US dollars is `USD`.\n\nSee [Currency](entity:Currency) for possible values.\nSee [Currency](#type-currency) for possible values",
+          "nullable": true
+        }
+      }
+    }
+  }
+}

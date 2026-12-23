@@ -49,6 +49,8 @@ def _vendor(node):
 def _alignment_vendor(alignment):
     if alignment.startswith("https://spec.edmcouncil.org/fibo/"):
         return "FIBO"
+    if alignment.startswith("https://purl.org/dc/terms/"):
+        return "Dublin Core"
     return "Schema.org"
 
 
@@ -187,12 +189,22 @@ class OssieEmitterTests(SimpleTestCase):
             "homeassistant": INTEGRATIONS / "operations" / "homeassistant",
             "porkbun": INTEGRATIONS / "operations" / "porkbun",
             "plaid": INTEGRATIONS / "finance" / "plaid",
+            "prism": INTEGRATIONS / "operations" / "prism",
+            "proxmox": INTEGRATIONS / "operations" / "proxmox",
+            "quickbooks": INTEGRATIONS / "finance" / "quickbooks",
+            "render": INTEGRATIONS / "operations" / "render",
+            "square": INTEGRATIONS / "finance" / "square",
         }
         broader = {
             ("godaddy", "domain"): ["registered domain"],
             ("godaddy", "dns_record"): ["DNS record"],
             ("porkbun", "domain"): ["registered domain"],
             ("porkbun", "dns_record"): ["DNS record"],
+            ("quickbooks", "billpayment"): ["business payment"],
+            ("quickbooks", "customer"): ["customer profile"],
+            ("quickbooks", "payment"): ["business payment"],
+            ("square", "customer"): ["customer profile"],
+            ("square", "payment"): ["business payment"],
         }
         dataset_alignment = {
             ("plaid", "account"): "https://spec.edmcouncil.org/fibo/ontology/FBC/ProductsAndServices/ClientsAndAccounts/Account",
@@ -213,7 +225,8 @@ class OssieEmitterTests(SimpleTestCase):
         self.assertNotIn("finance", prepared)
         self.assertTrue((INTEGRATIONS / "operations" / "terms" / "registered-domain.md").is_file())
         self.assertTrue((INTEGRATIONS / "operations" / "terms" / "dns-record.md").is_file())
-        self.assertFalse((INTEGRATIONS / "finance" / "terms").exists())
+        self.assertTrue((INTEGRATIONS / "finance" / "terms" / "customer.md").is_file())
+        self.assertTrue((INTEGRATIONS / "finance" / "terms" / "payment.md").is_file())
         for name, home in homes.items():
             self.assertIn(name, prepared)
             self.assertEqual(ossie.locate_pack(name), home)
@@ -251,6 +264,9 @@ class OssieEmitterTests(SimpleTestCase):
                     if fibo:
                         self.assertEqual(_alignment(field), fibo)
                         self.assertEqual(_vendor(field), "FIBO")
+                    if name == "quickbooks" and field_name == "updated":
+                        self.assertEqual(_alignment(field), "https://purl.org/dc/terms/modified")
+                        self.assertEqual(_vendor(field), "Dublin Core")
 
     def test_a_pack_outside_the_registry_fails_coverage(self):
         with tempfile.TemporaryDirectory() as tmp:

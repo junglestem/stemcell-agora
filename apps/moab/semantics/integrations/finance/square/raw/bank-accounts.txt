@@ -1,0 +1,238 @@
+{
+  "operations": {
+    "GET /v2/bank-accounts": {
+      "tags": [
+        "BankAccounts"
+      ],
+      "summary": "ListBankAccounts",
+      "operationId": "ListBankAccounts",
+      "description": "Returns a list of [BankAccount](entity:BankAccount) objects linked to a Square account.",
+      "x-release-status": "PUBLIC",
+      "security": [
+        {
+          "oauth2": [
+            "BANK_ACCOUNTS_READ"
+          ]
+        }
+      ],
+      "parameters": [
+        {
+          "name": "cursor",
+          "description": "The pagination cursor returned by a previous call to this endpoint.\nUse it in the next `ListBankAccounts` request to retrieve the next set\nof results.\n\nSee the [Pagination](https://developer.squareup.com/docs/working-with-apis/pagination) guide for more information.",
+          "schema": {
+            "type": "string"
+          },
+          "in": "query",
+          "required": false
+        },
+        {
+          "name": "limit",
+          "description": "Upper limit on the number of bank accounts to return in the response.\nCurrently, 1000 is the largest supported limit. You can specify a limit\nof up to 1000 bank accounts. This is also the default limit.",
+          "schema": {
+            "type": "integer"
+          },
+          "in": "query",
+          "required": false
+        },
+        {
+          "name": "location_id",
+          "description": "Location ID. You can specify this optional filter\nto retrieve only the linked bank accounts belonging to a specific location.",
+          "schema": {
+            "type": "string"
+          },
+          "in": "query",
+          "required": false
+        },
+        {
+          "name": "customer_id",
+          "description": "Customer ID. You can specify this optional filter\nto retrieve only the linked bank accounts belonging to a specific customer.",
+          "schema": {
+            "type": "string"
+          },
+          "in": "query",
+          "required": false
+        }
+      ],
+      "responses": {
+        "200": {
+          "description": "Success",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ListBankAccountsResponse"
+              }
+            }
+          }
+        }
+      },
+      "x-endpoint-errors": [
+        {
+          "error-code": "INTERNAL_SERVER_ERROR"
+        },
+        {
+          "error-code": "BAD_REQUEST"
+        }
+      ]
+    }
+  },
+  "references": {
+    "#/components/schemas/ListBankAccountsResponse": {
+      "type": "object",
+      "description": "Response object returned by ListBankAccounts.",
+      "x-release-status": "PUBLIC",
+      "properties": {
+        "bank_accounts": {
+          "type": "array",
+          "items": {
+            "$ref": "#/components/schemas/BankAccount"
+          },
+          "description": "List of BankAccounts associated with this account."
+        },
+        "errors": {
+          "type": "array",
+          "items": {
+            "$ref": "#/components/schemas/Error"
+          },
+          "description": "Information on errors encountered during the request."
+        },
+        "cursor": {
+          "type": "string",
+          "description": "When a response is truncated, it includes a cursor that you can\nuse in a subsequent request to fetch next set of bank accounts.\nIf empty, this is the final response.\n\nFor more information, see [Pagination](https://developer.squareup.com/docs/working-with-apis/pagination)."
+        }
+      }
+    },
+    "#/components/schemas/BankAccount": {
+      "type": "object",
+      "description": "Represents a bank account. For more information about \nlinking a bank account to a Square account, see \n[Bank Accounts API](https://developer.squareup.com/docs/bank-accounts-api).",
+      "x-release-status": "PUBLIC",
+      "required": [
+        "id",
+        "account_number_suffix",
+        "country",
+        "currency",
+        "account_type",
+        "holder_name",
+        "primary_bank_identification_number",
+        "status",
+        "creditable",
+        "debitable"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "The unique, Square-issued identifier for the bank account.",
+          "minLength": 1,
+          "maxLength": 30
+        },
+        "account_number_suffix": {
+          "type": "string",
+          "description": "The last few digits of the account number.",
+          "minLength": 1
+        },
+        "country": {
+          "$ref": "#/components/schemas/Country",
+          "description": "The ISO 3166 Alpha-2 country code where the bank account is based.\nSee [Country](#type-country) for possible values"
+        },
+        "currency": {
+          "$ref": "#/components/schemas/Currency",
+          "description": "The 3-character ISO 4217 currency code indicating the operating\ncurrency of the bank account. For example, the currency code for US dollars\nis `USD`.\nSee [Currency](#type-currency) for possible values"
+        },
+        "account_type": {
+          "$ref": "#/components/schemas/BankAccountType",
+          "description": "The financial purpose of the associated bank account.\nSee [BankAccountType](#type-bankaccounttype) for possible values"
+        },
+        "holder_name": {
+          "type": "string",
+          "description": "Name of the account holder. This name must match the name \non the targeted bank account record.",
+          "minLength": 1
+        },
+        "primary_bank_identification_number": {
+          "type": "string",
+          "description": "Primary identifier for the bank. For more information, see \n[Bank Accounts API](https://developer.squareup.com/docs/bank-accounts-api).",
+          "maxLength": 40
+        },
+        "secondary_bank_identification_number": {
+          "type": "string",
+          "description": "Secondary identifier for the bank. For more information, see \n[Bank Accounts API](https://developer.squareup.com/docs/bank-accounts-api).",
+          "maxLength": 40,
+          "nullable": true
+        },
+        "debit_mandate_reference_id": {
+          "type": "string",
+          "description": "Reference identifier that will be displayed to UK bank account owners\nwhen collecting direct debit authorization. Only required for UK bank accounts.",
+          "nullable": true
+        },
+        "reference_id": {
+          "type": "string",
+          "description": "Client-provided identifier for linking the banking account to an entity\nin a third-party system (for example, a bank account number or a user identifier).",
+          "nullable": true
+        },
+        "location_id": {
+          "type": "string",
+          "description": "The location to which the bank account belongs.",
+          "nullable": true
+        },
+        "status": {
+          "$ref": "#/components/schemas/BankAccountStatus",
+          "description": "Read-only. The current verification status of this BankAccount object.\nSee [BankAccountStatus](#type-bankaccountstatus) for possible values"
+        },
+        "creditable": {
+          "type": "boolean",
+          "description": "Indicates whether it is possible for Square to send money to this bank account."
+        },
+        "debitable": {
+          "type": "boolean",
+          "description": "Indicates whether it is possible for Square to take money from this \nbank account."
+        },
+        "fingerprint": {
+          "type": "string",
+          "description": "A Square-assigned, unique identifier for the bank account based on the\naccount information. The account fingerprint can be used to compare account\nentries and determine if the they represent the same real-world bank account.",
+          "nullable": true
+        },
+        "version": {
+          "type": "integer",
+          "description": "The current version of the `BankAccount`."
+        },
+        "bank_name": {
+          "type": "string",
+          "description": "Read only. Name of actual financial institution. \nFor example \"Bank of America\".",
+          "maxLength": 100,
+          "nullable": true
+        },
+        "customer_id": {
+          "type": "string",
+          "description": "The ID of the customer who owns the bank account",
+          "readOnly": true,
+          "x-release-status": "BETA"
+        }
+      }
+    },
+    "#/components/schemas/Error": {
+      "type": "object",
+      "description": "Represents an error encountered during a request to the Connect API.\n\nSee [Handling errors](https://developer.squareup.com/docs/build-basics/handling-errors) for more information.",
+      "x-release-status": "PUBLIC",
+      "required": [
+        "category",
+        "code"
+      ],
+      "properties": {
+        "category": {
+          "$ref": "#/components/schemas/ErrorCategory",
+          "description": "The high-level category for the error.\nSee [ErrorCategory](#type-errorcategory) for possible values"
+        },
+        "code": {
+          "$ref": "#/components/schemas/ErrorCode",
+          "description": "The specific code of the error.\nSee [ErrorCode](#type-errorcode) for possible values"
+        },
+        "detail": {
+          "type": "string",
+          "description": "A human-readable description of the error for debugging purposes."
+        },
+        "field": {
+          "type": "string",
+          "description": "The name of the field provided in the original request (if any) that\nthe error pertains to."
+        }
+      }
+    }
+  }
+}

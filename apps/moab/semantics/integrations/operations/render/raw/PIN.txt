@@ -1,0 +1,11 @@
+Integration: render
+API version: REST v1 (OpenAPI info.version 1.0.0)
+Pinned: 2026-12-23
+
+Source URL: https://api-docs.render.com/reference/list-services
+SHA-256: 5eeb8e97e78b6b8d925c1716bf340a545cb08243529dd8a95083d59aad6e95cc
+Source URL: https://api-docs.render.com/reference/list-deploys
+SHA-256: 7ee1a47027ea5de8f1b7205ecdc778b757444f1bad1dbbcc613d6f3d476a946f
+
+A re-pin replaces this directory wholesale.
+Text extracts of the embedded vendor OpenAPI documents for the two GET operations.

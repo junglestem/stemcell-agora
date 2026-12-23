@@ -252,6 +252,8 @@ def _context(term, notes):
 def _alignment_vendor(alignment):
     if alignment.startswith("https://spec.edmcouncil.org/fibo/"):
         return "FIBO"
+    if alignment.startswith("https://purl.org/dc/terms/"):
+        return "Dublin Core"
     return "Schema.org"
 
 

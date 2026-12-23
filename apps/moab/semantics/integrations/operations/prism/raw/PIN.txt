@@ -1,0 +1,13 @@
+Integration: prism
+API version: Grafana alerting HTTP routes (Grafana v12.3.0 reference); InfluxDB OSS v2 /api/v2/query
+Pinned: 2026-12-23
+
+Source URL: https://raw.githubusercontent.com/grafana/grafana/v12.3.0/pkg/services/ngalert/api/tooling/spec.json
+SHA-256: 2fdd2c88208f1e8981b529d42581949ec4210341f007fd4fd9eb09c6c5912a5a
+Source URL: https://grafana.com/docs/grafana/v12.3/developer-resources/api-reference/http-api/folder/
+SHA-256: 3e5c4ebc824da18e8b4c6afd6a49f2643da4063f139a4c2fde8015a8865d6cf7
+Source URL: https://raw.githubusercontent.com/influxdata/openapi/82f330bdc60a7d15de54519cfc5fe33642f075ae/contracts/oss.yml
+SHA-256: 3ce41ed70b23bbe3a733e559571ab8a8de84f673828d4163788ee5c8d6c0be3e
+
+A re-pin replaces this directory wholesale.
+Configured hosts supply the server releases. The collector sends no server-release selector. The Influx OpenAPI spec uses /api/v2 as the server base and /query as the operation path. The Grafana extracts document the alerting routes, and grafana-folders.txt documents the lookup used to bind a folder.

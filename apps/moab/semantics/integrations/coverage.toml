@@ -1,5 +1,5 @@
 # Staged integrations this pilot does not pack. A registered poller is either a
-# prepared pack (a directory here with a wiki) or one of these rows. status is
+# prepared pack (a wiki directory here, or under its department folder) or one of these rows. status is
 # later, no_public_docs, auth_walled, or docs_too_thin.
 
 [[gap]]
@@ -8,29 +8,9 @@ status = "later"
 reason = "The cPanel UAPI reference is public. Prepare this pack by the GitHub pattern."
 
 [[gap]]
-integration = "godaddy"
-status = "later"
-reason = "The GoDaddy domains API reference is public. Prepare this pack by the GitHub pattern."
-
-[[gap]]
-integration = "homeassistant"
-status = "later"
-reason = "The Home Assistant REST API reference is public. Prepare this pack by the GitHub pattern."
-
-[[gap]]
 integration = "nodered"
 status = "later"
 reason = "The Node-RED admin API reference is public. Prepare this pack by the GitHub pattern."
-
-[[gap]]
-integration = "plaid"
-status = "later"
-reason = "The Plaid API reference is public. Prepare this pack by the GitHub pattern."
-
-[[gap]]
-integration = "porkbun"
-status = "later"
-reason = "The Porkbun API reference is public. Prepare this pack by the GitHub pattern."
 
 [[gap]]
 integration = "prism"

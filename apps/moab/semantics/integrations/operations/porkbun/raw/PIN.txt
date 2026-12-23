@@ -1,0 +1,18 @@
+Integration: porkbun
+Vendor: Porkbun
+API version: v3
+Pinned: 2026-12-23
+Source: Porkbun API v3 OpenAPI description
+Source URL: https://porkbun.com/api/json/v3/spec
+Spec title: Porkbun API v3
+Spec version: 3.149
+OpenAPI: 3.0.0
+SHA-256: 1990f596a4db9d3b513be0aaa7818879e5dbca42069e4bbe6d5c4798189b3a28
+License: not declared in the OpenAPI info object
+
+The collector calls https://api.porkbun.com/api/json/v3. A re-pin replaces this directory wholesale. One version only.
+
+Each file is a text extract of one POST the collector calls. Response examples are omitted. The domain and record objects are expanded one level. The wiki, not these files, says which of these fields the collector stages.
+
+- domain-list-all.txt — POST /domain/listAll
+- dns-retrieve.txt — POST /dns/retrieve/{domain}

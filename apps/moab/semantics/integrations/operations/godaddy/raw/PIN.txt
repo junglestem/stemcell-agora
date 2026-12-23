@@ -1,0 +1,18 @@
+Integration: godaddy
+Vendor: GoDaddy
+API version: v1
+Pinned: 2026-12-23
+Source: GoDaddy Domains API v1 OpenAPI description
+Source URL: https://developer.godaddy.com/openapi/domains-v1.json
+Spec title: GoDaddy Domains API v1
+Spec version: 1.0.0
+OpenAPI: 3.1.1
+SHA-256: 3d09fb52e7731fa57ba60daabf2ba09613310638024a61bc0e7a2f77df0fe7cd
+License: not declared in the OpenAPI info object
+
+The collector calls https://api.godaddy.com with Authorization: sso-key. It uses the v1 paths below. A re-pin replaces this directory wholesale. One version only.
+
+Each file is a text extract of one read the collector calls. Response examples are omitted. Nested objects are named, not expanded. The wiki, not these files, says which of these fields the collector stages.
+
+- list-domains.txt — GET /v1/domains
+- list-records.txt — GET /v1/domains/{domain}/records, with the pinned spec's recordGet path recorded beside it

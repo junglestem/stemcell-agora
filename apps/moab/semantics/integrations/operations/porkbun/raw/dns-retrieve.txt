@@ -1,0 +1,29 @@
+POST /dns/retrieve/{domain}
+Summary: Retrieve all DNS records
+Documentation: https://porkbun.com/api/json/v3/spec
+
+Retrieve all editable DNS records for a domain. SOA records and Porkbun default NS records are excluded. Supports both GET (with header auth) and POST (with body or header auth).
+
+The collector posts this for each domain whose notLocal flag is not set. A response code API_ACCESS_DISABLED is staged as dns_access and the zone is skipped. Any other failure fails the poll.
+
+Response 200 schema: DnsRecordsResponse
+Properties:
+- status (string)
+- cloudflare (string enum=['enabled', 'disabled']): Whether Cloudflare proxy is enabled for this domain
+- records (array of object)
+
+records[] properties:
+- id (string): Numeric record ID
+- name (string): Fully-qualified record name
+- type (string): DNS record type
+- content (string): Record value
+- ttl (string): Time to live in seconds
+- prio (string): Priority (used for MX, SRV records). Null if not applicable.
+- notes (string): Optional notes attached to the record. Null if not set.
+
+ErrorResponse properties, for the tolerated API_ACCESS_DISABLED code:
+- status (string enum=['ERROR'])
+- message (string): Human-readable description of the error
+- code (string): Machine-readable error code. Use for programmatic handling; use `message` for display. See the Error codes section in the API description for a full list.
+- account (string): On DOMAIN_NOT_FOUND, DOMAIN_NOT_REGISTERED, API_ACCESS_DISABLED and the /dns/* INVALID_DOMAIN: the username of the account the key belongs to
+- next_action (object): Present on many errors: a machine-readable remediation hint so an agent can self-correct without parsing the message. Absent when no specific action applies.

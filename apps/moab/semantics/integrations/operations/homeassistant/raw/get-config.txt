@@ -1,0 +1,57 @@
+GET /api/config
+Summary: Returns the current configuration as JSON.
+Documentation: https://github.com/home-assistant/developers.home-assistant/blob/c07cedb1ec0dcce7a936ff7608d4223c73a76934/docs/api/rest.md
+
+The collector sends Authorization: Bearer and Accept: application/json. The pinned page's example follows.
+
+Returns the current configuration as JSON.
+
+
+{
+   "components":[
+      "sensor.cpuspeed",
+      "frontend",
+      "config.core",
+      "http",
+      "map",
+      "api",
+      "sun",
+      "config",
+      "discovery",
+      "conversation",
+      "recorder",
+      "group",
+      "sensor",
+      "websocket_api",
+      "automation",
+      "config.automation",
+      "config.customize"
+   ],
+   "config_dir":"/home/ha/.homeassistant",
+   "elevation":510,
+   "latitude":45.8781529,
+   "location_name":"Home",
+   "longitude":8.458853651,
+   "time_zone":"Europe/Zurich",
+   "unit_system":{
+      "length":"km",
+      "mass":"g",
+      "temperature":"\u00b0C",
+      "volume":"L"
+   },
+   "version":"0.56.2",
+   "whitelist_external_dirs":[
+      "/home/ha/.homeassistant/www",
+      "/home/ha/.homeassistant/"
+   ]
+}
+
+
+Sample `curl` command:
+
+
+curl \
+  -H "Authorization: Bearer TOKEN" \
+  -H "Content-Type: application/json" http://localhost:8123/api/config
+
+The example includes location_name, time_zone, unit_system.length, and version. It does not include a top-level state field. The read catalog projects state from the configuration object.

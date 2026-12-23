@@ -26,7 +26,7 @@ class CapturePageTests(ConsoleBase):
         self.assertIn("Capture mode for GitHub", body)
         self.assertIn("Stewardship for GitHub", body)
         self.assertIn("Automatic. No switch recorded yet.", body)
-        self.assertIn("does not change what the collector writes", body)
+        self.assertIn("Shadow measures potential savings", body)
         self.assertIn(">Not active<", body)
         self.assertIn(">Not staged<", body)
         self.assertIn('aria-label="Mode | Off"', body)
@@ -66,6 +66,8 @@ class CapturePageTests(ConsoleBase):
         self.assertIn("Pinned by olive@acme.example.", body)
         self.assertIn("Checked the row.", body)
         self.assertIn('value="Checked the row."', body)
+        audit = self.olive_c.get(reverse("console:tenant_audit"))
+        self.assertContains(audit, "Capture mode changed from off to shadow. Checked the row.")
         self.assertIn('class="lv-badge lv-badge--warning" aria-label="Mode | Shadow"', body)
         self.assertIn('<span class="lv-badge-label">Mode</span><span class="lv-badge-value">Shadow</span>', body)
         refused = self.olive_c.post("/health/integration-health/", {

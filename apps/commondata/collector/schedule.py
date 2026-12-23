@@ -110,7 +110,7 @@ def cycle(connection, *, now, environ, registry, transport=None, sleep=None, pro
             # Recording the failure can itself fail. The other rows and the heartbeat still run.
             if log:
                 log(f"collector {row['key']} failed {type(exc).__name__}")
-    # Snapshot only. capture_mode is not read, so this does not change what a poll writes.
+    # Refresh the staged health snapshot after capture transactions finish.
     try:
         refresh_capture_stats(connection, now)
     except Exception as exc:
@@ -221,7 +221,13 @@ def _attempt(connection, row, *, now, environ, registry, transport, sleep, probe
     try:
         with transaction.atomic(using=connection.alias):
             with connection.cursor() as cursor:
-                staged = stage_records(cursor, row, outcome.records, now) if outcome.records else 0
+                complete_datasets = getattr(outcome, "complete_datasets", ())
+                staged = stage_records(
+                    cursor, row, outcome.records, now,
+                    complete=(not failed and not getattr(outcome, "partial", False)
+                              and getattr(outcome, "resume_after", None) is None),
+                    complete_datasets=complete_datasets,
+                ) if outcome.records or complete_datasets else 0
                 _finish_cursor(
                     cursor, row, run_id, now,
                     outcome="failed" if failed else "settled",

@@ -64,7 +64,7 @@ def poll(credentials, settings, *, now, timeout, state_cursor, http, sleep=None,
             raise PollError("invalid_response")
         deploy_id = deploy.get("id") or record.source_record
         records.append(_owned(DEPLOY_DATASET, f"{record.source_record}:{deploy_id}", deploy, owner))
-    return Outcome(records)
+    return Outcome(records, complete_datasets=(SERVICE_DATASET,))
 
 
 def _owned(dataset, source, payload, owner):
@@ -73,4 +73,4 @@ def _owned(dataset, source, payload, owner):
         found = payload.get("ownerId")
         if found not in (None, "") and str(found) != owner:
             raise PollError("conflicting_scope")
-    return Record(dataset, source, payload, scope={"account": owner})
+    return Record(dataset, source, payload, scope={"account": owner}, snapshot=dataset == SERVICE_DATASET)

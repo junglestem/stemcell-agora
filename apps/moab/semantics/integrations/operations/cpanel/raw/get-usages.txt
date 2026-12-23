@@ -1,0 +1,21 @@
+GET /ResourceUsage/get_usages
+Summary: Return resource usage and custom statistics
+Operation: ResourceUsage-get_usages
+Documentation: https://api.docs.cpanel.net/specifications/cpanel.openapi/resource-usage-and-statistics/resourceusage-get_usages.md
+Spec version: 11.140.0.0
+Readonly: true
+
+This function retrieves resource usage and custom statistics for a cPanel user account.
+
+Response 200, application/json:
+Schema: result.data, an array of usage objects
+Properties:
+- id (string): The resource's reference name. The pinned list includes disk_usage, filesusage (only when WHM shows file usage in the stats bar), cachedmysqldiskusage, cachedpostgresdiskusage (only when PostgreSQL is enabled), bandwidth, addon_domains, subdomains, aliases, email_accounts, mailing_lists (only when Mailman is enabled), autoresponders, forwarders, email_filters, ftp_accounts (only when FTP accounts exist), mysql_databases (only when MySQL is enabled), and postgresql_databases. Certain id values may not appear, based on the server's current profile. Example: mysql_databases
+- usage (integer): The resource's current usage value. Example: 0
+- maximum (integer, null): The resource's maximum usage value. Null means an unlimited quota. Example: 15
+- description (string): The resource's UI display name. Example: MySQL Databases
+- error (string, null): An error message, if applicable.
+- formatter (string, null): The resource's defined output format: format_bytes, format_bytes_per_second, percent, or null when no format is defined. Third-party modules return their own formatter.
+- url (string): The resource's link to its interface, when one applies. Example: sql/index.html
+
+The collector calls this operation with no parameters. It stages every object in the array, including email and database rows.

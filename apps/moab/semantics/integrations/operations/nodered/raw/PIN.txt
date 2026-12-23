@@ -1,0 +1,26 @@
+Integration: nodered
+Vendor: Node-RED
+API version: Admin HTTP API. GET /flows sends Node-RED-API-Version v2 (the header exists since 0.15.0 and defaults to v1 when omitted). GET /settings, GET /flows/state, and GET /diagnostics send no API-version header.
+Pinned: 2026-12-23
+Source: Node-RED admin API method pages
+Source commit: 3ed52da7f38111b7fba23f7f837ed5092f2a27f9
+Source commit date: 2026-12-22T23:52:23Z
+Repository: https://github.com/node-red/node-red.github.io
+License: the node-red.github.io repository does not declare an SPDX license
+
+The collector reads the configured Node-RED URL over HTTPS. It exchanges the password for a bearer token and does not stage the token. A re-pin replaces this directory wholesale. One version only.
+
+Each file is the text of one GET the collector calls, from that commit, plus one sentence on what this collector stages. The SHA-256 is of the markdown source, not of the sentence added here. The wiki, not these files, says which fields the read catalog projects.
+
+- settings.txt — GET /settings
+  SHA-256: b16d24ae64a6748aef29893d45a728ace76e6794ca2a8a2e832c597430ad2ac3
+  https://github.com/node-red/node-red.github.io/blob/3ed52da7f38111b7fba23f7f837ed5092f2a27f9/src/content/docs/docs/api/admin/methods/get/settings/index.md
+- flows.txt — GET /flows
+  SHA-256: 689288a91fe517171b943fee8149acc85751784f426cc2485656d9ad153a94f0
+  https://github.com/node-red/node-red.github.io/blob/3ed52da7f38111b7fba23f7f837ed5092f2a27f9/src/content/docs/docs/api/admin/methods/get/flows/index.md
+- flows-state.txt — GET /flows/state
+  SHA-256: 22e533d80dd157b6843a8cb7443de6ad19cc040ebffaea5b64d35ade32cfcc56
+  https://github.com/node-red/node-red.github.io/blob/3ed52da7f38111b7fba23f7f837ed5092f2a27f9/src/content/docs/docs/api/admin/methods/get/flows/state/index.md
+- diagnostics.txt — GET /diagnostics
+  SHA-256: 06e86b75e53338de16d6dac8fb7dd5541fcf1d494320b2a7e0f3d076ffeb7a19
+  https://github.com/node-red/node-red.github.io/blob/3ed52da7f38111b7fba23f7f837ed5092f2a27f9/src/content/docs/docs/api/admin/methods/get/diagnostics/index.md

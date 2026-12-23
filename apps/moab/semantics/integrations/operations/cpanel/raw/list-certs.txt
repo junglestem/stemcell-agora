@@ -1,0 +1,22 @@
+GET /SSL/list_certs
+Summary: Return all SSL certificates
+Operation: SSL-list_certs
+Documentation: https://api.docs.cpanel.net/specifications/cpanel.openapi/cpanel-account-ssl-management/ssl-list_certs.md
+Spec version: 11.140.0.0
+Readonly: true
+
+This function lists an account's certificates. When the Calendars and Contacts, Receive Mail, Web Disk, Webmail, and Web Server roles are disabled, the system disables this function.
+
+Response 200, application/json:
+Schema: result.data, an array of certificate objects
+Properties the read model uses:
+- id (string): The certificate's ID.
+- domain_is_configured (integer): Whether the certificate is installed on the account. 1 means installed. 0 means not installed. Enum: 1, 0.
+- domains (array): A list of domains that the certificate covers.
+- issuer.commonName (string): The issuer's name. Example: example.com
+- issuer.organizationName (string): The certificate's organization. Example: Organization
+- not_after (integer): The certificate's expiration date. Example: 1601467200
+
+Other properties on the same object, not expanded here: created, ecdsa_curve_name, ecdsa_public, friendly_name, is_self_signed, issuer_text, key_algorithm, modulus, modulus_length, not_before, serial, signature_algorithm, subject.commonName, subject_text, validation_type.
+
+The collector calls this operation with no parameters. It stages every object in the array, including a certificate that is stored and not installed.

@@ -34,6 +34,9 @@ from apps.moab.model_registry import registered_specs
 
 SHOW_DATA = "Show data"
 REPEATS = 3
+# Allow several provider timeouts between completed generations. The command
+# holds the advisory lock throughout the battery.
+PROGRESS_LEASE = "5 minutes"
 # One specific ask per integration, beside the recertification "Show data".
 SPECIFIC = {
     "analytics": "Show sessions and users by day",
@@ -53,6 +56,7 @@ SPECIFIC = {
     "websites": "Show each site's verdict and TLS state",
 }
 REASON_TEXT = {
+    "running": "Auto-tune is running.",
     "composer_not_configured": "The composer is not configured, so this tune has not run.",
     "staged_reads_unavailable": "Staged reads are not available to this process, so this tune has not run.",
     "no_owner": "This deployment has no owner, so this tune has not run.",
@@ -204,7 +208,9 @@ def run_queued(connection, *, log=None):
     blocker = _blocker()
     if blocker:
         for key in due:
-            _write_pending(connection, key, blocker)
+            claimed = _claim(connection, key)
+            if claimed is not None:
+                _write_pending(connection, key, blocker, claimed[0])
         if log:
             log(f"model bakeoff waiting {blocker}")
         return None
@@ -243,14 +249,22 @@ def _claim(connection, key):
     replace. A later save or a later Auto-tune moves those numbers, and this
     run's completion no longer matches.
     """
+    document = score_document([], unavailable=True, reason="running", specs=())
     with connection.cursor() as cursor:
         cursor.execute("""
             UPDATE public.collector_integration
-            SET tune_due_at = now() + interval '30 minutes'
+            SET tune_due_at = clock_timestamp() + %s::interval,
+                bakeoff = CASE
+                    WHEN tune_due_at IS NULL THEN '{}'::jsonb
+                    WHEN bakeoff->>'reason' = 'running' THEN
+                        jsonb_build_object('interruption', (bakeoff - 'interruption')
+                            || '{"reason": "interrupted"}'::jsonb)
+                    ELSE jsonb_strip_nulls(jsonb_build_object('interruption', bakeoff->'interruption'))
+                END || %s
             WHERE integration_key = %s AND tune_state = 'tuning'
               AND (tune_due_at IS NULL OR tune_due_at <= now())
             RETURNING tune_generation, tune_clear_generation
-        """, (key,))
+        """, (PROGRESS_LEASE, Jsonb(document), key))
         return cursor.fetchone()
 
 
@@ -274,27 +288,22 @@ def _blocker():
     return None
 
 
-def _write_pending(connection, key, reason, generation=None):
-    document = {
-        "status": "pending", "reason": reason, "at": timezone.now().isoformat(),
-        "repeats": REPEATS, "applied": False, "winner": None, "rationale": "",
-        "candidates": [], "runs": [],
-    }
+def _write_pending(connection, key, reason, generation):
     with connection.cursor() as cursor:
-        if generation is None:
-            cursor.execute("""
-                UPDATE public.collector_integration
-                SET bakeoff = %s, tune_due_at = now() + interval '15 minutes'
-                WHERE integration_key = %s AND tune_state = 'tuning'
-            """, (Jsonb(document), key))
-        else:
-            # A failure of the claimed request must not push a newer Auto-tune out.
-            cursor.execute("""
-                UPDATE public.collector_integration
-                SET bakeoff = %s, tune_due_at = now() + interval '15 minutes'
-                WHERE integration_key = %s AND tune_state = 'tuning'
-                  AND tune_generation = %s
-            """, (Jsonb(document), key, generation))
+        cursor.execute("""
+            UPDATE public.collector_integration
+            SET bakeoff = bakeoff || %s, tune_due_at = clock_timestamp() + interval '15 minutes'
+            WHERE integration_key = %s AND tune_state = 'tuning' AND tune_generation = %s
+        """, (Jsonb({"reason": reason, "at": timezone.now().isoformat()}), key, generation))
+
+
+def _write_progress(connection, key, generation, document):
+    with connection.cursor() as cursor:
+        cursor.execute("""
+            UPDATE public.collector_integration
+            SET bakeoff = bakeoff || %s, tune_due_at = clock_timestamp() + %s::interval
+            WHERE integration_key = %s AND tune_state = 'tuning' AND tune_generation = %s
+        """, (Jsonb(document), PROGRESS_LEASE, key, generation))
 
 
 def _run_one(connection, key, generation, clear_generation):
@@ -310,6 +319,8 @@ def _run_one(connection, key, generation, clear_generation):
                 run = _one_run(key, scope, policy, spec.id, question, repeat)
                 runs.append(run)
                 unavailable = unavailable or run["unavailable"]
+                progress = score_document(runs, unavailable=True, reason="running", specs=specs)
+                _write_progress(connection, key, generation, progress)
     document = score_document(runs, unavailable=unavailable, specs=specs)
     with transaction.atomic(using=connection.alias), connection.cursor() as cursor:
         if document["applied"]:
@@ -334,7 +345,7 @@ def _run_one(connection, key, generation, clear_generation):
                     tune_state = 'tuned',
                     tuned_at = now(),
                     tune_due_at = NULL,
-                    bakeoff = %s
+                    bakeoff = bakeoff || %s
                 WHERE integration_key = %s
                   AND tune_state = 'tuning'
                   AND tune_generation = %s
@@ -345,7 +356,7 @@ def _run_one(connection, key, generation, clear_generation):
             # A newer Auto-tune keeps its own due time.
             cursor.execute("""
                 UPDATE public.collector_integration
-                SET bakeoff = %s, tune_due_at = now() + interval '15 minutes'
+                SET bakeoff = bakeoff || %s, tune_due_at = now() + interval '15 minutes'
                 WHERE integration_key = %s
                   AND tune_state = 'tuning'
                   AND tune_generation = %s

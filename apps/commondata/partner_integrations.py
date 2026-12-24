@@ -207,6 +207,7 @@ def change_partner(*, actor, node, key, action, data):
             cursor.execute("""
                 UPDATE public.collector_integration
                 SET tune_state = 'tuning', tune_due_at = NULL,
+                    bakeoff = CASE WHEN bakeoff->>'reason' = 'running' THEN NULL ELSE bakeoff END,
                     tune_generation = tune_generation + 1,
                     tune_clear_generation = override_generation
                 WHERE integration_key = %s

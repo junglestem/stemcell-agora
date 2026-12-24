@@ -180,6 +180,31 @@ class PartnerIntegrationTests(TestCase):
         self.assertIn('aria-label="API | 900s |', card)
         self.assertNotIn('aria-label="API | 300s |', card)
 
+        # Stored cadence and the keeper window are both 900s, and the aligned
+        # beat is the cadence. effective_cadence collapses to one 300s beat, and
+        # the 900s gap is too long to replace that beat. The list still follows
+        # the stored cadence. The detail beat keeps the collapsed keeper value.
+        with connection.cursor() as cursor:
+            cursor.execute("""
+                UPDATE collector_integration
+                SET cadence_seconds = 900, aligned_beat_seconds = 900, cadence_mode = 'auto'
+                WHERE integration_key = 'github'
+            """)
+            cursor.execute("""
+                UPDATE collector_state
+                SET last_fire_mark = %s, due_at = %s, last_success_at = %s,
+                    consecutive_failures = 0, partial_retries = 0, throttle_streak = 0,
+                    waiting_for_reset = false
+                WHERE integration_key = 'github'
+            """, (now, now + timedelta(seconds=900), now))
+        value, fragment = shown()
+        self.assertEqual(value, "900s")
+        html = fragment.content.decode()
+        card = html[html.index('id="github"'):html.index("</article>", html.index('id="github"'))]
+        self.assertIn('aria-label="API | 900s |', card)
+        self.assertNotIn('aria-label="API | 300s |', card)
+        self.assertContains(self.client.get(self.detail("github")), 'aria-label="Beat | 300s"')
+
     def test_server_wait_replaces_cadence_on_list_and_detail(self):
         call_command("seed_collector_config", org_node_id=self.world.acme_root.pk, stdout=StringIO())
         now = utcnow()
@@ -923,10 +948,10 @@ class CadenceRefreshBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
                         cursor.execute(
                             """
                             UPDATE collector_integration
-                            SET cadence_seconds = %s, aligned_beat_seconds = 1, cadence_mode = 'auto'
+                            SET cadence_seconds = %s, aligned_beat_seconds = %s, cadence_mode = 'auto'
                             WHERE integration_key = 'github'
                             """,
-                            (seconds,),
+                            (seconds, seconds),
                         )
                 except Exception as exc:
                     holder["error"] = exc

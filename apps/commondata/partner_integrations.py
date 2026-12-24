@@ -122,8 +122,11 @@ def partner_catalog(*, actor, node, selected=None):
             tune_state = tune_state or "never"
             resolved = resolve_model(override, tuned, default_model)
             bakeoff_document = _document(bakeoff) if bakeoff else None
-            # The keeper interval sizes freshness and the detail beat. A pre-step
-            # gap in that interval must not replace the tuned cadence on the list.
+            # The keeper interval sizes freshness and the detail beat. The list
+            # prints the stored cadence. effective_cadence collapses to one beat
+            # when aligned_beat_seconds is at least that cadence, and a matching
+            # 900s keeper gap is then rejected as longer than one beat plus the
+            # beat. That is how a 900s/900s row still rendered 300s.
             if key in coverage:
                 api, _, _, keeper = coverage[key]
             else:
@@ -138,7 +141,7 @@ def partner_catalog(*, actor, node, selected=None):
                 "beat": beat_badge(cadence_mode, keeper, remaining=remaining),
                 "refresh_beat": beat,
                 "list_badge": cadence_status_badge(
-                    api, seconds if key in current else None, cadence_mode, remaining=remaining,
+                    api, int(cadence_seconds) if key in current else None, cadence_mode, remaining=remaining,
                 ),
                 "model": selection_appearance(override, tuned, default_model, specs),
                 "model_id": resolved if resolved in known_models else "",

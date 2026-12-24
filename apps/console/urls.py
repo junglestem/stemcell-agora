@@ -81,6 +81,7 @@ urlpatterns = [
     path("health/collector-state/", views.collector_state, name="collector_state"),
     path("configure/automations/workflows/", views.placeholder, {"title": "Workflows", "visibility": "operator"}, name="workflows"),
     path("configure/automations/rules/", views.placeholder, {"title": "Rules", "visibility": "operator"}, name="rules"),
+    path("configure/models/", views.composer_models, name="composer_models"),
     path("configure/partner-integrations/", views.partner_integrations, name="partner_integrations"),
     path("configure/partner-integrations/<slug:key>/", views.partner_integration_detail,
          name="partner_integration_detail"),

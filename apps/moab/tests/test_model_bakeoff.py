@@ -24,7 +24,9 @@ from apps.moab.composer_client import Completion, ProviderError
 from apps.moab.model_bakeoff import (
     SHOW_DATA, _blocker, decide, questions_for, rationale, reason_text, run_queued, score_document,
 )
-from apps.moab.model_registry import BY_ID, CANDIDATES, backfill_initial_tunes, resolve_model
+from apps.moab.model_registry import (
+    BADGE_MUTED, BY_ID, CANDIDATES, PALETTE, backfill_initial_tunes, resolve_model,
+)
 from apps.moab.read_models import staged
 from apps.moab.tests.test_recertify import ENRICHED, _github_records, _stage
 from config.testkit import RealCommitTestCase, World
@@ -162,24 +164,33 @@ class ModelScoreTests(SimpleTestCase):
             self.assertNotEqual(specific, SHOW_DATA)
 
     def test_model_colors_stay_off_the_health_hues(self):
-        for spec in CANDIDATES:
-            for color in (spec.light_fill, spec.light_ink, spec.dark_fill, spec.dark_ink):
+        self.assertEqual(
+            [spec.pair() for spec in CANDIDATES],
+            [PALETTE[0], PALETTE[1]],
+        )
+        for pair in PALETTE:
+            for color in pair:
                 for banned in (25, 85, 150):
                     gap = _hue_gap(color, banned)
                     if gap is None:
                         continue
-                    self.assertGreater(gap, 20, f"{spec.id} {color} near hue {banned}")
-            light_fill, light_ink = _parse_hex(spec.light_fill), _parse_hex(spec.light_ink)
-            dark_fill, dark_ink = _parse_hex(spec.dark_fill), _parse_hex(spec.dark_ink)
+                    self.assertGreater(gap, 20, f"{pair} {color} near hue {banned}")
+            light_fill, light_ink, dark_fill, dark_ink = (_parse_hex(color) for color in pair)
             self.assertGreaterEqual(contrast(light_ink, light_fill), 4.5)
             self.assertGreaterEqual(contrast(dark_ink, dark_fill), 4.5)
             self.assertGreaterEqual(contrast(_parse_hex("#181819"), light_fill), 4.5)
             self.assertGreaterEqual(contrast(_parse_hex("#f8f6f0"), dark_fill), 4.5)
+            for light_muted, dark_muted in BADGE_MUTED:
+                self.assertGreaterEqual(contrast(_parse_hex(light_muted), light_fill), 4.5, pair)
+                self.assertGreaterEqual(contrast(_parse_hex(dark_muted), dark_fill), 4.5, pair)
 
     def test_tune_writes_belong_to_agora_app(self):
         grants = relation_grants("collector_integration")
         self.assertEqual(grants["agora_app"], set(DML))
         self.assertEqual(grants["agora_collector"], {"SELECT"})
+        registry = relation_grants("composer_model")
+        self.assertEqual(registry["agora_app"], set(DML))
+        self.assertNotIn("agora_collector", registry)
 
 
 class BakeoffLoopTests(SimpleTestCase):

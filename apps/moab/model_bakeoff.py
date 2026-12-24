@@ -29,7 +29,7 @@ from apps.access import services as access
 from apps.moab import composer_client as composer
 from apps.moab import integrations, smart_board
 from apps.moab.document_views import scope_for
-from apps.moab.model_registry import BY_ID, CANDIDATES
+from apps.moab.model_registry import registered_specs
 
 SHOW_DATA = "Show data"
 REPEATS = 3
@@ -101,13 +101,14 @@ def rationale(candidates):
     return f"{label} wins the remaining tie on model id."
 
 
-def summarize(runs):
+def summarize(runs, specs=None):
     """Totals per candidate. ``runs`` are one battery, possibly incomplete."""
+    specs = tuple(specs) if specs is not None else registered_specs()
     by_model = {}
     for run in runs:
         by_model.setdefault(run["model"], []).append(run)
     summaries = []
-    for spec in CANDIDATES:
+    for spec in specs:
         group = by_model.get(spec.id, [])
         questions = {}
         for run in group:
@@ -137,7 +138,7 @@ def _owner_alias_ready():
     return bool(engine) and not engine.endswith("dummy")
 
 
-def score_document(runs, *, unavailable, reason=""):
+def score_document(runs, *, unavailable, reason="", specs=None):
     """The inspectable bakeoff record.
 
     A winner is applied only when every run finished and some candidate recorded
@@ -145,7 +146,9 @@ def score_document(runs, *, unavailable, reason=""):
     the onboarding gate. A nonempty candidate list is not that pass: the list
     is filled even when every run refuses.
     """
-    candidates = summarize(runs)
+    specs = tuple(specs) if specs is not None else registered_specs()
+    candidates = summarize(runs, specs)
+    labels = {spec.id: spec.label for spec in specs}
     any_pass = any(item["passes"] > 0 for item in candidates)
     applied = not unavailable and any_pass
     if applied:
@@ -167,7 +170,7 @@ def score_document(runs, *, unavailable, reason=""):
         "runs": [
             {
                 "model": run["model"],
-                "label": BY_ID[run["model"]].label,
+                "label": labels.get(run["model"], run["model"]),
                 "question": run["question"],
                 "repeat": run["repeat"],
                 "passed": run["passed"],
@@ -296,15 +299,16 @@ def _run_one(connection, key, generation, clear_generation):
     owner = access.deployment_owner()
     scope = scope_for(owner)
     policy = smart_board.generation_policy(owner, assisted=True)
+    specs = registered_specs()
     runs = []
     unavailable = False
-    for spec in CANDIDATES:
+    for spec in specs:
         for question in questions_for(key):
             for repeat in range(1, REPEATS + 1):
                 run = _one_run(key, scope, policy, spec.id, question, repeat)
                 runs.append(run)
                 unavailable = unavailable or run["unavailable"]
-    document = score_document(runs, unavailable=unavailable)
+    document = score_document(runs, unavailable=unavailable, specs=specs)
     with connection.cursor() as cursor:
         if document["applied"]:
             # The winner is stored either way. The override is cleared only when

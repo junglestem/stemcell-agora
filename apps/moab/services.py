@@ -9,6 +9,7 @@ from .model_registry import (
     TUNE_LABELS,
     backfill_initial_tunes,
     choices,
+    registered_specs,
     resolve_model,
     selection_appearance,
 )

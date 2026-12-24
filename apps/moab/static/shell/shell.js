@@ -189,6 +189,9 @@
   // Expand and Close are bare glyphs (the shell's plain-glyph rule). Fullscreen is the browser's,
   // so Escape leaves it. A pinned view's present mode is the kiosk: the same stage, the composer
   // subtracted, and — once the board has more than one page — the existing switch to rotate them.
+  // A playlist member still enters that fullscreen. The shell is the fullscreen element, so the
+  // reserved dock (and the glyph in it) stays inside the fullscreen subtree and the board ends above it.
+  let shellFullscreen = false;
   const ROTATE_MS = 20000;
   const EXPAND_PATH = "M8 3H5a2 2 0 0 0-2 2v3M21 8V5a2 2 0 0 0-2-2h-3M16 21h3a2 2 0 0 0 2-2v-3M3 16v3a2 2 0 0 0 2 2h3";
 
@@ -221,9 +224,22 @@
   function syncKiosk() {
     const stage = presentedStage();
     document.body.classList.toggle("board-kiosk", Boolean(stage && stage.hasAttribute("data-kiosk")));
+    window.MoabRotation?.sync?.();
   }
 
   function presentStage(stage) {
+    const member = stage.hasAttribute("data-kiosk") && window.MoabRotation?.currentViewInPlaylist?.();
+    if (member) {
+      // Present the shell, not the stage. The dock is outside the stage, and fullscreening the
+      // stage would hide the glyph. board-stage-present keeps the board clear of that dock.
+      const shell = document.querySelector(".app-frame");
+      stage.classList.add("board-stage-present");
+      syncKiosk();
+      const request = shell && typeof shell.requestFullscreen === "function" ? shell.requestFullscreen() : null;
+      if (request && typeof request.catch === "function") request.catch(() => { shellFullscreen = false; syncKiosk(); });
+      return;
+    }
+    shellFullscreen = false;
     const request = typeof stage.requestFullscreen === "function" ? stage.requestFullscreen() : null;
     if (request && typeof request.catch === "function") request.catch(() => { stage.classList.add("board-stage-present"); syncKiosk(); });
     else { stage.classList.add("board-stage-present"); syncKiosk(); }
@@ -231,9 +247,14 @@
 
   function dismissStage(stage) {
     stage.classList.remove("board-stage-present");
-    if (document.fullscreenElement === stage && document.exitFullscreen) document.exitFullscreen();
-    syncKiosk();
+    const full = document.fullscreenElement;
+    shellFullscreen = false;
+    if (full && document.exitFullscreen && full.contains(stage)) {
+      const leaving = document.exitFullscreen();
+      if (leaving && typeof leaving.catch === "function") leaving.catch(() => {});
+    }
     window.MoabRotation?.interrupt?.();
+    syncKiosk();
   }
 
   function releaseStages(root) {
@@ -598,7 +619,10 @@
     // The applied template ends here even when the board is already hidden (clear, a pin, a source change).
     delete pinnedResult.dataset.template;
     document.getElementById("template-views")?.querySelector("[aria-current]")?.removeAttribute("aria-current");
-    if (pinnedResult.hidden) return;
+    if (pinnedResult.hidden) {
+      window.MoabRotation?.sync?.();
+      return;
+    }
     if (!keepEpoch) pinEpoch += 1;
     $("pinned-views").querySelector("[aria-current]")?.removeAttribute("aria-current");
     releaseStages(pinnedResult);
@@ -608,6 +632,7 @@
     pinnedResult.hidden = true;
     delete pinnedResult.dataset.pin;
     delete pinnedResult.dataset.template;
+    window.MoabRotation?.sync?.();
   }
 
   // A rotation open leaves the presented board mounted until its own response is ready.
@@ -641,6 +666,7 @@
       $("pinned-views").querySelector(`.view[data-key="${id}"] .view-label`)?.setAttribute("aria-current", "true");
       pinnedResult.hidden = false;
       window.MoabPins.share(id, heading);
+      window.MoabRotation?.sync?.();
     };
     if (!open.held) {
       show();
@@ -736,6 +762,7 @@
       const current = document.querySelector(`#template-views .view[data-key="${id}"] .view-label`);
       if (current) current.setAttribute("aria-current", "true");
       pinnedResult.hidden = false;
+      window.MoabRotation?.sync?.();
     };
     if (!open.held) {
       show();
@@ -941,12 +968,29 @@
     persistContext();
   });
   input.addEventListener("input", () => { historyPosition = null; });
-  document.addEventListener("fullscreenchange", syncKiosk);
-  document.addEventListener("keydown", (event) => {
-    if (event.key === "Escape" && !document.fullscreenElement) {
+  document.addEventListener("fullscreenchange", () => {
+    const full = document.fullscreenElement;
+    if (full && full.classList.contains("app-frame")) shellFullscreen = true;
+    else if (!full && shellFullscreen) {
+      shellFullscreen = false;
       const stage = document.querySelector(".board-stage.board-stage-present");
-      if (stage) { event.preventDefault(); dismissStage(stage); }
-      return;
+      if (stage) { dismissStage(stage); return; }
+    }
+    syncKiosk();
+  });
+  document.addEventListener("keydown", (event) => {
+    if (event.key === "Escape") {
+      const full = document.fullscreenElement;
+      const stage = document.querySelector(".board-stage.board-stage-present");
+      // A stage that is itself fullscreen is the browser's (Escape leaves it). Shell fullscreen
+      // and the CSS present fallback both carry board-stage-present, and Escape leaves those here
+      // so the reserved dock does not stay presented after the browser chrome returns.
+      if (stage && (!full || full.classList.contains("app-frame"))) {
+        event.preventDefault();
+        dismissStage(stage);
+        return;
+      }
+      if (!full) return;
     }
     // Plain arrows already move through the question box (history and context). They turn a
     // board's pages only while the board itself has focus, and never while an input does.

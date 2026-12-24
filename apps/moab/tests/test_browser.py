@@ -2496,6 +2496,9 @@ class ShellBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
         beta = Pin.objects.create(
             owner_sub=str(world.olive.pk), kind=Pin.INTEGRATION, title="Beta", spec_key="beta", question="Beta",
         )
+        gamma = Pin.objects.create(
+            owner_sub=str(world.olive.pk), kind=Pin.INTEGRATION, title="Gamma", spec_key="gamma", question="Gamma",
+        )
         self.client.force_login(world.olive)
         session = self.client.cookies[settings.SESSION_COOKIE_NAME]
         board = {
@@ -2516,7 +2519,7 @@ class ShellBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
                 "source": {"mode": "live", "state": "ok", "outcome": "matched"},
             }},
         }
-        hits = {"alpha": 0, "beta": 0}
+        hits = {"alpha": 0, "beta": 0, "gamma": 0}
 
         def fulfill(route):
             if route.request.method != "GET":
@@ -2526,15 +2529,26 @@ class ShellBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
                 hits["beta"] += 1
                 if hits["beta"] == 1:
                     return route.fulfill(status=500, json={"error": "down"})
+            elif path.endswith(f"/{gamma.pk}"):
+                hits["gamma"] += 1
             else:
                 hits["alpha"] += 1
             return route.fulfill(json=board)
+
+        PLAY_PATH = "M8 5v14l11-7z"
+        PAUSE_PATH = "M6 5h4v14H6zm8 0h4v14h-4z"
+
+        def assert_same_box(actual, expected, label):
+            self.assertIsNotNone(actual, label)
+            for key in ("x", "y", "width", "height"):
+                self.assertAlmostEqual(actual[key], expected[key], delta=0.5, msg=f"{label}:{key}")
 
         with sync_playwright() as playwright:
             browser = playwright.chromium.launch(executable_path=which("google-chrome"), args=["--no-sandbox"])
             page = browser.new_page(viewport={"width": 1280, "height": 800})
             page.context.add_cookies([{"name": session.key, "value": session.value, "url": self.live_server_url}])
             page.route("**/pinned-views/pins/**", fulfill)
+            page.route("**/ask/query", lambda route: route.fulfill(json=board))
             page.goto(f"{self.live_server_url}/monitor/analytics/")
             expect(page.locator("#rotation-player")).to_be_hidden()
 
@@ -2550,13 +2564,165 @@ class ShellBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
             scope.locator("#rotation-seconds").fill("2")
             scope.locator("#rotation-seconds").blur()
             scope.get_by_role("button", name="Close scope").click()
-            expect(page.get_by_role("button", name="Play", exact=True)).to_be_visible()
 
+            toggle = page.locator("#rotation-toggle")
+            expect(toggle).to_be_visible()
+            expect(toggle).to_have_text("")
+            expect(toggle).to_have_attribute("aria-label", "Play")
+            expect(toggle.locator("svg")).to_have_count(1)
+            expect(toggle.locator("svg path")).to_have_attribute("d", PLAY_PATH)
+            expect(toggle).to_have_css("border-top-width", "0px")
+            expect(toggle).to_have_css("background-color", "rgba(0, 0, 0, 0)")
+            expect(page.locator(".ask-row > #clear-board + #rotation-player > #rotation-toggle")).to_have_count(1)
+
+            clear_box = page.locator("#clear-board").bounding_box()
+            chat_box = toggle.bounding_box()
+            self.assertEqual(chat_box["width"], chat_box["height"])
+            self.assertGreaterEqual(chat_box["x"], clear_box["x"] + clear_box["width"])
+            self.assertAlmostEqual(
+                chat_box["y"] + chat_box["height"] / 2,
+                clear_box["y"] + clear_box["height"] / 2,
+                delta=1,
+            )
+
+            # Chat view always shows the button while the playlist is non-empty, regardless of chat board.
+            page.locator("#question").fill("Sales summary")
+            page.locator("#question").press("Enter")
+            expect(page.locator("#thread .moab-board")).to_be_visible()
+            expect(toggle).to_be_visible()
+            assert_same_box(toggle.bounding_box(), chat_box, "chat-with-board")
+
+            # A displayed view NOT in the playlist hides the button, both inline and fullscreen.
+            page.locator("#open-scope").click()
+            if pins.get_attribute("open") is None:
+                pins.locator("summary").click()
+            scope.locator("#pinned-views").get_by_role("button", name="Gamma", exact=True).click()
+            expect(page.locator("#pinned-result > h2")).to_have_text("Gamma")
+            expect(page.locator("#pinned-result .moab-board")).to_be_visible()
+            expect(page.locator("#rotation-player")).to_be_hidden()
+            page.locator("#pinned-result").get_by_role("button", name="Present full screen").click()
+            expect(page.locator("body")).to_have_class(re.compile(r"board-kiosk"))
+            expect(page.locator("#rotation-player")).to_be_hidden()
+            expect(page.locator("#dock")).to_be_hidden()
+            page.locator("#pinned-result .board-close").click()
+            expect(page.locator("#rotation-player")).to_be_hidden()
+
+            # Returning to the chat view restores the button at the exact same x/y.
+            page.locator("#clear-board").click()
+            expect(page.locator("#pinned-result")).to_be_hidden()
+            expect(toggle).to_be_visible()
+            assert_same_box(toggle.bounding_box(), chat_box, "chat-after-clear")
+
+            # A displayed view IN the playlist shows the button inline AND in fullscreen at the exact same x/y.
+            page.locator("#open-scope").click()
+            if pins.get_attribute("open") is None:
+                pins.locator("summary").click()
+            scope.locator("#pinned-views").get_by_role("button", name="Alpha", exact=True).click()
             title = page.locator("#pinned-result > h2")
+            expect(title).to_have_text("Alpha")
+            expect(page.locator("#pinned-result .moab-board")).to_be_visible()
+            expect(toggle).to_be_visible()
+            assert_same_box(toggle.bounding_box(), chat_box, "inline-playlist-view")
+
+            def present_member():
+                page.locator("#pinned-result").get_by_role("button", name="Present full screen").click()
+
+            def assert_native_member_fullscreen(label):
+                page.wait_for_function("""() => {
+                    const full = document.fullscreenElement;
+                    const dock = document.getElementById("dock");
+                    const control = document.getElementById("rotation-toggle");
+                    const stage = document.querySelector("#pinned-result .board-stage.board-stage-present");
+                    const board = stage && stage.querySelector(".moab-board");
+                    if (!full || !full.classList.contains("app-frame") || !dock || !control || !board) return false;
+                    if (!full.contains(dock) || !full.contains(control) || !full.contains(stage)) return false;
+                    const boardBox = board.getBoundingClientRect();
+                    const dockBox = dock.getBoundingClientRect();
+                    const controlBox = control.getBoundingClientRect();
+                    return boardBox.width > 0 && boardBox.height > 0
+                        && dockBox.top >= boardBox.bottom - 1
+                        && controlBox.width > 0 && controlBox.height > 0
+                        && controlBox.top >= dockBox.top - 1
+                        && controlBox.bottom <= dockBox.bottom + 1
+                        && controlBox.right <= dockBox.right + 1
+                        && controlBox.left >= dockBox.left - 1;
+                }""")
+                expect(page.locator("body")).to_have_class(re.compile(r"board-kiosk"))
+                expect(page.locator("body")).to_have_class(re.compile(r"board-player"))
+                expect(toggle).to_be_visible()
+                assert_same_box(toggle.bounding_box(), chat_box, label)
+                clear = page.locator("#clear-board")
+                clear_now = clear.bounding_box()
+                glyph = toggle.bounding_box()
+                self.assertGreaterEqual(glyph["x"], clear_now["x"] + clear_now["width"] - 1)
+                self.assertAlmostEqual(
+                    glyph["y"] + glyph["height"] / 2,
+                    clear_now["y"] + clear_now["height"] / 2,
+                    delta=1,
+                )
+
+            def assert_left_fullscreen():
+                page.wait_for_function(
+                    "() => !document.fullscreenElement && !document.querySelector('.board-stage-present')"
+                )
+                expect(page.locator("body")).not_to_have_class(re.compile(r"board-player"))
+
+            present_member()
+            assert_native_member_fullscreen("fullscreen-playlist-view")
+            expect(toggle).to_have_attribute("aria-label", "Play")
+            expect(toggle.locator("svg path")).to_have_attribute("d", PLAY_PATH)
+            # Escape is the browser's fullscreen exit. The glyph returns to the inline view.
+            page.keyboard.press("Escape")
+            assert_left_fullscreen()
+            expect(toggle).to_be_visible()
+            assert_same_box(toggle.bounding_box(), chat_box, "after-fullscreen-escape")
+
+            present_member()
+            assert_native_member_fullscreen("fullscreen-playlist-again")
+            toggle.click()
+            expect(toggle).to_have_attribute("aria-label", "Pause")
+            expect(toggle.locator("svg path")).to_have_attribute("d", PAUSE_PATH)
+            assert_same_box(toggle.bounding_box(), chat_box, "fullscreen-play-started")
+            self.assertIsNotNone(page.evaluate("() => document.fullscreenElement"))
+            page.locator("#pinned-result .board-close").click()
+            assert_left_fullscreen()
+            expect(toggle).to_have_attribute("aria-label", "Play")
+
+            # The same present keeps the glyph when the browser has no fullscreen API.
+            page.evaluate("""() => {
+                const shell = document.querySelector(".app-frame");
+                shell.__requestFullscreen = shell.requestFullscreen;
+                shell.requestFullscreen = undefined;
+            }""")
+            present_member()
+            expect(page.locator("body")).to_have_class(re.compile(r"board-kiosk"))
+            expect(toggle).to_be_visible()
+            assert_same_box(toggle.bounding_box(), chat_box, "css-fallback-playlist-view")
+            self.assertIsNone(page.evaluate("() => document.fullscreenElement"))
+            placed = page.evaluate("""() => {
+                const board = document.querySelector("#pinned-result .moab-board").getBoundingClientRect();
+                const dock = document.getElementById("dock").getBoundingClientRect();
+                return dock.top >= board.bottom - 1;
+            }""")
+            self.assertTrue(placed)
+            page.locator("#pinned-result .board-close").click()
+            assert_left_fullscreen()
+            page.evaluate("""() => {
+                const shell = document.querySelector(".app-frame");
+                if (shell.__requestFullscreen) shell.requestFullscreen = shell.__requestFullscreen;
+            }""")
+            page.locator("#clear-board").click()
+            hits["alpha"] = 0
+            hits["beta"] = 0
+
+            # Start rotation from chat mode: glyph swaps to Pause bars and x/y stays unchanged.
             page.get_by_role("button", name="Play", exact=True).click()
             expect(title).to_have_text("Alpha")
             expect(page.locator("#pinned-result .moab-board")).to_be_visible()
             expect(page.get_by_role("button", name="Pause", exact=True)).to_be_visible()
+            expect(toggle).to_have_text("")
+            expect(toggle.locator("svg path")).to_have_attribute("d", PAUSE_PATH)
+            assert_same_box(toggle.bounding_box(), chat_box, "rotation-playing")
             # A failed Beta leaves Alpha mounted. The next pass is the one that replaces it.
             # Board sections add their own h2s inside the canvas; the pin title is the direct child.
             page.wait_for_function("""() => {
@@ -2566,6 +2732,9 @@ class ShellBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
             self.assertGreaterEqual(hits["beta"], 2)
             self.assertGreaterEqual(hits["alpha"], 2)
             page.get_by_role("button", name="Pause", exact=True).click()
+            expect(toggle).to_have_attribute("aria-label", "Play")
+            expect(toggle.locator("svg path")).to_have_attribute("d", PLAY_PATH)
+            assert_same_box(toggle.bounding_box(), chat_box, "rotation-paused")
             page.wait_for_timeout(2500)
             expect(title).to_have_text("Beta")
             placed = page.evaluate("""() => {
@@ -2591,15 +2760,28 @@ class ShellBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
             self.assertEqual(page.locator(".moab-board #rotation-toggle").count(), 0)
 
             page.get_by_role("button", name="Play", exact=True).click()
+            expect(toggle.locator("svg path")).to_have_attribute("d", PAUSE_PATH)
             expect(title).to_have_text("Alpha", timeout=10000)
-            # The ask row, including Scope, is hidden for the whole rotation. Escape leaves the board.
+            # Escape leaves fullscreen presentation back to the displayed playlist view, keeping the glyph in place.
             page.keyboard.press("Escape")
             expect(page.locator("body")).not_to_have_class(re.compile(r"board-rotation"))
             expect(page.get_by_role("button", name="Play", exact=True)).to_be_visible()
+            expect(toggle.locator("svg path")).to_have_attribute("d", PLAY_PATH)
+            assert_same_box(toggle.bounding_box(), chat_box, "after-escape")
+
+            # Unchecking the displayed view hides the control while viewing it, even with Beta still checked.
             page.locator("#open-scope").click()
             if pins.get_attribute("open") is None:
                 pins.locator("summary").click()
             scope.get_by_role("checkbox", name="Include Alpha in the rotation").uncheck()
+            expect(page.locator("#rotation-player")).to_be_hidden()
+            scope.get_by_role("button", name="Close scope").click()
+            page.locator("#clear-board").click()
+            expect(toggle).to_be_visible()
+            assert_same_box(toggle.bounding_box(), chat_box, "chat-with-beta-only")
+            page.locator("#open-scope").click()
+            if pins.get_attribute("open") is None:
+                pins.locator("summary").click()
             scope.get_by_role("checkbox", name="Include Beta in the rotation").uncheck()
             expect(page.locator("#rotation-player")).to_be_hidden()
             expect(page.locator("body")).not_to_have_class(re.compile(r"board-rotation"))

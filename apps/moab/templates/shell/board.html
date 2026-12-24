@@ -17,10 +17,6 @@
   </div>
 
   <div class="dock" id="dock">
-    <div id="rotation-player" class="rotation-player" data-url="{% url 'moab_settings:preferences' %}"{% if not rotation.pins and not rotation.templates %} hidden{% endif %}>
-      <button type="button" class="shell-ghost" id="rotation-toggle">Play</button>
-    </div>
-
     <div id="status" class="status" role="status"></div>
     <div class="ask-row">
     {% if selector or documents %}<ul id="context-tiles" class="ctx-stack" aria-label="Selected context" hidden></ul>{% endif %}
@@ -31,6 +27,9 @@
       <button type="submit" class="send" aria-label="Ask" title="Ask"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19V5M5 12l7-7 7 7"/></svg></button>
     </form>
     <button id="clear-board" type="button">Clear board</button>
+    <div id="rotation-player" class="rotation-player" data-url="{% url 'moab_settings:preferences' %}"{% if not rotation.pins and not rotation.templates %} hidden{% endif %}>
+      <button type="button" class="rotation-toggle" id="rotation-toggle" data-glyph="play" aria-label="Play" title="Play"><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M8 5v14l11-7z"/></svg></button>
+    </div>
     </div>
   </div>
 

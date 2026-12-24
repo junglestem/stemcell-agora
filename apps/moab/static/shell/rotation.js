@@ -1,12 +1,17 @@
-// Board rotation (#424). Membership is a checkbox on each shelf item (E13). The dwell is the
-// Rotation interval field (E11). Play and Pause are one ghost button (E2) in the dock, which
-// keeps its own band under the board: the control is never painted over a widget.
+// Board rotation (#424, #430). Membership is a checkbox on each shelf item (E13). The dwell is the
+// Rotation interval field (E11). Play and Pause share one bare glyph button right of Clear board,
+// fixed at the same dock coordinates across chat, displayed views, fullscreen, and rotation.
 (function () {
+  const PLAY_PATH = "M8 5v14l11-7z";
+  const PAUSE_PATH = "M6 5h4v14H6zm8 0h4v14h-4z";
+  const dock = document.getElementById("dock");
+  const pinnedResult = document.getElementById("pinned-result");
   const player = document.getElementById("rotation-player");
   const button = document.getElementById("rotation-toggle");
   const secondsInput = document.getElementById("rotation-seconds");
   const meta = document.querySelector('meta[name="csrf-token"]');
   if (!player || !button || !meta) return;
+  const glyphPath = button.querySelector("path");
 
   const csrf = meta.content;
   const url = player.dataset.url;
@@ -34,8 +39,11 @@
   }
 
   function label(action) {
-    button.textContent = action;
+    const isPlaying = action === "Pause";
+    if (glyphPath) glyphPath.setAttribute("d", isPlaying ? PAUSE_PATH : PLAY_PATH);
+    button.dataset.glyph = isPlaying ? "pause" : "play";
     button.setAttribute("aria-label", action);
+    button.title = action;
   }
 
   function playlist() {
@@ -69,9 +77,46 @@
     return pinSet.size + templateSet.size;
   }
 
+  function presentedStage() {
+    const full = document.fullscreenElement;
+    if (full && full.classList && full.classList.contains("board-stage")) return full;
+    return document.querySelector(".board-stage.board-stage-present");
+  }
+
+  function displayedView() {
+    if (pinnedResult && !pinnedResult.hidden) {
+      if (pinnedResult.dataset.pin) return { kind: "pin", id: String(pinnedResult.dataset.pin) };
+      if (pinnedResult.dataset.template) return { kind: "template", id: String(pinnedResult.dataset.template) };
+    }
+    if (presentedStage()) return { kind: "stage", id: "" };
+    return null;
+  }
+
+  function inPlaylist(view) {
+    if (!view || !view.id) return false;
+    if (view.kind === "template") return templateSet.has(view.id);
+    if (view.kind === "pin") return pinSet.has(view.id);
+    return false;
+  }
+
+  function currentViewInPlaylist() {
+    return inPlaylist(displayedView());
+  }
+
+  function syncChrome() {
+    if (!dock || (!document.body.classList.contains("board-rotation") && !document.body.classList.contains("board-player"))) {
+      document.body.style.removeProperty("--rotation-chrome");
+      return;
+    }
+    const top = dock.getBoundingClientRect().top;
+    if (top > 0 && top < window.innerHeight) {
+      document.body.style.setProperty("--rotation-chrome", `${Math.ceil(window.innerHeight - top)}px`);
+    }
+  }
+
   function releaseStage() {
-    document.body.classList.remove("board-rotation");
-    document.body.classList.remove("board-kiosk");
+    document.body.classList.remove("board-rotation", "board-player", "board-kiosk");
+    document.body.style.removeProperty("--rotation-chrome");
     for (const stage of document.querySelectorAll(".board-stage.board-stage-present")) stage.classList.remove("board-stage-present");
   }
 
@@ -83,12 +128,20 @@
     timer = 0;
     label("Play");
     releaseStage();
+    syncPlayer();
   }
 
   function syncPlayer() {
     const any = memberCount() > 0;
-    player.hidden = !any;
     if (!any) interrupt();
+    const view = displayedView();
+    const visible = view ? inPlaylist(view) : any;
+    if (!visible && phase !== "stopped") interrupt();
+    player.hidden = !visible;
+    const stage = presentedStage();
+    const holdSlot = visible && Boolean(stage && stage.classList.contains("board-stage-present"));
+    document.body.classList.toggle("board-player", holdSlot);
+    syncChrome();
   }
 
   function ensure(view) {
@@ -226,6 +279,7 @@
       document.body.classList.add("board-rotation");
       stage.classList.add("board-stage-present");
       document.body.classList.toggle("board-kiosk", stage.hasAttribute("data-kiosk"));
+      syncPlayer();
       schedule();
       return;
     }
@@ -234,15 +288,32 @@
   }
 
   function play() {
-    if (!playlist().length) return;
+    const items = playlist();
+    if (!items.length) return;
     if (phase === "paused") {
       phase = "playing";
       label("Pause");
       schedule();
       return;
     }
+    const current = displayedView();
+    const currentIndex = current
+      ? items.findIndex((item) => item.kind === current.kind && String(item.id) === String(current.id))
+      : -1;
+    const existingStage = currentIndex >= 0 ? window.MoabShell?.ensureKioskStage?.() : null;
+    if (existingStage && existingStage.querySelector(".moab-board, .board-embed")) {
+      phase = "playing";
+      index = (currentIndex + 1) % items.length;
+      label("Pause");
+      document.body.classList.add("board-rotation");
+      existingStage.classList.add("board-stage-present");
+      document.body.classList.toggle("board-kiosk", existingStage.hasAttribute("data-kiosk"));
+      syncPlayer();
+      schedule();
+      return;
+    }
     phase = "playing";
-    index = 0;
+    index = currentIndex >= 0 ? currentIndex : 0;
     label("Pause");
     advance();
   }
@@ -276,7 +347,9 @@
   templates?.addEventListener("change", onToggle);
   secondsInput?.addEventListener("change", saveSeconds);
   button.addEventListener("click", () => { if (phase === "playing") pause(); else play(); });
+  window.addEventListener("resize", syncChrome);
   if (window.MoabPins && window.MoabPins.subscribe) window.MoabPins.subscribe(() => { decorate(pinned); prune(); });
+  label("Play");
   syncPlayer();
-  window.MoabRotation = { interrupt, generation, playing };
+  window.MoabRotation = { interrupt, generation, playing, sync: syncPlayer, currentViewInPlaylist };
 })();

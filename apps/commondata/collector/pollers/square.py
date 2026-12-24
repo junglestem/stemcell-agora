@@ -17,6 +17,11 @@ datasets still stage. Hitting the page cap raises ``PollError("too_many")``. A
 location-scoped object with no location is a failed record for that object.
 Staging keeps every returned row; the integration's org node, domain, and public
 flag decide who can read it.
+
+A read that finishes HTTP 200, with no errors and no rows, stages one settled
+``_empty.<dataset>`` fact. That is the same empty-evidence shape UniFi uses, so
+health can tell an answered-empty dataset from one that never staged and from
+one that failed. Rows and refusals stage as they do today.
 """
 
 import re
@@ -24,7 +29,7 @@ from datetime import datetime, timedelta, timezone
 
 from apps.commondata.collector.errors import PollError, propagate_throttle
 from apps.commondata.collector.http import status_error
-from apps.commondata.collector.stage import Outcome, Record
+from apps.commondata.collector.stage import Outcome, Record, empty_dataset
 
 from .common import require_credentials, require_setting, source_id
 
@@ -59,6 +64,9 @@ DATASETS = (
     PAYOUTS_DATASET,
 )
 
+# Health reads these beside the dataset. A settled fact here is an answered-empty read.
+EMPTY_MARKERS = {name: empty_dataset(name) for name in DATASETS}
+
 # These datasets are one location's rows. Customers and bank accounts are the merchant's.
 LOCATION_DATASETS = {PAYMENTS_DATASET, ORDERS_DATASET, SUBSCRIPTIONS_DATASET, PAYOUTS_DATASET}
 _ERROR_CODE = re.compile(r"[A-Z][A-Z0-9_]{0,63}")
@@ -77,15 +85,25 @@ def poll(credentials, settings, *, now, timeout, state_cursor, http, sleep=None,
         "Content-Type": "application/json",
     }
     locations = _locations(http, host, headers)
-    location_ids = [record.scope["site"] for record in locations if record.state == "settled"]
+    # Empty evidence is settled and has no site. It is not a location id.
+    location_ids = [
+        record.scope["site"] for record in locations
+        if record.state == "settled" and not record.empty
+    ]
     records = list(locations)
-    records += _one(http, host, headers, "POST", "/v2/customers/search", CUSTOMERS_DATASET, body={
-        "limit": PAGE_SIZE, "count": True,
-    })
+    records += _covered(CUSTOMERS_DATASET, _one(
+        http, host, headers, "POST", "/v2/customers/search", CUSTOMERS_DATASET, body={
+            "limit": PAGE_SIZE, "count": True,
+        },
+    ))
     records += _history(http, host, headers, "/v2/payments", PAYMENTS_DATASET, location_ids, now)
     records += _orders(http, host, headers, location_ids)
-    records += _one(http, host, headers, "POST", "/v2/subscriptions/search", SUBSCRIPTIONS_DATASET, body={})
-    records += _one(http, host, headers, "GET", "/v2/bank-accounts", BANK_ACCOUNTS_DATASET)
+    records += _covered(SUBSCRIPTIONS_DATASET, _one(
+        http, host, headers, "POST", "/v2/subscriptions/search", SUBSCRIPTIONS_DATASET, body={},
+    ))
+    records += _covered(BANK_ACCOUNTS_DATASET, _one(
+        http, host, headers, "GET", "/v2/bank-accounts", BANK_ACCOUNTS_DATASET,
+    ))
     records += _history(http, host, headers, "/v2/payouts", PAYOUTS_DATASET, location_ids, now)
     return Outcome(records)
 
@@ -108,13 +126,14 @@ def _locations(http, host, headers):
         records.append(Record(
             LOCATIONS_DATASET, source_id(row, index, "id"), row, scope={"site": identity}, snapshot=True,
         ))
-    return records
+    return _covered(LOCATIONS_DATASET, records)
 
 
 def _history(http, host, headers, path, dataset, locations, now):
     """One complete read per location, newest window first. No locations uses the default location."""
     records = []
     seen = set()
+    answered = False
     for location in locations or [None]:
         for index, (begin, end) in enumerate(_windows(now)):
             params = {"begin_time": begin, "end_time": end, "sort_order": "ASC", "limit": PAGE_SIZE}
@@ -124,6 +143,7 @@ def _history(http, host, headers, path, dataset, locations, now):
                 records.extend(_pages(
                     http, host, headers, "GET", path, dataset, params=params, seen=seen,
                 ))
+                answered = True
             except PollError as exc:
                 propagate_throttle(exc)
                 if exc.error_class == "too_many":
@@ -132,11 +152,15 @@ def _history(http, host, headers, path, dataset, locations, now):
                     break
                 records.append(Record(dataset, "poll", state="failed", error_class=exc.error_class))
                 return records
-    return records
+    if not answered:
+        return records
+    return _covered(dataset, records)
 
 
 def _orders(http, host, headers, locations):
     """Search every account location, every order state. The endpoint rejects an empty location list."""
+    if not locations:
+        return []
     records = []
     query = {
         "filter": {"state_filter": {"states": list(ORDER_STATES)}},
@@ -148,7 +172,14 @@ def _orders(http, host, headers, locations):
             "limit": SEARCH_PAGE_SIZE,
             "query": query,
         })
-    return records
+    return _covered(ORDERS_DATASET, records)
+
+
+def _covered(dataset, records):
+    """Rows and a refusal stage as themselves. A finished read with neither is answered-empty."""
+    if records:
+        return records
+    return [Record(dataset, "poll", {"data": []}, empty=True)]
 
 
 def _one(http, host, headers, method, path, dataset, *, params=None, body=None):

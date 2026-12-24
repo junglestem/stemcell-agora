@@ -20,7 +20,7 @@ from apps.commondata.capture_health import (
 )
 from apps.commondata.collector.dispatch import DISPATCH_INTERVAL, ElapsedClock, dispatch_due
 from apps.commondata.collector.heartbeat import snap_down
-from apps.commondata.collector.pollers import github, unifi_home
+from apps.commondata.collector.pollers import github, square, unifi_home
 from apps.commondata.collector.schedule import LOAD, cycle
 from apps.commondata.collector.stage import Outcome, Record, stage_records
 from apps.core.services import utcnow
@@ -523,9 +523,9 @@ class DatasetCoverageTests(TestCase):
         self.world = World()
         call_command("seed_collector_config", org_node_id=self.world.north.pk, verbosity=0)
 
-    def _stage(self, key, records, *, age=0):
+    def _stage(self, key, records, *, age=0, domain="operations"):
         when = self.now - timedelta(seconds=age)
-        integration = {"key": key, "org_node_id": self.world.north.pk, "rbac_domain": "operations",
+        integration = {"key": key, "org_node_id": self.world.north.pk, "rbac_domain": domain,
                        "public": False}
         with connection.cursor() as cursor:
             cursor.execute("UPDATE collector_integration SET enabled = true WHERE integration_key = %s", [key])
@@ -676,6 +676,54 @@ class DatasetCoverageTests(TestCase):
                 ("_empty.list_alarm", "settled", when),
                 ("list_alarm", "failed", when),
             ])
+
+    def test_square_answered_empty_covers_a_dataset_and_a_refusal_stays_failed(self):
+        rows = [Record("locations", "LOC1", {"id": "LOC1"}, scope={"site": "LOC1"})]
+        rows.extend(
+            Record(dataset, "one", {"id": "one"})
+            for dataset in square.DATASETS if dataset != "locations"
+        )
+        silent = ("customers", "orders", "payments", "payouts", "subscriptions")
+        self._stage("square", [record for record in rows if record.dataset not in silent], domain="finance")
+
+        def square_row():
+            return next(row for row in list_capture_health() if row["key"] == "square")
+
+        self.assertEqual(square_row()["badges"][0], _badge("api", "API", "Partial", "warning"))
+        self.assertEqual(square_row()["dataset_issues"], [f"{dataset} (never staged)" for dataset in silent])
+        self._stage("square", [
+            Record(dataset, "poll", {"data": []}, empty=True) for dataset in silent
+        ], domain="finance")
+        self.assertEqual(square_row()["dataset_issues"], [])
+        self.assertEqual(square_row()["badges"][0], _badge("api", "API", "Connected", "positive"))
+        with connection.cursor() as cursor:
+            cursor.execute("""
+                SELECT e.dataset, f.state
+                FROM facts_fact f JOIN facts_endpoint e ON e.id = f.endpoint_id
+                WHERE e.integration_key = 'square' AND e.dataset LIKE %s
+                ORDER BY e.dataset
+            """, ["_empty.%"])
+            self.assertEqual(cursor.fetchall(), [
+                (f"_empty.{dataset}", "settled") for dataset in silent
+            ])
+        self._stage("square", [
+            Record("payments", "poll", state="failed", error_class="INSUFFICIENT_SCOPES"),
+        ], domain="finance")
+        self.assertEqual(square_row()["dataset_issues"], ["payments (failed: INSUFFICIENT_SCOPES)"])
+
+    def test_an_empty_locations_read_is_coverage_rather_than_a_dropped_row(self):
+        self._stage("square", [
+            Record(dataset, "poll", {"data": []}, empty=True) for dataset in square.DATASETS
+        ], domain="finance")
+        row = next(item for item in list_capture_health() if item["key"] == "square")
+        self.assertEqual(row["dataset_issues"], [])
+        self.assertEqual(row["badges"][0], _badge("api", "API", "Connected", "positive"))
+        with connection.cursor() as cursor:
+            cursor.execute("""
+                SELECT dataset FROM facts_endpoint
+                WHERE integration_key = 'square' AND dataset = '_empty.locations'
+            """)
+            self.assertEqual(cursor.fetchall(), [("_empty.locations",)])
 
     def test_unifi_uses_the_worker_catalog_for_a_legacy_api_key(self):
         with connection.cursor() as cursor:

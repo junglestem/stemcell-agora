@@ -221,7 +221,11 @@ def _admits(integration, target_scope, record):
         )
     if not scope_allows(record.scope or {}, record.scope, payload=record.payload):
         return False
-    if integration.get("key") != "square" or record.dataset != "locations" or record.state != "settled":
+    # Answered-empty evidence is not a location row. Its payload has no location id.
+    if (
+        integration.get("key") != "square" or record.dataset != "locations"
+        or record.state != "settled" or record.empty
+    ):
         return True
     payload = record.payload if isinstance(record.payload, dict) else {}
     identity = payload.get("id")

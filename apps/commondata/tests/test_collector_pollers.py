@@ -422,6 +422,7 @@ class SquareTests(SimpleTestCase):
         self.assertEqual(sum(url.endswith("/v2/locations") for url in urls(calls)), 1)
         self.assertFalse(any("balance" in url for url in urls(calls)))
         self.assertFalse(any(url.endswith("/v2/customers") and not url.endswith("/search") for url in urls(calls)))
+        self.assertFalse(any(record.empty for record in outcome.records))
 
     def test_order_search_chunks_cover_every_location(self):
         identities = [f"L{index:02d}" for index in range(11)]
@@ -444,8 +445,15 @@ class SquareTests(SimpleTestCase):
             key = "bank_accounts" if "bank-accounts" in url else "subscriptions"
             return 200, {key: []}, None
 
-        run(square.poll, {"SQUARE_ACCESS_TOKEN": "token"}, {"SQUARE_ENVIRONMENT": "sandbox"}, handler)
+        outcome, _calls = run(
+            square.poll, {"SQUARE_ACCESS_TOKEN": "token"}, {"SQUARE_ENVIRONMENT": "sandbox"}, handler,
+        )
         self.assertEqual(chunks, [identities[:10], identities[10:]])
+        empty = [record for record in outcome.records if record.empty]
+        self.assertEqual(
+            [record.dataset for record in empty if record.dataset == square.ORDERS_DATASET],
+            [square.ORDERS_DATASET],
+        )
 
     def test_a_customer_page_cap_fails_closed(self):
         issued = {"n": 0}
@@ -516,6 +524,10 @@ class SquareTests(SimpleTestCase):
         ))
         self.assertFalse(any("hidden" in record.error_class for record in outcome.records if record.error_class))
         self.assertFalse(outcome.failed)
+        self.assertFalse(any(
+            record.empty and record.dataset in {square.CUSTOMERS_DATASET, square.ORDERS_DATASET, square.PAYMENTS_DATASET}
+            for record in outcome.records
+        ))
 
     def test_an_older_time_floor_keeps_the_payments_already_read(self):
         calls = {"n": 0}
@@ -564,6 +576,50 @@ class SquareTests(SimpleTestCase):
         self.assertEqual([(record.dataset, record.error_class) for record in failed], [
             (square.CUSTOMERS_DATASET, "invalid_response"),
         ])
+        self.assertFalse(any(record.dataset == square.ORDERS_DATASET for record in outcome.records))
+        self.assertFalse(any(
+            record.dataset == square.CUSTOMERS_DATASET and record.empty for record in outcome.records
+        ))
+
+    def test_a_200_with_no_rows_is_one_answered_empty_fact_and_rows_stay_rows(self):
+        """The collector probe's shape: empty object or count 0, and the two datasets that have a row."""
+        def handler(method, url, kwargs):
+            if url.endswith("/v2/locations"):
+                return 200, {"locations": [{"id": "L81F0TS0KMX10"}]}, None
+            if url.endswith("/v2/customers/search"):
+                return 200, {"count": 0}, None
+            if url.endswith("/v2/payments") or url.endswith("/v2/payouts"):
+                return 200, {}, None
+            if url.endswith("/v2/orders/search"):
+                return 200, {}, None
+            if url.endswith("/v2/subscriptions/search"):
+                return 200, {}, None
+            if url.endswith("/v2/bank-accounts"):
+                return 200, {"bank_accounts": [{"id": "ba-1"}]}, None
+            raise AssertionError(url)
+
+        outcome, _calls = run(square.poll, {"SQUARE_ACCESS_TOKEN": "token"}, {"SQUARE_ENVIRONMENT": "sandbox"}, handler)
+        empty = [record for record in outcome.records if record.empty]
+        self.assertEqual(
+            sorted(record.dataset for record in empty),
+            sorted((
+                square.CUSTOMERS_DATASET, square.PAYMENTS_DATASET, square.ORDERS_DATASET,
+                square.SUBSCRIPTIONS_DATASET, square.PAYOUTS_DATASET,
+            )),
+        )
+        self.assertTrue(all(
+            record.payload == {"data": []} and record.state == "settled" and record.source_record == "poll"
+            and record.scope is None
+            for record in empty
+        ))
+        self.assertEqual(
+            [(record.dataset, record.source_record, record.empty) for record in outcome.records if not record.empty],
+            [
+                (square.LOCATIONS_DATASET, "L81F0TS0KMX10", False),
+                (square.BANK_ACCOUNTS_DATASET, "ba-1", False),
+            ],
+        )
+        self.assertEqual(square.EMPTY_MARKERS[square.PAYMENTS_DATASET], "_empty.payments")
 
 
 class PlaidTests(SimpleTestCase):

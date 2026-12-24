@@ -553,7 +553,7 @@ class DatasetCoverageTests(TestCase):
                                Record("repository", "two", {"ok": True})])
         row = _github()
         self.assertEqual(row["badges"][0], _badge("api", "API", "Partial", "warning"))
-        self.assertEqual(row["dataset_issues"], ["repository (failed)"])
+        self.assertEqual(row["dataset_issues"], ["repository (failed: HTTP_403)"])
 
     def test_only_expired_observations_and_attempt_markers_are_broken(self):
         self._stage("github", self._records(github.DATASETS), age=600)

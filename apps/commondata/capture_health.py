@@ -242,7 +242,7 @@ def dataset_health(cursor, keys, *, now=None):
     keys, datasets, cutoffs = zip(*requested)
     cursor.execute("""
         SELECT wanted.integration_key, wanted.dataset, e.latest_settled_fact_id IS NOT NULL,
-               latest.staged_at, latest.state,
+               latest.staged_at, latest.state, latest.error_class,
                EXISTS (
                    SELECT 1 FROM public.facts_fact AS f
                    WHERE f.endpoint_id = e.id AND f.staged_at >= wanted.cutoff AND f.state = 'settled'
@@ -253,15 +253,15 @@ def dataset_health(cursor, keys, *, now=None):
         LEFT JOIN public.facts_endpoint AS e ON e.integration_key = i.integration_key
             AND e.dataset = wanted.dataset AND e.org_node_id = i.org_node_id AND e.rbac_domain = i.rbac_domain
         LEFT JOIN LATERAL (
-            SELECT staged_at, state
+            SELECT staged_at, state, error_class
             FROM public.facts_fact
             WHERE endpoint_id = e.id
             ORDER BY staged_at DESC, state
             LIMIT 1
         ) AS latest ON true
     """, (list(keys), list(datasets), list(cutoffs)))
-    facts = {(key, dataset): (ever, latest, state, fresh)
-             for key, dataset, ever, latest, state, fresh in cursor.fetchall()}
+    facts = {(key, dataset): (ever, latest, state, fresh, error_class)
+             for key, dataset, ever, latest, state, error_class, fresh in cursor.fetchall()}
     return {
         key: _dataset_status(key, expected[key], facts, failures, failure_markers[key])
         for key, _, _, _, _, _, _, _, _, failures in configurations
@@ -273,21 +273,21 @@ def _dataset_status(key, datasets, facts, failures, markers):
     fresh_count = 0
     latest_data = None
     for dataset in datasets:
-        ever, latest, state, fresh = facts[key, dataset]
+        ever, latest, state, fresh, error_class = facts[key, dataset]
         if dataset in markers:
-            _, marked_at, marker_state, _ = facts[key, markers[dataset]]
+            _, marked_at, marker_state, _, marker_error = facts[key, markers[dataset]]
             if marker_state == "failed" and (latest is None or marked_at >= latest):
-                latest, state = marked_at, marker_state
+                latest, state, error_class = marked_at, marker_state, marker_error
         fresh_count += fresh
         if latest is not None and (latest_data is None or latest > latest_data):
             latest_data = latest
         if state == "failed":
-            issues.append(f"{dataset} (failed)" if ever else f"{dataset} (failed, never staged)")
+            issues.append(_failed_issue(dataset, ever, error_class))
         elif not ever:
             issues.append(f"{dataset} (never staged)")
         elif not fresh:
             issues.append(f"{dataset} (stale)")
-    _, attempt, _, _ = facts[key, "_attempt"]
+    _, attempt, _, _, _ = facts[key, "_attempt"]
     unreachable = failures > 0 and attempt is not None and (latest_data is None or attempt >= latest_data)
     if unreachable or not fresh_count:
         verdict = _badge("api", "API", API_BROKEN, "negative")
@@ -298,6 +298,14 @@ def _dataset_status(key, datasets, facts, failures, markers):
     # ``latest_data`` is the newest staged_at this freshness pass already compared
     # to the cadence window. Callers report it; they do not compute another one.
     return verdict, issues, latest_data
+
+
+def _failed_issue(dataset, ever, error_class):
+    """Health text for a dataset whose latest cycle failed. The error class is the fact's."""
+    kind = "failed" if ever else "failed, never staged"
+    if isinstance(error_class, str) and error_class:
+        return f"{dataset} ({kind}: {error_class})"
+    return f"{dataset} ({kind})"
 
 
 def capture_totals(rows):

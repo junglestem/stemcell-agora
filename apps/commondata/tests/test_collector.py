@@ -1758,8 +1758,8 @@ def _square_rows(kwargs, key, home, guest):
 def _square_handler(method, url, kwargs):
     if url.endswith("/v2/locations"):
         return 200, {"locations": [{"id": "LOC1"}, {"id": "LOC2"}]}, None
-    if url.endswith("/v2/customers"):
-        return 200, {"customers": [{"id": "cust-1", "email_address": "a@example.test"}]}, None
+    if url.endswith("/v2/customers/search"):
+        return 200, {"customers": [{"id": "cust-1", "email_address": "a@example.test"}], "count": 1}, None
     if url.endswith("/v2/payments"):
         return _square_rows(kwargs, "payments",
             {"id": "pay-home", "location_id": "LOC1", "amount_money": {"amount": 100, "currency": "USD"}},

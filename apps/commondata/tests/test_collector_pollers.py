@@ -355,9 +355,10 @@ class RenderTests(SimpleTestCase):
 
 
 class SquareTests(SimpleTestCase):
-    def test_reads_every_location_with_no_intake_window(self):
+    def test_reads_every_location_in_bounded_windows(self):
         """Orders follow /v2/locations, including a location that has no payment in the pull."""
         customer_pages = {"n": 0}
+        windows = square._windows(NOW)
 
         def handler(method, url, kwargs):
             if url.endswith("/v2/locations"):
@@ -365,18 +366,20 @@ class SquareTests(SimpleTestCase):
                     {"id": "LOC1", "status": "ACTIVE"},
                     {"id": "LOC_QUIET", "status": "INACTIVE"},
                 ]}, None
-            if url.endswith("/v2/customers"):
+            if url.endswith("/v2/customers/search"):
                 customer_pages["n"] += 1
-                self.assertEqual(set(kwargs["params"]) - {"cursor"}, {"limit"})
+                self.assertEqual(method, "POST")
+                self.assertEqual(kwargs["json"]["count"], True)
+                self.assertNotIn("query", kwargs["json"])
                 if customer_pages["n"] == 1:
-                    return 200, {"customers": [{"id": "cust-1"}], "cursor": "next"}, None
-                self.assertEqual(kwargs["params"]["cursor"], "next")
-                return 200, {"customers": [{"id": "cust-2"}]}, None
+                    body = {"customers": [{"id": "cust-1"}], "cursor": "next", "count": 2}
+                    return 200, body, None
+                self.assertEqual(kwargs["json"]["cursor"], "next")
+                return 200, {"customers": [{"id": "cust-2"}], "count": 2}, None
             if url.endswith("/v2/payments") or url.endswith("/v2/payouts"):
-                self.assertEqual(kwargs["params"]["begin_time"], square.OPEN_BEGIN)
-                self.assertNotIn("end_time", kwargs["params"])
+                self.assertIn((kwargs["params"]["begin_time"], kwargs["params"]["end_time"]), windows)
                 self.assertIn(kwargs["params"]["location_id"], {"LOC1", "LOC_QUIET"})
-                if kwargs["params"]["location_id"] != "LOC1":
+                if kwargs["params"]["location_id"] != "LOC1" or kwargs["params"]["end_time"] != windows[0][1]:
                     key = "payouts" if url.endswith("/v2/payouts") else "payments"
                     return 200, {key: []}, None
                 if url.endswith("/v2/payments"):
@@ -384,7 +387,9 @@ class SquareTests(SimpleTestCase):
                 return 200, {"payouts": [{"id": "po-1", "location_id": "LOC1"}]}, None
             if url.endswith("/v2/orders/search"):
                 self.assertEqual(kwargs["json"]["location_ids"], ["LOC1", "LOC_QUIET"])
-                self.assertNotIn("query", kwargs["json"])
+                self.assertEqual(
+                    kwargs["json"]["query"]["filter"]["state_filter"]["states"], list(square.ORDER_STATES),
+                )
                 return 200, {"orders": [
                     {"id": "ord-1", "location_id": "LOC1"},
                     {"id": "ord-quiet", "location_id": "LOC_QUIET"},
@@ -398,7 +403,7 @@ class SquareTests(SimpleTestCase):
             raise AssertionError(url)
 
         outcome, calls = run(square.poll, {"SQUARE_ACCESS_TOKEN": "token"}, {"SQUARE_ENVIRONMENT": "sandbox"}, handler)
-        by_id = {record.source_record: record for record in outcome.records}
+        by_id = {record.source_record: record for record in outcome.records if record.state == "settled"}
         self.assertEqual(by_id["LOC1"].dataset, square.LOCATIONS_DATASET)
         self.assertEqual(by_id["LOC1"].payload, {"id": "LOC1", "status": "ACTIVE"})
         self.assertEqual(by_id["LOC1"].scope, {"site": "LOC1"})
@@ -410,9 +415,10 @@ class SquareTests(SimpleTestCase):
         self.assertIsNone(by_id["cust-1"].scope)
         self.assertIsNone(by_id["ba-1"].scope)
         self.assertEqual(customer_pages["n"], 2)
+        self.assertFalse(any(record.state == "failed" for record in outcome.records))
         self.assertEqual(sum(url.endswith("/v2/locations") for url in urls(calls)), 1)
         self.assertFalse(any("balance" in url for url in urls(calls)))
-        self.assertFalse(any("end_time" in (kwargs.get("params") or {}) for _, _, kwargs in calls))
+        self.assertFalse(any(url.endswith("/v2/customers") and not url.endswith("/search") for url in urls(calls)))
 
     def test_order_search_chunks_cover_every_location(self):
         identities = [f"L{index:02d}" for index in range(11)]
@@ -423,11 +429,15 @@ class SquareTests(SimpleTestCase):
                 return 200, {"locations": [{"id": identity} for identity in identities]}, None
             if url.endswith("/v2/orders/search"):
                 chunks.append(list(kwargs["json"]["location_ids"]))
-                self.assertNotIn("query", kwargs["json"])
+                self.assertEqual(
+                    kwargs["json"]["query"]["filter"]["state_filter"]["states"], list(square.ORDER_STATES),
+                )
                 return 200, {"orders": []}, None
             if url.endswith("/v2/payments") or url.endswith("/v2/payouts"):
                 key = "payouts" if url.endswith("/v2/payouts") else "payments"
                 return 200, {key: []}, None
+            if "customers/search" in url:
+                return 200, {"customers": [], "count": 0}, None
             key = "bank_accounts" if "bank-accounts" in url else "subscriptions"
             return 200, {key: []}, None
 
@@ -440,9 +450,9 @@ class SquareTests(SimpleTestCase):
         def handler(method, url, kwargs):
             if url.endswith("/v2/locations"):
                 return 200, {"locations": []}, None
-            if url.endswith("/v2/customers"):
+            if url.endswith("/v2/customers/search"):
                 issued["n"] += 1
-                return 200, {"customers": [{"id": f"cust-{issued['n']}"}], "cursor": f"page-{issued['n']}"}, None
+                return 200, {"customers": [{"id": f"cust-{issued['n']}"}], "cursor": f"page-{issued['n']}", "count": 99999}, None
             raise AssertionError(url)
 
         with self.assertRaises(PollError) as caught:
@@ -450,21 +460,107 @@ class SquareTests(SimpleTestCase):
         self.assertEqual(caught.exception.error_class, "too_many")
         self.assertEqual(issued["n"], square.MAX_PAGES)
 
-    def test_a_payment_without_a_location_is_rejected(self):
+    def test_a_payment_without_a_location_fails_that_dataset(self):
         def handler(method, url, kwargs):
             if url.endswith("/v2/locations"):
                 return 200, {"locations": [{"id": "LOC1"}]}, None
             if url.endswith("/v2/payments"):
                 self.assertEqual(kwargs["params"]["location_id"], "LOC1")
+                if kwargs["params"]["end_time"] != square._windows(NOW)[0][1]:
+                    return 200, {"payments": []}, None
                 return 200, {"payments": [{"id": "pay-1"}]}, None
             if url.endswith("/v2/orders/search"):
                 return 200, {"orders": []}, None
-            key = "bank_accounts" if "bank-accounts" in url else url.rsplit("/", 1)[-1].replace("search", "subscriptions")
+            if "customers/search" in url:
+                return 200, {"customers": [{"id": "cust-1"}], "count": 1}, None
+            key = "bank_accounts" if "bank-accounts" in url else "subscriptions"
             return 200, {key: []}, None
 
-        with self.assertRaises(PollError) as caught:
-            run(square.poll, {"SQUARE_ACCESS_TOKEN": "token"}, {"SQUARE_ENVIRONMENT": "sandbox"}, handler)
-        self.assertEqual(caught.exception.error_class, "missing_scope")
+        outcome, _calls = run(square.poll, {"SQUARE_ACCESS_TOKEN": "token"}, {"SQUARE_ENVIRONMENT": "sandbox"}, handler)
+        failed = [record for record in outcome.records if record.state == "failed"]
+        self.assertEqual([(record.dataset, record.source_record, record.error_class) for record in failed], [
+            (square.PAYMENTS_DATASET, "pay-1", "missing_scope"),
+        ])
+        self.assertTrue(any(
+            record.dataset == square.CUSTOMERS_DATASET and record.state == "settled" for record in outcome.records
+        ))
+        self.assertFalse(outcome.failed)
+
+    def test_a_refused_dataset_keeps_the_error_and_the_other_datasets(self):
+        def handler(method, url, kwargs):
+            if url.endswith("/v2/locations"):
+                return 200, {"locations": [{"id": "LOC1"}]}, None
+            if url.endswith("/v2/customers/search"):
+                return 403, {"errors": [{"code": "INSUFFICIENT_SCOPES", "detail": "hidden"}]}, None
+            if url.endswith("/v2/payments"):
+                if kwargs["params"]["end_time"] != square._windows(NOW)[0][1]:
+                    return 200, {"payments": []}, None
+                return 200, {"payments": [{"id": "pay-1", "location_id": "LOC1"}]}, None
+            if url.endswith("/v2/orders/search"):
+                return 200, {"errors": [{"code": "not a code"}]}, None
+            key = "bank_accounts" if "bank-accounts" in url else "subscriptions"
+            return 200, {key: []}, None
+
+        outcome, _calls = run(square.poll, {"SQUARE_ACCESS_TOKEN": "token"}, {"SQUARE_ENVIRONMENT": "sandbox"}, handler)
+        failed = {(record.dataset, record.error_class) for record in outcome.records if record.state == "failed"}
+        self.assertEqual(failed, {
+            (square.CUSTOMERS_DATASET, "INSUFFICIENT_SCOPES"),
+            (square.ORDERS_DATASET, "invalid_response"),
+        })
+        self.assertTrue(any(
+            record.dataset == square.PAYMENTS_DATASET and record.source_record == "pay-1" and record.state == "settled"
+            for record in outcome.records
+        ))
+        self.assertFalse(any("hidden" in record.error_class for record in outcome.records if record.error_class))
+        self.assertFalse(outcome.failed)
+
+    def test_an_older_time_floor_keeps_the_payments_already_read(self):
+        calls = {"n": 0}
+
+        def handler(method, url, kwargs):
+            if url.endswith("/v2/locations"):
+                return 200, {"locations": [{"id": "LOC1"}]}, None
+            if url.endswith("/v2/payments"):
+                calls["n"] += 1
+                if kwargs["params"]["end_time"] == square._windows(NOW)[0][1]:
+                    return 200, {"payments": [{"id": "pay-1", "location_id": "LOC1"}]}, None
+                return 400, {"errors": [{"code": "INVALID_TIME"}]}, None
+            if "customers/search" in url:
+                return 200, {}, None
+            if url.endswith("/v2/orders/search") or "bank-accounts" in url or url.endswith("/v2/subscriptions/search"):
+                key = "orders" if "orders" in url else "bank_accounts" if "bank-accounts" in url else "subscriptions"
+                return 200, {key: []}, None
+            if url.endswith("/v2/payouts"):
+                return 200, {"payouts": []}, None
+            raise AssertionError(url)
+
+        outcome, _calls = run(square.poll, {"SQUARE_ACCESS_TOKEN": "token"}, {"SQUARE_ENVIRONMENT": "sandbox"}, handler)
+        self.assertEqual(calls["n"], 2)
+        self.assertTrue(any(
+            record.dataset == square.PAYMENTS_DATASET and record.source_record == "pay-1" and record.state == "settled"
+            for record in outcome.records
+        ))
+        self.assertFalse(any(
+            record.dataset == square.PAYMENTS_DATASET and record.state == "failed" for record in outcome.records
+        ))
+
+    def test_a_customer_count_with_no_rows_is_not_an_empty_success(self):
+        def handler(method, url, kwargs):
+            if url.endswith("/v2/locations"):
+                return 200, {"locations": []}, None
+            if url.endswith("/v2/customers/search"):
+                return 200, {"count": 4}, None
+            if url.endswith("/v2/payments") or url.endswith("/v2/payouts"):
+                key = "payouts" if url.endswith("/v2/payouts") else "payments"
+                return 200, {key: []}, None
+            key = "bank_accounts" if "bank-accounts" in url else "subscriptions"
+            return 200, {key: []}, None
+
+        outcome, _calls = run(square.poll, {"SQUARE_ACCESS_TOKEN": "token"}, {"SQUARE_ENVIRONMENT": "sandbox"}, handler)
+        failed = [record for record in outcome.records if record.state == "failed"]
+        self.assertEqual([(record.dataset, record.error_class) for record in failed], [
+            (square.CUSTOMERS_DATASET, "invalid_response"),
+        ])
 
 
 class PlaidTests(SimpleTestCase):

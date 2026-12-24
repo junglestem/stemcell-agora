@@ -181,7 +181,7 @@ export function Provenance({ f }) {
   const upload = fact.mode === "document";  // an uploaded file (#321): it was UPLOADED, once, and does not go stale like a poll
   const verb = fact.mode === "probed" ? "checked" : upload ? "uploaded" : "observed";
   return (
-    <span className="moab-prov" title={`${fact.ref} · ${upload ? "uploaded" : "value observed"} ${fact.observed_at}`}>
+    <span className="moab-prov" title={`${fact.ref} · ${upload ? "uploaded" : "value observed"} ${displayDate(fact.observed_at)}`}>
       {from}{verb} {formatAge(age)} · {fact.mode}
       {stale ? <Badge tone="bad">stale</Badge> : null}
       {attemptLine}

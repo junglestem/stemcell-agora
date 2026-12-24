@@ -1,12 +1,17 @@
 import json
 import os
 from datetime import datetime, timedelta, timezone
+from importlib.util import find_spec
 from io import StringIO
 from pathlib import Path
+from shutil import which
 from tempfile import TemporaryDirectory
+from unittest import skipUnless
 from unittest.mock import Mock, patch
 
 from cryptography.fernet import Fernet
+from django.conf import settings
+from django.contrib.staticfiles.testing import StaticLiveServerTestCase
 from django.core.management import call_command
 from django.db import connection
 from django.test import TestCase, override_settings
@@ -21,7 +26,7 @@ from apps.commondata.collector.schedule import cycle
 from apps.commondata.collector.stage import Record, stage_records
 from apps.commondata.collector.vault import ANALYTICS_KEY, KEY_ENV, resolve
 from apps.core.services import utcnow
-from config.testkit import World, member
+from config.testkit import RealCommitTestCase, World, member
 
 
 class PartnerIntegrationTests(TestCase):
@@ -414,6 +419,28 @@ class PartnerIntegrationTests(TestCase):
             )
             self.assertEqual(cursor.fetchone(), ("auto", 300))
 
+    def test_a_tuned_integration_offers_the_instant_for_local_display(self):
+        self._seed()
+        with connection.cursor() as cursor:
+            cursor.execute("""
+                UPDATE collector_integration
+                SET tune_state = 'tuned', tuned_at = %s
+                WHERE integration_key = 'unifi_home'
+            """, [datetime(2026, 12, 23, 8, 3, tzinfo=timezone.utc)])
+        detail = self.client.get(self.detail("unifi_home"))
+        html = detail.content.decode()
+        start = html.index('id="tune-state"')
+        tune = html[start:html.index("</p>", start)]
+        self.assertIn(
+            'Tuned <time datetime="2026-12-23T08:03:00Z" data-local>Dec 23, 2026, 8:03 AM UTC</time>',
+            tune,
+        )
+        self.assertNotIn("2026-12-23 08:03 UTC", tune)
+        untouched = self.client.get(self.detail("github")).content.decode()
+        never = untouched[untouched.index('id="tune-state"'):untouched.index("</p>", untouched.index('id="tune-state"'))]
+        self.assertIn("Never tuned", never)
+        self.assertNotIn("<time", never)
+
     def test_two_manual_pins_are_called_out_on_the_list(self):
         self._seed()
         with connection.cursor() as cursor:
@@ -428,3 +455,46 @@ class PartnerIntegrationTests(TestCase):
                 UPDATE collector_integration SET cadence_mode = 'auto' WHERE integration_key = 'godaddy'
             """)
         self.assertNotContains(self.client.get(self.url), "Manual cadence pins")
+
+
+@skipUnless(find_spec("playwright") and which("google-chrome"), "Playwright and Chrome render the tune line")
+@override_settings(ALLOWED_HOSTS=["localhost"], SESSION_COOKIE_SECURE=False, CSRF_COOKIE_SECURE=False)
+class TunedAtBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
+    """The integration sidecar shows a stored UTC instant in the viewer's zone."""
+
+    def test_the_sidecar_shows_the_tune_instant_in_the_viewer_zone(self):
+        from playwright.sync_api import expect, sync_playwright
+
+        world = World()
+        call_command("seed_collector_config", org_node_id=world.acme_root.pk, stdout=StringIO(), verbosity=0)
+        with connection.cursor() as cursor:
+            cursor.execute("""
+                UPDATE collector_integration
+                SET tune_state = 'tuned', tuned_at = %s
+                WHERE integration_key = 'unifi_home'
+            """, [datetime(2026, 12, 23, 8, 3, tzinfo=timezone.utc)])
+        self.client.force_login(world.olive)
+        session = self.client.cookies[settings.SESSION_COOKIE_NAME]
+
+        with sync_playwright() as playwright:
+            browser = playwright.chromium.launch(
+                executable_path=which("google-chrome"), args=["--no-sandbox", "--disable-gpu"],
+            )
+            try:
+                context = browser.new_context(locale="en-US", timezone_id="America/Boise")
+                context.add_cookies([{
+                    "name": session.key, "value": session.value, "url": self.live_server_url,
+                }])
+                page = context.new_page()
+                page.goto(self.live_server_url + reverse("console:partner_integrations"))
+                page.locator("#edit-unifi_home").click()
+                sidecar = page.locator("dialog.shell-detail")
+                expect(sidecar).to_be_visible()
+                tune = sidecar.locator("#tune-state")
+                expect(tune).to_have_text("Tuned Dec 23, 2026, 1:03 AM")
+                expect(tune.locator("time")).to_have_attribute("datetime", "2026-12-23T08:03:00Z")
+                expect(tune.locator("time")).to_have_attribute("data-localized", "")
+                expect(tune).not_to_contain_text("UTC")
+                expect(tune).not_to_contain_text("2026-12-23")
+            finally:
+                browser.close()

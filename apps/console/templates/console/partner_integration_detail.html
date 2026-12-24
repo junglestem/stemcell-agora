@@ -1,5 +1,5 @@
 {% extends "console/base.html" %}
-{% load static %}
+{% load static core_tags %}
 {% block title %}Integrations · {{ tenant.name }}{% endblock %}
 {% block head %}<script src="{% static 'console/partner-integrations.js' %}" defer></script>{% endblock %}
 {% block content %}
@@ -89,7 +89,7 @@
   {% endif %}
   <button type="submit" form="configure-{{ row.key }}" class="primary">Save</button>
   <section id="model-tune" class="stack">
-    <p id="tune-state">{{ row.tune_label }}{% if row.tune_state == "tuned" and row.tuned_at %} {{ row.tuned_at|date:"Y-m-d H:i" }} UTC{% endif %}</p>
+    <p id="tune-state">{{ row.tune_label }}{% if row.tune_state == "tuned" and row.tuned_at %} {% utc_time row.tuned_at %}{% endif %}</p>
     <form method="post" action="{% url 'console:partner_integration_detail' row.key %}">
       {% csrf_token %}
       <input type="hidden" name="action" value="auto_tune">

@@ -21,7 +21,7 @@ DROP = "DROP TABLE public.composer_model;"
 
 
 def seed(apps, schema_editor):
-    from apps.moab.model_registry import CANDIDATES
+    from apps.moab.services import CANDIDATES
 
     with schema_editor.connection.cursor() as cursor:
         for spec in CANDIDATES:

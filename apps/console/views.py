@@ -37,8 +37,14 @@ from apps.commondata.services import (
 )
 from apps.locations import services as locations
 from apps.logs import services as logs
-from apps.moab.model_registry import ModelRegistryError, add_model, model_surface, remove_model
-from apps.moab.services import dataset_badges, integration_mark
+from apps.moab.services import (
+    ModelRegistryError,
+    add_model,
+    dataset_badges,
+    integration_mark,
+    model_surface,
+    remove_model,
+)
 from apps.tenancy import services as tenancy
 from apps.units import services as units
 

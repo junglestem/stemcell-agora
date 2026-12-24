@@ -176,35 +176,12 @@ def captured_spec(spec: dict, binding: str) -> dict:
 
 
 def fixed_spec(spec: dict) -> dict:
-    """Capture the one integration and dataset a personal pin stores.
+    """Capture one integration for a pin or a template.
 
-    A pin stays one dataset of one integration. A template uses `template_spec`:
-    its queries may span that integration's datasets, and a second integration is
-    still refused.
-    """
-    stored = captured_spec(spec, EXACT)
-    keys, queries = stored["keys"], stored["queries"]
-    default = keys[0] if len(keys) == 1 else None
-    bindings = set()
-    for item in queries:
-        key = item.get("integration", default)
-        if not isinstance(key, str) or key not in keys:
-            raise TemplateError("Choose the integration used by this board.")
-        bindings.add((key, item["entity"]))
-    if len(bindings) != 1:
-        raise TemplateError("A saved board must use one integration and dataset.")
-    key, _ = bindings.pop()
-    stored["keys"] = [key]
-    for item in queries:
-        item.pop("integration", None)
-    return stored
-
-
-def template_spec(spec: dict) -> dict:
-    """Capture one integration. Each query keeps the dataset it reads.
-
-    Exact and open authoring both record that integration. On load, each query
-    runs against its own dataset under the viewer's scope.
+    Queries may span that integration's datasets. Each query keeps the dataset
+    it reads, and a second integration is refused. Exact and open template
+    authoring both record that integration; on load, each query runs against
+    its own dataset under the viewer's scope.
     """
     stored = captured_spec(spec, EXACT)
     keys, queries = stored["keys"], stored["queries"]
@@ -221,6 +198,11 @@ def template_spec(spec: dict) -> dict:
     for item in queries:
         item.pop("integration", None)
     return stored
+
+
+def template_spec(spec: dict) -> dict:
+    """A template stores the same capture a pin does."""
+    return fixed_spec(spec)
 
 
 def spec_of(pin: Pin) -> dict:

@@ -1,17 +1,19 @@
 """Dashboard templates (#259): owner authoring, view grants, the viewer's own data cut, and generation precedence."""
 import json
 from unittest.mock import MagicMock, patch
+from urllib.parse import urlsplit
 
 from django.core import signing
 from django.db import connections
-from django.test import SimpleTestCase, TestCase, override_settings
+from django.test import Client, SimpleTestCase, TestCase, override_settings
+from django.urls import reverse
 from django.utils import timezone
 
 from apps.locations import services as locations
 from apps.moab import dashboard_templates as templates
 from apps.moab.boards.models import Pin
 from apps.moab.integrations import generation, prompt, query
-from apps.moab.query_views import SALT, shelf
+from apps.moab.query_views import SALT, _offer, shelf
 from apps.moab.scope import Scope
 from apps.commondata.services import assign_integration_department, configure_disabled_integration
 from config.testkit import ADDRESS, World, member
@@ -400,7 +402,7 @@ class TemplateTests(TestCase):
         self.client.force_login(self.viewer)
         body = self._load_both(pin.template_key)
         self.assertEqual(body["lang"], MULTI_LANG)
-        self.assertFalse(body["pin"]["pinnable"])
+        self.assertTrue(body["pin"]["pinnable"])
 
     def test_an_open_binding_loads_each_dataset_on_its_own(self):
         self.client.force_login(self.owner)
@@ -439,24 +441,67 @@ class TemplateTests(TestCase):
         self.assertEqual(pin.spec["keys"], ["websites"])
         self.assertEqual([query["entity"] for query in pin.spec["queries"]], ["verdict", "tls_status"])
 
-    def test_a_pin_spanning_datasets_or_integrations_stays_refused(self):
+    def _pin_answer(self, spec):
+        token = signing.dumps({
+            "sub": str(self.owner.pk), "interaction": None, "spec": spec, "question": "Show status of all websites",
+        }, salt=SALT)
+        return self.client.post(
+            "/monitor/pinned-views/pins", {"answer": token}, content_type="application/json", HTTP_HOST=HOST,
+        )
+
+    def test_show_status_of_all_websites_pins_opens_and_shares(self):
         self.client.force_login(self.owner)
-        spanned = self.multi_spec()
-        crossed = self.multi_spec()
-        crossed["keys"] = ["websites", "github"]
-        crossed["queries"] = [
+        spec = self.multi_spec()
+        self.assertTrue(_offer(str(self.owner.pk), spec)["pinnable"])
+        _cursor, asked, stack = self._read_websites()
+        with stack[0], stack[1], stack[2]:
+            created = self._pin_answer(spec)
+            self.assertEqual(created.status_code, 201, created.content)
+            saved = Pin.objects.get(pk=created.json()["pin"]["id"])
+            self.assertEqual(saved.kind, Pin.INTEGRATION)
+            self.assertEqual(saved.spec["keys"], ["websites"])
+            self.assertEqual([query["entity"] for query in saved.spec["queries"]], ["verdict", "tls_status"])
+            opened = self.client.get(f"/monitor/pinned-views/pins/{saved.pk}", HTTP_HOST=HOST)
+            self.assertEqual(opened.status_code, 200, opened.content)
+            body = opened.json()
+            self.assertEqual(body["datasets"]["verdict"]["entity"], "verdict")
+            self.assertEqual(body["datasets"]["verdict"]["rows"], [
+                {"site": "junglestem.com", "state": "down", "failing_level": "tls"},
+            ])
+            self.assertEqual(body["datasets"]["tls"]["entity"], "tls_status")
+            self.assertEqual(body["datasets"]["tls"]["rows"], [
+                {"site": "junglestem.com", "state": "up", "cert_days_left": 40},
+            ])
+            self.assertEqual(asked, ["verdict", "tls"])
+            manage = reverse("shell:pin_share", args=[saved.pk])
+            enabled = self.client.post(
+                manage, {"action": "enable", "acknowledgement": "yes"}, secure=True, HTTP_HOST=HOST,
+            )
+            self.assertContains(enabled, "Turn off sharing")
+            path = urlsplit(enabled.context["url"]).path
+            self.assertRegex(path, r"^/s/[A-Za-z0-9_-]{43}/$")
+            page = Client(HTTP_HOST=HOST).get(path)
+            self.assertEqual(page.status_code, 200, page.content)
+            self.assertContains(page, "junglestem.com")
+            self.assertContains(page, "failing_level")
+            self.assertContains(page, "cert_days_left")
+            self.client.post(manage, {"action": "revoke"}, HTTP_HOST=HOST)
+        revoked = Client(HTTP_HOST=HOST).get(path)
+        self.assertEqual(revoked.status_code, 404)
+        self.assertEqual(revoked.content, b"This shared view is unavailable.")
+
+    def test_a_pin_spanning_two_integrations_is_refused(self):
+        self.client.force_login(self.owner)
+        spec = self.multi_spec()
+        spec["keys"] = ["websites", "github"]
+        spec["queries"] = [
             {"id": "verdict", "entity": "verdict", "select": ["site", "state"], "integration": "websites"},
             {"id": "repos", "entity": "repository", "select": ["name"], "integration": "github"},
         ]
-        for spec in (spanned, crossed):
-            token = signing.dumps({
-                "sub": str(self.owner.pk), "interaction": None, "spec": spec, "question": "Show status of all websites",
-            }, salt=SALT)
-            refused = self.client.post(
-                "/monitor/pinned-views/pins", {"answer": token}, content_type="application/json", HTTP_HOST=HOST,
-            )
-            self.assertEqual(refused.status_code, 400, refused.content)
-            self.assertEqual(refused.json()["error"], "A saved board must use one integration and dataset.")
+        self.assertFalse(_offer(str(self.owner.pk), spec)["pinnable"])
+        refused = self._pin_answer(spec)
+        self.assertEqual(refused.status_code, 400, refused.content)
+        self.assertEqual(refused.json()["error"], "A saved board must use one integration.")
         self.assertFalse(Pin.objects.filter(kind=Pin.INTEGRATION).exists())
 
     def test_old_open_board_cannot_bind_to_viewer_selection(self):

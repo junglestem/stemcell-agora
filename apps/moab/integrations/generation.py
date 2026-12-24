@@ -500,7 +500,7 @@ def rerun(key, raw_queries, lang: str, summary: str, params, scope: Scope, *, la
     if clash:
         return refuse(selected[0], "That change is not one this view offers: " + clash, integrations=selected), {}
     queries = _narrowed(raw_queries, conditions)
-    _, _, problems = _check({"queries": queries, "lang": applied.lang}, target, scope)
+    _, _, problems = _check({"queries": queries, "lang": applied.lang}, target, scope, compose=False)  # same contract as reopen: a stored view is not re-judged by a later composition rule (#391, #392)
     if problems:
         return refuse(selected[0], "That change is not one this view offers: " + "; ".join(problems[:3]), integrations=selected), {}
     reads: dict = {}

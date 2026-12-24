@@ -13,7 +13,7 @@ from django.views.decorators.http import require_POST, require_http_methods, req
 from apps.access import services as access
 from apps.tenancy import services as tenancy
 
-from . import composer_client, dashboard_templates, document_views, feedback_export, integrations, query_history, query_views, selected_context, smart_board
+from . import composer_client, dashboard_templates, document_views, feedback_export, integrations, query_history, query_views, rotation, selected_context, smart_board
 from .boards.models import UserPreference
 from .services import INTEGRATION_NAMES, entitled, integration_mark, integration_names
 
@@ -42,7 +42,9 @@ def _sequence(value):
 
 def _preferences(user):
     values = UserPreference.objects.filter(user_sub=str(user.pk)).values_list("values", flat=True).first() or {}
-    return {key: values[key] for key in ("theme", "smart_board", "apps_order") if key in values}
+    shown = {key: values[key] for key in ("theme", "smart_board", "apps_order") if key in values}
+    shown.update(rotation.public(user, values))
+    return shown
 
 
 @never_cache
@@ -75,6 +77,9 @@ def preferences(request):
             return _invalid("send apps_order as a list of distinct integration keys")
         allowed["apps_order"] = order
         order_seq = payload["seq"] if "seq" in payload else 0
+    refused = rotation.collect(request.user, values, allowed)
+    if refused:
+        return _invalid(refused)
     alias = router.db_for_write(UserPreference)
     with transaction.atomic(using=alias):
         row, _ = UserPreference.objects.select_for_update().get_or_create(user_sub=str(request.user.pk))
@@ -166,6 +171,8 @@ def index(request, panel="board", source=None):
     marks.update({doc["key"]: {"doc": doc["icon"], "hue": doc["hue"]} for doc in documents["documents"]})
     marks[query_history.BASELINE] = ABOS_MARK
     pins = query_views.shelf(scope.owner_sub, request.user)
+    library = dashboard_templates.library(request.user, scope)
+    rotation_state = rotation.annotate(request.user, pins, library)
     for pin in pins:
         pin["marks"] = [marks[key] for key in (pin["sources"] or [query_history.BASELINE]) if key in marks]
     history_sources = [query_history.BASELINE, *(tile["key"] for tile in tiles if tile["state"] == "ready"),
@@ -186,7 +193,8 @@ def index(request, panel="board", source=None):
         "smart_board_enabled": smart_board.enabled(request.user),
         "can_edit_smart_board": access.is_owner(request.user, tenancy.deployment_tenant()),
         "can_author_templates": dashboard_templates.author(request.user),
-        "templates": dashboard_templates.library(request.user, scope),
+        "templates": library,
+        "rotation": rotation_state,
         "template_nodes": dashboard_templates.audience_choices(request.user),
         "documents": documents,
         "pins": pins,

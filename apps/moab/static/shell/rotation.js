@@ -1,0 +1,274 @@
+// Board rotation (#424). Membership is a checkbox on each shelf item (E13). The dwell is the
+// Rotation interval field (E11). Play and Pause are one ghost button (E2) in the dock, which
+// keeps its own band under the board: the control is never painted over a widget.
+(function () {
+  const player = document.getElementById("rotation-player");
+  const button = document.getElementById("rotation-toggle");
+  const secondsInput = document.getElementById("rotation-seconds");
+  const meta = document.querySelector('meta[name="csrf-token"]');
+  if (!player || !button || !meta) return;
+
+  const csrf = meta.content;
+  const url = player.dataset.url;
+  let stored = { seconds: 20, pins: [], templates: [] };
+  try { stored = JSON.parse(document.getElementById("rotation-state")?.textContent || "{}"); } catch (e) { /* the field keeps its own default */ }
+  const pinSet = new Set((stored.pins || []).map(String));
+  const templateSet = new Set((stored.templates || []).map(String));
+
+  let phase = "stopped";  // stopped | playing | paused
+  let index = 0;
+  let timer = 0;
+  let token = 0;
+  let flight = null;
+  let dirty = false;
+
+  const say = (text, tone) => { if (window.MoabShell && window.MoabShell.say) window.MoabShell.say(text, tone); };
+  const titleOf = (view) => view.querySelector(".view-label")?.textContent || "";
+  const kindOf = (view) => (view.closest("#template-views") || view.dataset.system === "true" ? "template" : "pin");
+  const chosen = (kind) => (kind === "template" ? templateSet : pinSet);
+
+  function seconds() {
+    const value = Number(secondsInput && secondsInput.value);
+    if (!Number.isInteger(value) || value < 1 || value > 3600) return Number(stored.seconds) || 20;
+    return value;
+  }
+
+  function label(action) {
+    button.textContent = action;
+    button.setAttribute("aria-label", action);
+  }
+
+  function playlist() {
+    const items = [];
+    const seen = new Set();
+    const add = (kind, id, title) => {
+      const key = kind + ":" + id;
+      if (!id || seen.has(key)) return;
+      seen.add(key);
+      items.push({ kind, id, title });
+    };
+    const pinned = [...document.querySelectorAll("#pinned-views .view")];
+    for (const view of pinned) {
+      if (view.dataset.system === "true") continue;
+      const box = view.querySelector("[data-rotation-kind='pin']");
+      if (box && box.checked) add("pin", box.dataset.rotationId, titleOf(view));
+    }
+    for (const view of document.querySelectorAll("#template-views .view")) {
+      const box = view.querySelector("[data-rotation-kind='template']");
+      if (box && box.checked) add("template", box.dataset.rotationId, titleOf(view));
+    }
+    for (const view of pinned) {
+      if (view.dataset.system !== "true") continue;
+      const box = view.querySelector("[data-rotation-kind='template']");
+      if (box && box.checked) add("template", box.dataset.rotationId, titleOf(view));
+    }
+    return items;
+  }
+
+  function memberCount() {
+    return pinSet.size + templateSet.size;
+  }
+
+  function releaseStage() {
+    document.body.classList.remove("board-rotation");
+    document.body.classList.remove("board-kiosk");
+    for (const stage of document.querySelectorAll(".board-stage.board-stage-present")) stage.classList.remove("board-stage-present");
+  }
+
+  function interrupt() {
+    if (phase === "stopped") return;
+    phase = "stopped";
+    token += 1;
+    if (timer) clearTimeout(timer);
+    timer = 0;
+    label("Play");
+    releaseStage();
+  }
+
+  function syncPlayer() {
+    const any = memberCount() > 0;
+    player.hidden = !any;
+    if (!any) interrupt();
+  }
+
+  function ensure(view) {
+    const id = view.dataset.key;
+    if (!id) return;
+    const kind = kindOf(view);
+    let box = view.querySelector("[data-rotation-kind]");
+    if (!box) {
+      const choice = document.createElement("label");
+      choice.className = "shell-checkbox";
+      box = document.createElement("input");
+      box.type = "checkbox";
+      choice.append(box);
+      view.prepend(choice);
+    }
+    box.dataset.rotationKind = kind;
+    box.dataset.rotationId = id;
+    box.setAttribute("aria-label", "Include " + (titleOf(view) || "this board") + " in the rotation");
+    box.checked = chosen(kind).has(String(id));
+  }
+
+  function decorate(root) {
+    if (!root) return;
+    for (const view of root.querySelectorAll(".view")) ensure(view);
+  }
+
+  function watch(root) {
+    if (!root) return;
+    const observer = new MutationObserver(() => {
+      decorate(root);
+      prune();
+    });
+    observer.observe(root, { childList: true });
+  }
+
+  function prune() {
+    const pins = new Set(
+      [...document.querySelectorAll("#pinned-views .view")]
+        .filter((view) => view.dataset.system !== "true")
+        .map((view) => view.dataset.key),
+    );
+    const templates = new Set([
+      ...[...document.querySelectorAll("#template-views .view")].map((view) => view.dataset.key),
+      ...[...document.querySelectorAll("#pinned-views .view[data-system='true']")].map((view) => view.dataset.key),
+    ]);
+    let changed = false;
+    for (const id of [...pinSet]) if (!pins.has(id)) { pinSet.delete(id); changed = true; }
+    for (const id of [...templateSet]) if (!templates.has(id)) { templateSet.delete(id); changed = true; }
+    if (!changed) return;
+    decorate(document);
+    saveMembers();
+    syncPlayer();
+  }
+
+  async function post(body) {
+    const response = await fetch(url, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "X-CSRFToken": csrf },
+      body: JSON.stringify(body),
+    });
+    return { ok: response.ok, data: await response.json().catch(() => ({})) };
+  }
+
+  async function saveMembers() {
+    dirty = true;
+    if (flight) return;
+    while (dirty) {
+      dirty = false;
+      const body = {
+        values: {
+          rotation_pins: [...pinSet].map((id) => Number(id)),
+          rotation_templates: [...templateSet],
+        },
+      };
+      flight = post(body);
+      let result = null;
+      try { result = await flight; } catch (e) { result = { ok: false, data: {} }; }
+      flight = null;
+      if (!result.ok && !dirty) say(result.data.message || "Could not save the rotation.", "bad");
+    }
+  }
+
+  function onToggle(event) {
+    const box = event.target.closest && event.target.closest("[data-rotation-kind]");
+    if (!box) return;
+    const id = box.dataset.rotationId;
+    const set = chosen(box.dataset.rotationKind);
+    if (box.checked) set.add(id);
+    else set.delete(id);
+    for (const other of document.querySelectorAll("[data-rotation-kind]")) {
+      if (other !== box && other.dataset.rotationKind === box.dataset.rotationKind && other.dataset.rotationId === id) other.checked = box.checked;
+    }
+    saveMembers();
+    syncPlayer();
+  }
+
+  async function saveSeconds() {
+    if (!secondsInput) return;
+    const value = Number(secondsInput.value);
+    if (!Number.isInteger(value) || value < 1 || value > 3600) {
+      secondsInput.value = secondsInput.dataset.last || String(stored.seconds || 20);
+      return;
+    }
+    secondsInput.dataset.last = String(value);
+    stored.seconds = value;
+    let result = null;
+    try { result = await post({ values: { rotation_seconds: value } }); } catch (e) { result = { ok: false, data: {} }; }
+    if (!result.ok) say(result.data.message || "Could not save the rotation interval.", "bad");
+  }
+
+  function schedule() {
+    if (timer) clearTimeout(timer);
+    timer = setTimeout(() => { if (phase === "playing") advance(); }, seconds() * 1000);
+  }
+
+  async function advance() {
+    const mine = ++token;
+    const items = playlist();
+    if (!items.length) { interrupt(); return; }
+    if (index >= items.length) index = 0;
+    let tried = 0;
+    while (tried < items.length) {
+      if (mine !== token || phase !== "playing") return;
+      const item = items[index];
+      index = (index + 1) % items.length;
+      tried += 1;
+      const open = item.kind === "template" ? window.MoabShell.openTemplate : window.MoabShell.openPin;
+      let result = false;
+      try { result = await open(item.id, item.title, "rotation"); } catch (e) { result = false; }
+      if (mine !== token || phase !== "playing") return;
+      if (result === null) return;
+      if (result === true) {
+        const stage = window.MoabShell.ensureKioskStage();
+        if (stage) {
+          document.body.classList.add("board-rotation");
+          stage.classList.add("board-stage-present");
+          document.body.classList.toggle("board-kiosk", stage.hasAttribute("data-kiosk"));
+          schedule();
+          return;
+        }
+      }
+    }
+    interrupt();
+    say("Could not load a board in the rotation.", "bad");
+  }
+
+  function play() {
+    if (!playlist().length) return;
+    if (phase === "paused") {
+      phase = "playing";
+      label("Pause");
+      schedule();
+      return;
+    }
+    phase = "playing";
+    index = 0;
+    label("Pause");
+    advance();
+  }
+
+  function pause() {
+    if (phase !== "playing") return;
+    phase = "paused";
+    token += 1;
+    if (timer) clearTimeout(timer);
+    timer = 0;
+    label("Play");
+  }
+
+  const pinned = document.getElementById("pinned-views");
+  const templates = document.getElementById("template-views");
+  decorate(pinned);
+  decorate(templates);
+  watch(pinned);
+  watch(templates);
+  pinned?.addEventListener("change", onToggle);
+  templates?.addEventListener("change", onToggle);
+  secondsInput?.addEventListener("change", saveSeconds);
+  button.addEventListener("click", () => { if (phase === "playing") pause(); else play(); });
+  if (window.MoabPins && window.MoabPins.subscribe) window.MoabPins.subscribe(() => { decorate(pinned); prune(); });
+  syncPlayer();
+  window.MoabRotation = { interrupt };
+})();

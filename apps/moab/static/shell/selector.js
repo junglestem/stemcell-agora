@@ -501,6 +501,7 @@
         endPress(event);
       });
       views.addEventListener("click", (event) => {
+        if (within(event, ".shell-checkbox")) return;
         const view = within(event, ".view");
         const id = event.pointerId;
         // A click with no pointer id is the older mouse path: it is the one click that follows the only press this turn.

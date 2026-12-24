@@ -999,6 +999,45 @@ details.list-create > summary::-webkit-details-marker { display: none; }
   .shell-switch-track, .shell-switch-track::after { transition: none; }
 }
 
+/* E13: a plain square, gray border, check in the ink. Multi-select, never a switch. */
+.shell-checkbox {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  margin: 0;
+  cursor: pointer;
+}
+.shell-checkbox input {
+  appearance: none;
+  width: 16px;
+  height: 16px;
+  margin: 0;
+  padding: 0;
+  border: 1px solid #767676;
+  border-radius: var(--radius-mark);
+  background: var(--panel);
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+}
+.shell-checkbox input:checked {
+  border-color: var(--text);
+  background: var(--text);
+}
+.shell-checkbox input:checked::after {
+  content: "";
+  width: 8px;
+  height: 4px;
+  border-left: 2px solid var(--panel);
+  border-bottom: 2px solid var(--panel);
+  transform: translateY(-1px) rotate(-45deg);
+}
+.shell-checkbox input:focus-visible {
+  outline: 2px solid var(--text);
+  outline-offset: 2px;
+}
+
 /* E15/E16: one stat strip over one table card. Geometry is the measured Plaid scale; colors stay theme tokens. */
 .stat-table { display: grid; gap: var(--gap-section); margin-block: var(--gap-section); }
 .stat-section-head {

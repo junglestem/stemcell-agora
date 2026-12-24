@@ -15,23 +15,13 @@
   <button class="primary" type="submit">Save system beat</button>
 </form>
 {% endif %}
+<div hidden hx-get="{{ request.path }}" hx-trigger="every {{ refresh_beat }}s" hx-swap="none"></div>
 {% if rows %}
 <div class="capture-grid">
   {% for row in rows %}
   <article class="list-card capture-card" id="{{ row.key }}">
     <h2>{{ row.name }} <span class="capture-id">{{ row.key }}</span></h2>
-    <p class="capture-enabled">{{ row.enabled_label }}</p>
-    <div class="capture-badges">
-      {% for badge in row.badges %}
-      {% with badge_id="capture-"|add:badge.slug|add:"-"|add:row.key %}
-        {% if badge.slug == "ratio" or badge.slug == "api" or badge.slug == "datasets" or badge.slug == "beat" %}
-          {% include "core/labeled_value_badge.html" with badge_id=badge_id %}
-        {% else %}
-          {% include "core/labeled_value_badge.html" with badge=badge only %}
-        {% endif %}
-      {% endwith %}
-      {% endfor %}
-    </div>
+    {% include "console/_health_badges_region.html" %}
     {% if error and error_key == row.key %}<p class="errorlist" role="alert">{{ error }}</p>{% endif %}
     <form class="row" method="post" action="{% url 'console:integration_health' %}#{{ row.key }}">
       {% csrf_token %}
@@ -54,23 +44,7 @@
       </label>
       <button class="primary" id="capture-save-{{ row.key }}" type="submit" aria-label="Save capture mode for {{ row.name }}">Save</button>
     </form>
-    <p class="capture-provenance" id="capture-provenance-{{ row.key }}">{{ row.provenance }}{% if row.set_at %} · {% utc_time row.set_at %} · {{ row.reason }}{% endif %}</p>
-    <dl class="capture-figures">
-      {% for item in row.figures %}
-      {% if item.slug != "ratio" %}
-      <div>
-        <dt>{{ item.label }}</dt>
-        <dd id="capture-{{ item.slug }}-{{ row.key }}"{% if item.quiet %} class="capture-quiet"{% elif item.warn %} class="capture-warn"{% endif %}>{% if item.when %}{% utc_time item.when %}{% else %}{{ item.value }}{% endif %}</dd>
-      </div>
-      {% endif %}
-      {% endfor %}
-      {% if row.dataset_issues %}
-      <div class="capture-dataset-issues">
-        <dt>Dataset issues</dt>
-        <dd class="capture-warn" id="capture-dataset-issues-{{ row.key }}">{{ row.dataset_issues|join:", " }}</dd>
-      </div>
-      {% endif %}
-    </dl>
+    {% include "console/_health_figures_region.html" %}
   </article>
   {% endfor %}
 </div>

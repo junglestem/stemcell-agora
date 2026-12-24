@@ -463,3 +463,8 @@ def _tune_gaps(key, names, stored, document, fields):
         if name not in OPTIONAL_SETTINGS and not str(document.get(name) or "").strip()
     ]
     return missing_credentials, missing_settings
+
+
+def system_beat_seconds():
+    """Read the same deployment setting as the collector keeper."""
+    return system_beat()

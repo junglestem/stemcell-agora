@@ -1210,6 +1210,35 @@ class ParityEditorTests(TestCase):
         )
         self.assertIn("26–26 of 26", body)
 
+    def test_the_registry_poll_skips_a_focused_search_and_stays_off_other_sections_state(self):
+        world = World()
+        self.client.force_login(world.olive)
+        listed = self.client.get("/monitor/telemetry/gateways/", HTTP_HOST=HOST)
+        page = listed.content.decode()
+        self.assertIn('id="registry-refresh"', page)
+        self.assertIn(
+            "every 30s [document.activeElement!==document.getElementById('registry-search') "
+            "&amp;&amp; !document.getElementById('registry-results').contains(document.activeElement)]",
+            page,
+        )
+        self.assertIn('hx-include="#registry-search, #registry-results [name]:not([name=q])"', page)
+        self.assertIn('hx-sync="#registry-results:drop"', page)
+        fragment = self.client.get(
+            "/monitor/telemetry/gateways/", HTTP_HOST=HOST, HTTP_HX_REQUEST="true",
+        )
+        self.assertContains(fragment, "registry-table-state")
+        self.assertContains(fragment, 'id="registry-table-page"')
+        self.assertNotContains(fragment, "registry-refresh")
+        others = self.client.get("/monitor/telemetry/device-types/", HTTP_HOST=HOST)
+        self.assertNotContains(others, "registry-table-state")
+        self.assertContains(others, 'id="registry-refresh"')
+        self.assertContains(others, 'id="registry-table-page"')
+        other_rows = self.client.get(
+            "/monitor/telemetry/device-types/", HTTP_HOST=HOST, HTTP_HX_REQUEST="true",
+        )
+        self.assertNotContains(other_rows, "registry-table-state")
+        self.assertContains(other_rows, 'id="registry-table-page"')
+
 
 class ObserveGatewayTests(TestCase):
     def test_edit_and_confirmed_delete_in_shell(self):

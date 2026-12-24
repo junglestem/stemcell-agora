@@ -1,0 +1,18 @@
+{% load core_tags i18n %}
+<p class="capture-provenance" id="capture-provenance-{{ row.key }}">{{ row.provenance }}{% if row.set_at %} · {% utc_time row.set_at %} · {{ row.reason }}{% endif %}</p>
+    <dl class="capture-figures">
+      {% for item in row.figures %}
+      {% if item.slug != "ratio" %}
+      <div>
+        <dt>{{ item.label }}</dt>
+        <dd id="capture-{{ item.slug }}-{{ row.key }}"{% if item.quiet %} class="capture-quiet"{% elif item.warn %} class="capture-warn"{% endif %}>{% if item.when %}{% utc_time item.when %}{% else %}{{ item.value }}{% endif %}</dd>
+      </div>
+      {% endif %}
+      {% endfor %}
+      {% if row.dataset_issues %}
+      <div class="capture-dataset-issues">
+        <dt>Dataset issues</dt>
+        <dd class="capture-warn" id="capture-dataset-issues-{{ row.key }}">{{ row.dataset_issues|join:", " }}</dd>
+      </div>
+      {% endif %}
+    </dl>

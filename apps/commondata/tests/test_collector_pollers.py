@@ -789,9 +789,7 @@ class QuickBooksTests(SimpleTestCase):
         self.assertEqual(outcome.present_sources, {})
         stable = frozenset(name.lower() for name in quickbooks.ALL_STATUS_ENTITIES)
         self.assertEqual(outcome.complete_datasets, stable)
-        self.assertTrue(all(
-            record.snapshot is (record.dataset in stable) for record in outcome.records
-        ))
+        self.assertTrue(all(record.snapshot for record in outcome.records))
         self.assertEqual(
             {record.dataset for record in outcome.records}, set(quickbooks.DATASETS),
         )
@@ -858,8 +856,9 @@ class QuickBooksTests(SimpleTestCase):
         self.assertEqual(accounts[-1].source_record, "a-last")
         self.assertTrue(all(record.snapshot for record in accounts))
         self.assertTrue(any(record.dataset == "preferences" for record in outcome.records))
-        self.assertFalse(any(record.snapshot for record in outcome.records if record.dataset == "invoice"))
-        self.assertTrue(any(record.dataset == "invoice" for record in outcome.records))
+        invoices = [record for record in outcome.records if record.dataset == "invoice"]
+        self.assertTrue(invoices)
+        self.assertTrue(all(record.snapshot for record in invoices))
         # Lists before Account were not read. Account itself starts at page 1, so its
         # enumeration is whole. The skipped lists are not authoritative.
         self.assertFalse(outcome.partial)
@@ -883,8 +882,7 @@ class QuickBooksTests(SimpleTestCase):
             [record.dataset for record in first.records],
             ["recurringtransaction", "customer"],
         )
-        self.assertFalse(first.records[0].snapshot)
-        self.assertTrue(first.records[1].snapshot)
+        self.assertTrue(all(record.snapshot for record in first.records))
         self.assertTrue(first.partial)
         self.assertEqual(first.complete_datasets, frozenset())
         self.assertEqual(first.cursor, {"index": 2, "start": 1, "sweep": {"customer": ["Customer"]}})
@@ -1003,7 +1001,7 @@ class QuickBooksTests(SimpleTestCase):
             [record.source_record for record in second.records if record.dataset == "customer"],
             ["B"],
         )
-        self.assertFalse(any(record.snapshot for record in second.records if record.dataset == "invoice"))
+        self.assertTrue(all(record.snapshot for record in second.records if record.dataset == "invoice"))
         self.assertTrue(any(record.dataset == "class" and record.state == "failed" for record in second.records))
 
     def test_authentication_and_throttle_fail_the_cycle(self):
@@ -1191,6 +1189,25 @@ class GitHubTests(SimpleTestCase):
         self.assertEqual(sum(record.dataset == "repository" and record.source_record == "repo-0" for record in outcome.records), 1)
         repo_gets = [url for url in urls(calls) if url.endswith("/repos/junglestem/repo-0")]
         self.assertEqual(repo_gets, ["https://api.github.com/repos/junglestem/repo-0"])
+
+    def test_same_slug_in_two_admitted_accounts_has_distinct_sources(self):
+        def handler(method, url, kwargs):
+            if url.endswith("/user/repos"):
+                return 200, [{"full_name": "one/shared"}, {"full_name": "two/shared"}], None
+            return quiet_github_repo(url)
+
+        for accounts, sources in (
+            (["one", "two"], {"one/shared", "two/shared"}),
+            (["one"], {"shared", "two/shared"}),
+        ):
+            with self.subTest(accounts=accounts):
+                outcome, _ = run(
+                    github.poll, {"GITHUB_TOKEN": "token"}, {}, handler, target_scope={"account": accounts},
+                )
+                self.assertEqual(
+                    {record.source_record for record in outcome.records if record.dataset == "repository"},
+                    sources,
+                )
 
     def test_a_repeated_full_page_does_not_loop(self):
         def handler(method, url, kwargs):

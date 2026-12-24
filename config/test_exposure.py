@@ -31,7 +31,7 @@ class ExposureContractTests(SimpleTestCase):
         from apps.commondata.collector.pollers import github
 
         source = Path(github.__file__).read_text()
-        needle = 'records = [Record(REPOSITORY_DATASET, slug, repository)]'
+        needle = 'records = [Record(REPOSITORY_DATASET, slug, repository, snapshot=True)]'
         replacement = needle + '\n    records.append(Record("unlisted_dataset", slug, {"n": 1}))'
         self.assertEqual(source.count(needle), 1)
         mutated = source.replace(needle, replacement, 1)

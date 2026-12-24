@@ -36,5 +36,5 @@ def poll(credentials, settings, *, now, timeout, state_cursor, http, sleep=None,
             raise PollError("invalid_response")
         stable = isinstance(item.get("entity_id"), str) and bool(item["entity_id"].strip())
         complete = complete and stable
-        records.append(Record(STATE_DATASET, source_id(item, index, "entity_id"), item, snapshot=stable))
+        records.append(Record(STATE_DATASET, source_id(item, index, "entity_id"), item, snapshot=True))
     return Outcome(records, complete_datasets=DATASETS if complete else (), partial=not complete)

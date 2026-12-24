@@ -163,7 +163,7 @@ def _api_key(http, root, api_key, verify):
     for site in _pages(http, base, headers, verify, "/v1/sites"):
         site_id = segment(site.get("id"), UUID)
         scope = {"site": site_id}
-        records.append(Record(SITE, site_id, site, scope=scope))
+        records.append(Record(SITE, site_id, site, scope=scope, snapshot=True))
         try:
             devices = _pages(http, base, headers, verify, "/v1/sites/{site}/devices", site=site_id)
         except PollError as exc:
@@ -172,7 +172,7 @@ def _api_key(http, root, api_key, verify):
             devices = []
         for device in devices:
             device_id = segment(device.get("id"), UUID)
-            records.append(Record(DEVICE, f"{site_id}:{device_id}", device, scope=scope))
+            records.append(Record(DEVICE, f"{site_id}:{device_id}", device, scope=scope, snapshot=True))
             try:
                 detail = _api_get(
                     http, base, headers, verify, "/v1/sites/{site}/devices/{device}", site=site_id, device=device_id,
@@ -183,7 +183,7 @@ def _api_key(http, root, api_key, verify):
                     DEVICE_DETAIL, f"{site_id}:{device_id}", state="failed", error_class=exc.error_class, scope=scope,
                 ))
             else:
-                records.append(Record(DEVICE_DETAIL, f"{site_id}:{device_id}", detail, scope=scope))
+                records.append(Record(DEVICE_DETAIL, f"{site_id}:{device_id}", detail, scope=scope, snapshot=True))
             try:
                 latest = _api_get(
                     http, base, headers, verify, "/v1/sites/{site}/devices/{device}/statistics/latest",
@@ -195,7 +195,7 @@ def _api_key(http, root, api_key, verify):
                     DEVICE_STATISTICS, f"{site_id}:{device_id}", state="failed", error_class=exc.error_class, scope=scope,
                 ))
             else:
-                records.append(Record(DEVICE_STATISTICS, f"{site_id}:{device_id}", latest, scope=scope))
+                records.append(Record(DEVICE_STATISTICS, f"{site_id}:{device_id}", latest, scope=scope, snapshot=True))
         try:
             clients = _pages(http, base, headers, verify, "/v1/sites/{site}/clients", site=site_id)
         except PollError as exc:
@@ -203,7 +203,7 @@ def _api_key(http, root, api_key, verify):
             records.append(Record(CLIENT, site_id, state="failed", error_class=exc.error_class, scope=scope))
             continue
         for index, client in enumerate(clients):
-            records.append(Record(CLIENT, f"{site_id}:{source_id(client, index, 'id', 'mac')}", client, scope=scope))
+            records.append(Record(CLIENT, f"{site_id}:{source_id(client, index, 'id', 'mac')}", client, scope=scope, snapshot=True))
     return records
 
 
@@ -243,7 +243,7 @@ def _classic(http, root, username, password, verify):
                     ref = _site_name(item)
                     records.append(Record(
                         dataset, source_id(item, index, "_id", "id", "name"), item,
-                        scope={"site": ref} if ref else None,
+                        scope={"site": ref} if ref else None, snapshot=True,
                     ))
             except PollError as exc:
                 propagate_throttle(exc)
@@ -259,7 +259,7 @@ def _classic(http, root, username, password, verify):
                 records.append(Record(SITE, "controller", state="failed", error_class=exc.error_class))
                 continue
             scope = {"site": ref}
-            records.append(Record(SITE, ref, site, scope=scope))
+            records.append(Record(SITE, ref, site, scope=scope, snapshot=True))
             try:
                 devices = _classic_data(_classic_get(
                     http, root, headers, cookies, verify, "/api/s/{site}/stat/device", site=ref,
@@ -277,15 +277,19 @@ def _classic(http, root, username, password, verify):
                 records.append(Record(CLIENT, ref, state="failed", error_class=exc.error_class, scope=scope))
                 clients = []
             for index, item in enumerate(devices):
-                records.append(Record(DEVICE, f"{ref}:{source_id(item, index, '_id', 'mac', 'name')}", item, scope=scope))
+                records.append(Record(DEVICE, f"{ref}:{source_id(item, index, '_id', 'mac', 'name')}", item, scope=scope, snapshot=True))
             for index, item in enumerate(clients):
-                records.append(Record(CLIENT, f"{ref}:{source_id(item, index, '_id', 'mac', 'name')}", item, scope=scope))
+                records.append(Record(CLIENT, f"{ref}:{source_id(item, index, '_id', 'mac', 'name')}", item, scope=scope, snapshot=True))
             for template in CLASSIC_SURFACE + tuple(path for path in CLASSIC_READS if "{site}" in path):
                 dataset = _dataset(template)
                 try:
                     payload = _classic_get(http, root, headers, cookies, verify, template, site=ref)
                     for index, item in enumerate(_classic_data(payload)):
-                        records.append(Record(dataset, f"{ref}:{source_id(item, index, '_id', 'id', 'name')}", item, scope=scope))
+                        # Event logs, portal payments and archived speed tests are occurrence history.
+                        records.append(Record(
+                            dataset, f"{ref}:{source_id(item, index, '_id', 'id', 'name')}", item, scope=scope,
+                            snapshot=dataset not in {"stat_event", "stat_ips_event", "stat_payment", "stat_report_archive.speedtest"},
+                        ))
                 except PollError as exc:
                     propagate_throttle(exc)
                     records.append(Record(dataset, ref, state="failed", error_class=exc.error_class, scope=scope))

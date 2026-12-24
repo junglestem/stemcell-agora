@@ -59,9 +59,10 @@ def _rows(cursor, tenant):
         SELECT i.integration_key, i.enabled, i.department_code, i.credential_env, i.settings,
                i.target_scope, i.cadence_seconds, i.cadence_mode, i.aligned_beat_seconds,
                i.model_override, i.tuned_model, i.tune_state, i.tuned_at,
-               i.tune_due_at, i.bakeoff
+               i.tune_due_at, i.bakeoff, COALESCE(s.throttle_streak > 0 OR s.waiting_for_reset, false)
         FROM public.collector_integration i
         JOIN public.tenancy_orgnode n ON n.id = i.org_node_id
+        LEFT JOIN public.collector_state s ON s.integration_key = i.integration_key
         WHERE n.tenant_id = %s AND n.is_active
     """, (tenant.pk,))
     return {row[0]: row[1:] for row in cursor.fetchall()}
@@ -111,10 +112,10 @@ def partner_catalog(*, actor, node, selected=None):
         for key, (credentials, fields, _) in CATALOG.items():
             (
                 enabled, department, declared, document, scope, cadence_seconds, cadence_mode, aligned_beat,
-                override, tuned, tune_state, tuned_at, _tune_due_at, bakeoff,
+                override, tuned, tune_state, tuned_at, _tune_due_at, bakeoff, server_wait,
             ) = current.get(key, (
                 False, None, credentials, settings_document(fields, {}), {}, 300, "auto", 300,
-                None, None, "never", None, None, None,
+                None, None, "never", None, None, None, False,
             ))
             seconds = effective_cadence(cadence_mode, cadence_seconds, aligned_beat, beat)
             tune_state = tune_state or "never"
@@ -129,10 +130,10 @@ def partner_catalog(*, actor, node, selected=None):
                 "enabled": enabled, "department": department,
                 "api": api,
                 "cadence_mode": cadence_mode, "cadence_seconds": int(cadence_seconds),
-                "beat": beat_badge(cadence_mode, seconds),
+                "beat": beat_badge(cadence_mode, seconds, server_wait=enabled and server_wait),
                 "refresh_beat": beat,
                 "list_badge": cadence_status_badge(
-                    api, seconds if key in current else None, cadence_mode,
+                    api, seconds if key in current else None, cadence_mode, server_wait=enabled and server_wait,
                 ),
                 "model": selection_appearance(override, tuned, default_model, specs),
                 "model_id": resolved if resolved in known_models else "",

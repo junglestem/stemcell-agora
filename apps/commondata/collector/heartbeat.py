@@ -279,13 +279,15 @@ def floor_due(anchor, cadence, hint, beat):
     return beat_at(anchor, beat, earliest=anchor + timedelta(seconds=wait))
 
 
-def beat_badge(mode, seconds):
-    """E8c two-segment badge. Auto uses info. A manual pin uses warning and shows its seconds."""
+def beat_badge(mode, seconds, *, server_wait=False):
+    """E8c two-segment badge. Auto uses info. Manual pins and server waits use warning."""
+    from apps.core.badges import BEAT_WAITING, beat_value
+
     return {
         "slug": "beat",
         "label": "Beat",
-        "value": f"{int(seconds)}s",
-        "tone": "warning" if mode == "manual" else "info",
+        "value": BEAT_WAITING if server_wait else beat_value(seconds),
+        "tone": "warning" if server_wait or mode == "manual" else "info",
     }
 
 

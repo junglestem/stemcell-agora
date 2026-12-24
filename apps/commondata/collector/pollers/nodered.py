@@ -46,15 +46,15 @@ def poll(credentials, settings, *, now, timeout, state_cursor, http, sleep=None,
     nodes = flows.get("flows") if isinstance(flows, dict) else flows
     if not isinstance(nodes, list) or not all(isinstance(node, dict) for node in nodes):
         raise PollError("invalid_response")
-    records = [Record(SETTINGS_DATASET, "settings", runtime, keep=KEEP_FACTS)]
+    records = [Record(SETTINGS_DATASET, "settings", runtime, keep=KEEP_FACTS, snapshot=True)]
     if isinstance(flows, dict) and flows.get("rev"):
-        records.append(Record(FLOWS_REVISION_DATASET, "rev", {"rev": flows.get("rev")}, keep=KEEP_FACTS))
+        records.append(Record(FLOWS_REVISION_DATASET, "rev", {"rev": flows.get("rev")}, keep=KEEP_FACTS, snapshot=True))
     for index, node in enumerate(nodes):
-        records.append(Record(FLOW_NODE_DATASET, str(node.get("id") or index), project_flow_node(node), keep=KEEP_FACTS))
+        records.append(Record(FLOW_NODE_DATASET, str(node.get("id") or index), project_flow_node(node), keep=KEEP_FACTS, snapshot=True))
     if state is not None:
-        records.append(Record(FLOWS_STATE_DATASET, "state", state, keep=KEEP_FACTS))
+        records.append(Record(FLOWS_STATE_DATASET, "state", state, keep=KEEP_FACTS, snapshot=True))
     if diagnostics is not None:
-        records.append(Record(DIAGNOSTICS_DATASET, "diagnostics", diagnostics, keep=KEEP_FACTS))
+        records.append(Record(DIAGNOSTICS_DATASET, "diagnostics", diagnostics, keep=KEEP_FACTS, snapshot=True))
     return Outcome(records, secrets=[token])
 
 

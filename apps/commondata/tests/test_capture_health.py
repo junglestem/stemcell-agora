@@ -440,6 +440,23 @@ class CaptureSignalTests(TestCase):
         self.assertEqual(_figure({"figures": totals["figures"]}, "failures")["value"], "797 · HTTP_429")
         self.assertEqual(_figure({"figures": totals["figures"]}, "success")["lead"], "GitHub")
 
+    def test_beat_badge_shows_both_kinds_of_server_wait(self):
+        with connection.cursor() as cursor:
+            cursor.execute("UPDATE collector_integration SET enabled = true WHERE integration_key = 'godaddy'")
+            cursor.execute("INSERT INTO collector_state (integration_key) VALUES ('godaddy')")
+        for streak, reset, value, tone in (
+            (1, False, "Waiting", "warning"),
+            (0, True, "Waiting", "warning"),
+            (0, False, "300s", "info"),
+        ):
+            with self.subTest(streak=streak, reset=reset), connection.cursor() as cursor:
+                cursor.execute("""
+                    UPDATE collector_state SET throttle_streak = %s, waiting_for_reset = %s
+                    WHERE integration_key = 'godaddy'
+                """, (streak, reset))
+                row = next(item for item in list_capture_health() if item["key"] == "godaddy")
+                self.assertIn(_badge("beat", "Beat", value, tone), row["badges"])
+
     def test_badges_present_api_mode_and_the_live_ratio(self):
         with connection.cursor() as cursor:
             cursor.execute("UPDATE collector_integration SET enabled = true WHERE integration_key IN ('github', 'godaddy')")

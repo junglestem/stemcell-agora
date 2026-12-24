@@ -106,7 +106,7 @@ def _locations(http, host, headers):
             raise PollError("invalid_response")
         seen.add(identity)
         records.append(Record(
-            LOCATIONS_DATASET, source_id(row, index, "id"), row, scope={"site": identity},
+            LOCATIONS_DATASET, source_id(row, index, "id"), row, scope={"site": identity}, snapshot=True,
         ))
     return records
 
@@ -204,7 +204,7 @@ def _pages(http, host, headers, method, path, key, *, params=None, body=None, se
             if scope_error:
                 records.append(Record(key, identity, state="failed", error_class=scope_error))
                 continue
-            records.append(Record(key, source_id(row, index, "id"), row, scope=scope))
+            records.append(Record(key, source_id(row, index, "id"), row, scope=scope, snapshot=True))
         following = page.get("cursor")
         if not following:
             if total is not None and total != sum(1 for record in records if record.state == "settled"):

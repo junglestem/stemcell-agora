@@ -68,6 +68,31 @@ class PartnerIntegrationTests(TestCase):
         self.assertEqual(self.client.get(self.detail("github")).status_code, 404)
         self.assertEqual(self.client.post(self.detail("github"), {"action": "reveal"}).status_code, 404)
 
+    def test_list_badge_uses_the_keepers_scheduled_interval(self):
+        node = self.world.acme_root.pk
+        call_command("seed_collector_config", org_node_id=node, stdout=StringIO())
+        now = utcnow()
+        fire = now - timedelta(seconds=500)
+        with connection.cursor() as cursor:
+            cursor.execute("UPDATE collector_integration SET enabled = true WHERE integration_key = 'github'")
+            cursor.execute("""
+                INSERT INTO collector_state (integration_key, last_fire_mark, due_at, last_success_at)
+                VALUES ('github', %s, %s, %s)
+            """, (fire, fire + timedelta(seconds=600), fire))
+            integration = {"key": "github", "org_node_id": node, "rbac_domain": "operations", "public": False}
+            stage_records(cursor, integration, [Record(dataset, "one", {"present": True}) for dataset in github.DATASETS], fire)
+            cursor.execute("""
+                UPDATE facts_fact SET staged_at = %s
+                WHERE endpoint_id IN (SELECT id FROM facts_endpoint WHERE integration_key = 'github')
+            """, (fire,))
+
+        page = self.client.get(self.url)
+        row = next(row for row in page.context["rows"] if row["key"] == "github")
+        self.assertEqual(row["cadence_seconds"], 300)
+        self.assertEqual(row["api"]["value"], "Connected")
+        self.assertEqual(row["list_badge"]["tone"], "positive")
+        self.assertContains(page, 'aria-label="API | 600s |')
+
     @override_settings(COMPOSER_MODEL="")
     def test_badges_and_health_use_the_staged_dataset_coverage(self):
         node = self.world.acme_root.pk

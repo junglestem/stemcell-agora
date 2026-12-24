@@ -41,10 +41,8 @@ That includes a wake whose next deadline is in a later minute, and a wake where
 nothing is enabled. Disabling the last integration clears its open health event
 on that wake.
 
-Overlap is only a session advisory lock held for the whole tick, including the
-wait and the network read. A second tick that arrives while this one is still
-running does not start another poll. The lock ends when the database session
-ends, so a killed worker does not leave it held.
+The advisory lock serializes keeper decisions. Network reads run with the
+integration's own session lock, so a different tick can plan while they run.
 """
 import os
 import threading
@@ -56,17 +54,14 @@ from apps.commondata.collector.heartbeat import (
 )
 from apps.commondata.collector.pollers import REGISTRY
 from apps.commondata.collector.schedule import (
-    cycle, defer_missed_auto, housekeep, normalize_legacy_deadlines, warm_boundary,
+    DISPATCH_LOCK as LOCK_KEY,
+    cycle, defer_missed_auto, housekeep, normalize_legacy_deadlines, running_integrations, warm_boundary,
 )
-
-# Stable key for pg_try_advisory_lock. One collector dispatch at a time.
-LOCK_KEY = 118102
 
 # ``tasks.dispatch_due_polls`` is ``crontab(minute="*")``. Huey enqueues that
 # periodic task once a minute. A deadline inside the minute is waited out here.
-# A deadline in the following minute belongs to the next wake. Dataset health
-# keeps that gap in the freshness window. The web role imports this module and
-# does not import ``tasks``, which is what loads Huey.
+# A deadline in the following minute belongs to the next wake. The web role
+# imports this module without loading Huey's tasks.
 DISPATCH_INTERVAL = timedelta(minutes=1)
 
 
@@ -103,7 +98,7 @@ class ElapsedClock:
 
 
 def dispatch_due(connection, *, now=None, environ=None, registry=None, log=None, transport=None, sleep=None, prober=None, clock=None, completed=None, pause=None, wall=None, answers=None):
-    """Poll due integrations unless another dispatch already holds the overlap lock.
+    """Poll due integrations using short advisory locks for planning and mark spending.
 
     ``now`` is the start of this tick. ``wall`` is the clock the waits are read
     from. It defaults to elapsed time since ``now``, and that elapsed time
@@ -123,21 +118,14 @@ def dispatch_due(connection, *, now=None, environ=None, registry=None, log=None,
     # ``running`` call must not drop the time those take.
     if wall is None:
         wall = ElapsedClock(now)
-    if not _try_lock(connection):
-        if log:
-            log("collector dispatch overlapped")
-        return False
-    try:
-        return _cover_wake(
-            connection, now,
-            environ=os.environ if environ is None else environ,
-            registry=REGISTRY if registry is None else registry,
-            log=log, transport=transport, sleep=sleep, prober=prober, clock=clock,
-            completed=completed, pause=pause or _pause, wall=wall,
-            answers={} if answers is None else answers,
-        )
-    finally:
-        _unlock(connection)
+    return _cover_wake(
+        connection, now,
+        environ=os.environ if environ is None else environ,
+        registry=REGISTRY if registry is None else registry,
+        log=log, transport=transport, sleep=sleep, prober=prober, clock=clock,
+        completed=completed, pause=pause or _pause, wall=wall,
+        answers={} if answers is None else answers,
+    )
 
 
 def _pause(seconds):
@@ -184,12 +172,19 @@ def _cover_wake(connection, start, *, pause, wall, answers, **poll):
         # is the whole of that second, so a few milliseconds past it still counts.
         if _past_window(moment, window_end):
             break
-        normalize_legacy_deadlines(connection)
-        defer_missed_auto(connection, moment)
-        moment = _aware(wall())
-        if _past_window(moment, window_end):
-            break
-        firing, target = _plan(connection, moment, answers)
+        if not _try_lock(connection):
+            if poll["log"]:
+                poll["log"]("collector planning overlapped")
+            return attempted
+        try:
+            normalize_legacy_deadlines(connection)
+            defer_missed_auto(connection, _aware(wall()))
+            moment = _aware(wall())
+            if _past_window(moment, window_end):
+                break
+            firing, target = _plan(connection, moment, answers)
+        finally:
+            _unlock(connection)
         if initial and target is None:
             # Give first discovery one opportunity to see an integration enabled
             # while the consumer starts.
@@ -273,12 +268,15 @@ def _plan(connection, moment, answers):
         """)
         rows = cursor.fetchall()
         beat = read_beat(cursor)
+        running = running_integrations(cursor)
     enabled = {row[0] for row in rows}
     for key in answers.keys() - enabled:
         del answers[key]
     firing = False
     soonest = None
     for key, mode, cadence, aligned, due_at, partials, waiting, streak, revision, last_mark in rows:
+        if key in running:
+            continue
         cached = answers.get(key)
         due = None if due_at is None else _aware(due_at)
         partial = bool(partials) and not waiting and not streak

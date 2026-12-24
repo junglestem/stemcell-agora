@@ -7,10 +7,9 @@ it asks the keeper and sleeps the seconds that answer returns. A yes is five
 seconds either side of the mark. An automatic poll's clock is that mark, including
 when several integrations share it, so a 90 second cadence is kept. A wake
 that sleeps until its last second still takes a beat there when the sleep returns a
-little late. Dataset health keeps the minute, and the
-row's poll timeout, in the freshness window.
-Overlap is the Postgres session advisory lock inside ``dispatch_due``. Huey's ``lock_task``
-is not used: it does not expire, so a killed worker would leave every later tick skipped.
+little late. Dataset health uses twice the effective polling cadence.
+Postgres serializes keeper decisions and guards each in-flight integration.
+Other Huey ticks can plan while an integration is on the network.
 """
 import logging
 import os

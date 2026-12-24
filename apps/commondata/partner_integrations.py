@@ -105,8 +105,9 @@ def partner_catalog(*, actor, node, selected=None):
             tune_state = tune_state or "never"
             resolved = resolve_model(override, tuned, default_model)
             bakeoff_document = _document(bakeoff) if bakeoff else None
-            api = coverage.get(key, (None,))[0]
-            if not api:
+            if key in coverage:
+                api, _, _, seconds = coverage[key]
+            else:
                 api = {"slug": "api", "label": "API", "value": API_UNKNOWN, "tone": "neutral"}
             row = {
                 "key": key, "name": connection_label(key, NAMES.get(key, key.title()), document if key in current else None),
@@ -115,7 +116,7 @@ def partner_catalog(*, actor, node, selected=None):
                 "cadence_mode": cadence_mode, "cadence_seconds": int(cadence_seconds),
                 "beat": beat_badge(cadence_mode, seconds),
                 "list_badge": cadence_status_badge(
-                    api, int(cadence_seconds) if key in current else None, cadence_mode,
+                    api, seconds if key in current else None, cadence_mode,
                 ),
                 "model": selection_appearance(override, tuned, default_model, specs),
                 "model_id": resolved if resolved in known_models else "",

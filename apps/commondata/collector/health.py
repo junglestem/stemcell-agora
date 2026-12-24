@@ -19,7 +19,7 @@ PARTIAL_RETRY_SECONDS = 60
 PARTIAL_RETRY_BOUND = 3
 
 
-def reconcile_integration_health(connection, now):
+def reconcile_integration_health(connection, now, *, running=()):
     """Record earned Partial or Broken coverage, and schedule a bounded early poll when it is Partial."""
     from apps.commondata.capture_health import dataset_health
     from apps.moab.services import INTEGRATION_NAMES
@@ -47,7 +47,7 @@ def reconcile_integration_health(connection, now):
             elif key not in coverage:
                 continue
             else:
-                badge, issues, _latest = coverage[key]
+                badge, issues, _latest, _seconds = coverage[key]
                 status = badge["value"]
                 detail = list(issues)
                 if status == "Broken" and error_class:
@@ -55,7 +55,7 @@ def reconcile_integration_health(connection, now):
                 new_retries, new_due = _retry_update(
                     status, retries, due_at, bool(streak) or waiting_for_reset, int(cadence), now,
                 )
-            if has_state and (new_due is not None or new_retries != retries):
+            if has_state and key not in running and (new_due is not None or new_retries != retries):
                 _store_retry(cursor, key, new_retries, new_due)
             name = INTEGRATION_NAMES.get(key, key)
             sync_integration_status(

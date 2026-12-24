@@ -504,6 +504,43 @@ class LogoThemeTests(TestCase):
         self.assertTrue(TenantLogo.objects.filter(tenant=self.w.acme).exists())
 
 
+class ThemeAliasTests(RealCommitTestCase):
+    """Production routes the tenant through agora_app and leaves default dummy.
+
+    A bare transaction.atomic() in the theme view opens default and 500s before the
+    save. The one-connection test suite never takes that path, which is why the
+    fragment tests stayed green while the owner could not change the theme.
+    """
+
+    def test_theme_post_commits_on_the_agora_alias(self):
+        from django.db import connections
+
+        world = testkit.World()
+        olive = signed_in("olive@acme.example")
+        record = f"/organizations/companies/{world.acme_root.pk}/theme/"
+        added = "agora_app" not in connections.databases
+        connections.databases["agora_app"] = {**connections.databases["default"]}
+        # The guard is closed over this class. A second alias to the same database
+        # is allowed only for this post; the shared parent set stays untouched.
+        case = type(self)
+        allowed = case.databases
+        case.databases = set(allowed) | {"agora_app"}
+        try:
+            with override_settings(AGORA_DB_ALIAS="agora_app"):
+                applied = olive.post(record, {"theme": "signal"}, HTTP_HX_REQUEST="true")
+        finally:
+            del case.databases
+            if "agora_app" in connections:
+                connections["agora_app"].close()
+            if added:
+                connections.databases.pop("agora_app", None)
+        self.assertEqual(applied.status_code, 200, applied.content[:800])
+        self.assertContains(applied, 'data-palette="signal"')
+        self.assertNotContains(applied, "<html")
+        world.acme.refresh_from_db()
+        self.assertEqual(world.acme.theme, "signal")
+
+
 @skipUnless(find_spec("playwright") and which("google-chrome"), "Playwright and Chrome are required")
 @override_settings(ALLOWED_HOSTS=["localhost"], SESSION_COOKIE_SECURE=False, CSRF_COOKIE_SECURE=False)
 class LogoThemeBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):

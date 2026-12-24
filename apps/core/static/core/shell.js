@@ -1,4 +1,20 @@
 (() => {
+  // The every-filter runs when a poll starts. Recheck in htmx:beforeSwap, the
+  // same refusal smart-board.js uses, so a control focused while that response
+  // is in flight stays put. HTMX can restore a replaced node that has an id.
+  // An id-less sort or page link is simply removed.
+  document.addEventListener("htmx:beforeSwap", (event) => {
+    const source = event.detail?.requestConfig?.elt;
+    const trigger = source?.getAttribute?.("hx-trigger") || "";
+    if (!trigger.includes("every")) return;
+    const target = event.detail.target;
+    const active = document.activeElement;
+    if (!target || !active || active === document.body) return;
+    if (target === active || target.contains(active)) event.detail.shouldSwap = false;
+  });
+})();
+
+(() => {
   const frame = document.querySelector(".app-signed-in");
   const trigger = document.getElementById("shell-search-trigger");
   if (!frame || !trigger) return;

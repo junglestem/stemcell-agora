@@ -144,23 +144,21 @@ def _owner_alias_ready():
     return bool(engine) and not engine.endswith("dummy")
 
 
-def score_document(runs, *, unavailable, reason="", specs=None):
-    """The inspectable bakeoff record.
-
-    A winner is applied only when every run finished and some candidate recorded
-    an assisted pass. A finished all-refusal keeps its scores and does not pass
-    the onboarding gate. A nonempty candidate list is not that pass: the list
-    is filled even when every run refuses.
-    """
+def score_document(runs, *, running=False, specs=None):
+    """Record progress or score the models that answered their entire battery."""
     specs = tuple(specs) if specs is not None else registered_specs()
-    candidates = summarize(runs, specs)
+    excluded_models = {run["model"] for run in runs if run["unavailable"]}
+    eligible_specs = [spec for spec in specs if spec.id not in excluded_models]
+    candidates = summarize(runs, eligible_specs)
     labels = {spec.id: spec.label for spec in specs}
     any_pass = any(item["passes"] > 0 for item in candidates)
-    applied = not unavailable and any_pass
-    if applied:
+    applied = not running and any_pass
+    if running:
+        status, stored_reason = "pending", "running"
+    elif not candidates or not runs:
+        status, stored_reason = "pending", "provider"
+    elif applied:
         status, stored_reason = "scored", ""
-    elif unavailable or not runs:
-        status, stored_reason = "pending", (reason or "provider")
     else:
         status, stored_reason = "scored", "no_assisted_pass"
     winner = decide(candidates)[0] if applied else None
@@ -173,6 +171,7 @@ def score_document(runs, *, unavailable, reason="", specs=None):
         "winner": winner,
         "rationale": rationale(candidates) if applied else "",
         "candidates": candidates,
+        "excluded_models": sorted(excluded_models),
         "runs": [
             {
                 "model": run["model"],
@@ -261,7 +260,7 @@ def _claim(connection, key):
     replace. A later save or a later Auto-tune moves those numbers, and this
     run's completion no longer matches.
     """
-    document = score_document([], unavailable=True, reason="running", specs=())
+    document = score_document([], running=True, specs=())
     with connection.cursor() as cursor:
         cursor.execute("""
             UPDATE public.collector_integration
@@ -324,16 +323,14 @@ def _run_one(connection, key, generation, clear_generation):
     policy = smart_board.generation_policy(owner, assisted=True)
     specs = registered_specs()
     runs = []
-    unavailable = False
     for spec in specs:
         for question in questions_for(key):
             for repeat in range(1, REPEATS + 1):
                 run = _one_run(key, scope, policy, spec.id, question, repeat)
                 runs.append(run)
-                unavailable = unavailable or run["unavailable"]
-                progress = score_document(runs, unavailable=True, reason="running", specs=specs)
+                progress = score_document(runs, running=True, specs=specs)
                 _write_progress(connection, key, generation, progress)
-    document = score_document(runs, unavailable=unavailable, specs=specs)
+    document = score_document(runs, specs=specs)
     with transaction.atomic(using=connection.alias), connection.cursor() as cursor:
         if document["applied"]:
             # Take the update's table lock before reading the registry so a

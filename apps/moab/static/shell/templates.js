@@ -147,7 +147,7 @@
     const choice = event.target.closest("[data-audience]");
     if (choice) choice.setAttribute("aria-pressed", String(choice.getAttribute("aria-pressed") !== "true"));
   });
-  editor?.closest("dialog").addEventListener("close", () => {
+  editor?.closest("dialog")?.addEventListener("close", () => {
     capture = null;
     editor.hidden = true;
   });

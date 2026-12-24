@@ -1,4 +1,4 @@
-"""Probe the six public sites. A down level is retried once; only the final observation is staged.
+"""Probe the six public sites. A down or inconclusive verdict is retried once; only the final observation is staged.
 
 Pending and transient fact states are not used: ``facts_fact`` allows settled or failed. Latency stays
 on the http fact. The probe does not write the telemetry hypertable.
@@ -32,9 +32,13 @@ def poll(credentials, settings, *, now, timeout, state_cursor, http, sleep=None,
     for slug, host, url in SITES:
         try:
             levels = _probe(probe, host, url)
-            if any(item["state"] == "down" for item in levels.values()):
+            verdict = _verdict(levels)
+            if verdict["state"] == "unknown" or any(
+                item["state"] == "down" for item in levels.values()
+            ):
                 pause(RETRY_DELAY_SECONDS)
                 levels = _probe(probe, host, url)
+                verdict = _verdict(levels)
         except Exception as exc:
             failed, error_class = True, type(exc).__name__
             for level in DATASETS:
@@ -42,7 +46,7 @@ def poll(credentials, settings, *, now, timeout, state_cursor, http, sleep=None,
             continue
         for level in LEVELS:
             records.append(Record(level, slug, levels[level], prune_before=prune_before))
-        records.append(Record(VERDICT, slug, _verdict(levels), prune_before=prune_before))
+        records.append(Record(VERDICT, slug, verdict, prune_before=prune_before))
     return Outcome(records, failed=failed, error_class=error_class)
 
 
@@ -67,8 +71,11 @@ def _verdict(levels):
     states = {level: levels[level]["state"] for level in LEVELS}
     failing = next((level for level in LEVELS if states.get(level) == "down"), None)
     degraded = next((level for level in LEVELS if states.get(level) == "responding"), None)
-    if any(states.get(level) == "down" for level in ("dns", "tls", "http")):
+    if any(states[level] == "down" for level in ("dns", "tls", "http")):
         state = "down"
+    # An answer to the HTTPS request confirms TLS even if the standalone probe timed out.
+    elif states["http"] == "unknown":
+        state = "unknown"
     elif failing or degraded:
         state = "responding"
     else:
@@ -104,7 +111,9 @@ class RealProber:
             context = ssl.create_default_context()
             with socket.create_connection((host, 443), timeout=8) as raw, context.wrap_socket(raw, server_hostname=host) as tls:
                 cert = tls.getpeercert()
-        except (OSError, ssl.SSLError) as exc:
+        except TimeoutError as exc:
+            return _result("unknown", _ms(start), f"TLS probe timed out ({exc.__class__.__name__})")
+        except OSError as exc:
             return _result("down", _ms(start), f"handshake failed ({exc.__class__.__name__})")
         days_left = int((ssl.cert_time_to_seconds(cert["notAfter"]) - time.time()) // 86400)
         state = "up" if days_left >= CERT_WARN_DAYS else "responding"
@@ -116,6 +125,10 @@ class RealProber:
         start = time.monotonic()
         try:
             response = requests.get(url, timeout=(5, 10), headers={"User-Agent": USER_AGENT}, allow_redirects=True)
+        except requests.Timeout as exc:
+            return _result("unknown", _ms(start), f"HTTP probe timed out ({exc.__class__.__name__})"), _result(
+                "unknown", None, "not reached",
+            )
         except requests.RequestException as exc:
             down = _result("down", _ms(start), f"no response ({exc.__class__.__name__})")
             return down, _result("unknown", None, "not reached")

@@ -1,0 +1,13 @@
+{% load core_tags i18n %}
+<p class="capture-coverage">Staged snapshot for {{ totals.staged }} of {{ totals.integrations }} integrations.</p>
+<section class="list-card capture-card">
+  <h2>All integrations</h2>
+  <dl class="capture-figures">
+    {% for item in totals.figures %}
+    <div>
+      <dt>{{ item.label }}</dt>
+      <dd id="capture-total-{{ item.slug }}"{% if item.quiet %} class="capture-quiet"{% elif item.warn %} class="capture-warn"{% endif %}>{% if item.when %}{% if item.lead %}{{ item.lead }} · {% endif %}{% utc_time item.when %}{% else %}{{ item.value }}{% endif %}</dd>
+    </div>
+    {% endfor %}
+  </dl>
+</section>

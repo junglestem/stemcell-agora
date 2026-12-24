@@ -123,6 +123,8 @@
       }
       content.replaceChildren(section);
       window.ABOSLocalTime?.localize(section);
+      // Sidecar forms post through this file. Only the status poll is HTMX.
+      section.querySelectorAll("[hx-trigger*='every']").forEach((node) => window.htmx?.process(node));
       section.dispatchEvent(new Event("shell-detail:mounted", { bubbles: true }));
       if (!detail.open) {
         detail.addEventListener("close", () => {

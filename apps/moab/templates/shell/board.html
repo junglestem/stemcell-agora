@@ -8,6 +8,8 @@
 {% block pageclass %}analytics-page{% endblock %}
 {% block content %}
 <h1>{{ board_title }}</h1>
+<div id="analytics-refresh" hidden data-beat="{{ refresh_beat }}" hx-get="{{ request.path }}?refresh=scope"
+     hx-trigger="every {{ refresh_beat }}s" hx-swap="none"></div>
 
   <div id="analytics-results">
     <section id="pinned-result" class="thread" aria-live="polite" hidden></section>

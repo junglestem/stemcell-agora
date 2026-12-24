@@ -36,6 +36,7 @@ from apps.commondata.services import (
     set_capture_mode,
     set_system_beat,
     system_beat,
+    system_beat_seconds,
 )
 from apps.locations import services as locations
 from apps.logs import services as logs
@@ -977,7 +978,7 @@ def logs_view(request):
         entries = logs.recent(request.user, request.tenant)
     except access.PolicyDenied:
         raise Http404("Not found.")
-    return render(request, "console/logs.html", base_context(request, entries=entries, hours=logs.VIEW_HOURS))
+    return render(request, "console/_logs_data.html" if request.headers.get("HX-Request") == "true" else "console/logs.html", base_context(request, entries=entries, hours=logs.VIEW_HOURS))
 
 
 # --- audit ----------------------------------------------------------------------------------------------------------------------
@@ -989,7 +990,7 @@ def tenant_audit(request):
         entries = sorted(entries, key=lambda entry: entry.at, reverse=True)[:100]
     except access.PolicyDenied:
         raise Http404("Not found.")
-    return render(request, "console/audit.html", base_context(request, entries=entries, scope_title=f"User events: {request.tenant.name}"))
+    return render(request, "console/_audit_data.html" if request.headers.get("HX-Request") == "true" else "console/audit.html", base_context(request, entries=entries, scope_title=f"User events: {request.tenant.name}"))
 
 
 # --- runbooks -------------------------------------------------------------------------------------------------------------------
@@ -1054,9 +1055,11 @@ def integration_health(request):
     missing = {"slug": "datasets", "label": "Datasets", "value": "—", "tone": "neutral"}
     for row in rows:
         row["badges"].append(badges.get(row["key"], missing))
+    if request.method == "GET" and request.headers.get("HX-Request") == "true":
+        return render(request, "console/_health_live.html", {"rows": rows, "poll": True})
     return render(request, "console/integration_health.html", {
-        "rows": rows, "error": error, "error_key": error_key, "note": CAPTURE_MODE_NOTE,
-        "can_set_beat": can_set_beat, "beat_error": beat_error,
+        "rows": rows, "refresh_beat": system_beat_seconds(), "error": error, "error_key": error_key,
+        "note": CAPTURE_MODE_NOTE, "can_set_beat": can_set_beat, "beat_error": beat_error,
         "beat_seconds": system_beat() if can_set_beat else None,
     }, status=status)
 
@@ -1067,8 +1070,8 @@ def integration_health(request):
 def collector_state(request):
     _health_operator(request)
     rows = list_capture_health()
-    return render(request, "console/collector_state.html", {
-        "totals": capture_totals(rows), "note": CAPTURE_TOTALS_NOTE,
+    return render(request, "console/_collector_state_data.html" if request.headers.get("HX-Request") == "true" else "console/collector_state.html", {
+        "refresh_beat": system_beat_seconds(), "totals": capture_totals(rows), "note": CAPTURE_TOTALS_NOTE,
     })
 
 
@@ -1110,7 +1113,7 @@ def partner_integrations(request):
     htmx = request.headers.get("HX-Request") == "true"
     template = "console/partner_integration_cards.html" if htmx else "console/partner_integrations.html"
     manual_pins = sum(row["cadence_mode"] == "manual" for row in rows)
-    return render(request, template, {"rows": rows, "manual_pins": manual_pins})
+    return render(request, template, {"rows": rows, "manual_pins": manual_pins, "refresh_beat": system_beat_seconds()})
 
 
 @login_required
@@ -1142,8 +1145,10 @@ def partner_integration_detail(request, key):
     row = next((row for row in rows if row["key"] == key), None)
     if row is None:
         raise Http404("Not found.")
-    return render(request, "console/partner_integration_detail.html", {
-        "row": row, "departments": departments, "error": error,
+    poll = request.method == "GET" and request.GET.get("refresh") == "status" and request.headers.get("HX-Request") == "true"
+    template = "console/_partner_live.html" if poll else "console/partner_integration_detail.html"
+    return render(request, template, {
+        "row": row, "departments": departments, "error": error, "refresh_beat": row["beat_seconds"], "poll": poll,
     }, status=400 if error else 200)
 
 

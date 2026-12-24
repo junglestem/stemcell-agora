@@ -84,18 +84,88 @@
     if (payload.source === "template" && payload.pin?.target) return { answer: payload.pin.target, interaction: payload.pin.interaction };
     return payload.pin?.id ? { pin: payload.pin.id } : null;
   }
-  function rerunFor(payload, { board = false } = {}) {
-    const binding = bindingFor(payload, { board });
+  function rerunFor(binding) {
     if (!binding) return null;
-    return async (params, opts) => {
+    return async (params) => {
       const mine = epoch;
-      const refresh = Boolean(opts && opts.refresh);  // the timer's re-run is not a choice: the server keeps no state from it
-      const run = params != null && !refresh ? writeBoard : post;
-      const { ok, status, data } = await run(form.dataset.rerun, { ...binding, ...(params == null ? {} : { params }), timezone: localZone(), ...(refresh ? { refresh: true } : {}) });  // no `params` is an open (Expand): the server draws the state it holds and writes nothing; `{}` is the viewer's clear
+      const run = params == null ? post : writeBoard;
+      const { ok, status, data } = await run(form.dataset.rerun, { ...binding, ...(params == null ? {} : { params }), timezone: localZone() });
       if (mine !== epoch) return { error: "" };
       return ok ? data : { error: data.error || "Could not re-run this view.", status };
     };
   }
+
+  // HTMX owns the schedule and request. The island supplies its current controls
+  // and adopts the response only if its interaction is still current.
+  function pollAnswer(binding, driver, refresh) {
+    const poll = $("analytics-refresh");
+    if (!binding || !poll) return undefined;
+    let accept = null;
+    let stopped = false;
+    driver.setAttribute("hx-post", form.dataset.rerun);
+    driver.setAttribute("hx-trigger", `every ${poll.dataset.beat}s`);
+    driver.setAttribute("hx-swap", "none");
+    const configure = (event) => {
+      // An open control lives in this island. Replacing the board would close it.
+      const island = driver.parentElement;
+      const editing = Boolean(island && island.contains(document.activeElement));
+      const tick = document.hidden || boardWrites.size || clearing || stopped || editing ? null : refresh();
+      accept = tick?.accept || null;
+      if (tick) {
+        event.detail.parameters.payload = JSON.stringify({ ...binding, params: tick.params, timezone: localZone() });
+        event.detail.headers["X-CSRFToken"] = csrf;
+      }
+    };
+    const before = (event) => { if (!accept) event.preventDefault(); };
+    const after = (event) => {
+      const apply = accept;
+      accept = null;
+      const { xhr, successful } = event.detail;
+      if (xhr.status === 403) stopped = true;
+      if (!apply || boardWrites.size || clearing) return;
+      let data;
+      try { data = JSON.parse(xhr.responseText); } catch { data = null; }
+      apply(successful ? data : null, xhr.status);
+    };
+    driver.addEventListener("htmx:configRequest", configure);
+    driver.addEventListener("htmx:beforeRequest", before);
+    driver.addEventListener("htmx:afterRequest", after);
+    window.htmx.process(driver);
+    return () => {
+      driver.removeEventListener("htmx:configRequest", configure);
+      driver.removeEventListener("htmx:beforeRequest", before);
+      driver.removeEventListener("htmx:afterRequest", after);
+    };
+  }
+
+  const scopePoll = $("analytics-refresh");
+  let shelfRevisions;
+  const scopeBusy = () => document.querySelector(
+    "#selector-integrations :is(:focus, :active, .dragging), #selector-integrations input, " +
+    "#pinned-views :is(:focus, :active, .renaming), #template-views :is(:focus, :active), #template-editor[open]"
+  );
+  scopePoll?.addEventListener("htmx:beforeRequest", (event) => {
+    if (document.hidden || scopeBusy()) { event.preventDefault(); return; }
+    shelfRevisions = [window.MoabPins.revision(), window.MoabTemplates.revision()];
+  });
+  scopePoll?.addEventListener("htmx:afterRequest", (event) => {
+    if (!event.detail.successful || scopeBusy()) return;
+    let data;
+    try { data = JSON.parse(event.detail.xhr.responseText); } catch { return; }
+    const [pins, templates] = shelfRevisions;
+    if (pins !== null && pins === window.MoabPins.revision()) window.MoabPins.render(data.pins);
+    if (templates !== null && templates === window.MoabTemplates.revision()) window.MoabTemplates.refresh(data.templates);
+    for (const tile of document.querySelectorAll("#selector-integrations .src[data-key]")) {
+      const update = data.sources[tile.dataset.key];
+      const ready = update?.state === "ready";
+      tile.dataset.state = ready ? "ready" : "unavailable";
+      tile.classList.toggle("unavail", !ready);
+      tile.draggable = ready;
+      tile.title = update?.title || "Query reader unavailable";
+      if (ready) tile.removeAttribute("aria-disabled");
+      else tile.setAttribute("aria-disabled", "true");
+    }
+  });
 
   function describe(p) {
     if (p.source === "template") return "Saved view · no model call";
@@ -510,7 +580,13 @@
   // share this).
   function draw(canvas, payload, options) {
     if (payload.board) board(canvas, payload.board);
-    else window.MoabCanvas.mount(canvas, payload, { checkNow, rerun: rerunFor(payload, options) });
+    else {
+      const binding = bindingFor(payload, options);
+      window.MoabCanvas.mount(canvas, payload, {
+        checkNow, rerun: rerunFor(binding),
+        poll: binding ? (driver, refresh) => pollAnswer(binding, driver, refresh) : null,
+      });
+    }
   }
 
   let pinEpoch = 0;
@@ -573,7 +649,7 @@
   // Expand (#362, WS11): any answer opens in the full-screen board view. The answer is re-run through its signed handle with `board`, so a Stack the board library can draw comes back as a board, the
   // same derivation a pin has; the conversation keeps the answer where it was.
   async function expand(payload, title) {
-    const rerun = rerunFor(payload, { board: true });
+    const rerun = rerunFor(bindingFor(payload, { board: true }));
     if (!rerun || !window.MoabBoardView) return;
     const frame = window.MoabBoardView.open({ title: title || payload.title || "Answer" });
     const fresh = await rerun(null).catch(() => null);  // an open, not a choice: no params, so the server draws the state it holds and keeps it as it was

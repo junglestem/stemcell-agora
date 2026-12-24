@@ -22,9 +22,9 @@ logger = logging.getLogger(__name__)
 SALT = "moab.integration-answer"
 
 
-def _body(request):
+def _body(request, *, encoded=None):
     try:
-        parsed = json.loads(request.body[:20000])
+        parsed = json.loads(request.body[:20000] if encoded is None else encoded[:20000])
     except ValueError:
         return {}
     return parsed if isinstance(parsed, dict) else {}
@@ -118,7 +118,10 @@ def rerun(request):
     scope = scope_for(request.user)
     if not scope.owner_sub:
         return JsonResponse({"error": "Sign in to use a view's controls."}, status=403)
-    body = _body(request)
+    if request.headers.get("HX-Request") == "true" and request.content_type == "application/x-www-form-urlencoded":
+        body = {**_body(request, encoded=request.POST.get("payload", "")), "refresh": True}
+    else:
+        body = _body(request)
     saved_pin = _owned_pin(scope.owner_sub, body["pin"]) if "pin" in body else None
     spec = saved_pin.spec if saved_pin else _answer(body, scope.owner_sub)["spec"]
     key = saved_pin.spec_key if saved_pin else _board_identity(spec)

@@ -17,7 +17,7 @@
     {# HTMX appends hx-include after the fields below, so the partial's sort, dir, and per_page win. #}
     <form class="list-search" id="registry-search-form" role="search" method="get" action="{{ list_url }}" hx-get="{{ list_url }}" hx-target="#registry-results"
           hx-trigger="input changed delay:500ms from:#registry-search, search from:#registry-search, submit"
-          hx-sync="this:replace"
+          hx-sync="#registry-results:replace"
           {% if section == "gateways" %}hx-include="#registry-table-sort, #registry-table-state input[name=per_page]"{% endif %}>
       <label class="sr-only" for="registry-search">Search {{ title|lower }}</label>
       <input type="search" name="q" id="registry-search" placeholder="Search" value="{{ query }}">
@@ -29,7 +29,7 @@
     </form>
     <div class="list-toolbar-actions">
       {% if page_sizes %}
-      <form method="get" action="{{ list_url }}" hx-get="{{ list_url }}" hx-target="#registry-results"
+      <form method="get" action="{{ list_url }}" hx-get="{{ list_url }}" hx-target="#registry-results" hx-sync="#registry-results:replace"
             hx-include="#registry-table-state input[name=q], #registry-table-sort">
         <input type="hidden" name="q" value="{{ query }}">
         <input type="hidden" name="sort" value="{{ sort }}">
@@ -44,6 +44,11 @@
       <button type="submit" form="registry-search-form" class="list-icon-button" aria-label="Search {{ title|lower }}">{% include "core/icon.html" with icon="search" only %}</button>
     </div>
   </div>
+  <div hidden id="registry-refresh" hx-get="{{ list_url }}"
+       hx-trigger="every 30s [document.activeElement!==document.getElementById('registry-search') &amp;&amp; !document.getElementById('registry-results').contains(document.activeElement)]"
+       hx-target="#registry-results"
+       hx-include="#registry-search, #registry-results [name]:not([name=q])"
+       hx-sync="#registry-results:drop"></div>
   <div id="registry-results" aria-live="polite">
     {% include "canopy/registry_results.html" %}
   </div>

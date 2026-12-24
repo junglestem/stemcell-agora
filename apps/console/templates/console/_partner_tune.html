@@ -1,0 +1,2 @@
+{% load core_tags i18n %}
+<p id="tune-state">{{ row.tune_label }}{% if row.tune_state == "tuned" and row.tuned_at %} {% utc_time row.tuned_at %}{% endif %}</p>

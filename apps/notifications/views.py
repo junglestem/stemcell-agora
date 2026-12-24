@@ -124,7 +124,10 @@ def events(request):
     for event, _, status in health_titles:
         event.title = f"{labels[event.subtitle]} is {status}"
     event_table, shown = _event_table(request, panel, panel.events)
-    return render(request, "notifications/events.html", {
+    event_table["refresh_url"] = request.get_full_path()
+    poll = request.headers.get("HX-Request") == "true"
+    return render(request, "notifications/_events_refresh.html" if poll else "notifications/events.html", {
+        "poll": poll,
         "permitted": panel.permitted, "subscribed": panel.subscribed, "events": shown, "event_table": event_table,
     })
 

@@ -5,14 +5,7 @@
 <h1>Workflow events</h1>
 {% blocktranslate asvar log_window %}Status changes, notifications, sign-offs and other system events, for troubleshooting and for auditing the business process. This view shows the last {{ hours }} hours, and the system keeps 12 months.{% endblocktranslate %}
 {% include "core/callout.html" with headline="Read-only" body=log_window only %}
-<div class="list-card"><div class="list-table">
-<table>
-  <tr><th>When</th><th>Kind</th><th>Where</th><th>What</th><th>Who</th></tr>
-  {% for e in entries %}<tr>
-    <td>{% utc_time e.at %}</td><td>{{ e.get_kind_display }}</td><td>{% if e.node %}{{ e.node.name }}{% else %}<span class="muted">tenant-wide</span>{% endif %}</td>
-    <td>{{ e.summary }}{% if e.subject %} <span class="muted">{{ e.subject }}</span>{% endif %}</td>
-    <td>{% if e.actor_email %}{{ e.actor_email }}{% else %}<span class="muted">system</span>{% endif %}</td>
-  </tr>{% empty %}<tr><td class="empty-state-cell" colspan="5">{% blocktranslate asvar log_window %}No entries were recorded in the last {{ hours }} hours.{% endblocktranslate %}{% include "core/empty_state.html" with icon="logs" heading="No recent workflow events" body=log_window only %}</td></tr>{% endfor %}
-</table>
-</div></div>
+<div hx-get="{{ request.path }}" hx-trigger="every 30s [!this.contains(document.activeElement)]" hx-swap="innerHTML">
+  {% include "console/_logs_data.html" %}
+</div>
 {% endblock %}

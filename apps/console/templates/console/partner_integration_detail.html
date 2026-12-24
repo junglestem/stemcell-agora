@@ -5,8 +5,8 @@
 {% block content %}
 <section id="partner-integration-detail" class="stack">
   <h1>{{ row.name }}</h1>
-  {% include "core/labeled_value_badge.html" with badge=row.api model=row.model only %}
-  {% include "core/labeled_value_badge.html" with badge=row.beat only %}
+  <div hidden hx-get="{{ request.path }}?refresh=status" hx-trigger="every {{ refresh_beat }}s" hx-swap="none"></div>
+  {% include "console/_partner_badges_region.html" %}
   {% if error %}<p class="errorlist" role="alert">{{ error }}</p>{% endif %}
   {% if row.enabled %}
   <form method="post" action="{% url 'console:partner_integration_detail' row.key %}">
@@ -86,7 +86,7 @@
   {% endif %}
   <button type="submit" form="configure-{{ row.key }}" class="primary">Save</button>
   <section id="model-tune" class="stack">
-    <p id="tune-state">{{ row.tune_label }}{% if row.tune_state == "tuned" and row.tuned_at %} {% utc_time row.tuned_at %}{% endif %}</p>
+  {% include "console/_partner_tune_region.html" %}
     <form method="post" action="{% url 'console:partner_integration_detail' row.key %}">
       {% csrf_token %}
       <input type="hidden" name="action" value="auto_tune">
@@ -105,20 +105,7 @@
       </label>
       <button type="submit">Set model</button>
     </form>
-    {% if row.bakeoff %}
-      {% if row.bakeoff_reason %}<p id="bakeoff-note">{{ row.bakeoff_reason }}</p>{% endif %}
-      <ul id="bakeoff-scores">
-        {% for candidate in row.bakeoff.candidates %}
-        <li>{{ candidate.label }}: {{ candidate.passes }} passes, stability {{ candidate.stability }}, richness {{ candidate.richness }}, relevance {{ candidate.relevance }}, cost {{ candidate.cost|default_if_none:"not reported" }}</li>
-        {% endfor %}
-      </ul>
-      {% if row.bakeoff.rationale %}<p id="bakeoff-rationale">{{ row.bakeoff.rationale }}</p>{% endif %}
-      <ul id="bakeoff-runs">
-        {% for run in row.bakeoff.runs %}
-        <li>{{ run.label }} · {{ run.question }} · {{ run.repeat }} · {% if run.passed %}pass{% else %}fail{% endif %} · richness {{ run.richness }} · cost {{ run.cost|default_if_none:"not reported" }}</li>
-        {% endfor %}
-      </ul>
-    {% endif %}
+  {% include "console/_partner_scores_region.html" %}
   </section>
 </section>
 {% endblock %}

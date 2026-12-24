@@ -17,47 +17,9 @@
       </select>
     </form>
     {% endif %}
-    <div class="stat-cols" style="--stat-cols: {{ table.stats|length }}">
-      {% for stat in table.stats %}
-      <div class="stat-col">
-        <div class="stat-col-label">{% include "core/icon.html" with icon=stat.icon only %}<span>{{ stat.label }}</span></div>
-        <p class="stat-col-value">{{ stat.value }}</p>
-      </div>
-      {% endfor %}
-    </div>
+    {% include "core/_stat_values.html" %}
   </div>
-  <div class="list-card stat-table-card">
-    <div class="stat-table-count">{{ table.count_label }}</div>
-    <div class="list-table">
-      <table>
-        <thead>
-          <tr>
-            {% for col in table.columns %}
-            <th scope="col"{% if col.aria_sort %} aria-sort="{{ col.aria_sort }}"{% endif %}>{% if col.href %}<a class="list-sort" href="{{ col.href }}">{{ col.label }}{% include "core/icon.html" with icon="sort" only %}</a>{% else %}{{ col.label }}{% endif %}</th>
-            {% endfor %}
-          </tr>
-        </thead>
-        <tbody>
-          {% if table.empty %}
-          <tr>
-            <td class="empty-state-cell" colspan="{{ table.columns|length }}">
-              {% include "core/empty_state.html" with icon=table.empty.icon heading=table.empty.heading body=table.empty.body action_url=table.empty.action_url action_label=table.empty.action_label action=table.empty.action only %}
-            </td>
-          </tr>
-          {% else %}
-          {% include table.rows_template %}
-          {% endif %}
-        </tbody>
-      </table>
-    </div>
-    {% if table.pagination %}
-    <nav class="list-footer" aria-label="Pages">
-      {% if table.pagination.previous %}<a href="{{ table.pagination.previous }}">Previous</a>{% else %}<span class="muted">Previous</span>{% endif %}
-      {% for page in table.pagination.pages %}
-        {% if page.current %}<span class="stat-table-page" aria-current="page">{{ page.n }}</span>{% else %}<a href="{{ page.href }}">{{ page.n }}</a>{% endif %}
-      {% endfor %}
-      {% if table.pagination.next %}<a href="{{ table.pagination.next }}">Next</a>{% else %}<span class="muted">Next</span>{% endif %}
-    </nav>
-    {% endif %}
-  </div>
+  {% if table.refresh_url %}<div hx-get="{{ table.refresh_url }}" hx-trigger="every 30s [!this.contains(document.activeElement)]" hx-swap="innerHTML">{% endif %}
+  {% include "core/_stat_results.html" %}
+  {% if table.refresh_url %}</div>{% endif %}
 </section>

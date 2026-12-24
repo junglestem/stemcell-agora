@@ -1,0 +1,13 @@
+{% load core_tags i18n %}
+<p class="capture-enabled">{{ row.enabled_label }}</p>
+    <div class="capture-badges">
+      {% for badge in row.badges %}
+      {% with badge_id="capture-"|add:badge.slug|add:"-"|add:row.key %}
+        {% if badge.slug == "ratio" or badge.slug == "api" or badge.slug == "datasets" or badge.slug == "beat" %}
+          {% include "core/labeled_value_badge.html" with badge_id=badge_id %}
+        {% else %}
+          {% include "core/labeled_value_badge.html" with badge=badge only %}
+        {% endif %}
+      {% endwith %}
+      {% endfor %}
+    </div>

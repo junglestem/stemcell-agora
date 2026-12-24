@@ -1,0 +1,8 @@
+    <div class="stat-cols"{% if table.refresh_url %} id="stat-live-values"{% if poll %} hx-swap-oob="outerHTML"{% endif %}{% endif %} style="--stat-cols: {{ table.stats|length }}">
+      {% for stat in table.stats %}
+      <div class="stat-col">
+        <div class="stat-col-label">{% include "core/icon.html" with icon=stat.icon only %}<span>{{ stat.label }}</span></div>
+        <p class="stat-col-value">{{ stat.value }}</p>
+      </div>
+      {% endfor %}
+    </div>

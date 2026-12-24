@@ -11,6 +11,7 @@ from django.views.decorators.cache import never_cache
 from django.views.decorators.http import require_POST, require_http_methods, require_safe
 
 from apps.access import services as access
+from apps.commondata.services import system_beat_seconds
 from apps.tenancy import services as tenancy
 
 from . import composer_client, dashboard_templates, document_views, feedback_export, integrations, query_history, query_views, selected_context, smart_board
@@ -175,7 +176,13 @@ def index(request, panel="board", source=None):
     if order:
         positions = {key: index for index, key in enumerate(order)}
         app_tiles.sort(key=lambda tile: positions.get(tile["key"], len(positions)))
+    if request.headers.get("HX-Request") == "true" and request.GET.get("refresh") == "scope":
+        return JsonResponse({
+            "pins": pins, "templates": dashboard_templates.library(request.user, scope),
+            "sources": {tile["key"]: {"state": tile["state"], "title": tile["title"]} for tile in app_tiles},
+        })
     return render(request, "shell/board.html", {
+        "refresh_beat": system_beat_seconds(),
         "board_title": names[source] if source else "Analytics",
         "board_panel": panel,
         "selector": {"integrations": app_tiles},

@@ -35,9 +35,18 @@
     for (const listener of listeners) listener(pins);
   }
 
+  let revision = 0;
+  let writes = 0;
+
   async function send(url, body) {
-    const response = await fetch(url, { method: "POST", headers: { "Content-Type": "application/json", "X-CSRFToken": csrf }, body: JSON.stringify(body || {}) });
-    return { ok: response.ok, status: response.status, data: await response.json().catch(() => ({})) };
+    revision += 1;
+    writes += 1;
+    try {
+      const response = await fetch(url, { method: "POST", headers: { "Content-Type": "application/json", "X-CSRFToken": csrf }, body: JSON.stringify(body || {}) });
+      return { ok: response.ok, status: response.status, data: await response.json().catch(() => ({})) };
+    } finally {
+      writes -= 1;
+    }
   }
 
   async function remove(id) {
@@ -152,5 +161,5 @@
     window.htmx.process(details);
   }
 
-  window.MoabPins = { offer, share, mark, render, sync, remove, rename, icon: () => icon("pin-icon", PIN_PATH), subscribe: (listener) => listeners.push(listener) };
+  window.MoabPins = { offer, share, mark, render, sync, remove, rename, revision: () => writes ? null : revision, icon: () => icon("pin-icon", PIN_PATH), subscribe: (listener) => listeners.push(listener) };
 })();

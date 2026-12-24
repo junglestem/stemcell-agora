@@ -54,7 +54,12 @@
     return node;
   }
 
+  let revision = 0;
+  let writes = 0;
+
   function draw(items) {
+    // An import draws without send(). Bump first so an in-flight scope poll cannot put the old shelf back.
+    revision += 1;
     shelf = items || [];
     const empty = document.getElementById("templates-empty");
     views.querySelectorAll(".view").forEach((view) => view.remove());
@@ -63,12 +68,18 @@
   }
 
   async function send(url, body, method) {
-    const response = await fetch(url, {
-      method: method || "POST",
-      headers: { "Content-Type": "application/json", "X-CSRFToken": csrf },
-      body: body === undefined ? undefined : JSON.stringify(body),
-    });
-    return { ok: response.ok, status: response.status, data: await response.json().catch(() => ({})) };
+    revision += 1;
+    writes += 1;
+    try {
+      const response = await fetch(url, {
+        method: method || "POST",
+        headers: { "Content-Type": "application/json", "X-CSRFToken": csrf },
+        body: body === undefined ? undefined : JSON.stringify(body),
+      });
+      return { ok: response.ok, status: response.status, data: await response.json().catch(() => ({})) };
+    } finally {
+      writes -= 1;
+    }
   }
 
   function fillVersions(item) {
@@ -247,5 +258,11 @@
     (actions || article).appendChild(button);
   }
 
-  window.MoabTemplates = { offer, draw };
+  window.MoabTemplates = {
+    offer, draw,
+    revision: () => writes ? null : revision,
+    refresh(items) {
+      if (JSON.stringify(items) !== JSON.stringify(shelf)) draw(items);
+    },
+  };
 })();

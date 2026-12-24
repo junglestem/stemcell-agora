@@ -24,10 +24,10 @@
 .ask-row .ask { flex:1 1 0; max-width:none; margin:0; }
 #clear-board { flex:none; min-height:3.5rem; padding:0 .9rem; border:1px solid var(--line); border-radius:var(--radius-tile); background:var(--panel); color:var(--text); }
 #scope-card { overflow:auto; scrollbar-gutter:stable; }
-.scope-button { position:relative; flex:none; width:2.75rem; height:2.75rem; display:grid; place-items:center; padding:0; border:0; background:none; color:var(--text); }
-.scope-button:focus-visible { outline:none; }
-.scope-button:focus-visible::after { content:""; position:absolute; inset-inline:calc(50% - 10px); bottom:5px; border-bottom:2px solid currentColor; }
-.scope-button svg, .scope-section .shell-chevron svg { width:20px; height:20px; display:block; }
+.scope-button, .rotation-toggle { position:relative; flex:none; width:2.75rem; height:2.75rem; display:grid; place-items:center; padding:0; border:0; background:none; color:var(--text); }
+.scope-button:focus-visible, .rotation-toggle:focus-visible { outline:none; }
+.scope-button:focus-visible::after, .rotation-toggle:focus-visible::after { content:""; position:absolute; inset-inline:calc(50% - 10px); bottom:5px; border-bottom:2px solid currentColor; }
+.scope-button svg, .rotation-toggle svg, .scope-section .shell-chevron svg { width:20px; height:20px; display:block; }
 .scope-section > summary { list-style:none; }
 .scope-section > summary::-webkit-details-marker { display:none; }
 .scope-section > summary:hover { background:var(--bubble); }
@@ -328,22 +328,31 @@
 .board-stage:fullscreen .board-rotate:not([hidden]), .board-stage.board-stage-present .board-rotate:not([hidden]) {
   display: flex; position: absolute; left: 16px; bottom: 16px; z-index: 3;
 }
-body.board-kiosk #dock { display: none; }
-/* Rotation keeps a reserved dock band. The board stage ends above it, so Pause is not painted over the widgets. */
-.rotation-player { display:flex; justify-content:flex-end; align-items:center; margin:0 auto; width:100%; }
+body.board-kiosk:not(.board-rotation, .board-player) #dock { display: none; }
+/* Rotation keeps the dock slot right of Clear board so Play/Pause never moves and the stage ends above it. */
+.rotation-player { display:flex; flex:none; align-items:center; }
 .rotation-player[hidden] { display:none; }
 .rotation-setting { display:flex; flex-wrap:wrap; align-items:center; gap:8px 12px; margin:8px 0 16px; }
 .rotation-setting label { flex:1 0 100%; }
 .shell-detail .rotation-setting input { flex:1 1 8rem; width:8rem; max-width:8rem; }
-body.board-rotation { --rotation-chrome: 4.5rem; }
-body.board-rotation .board-stage.board-stage-present {
+body:is(.board-rotation, .board-player) {
+  --rotation-chrome: calc(clamp(20px, 4vw, 48px) + var(--composer-margin, 1.25rem) - 10px + 3.5rem + env(safe-area-inset-bottom));
+}
+body:is(.board-rotation, .board-player) .shell-sidebar,
+body:is(.board-rotation, .board-player) .analytics-page > :is(.shell-crumbs, h1) {
+  visibility:hidden; pointer-events:none;
+}
+body:is(.board-rotation, .board-player) .board-stage.board-stage-present {
   top:0; right:0; bottom:var(--rotation-chrome); left:0; height:auto;
 }
-body.board-rotation.board-kiosk #dock, body.board-rotation #dock {
-  display:flex; position:fixed; z-index:41; left:0; right:0; bottom:0; height:var(--rotation-chrome);
-  margin:0; padding:0 16px; align-items:center; justify-content:flex-end; box-sizing:border-box; background:var(--bg);
+body:is(.board-rotation, .board-player) #dock {
+  z-index:41; background:transparent; pointer-events:none;
 }
-body.board-rotation #dock :is(.ask-row, #status) { display:none; }
+body:is(.board-rotation, .board-player) #dock #status { display:none; }
+body:is(.board-rotation, .board-player) #dock :is(#context-tiles, #open-scope, #ask, #clear-board) {
+  visibility:hidden; pointer-events:none;
+}
+body:is(.board-rotation, .board-player) #rotation-toggle { pointer-events:auto; }
 #shared-data h1 { margin: 0; }
 #shared-canvas .moab-b-picker > .moab-muted:not(.moab-b-picker-label),
 #shared-canvas .moab-control > .moab-row > .moab-muted { display: none; }
@@ -609,12 +618,18 @@ body.help-open { overflow:hidden; }
 }
 @container composer (width < 26rem) {
   .ask-row { display:grid; grid-template-columns:minmax(0, 35%) auto minmax(0, 1fr); }
+  .ask-row:has(> #rotation-player:not([hidden])) { grid-template-columns:minmax(0, 35%) auto minmax(0, 1fr) auto; }
+  .ask-row:has(> #rotation-player:not([hidden])) #ask { grid-column:auto / -1; }
   #dock .ctx-stack { max-width:100%; }
   #clear-board { grid-column:1 / -1; justify-self:end; }
+  .ask-row:has(> #rotation-player:not([hidden])) #clear-board { grid-column:1 / -2; }
+  #rotation-player { grid-column:-2 / -1; align-self:center; }
 }
 @container composer (width < 14rem) {
   .ask-row { grid-template-columns:minmax(0, 1fr) auto; }
-  #dock .ask { grid-column:1 / -1; gap:.25rem; padding-inline:.4rem; }
+  .ask-row:has(> #rotation-player:not([hidden])) { grid-template-columns:minmax(0, 1fr) auto auto; }
+  .ask-row:has(> #rotation-player:not([hidden])) #open-scope { grid-column:auto / -1; justify-self:end; }
+  #dock .ask, .ask-row:has(> #rotation-player:not([hidden])) #ask { grid-column:1 / -1; gap:.25rem; padding-inline:.4rem; }
   #dock .ask :is(.add, .send) { width:1.75rem; height:1.75rem; padding:.25rem; }
 }
 :is(#thread, #pinned-result) { width: auto; max-width: none; margin: 0 0 16px; padding: 0; }

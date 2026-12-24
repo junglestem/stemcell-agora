@@ -221,9 +221,15 @@
   function syncKiosk() {
     const stage = presentedStage();
     document.body.classList.toggle("board-kiosk", Boolean(stage && stage.hasAttribute("data-kiosk")));
+    window.MoabRotation?.sync?.();
   }
 
   function presentStage(stage) {
+    if (stage.hasAttribute("data-kiosk") && window.MoabRotation?.currentViewInPlaylist?.()) {
+      stage.classList.add("board-stage-present");
+      syncKiosk();
+      return;
+    }
     const request = typeof stage.requestFullscreen === "function" ? stage.requestFullscreen() : null;
     if (request && typeof request.catch === "function") request.catch(() => { stage.classList.add("board-stage-present"); syncKiosk(); });
     else { stage.classList.add("board-stage-present"); syncKiosk(); }
@@ -232,8 +238,8 @@
   function dismissStage(stage) {
     stage.classList.remove("board-stage-present");
     if (document.fullscreenElement === stage && document.exitFullscreen) document.exitFullscreen();
-    syncKiosk();
     window.MoabRotation?.interrupt?.();
+    syncKiosk();
   }
 
   function releaseStages(root) {
@@ -598,7 +604,10 @@
     // The applied template ends here even when the board is already hidden (clear, a pin, a source change).
     delete pinnedResult.dataset.template;
     document.getElementById("template-views")?.querySelector("[aria-current]")?.removeAttribute("aria-current");
-    if (pinnedResult.hidden) return;
+    if (pinnedResult.hidden) {
+      window.MoabRotation?.sync?.();
+      return;
+    }
     if (!keepEpoch) pinEpoch += 1;
     $("pinned-views").querySelector("[aria-current]")?.removeAttribute("aria-current");
     releaseStages(pinnedResult);
@@ -608,6 +617,7 @@
     pinnedResult.hidden = true;
     delete pinnedResult.dataset.pin;
     delete pinnedResult.dataset.template;
+    window.MoabRotation?.sync?.();
   }
 
   // A rotation open leaves the presented board mounted until its own response is ready.
@@ -641,6 +651,7 @@
       $("pinned-views").querySelector(`.view[data-key="${id}"] .view-label`)?.setAttribute("aria-current", "true");
       pinnedResult.hidden = false;
       window.MoabPins.share(id, heading);
+      window.MoabRotation?.sync?.();
     };
     if (!open.held) {
       show();
@@ -736,6 +747,7 @@
       const current = document.querySelector(`#template-views .view[data-key="${id}"] .view-label`);
       if (current) current.setAttribute("aria-current", "true");
       pinnedResult.hidden = false;
+      window.MoabRotation?.sync?.();
     };
     if (!open.held) {
       show();

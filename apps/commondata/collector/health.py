@@ -47,7 +47,7 @@ def reconcile_integration_health(connection, now):
             elif key not in coverage:
                 continue
             else:
-                badge, issues, _latest = coverage[key]
+                badge, issues, _latest, _seconds = coverage[key]
                 status = badge["value"]
                 detail = list(issues)
                 if status == "Broken" and error_class:

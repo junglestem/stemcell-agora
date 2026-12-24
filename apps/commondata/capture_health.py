@@ -244,9 +244,12 @@ def dataset_health(cursor, keys, *, now=None):
             datasets = catalog(json.loads(document) if isinstance(document, str) else document, credentials)
         expected[key] = sorted(set(datasets))
         failure_markers[key] = markers
-        # Retry deadlines are one-off waits. The ordinary deadline can move when
-        # a wake misses an automatic mark, without changing configured cadence.
-        seconds = int(scheduled) if scheduled is not None else effective_cadence(mode, cadence, aligned, beat)
+        seconds = effective_cadence(mode, cadence, aligned, beat)
+        # Allow an automatic poll to miss one beat. Repeated misses or a held
+        # deadline cannot keep old facts fresh indefinitely.
+        latest_ordinary = seconds if mode == "manual" else seconds + beat
+        if scheduled is not None and 1 <= scheduled <= latest_ordinary:
+            seconds = int(scheduled)
         cadences[key] = seconds
         cutoff = now - (timedelta(seconds=seconds + timeout) + DISPATCH_INTERVAL)
         reads = {*expected[key], *failure_markers[key].values(), "_attempt"}

@@ -19,6 +19,7 @@ from django.urls import reverse
 
 from apps.access import services as access
 from apps.commondata import services as shared
+from apps.commondata.services import system_beat_seconds
 from apps.commondata.collector.pollers import github
 from apps.commondata.collector.pollers.qbo_auth import access_pair
 from apps.commondata.collector.heartbeat import snap_down
@@ -54,7 +55,8 @@ class PartnerIntegrationTests(TestCase):
         self.assertIn("<h1>Integrations</h1>", html)
         self.assertNotIn('id="model-legend"', html)
         self.assertIn('aria-label="API | — | —"', html)
-        self.assertNotIn("300s", html)
+        self.assertNotIn('aria-label="API | 300s', html)
+        self.assertIn(f"every {system_beat_seconds()}s [!this.contains(document.activeElement)]", html)
         self.assertIn('title="Integrations" aria-current="page"><span>Integrations</span>', html)
         self.assertIn('aria-label="Breadcrumb">/ Configure / Integrations</nav>', html)
         self.assertIn("Integrations <small>Configure / Integrations</small>", html)

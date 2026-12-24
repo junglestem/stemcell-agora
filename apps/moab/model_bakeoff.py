@@ -22,6 +22,7 @@ returned scores stay visible and are not applied.
 import math
 
 from django.conf import settings
+from django.db import transaction
 from django.utils import timezone
 from psycopg.types.json import Jsonb
 
@@ -60,6 +61,7 @@ REASON_TEXT = {
     "provider": "The model provider did not answer, so no winner was applied.",
     "no_assisted_pass": "Every candidate recorded zero assisted passes, so the previous selection stays.",
     "superseded": "A newer Auto-tune was queued, so this run's winner was not applied.",
+    "winner_removed": "The winning model was removed, so Auto-tune will retry with the current registry.",
 }
 
 
@@ -309,7 +311,16 @@ def _run_one(connection, key, generation, clear_generation):
                 runs.append(run)
                 unavailable = unavailable or run["unavailable"]
     document = score_document(runs, unavailable=unavailable, specs=specs)
-    with connection.cursor() as cursor:
+    with transaction.atomic(using=connection.alias), connection.cursor() as cursor:
+        if document["applied"]:
+            # Take the update's table lock before reading the registry so a
+            # concurrent removal finishes first or waits for this write.
+            cursor.execute("LOCK TABLE public.collector_integration IN ROW EXCLUSIVE MODE")
+            cursor.execute(
+                "SELECT 1 FROM public.composer_model WHERE model_id = %s", (document["winner"],),
+            )
+            if cursor.fetchone() is None:
+                document.update(status="pending", reason="winner_removed", applied=False)
         if document["applied"]:
             # The winner is stored either way. The override is cleared only when
             # it is still the one this request was allowed to replace.

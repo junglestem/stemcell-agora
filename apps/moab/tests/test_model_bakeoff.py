@@ -25,7 +25,7 @@ from apps.moab.model_bakeoff import (
     SHOW_DATA, _blocker, decide, questions_for, rationale, reason_text, run_queued, score_document,
 )
 from apps.moab.model_registry import (
-    BADGE_MUTED, BY_ID, CANDIDATES, PALETTE, backfill_initial_tunes, resolve_model,
+    BADGE_MUTED, BY_ID, CANDIDATES, PALETTE, add_model, backfill_initial_tunes, remove_model, resolve_model,
 )
 from apps.moab.read_models import staged
 from apps.moab.tests.test_recertify import ENRICHED, _github_records, _stage
@@ -729,6 +729,41 @@ class DeploymentLayoutTests(RealCommitTestCase):
         self.assertTrue(bakeoff["applied"])
         self.assertEqual(bakeoff["winner"], SONNET)
         self.assertEqual(composer_client.model_for_integration("github"), SONNET)
+
+    def test_auto_tune_retries_if_the_winner_is_removed_during_the_battery(self):
+        model_id = "test/removed-winner"
+        owner = {"actor": self.world.olive, "node": self.world.acme_root}
+        with patch.object(composer_client, "list_models", return_value=[{"id": model_id, "label": "Winner"}]):
+            add_model(**owner, model_id=model_id)
+        self._enable()
+        saved = self.client.post(self.detail(), {"action": "set_model", "model": MUSE})
+        self.assertEqual(saved.status_code, 302)
+        queued = self.client.post(self.detail(), {"action": "auto_tune"})
+        self.assertEqual(queued.status_code, 302)
+        removed = False
+
+        def complete(messages, *, model=None, **kwargs):
+            nonlocal removed
+            if model == model_id and not removed:
+                remove_model(**owner, model_id=model_id)
+                removed = True
+            body = ENRICHED if model == model_id else {"cannot_answer": "no"}
+            return Completion(json.dumps(body), model, 10, 20, 5, 0.01)
+
+        self._run(complete, expect_read=True)
+        self.assertTrue(removed)
+        override, tuned, state, bakeoff = self._row()
+        self.assertEqual((override, tuned, state), (MUSE, None, "tuning"))
+        self.assertFalse(bakeoff["applied"])
+        self.assertEqual(bakeoff["winner"], model_id)
+        self.assertEqual(bakeoff["reason"], "winner_removed")
+
+        with connection.cursor() as cursor:
+            cursor.execute("""
+                UPDATE collector_integration SET tune_due_at = now() WHERE integration_key = 'github'
+            """)
+        self._run(self._answers(True), expect_read=True)
+        self.assertEqual(self._row()[:3], (None, SONNET, "tuned"))
 
     def test_a_foreground_completion_is_not_charged_to_the_candidate(self):
         self._enable()

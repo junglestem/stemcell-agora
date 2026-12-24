@@ -53,7 +53,7 @@
           {% csrf_token %}
           <input type="hidden" name="credential_name" value="{{ credential.name }}">
           <input type="hidden" name="action" value="reveal">
-          <input type="password" readonly value="••••••••" aria-label="{{ credential.name }}">
+          <input type="password" readonly value="••••••••" aria-label="{{ credential.label }}">
           <button type="submit" class="list-icon-button" aria-label="Reveal" title="Reveal" aria-pressed="false" data-show>
             {% include "core/icon.html" with icon="observe" only %}
           </button>

@@ -78,6 +78,21 @@ def _document(value):
     return json.loads(value) if isinstance(value, str) else value
 
 
+def _credential_label(key, name):
+    if name == vault.ANALYTICS_KEY:
+        return "Service-account JSON"
+    if name == "RENDER_API_KEY":
+        return "Read-only Render API key"
+
+    prefix = "QBO" if key == "quickbooks" else key.upper()
+    words = name.removeprefix(f"{prefix}_").split("_")
+    acronyms = {"API", "ID", "PRISM"}
+    return " ".join(
+        word if word in acronyms else word.capitalize() if index == 0 else word.lower()
+        for index, word in enumerate(words)
+    )
+
+
 def partner_catalog(*, actor, node, selected=None):
     _owner(actor, node)
     from apps.moab.services import (
@@ -133,8 +148,7 @@ def partner_catalog(*, actor, node, selected=None):
                 row["credentials"] = [
                     {"name": name, "stored": name in stored, "required": _credential_required(key, name),
                      "multiline": name == vault.ANALYTICS_KEY,
-                     "label": "Service-account JSON" if name == vault.ANALYTICS_KEY else
-                              "Read-only Render API key" if name == "RENDER_API_KEY" else name}
+                     "label": _credential_label(key, name)}
                     for name in names
                 ]
                 field_values = _settings_for_form(key, _document(document), _document(scope))

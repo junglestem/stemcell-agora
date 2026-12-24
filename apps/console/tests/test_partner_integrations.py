@@ -47,6 +47,37 @@ class PartnerIntegrationTests(TestCase):
     def detail(self, key):
         return reverse("console:partner_integration_detail", args=[key])
 
+    def test_credential_headings_for_the_fleet(self):
+        expected = {
+            "proxmox": ("Token ID", "Token secret"),
+            "homeassistant": ("Token",),
+            "nodered": ("Username", "Password"),
+            "unifi_home": ("Username", "Password", "API key"),
+            "render": ("Read-only Render API key",),
+            "square": ("Access token",),
+            "plaid": ("Client ID", "Secret", "Access token"),
+            "github": ("Token",),
+            "godaddy": ("API key", "API secret"),
+            "porkbun": ("API key", "Secret API key"),
+            "prism": ("Influx PRISM read token", "Grafana read token"),
+            "websites": (),
+            "quickbooks": ("Client ID", "Client secret"),
+            "analytics": ("Service-account JSON",),
+            "cpanel": ("Token",),
+        }
+        call_command("seed_collector_config", org_node_id=self.world.acme_root.pk, stdout=StringIO())
+        self.assertEqual({row["key"] for row in self.client.get(self.url).context["rows"]}, expected.keys())
+        for key, labels in expected.items():
+            with self.subTest(integration=key):
+                response = self.client.get(self.detail(key))
+                credentials = response.context["row"]["credentials"]
+                self.assertEqual(tuple(credential["label"] for credential in credentials), labels)
+                for credential in credentials:
+                    name, label = credential["name"], credential["label"]
+                    self.assertContains(response, f"</span> {label}</h3>")
+                    self.assertContains(response, f'name="{name}"')
+                    self.assertNotContains(response, f"</span> {name}</h3>")
+
     def test_owner_only_listing_and_mutations(self):
         response = self.client.get(self.url)
         html = response.content.decode()
@@ -264,7 +295,11 @@ class PartnerIntegrationTests(TestCase):
             ciphertext = bytes(cursor.fetchone()[0])
         self.assertNotIn(b"fixture-original", ciphertext)
         self.assertEqual(Fernet(self.key).decrypt(ciphertext), b"fixture-original")
-        self.assertNotContains(self.client.get(self.detail("github")), "fixture-original")
+        panel = self.client.get(self.detail("github"))
+        self.assertNotContains(panel, "fixture-original")
+        self.assertContains(panel, 'aria-label="Token"')
+        self.assertContains(panel, 'name="credential_name" value="GITHUB_TOKEN"', count=2)
+        self.assertContains(panel, 'name="GITHUB_TOKEN"')
         self.assertEqual(self.client.post(self.detail("github"), {
             "action": "reveal", "credential_name": "GITHUB_TOKEN",
         }).json(), {"value": "fixture-original"})

@@ -1,6 +1,7 @@
 """Per-integration bakeoff: the stored choice, the score order, and the collector tick."""
 import json
 import os
+import signal
 from io import StringIO
 from unittest.mock import patch
 
@@ -729,6 +730,91 @@ class DeploymentLayoutTests(RealCommitTestCase):
         self.assertTrue(bakeoff["applied"])
         self.assertEqual(bakeoff["winner"], SONNET)
         self.assertEqual(composer_client.model_for_integration("github"), SONNET)
+
+    def test_killed_web_worker_leaves_progress_and_the_next_tick_recovers(self):
+        self._enable()
+        answer = self._answers(True)
+        calls = 0
+
+        def interrupt(messages, **kwargs):
+            nonlocal calls
+            calls += 1
+            if calls == 2:
+                os.kill(os.getpid(), signal.SIGKILL)
+            return answer(messages, **kwargs)
+
+        # Force the worker to open its own sessions, including the advisory lock.
+        connections.close_all()
+        pid = os.fork()
+        if pid == 0:
+            try:
+                with patch.object(composer_client, "complete", side_effect=interrupt):
+                    bakeoff_loop.run_once()
+            finally:
+                os._exit(1)
+        _, status = os.waitpid(pid, 0)
+        self.assertTrue(os.WIFSIGNALED(status))
+        self.assertEqual(os.WTERMSIG(status), signal.SIGKILL)
+
+        pending = self._row()[3]
+        self.assertEqual(pending["status"], "pending")
+        self.assertEqual(pending["reason"], "running")
+        self.assertEqual(len(pending["runs"]), 1)
+        self.assertContains(self.client.get(self.detail()), reason_text("running"))
+        with patch.object(composer_client, "complete") as complete:
+            bakeoff_loop.run_once()
+        complete.assert_not_called()
+
+        # Advance the lease clock by six minutes without waiting in real time.
+        self._age_lease(6)
+
+        def recover(messages, **kwargs):
+            retry = self._row()[3]
+            self.assertEqual(retry["status"], "pending")
+            self.assertEqual(retry["interruption"]["reason"], "interrupted")
+            self.assertEqual(retry["interruption"]["at"], pending["at"])
+            self.assertEqual(retry["interruption"]["runs"], pending["runs"])
+            return answer(messages, **kwargs)
+
+        with patch.object(composer_client, "complete", side_effect=recover):
+            bakeoff_loop.run_once()
+        _, winner, state, settled = self._row()
+        self.assertEqual((winner, state), (SONNET, "tuned"))
+        self.assertTrue(settled["applied"])
+        self.assertEqual(settled["interruption"]["runs"], pending["runs"])
+
+    def test_each_completed_generation_renews_the_live_lease(self):
+        self._enable()
+        answer = self._answers(True)
+        calls = 0
+
+        def complete(messages, **kwargs):
+            nonlocal calls
+            progress = self._row()[3]
+            self.assertEqual(len(progress["runs"]), calls)
+            self.assertEqual(progress["status"], "pending")
+            with connection.cursor() as cursor:
+                cursor.execute("""
+                    SELECT tune_due_at > clock_timestamp() + interval '4 minutes'
+                    FROM collector_integration WHERE integration_key = 'github'
+                """)
+                self.assertTrue(cursor.fetchone()[0])
+            # Simulate four minutes passing during each generation.
+            self._age_lease(4)
+            calls += 1
+            return answer(messages, **kwargs)
+
+        self._run(complete, expect_read=True)
+        self.assertGreater(calls * 4, 30)
+        self.assertEqual(self._row()[:3], (None, SONNET, "tuned"))
+
+    def _age_lease(self, minutes):
+        with connection.cursor() as cursor:
+            cursor.execute("""
+                UPDATE collector_integration
+                SET tune_due_at = tune_due_at - make_interval(mins => %s)
+                WHERE integration_key = 'github'
+            """, [minutes])
 
     def test_auto_tune_retries_if_the_winner_is_removed_during_the_battery(self):
         model_id = "test/removed-winner"

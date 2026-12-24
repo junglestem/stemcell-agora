@@ -1148,7 +1148,7 @@ def partner_integration_detail(request, key):
     poll = request.method == "GET" and request.GET.get("refresh") == "status" and request.headers.get("HX-Request") == "true"
     template = "console/_partner_live.html" if poll else "console/partner_integration_detail.html"
     return render(request, template, {
-        "row": row, "departments": departments, "error": error, "refresh_beat": row["beat_seconds"], "poll": poll,
+        "row": row, "departments": departments, "error": error, "refresh_beat": system_beat_seconds(), "poll": poll,
     }, status=400 if error else 200)
 
 

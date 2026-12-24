@@ -507,6 +507,176 @@ class LogoThemeTests(TestCase):
 @skipUnless(find_spec("playwright") and which("google-chrome"), "Playwright and Chrome are required")
 @override_settings(ALLOWED_HOSTS=["localhost"], SESSION_COOKIE_SECURE=False, CSRF_COOKIE_SECURE=False)
 class LogoThemeBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
+    def test_each_offered_theme_restyles_the_page_without_a_reload(self):
+        """Each offered theme, including the deployment logo palette, restyles the shell and survives reload and navigation."""
+        from pathlib import Path
+
+        from playwright.sync_api import expect, sync_playwright
+
+        from apps.core import themes
+
+        world = testkit.World()
+        world.acme.name = "jungleSTEM"
+        world.acme.slug = "junglestem"
+        world.acme.save(update_fields=["name", "slug"])
+        self.client.force_login(world.olive)
+        session = self.client.cookies[settings.SESSION_COOKIE_NAME]
+        brand = (Path(__file__).resolve().parents[3] / "apps/core/static/core/img/junglestem-logo.png").read_bytes()
+        record = f"{self.live_server_url}/organizations/companies/{world.acme_root.pk}/"
+        companies = f"{self.live_server_url}/organizations/companies/"
+        accents = {
+            "junglestem": "#2e5e1a",
+            "signal": "#9a3412",
+            "elevation": "#0b57d0",
+            "kind": "#2a2a26",
+            themes.LOGO: core.derive_logo(brand)["light"]["accent"],
+        }
+        offered = themes.offer_ids(world.acme.slug, logo_available=True)
+        self.assertIn(themes.LOGO, offered)
+        self.assertEqual(set(offered), set(accents))
+        labels = {theme_id: themes.CATALOG[theme_id] or core.theme_label(world.acme.name) for theme_id in offered}
+        # The page opens on jungleSTEM. Visit every other offer, then jungleSTEM again, so persistence
+        # is checked after a real change for each theme rather than only for the theme the page started on.
+        sequence = [theme_id for theme_id in offered if theme_id != themes.FALLBACK]
+        sequence.append(themes.FALLBACK)
+
+        def worn_accent(page):
+            return page.evaluate(
+                """() => getComputedStyle(document.querySelector(".app-signed-in")).getPropertyValue("--accent").trim()"""
+            )
+
+        def expect_shell(page, theme_id):
+            palette, logo_on = themes.present(theme_id)
+            expect(page.locator("html")).to_have_attribute("data-palette", palette)
+            if logo_on:
+                expect(page.locator("html")).to_have_attribute("data-logo-palette", "1")
+            else:
+                expect(page.locator("html")).not_to_have_attribute("data-logo-palette", "1")
+            self.assertEqual(worn_accent(page), accents[theme_id], labels[theme_id])
+
+        def expect_selected(page, theme_id):
+            expect(page.locator("#tenant-theme")).to_have_value(theme_id)
+            expect(page.locator("#tenant-theme-form .abos-dropdown-value")).to_have_text(labels[theme_id])
+            expect_shell(page, theme_id)
+
+        with sync_playwright() as playwright:
+            browser = playwright.chromium.launch(executable_path=which("google-chrome"), args=["--no-sandbox"])
+            try:
+                # Tall enough that every offered option sits in the fixed menu without the page scroll
+                # that repositions that menu under the pointer.
+                page = browser.new_page(viewport={"width": 1280, "height": 1400})
+                page.context.add_cookies([{"name": session.key, "value": session.value, "url": self.live_server_url}])
+                page.goto(record)
+                page.evaluate("() => window.AgoraTheme.set('light')")
+                expect(page.locator("#tenant-theme")).to_have_value(themes.FALLBACK)
+                expect(page.locator('#tenant-theme option[value="logo"]')).to_have_count(0)
+                page.locator("#logo-slot-light input[type=file]").set_input_files({
+                    "name": "junglestem-logo.png", "mimeType": "image/png", "buffer": brand,
+                })
+                expect(page.locator("#logo-slot-light .company-logo-preview img")).to_be_visible()
+                expect(page.locator('#tenant-theme option[value="logo"]')).to_have_count(1)
+                option_values = page.locator("#tenant-theme option").evaluate_all(
+                    "options => options.map(option => option.value)"
+                )
+                self.assertEqual(tuple(option_values), offered)
+                expect_selected(page, themes.FALLBACK)
+                for theme_id in sequence:
+                    page.locator("#tenant-theme-form .abos-dropdown-trigger").click()
+                    page.get_by_role("option", name=labels[theme_id], exact=True).click()
+                    expect_selected(page, theme_id)
+                    page.reload()
+                    expect_selected(page, theme_id)
+                    page.goto(companies)
+                    expect_shell(page, theme_id)
+                    page.goto(record)
+                    expect_selected(page, theme_id)
+            finally:
+                browser.close()
+        world.acme.refresh_from_db()
+        self.assertEqual(world.acme.theme, themes.FALLBACK)
+
+    def test_a_theme_picked_while_a_logo_post_is_in_flight_is_the_theme_that_is_saved(self):
+        """A theme change queued behind a logo post saves the owner's pick, not the option the logo swap leaves selected."""
+        from playwright.sync_api import expect, sync_playwright
+
+        world = testkit.World()
+        self.client.force_login(world.olive)
+        session = self.client.cookies[settings.SESSION_COOKIE_NAME]
+        record = f"{self.live_server_url}/organizations/companies/{world.acme_root.pk}/"
+        state = {"hold": True, "held": []}
+        theme_posts = []
+
+        def route_logo(route):
+            request = route.request
+            if state["hold"] and request.method == "POST" and request.url.rstrip("/").endswith("/logo/light"):
+                state["held"].append(route)
+                return
+            route.continue_()
+
+        def on_request(request):
+            if request.method == "POST" and request.url.rstrip("/").endswith("/theme"):
+                theme_posts.append(request.post_data or "")
+
+        def wait_held(page):
+            waited = 0
+            while not state["held"] and waited < 3000:
+                page.wait_for_timeout(50)
+                waited += 50
+            self.assertEqual(len(state["held"]), 1)
+
+        with sync_playwright() as playwright:
+            browser = playwright.chromium.launch(executable_path=which("google-chrome"), args=["--no-sandbox"])
+            try:
+                page = browser.new_page()
+                page.on("request", on_request)
+                page.route("**/logo/**", route_logo)
+                page.context.add_cookies([{"name": session.key, "value": session.value, "url": self.live_server_url}])
+                page.goto(record)
+                page.evaluate("() => window.AgoraTheme.set('light')")
+                page.locator("#logo-slot-light input[type=file]").set_input_files({
+                    "name": "green.png", "mimeType": "image/png", "buffer": png((46, 140, 30, 255)),
+                })
+                wait_held(page)
+                page.locator("#tenant-theme-form .abos-dropdown-trigger").click()
+                page.get_by_role("option", name="Signal", exact=True).click()
+                page.wait_for_timeout(400)
+                self.assertEqual(theme_posts, [])
+                expect(page.locator("#tenant-theme")).to_have_value("signal")
+                expect(page.locator("#tenant-theme-form .abos-dropdown-value")).to_have_text("Signal")
+                expect(page.locator("html")).to_have_attribute("data-palette", "junglestem")
+
+                page.locator("#tenant-theme-form .abos-dropdown-trigger").click()
+                page.get_by_role("option", name="Elevation", exact=True).click()
+                expect(page.locator("#tenant-theme")).to_have_value("elevation")
+                expect(page.locator("#tenant-theme-form .abos-dropdown-value")).to_have_text("Elevation")
+                self.assertEqual(theme_posts, [])
+
+                state["hold"] = False
+                response = state["held"][0].fetch()
+                state["held"][0].fulfill(response=response)
+                self.assertLess(response.status, 400)
+                expect(page.locator("html")).to_have_attribute("data-palette", "elevation")
+                expect(page.locator("#tenant-theme")).to_have_value("elevation")
+                expect(page.locator("#tenant-theme-form .abos-dropdown-value")).to_have_text("Elevation")
+                worn = page.evaluate(
+                    """() => getComputedStyle(document.querySelector(".app-signed-in")).getPropertyValue("--accent").trim()"""
+                )
+                self.assertEqual(worn, "#0b57d0")
+                self.assertTrue(theme_posts)
+                for body in theme_posts:
+                    self.assertIn("theme=elevation", body)
+                    self.assertNotIn("theme=kind", body)
+                    self.assertNotIn("theme=signal", body)
+                    self.assertNotIn("theme=junglestem", body)
+                page.reload()
+                expect(page.locator("html")).to_have_attribute("data-palette", "elevation")
+                expect(page.locator("#tenant-theme")).to_have_value("elevation")
+                expect(page.locator("#tenant-theme-form .abos-dropdown-value")).to_have_text("Elevation")
+            finally:
+                browser.close()
+        world.acme.refresh_from_db()
+        self.assertEqual(world.acme.theme, "elevation")
+
     def test_sidebar_modes_and_collapse_position(self):
         from playwright.sync_api import expect, sync_playwright
 

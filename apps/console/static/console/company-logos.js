@@ -130,6 +130,25 @@
         replayNext();
     });
 
+    // The theme form shares the logo region's queue, so a pick made during a logo
+    // post is sent when that post's response lands. htmx builds the body then, from
+    // the live select. Snapshot the pick while the change is still the owner's:
+    // the logo response rewrites the options before the queue flushes.
+    let pickedTheme = "";
+
+    document.addEventListener("change", function (event) {
+        const target = event.target;
+        if (!target || target.id !== "tenant-theme") return;
+        pickedTheme = target.value;
+    }, true);
+
+    document.addEventListener("htmx:configRequest", function (event) {
+        const detail = event.detail || {};
+        const elt = detail.elt;
+        if (!elt || elt.id !== "tenant-theme-form" || !pickedTheme || !detail.parameters) return;
+        detail.parameters.theme = pickedTheme;
+    });
+
     // The slot response refreshes the theme options in place. Swapping the whole
     // <select> would drop the owner's pending choice and leave the signed-in
     // dropdown bound to a removed control. Keep that choice when it is still offered.
@@ -180,11 +199,19 @@
         // index can land on the wrong row once the old choice is gone.
         const next = optionWithValue(incoming, pending) ? pending : markedValue(incoming);
         if (!next) return;
-        queueMicrotask(function () {
-            const live = document.getElementById("tenant-theme");
-            if (!live || !optionWithValue(live, next) || live.value === next) return;
-            live.value = next;
-        });
+        // The same detail object is handed to oobAfterSwap. Restoring in a
+        // microtask is too late: the queue flushes in this turn, before that task.
+        detail.keptTheme = next;
+    });
+
+    document.addEventListener("htmx:oobAfterSwap", function (event) {
+        const detail = event.detail || {};
+        const next = detail.keptTheme;
+        const target = detail.target;
+        if (!next || !target || target.id !== "tenant-theme") return;
+        const live = document.getElementById("tenant-theme");
+        if (!live || !optionWithValue(live, next) || live.value === next) return;
+        live.value = next;
     });
 
     // The same response carries the server's resolved palette. The shell wears it
@@ -221,7 +248,10 @@
         const { target, successful, requestConfig } = event.detail;
         if (target?.id !== "company-theme-state" || successful) return;
         const select = document.getElementById("tenant-theme");
-        if (select.value === requestConfig.parameters.theme) select.form.reset();
+        if (select.value === requestConfig.parameters.theme) {
+            select.form.reset();
+            pickedTheme = "";
+        }
     });
 
     document.addEventListener("htmx:afterSwap", function (event) {

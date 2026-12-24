@@ -567,11 +567,27 @@ class PartnerIntegrationTests(TestCase):
         self.assertContains(blocked, 'hx-trigger="every 45s')
         self.assertNotContains(blocked, 'id="bakeoff-scores"')
 
+        failed = {
+            "status": "pending", "reason": "RuntimeError", "applied": False,
+            "winner": None, "rationale": "", "candidates": [], "runs": [],
+        }
+        with connection.cursor() as cursor:
+            cursor.execute("""
+                UPDATE collector_integration SET bakeoff = %s WHERE integration_key = 'github'
+            """, [Jsonb(failed)])
+        crashed = self.client.get(self.detail("github"), HTTP_HX_REQUEST="true")
+        self.assertContains(crashed, reason_text("RuntimeError"))
+        self.assertNotContains(crashed, "This tune has not run.")
+        self.assertContains(crashed, 'id="tune-state">Tuning')
+        self.assertContains(crashed, 'hx-trigger="every 45s')
+        self.assertNotContains(crashed, 'id="bakeoff-scores"')
+
         started = self.client.post(self.detail("github"), {"action": "auto_tune"}, HTTP_HX_REQUEST="true")
         self.assertEqual(started.status_code, 200)
         self.assertContains(started, 'id="tune-state">Tuning')
         self.assertContains(started, 'hx-trigger="every 45s')
         self.assertNotContains(started, reason_text("composer_not_configured"))
+        self.assertNotContains(started, reason_text("RuntimeError"))
         self.assertNotContains(started, 'name="cadence_seconds"')
         plain = self.client.post(self.detail("github"), {"action": "auto_tune"})
         self.assertEqual(plain.status_code, 302)
@@ -748,6 +764,18 @@ class TuneRefreshBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
                 })
                 expect(sidecar.locator("#bakeoff-note")).to_have_text(
                     reason_text("composer_not_configured"), timeout=10000,
+                )
+                expect(sidecar.locator("#tune-state")).to_have_text("Tuning")
+                expect(sidecar.locator("#model-tune")).to_have_attribute("hx-trigger", re.compile(r"^every 1s"))
+                expect(cadence).to_have_value("42")
+                expect(sidecar).to_be_visible()
+
+                write_bakeoff("tuning", {
+                    "status": "pending", "reason": "RuntimeError", "applied": False,
+                    "winner": None, "rationale": "", "candidates": [], "runs": [],
+                })
+                expect(sidecar.locator("#bakeoff-note")).to_have_text(
+                    reason_text("RuntimeError"), timeout=10000,
                 )
                 expect(sidecar.locator("#tune-state")).to_have_text("Tuning")
                 expect(sidecar.locator("#model-tune")).to_have_attribute("hx-trigger", re.compile(r"^every 1s"))

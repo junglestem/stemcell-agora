@@ -191,9 +191,21 @@ def score_document(runs, *, unavailable, reason="", specs=None):
 
 
 def reason_text(code):
+    """Sidecar sentence for a bakeoff that did not apply a winner.
+
+    A caught ``_run_one`` stores the exception class name. That run was
+    attempted and failed. The row stays tuning for the scheduled retry, so the
+    sentence says it failed and will retry. A named blocker still says the
+    tune has not run.
+    """
     if not code:
         return ""
-    return REASON_TEXT.get(code, "This tune has not run.")
+    known = REASON_TEXT.get(code)
+    if known:
+        return known
+    if isinstance(code, str) and code.isidentifier() and code[0].isupper():
+        return f"This tune failed ({code}), so Auto-tune will retry."
+    return "This tune has not run."
 
 
 def run_queued(connection, *, log=None):

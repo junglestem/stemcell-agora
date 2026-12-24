@@ -2624,18 +2624,93 @@ class ShellBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
             expect(toggle).to_be_visible()
             assert_same_box(toggle.bounding_box(), chat_box, "inline-playlist-view")
 
-            page.locator("#pinned-result").get_by_role("button", name="Present full screen").click()
-            expect(page.locator("body")).to_have_class(re.compile(r"board-kiosk"))
-            expect(toggle).to_be_visible()
+            def present_member():
+                page.locator("#pinned-result").get_by_role("button", name="Present full screen").click()
+
+            def assert_native_member_fullscreen(label):
+                page.wait_for_function("""() => {
+                    const full = document.fullscreenElement;
+                    const dock = document.getElementById("dock");
+                    const control = document.getElementById("rotation-toggle");
+                    const stage = document.querySelector("#pinned-result .board-stage.board-stage-present");
+                    const board = stage && stage.querySelector(".moab-board");
+                    if (!full || !full.classList.contains("app-frame") || !dock || !control || !board) return false;
+                    if (!full.contains(dock) || !full.contains(control) || !full.contains(stage)) return false;
+                    const boardBox = board.getBoundingClientRect();
+                    const dockBox = dock.getBoundingClientRect();
+                    const controlBox = control.getBoundingClientRect();
+                    return boardBox.width > 0 && boardBox.height > 0
+                        && dockBox.top >= boardBox.bottom - 1
+                        && controlBox.width > 0 && controlBox.height > 0
+                        && controlBox.top >= dockBox.top - 1
+                        && controlBox.bottom <= dockBox.bottom + 1
+                        && controlBox.right <= dockBox.right + 1
+                        && controlBox.left >= dockBox.left - 1;
+                }""")
+                expect(page.locator("body")).to_have_class(re.compile(r"board-kiosk"))
+                expect(page.locator("body")).to_have_class(re.compile(r"board-player"))
+                expect(toggle).to_be_visible()
+                assert_same_box(toggle.bounding_box(), chat_box, label)
+                clear = page.locator("#clear-board")
+                clear_now = clear.bounding_box()
+                glyph = toggle.bounding_box()
+                self.assertGreaterEqual(glyph["x"], clear_now["x"] + clear_now["width"] - 1)
+                self.assertAlmostEqual(
+                    glyph["y"] + glyph["height"] / 2,
+                    clear_now["y"] + clear_now["height"] / 2,
+                    delta=1,
+                )
+
+            def assert_left_fullscreen():
+                page.wait_for_function(
+                    "() => !document.fullscreenElement && !document.querySelector('.board-stage-present')"
+                )
+                expect(page.locator("body")).not_to_have_class(re.compile(r"board-player"))
+
+            present_member()
+            assert_native_member_fullscreen("fullscreen-playlist-view")
             expect(toggle).to_have_attribute("aria-label", "Play")
             expect(toggle.locator("svg path")).to_have_attribute("d", PLAY_PATH)
-            assert_same_box(toggle.bounding_box(), chat_box, "fullscreen-playlist-view")
+            # Escape is the browser's fullscreen exit. The glyph returns to the inline view.
+            page.keyboard.press("Escape")
+            assert_left_fullscreen()
+            expect(toggle).to_be_visible()
+            assert_same_box(toggle.bounding_box(), chat_box, "after-fullscreen-escape")
+
+            present_member()
+            assert_native_member_fullscreen("fullscreen-playlist-again")
             toggle.click()
             expect(toggle).to_have_attribute("aria-label", "Pause")
             expect(toggle.locator("svg path")).to_have_attribute("d", PAUSE_PATH)
             assert_same_box(toggle.bounding_box(), chat_box, "fullscreen-play-started")
+            self.assertIsNotNone(page.evaluate("() => document.fullscreenElement"))
             page.locator("#pinned-result .board-close").click()
+            assert_left_fullscreen()
             expect(toggle).to_have_attribute("aria-label", "Play")
+
+            # The same present keeps the glyph when the browser has no fullscreen API.
+            page.evaluate("""() => {
+                const shell = document.querySelector(".app-frame");
+                shell.__requestFullscreen = shell.requestFullscreen;
+                shell.requestFullscreen = undefined;
+            }""")
+            present_member()
+            expect(page.locator("body")).to_have_class(re.compile(r"board-kiosk"))
+            expect(toggle).to_be_visible()
+            assert_same_box(toggle.bounding_box(), chat_box, "css-fallback-playlist-view")
+            self.assertIsNone(page.evaluate("() => document.fullscreenElement"))
+            placed = page.evaluate("""() => {
+                const board = document.querySelector("#pinned-result .moab-board").getBoundingClientRect();
+                const dock = document.getElementById("dock").getBoundingClientRect();
+                return dock.top >= board.bottom - 1;
+            }""")
+            self.assertTrue(placed)
+            page.locator("#pinned-result .board-close").click()
+            assert_left_fullscreen()
+            page.evaluate("""() => {
+                const shell = document.querySelector(".app-frame");
+                if (shell.__requestFullscreen) shell.requestFullscreen = shell.__requestFullscreen;
+            }""")
             page.locator("#clear-board").click()
             hits["alpha"] = 0
             hits["beta"] = 0

@@ -213,23 +213,21 @@
     while (tried < items.length) {
       if (mine !== token || phase !== "playing") return;
       const item = items[index];
-      index = (index + 1) % items.length;
       tried += 1;
       const open = item.kind === "template" ? window.MoabShell.openTemplate : window.MoabShell.openPin;
       let result = false;
       try { result = await open(item.id, item.title, "rotation"); } catch (e) { result = false; }
-      if (mine !== token || phase !== "playing") return;
-      if (result === null) return;
-      if (result === true) {
-        const stage = window.MoabShell.ensureKioskStage();
-        if (stage) {
-          document.body.classList.add("board-rotation");
-          stage.classList.add("board-stage-present");
-          document.body.classList.toggle("board-kiosk", stage.hasAttribute("data-kiosk"));
-          schedule();
-          return;
-        }
-      }
+      // Pause cancels the open. Keep this item's place so Play resumes in shelf order.
+      // A shown board, or a load that failed, is what moves the cursor on.
+      if (mine !== token || phase !== "playing" || result === null) return;
+      const stage = result === true ? window.MoabShell.ensureKioskStage() : null;
+      index = (index + 1) % items.length;
+      if (!stage) continue;
+      document.body.classList.add("board-rotation");
+      stage.classList.add("board-stage-present");
+      document.body.classList.toggle("board-kiosk", stage.hasAttribute("data-kiosk"));
+      schedule();
+      return;
     }
     interrupt();
     say("Could not load a board in the rotation.", "bad");

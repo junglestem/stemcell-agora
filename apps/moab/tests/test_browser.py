@@ -2607,7 +2607,7 @@ class ShellBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
 
     def test_rotation_pause_during_load_keeps_the_presented_board(self):
         # Pause while the next pin's response is still out. The board on screen stays presented,
-        # and the late response must not replace it.
+        # the late response must not replace it, and Play resumes at that pending board.
         from urllib.parse import urlparse
 
         from playwright.sync_api import expect, sync_playwright
@@ -2644,14 +2644,18 @@ class ShellBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
             }},
         }
         held = []
+        order = []
 
         def fulfill(route):
             if route.request.method != "GET":
                 return route.fallback()
             path = urlparse(route.request.url).path.rstrip("/")
             if path.endswith(f"/{beta.pk}"):
+                order.append("beta")
                 held.append(route)
                 return
+            if path.endswith(f"/{alpha.pk}"):
+                order.append("alpha")
             return route.fulfill(json=board)
 
         def presented():
@@ -2712,6 +2716,26 @@ class ShellBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
                 self.assertTrue(stayed["rotating"])
                 self.assertFalse(stayed["opening"])
                 expect(page.get_by_role("button", name="Play", exact=True)).to_be_visible()
+                self.assertEqual(order, ["alpha", "beta"])
+
+                # The cancelled Beta request did not consume its turn. Play asks for Beta next.
+                page.get_by_role("button", name="Play", exact=True).click()
+                waited = 0
+                while len(held) < 2 and waited < 8000:
+                    page.wait_for_timeout(50)
+                    waited += 50
+                self.assertEqual(order, ["alpha", "beta", "beta"])
+                pending = presented()
+                self.assertEqual(pending["title"], "Alpha")
+                self.assertTrue(pending["presented"])
+                held[1].fulfill(json=board)
+                expect(page.locator("#pinned-result > h2")).to_have_text("Beta")
+                resumed = presented()
+                self.assertEqual(resumed["title"], "Beta")
+                self.assertTrue(resumed["board"])
+                self.assertTrue(resumed["presented"])
+                self.assertTrue(resumed["rotating"])
+                self.assertFalse(resumed["opening"])
             finally:
                 browser.close()
 

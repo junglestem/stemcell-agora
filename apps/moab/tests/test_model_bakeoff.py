@@ -139,18 +139,27 @@ class ModelScoreTests(SimpleTestCase):
                         "specific": question != SHOW_DATA, "passed": passed,
                         "richness": 3 if passed else 0, "cost": 0.01, "unavailable": False,
                     })
-        document = score_document(runs, unavailable=False)
+        document = score_document(runs)
         self.assertEqual(document["rationale"], rationale(document["candidates"]))
         self.assertEqual(document["winner"], SONNET)
         self.assertTrue(document["applied"])
-        refused = score_document(runs, unavailable=True)
-        self.assertFalse(refused["applied"])
-        self.assertIsNone(refused["winner"])
-        self.assertEqual(refused["reason"], "provider")
+        running = score_document(runs, running=True)
+        self.assertFalse(running["applied"])
+        self.assertIsNone(running["winner"])
+        self.assertEqual(running["reason"], "running")
+        for run in runs:
+            run["unavailable"] = run["question"] == SHOW_DATA and run["repeat"] == 3
+        excluded = score_document(runs)
+        self.assertFalse(excluded["applied"])
+        self.assertIsNone(excluded["winner"])
+        self.assertEqual(excluded["reason"], "provider")
+        self.assertEqual(excluded["candidates"], [])
+        self.assertCountEqual(excluded["excluded_models"], [SONNET, MUSE])
         for run in runs:
             run["passed"] = False
             run["richness"] = 0
-        blank = score_document(runs, unavailable=False)
+            run["unavailable"] = False
+        blank = score_document(runs)
         self.assertEqual(blank["status"], "scored")
         self.assertFalse(blank["applied"])
         self.assertIsNone(blank["winner"])
@@ -392,6 +401,44 @@ class ModelRecordTests(TestCase):
         self.assertEqual((override, tuned, state), (None, SONNET, "tuning"))
         self.assertEqual(composer_client.model_for_integration("github"), SONNET)
 
+    def test_a_single_unavailable_run_excludes_its_model_and_applies_the_other(self):
+        self._assert_tune_excludes_sonnet(only_first=True)
+
+    def test_a_fully_unavailable_model_is_excluded_and_the_other_is_applied(self):
+        self._assert_tune_excludes_sonnet(only_first=False)
+
+    def _assert_tune_excludes_sonnet(self, *, only_first):
+        from apps.moab.integrations.generation import Generation
+
+        self.client.post(self.detail("github"), {"action": "auto_tune"})
+        sonnet_runs = 0
+
+        def generate(question, key, scope, *, policy, model):
+            nonlocal sonnet_runs
+            if model == SONNET:
+                sonnet_runs += 1
+                if sonnet_runs == 1 or not only_first:
+                    return Generation(outcome="unavailable")
+            return self._passing_generation()
+
+        self._run_github(generate_run=generate)
+        override, tuned, state, bakeoff = self._row("github")
+        self.assertEqual((override, tuned, state), (None, MUSE, "tuned"))
+        self.assertTrue(bakeoff["applied"])
+        self.assertEqual(bakeoff["winner"], MUSE)
+        self.assertEqual(bakeoff["reason"], "")
+        self.assertEqual(bakeoff["excluded_models"], [SONNET])
+        self.assertEqual([item["id"] for item in bakeoff["candidates"]], [MUSE])
+        unavailable = [
+            (run["model"], run["question"], run["repeat"])
+            for run in bakeoff["runs"] if run["unavailable"]
+        ]
+        expected = [
+            (SONNET, question, repeat)
+            for question in questions_for("github") for repeat in (1, 2, 3)
+        ]
+        self.assertEqual(unavailable, expected[:1] if only_first else expected)
+
     def test_a_provider_failure_does_not_replace_the_tuned_model(self):
         with connection.cursor() as cursor:
             cursor.execute("""
@@ -414,6 +461,8 @@ class ModelRecordTests(TestCase):
         self.assertEqual((override, tuned, state), (MUSE, SONNET, "tuning"))
         self.assertEqual(bakeoff["status"], "pending")
         self.assertEqual(bakeoff["reason"], "provider")
+        self.assertEqual(bakeoff["candidates"], [])
+        self.assertCountEqual(bakeoff["excluded_models"], [SONNET, MUSE])
         self.assertFalse(bakeoff["applied"])
         self.assertIsNone(bakeoff["winner"])
         detail = self.client.get(self.detail("github"))
@@ -473,7 +522,7 @@ class ModelRecordTests(TestCase):
             datasets={"results": {"rows": [{"ok": True}]}},
         )
 
-    def _run_github(self, during=None):
+    def _run_github(self, during=None, *, generate_run=None):
         called = {"n": 0}
 
         def generate(*args, **kwargs):
@@ -488,7 +537,7 @@ class ModelRecordTests(TestCase):
             patch("django.db.transaction.connections", {"default": connection, "moab_ro": connection}),
         )
         with reads[0], reads[1], reads[2], patch(
-            "apps.moab.model_bakeoff.integrations.generate", side_effect=generate,
+            "apps.moab.model_bakeoff.integrations.generate", side_effect=generate_run or generate,
         ):
             self.assertEqual(run_queued(connection), "github")
 

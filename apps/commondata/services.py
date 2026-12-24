@@ -23,7 +23,7 @@ from apps.commondata.capture_health import (
 from apps.commondata.collector.heartbeat import effective_cadence, read_beat
 from apps.commondata.collector.vault import VaultError
 from apps.commondata.integration_labels import ENVIRONMENT_SETTINGS, connection_label
-from apps.commondata.partner_integrations import PartnerError, change_partner, partner_catalog
+from apps.commondata.partner_integrations import PartnerError, change_partner, partner_catalog, set_system_beat, system_beat
 from apps.tenancy import services as tenancy
 
 

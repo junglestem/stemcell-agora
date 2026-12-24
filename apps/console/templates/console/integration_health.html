@@ -4,6 +4,17 @@
 {% block content %}
 <h1>Integration health</h1>
 {% include "core/callout.html" with headline="Stored setting" body=note only %}
+{% if can_set_beat %}
+{% if beat_error %}<p class="errorlist" role="alert">{{ beat_error }}</p>{% endif %}
+<form class="row" method="post" action="{% url 'console:integration_health' %}">
+  {% csrf_token %}
+  <input type="hidden" name="action" value="set_system_beat">
+  <label>System beat (seconds)
+    <input type="number" name="system_beat_seconds" min="1" max="3600" step="1" required value="{{ beat_seconds }}">
+  </label>
+  <button class="primary" type="submit">Save system beat</button>
+</form>
+{% endif %}
 {% if rows %}
 <div class="capture-grid">
   {% for row in rows %}

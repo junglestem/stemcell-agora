@@ -339,38 +339,42 @@ class PartnerIntegrationTests(TestCase):
                 WHERE integration_key = %s
             """, [self.world.acme.pk, key])
 
-    def test_the_beat_tag_and_the_seconds_fields_live_on_the_sidecar(self):
+    def test_system_beat_has_one_owner_only_editor_and_updates_auto_sidecars(self):
         from apps.tenancy import services as tenancy
 
         self._seed()
         self._assign("github")
+        health_url = reverse("console:integration_health")
+        beat_data = {"action": "set_system_beat", "system_beat_seconds": "600"}
+        versions = tenancy.setting_versions(self.world.acme, tenancy.SYSTEM_HEARTBEAT)
+
+        self.assertContains(self.client.get(health_url), 'name="system_beat_seconds"', count=1)
         detail = self.client.get(self.detail("github"))
         self.assertContains(detail, 'aria-label="Beat | 300s"')
-        self.assertContains(detail, 'class="lv-badge lv-badge--info"')
-        self.assertContains(detail, 'name="system_beat_seconds"')
+        self.assertNotContains(detail, 'name="system_beat_seconds"')
         self.assertContains(detail, 'name="cadence_seconds"')
         self.assertContains(detail, 'placeholder="Auto"')
-        self.assertEqual(self.client.post(self.detail("github"), {
-            "action": "save", "department": "operations",
-            "system_beat_seconds": "300", "cadence_seconds": "60",
-        }).status_code, 302)
-        pinned = self.client.get(self.detail("github"))
-        self.assertContains(pinned, 'aria-label="Beat | 60s"')
-        self.assertContains(pinned, 'class="lv-badge lv-badge--warning"')
-        self.assertEqual(tenancy.setting_versions(self.world.acme, tenancy.SYSTEM_HEARTBEAT).count(), 1)
-        self.assertEqual(self.client.post(self.detail("github"), {
+
+        self.assertRedirects(self.client.post(self.detail("github"), {
             "action": "save", "department": "operations",
             "system_beat_seconds": "600", "cadence_seconds": "60",
-        }).status_code, 302)
-        self.assertEqual(tenancy.setting_versions(self.world.acme, tenancy.SYSTEM_HEARTBEAT).count(), 2)
-        self.assertEqual(self.client.post(self.detail("github"), {
-            "action": "save", "department": "operations",
-            "system_beat_seconds": "600", "cadence_seconds": "60",
-        }).status_code, 302)
-        self.assertEqual(tenancy.setting_versions(self.world.acme, tenancy.SYSTEM_HEARTBEAT).count(), 2)
-        self.assertContains(self.client.post(self.detail("github"), {
-            "action": "save", "department": "operations", "system_beat_seconds": "0",
-        }), "Enter the system beat as a whole number of seconds from 1 to 3600.", status_code=400)
+        }), self.url)
+        self.assertEqual(versions.count(), 1)
+        self.assertRedirects(self.client.post(health_url, beat_data), health_url)
+        self.assertContains(self.client.get(self.detail("github")), 'aria-label="Beat | 60s"')
+        self.assertContains(self.client.get(self.detail("proxmox")), 'aria-label="Beat | 600s"')
+        self.assertRedirects(self.client.post(health_url, beat_data), health_url)
+        self.assertEqual(versions.count(), 2)
+        self.assertContains(self.client.post(health_url, {**beat_data, "system_beat_seconds": "0"}),
+                            "Enter the system beat as a whole number of seconds from 1 to 3600.",
+                            status_code=400)
+
+        admin = member(self.world.olive, self.world.acme, "admin@acme.example",
+                       (self.world.acme_root, "agora.tenant_admin"))
+        self.client.force_login(admin)
+        self.assertNotContains(self.client.get(health_url), 'name="system_beat_seconds"')
+        self.assertEqual(self.client.post(health_url, {**beat_data, "system_beat_seconds": "900"}).status_code, 404)
+        self.assertEqual(versions.count(), 2)
 
     def test_a_blank_cadence_returns_a_pin_and_leaves_an_auto_back_off(self):
         self._seed()
@@ -392,7 +396,7 @@ class PartnerIntegrationTests(TestCase):
                 WHERE integration_key = 'github'
             """)
         self.assertEqual(self.client.post(self.detail("github"), {
-            "action": "save", "department": "operations", "system_beat_seconds": "300",
+            "action": "save", "department": "operations",
         }).status_code, 302)
         with connection.cursor() as cursor:
             cursor.execute(
@@ -406,7 +410,7 @@ class PartnerIntegrationTests(TestCase):
                 WHERE integration_key = 'github'
             """)
         self.assertEqual(self.client.post(self.detail("github"), {
-            "action": "save", "department": "operations", "system_beat_seconds": "300",
+            "action": "save", "department": "operations",
         }).status_code, 302)
         with connection.cursor() as cursor:
             cursor.execute(

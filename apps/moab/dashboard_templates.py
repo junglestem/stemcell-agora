@@ -176,7 +176,12 @@ def captured_spec(spec: dict, binding: str) -> dict:
 
 
 def fixed_spec(spec: dict) -> dict:
-    """Capture the one integration and dataset actually read by a saved board."""
+    """Capture the one integration and dataset a personal pin stores.
+
+    A pin stays one dataset of one integration. A template uses `template_spec`:
+    its queries may span that integration's datasets, and a second integration is
+    still refused.
+    """
     stored = captured_spec(spec, EXACT)
     keys, queries = stored["keys"], stored["queries"]
     default = keys[0] if len(keys) == 1 else None
@@ -190,6 +195,29 @@ def fixed_spec(spec: dict) -> dict:
         raise TemplateError("A saved board must use one integration and dataset.")
     key, _ = bindings.pop()
     stored["keys"] = [key]
+    for item in queries:
+        item.pop("integration", None)
+    return stored
+
+
+def template_spec(spec: dict) -> dict:
+    """Capture one integration. Each query keeps the dataset it reads.
+
+    Exact and open authoring both record that integration. On load, each query
+    runs against its own dataset under the viewer's scope.
+    """
+    stored = captured_spec(spec, EXACT)
+    keys, queries = stored["keys"], stored["queries"]
+    default = keys[0] if len(keys) == 1 else None
+    integrations = set()
+    for item in queries:
+        key = item.get("integration", default)
+        if not isinstance(key, str) or key not in keys:
+            raise TemplateError("Choose the integration used by this board.")
+        integrations.add(key)
+    if len(integrations) != 1:
+        raise TemplateError("A saved board must use one integration.")
+    stored["keys"] = [integrations.pop()]
     for item in queries:
         item.pop("integration", None)
     return stored
@@ -338,7 +366,7 @@ def create(user, spec: dict, *, title, binding, audience, question="") -> Pin:
     _binding(binding)
     title = _title(title)
     nodes = _audience(user, audience)
-    stored = fixed_spec(spec)
+    stored = template_spec(spec)
     template_key = uuid.uuid4().hex
     with transaction.atomic(using=router.db_for_write(Pin)):
         pin = _write(user, template_key=template_key, version=1, title=title, audience=nodes, spec=stored, question=question)
@@ -352,7 +380,7 @@ def create_profile(user, spec: dict, *, title, binding, audience, question="") -
     _binding(binding)
     title = _title(title)
     tokens = _profile_tokens(audience)
-    stored = fixed_spec(spec)
+    stored = template_spec(spec)
     template_key = uuid.uuid4().hex
     with transaction.atomic(using=router.db_for_write(Pin)):
         pin = _write(user, template_key=template_key, version=1, title=title, audience=tokens, spec=stored, question=question)
@@ -366,7 +394,7 @@ def revise_profile(user, template_key: str, *, title, binding, audience, spec, q
     _binding(binding)
     title = _title(title)
     tokens = _profile_tokens(audience)
-    stored = fixed_spec(spec)
+    stored = template_spec(spec)
     with transaction.atomic(using=router.db_for_write(Pin)):
         _versions(template_key, include_retired=True).select_for_update().filter(version=1).first()
         previous = _versions(template_key).first()
@@ -396,7 +424,7 @@ def revise(user, template_key: str, *, title, binding, audience, spec=None, ques
                 raise TemplateError("That version is not available.", status=404)
             spec = spec_of(source)
             question = source.question if question is None else question
-        stored = fixed_spec(spec)
+        stored = template_spec(spec)
         pin = _write(
             user, template_key=template_key, version=previous.version + 1, title=title,
             audience=nodes, spec=stored, question=question if question is not None else previous.question,
@@ -481,7 +509,7 @@ def load_pin(user, template_key: str, version: int | None):
 def apply_spec(pin: Pin) -> dict:
     """Use the recorded context. Old open captures with no source must be republished."""
     try:
-        return fixed_spec(spec_of(pin))
+        return template_spec(spec_of(pin))
     except TemplateError as exc:
         raise TemplateError("The owner must save this board with a fixed dataset before it can be opened.", status=409) from exc
 

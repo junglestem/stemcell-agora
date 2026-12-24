@@ -8,6 +8,7 @@ import json
 from functools import wraps
 
 from django.apps import apps
+from django.conf import settings
 from django.contrib.auth.decorators import login_required
 from django.db import transaction
 from django.http import Http404, HttpResponse, HttpResponseRedirect, JsonResponse
@@ -428,7 +429,11 @@ def company_theme(request, node_id):
     from apps.core.themes import ThemeError
 
     try:
-        with transaction.atomic():
+        # The tenant row is on AGORA_DB_ALIAS. Production leaves Django's default
+        # connection dummy, and a bare atomic() opens that connection and raises
+        # before the save. The palette fragment is rendered in this same transaction
+        # so it reads the theme just written.
+        with transaction.atomic(using=settings.AGORA_DB_ALIAS):
             logo_theme.set_theme(request.tenant, request.POST.get("theme", ""))
             if is_htmx(request):
                 return render(request, "console/_company_palette.html", base_context(request))

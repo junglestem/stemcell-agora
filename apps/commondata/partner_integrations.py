@@ -113,7 +113,7 @@ def partner_catalog(*, actor, node, selected=None):
                 "enabled": enabled, "department": department,
                 "api": api,
                 "cadence_mode": cadence_mode, "cadence_seconds": int(cadence_seconds),
-                "beat_seconds": beat, "beat": beat_badge(cadence_mode, seconds),
+                "beat": beat_badge(cadence_mode, seconds),
                 "list_badge": cadence_status_badge(
                     api, int(cadence_seconds) if key in current else None, cadence_mode,
                 ),
@@ -222,8 +222,7 @@ def change_partner(*, actor, node, key, action, data):
             return
         if action != "save":
             raise PartnerError("Credential is unavailable.")
-        beat_now = read_beat(cursor)
-        new_beat, cadence_plan = _clock_plan(data, beat_now, cadence_mode)
+        cadence_plan = _cadence_plan(data, read_beat(cursor), cadence_mode)
         values = {name: vault.environment_value(name, data) for name in names}
         document = current
         if not enabled and not assigned:
@@ -250,42 +249,49 @@ def change_partner(*, actor, node, key, action, data):
                 tune_clear_generation = CASE WHEN enabled OR tune_state <> 'never' THEN tune_clear_generation ELSE override_generation END
             WHERE integration_key = %s
         """, (node.tenant_id, department, Jsonb(document), Jsonb(scope), key))
-        if new_beat != beat_now:
-            tenancy.save_setting(node.tenant, tenancy.SYSTEM_HEARTBEAT, str(new_beat), actor_id=actor.pk)
         _store_cadence(cursor, key, cadence_plan)
-        if new_beat != beat_now or cadence_plan is not None:
-            # Imported here so saving a clock does not load the scheduler at import time.
+        if cadence_plan is not None:
             from apps.commondata.collector.schedule import rebase_ordinary_deadlines
-            rebase_ordinary_deadlines(
-                cursor, timezone.now(), only_key=None if new_beat != beat_now else key,
-            )
+
+            rebase_ordinary_deadlines(cursor, timezone.now(), only_key=key)
 
 
-def _clock_plan(data, beat, mode):
-    """The beat to store, and the cadence write. ``None`` leaves an automatic cadence alone.
+def system_beat():
+    with connections[settings.AGORA_DB_ALIAS].cursor() as cursor:
+        return read_beat(cursor)
 
-    A blank cadence returns a manual pin to Auto at the beat. A number pins that many seconds.
-    """
-    posted_beat = data.get("system_beat_seconds")
-    if posted_beat is None or str(posted_beat).strip() == "":
-        new_beat = beat
-    else:
-        try:
-            new_beat = require_seconds(posted_beat, maximum=MAX_AUTO_SECONDS)
-        except ValueError:
-            raise PartnerError("Enter the system beat as a whole number of seconds from 1 to 3600.") from None
+
+def set_system_beat(*, actor, tenant, seconds):
+    _owner(actor, tenancy.root_of(tenant))
+    try:
+        beat = require_seconds(seconds, maximum=MAX_AUTO_SECONDS)
+    except ValueError:
+        raise PartnerError("Enter the system beat as a whole number of seconds from 1 to 3600.") from None
+
+    from apps.commondata.collector.schedule import rebase_ordinary_deadlines
+
+    alias = settings.AGORA_DB_ALIAS
+    with transaction.atomic(using=alias), connections[alias].cursor() as cursor:
+        tenancy.lock_tenant(tenant.pk)
+        if beat != read_beat(cursor):
+            tenancy.save_setting(tenant, tenancy.SYSTEM_HEARTBEAT, str(beat), actor_id=actor.pk)
+            rebase_ordinary_deadlines(cursor, timezone.now())
+
+
+def _cadence_plan(data, beat, mode):
+    """A blank cadence returns a manual pin to Auto at the beat."""
     posted = data.get("cadence_seconds")
     if posted is None or str(posted).strip() == "":
         if mode == "manual":
-            return new_beat, ("auto", new_beat, new_beat)
-        return new_beat, None
+            return ("auto", beat, beat)
+        return None
     try:
         seconds = require_seconds(posted)
     except ValueError:
         raise PartnerError(
             "Enter the cadence as a whole number of seconds from 1 to 86400, or leave it empty for Auto.",
         ) from None
-    return new_beat, ("manual", seconds)
+    return ("manual", seconds)
 
 
 def _store_cadence(cursor, key, plan):

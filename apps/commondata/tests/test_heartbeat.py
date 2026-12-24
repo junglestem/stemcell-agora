@@ -25,7 +25,7 @@ from apps.commondata.collector.stage import Outcome, Record
 from apps.commondata.dbroles import (
     CADENCE_UPDATES, DEADLINE_UPDATES, SCHEMA_ROLES, expected_grants, relation_grants, table_key,
 )
-from apps.commondata.partner_integrations import change_partner
+from apps.commondata.partner_integrations import change_partner, set_system_beat
 from apps.tenancy import services as tenancy
 from apps.tenancy.setting_seeds import SYSTEM_HEARTBEAT_V1
 from config.testkit import World
@@ -393,10 +393,7 @@ class HeartbeatSchedulerTests(TestCase):
             cursor.execute("UPDATE collector_integration SET enabled = true WHERE integration_key = 'github'")
         server_due = self.now + timedelta(seconds=5000)
         self._remember("github", server_due, waiting=True)
-        change_partner(
-            actor=self.world.olive, node=self.world.north, key="proxmox", action="save",
-            data={"department": "operations", "system_beat_seconds": "600"},
-        )
+        set_system_beat(actor=self.world.olive, tenant=self.world.acme, seconds="600")
         self.assertEqual(self._cadence(), ("auto", 600, 300))
         self.assertEqual(self._due(), (self.now + timedelta(seconds=1200), 0))
         with connection.cursor() as cursor:
@@ -516,10 +513,7 @@ class HeartbeatSchedulerTests(TestCase):
                 _grant_role(cursor, "agora_app")
                 cursor.execute("GRANT agora_app TO CURRENT_USER")
                 cursor.execute("SET LOCAL ROLE agora_app")
-            change_partner(
-                actor=self.world.olive, node=self.world.north, key="proxmox", action="save",
-                data={"department": "operations", "system_beat_seconds": "600"},
-            )
+            set_system_beat(actor=self.world.olive, tenant=self.world.acme, seconds="600")
             self.assertEqual(
                 tenancy.setting_versions(self.world.acme, tenancy.SYSTEM_HEARTBEAT).count(),
                 versions + 1,
@@ -588,10 +582,7 @@ class HeartbeatSchedulerTests(TestCase):
         self._remember("github", server_due, waiting=True)
 
         def poll(credentials, settings, **kwargs):
-            change_partner(
-                actor=self.world.olive, node=self.world.north, key="proxmox", action="save",
-                data={"department": "operations", "system_beat_seconds": "600"},
-            )
+            set_system_beat(actor=self.world.olive, tenant=self.world.acme, seconds="600")
             raise PollError("HTTP_429", retry_after=10)
 
         cycle(

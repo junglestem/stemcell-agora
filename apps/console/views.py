@@ -34,6 +34,8 @@ from apps.commondata.services import (
     list_capture_health,
     remove_department,
     set_capture_mode,
+    set_system_beat,
+    system_beat,
 )
 from apps.locations import services as locations
 from apps.logs import services as logs
@@ -1019,20 +1021,34 @@ def _health_operator(request):
 @require_http_methods(["GET", "POST"])
 def integration_health(request):
     _health_operator(request)
+    can_set_beat = _is_tenant_owner(request)
+    beat_error = ""
     error = ""
     error_key = ""
     status = 200
     if request.method == "POST":
-        key = request.POST.get("integration_key", "")
-        try:
-            set_capture_mode(
-                actor=request.user, integration_key=key, mode=request.POST.get("capture_mode", ""),
-                hold=request.POST.get("capture_hold", ""), reason=request.POST.get("capture_reason", ""),
-            )
-        except CaptureModeError as exc:
-            error, error_key, status = exc.message, key, 400
+        if request.POST.get("action") == "set_system_beat":
+            if not can_set_beat or not open_tenant(request):
+                raise Http404("Not found.")
+            try:
+                set_system_beat(
+                    actor=request.user, tenant=request.tenant, seconds=request.POST.get("system_beat_seconds"),
+                )
+            except PartnerError as exc:
+                beat_error, status = str(exc), 400
+            else:
+                return redirect("console:integration_health")
         else:
-            return redirect(f"{reverse('console:integration_health')}#{key}")
+            key = request.POST.get("integration_key", "")
+            try:
+                set_capture_mode(
+                    actor=request.user, integration_key=key, mode=request.POST.get("capture_mode", ""),
+                    hold=request.POST.get("capture_hold", ""), reason=request.POST.get("capture_reason", ""),
+                )
+            except CaptureModeError as exc:
+                error, error_key, status = exc.message, key, 400
+            else:
+                return redirect(f"{reverse('console:integration_health')}#{key}")
     rows = list_capture_health()
     badges = dataset_badges()
     missing = {"slug": "datasets", "label": "Datasets", "value": "—", "tone": "neutral"}
@@ -1040,6 +1056,8 @@ def integration_health(request):
         row["badges"].append(badges.get(row["key"], missing))
     return render(request, "console/integration_health.html", {
         "rows": rows, "error": error, "error_key": error_key, "note": CAPTURE_MODE_NOTE,
+        "can_set_beat": can_set_beat, "beat_error": beat_error,
+        "beat_seconds": system_beat() if can_set_beat else None,
     }, status=status)
 
 

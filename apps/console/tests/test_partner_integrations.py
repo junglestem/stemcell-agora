@@ -109,9 +109,9 @@ class PartnerIntegrationTests(TestCase):
         with connection.cursor() as cursor:
             cursor.execute("UPDATE collector_integration SET enabled = true WHERE integration_key = 'github'")
             cursor.execute("""
-                INSERT INTO collector_state (integration_key, last_fire_mark, due_at, last_success_at)
-                VALUES ('github', %s, %s, %s)
-            """, (fire, fire + timedelta(seconds=600), fire))
+                INSERT INTO collector_state (integration_key, last_fire_mark, due_at, last_success_at, cadence_anchor)
+                VALUES ('github', %s, %s, %s, %s)
+            """, (fire, fire + timedelta(seconds=600), fire, fire))
             integration = {"key": "github", "org_node_id": node, "rbac_domain": "operations", "public": False}
             stage_records(cursor, integration, [Record(dataset, "one", {"present": True}) for dataset in github.DATASETS], fire)
             cursor.execute("""
@@ -128,14 +128,19 @@ class PartnerIntegrationTests(TestCase):
 
     def test_server_wait_replaces_cadence_on_list_and_detail(self):
         call_command("seed_collector_config", org_node_id=self.world.acme_root.pk, stdout=StringIO())
+        now = utcnow()
         with connection.cursor() as cursor:
             cursor.execute("UPDATE collector_integration SET enabled = true WHERE integration_key = 'godaddy'")
             cursor.execute("""
-                INSERT INTO collector_state (integration_key, due_at, waiting_for_reset)
+                INSERT INTO collector_state (integration_key, due_at, paced_continuation)
                 VALUES ('godaddy', %s, true)
-            """, (utcnow() + timedelta(minutes=15),))
-        self.assertContains(self.client.get(self.url), 'aria-label="API | Waiting |')
-        self.assertContains(self.client.get(self.detail("godaddy")), 'aria-label="Beat | Waiting"')
+            """, (now + timedelta(minutes=15),))
+        with patch("apps.commondata.partner_integrations.timezone.now", return_value=now):
+            self.assertContains(self.client.get(self.url), 'aria-label="API | 900s |')
+            self.assertContains(self.client.get(self.detail("godaddy")), 'aria-label="Beat | 900s"')
+        with patch("apps.commondata.partner_integrations.timezone.now", return_value=now + timedelta(minutes=15)):
+            self.assertContains(self.client.get(self.url), 'aria-label="API | 300s |')
+            self.assertContains(self.client.get(self.detail("godaddy")), 'aria-label="Beat | 300s"')
 
     @override_settings(COMPOSER_MODEL="")
     def test_badges_and_health_use_the_staged_dataset_coverage(self):

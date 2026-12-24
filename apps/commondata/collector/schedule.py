@@ -43,9 +43,9 @@ HOUSEKEEP_LOCK = 118105
 LOAD = """
     SELECT i.integration_key, i.enabled, i.cadence_seconds, i.timeout_seconds, i.credential_env, i.settings,
            i.org_node_id::text, i.rbac_domain, i.public, i.target_scope, i.rate_limit_per_minute,
-           s.due_at, s.cursor, s.consecutive_failures, s.throttle_streak,
+           s.due_at, s.cursor, s.consecutive_failures,
            i.cadence_mode, i.aligned_beat_seconds,
-           coalesce(s.partial_retries, 0), coalesce(s.waiting_for_reset, false), i.xmin::text,
+           coalesce(s.partial_retries, 0), i.xmin::text,
            s.last_fire_mark, s.integration_key IS NOT NULL
     FROM public.collector_integration i
     LEFT JOIN public.collector_state s ON s.integration_key = i.integration_key
@@ -140,12 +140,12 @@ def _reload_clock(cursor, row):
     row["beat"] = read_beat(cursor)
 
 
-def rebase_ordinary_deadlines(cursor, now, *, only_key=None):
+def rebase_ordinary_deadlines(cursor, *, only_key=None):
     """Move pending cadence deadlines onto the clock the owner just saved.
 
-    A server wait stays where the server put it. A partial retry that is already
-    sooner than the new deadline stays too. ``only_key`` limits a cadence pin to
-    that row; a beat change passes none and rebases every ordinary deadline.
+    A mark without a cadence anchor stays committed and can only snap forward.
+    A partial retry that is already sooner than the new deadline stays too.
+    ``only_key`` limits a cadence pin to one row. A beat change rebases all rows.
 
     The clock lock is held until the caller's transaction commits. A poll that
     finishes in that window waits, then schedules from the saved clock instead of
@@ -153,34 +153,25 @@ def rebase_ordinary_deadlines(cursor, now, *, only_key=None):
     """
     _clock_lock(cursor)
     beat = read_beat(cursor)
-    now = _as_utc(now)
     cursor.execute("""
         SELECT i.integration_key, i.cadence_mode, i.cadence_seconds, i.aligned_beat_seconds,
-               s.due_at, COALESCE(s.throttle_streak, 0), COALESCE(s.waiting_for_reset, false),
-               COALESCE(s.partial_retries, 0),
-               (SELECT max(r.started_at) FROM public.collector_run r
-                WHERE r.integration_key = i.integration_key)
+               s.due_at, COALESCE(s.partial_retries, 0), s.cadence_anchor
         FROM public.collector_integration i
         JOIN public.collector_state s ON s.integration_key = i.integration_key
         WHERE s.due_at IS NOT NULL
           AND (%s::text IS NULL OR i.integration_key = %s)
     """, (only_key, only_key))
-    for key, mode, cadence, aligned, due_at, streak, waiting, partials, anchor in cursor.fetchall():
-        if streak or waiting:
-            continue
+    for key, mode, cadence, aligned, due_at, partials, anchor in cursor.fetchall():
         seconds = effective_cadence(mode or "auto", cadence, aligned, beat)
         manual = (mode or "auto") == "manual"
         due_at = _as_utc(due_at)
         if anchor is None:
-            anchor = now
-            # No poll to measure from. Shorten a leftover deadline, and do not push one out.
-            provisional = True
+            new_due = due_at if manual or partials else snap_up(due_at, beat)
         else:
             anchor = _as_utc(anchor)
-            provisional = False
-        new_due = anchor + timedelta(seconds=seconds) if manual else next_auto_due(anchor, seconds, beat)
-        if (provisional or partials) and due_at <= new_due:
-            continue
+            new_due = anchor + timedelta(seconds=seconds) if manual else next_auto_due(anchor, seconds, beat)
+            if partials and due_at <= new_due:
+                continue
         if new_due != due_at:
             cursor.execute(
                 "UPDATE public.collector_state SET due_at = %s WHERE integration_key = %s",
@@ -198,9 +189,9 @@ def defer_missed_auto(connection, moment, only_keys=None):
     seconds of a boundary takes that cut, and this does not move it. A deadline
     still inside that window stays. A manual pin, a partial retry, and any other
     off-grid due stay where they are. A snapped server wait is on the beat, so
-    one more than five seconds behind moves forward with the ordinary rows. The
-    server flag is left set. Each write holds the integration row and then the
-    clock lock, the same order as a poll finishing and as the sidecar rebase.
+    one more than five seconds behind moves forward with the ordinary rows.
+    Each write holds the integration row and then the clock lock, the same
+    order as a poll finishing and as the sidecar rebase.
     """
     moment = _as_utc(moment)
     with connection.cursor() as cursor:
@@ -264,8 +255,7 @@ def normalize_legacy_deadlines(connection):
     """Put deadlines written before the beat onto it.
 
     An ordinary automatic deadline moves to the nearest boundary. A tie moves
-    forward. An active server wait, including one that is also a partial retry,
-    snaps to the first boundary at or after its stored time and is not shortened.
+    forward. A committed mark without a cadence anchor can only snap forward.
     A genuine partial retry stays off the grid. A manual pin is left alone.
     Disabled automatic rows are included, so a later enable is already on the beat.
     """
@@ -273,17 +263,16 @@ def normalize_legacy_deadlines(connection):
         beat = read_beat(cursor)
         cursor.execute("""
             SELECT i.integration_key, coalesce(i.cadence_mode, 'auto'),
-                   s.due_at, coalesce(s.throttle_streak, 0),
-                   coalesce(s.waiting_for_reset, false), coalesce(s.partial_retries, 0)
+                   s.due_at, s.cadence_anchor, coalesce(s.partial_retries, 0)
             FROM public.collector_integration i
             JOIN public.collector_state s ON s.integration_key = i.integration_key
             WHERE s.due_at IS NOT NULL
         """)
         pending = cursor.fetchall()
-    for key, mode, due, streak, waiting, partials in pending:
+    for key, mode, due, anchor, partials in pending:
         if mode == "manual" or due is None:
             continue
-        target = _normalized_due(_as_utc(due), beat, streak, waiting, partials)
+        target = _normalized_due(_as_utc(due), beat, anchor, partials)
         if target is None or target == _as_utc(due):
             continue
         with transaction.atomic(using=connection.alias):
@@ -293,8 +282,7 @@ def normalize_legacy_deadlines(connection):
                 beat = read_beat(cursor)
                 cursor.execute("""
                     SELECT coalesce(i.cadence_mode, 'auto'), s.due_at,
-                           coalesce(s.throttle_streak, 0), coalesce(s.waiting_for_reset, false),
-                           coalesce(s.partial_retries, 0)
+                           s.cadence_anchor, coalesce(s.partial_retries, 0)
                     FROM public.collector_integration i
                     JOIN public.collector_state s ON s.integration_key = i.integration_key
                     WHERE i.integration_key = %s
@@ -302,11 +290,11 @@ def normalize_legacy_deadlines(connection):
                 row = cursor.fetchone()
                 if row is None:
                     continue
-                mode, due, streak, waiting, partials = row
+                mode, due, anchor, partials = row
                 if mode == "manual" or due is None:
                     continue
                 due = _as_utc(due)
-                target = _normalized_due(due, beat, streak, waiting, partials)
+                target = _normalized_due(due, beat, anchor, partials)
                 if target is None or target == due:
                     continue
                 cursor.execute(
@@ -315,11 +303,11 @@ def normalize_legacy_deadlines(connection):
                 )
 
 
-def _normalized_due(due, beat, streak, waiting, partials):
+def _normalized_due(due, beat, anchor, partials):
     """The beat this stored deadline should use, or ``None`` to leave it."""
-    if partials and not waiting and not streak:
+    if partials:
         return None
-    if waiting or streak:
+    if anchor is None:
         return snap_up(due, beat)
     return nearest_beat(due, beat)
 
@@ -510,21 +498,19 @@ def _integration(raw):
         "due_at": raw[11],
         "cursor": _json(raw[12]),
         "failures": raw[13] or 0,
-        "throttle_streak": raw[14] or 0,
-        "cadence_mode": raw[15] or "auto",
-        "aligned_beat": raw[16] or 300,
-        "partial_retries": raw[17] or 0,
-        "waiting_for_reset": bool(raw[18]),
-        "revision": raw[19],
-        "last_fire_mark": raw[20],
-        "has_state": raw[21],
+        "cadence_mode": raw[14] or "auto",
+        "aligned_beat": raw[15] or 300,
+        "partial_retries": raw[16] or 0,
+        "revision": raw[17],
+        "last_fire_mark": raw[18],
+        "has_state": raw[19],
         "secrets": [],
     }
 
 
 def _row_partial(row):
-    """A coverage retry that is not also a server wait. Those stay off the beat."""
-    return bool(row.get("partial_retries")) and not row.get("waiting_for_reset") and not row.get("throttle_streak")
+    """A coverage retry stays off the beat."""
+    return bool(row.get("partial_retries"))
 
 
 def _on_auto_mark(row, mark):
@@ -535,10 +521,6 @@ def _on_auto_mark(row, mark):
     return snap_down(mark, row["beat"]) == mark
 
 
-def _server_wait(row):
-    return bool(row["waiting_for_reset"] or row["throttle_streak"])
-
-
 def _consult(row, moment):
     """The keeper's answer for this row. A stored due that was already spent is not a second yes."""
     beat = int(row.get("beat") or 300)
@@ -547,7 +529,7 @@ def _consult(row, moment):
     due = None if row.get("due_at") is None else _as_utc(row["due_at"])
     return ask(
         moment, beat, due=due, mode=mode, cadence=seconds, partial=bool(row.get("partial")),
-        last_mark=row["last_fire_mark"], server_wait=_server_wait(row),
+        last_mark=row["last_fire_mark"],
     )
 
 
@@ -913,10 +895,9 @@ def _claim_entry(ctx, mark):
             run_id = _insert_run(connection, key, ctx["started"])
             _record_mark(connection, current.copy(), key, mark)
             moment = _as_utc(wall()) if wall is not None else _as_utc(ctx["started"])
-            floor = current["due_at"] if _server_wait(current) else None
             yes, _, current_mark = _consult(current, moment)
             within_window = abs((moment - _as_utc(mark)).total_seconds()) <= TOLERANCE
-            if yes and current_mark == mark and within_window and (floor is None or moment >= _as_utc(floor)):
+            if yes and current_mark == mark and within_window:
                 cursor.execute("UPDATE public.collector_run SET started_at = %s WHERE id = %s", (moment, run_id))
                 ctx["run_id"] = run_id
                 ctx["started"] = moment
@@ -1160,26 +1141,19 @@ def _finish_cursor(cursor, row, run_id, now, *, outcome, error_class, failures, 
     _clock_lock(cursor)
     _reload_clock(cursor, row)
     secrets = row.get("secrets") or []
-    streak = int(row.get("throttle_streak") or 0)
     beat = int(row.get("beat") or 300)
-    # The streak counts handled throttles. It does not multiply the wait, and a pre-policy
-    # failure count does not move this due time. A continuation wait is not a streak.
-    waiting_for_reset = resume_after is not None and resume_after > 0
-    cadence, dittos = _tune_cadence(cursor, row, settled=outcome == "settled" and not waiting_for_reset)
+    paced_continuation = resume_after is not None and resume_after > 0
+    server_hint = resume_after if paced_continuation else retry_after
+    cadence, dittos = _tune_cadence(cursor, row, settled=outcome == "settled" and server_hint is None)
     manual = (row.get("cadence_mode") or "auto") == "manual"
-    if retry_after is not None:
-        anchor = _recorded_at(now, completed)
-        next_streak = streak + 1
-        due = floor_due(anchor, cadence, math.ceil(retry_after), beat)
-    elif waiting_for_reset:
-        anchor = _recorded_at(now, completed)
-        next_streak = 0
-        due = floor_due(anchor, cadence, math.ceil(resume_after), beat)
+    if server_hint is not None:
+        due = floor_due(_recorded_at(now, completed), cadence, math.ceil(server_hint), beat)
+        # Store the beat itself as the next mark. Cadence resumes after the next poll.
+        cadence_anchor = None
     else:
-        anchor = now
-        next_streak = 0
+        cadence_anchor = now
         # A late wake keeps a manual pin's phase. Counting from the wake would stretch a 90s pin.
-        due = _manual_due(row.get("due_at"), anchor, cadence) if manual else next_auto_due(anchor, cadence, beat)
+        due = _manual_due(row.get("due_at"), now, cadence) if manual else next_auto_due(now, cadence, beat)
     stored_limit, store_rate = _stored_rate_limit(rate_limit, secrets)
     if error_class:
         error_class = guard_text(error_class, secrets) or "redacted"
@@ -1194,23 +1168,25 @@ def _finish_cursor(cursor, row, run_id, now, *, outcome, error_class, failures, 
     cursor.execute("""
         INSERT INTO public.collector_state
             (integration_key, due_at, cursor, last_success_at, consecutive_failures, last_error_class,
-             throttle_streak, resolved_credential_names, rate_limit, waiting_for_reset, consecutive_dittos)
-        VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+             throttle_streak, resolved_credential_names, rate_limit, paced_continuation, consecutive_dittos, cadence_anchor)
+        VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
         ON CONFLICT (integration_key) DO UPDATE SET
             due_at = EXCLUDED.due_at,
             cursor = CASE WHEN %s THEN EXCLUDED.cursor ELSE collector_state.cursor END,
             last_success_at = CASE WHEN %s THEN EXCLUDED.last_success_at ELSE collector_state.last_success_at END,
             consecutive_failures = EXCLUDED.consecutive_failures,
             last_error_class = CASE WHEN %s THEN EXCLUDED.last_error_class ELSE collector_state.last_error_class END,
-            throttle_streak = EXCLUDED.throttle_streak,
-            waiting_for_reset = EXCLUDED.waiting_for_reset,
+            throttle_streak = CASE WHEN EXCLUDED.throttle_streak = 1 THEN collector_state.throttle_streak + 1 ELSE 0 END,
+            paced_continuation = EXCLUDED.paced_continuation,
+            cadence_anchor = EXCLUDED.cadence_anchor,
+            partial_retries = CASE WHEN EXCLUDED.cadence_anchor IS NULL THEN 0 ELSE collector_state.partial_retries END,
             consecutive_dittos = EXCLUDED.consecutive_dittos,
             resolved_credential_names = COALESCE(EXCLUDED.resolved_credential_names, collector_state.resolved_credential_names),
             rate_limit = CASE WHEN %s THEN EXCLUDED.rate_limit ELSE collector_state.rate_limit END
     """, (
         row["key"], due, Jsonb(cursor_value) if cursor_value is not None else None, success_at, failures, error_class,
-        next_streak, row.get("resolved_credential_names"), Jsonb(stored_limit) if store_rate else None,
-        waiting_for_reset, dittos, store_cursor, store_success, store_error, store_rate,
+        int(retry_after is not None), row.get("resolved_credential_names"), Jsonb(stored_limit) if store_rate else None,
+        paced_continuation, dittos, cadence_anchor, store_cursor, store_success, store_error, store_rate,
     ))
 
 

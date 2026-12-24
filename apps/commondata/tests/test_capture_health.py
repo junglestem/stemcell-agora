@@ -443,18 +443,22 @@ class CaptureSignalTests(TestCase):
     def test_beat_badge_shows_both_kinds_of_server_wait(self):
         with connection.cursor() as cursor:
             cursor.execute("UPDATE collector_integration SET enabled = true WHERE integration_key = 'godaddy'")
-            cursor.execute("INSERT INTO collector_state (integration_key) VALUES ('godaddy')")
+            cursor.execute(
+                "INSERT INTO collector_state (integration_key, due_at) VALUES ('godaddy', %s)",
+                (self.now + timedelta(seconds=900),),
+            )
         for streak, reset, value, tone in (
-            (1, False, "Waiting", "warning"),
-            (0, True, "Waiting", "warning"),
+            (1, False, "900s", "warning"),
+            (0, True, "900s", "warning"),
             (0, False, "300s", "info"),
         ):
             with self.subTest(streak=streak, reset=reset), connection.cursor() as cursor:
                 cursor.execute("""
-                    UPDATE collector_state SET throttle_streak = %s, waiting_for_reset = %s
+                    UPDATE collector_state SET throttle_streak = %s, paced_continuation = %s
                     WHERE integration_key = 'godaddy'
                 """, (streak, reset))
-                row = next(item for item in list_capture_health() if item["key"] == "godaddy")
+                with patch("apps.commondata.capture_health.utcnow", return_value=self.now):
+                    row = next(item for item in list_capture_health() if item["key"] == "godaddy")
                 self.assertIn(_badge("beat", "Beat", value, tone), row["badges"])
 
     def test_badges_present_api_mode_and_the_live_ratio(self):
@@ -603,9 +607,9 @@ class DatasetCoverageTests(TestCase):
         self._stage("github", self._records(github.DATASETS), age=(self.now - staged).total_seconds())
         with connection.cursor() as cursor:
             cursor.execute("""
-                INSERT INTO collector_state (integration_key, last_fire_mark, due_at, last_success_at)
-                VALUES ('github', %s, %s, %s)
-            """, (start, missed, start))
+                INSERT INTO collector_state (integration_key, last_fire_mark, due_at, last_success_at, cadence_anchor)
+                VALUES ('github', %s, %s, %s, %s)
+            """, (start, missed, start, start))
 
         late = missed + timedelta(seconds=6)
         dispatch_due(

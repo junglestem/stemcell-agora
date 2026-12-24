@@ -13,7 +13,7 @@ from apps.access import services as access
 from apps.commondata.capture_health import dataset_health
 from apps.commondata.collector import vault
 from apps.commondata.collector.errors import PollError
-from apps.commondata.collector.heartbeat import MAX_AUTO_SECONDS, beat_badge, effective_cadence, read_beat, require_seconds
+from apps.commondata.collector.heartbeat import MAX_AUTO_SECONDS, beat_badge, effective_cadence, read_beat, require_seconds, wait_seconds
 from apps.commondata.collector.pollers.analytics import parse_service_account
 from apps.commondata.collector.pollers.cpanel import normalize_host
 from apps.commondata.collector.pollers.qbo_auth import expires_at, validate
@@ -59,7 +59,7 @@ def _rows(cursor, tenant):
         SELECT i.integration_key, i.enabled, i.department_code, i.credential_env, i.settings,
                i.target_scope, i.cadence_seconds, i.cadence_mode, i.aligned_beat_seconds,
                i.model_override, i.tuned_model, i.tune_state, i.tuned_at,
-               i.tune_due_at, i.bakeoff, COALESCE(s.throttle_streak > 0 OR s.waiting_for_reset, false)
+               i.tune_due_at, i.bakeoff, COALESCE(s.throttle_streak > 0 OR s.paced_continuation, false), s.due_at
         FROM public.collector_integration i
         JOIN public.tenancy_orgnode n ON n.id = i.org_node_id
         LEFT JOIN public.collector_state s ON s.integration_key = i.integration_key
@@ -109,13 +109,14 @@ def partner_catalog(*, actor, node, selected=None):
         departments = _departments(cursor, node.tenant)
         beat = read_beat(cursor)
         rows = []
+        now = timezone.now()
         for key, (credentials, fields, _) in CATALOG.items():
             (
                 enabled, department, declared, document, scope, cadence_seconds, cadence_mode, aligned_beat,
-                override, tuned, tune_state, tuned_at, _tune_due_at, bakeoff, server_wait,
+                override, tuned, tune_state, tuned_at, _tune_due_at, bakeoff, server_wait, due_at,
             ) = current.get(key, (
                 False, None, credentials, settings_document(fields, {}), {}, 300, "auto", 300,
-                None, None, "never", None, None, None, False,
+                None, None, "never", None, None, None, False, None,
             ))
             seconds = effective_cadence(cadence_mode, cadence_seconds, aligned_beat, beat)
             tune_state = tune_state or "never"
@@ -125,15 +126,16 @@ def partner_catalog(*, actor, node, selected=None):
                 api, _, _, seconds = coverage[key]
             else:
                 api = {"slug": "api", "label": "API", "value": API_UNKNOWN, "tone": "neutral"}
+            remaining = wait_seconds(due_at, now) if enabled and server_wait else 0
             row = {
                 "key": key, "name": connection_label(key, NAMES.get(key, key.title()), document if key in current else None),
                 "enabled": enabled, "department": department,
                 "api": api,
                 "cadence_mode": cadence_mode, "cadence_seconds": int(cadence_seconds),
-                "beat": beat_badge(cadence_mode, seconds, server_wait=enabled and server_wait),
+                "beat": beat_badge(cadence_mode, seconds, remaining=remaining),
                 "refresh_beat": beat,
                 "list_badge": cadence_status_badge(
-                    api, seconds if key in current else None, cadence_mode, server_wait=enabled and server_wait,
+                    api, seconds if key in current else None, cadence_mode, remaining=remaining,
                 ),
                 "model": selection_appearance(override, tuned, default_model, specs),
                 "model_id": resolved if resolved in known_models else "",
@@ -274,7 +276,7 @@ def change_partner(*, actor, node, key, action, data):
         if cadence_plan is not None:
             from apps.commondata.collector.schedule import rebase_ordinary_deadlines
 
-            rebase_ordinary_deadlines(cursor, timezone.now(), only_key=key)
+            rebase_ordinary_deadlines(cursor, only_key=key)
 
 
 def system_beat():
@@ -296,7 +298,7 @@ def set_system_beat(*, actor, tenant, seconds):
         tenancy.lock_tenant(tenant.pk)
         if beat != read_beat(cursor):
             tenancy.save_setting(tenant, tenancy.SYSTEM_HEARTBEAT, str(beat), actor_id=actor.pk)
-            rebase_ordinary_deadlines(cursor, timezone.now())
+            rebase_ordinary_deadlines(cursor)
 
 
 def _cadence_plan(data, beat, mode):

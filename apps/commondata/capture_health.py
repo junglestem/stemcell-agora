@@ -18,7 +18,7 @@ from django.db import connections, transaction
 
 from apps.commondata.collector.capture import audit_mode
 from apps.commondata.collector.health import PARTIAL_RETRY_BOUND
-from apps.commondata.collector.heartbeat import beat_badge, effective_cadence, read_beat
+from apps.commondata.collector.heartbeat import beat_badge, effective_cadence, read_beat, wait_seconds
 from apps.commondata.integration_labels import connection_label
 from apps.core.badges import API_BROKEN, API_CONNECTED, API_PARTIAL
 from apps.core.services import utcnow
@@ -172,7 +172,7 @@ def list_capture_health():
                    COALESCE(state.partial_retries, 0),
                    state.rate_limit, i.settings,
                    i.cadence_seconds, i.cadence_mode, i.aligned_beat_seconds,
-                   COALESCE(state.throttle_streak > 0 OR state.waiting_for_reset, false)
+                   COALESCE(state.throttle_streak > 0 OR state.paced_continuation, false), state.due_at
             FROM public.collector_integration AS i
             LEFT JOIN public.collector_capture_stat AS s ON s.integration_key = i.integration_key
             LEFT JOIN public.collector_state AS state ON state.integration_key = i.integration_key
@@ -180,8 +180,9 @@ def list_capture_health():
         """)
         stored = cursor.fetchall()
         beat = read_beat(cursor)
-        coverage = dataset_health(cursor, [row[0] for row in stored if row[1]])
-    return [_present(row, INTEGRATION_NAMES, coverage.get(row[0]), beat) for row in stored]
+        now = utcnow()
+        coverage = dataset_health(cursor, [row[0] for row in stored if row[1]], now=now)
+    return [_present(row, INTEGRATION_NAMES, coverage.get(row[0]), beat, now) for row in stored]
 
 
 def dataset_health(cursor, keys, *, now=None):
@@ -204,8 +205,7 @@ def dataset_health(cursor, keys, *, now=None):
                ARRAY(SELECT name FROM public.collector_credential WHERE integration_key = i.integration_key),
                s.resolved_credential_names, COALESCE(s.consecutive_failures, 0),
                CASE WHEN s.consecutive_failures = 0
-                     AND s.partial_retries = 0 AND s.throttle_streak = 0
-                     AND NOT s.waiting_for_reset
+                     AND s.partial_retries = 0 AND s.cadence_anchor IS NOT NULL
                     THEN CASE
                         WHEN s.due_at > s.last_fire_mark
                         THEN extract(epoch FROM s.due_at - s.last_fire_mark)
@@ -419,12 +419,12 @@ def _operator(actor):
         raise PermissionDenied
 
 
-def _present(row, names, coverage, beat):
+def _present(row, names, coverage, beat, now):
     (key, enabled, mode, pinned, set_by, set_kind, set_at, reason,
      measured_at, captures, changes, records, history, staged_observations,
      latency_ms, latency_at, dedup_active, dittos, volatile,
      has_state, failures, last_success, error_class, partial_retries, rate_limit, document,
-     cadence_seconds, cadence_mode, aligned_beat, server_wait) = row
+     cadence_seconds, cadence_mode, aligned_beat, server_wait, due_at) = row
     measured = measured_at is not None
     dedup_active = bool(dedup_active)
     has_state = bool(has_state)
@@ -465,7 +465,7 @@ def _present(row, names, coverage, beat):
         "partial_retries": int(partial_retries or 0),
         "badges": _status_badges(
             mode, badge, measured, records, history,
-            beat_badge(cadence_mode, seconds, server_wait=enabled and server_wait),
+            beat_badge(cadence_mode, seconds, remaining=wait_seconds(due_at, now) if enabled and server_wait else 0),
         ),
         "dataset_issues": issues,
         "latest_capture_at": latest_capture_at,

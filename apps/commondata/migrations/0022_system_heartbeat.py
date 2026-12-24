@@ -52,9 +52,26 @@ DROP_VIEW = "DROP VIEW IF EXISTS public.v_system_heartbeat;"
 
 def normalize_deadlines(apps, schema_editor):
     """Move deadlines the previous scheduler stored onto the beat. The view has to exist first."""
-    from apps.commondata.collector.schedule import normalize_legacy_deadlines
+    from apps.commondata.collector.heartbeat import nearest_beat, read_beat, snap_up
 
-    normalize_legacy_deadlines(schema_editor.connection)
+    with schema_editor.connection.cursor() as cursor:
+        beat = read_beat(cursor)
+        cursor.execute("""
+            SELECT s.integration_key, s.due_at, s.throttle_streak > 0 OR s.waiting_for_reset,
+                   s.partial_retries
+            FROM public.collector_state s
+            JOIN public.collector_integration i ON i.integration_key = s.integration_key
+            WHERE i.cadence_mode = 'auto' AND s.due_at IS NOT NULL
+        """)
+        for key, due, waiting, retries in cursor.fetchall():
+            if retries and not waiting:
+                continue
+            mark = snap_up(due, beat) if waiting else nearest_beat(due, beat)
+            if mark != due:
+                cursor.execute(
+                    "UPDATE public.collector_state SET due_at = %s WHERE integration_key = %s",
+                    (mark, key),
+                )
 
 
 def align_cadence(apps, schema_editor):

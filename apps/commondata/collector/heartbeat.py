@@ -5,6 +5,7 @@ Manual pins use the owner's seconds and keep their own phase.
 
 Comparisons use UTC epoch boundaries. Local time is a display concern.
 """
+import math
 from datetime import datetime, timedelta, timezone
 
 DEFAULT_BEAT = 300
@@ -147,25 +148,24 @@ def beat_at(moment, beat, *, earliest=None, cadence=None, anchor=None):
 
 
 # The worker's only fixed wait, and the width of a yes around a mark.
-# A yes is the open mark when the ask is at most this many seconds early or late.
+# A yes is within this many seconds of an open mark. A stored due is a lower bound.
 FIRST_WAIT = 5
 TOLERANCE = 5
 
 
-def ask(moment, beat, *, due=None, mode="auto", cadence=None, partial=False, last_mark=None, server_wait=False):
+def ask(moment, beat, *, due=None, mode="auto", cadence=None, partial=False, last_mark=None):
     """``(yes, seconds_until_fire, mark)`` for one integration at ``moment``.
 
     The worker asks. This function is the answer. It does not sleep and it does
-    not store a deadline. ``yes`` is true when ``moment`` is within
-    ±``TOLERANCE`` seconds of ``mark``. ``seconds_until_fire`` is how long the
+    not store a deadline. Automatic marks use a window of ±``TOLERANCE``
+    seconds. ``seconds_until_fire`` is how long the
     worker sleeps before it asks again: the next mark when this one is a yes or
     already spent, otherwise the upcoming mark. A manual pin and a partial
     retry use their own due time as the mark. An automatic row uses the beat.
+    A stored due is the earliest the row can fire.
     """
     moment = _aware(moment)
     beat = _positive(beat)
-    if server_wait and due is not None and moment < _aware(due):
-        return False, _gap(moment, due), _aware(due)
     if (mode or "auto") == "manual" or partial:
         step = cadence if cadence is not None else beat
         answer = _ask_own(moment, due, step, spent=False)
@@ -246,7 +246,10 @@ def _ask_auto(moment, beat, *, due, cadence, spent):
                 target = next_auto_due(mark, step, beat)
             return False, _gap(moment, target), target
         return True, _gap(moment, next_auto_due(mark, step, beat)), mark
-    stored = _aware(due).replace(microsecond=0)
+    exact = _aware(due)
+    stored = exact.replace(microsecond=0)
+    if moment < exact:
+        return False, _gap(moment, exact), stored
     if _within(moment, stored) and not spent:
         return True, _gap(moment, next_auto_due(stored, step, beat)), stored
     live = _open_mark(moment, beat)
@@ -255,8 +258,6 @@ def _ask_auto(moment, beat, *, due, cadence, spent):
         and (live - stored).total_seconds() > TOLERANCE
     ):
         return True, _gap(moment, next_auto_due(live, step, beat)), live
-    if moment < stored - timedelta(seconds=TOLERANCE):
-        return False, _gap(moment, stored), stored
     following = next_auto_due(stored, step, beat)
     while moment > following + timedelta(seconds=TOLERANCE):
         following = next_auto_due(following, step, beat)
@@ -279,15 +280,20 @@ def floor_due(anchor, cadence, hint, beat):
     return beat_at(anchor, beat, earliest=anchor + timedelta(seconds=wait))
 
 
-def beat_badge(mode, seconds, *, server_wait=False):
+def wait_seconds(due, now):
+    """Display the remaining seconds until the ordinary next mark."""
+    return math.ceil(_gap(_aware(now), due)) if due is not None else 0
+
+
+def beat_badge(mode, seconds, *, remaining=0):
     """E8c two-segment badge. Auto uses info. Manual pins and server waits use warning."""
-    from apps.core.badges import BEAT_WAITING, beat_value
+    from apps.core.badges import beat_value
 
     return {
         "slug": "beat",
         "label": "Beat",
-        "value": BEAT_WAITING if server_wait else beat_value(seconds),
-        "tone": "warning" if server_wait or mode == "manual" else "info",
+        "value": beat_value(remaining or seconds),
+        "tone": "warning" if remaining or mode == "manual" else "info",
     }
 
 

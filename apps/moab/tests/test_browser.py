@@ -62,6 +62,71 @@ class AppsOrderPreferenceTests(TestCase):
 @skipUnless(find_spec("playwright"), "Playwright is required for the browser regression")
 @override_settings(ALLOWED_HOSTS=["localhost"], SESSION_COOKIE_SECURE=False, CSRF_COOKIE_SECURE=False)
 class ShellBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
+    def test_owner_saves_the_current_analytics_board_as_a_template(self):
+        from playwright.sync_api import expect, sync_playwright
+
+        from apps.moab import dashboard_templates
+        from apps.moab.components.validate import manifest_for
+        from apps.moab.integrations import generation, query
+
+        world = World()
+        call_command("seed_collector_config", org_node_id=world.acme_root.pk, verbosity=0)
+        with connections[settings.AGORA_DB_ALIAS].cursor() as cursor:
+            cursor.execute("UPDATE collector_integration SET enabled = true WHERE integration_key = 'websites'")
+        question = "Show website status"
+        title = "Website status"
+        lang = ('root = Dashboard([section])\nsection = Section("Website status", [row])\n'
+                'row = Row([card])\ncard = Card("Website status", [table], "full")\n'
+                'table = Table("status", [column])\ncolumn = Column("site", "Site")\n')
+        generated = generation.Generation(
+            ok=True, lang=lang, queries=[query.Query("status", "http_status", ("site", "state"))],
+        )
+        self.enterContext(patch("apps.moab.entry.integrations.available", return_value=[
+            {"key": "websites", "description": "Website status"},
+        ]))
+        self.enterContext(patch("apps.moab.query_views.integrations.generate", return_value=generated))
+        self.enterContext(patch("apps.moab.query_views.integrations.payload", return_value={
+            "shape": "board", "lang": lang, "datasets": {}, "manifest": manifest_for(None, surface="integration"),
+        }))
+        self.client.force_login(world.olive)
+        session = self.client.cookies[settings.SESSION_COOKIE_NAME]
+        url = f"{self.live_server_url}/monitor/analytics/"
+
+        with sync_playwright() as playwright:
+            browser = playwright.chromium.launch(executable_path=which("google-chrome"), args=["--no-sandbox"])
+            page = browser.new_page()
+            page.context.add_cookies([{"name": session.key, "value": session.value, "url": self.live_server_url}])
+            page.goto(url)
+            page.get_by_role("button", name="Scope", exact=True).click()
+            scope = page.get_by_role("dialog", name="Scope")
+            scope.locator('#selector-integrations [data-key="websites"]').click()
+            scope.get_by_role("button", name="Close scope").click()
+            page.get_by_role("textbox", name="Question").fill(question)
+            page.get_by_role("button", name="Ask", exact=True).click()
+            expect(page.locator("#thread .moab-board").get_by_role("heading", name=title, level=2)).to_be_visible()
+            page.get_by_role("button", name="Save as template").click()
+            expect(scope.get_by_role("textbox", name="Title")).to_have_value(title)
+            scope.get_by_role("combobox", name="Dataset binding, Exact dataset").click()
+            scope.get_by_role("option", name="Open binding").click()
+            scope.get_by_role("button", name="North", exact=True).click()
+            scope.get_by_role("button", name="South", exact=True).click()
+            with page.expect_response(lambda response: response.url == url + "templates") as saved:
+                scope.get_by_role("button", name="Save", exact=True).click()
+            self.assertEqual(saved.value.status, 201)
+            template_id = saved.value.json()["template"]["id"]
+            expect(scope.get_by_text("Saved as a template.")).to_be_visible()
+            expect(scope.get_by_role("button", name=title, exact=True)).to_be_visible()
+            page.reload()
+            page.get_by_role("button", name="Scope", exact=True).click()
+            scope.locator("#scope-templates summary").click()
+            expect(scope.get_by_role("button", name=title, exact=True)).to_be_visible()
+            browser.close()
+
+        pin = dashboard_templates.current(template_id)
+        self.assertEqual(set(pin.audience), {str(world.north.pk), str(world.south.pk)})
+        self.assertEqual(pin.spec["keys"], ["websites"])
+        self.assertEqual(pin.spec["lang"], lang)
+
     def test_analytics_apps_order_defaults_to_display_name_and_persists(self):
         from playwright.sync_api import expect, sync_playwright
 

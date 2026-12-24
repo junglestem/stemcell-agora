@@ -404,7 +404,7 @@
     onBoard = steerable ? { canvas, binding: steerable } : null;
     if (window.MoabTraining) window.MoabTraining.answered(payload, a);  // the thumbs first: the pin control (#229) goes into their row, so each response carries its own, side by side
     if (window.MoabPins) window.MoabPins.offer(payload, a);
-    if (window.MoabTemplates) window.MoabTemplates.offer(payload, a);
+    if (window.MoabTemplates) window.MoabTemplates.offer(payload, a, { title: asked });
     if (window.MoabBoardView && payload.feedback_token && !payload.board) expandControl(payload, a, asked);
   }
 

@@ -2,11 +2,19 @@
 
 Pending and transient fact states are not used: ``facts_fact`` allows settled or failed. Latency stays
 on the http fact. The probe does not write the telemetry hypertable.
+
+A live attempt is one new HTTPS connection: TCP, a stdlib TLS handshake with SNI, then the GET.
+The socket is closed before the next host or the retry. The probe does not use requests, so a
+process-wide proxy, connection pool, or urllib3 SSL context cannot stick to the next cycle.
 """
+import gzip
+import http.client
 import socket
 import ssl
 import time
+import zlib
 from datetime import timedelta
+from urllib.parse import urljoin, urlsplit
 
 from apps.commondata.collector.stage import Outcome, Record
 
@@ -19,7 +27,13 @@ RETRY_DELAY_SECONDS = 2
 RETENTION_DAYS = 30
 SLOW_MS = 3000
 CERT_WARN_DAYS = 14
+# The handshake budget is the standalone TLS socket timeout. The old requests
+# connect budget of 5s covered the handshake and is what expired at ~5,006 ms.
+CONNECT_TIMEOUT = 8
+READ_TIMEOUT = 10
+MAX_REDIRECTS = 4
 USER_AGENT = "agora-collector/1 (+https://junglestem.com)"
+_REDIRECTS = (301, 302, 303, 307, 308)
 
 
 def poll(credentials, settings, *, now, timeout, state_cursor, http, sleep=None, prober=None):
@@ -55,6 +69,11 @@ def _probe(probe, host, url):
     if dns["state"] == "down":
         unknown = {"state": "unknown", "detail": "not reached (dns down)", "latency_ms": None}
         return {"dns": dns, "tls": unknown, "http": unknown, "app": unknown}
+    # Injected probers still answer tls and http separately. The live prober uses one socket.
+    observe = getattr(probe, "observe", None)
+    if observe is not None:
+        tls, http, app = observe(host, url)
+        return {"dns": dns, "tls": _level(tls), "http": _level(http), "app": _level(app)}
     http, app = probe.http(url)
     return {"dns": dns, "tls": _level(probe.tls(host)), "http": _level(http), "app": _level(app)}
 
@@ -105,49 +124,133 @@ class RealProber:
             return _result("down", _ms(start), f"does not resolve ({exc.__class__.__name__})")
         return _result("up", _ms(start), f"resolves to {len(addresses)} address(es)")
 
-    def tls(self, host):
-        start = time.monotonic()
-        try:
-            context = ssl.create_default_context()
-            with socket.create_connection((host, 443), timeout=8) as raw, context.wrap_socket(raw, server_hostname=host) as tls:
-                cert = tls.getpeercert()
-        except TimeoutError as exc:
-            return _result("unknown", _ms(start), f"TLS probe timed out ({exc.__class__.__name__})")
-        except OSError as exc:
-            return _result("down", _ms(start), f"handshake failed ({exc.__class__.__name__})")
-        days_left = int((ssl.cert_time_to_seconds(cert["notAfter"]) - time.time()) // 86400)
-        state = "up" if days_left >= CERT_WARN_DAYS else "responding"
-        return _result(state, _ms(start), f"certificate valid for {days_left} more days", {"cert_days_left": days_left})
+    def observe(self, host, url):
+        """One connection for the certificate and the page. A new socket every call."""
+        started = time.monotonic()
+        current_host, current_url = host, url
+        cert = None
+        tls_ms = None
+        for hop in range(MAX_REDIRECTS + 1):
+            conn = None
+            try:
+                conn = _open(current_host)
+                if cert is None:
+                    peer = conn.sock.getpeercert()
+                    tls_ms = _ms(started)
+                    if not peer or "notAfter" not in peer:
+                        raise ssl.SSLError("peer certificate missing")
+                    cert = peer
+                conn.sock.settimeout(READ_TIMEOUT)
+                status, location, encoding, body = _read(conn, current_url)
+            except TimeoutError as exc:
+                if cert is None:
+                    return _timed_out(started, exc)
+                return _cert_result(cert, tls_ms), _http_timeout(started, exc), _not_reached()
+            except (OSError, http.client.HTTPException) as exc:
+                if cert is None:
+                    return _handshake_failed(started, exc)
+                return _cert_result(cert, tls_ms), _http_down(started, exc), _not_reached()
+            finally:
+                if conn is not None:
+                    conn.close()
+            if status in _REDIRECTS and location and hop < MAX_REDIRECTS:
+                nxt = urljoin(current_url, location)
+                parts = urlsplit(nxt)
+                if parts.scheme == "https" and parts.hostname:
+                    current_host, current_url = parts.hostname, nxt
+                    continue
+            return _cert_result(cert, tls_ms), _http_result(status, _ms(started), body), _app_result(_decode(body, encoding))
+        return _cert_result(cert, tls_ms), _result("down", _ms(started), "no response (redirects)"), _not_reached()
 
-    def http(self, url):
-        import requests
 
-        start = time.monotonic()
-        try:
-            response = requests.get(url, timeout=(5, 10), headers={"User-Agent": USER_AGENT}, allow_redirects=True)
-        except requests.Timeout as exc:
-            return _result("unknown", _ms(start), f"HTTP probe timed out ({exc.__class__.__name__})"), _result(
-                "unknown", None, "not reached",
-            )
-        except requests.RequestException as exc:
-            down = _result("down", _ms(start), f"no response ({exc.__class__.__name__})")
-            return down, _result("unknown", None, "not reached")
-        latency = int(response.elapsed.total_seconds() * 1000)
-        status = response.status_code
-        if status >= 400:
-            http = _result("responding", latency, f"answered with status {status}", {"status_code": status})
-            app = _result("responding", None, "error page")
-        else:
-            if latency > SLOW_MS:
-                http = _result("responding", latency, f"slow answer, status {status}", {"status_code": status})
-            else:
-                http = _result("up", latency, f"status {status}", {"status_code": status})
-            body = response.text[:4096].lower()
-            if "<html" in body or "<!doctype html" in body:
-                app = _result("up", None, "HTML page returned", {"content_length": len(response.content)})
-            else:
-                app = _result("responding", None, "response is not an HTML page")
-        return http, app
+def _open(host):
+    """A new stdlib connection. Closed by the caller, including when the handshake fails."""
+    context = ssl.create_default_context()
+    conn = http.client.HTTPSConnection(host, 443, timeout=CONNECT_TIMEOUT, context=context)
+    try:
+        conn.connect()
+    except Exception:
+        conn.close()
+        raise
+    return conn
+
+
+def _read(conn, url):
+    parts = urlsplit(url)
+    path = parts.path or "/"
+    if parts.query:
+        path = f"{path}?{parts.query}"
+    conn.request("GET", path, headers={
+        "User-Agent": USER_AGENT,
+        "Accept": "text/html,application/xhtml+xml,*/*",
+        "Accept-Encoding": "identity",
+        "Connection": "close",
+    })
+    response = conn.getresponse()
+    return response.status, response.getheader("Location"), response.getheader("Content-Encoding"), response.read()
+
+
+def _decode(payload, encoding):
+    if not encoding or not payload:
+        return payload or b""
+    kind = encoding.split(",")[-1].strip().lower()
+    try:
+        if kind == "gzip":
+            return gzip.decompress(payload)
+        if kind == "deflate":
+            try:
+                return zlib.decompress(payload)
+            except zlib.error:
+                return zlib.decompress(payload, -zlib.MAX_WBITS)
+    except (OSError, zlib.error, EOFError):
+        return payload
+    return payload
+
+
+def _cert_result(cert, latency_ms):
+    days_left = int((ssl.cert_time_to_seconds(cert["notAfter"]) - time.time()) // 86400)
+    state = "up" if days_left >= CERT_WARN_DAYS else "responding"
+    return _result(state, latency_ms, f"certificate valid for {days_left} more days", {"cert_days_left": days_left})
+
+
+def _timed_out(started, exc):
+    detail = f"TLS probe timed out ({exc.__class__.__name__})"
+    return _result("unknown", _ms(started), detail), _http_timeout(started, exc), _not_reached()
+
+
+def _http_timeout(started, exc):
+    return _result("unknown", _ms(started), f"HTTP probe timed out ({exc.__class__.__name__})")
+
+
+def _handshake_failed(started, exc):
+    return (
+        _result("down", _ms(started), f"handshake failed ({exc.__class__.__name__})"),
+        _result("unknown", None, "not reached"),
+        _not_reached(),
+    )
+
+
+def _http_down(started, exc):
+    return _result("down", _ms(started), f"no response ({exc.__class__.__name__})")
+
+
+def _http_result(status, latency, body):
+    if status >= 400:
+        return _result("responding", latency, f"answered with status {status}", {"status_code": status})
+    if latency > SLOW_MS:
+        return _result("responding", latency, f"slow answer, status {status}", {"status_code": status})
+    return _result("up", latency, f"status {status}", {"status_code": status})
+
+
+def _app_result(body):
+    text = body[:4096].decode("utf-8", "replace").lower()
+    if "<html" in text or "<!doctype html" in text:
+        return _result("up", None, "HTML page returned", {"content_length": len(body)})
+    return _result("responding", None, "response is not an HTML page")
+
+
+def _not_reached():
+    return _result("unknown", None, "not reached")
 
 
 class _result:

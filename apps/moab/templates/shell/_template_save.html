@@ -1,0 +1,24 @@
+<form id="template-editor" method="post" hidden>
+  {% csrf_token %}
+  <label for="template-title">Title</label>
+  <input id="template-title" name="title" maxlength="120" required>
+  <label for="template-binding">Dataset binding</label>
+  <abos-dropdown>
+    <select id="template-binding" name="binding">
+      <option value="exact">Exact dataset</option>
+      <option value="open">Open binding</option>
+    </select>
+  </abos-dropdown>
+  <fieldset>
+    <legend>Who can load</legend>
+    {% for node in nodes %}
+    <button type="button" class="src" data-audience="{{ node.id }}" aria-pressed="false">
+      <span class="mono">{% include "core/icon.html" with icon="users" only %}</span><span class="src-label">{{ node.name }}</span>
+    </button>
+    {% endfor %}
+  </fieldset>
+  <div class="smart-board-policy-actions">
+    <button type="submit" class="primary" id="template-save">Save</button>
+  </div>
+</form>
+<p id="template-status" role="status"></p>

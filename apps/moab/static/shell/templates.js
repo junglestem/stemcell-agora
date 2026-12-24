@@ -1,5 +1,5 @@
 // Dashboard templates (#259). The library is the pinned-view shelf's neighbor in Scope.
-// Owners save, version, delete, export, and import. Everyone else only loads a template their grant allows.
+// Owners save, version, and delete. Other viewers load templates their grants allow.
 (function () {
   const meta = document.querySelector('meta[name="csrf-token"]');
   const form = document.getElementById("ask");
@@ -17,17 +17,6 @@
   let shelf = [];
   try { shelf = JSON.parse(document.getElementById("dashboard-templates")?.textContent || "[]"); } catch (e) { shelf = []; }
   let capture = null;  // the board the next save writes: {answer, interaction} or {pin} or {template}
-
-  function binding() {
-    const pressed = editor?.querySelector('.moab-btn[aria-pressed="true"]');
-    return pressed ? pressed.dataset.binding : "exact";
-  }
-
-  function setBinding(value) {
-    editor?.querySelectorAll(".moab-btn").forEach((button) => {
-      button.setAttribute("aria-pressed", String(button.dataset.binding === value));
-    });
-  }
 
   function card(item) {
     const node = document.createElement("span");
@@ -71,72 +60,53 @@
     return { ok: response.ok, status: response.status, data: await response.json().catch(() => ({})) };
   }
 
-  function fillVersions(item) {
-    const field = document.getElementById("template-version-field");
-    const select = document.getElementById("template-version");
-    const remove = document.getElementById("template-delete-version");
-    const link = document.getElementById("template-export");
-    if (!field || !select) return;
-    select.replaceChildren();
-    const versions = item && item.versions || [];
-    field.hidden = !item;
-    if (!item) {
-      if (remove) remove.hidden = true;
-      if (link) link.hidden = true;
-      return;
-    }
-    for (const version of versions) {
-      const option = document.createElement("option");
-      option.value = String(version.version);
-      option.textContent = String(version.version) + (version.version === item.version ? " (current)" : "");
-      if (version.version === item.version) option.selected = true;
-      select.append(option);
-    }
-    const selected = Number(select.value);
-    if (remove) remove.hidden = !(selected > 1);
-    if (link) {
-      link.hidden = false;
-      link.href = `${form.dataset.templates}/${item.id}/export`;
-    }
-  }
+  const status = document.getElementById("template-status");
+  const saveButton = document.getElementById("template-save");
 
-  function openEditor(item) {
+  function openEditor(board, title, item) {
+    if (saveButton.disabled) return;
+    capture = board;
+    editor.hidden = false;
+    editor.elements.title.value = title.trim().slice(0, 120);
+    editor.elements.binding.value = item?.binding || "exact";
+    editor.querySelectorAll("[data-audience]").forEach((choice) => {
+      choice.setAttribute("aria-pressed", String(item?.audience?.includes(choice.dataset.audience) || false));
+    });
+    saveButton.textContent = board.template ? "Save New Version" : "Save";
+    status.textContent = "";
     const card = document.getElementById("scope-card");
-    const section = document.getElementById("scope-templates");
-    if (card && !card.open && card.showModal) card.showModal();
-    if (section) section.open = true;
-    const title = document.getElementById("template-title");
-    const save = document.getElementById("template-save");
-    if (item) {
-      if (title) title.value = item.title;
-      setBinding(item.binding || "exact");
-      const audience = document.getElementById("template-audience");
-      const published = item.audience && item.audience[0];
-      const option = audience && published && Array.from(audience.options).find((choice) => choice.value === published);
-      if (option) option.selected = true;
-      fillVersions(item);
-      if (save) save.textContent = "Save New Version";
-      capture = { template: item.id };
-    } else if (save) {
-      save.textContent = "Save as template";
-      fillVersions(null);
-    }
+    document.getElementById("scope-templates").open = true;
+    if (!card.open) card.showModal();
+    editor.elements.title.focus();
   }
 
   async function save(event) {
     event.preventDefault();
-    const title = document.getElementById("template-title")?.value || "";
-    const audience = document.getElementById("template-audience")?.value || "";
-    const version = document.getElementById("template-version")?.value;
-    const body = { title, binding: binding(), audience, ...(capture || {}) };
-    if (capture && capture.template && version) body.version = Number(version);
+    if (!capture || saveButton.disabled) return;
+    const fields = new FormData(editor);
+    const body = {
+      ...capture,
+      title: fields.get("title"),
+      binding: fields.get("binding"),
+      audience: Array.from(editor.querySelectorAll('[data-audience][aria-pressed="true"]'), (row) => row.dataset.audience),
+    };
+    saveButton.disabled = true;
+    status.textContent = "";
     let result = null;
     try { result = await send(form.dataset.templates, body); } catch (e) { /* offline */ }
-    if (!result || !result.ok) { say((result && result.data.error) || "Could not save that template.", "bad"); return; }
-    draw(result.data.templates || []);
-    say(result.data.template.version > 1 ? `Saved version ${result.data.template.version}.` : "Saved as a template.", "ok");
-    const saved = (result.data.templates || []).find((item) => item.id === result.data.template.id);
-    if (saved) openEditor(saved);
+    saveButton.disabled = false;
+    if (!result?.ok) {
+      status.textContent = result?.data.error || "Could not save that template.";
+      return;
+    }
+    draw(result.data.templates);
+    capture = null;
+    editor.hidden = true;
+    const saved = result.data.template;
+    status.textContent = saved.version > 1 ? `Saved version ${saved.version}.` : "Saved as a template.";
+    if (editor.closest("dialog").open) {
+      views.querySelector(`[data-key="${CSS.escape(saved.id)}"] .view-label`)?.focus();
+    }
   }
 
   async function remove(id) {
@@ -145,38 +115,8 @@
     try { result = await send(`${form.dataset.templates}/${id}/delete`, {}); } catch (e) { /* offline */ }
     if (!result || !result.ok) { say((result && result.data.error) || "Could not delete that template.", "bad"); return; }
     draw(result.data.templates || []);
-    if (capture && capture.template === id) { capture = null; fillVersions(null); }
+    if (capture?.template === id) { capture = null; editor.hidden = true; }
     say("Template deleted.", "ok");
-  }
-
-  async function removeVersion() {
-    if (!capture || !capture.template) return;
-    const version = document.getElementById("template-version")?.value;
-    if (!version || Number(version) < 2) return;
-    if (!window.confirm(`Delete template version ${version}?`)) return;
-    let result = null;
-    try { result = await send(`${form.dataset.templates}/${capture.template}/${version}/delete`, {}); } catch (e) { /* offline */ }
-    if (!result || !result.ok) { say((result && result.data.error) || "Could not delete that version.", "bad"); return; }
-    draw(result.data.templates || []);
-    const saved = (result.data.templates || []).find((item) => item.id === capture.template);
-    if (saved) openEditor(saved);
-    say(`Deleted version ${version}.`, "ok");
-  }
-
-  async function upload(file) {
-    if (!file || !form.dataset.templateImport) return;
-    const data = new FormData();
-    data.append("file", file);
-    const audience = document.getElementById("template-audience")?.value || "";
-    if (audience) data.append("audience", audience);
-    let result = null;
-    try {
-      const response = await fetch(form.dataset.templateImport, { method: "POST", headers: { "X-CSRFToken": csrf }, body: data });
-      result = { ok: response.ok, data: await response.json().catch(() => ({})) };
-    } catch (e) { /* offline */ }
-    if (!result || !result.ok) { say((result && result.data.error) || "Could not import that template.", "bad"); return; }
-    draw(result.data.templates || []);
-    say("Imported the template.", "ok");
   }
 
   views.addEventListener("click", (event) => {
@@ -188,8 +128,6 @@
       remove(view.dataset.key);
       return;
     }
-    const item = shelf.find((row) => row.id === view.dataset.key);
-    if (author && item) openEditor(item);
     if (shell().openTemplate) {
       const dialog = views.closest("dialog");
       if (dialog && dialog.open) dialog.close();
@@ -205,26 +143,16 @@
   });
 
   editor?.addEventListener("submit", save);
-  editor?.querySelectorAll(".moab-btn").forEach((button) => {
-    button.addEventListener("click", () => setBinding(button.dataset.binding));
+  editor?.addEventListener("click", (event) => {
+    const choice = event.target.closest("[data-audience]");
+    if (choice) choice.setAttribute("aria-pressed", String(choice.getAttribute("aria-pressed") !== "true"));
   });
-  document.getElementById("template-delete-version")?.addEventListener("click", removeVersion);
-  document.getElementById("template-version")?.addEventListener("change", () => {
-    const remove = document.getElementById("template-delete-version");
-    const version = Number(document.getElementById("template-version").value);
-    if (remove) remove.hidden = !(version > 1);
-    const link = document.getElementById("template-export");
-    if (link && capture && capture.template) link.href = `${form.dataset.templates}/${capture.template}/export?version=${version}`;
+  editor?.closest("dialog").addEventListener("close", () => {
+    capture = null;
+    editor.hidden = true;
   });
-  document.getElementById("template-import-button")?.addEventListener("click", () => document.getElementById("template-file")?.click());
-  document.getElementById("template-file")?.addEventListener("change", (event) => {
-    const file = event.target.files && event.target.files[0];
-    event.target.value = "";
-    if (file) upload(file);
-  });
-
   function offer(payload, article, extra) {
-    if (!author) return;
+    if (!editor) return;
     const answer = payload && (payload.feedback_token || (payload.pin && payload.pin.target));
     const pin = extra && extra.pin;
     const applied = extra && extra.template;
@@ -233,15 +161,11 @@
     button.type = "button";
     button.className = "shell-ghost";
     button.textContent = applied ? "Save new version" : "Save as template";
+    const board = applied ? { template: applied } : pin ? { pin } : { answer, interaction: shell().interaction?.() ?? null };
     button.addEventListener("click", () => {
-      capture = applied ? { template: applied } : pin ? { pin } : { answer, interaction: shell().interaction ? shell().interaction() : null };
       const item = applied ? shelf.find((row) => row.id === applied) : null;
-      openEditor(item || null);
-      if (!item) {
-        const title = document.getElementById("template-title");
-        const asked = article && article.querySelector("h2");
-        if (title && !title.value && asked) title.value = asked.textContent.trim().slice(0, 120);
-      }
+      const title = item?.title || article.querySelector("h2")?.textContent || extra?.title || payload?.title || "Untitled board";
+      openEditor(board, title, item);
     });
     const actions = article.querySelector ? article.querySelector(".response-actions") : null;
     (actions || article).appendChild(button);

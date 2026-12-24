@@ -81,6 +81,9 @@
 </details>
 <details class="scope-section" id="scope-templates">
   {% include "shell/_scope_summary.html" with id="templates-label" label="Templates" only %}
+  {% if can_author_templates %}
+  {% include "shell/_template_save.html" with nodes=template_nodes only %}
+  {% endif %}
   <div id="template-views" class="selector-views" role="group" aria-labelledby="templates-label">
     {% for v in templates %}{% include "shell/_view_card.html" with v=v only %}{% endfor %}
     {% if can_author_templates %}

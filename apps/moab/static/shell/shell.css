@@ -651,7 +651,8 @@ body.help-open { overflow:hidden; }
 }
 .smart-board-policy-actions { display:flex; flex-wrap:wrap; align-items:center; gap:.4rem; }
 #smart-board-policy form, #template-editor { display:grid; grid-template-columns:minmax(0, 1fr); gap:.4rem; margin-block-end:.6rem; }
-#smart-board-policy textarea, #template-editor input[type="text"], #template-title { width: 100%; }
+#template-editor[hidden] { display:none; }
+#smart-board-policy textarea, #template-title { width: 100%; }
 
 #dashboard-editor, #dashboard-template-picker, #dashboard-component-form {
   display:grid; gap:.75rem; justify-items:start;

@@ -1,5 +1,5 @@
 {% extends "console/base.html" %}
-{% load static core_tags %}
+{% load static %}
 {% block title %}Integrations · {{ tenant.name }}{% endblock %}
 {% block head %}<script src="{% static 'console/partner-integrations.js' %}" defer></script>{% endblock %}
 {% block content %}
@@ -85,27 +85,6 @@
     {% include "core/callout.html" with headline="Secure your keys" body="Keep credentials private. Reveal or copy a value only when you need it." only %}
   {% endif %}
   <button type="submit" form="configure-{{ row.key }}" class="primary">Save</button>
-  <section id="model-tune" class="stack">
-  {% include "console/_partner_tune_region.html" %}
-    <form method="post" action="{% url 'console:partner_integration_detail' row.key %}">
-      {% csrf_token %}
-      <input type="hidden" name="action" value="auto_tune">
-      <button type="submit">Auto-tune</button>
-    </form>
-    <form method="post" action="{% url 'console:partner_integration_detail' row.key %}" class="stack">
-      {% csrf_token %}
-      <input type="hidden" name="action" value="set_model">
-      <label>Model
-        <select required name="model">
-          {% if not row.model_id %}<option value="" selected>Select a model</option>{% endif %}
-          {% for choice in row.model_choices %}
-          <option value="{{ choice.id }}"{% if choice.id == row.model_id %} selected{% endif %}>{{ choice.label }}</option>
-          {% endfor %}
-        </select>
-      </label>
-      <button type="submit">Set model</button>
-    </form>
-  {% include "console/_partner_scores_region.html" %}
-  </section>
+  {% include "console/_model_tune.html" %}
 </section>
 {% endblock %}

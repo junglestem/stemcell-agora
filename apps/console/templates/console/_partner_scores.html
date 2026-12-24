@@ -1,15 +1,19 @@
 {% load core_tags i18n %}
 {% if row.bakeoff %}
-      {% if row.bakeoff_reason %}<p id="bakeoff-note">{{ row.bakeoff_reason }}</p>{% endif %}
-      <ul id="bakeoff-scores">
-        {% for candidate in row.bakeoff.candidates %}
-        <li>{{ candidate.label }}: {{ candidate.passes }} passes, stability {{ candidate.stability }}, richness {{ candidate.richness }}, relevance {{ candidate.relevance }}, cost {{ candidate.cost|default_if_none:"not reported" }}</li>
-        {% endfor %}
-      </ul>
-      {% if row.bakeoff.rationale %}<p id="bakeoff-rationale">{{ row.bakeoff.rationale }}</p>{% endif %}
-      <ul id="bakeoff-runs">
-        {% for run in row.bakeoff.runs %}
-        <li>{{ run.label }} · {{ run.question }} · {{ run.repeat }} · {% if run.passed %}pass{% else %}fail{% endif %} · richness {{ run.richness }} · cost {{ run.cost|default_if_none:"not reported" }}</li>
-        {% endfor %}
-      </ul>
-    {% endif %}
+  {% if row.bakeoff_reason %}<p id="bakeoff-note">{{ row.bakeoff_reason }}</p>{% endif %}
+  {% if row.bakeoff.candidates %}
+  <ul id="bakeoff-scores">
+    {% for candidate in row.bakeoff.candidates %}
+    <li>{{ candidate.label }}: {{ candidate.passes }} passes, stability {{ candidate.stability }}, richness {{ candidate.richness }}, relevance {{ candidate.relevance }}, cost {{ candidate.cost|default_if_none:"not reported" }}</li>
+    {% endfor %}
+  </ul>
+  {% endif %}
+  {% if row.bakeoff.rationale %}<p id="bakeoff-rationale">{{ row.bakeoff.rationale }}</p>{% endif %}
+  {% if row.bakeoff.runs %}
+  <ul id="bakeoff-runs">
+    {% for run in row.bakeoff.runs %}
+    <li>{{ run.label }} · {{ run.question }} · {{ run.repeat }} · {% if run.passed %}pass{% else %}fail{% endif %} · richness {{ run.richness }} · cost {{ run.cost|default_if_none:"not reported" }}</li>
+    {% endfor %}
+  </ul>
+  {% endif %}
+{% endif %}

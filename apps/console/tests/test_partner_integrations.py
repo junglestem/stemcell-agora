@@ -523,6 +523,99 @@ class PartnerIntegrationTests(TestCase):
         self.assertNotContains(self.client.get(self.url), "Manual cadence pins")
 
 
+    def test_a_running_tune_refreshes_on_the_system_beat_until_it_settles(self):
+        from psycopg.types.json import Jsonb
+
+        from apps.moab.model_bakeoff import reason_text
+        from apps.tenancy import services as tenancy
+
+        self._seed()
+        tenancy.save_setting(self.world.acme, tenancy.SYSTEM_HEARTBEAT, "45", actor_id=self.world.olive.pk)
+        with connection.cursor() as cursor:
+            cursor.execute("""
+                UPDATE collector_integration
+                SET tune_state = 'tuning', tune_due_at = NULL, bakeoff = NULL,
+                    model_override = NULL, tuned_model = NULL, tuned_at = NULL
+                WHERE integration_key = 'github'
+            """)
+        detail = self.client.get(self.detail("github"))
+        self.assertContains(detail, 'id="partner-api-badge"')
+        self.assertContains(detail, 'hx-trigger="every 45s')
+        self.assertContains(detail, 'name="cadence_seconds"')
+        self.assertNotContains(detail, "hx-swap-oob")
+        self.assertNotContains(detail, "every 300s")
+
+        polling = self.client.get(self.detail("github"), HTTP_HX_REQUEST="true")
+        self.assertEqual(polling.status_code, 200)
+        self.assertContains(polling, 'id="tune-state">Tuning')
+        self.assertContains(polling, 'hx-get="')
+        self.assertContains(polling, 'hx-trigger="every 45s')
+        self.assertContains(polling, 'hx-swap-oob="outerHTML"')
+        self.assertNotContains(polling, 'name="cadence_seconds"')
+
+        pending = {
+            "status": "pending", "reason": "composer_not_configured", "applied": False,
+            "winner": None, "rationale": "", "candidates": [], "runs": [],
+        }
+        with connection.cursor() as cursor:
+            cursor.execute("""
+                UPDATE collector_integration SET bakeoff = %s WHERE integration_key = 'github'
+            """, [Jsonb(pending)])
+        blocked = self.client.get(self.detail("github"), HTTP_HX_REQUEST="true")
+        self.assertContains(blocked, reason_text("composer_not_configured"))
+        self.assertContains(blocked, 'id="tune-state">Tuning')
+        self.assertContains(blocked, 'hx-trigger="every 45s')
+        self.assertNotContains(blocked, 'id="bakeoff-scores"')
+
+        started = self.client.post(self.detail("github"), {"action": "auto_tune"}, HTTP_HX_REQUEST="true")
+        self.assertEqual(started.status_code, 200)
+        self.assertContains(started, 'id="tune-state">Tuning')
+        self.assertContains(started, 'hx-trigger="every 45s')
+        self.assertNotContains(started, reason_text("composer_not_configured"))
+        self.assertNotContains(started, 'name="cadence_seconds"')
+        plain = self.client.post(self.detail("github"), {"action": "auto_tune"})
+        self.assertEqual(plain.status_code, 302)
+
+        scored = {
+            "status": "scored", "reason": "", "applied": True,
+            "winner": "anthropic/claude-sonnet-4.6", "rationale": "Sonnet answered the pull requests.",
+            "candidates": [{
+                "label": "Claude Sonnet 4.6", "passes": 4, "stability": 1,
+                "richness": 2, "relevance": 1, "cost": 0.02,
+            }],
+            "runs": [{
+                "label": "Claude Sonnet 4.6", "question": "Show open pull requests",
+                "repeat": 1, "passed": True, "richness": 2, "cost": 0.02,
+            }],
+        }
+        with connection.cursor() as cursor:
+            cursor.execute("""
+                UPDATE collector_integration
+                SET tune_state = 'tuned', tuned_model = %s, model_override = NULL,
+                    tuned_at = %s, tune_due_at = NULL, bakeoff = %s
+                WHERE integration_key = 'github'
+            """, ["anthropic/claude-sonnet-4.6", datetime(2026, 12, 24, 15, 4, tzinfo=timezone.utc), Jsonb(scored)])
+        settled = self.client.get(self.detail("github"), HTTP_HX_REQUEST="true")
+        self.assertEqual(settled.status_code, 200)
+        self.assertContains(settled, 'id="tune-state">Tuned')
+        self.assertContains(settled, 'datetime="2026-12-24T15:04:00Z"')
+        self.assertContains(settled, 'value="anthropic/claude-sonnet-4.6" selected')
+        self.assertContains(settled, "Claude Sonnet 4.6: 4 passes")
+        self.assertContains(settled, "Sonnet answered the pull requests.")
+        self.assertNotContains(settled, "hx-trigger")
+        self.assertNotContains(settled, "hx-get")
+        page = self.client.get(self.detail("github"))
+        page_html = page.content.decode()
+        tune_at = page_html.index('id="model-tune"')
+        tune_section = page_html[tune_at:page_html.index("</section>", tune_at)]
+        self.assertNotIn("hx-trigger", tune_section)
+        self.assertIn('hx-trigger="every 45s', page_html)
+        self.assertContains(page, 'name="cadence_seconds"')
+
+        self.client.force_login(self.operator)
+        self.assertEqual(self.client.get(self.detail("github"), HTTP_HX_REQUEST="true").status_code, 404)
+
+
 @skipUnless(find_spec("playwright") and which("google-chrome"), "Playwright and Chrome render the tune line")
 @override_settings(ALLOWED_HOSTS=["localhost"], SESSION_COOKIE_SECURE=False, CSRF_COOKIE_SECURE=False)
 class TunedAtBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
@@ -562,5 +655,133 @@ class TunedAtBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
                 expect(tune.locator("time")).to_have_attribute("data-localized", "")
                 expect(tune).not_to_contain_text("UTC")
                 expect(tune).not_to_contain_text("2026-12-23")
+            finally:
+                browser.close()
+
+
+@skipUnless(find_spec("playwright") and which("google-chrome"), "Playwright and Chrome render the tune refresh")
+@override_settings(
+    ALLOWED_HOSTS=["localhost"], SESSION_COOKIE_SECURE=False, CSRF_COOKIE_SECURE=False, COMPOSER_MODEL="",
+)
+class TuneRefreshBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
+    """An open sidecar shows a tune's failure and its winner without a reload."""
+
+    def test_the_open_sidecar_follows_a_tune_to_its_result(self):
+        import re
+
+        from playwright.sync_api import expect, sync_playwright
+        from psycopg.types.json import Jsonb
+
+        from apps.moab.model_bakeoff import reason_text
+        from apps.tenancy import services as tenancy
+
+        muse = "meta/muse-wonder"
+        sonnet = "anthropic/claude-sonnet-4.6"
+        world = World()
+        call_command("seed_collector_config", org_node_id=world.acme_root.pk, stdout=StringIO(), verbosity=0)
+        tenancy.save_setting(world.acme, tenancy.SYSTEM_HEARTBEAT, "1", actor_id=world.olive.pk)
+        with connection.cursor() as cursor:
+            cursor.execute("""
+                UPDATE collector_integration
+                SET model_override = NULL, tuned_model = %s, tune_state = 'tuned',
+                    tuned_at = %s, tune_due_at = NULL, bakeoff = NULL
+                WHERE integration_key = 'github'
+            """, [muse, datetime(2026, 12, 23, 8, 3, tzinfo=timezone.utc)])
+        self.client.force_login(world.olive)
+        session = self.client.cookies[settings.SESSION_COOKIE_NAME]
+        list_url = self.live_server_url + reverse("console:partner_integrations")
+
+        def write_bakeoff(state, bakeoff, tuned=muse, tuned_at=None):
+            # Playwright's sync API runs on an asyncio loop. Django refuses cursors there.
+            import threading
+
+            holder = {}
+
+            def run():
+                try:
+                    with connection.cursor() as cursor:
+                        cursor.execute("""
+                            UPDATE collector_integration
+                            SET tune_state = %s, tuned_model = %s, model_override = NULL,
+                                tuned_at = %s, tune_due_at = NULL, bakeoff = %s
+                            WHERE integration_key = 'github'
+                        """, [state, tuned, tuned_at, Jsonb(bakeoff) if bakeoff is not None else None])
+                except Exception as exc:
+                    holder["error"] = exc
+                finally:
+                    connection.close()
+
+            thread = threading.Thread(target=run)
+            thread.start()
+            thread.join()
+            if "error" in holder:
+                raise holder["error"]
+
+        with sync_playwright() as playwright:
+            browser = playwright.chromium.launch(
+                executable_path=which("google-chrome"), args=["--no-sandbox", "--disable-gpu"],
+            )
+            try:
+                context = browser.new_context(locale="en-US", timezone_id="America/Boise")
+                context.add_cookies([{
+                    "name": session.key, "value": session.value, "url": self.live_server_url,
+                }])
+                page = context.new_page()
+                page.goto(list_url)
+                expect(page.locator("#github .lv-badge")).to_have_attribute("aria-label", re.compile(r"Muse Wonder$"))
+                page.locator("#edit-github").click()
+                sidecar = page.locator("dialog.shell-detail")
+                expect(sidecar).to_be_visible()
+                expect(sidecar.locator('select[name="model"]')).to_have_value(muse)
+                cadence = sidecar.locator('input[name="cadence_seconds"]')
+                cadence.fill("42")
+                sidecar.get_by_role("button", name="Auto-tune").click()
+                expect(sidecar.locator("#tune-state")).to_have_text("Tuning")
+                expect(sidecar.locator("#model-tune")).to_have_attribute("hx-trigger", re.compile(r"^every 1s"))
+                expect(cadence).to_have_value("42")
+                expect(page).to_have_url(list_url)
+                expect(sidecar.locator("#partner-api-badge")).to_have_attribute("aria-label", re.compile(r"Muse Wonder$"))
+
+                write_bakeoff("tuning", {
+                    "status": "pending", "reason": "composer_not_configured", "applied": False,
+                    "winner": None, "rationale": "", "candidates": [], "runs": [],
+                })
+                expect(sidecar.locator("#bakeoff-note")).to_have_text(
+                    reason_text("composer_not_configured"), timeout=10000,
+                )
+                expect(sidecar.locator("#tune-state")).to_have_text("Tuning")
+                expect(sidecar.locator("#model-tune")).to_have_attribute("hx-trigger", re.compile(r"^every 1s"))
+                expect(cadence).to_have_value("42")
+                expect(sidecar).to_be_visible()
+
+                write_bakeoff("tuned", {
+                    "status": "scored", "reason": "", "applied": True, "winner": sonnet,
+                    "rationale": "Sonnet answered the pull requests.",
+                    "candidates": [{
+                        "label": "Claude Sonnet 4.6", "passes": 4, "stability": 1,
+                        "richness": 2, "relevance": 1, "cost": 0.02,
+                    }],
+                    "runs": [{
+                        "label": "Claude Sonnet 4.6", "question": "Show open pull requests",
+                        "repeat": 1, "passed": True, "richness": 2, "cost": 0.02,
+                    }],
+                }, tuned=sonnet, tuned_at=datetime(2026, 12, 24, 15, 4, tzinfo=timezone.utc))
+                expect(sidecar.locator("#tune-state")).to_contain_text("Tuned", timeout=10000)
+                expect(sidecar.locator("#tune-state time")).to_have_attribute("datetime", "2026-12-24T15:04:00Z")
+                expect(sidecar.locator("#tune-state time")).to_have_attribute("data-localized", "")
+                expect(sidecar.locator("#bakeoff-scores")).to_contain_text("Claude Sonnet 4.6: 4 passes")
+                expect(sidecar.locator("#bakeoff-rationale")).to_have_text("Sonnet answered the pull requests.")
+                expect(sidecar.locator("#bakeoff-note")).to_have_count(0)
+                expect(sidecar.locator('select[name="model"]')).to_have_value(sonnet)
+                expect(sidecar.locator("#partner-api-badge")).to_have_attribute(
+                    "aria-label", re.compile(r"Claude Sonnet 4\.6$"),
+                )
+                expect(sidecar.locator("#model-tune")).not_to_have_attribute("hx-trigger")
+                expect(cadence).to_have_value("42")
+                expect(page.locator("#github .lv-badge")).to_have_attribute(
+                    "aria-label", re.compile(r"Claude Sonnet 4\.6$"), timeout=10000,
+                )
+                expect(sidecar).to_be_visible()
+                expect(page).to_have_url(list_url)
             finally:
                 browser.close()

@@ -101,11 +101,12 @@ class PartnerIntegrationTests(TestCase):
         self.assertEqual(self.client.get(self.detail("github")).status_code, 404)
         self.assertEqual(self.client.post(self.detail("github"), {"action": "reveal"}).status_code, 404)
 
-    def test_list_badge_uses_the_keepers_scheduled_interval(self):
+    def test_list_badge_follows_the_stored_cadence_while_health_uses_the_keeper_interval(self):
         node = self.world.acme_root.pk
         call_command("seed_collector_config", org_node_id=node, stdout=StringIO())
         now = utcnow()
-        fire = now - timedelta(seconds=500)
+        # Older than two stored cadences (600s) and inside two keeper intervals (1200s).
+        fire = now - timedelta(seconds=700)
         with connection.cursor() as cursor:
             cursor.execute("UPDATE collector_integration SET enabled = true WHERE integration_key = 'github'")
             cursor.execute("""
@@ -123,8 +124,61 @@ class PartnerIntegrationTests(TestCase):
         row = next(row for row in page.context["rows"] if row["key"] == "github")
         self.assertEqual(row["cadence_seconds"], 300)
         self.assertEqual(row["api"]["value"], "Connected")
+        self.assertEqual(row["list_badge"]["value"], "300s")
         self.assertEqual(row["list_badge"]["tone"], "positive")
-        self.assertContains(page, 'aria-label="API | 600s |')
+        self.assertContains(page, 'aria-label="API | 300s |')
+        self.assertContains(self.client.get(self.detail("github")), 'aria-label="Beat | 600s"')
+        health = self.client.get(reverse("console:integration_health")).content.decode()
+        card = health[health.index('id="github"'):health.index("</article>", health.index('id="github"'))]
+        self.assertIn('aria-label="Beat | 600s"', card)
+
+    def test_list_cadence_follows_a_step_up_while_the_keeper_gap_stays_behind(self):
+        call_command("seed_collector_config", org_node_id=self.world.acme_root.pk, stdout=StringIO())
+        now = utcnow()
+        with connection.cursor() as cursor:
+            cursor.execute("""
+                UPDATE collector_integration
+                SET enabled = true, cadence_mode = 'auto', cadence_seconds = 300, aligned_beat_seconds = 300
+                WHERE integration_key = 'github'
+            """)
+            cursor.execute("""
+                INSERT INTO collector_state (
+                    integration_key, last_fire_mark, due_at, last_success_at, consecutive_dittos
+                ) VALUES ('github', %s, %s, %s, 3)
+            """, (now, now + timedelta(seconds=300), now))
+
+        def shown():
+            page = self.client.get(self.url)
+            row = next(row for row in page.context["rows"] if row["key"] == "github")
+            fragment = self.client.get(self.url, HTTP_HX_REQUEST="true")
+            return row["list_badge"]["value"], fragment
+
+        self.assertEqual(shown()[0], "300s")
+        for seconds in (600, 900):
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    "UPDATE collector_integration SET cadence_seconds = %s WHERE integration_key = 'github'",
+                    (seconds,),
+                )
+            value, fragment = shown()
+            self.assertEqual(value, f"{seconds}s")
+            html = fragment.content.decode()
+            card = html[html.index('id="github"'):html.index("</article>", html.index('id="github"'))]
+            self.assertIn(f'aria-label="API | {seconds}s |', card)
+            self.assertNotIn('aria-label="API | 300s |', card)
+
+        with connection.cursor() as cursor:
+            cursor.execute("""
+                UPDATE collector_state
+                SET due_at = last_fire_mark, last_success_at = last_fire_mark - interval '300 seconds'
+                WHERE integration_key = 'github'
+            """)
+        value, fragment = shown()
+        self.assertEqual(value, "900s")
+        html = fragment.content.decode()
+        card = html[html.index('id="github"'):html.index("</article>", html.index('id="github"'))]
+        self.assertIn('aria-label="API | 900s |', card)
+        self.assertNotIn('aria-label="API | 300s |', card)
 
     def test_server_wait_replaces_cadence_on_list_and_detail(self):
         call_command("seed_collector_config", org_node_id=self.world.acme_root.pk, stdout=StringIO())
@@ -827,5 +881,92 @@ class TuneRefreshBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
                 )
                 expect(sidecar).to_be_visible()
                 expect(page).to_have_url(list_url)
+            finally:
+                browser.close()
+
+
+@skipUnless(find_spec("playwright") and which("google-chrome"), "Playwright and Chrome render the cadence refresh")
+@override_settings(ALLOWED_HOSTS=["localhost"], SESSION_COOKIE_SECURE=False, CSRF_COOKIE_SECURE=False)
+class CadenceRefreshBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
+    """The list cadence follows a step-up on the HTMX beat, with no page reload."""
+
+    def test_the_list_cadence_follows_a_step_up_across_an_htmx_refresh(self):
+        import threading
+
+        from playwright.sync_api import expect, sync_playwright
+
+        from apps.tenancy import services as tenancy
+
+        world = World()
+        call_command("seed_collector_config", org_node_id=world.acme_root.pk, stdout=StringIO(), verbosity=0)
+        tenancy.save_setting(world.acme, tenancy.SYSTEM_HEARTBEAT, "1", actor_id=world.olive.pk)
+        now = utcnow()
+        with connection.cursor() as cursor:
+            cursor.execute("""
+                UPDATE collector_integration
+                SET enabled = true, cadence_mode = 'auto', cadence_seconds = 300, aligned_beat_seconds = 1
+                WHERE integration_key = 'github'
+            """)
+            cursor.execute("""
+                INSERT INTO collector_state (integration_key, last_fire_mark, due_at, last_success_at, consecutive_dittos)
+                VALUES ('github', %s, %s, %s, 3)
+            """, (now, now + timedelta(seconds=300), now))
+        self.client.force_login(world.olive)
+        session = self.client.cookies[settings.SESSION_COOKIE_NAME]
+
+        def store_cadence(seconds):
+            holder = {}
+
+            def run():
+                try:
+                    with connection.cursor() as cursor:
+                        cursor.execute(
+                            """
+                            UPDATE collector_integration
+                            SET cadence_seconds = %s, aligned_beat_seconds = 1, cadence_mode = 'auto'
+                            WHERE integration_key = 'github'
+                            """,
+                            (seconds,),
+                        )
+                except Exception as exc:
+                    holder["error"] = exc
+                finally:
+                    connection.close()
+
+            thread = threading.Thread(target=run)
+            thread.start()
+            thread.join()
+            if "error" in holder:
+                raise holder["error"]
+
+        with sync_playwright() as playwright:
+            browser = playwright.chromium.launch(
+                executable_path=which("google-chrome"), args=["--no-sandbox", "--disable-gpu"],
+            )
+            try:
+                page = browser.new_page()
+                page.context.add_cookies([{
+                    "name": session.key, "value": session.value, "url": self.live_server_url,
+                }])
+                page.goto(self.live_server_url + reverse("console:partner_integrations"))
+                copy = page.locator("#github .lv-badge-value .lv-badge-copy")
+                expect(copy).to_have_text("300s")
+                page.evaluate("""() => {
+                    const mark = document.createElement("i");
+                    mark.id = "cadence-stay";
+                    document.body.append(mark);
+                    window.__cadenceSwaps = 0;
+                    document.body.addEventListener("htmx:afterSwap", (event) => {
+                        if (event.detail.target && event.detail.target.id === "partner-integration-cards") {
+                            window.__cadenceSwaps += 1;
+                        }
+                    });
+                }""")
+                for seconds in (600, 900):
+                    store_cadence(seconds)
+                    expect(copy).to_have_text(f"{seconds}s", timeout=8000)
+                self.assertGreaterEqual(page.evaluate("() => window.__cadenceSwaps"), 1)
+                expect(page.locator("#cadence-stay")).to_have_count(1)
+                expect(page.locator("#github .lv-badge")).to_have_attribute("aria-label", "API | 900s | —")
             finally:
                 browser.close()

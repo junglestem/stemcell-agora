@@ -9,7 +9,7 @@ returns to its cadence and the open event stays open.
 
 Partial and Broken are written to the business-events panel through
 ``apps.notifications.services``. The row is cleared, not deleted, when coverage
-earns Connected again or the integration is disabled. Rate-limit waits keep their scheduled ``due_at``.
+earns Connected again or the integration is disabled. Committed marks keep their scheduled ``due_at``.
 """
 from datetime import timedelta
 
@@ -32,14 +32,14 @@ def reconcile_integration_health(connection, now, *, running=()):
         cursor.execute("""
             SELECT i.integration_key, i.enabled, i.org_node_id::text, n.tenant_id::text,
                    i.cadence_seconds, (s.integration_key IS NOT NULL),
-                   s.due_at, COALESCE(s.partial_retries, 0), COALESCE(s.throttle_streak, 0),
-                   COALESCE(s.last_error_class, ''), COALESCE(s.waiting_for_reset, false)
+                   s.due_at, COALESCE(s.partial_retries, 0), s.cadence_anchor,
+                   COALESCE(s.last_error_class, '')
             FROM public.collector_integration AS i
             JOIN public.tenancy_orgnode AS n ON n.id = i.org_node_id
             LEFT JOIN public.collector_state AS s ON s.integration_key = i.integration_key
         """)
         stored = cursor.fetchall()
-        for key, is_enabled, node_id, tenant_id, cadence, has_state, due_at, retries, streak, error_class, waiting_for_reset in stored:
+        for key, is_enabled, node_id, tenant_id, cadence, has_state, due_at, retries, anchor, error_class in stored:
             retries = int(retries or 0)
             if not is_enabled:
                 status, detail = None, []
@@ -53,21 +53,21 @@ def reconcile_integration_health(connection, now, *, running=()):
                 if status == "Broken" and error_class:
                     detail = [error_class, *detail]
                 new_retries, new_due = _retry_update(
-                    status, retries, due_at, bool(streak) or waiting_for_reset, int(cadence), now,
+                    status, retries, due_at, anchor is not None, int(cadence), now,
                 )
             if has_state and key not in running and (new_due is not None or new_retries != retries):
-                _store_retry(cursor, key, new_retries, new_due)
+                _store_retry(cursor, key, new_retries, new_due, due_at, anchor, retries)
             name = INTEGRATION_NAMES.get(key, key)
             sync_integration_status(
                 tenant_id, node_id, key, name, status, detail, at=now, using=connection.alias,
             )
 
 
-def _retry_update(status, retries, due_at, rate_limit_wait, cadence, now):
+def _retry_update(status, retries, due_at, cadence_managed, cadence, now):
     """The next partial-retry count and due time. ``None`` due means leave the row's clock alone."""
     if status == "Connected":
         return (0, None) if retries else (retries, None)
-    if status != "Partial" or rate_limit_wait:
+    if status != "Partial" or not cadence_managed:
         return retries, None
     wait = min(PARTIAL_RETRY_SECONDS, max(int(cadence), 0))
     # One collector wake, on a whole second. Elapsed microseconds are not part of the pull-forward.
@@ -78,14 +78,10 @@ def _retry_update(status, retries, due_at, rate_limit_wait, cadence, now):
     return retries + 1, target
 
 
-def _store_retry(cursor, key, retries, due_at):
-    if due_at is None:
-        cursor.execute(
-            "UPDATE public.collector_state SET partial_retries = %s WHERE integration_key = %s",
-            (retries, key),
-        )
-        return
-    cursor.execute(
-        "UPDATE public.collector_state SET partial_retries = %s, due_at = %s WHERE integration_key = %s",
-        (retries, due_at, key),
-    )
+def _store_retry(cursor, key, retries, due_at, previous_due, anchor, previous_retries):
+    cursor.execute("""
+        UPDATE public.collector_state
+        SET partial_retries = %s, due_at = COALESCE(%s, due_at)
+        WHERE integration_key = %s AND due_at IS NOT DISTINCT FROM %s
+          AND cadence_anchor IS NOT DISTINCT FROM %s AND partial_retries = %s
+    """, (retries, due_at, key, previous_due, anchor, previous_retries))

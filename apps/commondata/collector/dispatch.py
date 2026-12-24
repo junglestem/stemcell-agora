@@ -50,7 +50,7 @@ import time
 from datetime import datetime, timedelta, timezone
 
 from apps.commondata.collector.heartbeat import (
-    FIRST_WAIT, TOLERANCE, ask, effective_cadence, read_beat, snap_down,
+    FIRST_WAIT, ask, effective_cadence, read_beat, snap_down,
 )
 from apps.commondata.collector.pollers import REGISTRY
 from apps.commondata.collector.schedule import (
@@ -201,19 +201,14 @@ def _cover_wake(connection, start, *, pause, wall, answers, **poll):
             # A preview yes that the load did not take must not spin the wake.
             if ran:
                 continue
-        if target is None or not _due_this_wake(connection, target, window_end):
+        if target is None or not _due_this_wake(connection, target, window_end) or target <= _aware(wall()):
             break
-        if target > _aware(wall()):
-            with connection.cursor() as cursor:
-                beat = read_beat(cursor)
-            if _on_beat(target, beat):
-                warm_boundary(connection, target, poll["environ"], warmed, wall)
-                if _aware(wall()) > _aware(target) + timedelta(seconds=TOLERANCE):
-                    continue
-            if target > _aware(wall()):
-                _wait_until(wall, target, pause)
-                continue
-        break
+        with connection.cursor() as cursor:
+            beat = read_beat(cursor)
+        if _on_beat(target, beat):
+            warm_boundary(connection, target, poll["environ"], warmed, wall)
+        # Preparing credentials can cross the mark. Ask again at the new time.
+        _wait_until(wall, target, pause)
     if not attempted:
         housekeep(connection, _aware(wall()), poll.get("log"))
     return attempted
@@ -260,8 +255,7 @@ def _plan(connection, moment, answers):
         cursor.execute("""
             SELECT i.integration_key, coalesce(i.cadence_mode, 'auto'),
                    i.cadence_seconds, i.aligned_beat_seconds, s.due_at,
-                   coalesce(s.partial_retries, 0), coalesce(s.waiting_for_reset, false),
-                   coalesce(s.throttle_streak, 0), i.xmin::text, s.last_fire_mark
+                   coalesce(s.partial_retries, 0), i.xmin::text, s.last_fire_mark
             FROM public.collector_integration i
             LEFT JOIN public.collector_state s ON s.integration_key = i.integration_key
             WHERE i.enabled
@@ -274,18 +268,18 @@ def _plan(connection, moment, answers):
         del answers[key]
     firing = False
     soonest = None
-    for key, mode, cadence, aligned, due_at, partials, waiting, streak, revision, last_mark in rows:
+    for key, mode, cadence, aligned, due_at, partials, revision, last_mark in rows:
         if key in running:
             continue
         cached = answers.get(key)
         due = None if due_at is None else _aware(due_at)
-        partial = bool(partials) and not waiting and not streak
+        partial = bool(partials)
         seconds = effective_cadence(mode, cadence, aligned, beat)
         yes, gap, _ = ask(
             moment, beat, due=due, mode=mode, cadence=seconds, partial=partial,
-            last_mark=last_mark, server_wait=bool(waiting or streak),
+            last_mark=last_mark,
         )
-        signature = (revision, beat, due, partials, waiting, streak, last_mark)
+        signature = (revision, beat, due, partials, last_mark)
         if cached is None and not yes:
             gap = min(gap, FIRST_WAIT)
         elif cached is not None and cached[0] != signature:

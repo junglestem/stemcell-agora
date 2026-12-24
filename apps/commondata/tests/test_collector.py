@@ -628,18 +628,22 @@ class SchedulerTests(TestCase):
             )
             self.assertEqual(cursor.fetchone(), (300, 3))
 
-    def test_repeated_429s_preserve_cadence_and_keep_the_server_wait(self):
+    def test_repeated_429s_replace_the_ordinary_next_mark(self):
         """A positive Retry-After stays the wait. Ordinary cadence stays fixed."""
         self._only("proxmox")
 
         def poll(credentials, settings, **kwargs):
+            calls.append(kwargs["now"])
             kwargs["http"].request("GET", "https://api.example.test/v1/domains")
 
+        hints = iter(("600", "601", "300"))
+
         def transport(method, url, **kwargs):
-            return Response(429, b"", {"Retry-After": "600"})
+            return Response(429, b"", {"Retry-After": next(hints)})
 
         registry = {"proxmox": SimpleNamespace(poll=poll)}
         moment = self.now
+        calls = []
         waits = []
         rungs = []
         with patch.object(socket.socket, "connect", side_effect=AssertionError("unexpected dial-out")):
@@ -648,12 +652,20 @@ class SchedulerTests(TestCase):
                 due, failures, _, _ = self._state("proxmox")
                 waits.append(int((due - moment).total_seconds()))
                 with connection.cursor() as cursor:
-                    cursor.execute(
-                        "SELECT cadence_seconds FROM collector_integration WHERE integration_key = 'proxmox'"
-                    )
-                    rungs.append(cursor.fetchone()[0])
+                    cursor.execute("""
+                        SELECT i.cadence_seconds, s.cadence_anchor, s.partial_retries, s.paced_continuation
+                        FROM collector_integration i JOIN collector_state s USING (integration_key)
+                        WHERE i.integration_key = 'proxmox'
+                    """)
+                    cadence, anchor, partials, paced = cursor.fetchone()
+                    rungs.append(cadence)
+                    self.assertEqual((anchor, partials, paced), (None, 0, False))
+                self.assertFalse(cycle(
+                    connection, now=due - timedelta(seconds=1), environ={}, registry=registry, transport=transport,
+                ))
                 moment = due
-        self.assertEqual(waits, [600, 600, 600])
+        self.assertEqual(calls, [self.now + timedelta(seconds=offset) for offset in (0, 600, 1500)])
+        self.assertEqual(waits, [600, 900, 300])
         self.assertEqual(rungs, [300, 300, 300])
         self.assertEqual(failures, 3)
 
@@ -1715,13 +1727,13 @@ class SchedulerTests(TestCase):
             with connection.cursor() as cursor:
                 cursor.execute("""
                     UPDATE collector_state
-                    SET due_at = %s, throttle_streak = 1
+                    SET due_at = %s, throttle_streak = 1, cadence_anchor = NULL, partial_retries = 0
                     WHERE integration_key = 'render'
                 """, [held])
             cycle(connection, now=self.now + timedelta(seconds=60), environ={}, registry=registry)
         due, retries, streak, _ = self._health_state("render")
         self.assertEqual(due, held)
-        self.assertEqual(retries, 1)
+        self.assertEqual(retries, 0)
         self.assertEqual(streak, 1)
         self.assertEqual(self._open_health("render").title, "Render is Partial")
 

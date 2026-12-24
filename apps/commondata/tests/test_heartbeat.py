@@ -415,11 +415,9 @@ class HeartbeatSchedulerTests(TestCase):
             cursor.execute("SELECT count(*) FROM collector_run WHERE integration_key = 'proxmox'")
             self.assertEqual(cursor.fetchone()[0], 0)
 
-    def test_reset_floor_blocks_the_early_side_of_the_window(self):
+    def test_stored_mark_blocks_the_early_side_of_the_window(self):
         self._only()
         self._remember("proxmox", self.now)
-        with connection.cursor() as cursor:
-            cursor.execute("UPDATE collector_state SET waiting_for_reset = true WHERE integration_key = 'proxmox'")
         calls = []
         registry = {"proxmox": SimpleNamespace(poll=lambda *args, **kwargs: calls.append(kwargs["now"]) or Outcome([]))}
         cycle(connection, now=self.now - timedelta(seconds=1), environ={}, registry=registry)
@@ -449,7 +447,7 @@ class HeartbeatSchedulerTests(TestCase):
         with connection.cursor() as cursor:
             cursor.execute("""
                 UPDATE collector_state
-                SET due_at = %s, waiting_for_reset = true, throttle_streak = 0
+                SET due_at = %s, cadence_anchor = NULL, paced_continuation = true, throttle_streak = 0
                 WHERE integration_key = 'proxmox'
             """, (held,))
         change_partner(
@@ -475,8 +473,8 @@ class HeartbeatSchedulerTests(TestCase):
         self.assertEqual(self._cadence(), ("auto", 600, 300))
         self.assertEqual(self._due(), (self.now + timedelta(seconds=1200), 0))
         with connection.cursor() as cursor:
-            cursor.execute("SELECT due_at, waiting_for_reset FROM collector_state WHERE integration_key = 'github'")
-            self.assertEqual(cursor.fetchone(), (server_due, True))
+            cursor.execute("SELECT due_at, paced_continuation FROM collector_state WHERE integration_key = 'github'")
+            self.assertEqual(cursor.fetchone(), (snap_up(server_due, 600), True))
 
     def test_dispatch_keeps_a_90_second_pin_and_a_90_second_beat(self):
         """The minute wake waits. Neither interval is rounded out to two minutes."""
@@ -598,14 +596,14 @@ class HeartbeatSchedulerTests(TestCase):
             )
             self.assertEqual(self._cadence(), ("auto", 600, 300))
             self.assertEqual(self._due(), (self.now + timedelta(seconds=1200), 0))
-            self._assert_server_wait("github", server_due)
+            self._assert_server_wait("github", snap_up(server_due, 600))
             change_partner(
                 actor=self.world.olive, node=self.world.north, key="proxmox", action="save",
                 data={"department": "operations", "cadence_seconds": "60"},
             )
             self.assertEqual(self._cadence()[0:2], ("manual", 60))
             self.assertEqual(self._due()[0], self.now + timedelta(seconds=60))
-            self._assert_server_wait("github", server_due)
+            self._assert_server_wait("github", snap_up(server_due, 600))
             with connection.cursor() as cursor:
                 cursor.execute("SAVEPOINT deadline_only")
                 with self.assertRaises(ProgrammingError):
@@ -652,7 +650,7 @@ class HeartbeatSchedulerTests(TestCase):
         self._remember("proxmox", self.now)
         with connection.cursor() as cursor:
             cursor.execute(
-                "UPDATE collector_state SET due_at = %s, waiting_for_reset = false WHERE integration_key = 'proxmox'",
+                "UPDATE collector_state SET due_at = %s, paced_continuation = false WHERE integration_key = 'proxmox'",
                 (self.now,),
             )
             cursor.execute("UPDATE collector_integration SET enabled = true WHERE integration_key = 'github'")
@@ -672,16 +670,14 @@ class HeartbeatSchedulerTests(TestCase):
         self.assertEqual(due, self.now + timedelta(seconds=600))
         self.assertEqual(streak, 1)
         self.assertEqual(self._cadence(), ("auto", 300, 300))
-        self._assert_server_wait("github", server_due)
+        self._assert_server_wait("github", snap_up(server_due, 600))
 
     def test_an_auto_poll_starts_on_the_boundary_and_a_slow_poll_shortens_the_next_wait(self):
         """The deployed 300s beat. The wake is ten seconds early.
 
-        The first wait is five seconds, which lands inside the 12:05 window, so
-        the auto poll's clock is that mark. Resolving credentials takes the
-        three seconds the vault stub advances. The poll takes 20s. The 90s pin
-        is due 22s after that return, and that is the next sleep. The run's
-        finish is the return, not the mark.
+        The first wait is five seconds. Warming credentials takes three more,
+        leaving two seconds until the stored mark. After the 20s poll finishes,
+        the 90s pin is due in 20s.
         """
         wake = datetime(2026, 12, 21, 12, 4, 50, tzinfo=timezone.utc)
         auto_due = datetime(2026, 12, 21, 12, 5, tzinfo=timezone.utc)
@@ -716,12 +712,12 @@ class HeartbeatSchedulerTests(TestCase):
                     "github": SimpleNamespace(poll=seen("github", 0)),
                 },
             )
-        asked = datetime(2026, 12, 21, 12, 4, 58, tzinfo=timezone.utc)
+        asked = auto_due
         self.assertEqual(seen.rows, [
             ("proxmox", auto_due, asked, auto_due),
             ("github", pin_due, pin_due, pin_due),
         ])
-        self.assertEqual(slept, [5.0, 22.0])
+        self.assertEqual(slept, [5.0, 2.0, 20.0])
         self.assertEqual(self._run("proxmox"), (asked, asked + timedelta(seconds=20)))
         self.assertEqual(self._run("github"), (pin_due, pin_due))
         self.assertEqual(self._due("proxmox")[0], datetime(2026, 12, 21, 12, 10, tzinfo=timezone.utc))
@@ -969,8 +965,8 @@ class HeartbeatSchedulerTests(TestCase):
         self._only()
         with connection.cursor() as cursor:
             cursor.execute(
-                "INSERT INTO collector_state (integration_key, due_at) VALUES ('proxmox', %s)",
-                (legacy,),
+                "INSERT INTO collector_state (integration_key, due_at, cadence_anchor) VALUES ('proxmox', %s, %s)",
+                (legacy, legacy),
             )
         clock = ElapsedClock(wake, source=lambda: 0.0)
         seen = self._watching(clock)
@@ -1003,7 +999,7 @@ class HeartbeatSchedulerTests(TestCase):
                 (wake,),
             )
             cursor.execute("""
-                INSERT INTO collector_state (integration_key, due_at, waiting_for_reset)
+                INSERT INTO collector_state (integration_key, due_at, paced_continuation)
                 VALUES ('github', %s, true)
             """, (reset,))
             cursor.execute("""
@@ -1852,7 +1848,7 @@ class HeartbeatSchedulerTests(TestCase):
     def _assert_server_wait(self, key, due):
         with connection.cursor() as cursor:
             cursor.execute(
-                "SELECT due_at, waiting_for_reset FROM collector_state WHERE integration_key = %s",
+                "SELECT due_at, paced_continuation FROM collector_state WHERE integration_key = %s",
                 (key,),
             )
             self.assertEqual(cursor.fetchone(), (due, True))
@@ -1873,9 +1869,9 @@ class HeartbeatSchedulerTests(TestCase):
                 VALUES (%s, %s, %s, 'settled')
             """, (key, self.now, self.now))
             cursor.execute("""
-                INSERT INTO collector_state (integration_key, due_at, waiting_for_reset)
-                VALUES (%s, %s, %s)
-            """, (key, due, waiting))
+                INSERT INTO collector_state (integration_key, due_at, paced_continuation, cadence_anchor)
+                VALUES (%s, %s, %s, %s)
+            """, (key, due, waiting, None if waiting else self.now))
 
     def _drive(self, start, offsets):
         seen = []

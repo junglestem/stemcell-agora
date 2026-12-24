@@ -6,9 +6,15 @@ from apps.tenancy import services as tenancy
 from . import integrations
 from .document_views import scope_for
 from .model_registry import (
+    CANDIDATES,
     TUNE_LABELS,
+    ModelRegistryError,
+    add_model,
     backfill_initial_tunes,
     choices,
+    model_surface,
+    registered_specs,
+    remove_model,
     resolve_model,
     selection_appearance,
 )

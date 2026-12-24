@@ -108,6 +108,9 @@ def relation_grants(table):
     if table == "collector_integration":
         give("agora_app", *DML)
         give("agora_collector", "SELECT")
+    # The owner manages this list from the web process. The collector does not tune.
+    if table == "composer_model":
+        give("agora_app", *DML)
     if table == "v_system_heartbeat":
         give("agora_app", "SELECT")
         give("agora_collector", "SELECT")
@@ -306,6 +309,7 @@ def verify_catalog(connection):
         required = {
             *KERNEL, *AUDIT, *REGISTRY, *CREDENTIALS, *CONTACTS, *FACTS, *COLLECTOR_STATE, *VIEWS,
             "django_migrations", "registry_device_seen", "collector_integration", "collector_capture_stat",
+            "composer_model",
             "collector_secret.oauth_token", "collector_credential",
             "telemetry_measurement", "control_endpoint", "control_command", "control_command_audit",
         }

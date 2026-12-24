@@ -80,9 +80,12 @@ def _document(value):
 
 def partner_catalog(*, actor, node, selected=None):
     _owner(actor, node)
-    from apps.moab.services import TUNE_LABELS, choices, reason_text, resolve_model, selection_appearance
+    from apps.moab.services import (
+        TUNE_LABELS, choices, reason_text, registered_specs, resolve_model, selection_appearance,
+    )
     default_model = settings.COMPOSER_MODEL
-    model_choices = choices(default_model)
+    specs = registered_specs()
+    model_choices = choices(default_model, specs)
     known_models = {item["id"] for item in model_choices}
     with connections[settings.AGORA_DB_ALIAS].cursor() as cursor:
         current = _rows(cursor, node.tenant)
@@ -114,7 +117,7 @@ def partner_catalog(*, actor, node, selected=None):
                 "list_badge": cadence_status_badge(
                     api, int(cadence_seconds) if key in current else None, cadence_mode,
                 ),
-                "model": selection_appearance(override, tuned, default_model),
+                "model": selection_appearance(override, tuned, default_model, specs),
                 "model_id": resolved if resolved in known_models else "",
                 "tune_state": tune_state,
                 "tune_label": TUNE_LABELS.get(tune_state, "Never tuned"),

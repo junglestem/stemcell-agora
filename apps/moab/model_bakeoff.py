@@ -22,6 +22,7 @@ returned scores stay visible and are not applied.
 import math
 
 from django.conf import settings
+from django.db import transaction
 from django.utils import timezone
 from psycopg.types.json import Jsonb
 
@@ -29,7 +30,7 @@ from apps.access import services as access
 from apps.moab import composer_client as composer
 from apps.moab import integrations, smart_board
 from apps.moab.document_views import scope_for
-from apps.moab.model_registry import BY_ID, CANDIDATES
+from apps.moab.model_registry import registered_specs
 
 SHOW_DATA = "Show data"
 REPEATS = 3
@@ -60,6 +61,7 @@ REASON_TEXT = {
     "provider": "The model provider did not answer, so no winner was applied.",
     "no_assisted_pass": "Every candidate recorded zero assisted passes, so the previous selection stays.",
     "superseded": "A newer Auto-tune was queued, so this run's winner was not applied.",
+    "winner_removed": "The winning model was removed, so Auto-tune will retry with the current registry.",
 }
 
 
@@ -101,13 +103,14 @@ def rationale(candidates):
     return f"{label} wins the remaining tie on model id."
 
 
-def summarize(runs):
+def summarize(runs, specs=None):
     """Totals per candidate. ``runs`` are one battery, possibly incomplete."""
+    specs = tuple(specs) if specs is not None else registered_specs()
     by_model = {}
     for run in runs:
         by_model.setdefault(run["model"], []).append(run)
     summaries = []
-    for spec in CANDIDATES:
+    for spec in specs:
         group = by_model.get(spec.id, [])
         questions = {}
         for run in group:
@@ -137,7 +140,7 @@ def _owner_alias_ready():
     return bool(engine) and not engine.endswith("dummy")
 
 
-def score_document(runs, *, unavailable, reason=""):
+def score_document(runs, *, unavailable, reason="", specs=None):
     """The inspectable bakeoff record.
 
     A winner is applied only when every run finished and some candidate recorded
@@ -145,7 +148,9 @@ def score_document(runs, *, unavailable, reason=""):
     the onboarding gate. A nonempty candidate list is not that pass: the list
     is filled even when every run refuses.
     """
-    candidates = summarize(runs)
+    specs = tuple(specs) if specs is not None else registered_specs()
+    candidates = summarize(runs, specs)
+    labels = {spec.id: spec.label for spec in specs}
     any_pass = any(item["passes"] > 0 for item in candidates)
     applied = not unavailable and any_pass
     if applied:
@@ -167,7 +172,7 @@ def score_document(runs, *, unavailable, reason=""):
         "runs": [
             {
                 "model": run["model"],
-                "label": BY_ID[run["model"]].label,
+                "label": labels.get(run["model"], run["model"]),
                 "question": run["question"],
                 "repeat": run["repeat"],
                 "passed": run["passed"],
@@ -296,16 +301,26 @@ def _run_one(connection, key, generation, clear_generation):
     owner = access.deployment_owner()
     scope = scope_for(owner)
     policy = smart_board.generation_policy(owner, assisted=True)
+    specs = registered_specs()
     runs = []
     unavailable = False
-    for spec in CANDIDATES:
+    for spec in specs:
         for question in questions_for(key):
             for repeat in range(1, REPEATS + 1):
                 run = _one_run(key, scope, policy, spec.id, question, repeat)
                 runs.append(run)
                 unavailable = unavailable or run["unavailable"]
-    document = score_document(runs, unavailable=unavailable)
-    with connection.cursor() as cursor:
+    document = score_document(runs, unavailable=unavailable, specs=specs)
+    with transaction.atomic(using=connection.alias), connection.cursor() as cursor:
+        if document["applied"]:
+            # Take the update's table lock before reading the registry so a
+            # concurrent removal finishes first or waits for this write.
+            cursor.execute("LOCK TABLE public.collector_integration IN ROW EXCLUSIVE MODE")
+            cursor.execute(
+                "SELECT 1 FROM public.composer_model WHERE model_id = %s", (document["winner"],),
+            )
+            if cursor.fetchone() is None:
+                document.update(status="pending", reason="winner_removed", applied=False)
         if document["applied"]:
             # The winner is stored either way. The override is cleared only when
             # it is still the one this request was allowed to replace.

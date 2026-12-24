@@ -1,0 +1,44 @@
+{% extends "console/base.html" %}
+{% block title %}Models · {{ tenant.name }}{% endblock %}
+{% block content %}
+<div class="list-heading"><h1>Models</h1></div>
+{% if catalog_error %}{% include "core/callout.html" with tone="warning" headline="Model catalog unavailable" body=catalog_error live="status" only %}{% endif %}
+{% if error and error != catalog_error %}{% include "core/callout.html" with tone="negative" headline="Model couldn’t be changed" body=error live="alert" only %}{% endif %}
+<div class="list-card"><div class="list-table">
+<table id="composer-models">
+  <thead><tr><th scope="col">Model</th><th scope="col">Id</th><th scope="col">Selected by</th><th scope="col">Actions</th></tr></thead>
+  <tbody>
+    {% for row in models %}
+    <tr>
+      <td>{% include "core/model_half.html" with model=row.paint only %}</td>
+      <td><code>{{ row.id }}</code></td>
+      <td>{{ row.selected_by }}</td>
+      <td>
+        {% if row.removable %}
+        <form method="post" class="inline">{% csrf_token %}
+          <input type="hidden" name="model" value="{{ row.id }}">
+          <button type="submit" name="action" value="remove" aria-label="Remove {{ row.label }}">Remove</button>
+        </form>
+        {% endif %}
+      </td>
+    </tr>
+    {% endfor %}
+  </tbody>
+</table>
+</div></div>
+{% if available %}
+<form method="post" class="row" id="add-model">{% csrf_token %}
+  <label>Available model
+    <select required name="model" id="available-model">
+      <option value="">Select a model</option>
+      {% for model in available %}
+      <option value="{{ model.id }}">{{ model.option }}</option>
+      {% endfor %}
+    </select>
+  </label>
+  <button class="primary" type="submit" name="action" value="add">Add model</button>
+</form>
+{% elif nothing_to_add %}
+{% include "core/callout.html" with headline="Nothing to add" body="No models are available to add." only %}
+{% endif %}
+{% endblock %}

@@ -162,6 +162,7 @@ def shell(request):
         configure.append(group("Automations", automations, "route"))
     if tier == "tenant_owner":
         configure.append(link("Integrations", "console:partner_integrations"))
+        configure.append(link("Models", "console:composer_models"))
     if configure:
         primary.append(group("Configure", configure, "configure"))
 

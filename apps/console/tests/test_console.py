@@ -104,7 +104,7 @@ class ChromeTests(ConsoleBase):
         viewer = signed_in(self.wes.email)
         home = viewer.get("/")
         listed = {item["url"] for item in home.context["shell_search"]}
-        for name in ("workflows", "rules", "partner_integrations", "integration_health", "collector_state",
+        for name in ("workflows", "rules", "partner_integrations", "composer_models", "integration_health", "collector_state",
                      "departments", "tags"):
             with self.subTest(surface=name):
                 path = reverse(f"console:{name}")

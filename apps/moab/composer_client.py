@@ -108,6 +108,54 @@ def provider_name() -> str:
     return "openrouter" if host.endswith("openrouter.ai") else host
 
 
+def _catalog_label(name: str, model_id: str) -> str:
+    label = " ".join(name.split())
+    if not label:
+        label = model_id
+    return label[:80].rstrip() or model_id[:80]
+
+
+def list_models():
+    """Models this deployment's composer key can call.
+
+    None when the catalog does not answer. The registry and every saved
+    selection keep working without this list. The same key and base URL as
+    ``complete``; a redirect is not followed, so the key stays on that host.
+    """
+    if not settings.COMPOSER_API_KEY or not settings.COMPOSER_BASE_URL:
+        return None
+    try:
+        response = requests.get(
+            f"{settings.COMPOSER_BASE_URL}/models",
+            headers={"Authorization": f"Bearer {settings.COMPOSER_API_KEY}"},
+            timeout=10,
+            allow_redirects=False,
+        )
+        response.raise_for_status()
+        body = response.json()
+    except (requests.RequestException, ValueError):
+        return None
+    data = body.get("data") if isinstance(body, dict) else None
+    if not isinstance(data, list):
+        return None
+    found = []
+    seen = set()
+    for item in data:
+        if not isinstance(item, dict):
+            continue
+        model_id = item.get("id")
+        if not isinstance(model_id, str):
+            continue
+        model_id = model_id.strip()
+        if not model_id or len(model_id) > 200 or model_id in seen or any(ord(char) < 32 for char in model_id):
+            continue
+        name = item.get("name") if isinstance(item.get("name"), str) else ""
+        found.append({"id": model_id, "label": _catalog_label(name, model_id)})
+        seen.add(model_id)
+    found.sort(key=lambda item: (item["label"].casefold(), item["id"]))
+    return tuple(found)
+
+
 EPHEMERAL = {"type": "ephemeral"}
 
 

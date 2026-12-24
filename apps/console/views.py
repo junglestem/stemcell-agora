@@ -37,7 +37,14 @@ from apps.commondata.services import (
 )
 from apps.locations import services as locations
 from apps.logs import services as logs
-from apps.moab.services import dataset_badges, integration_mark
+from apps.moab.services import (
+    ModelRegistryError,
+    add_model,
+    dataset_badges,
+    integration_mark,
+    model_surface,
+    remove_model,
+)
 from apps.tenancy import services as tenancy
 from apps.units import services as units
 
@@ -1045,6 +1052,31 @@ def collector_state(request):
     return render(request, "console/collector_state.html", {
         "totals": capture_totals(rows), "note": CAPTURE_TOTALS_NOTE,
     })
+
+
+@login_required
+@never_cache
+@require_http_methods(["GET", "POST"])
+def composer_models(request):
+    """The tenant owner's model registry. Same seat as Integrations."""
+    if not open_tenant(request) or not access.is_owner(request.user, request.tenant):
+        raise Http404("Not found.")
+    error = ""
+    if request.method == "POST":
+        action = request.POST.get("action")
+        try:
+            if action == "add":
+                add_model(actor=request.user, node=request.root, model_id=request.POST.get("model", ""))
+            elif action == "remove":
+                remove_model(actor=request.user, node=request.root, model_id=request.POST.get("model", ""))
+            else:
+                raise Http404("Not found.")
+        except ModelRegistryError as exc:
+            error = str(exc)
+        else:
+            return redirect("console:composer_models")
+    page = model_surface(actor=request.user, node=request.root)
+    return render(request, "console/composer_models.html", {**page, "error": error}, status=400 if error else 200)
 
 
 @login_required

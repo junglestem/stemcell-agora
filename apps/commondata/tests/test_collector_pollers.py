@@ -1,5 +1,6 @@
 import json
 import logging
+import ssl
 import tempfile
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
@@ -1719,33 +1720,204 @@ class UniFiTests(SimpleTestCase):
             run(unifi_home.poll, {}, {"UNIFI_HOME_URL": "https://unifi.example.test"}, handler)
 
 
+class _Page:
+    def __init__(self, status=200, body=b"<html></html>", location=None, encoding=None, fail=None):
+        self.status, self.body, self.location, self.encoding, self.fail = status, body, location, encoding, fail
+
+    def request(self, method, path, headers=None):
+        if self.fail == "request":
+            raise self.fail_error
+
+    def getresponse(self):
+        if self.fail == "response":
+            raise self.fail_error
+        page = self
+
+        class Response:
+            status = page.status
+
+            def read(self):
+                return page.body
+
+            def getheader(self, name):
+                if name == "Location":
+                    return page.location
+                if name == "Content-Encoding":
+                    return page.encoding
+                return None
+
+        return Response()
+
+    fail_error = TimeoutError("timed out")
+
+
+class _Socket:
+    def __init__(self, cert):
+        self._cert = cert
+        self.timeouts = []
+
+    def getpeercert(self):
+        return self._cert
+
+    def settimeout(self, timeout):
+        self.timeouts.append(timeout)
+
+
+class _Conn:
+    def __init__(self, page, cert):
+        self.sock = _Socket(cert)
+        self.page = page
+        self.closed = False
+
+    def request(self, method, path, headers=None):
+        self.page.request(method, path, headers)
+
+    def getresponse(self):
+        return self.page.getresponse()
+
+    def close(self):
+        self.closed = True
+
+
 class WebsitesTests(SimpleTestCase):
-    def test_stages_timeout_evidence_and_preserves_confirmed_outages(self):
-        response = Mock(status_code=200, elapsed=timedelta(milliseconds=150), text="<html></html>", content=b"<html></html>")
-        for http_error, tls_error, expected, failing_level, attempts in (
-            (None, TimeoutError, "up", None, 1),
-            (requests.ConnectTimeout, TimeoutError, "unknown", None, 2),
-            (requests.ConnectTimeout, ConnectionRefusedError, "down", "tls", 2),
-            (requests.ConnectionError, TimeoutError, "down", "http", 2),
+    def _cert(self):
+        return {"notAfter": "Dec 31 23:59:59 2027 GMT"}
+
+    def _poll(self, open_host):
+        with (
+            patch.object(websites, "SITES", websites.SITES[:1]),
+            patch.object(websites.RealProber, "dns", return_value={"state": "up", "latency_ms": 1, "detail": "resolves"}),
+            patch.object(websites, "_open", open_host),
+            patch("requests.get", side_effect=AssertionError("the website probe must not use requests")),
         ):
-            with (
-                self.subTest(http_error=http_error, tls_error=tls_error),
-                patch.object(websites, "SITES", websites.SITES[:1]),
-                patch.object(websites.RealProber, "dns", return_value={"state": "up"}),
-                patch.object(websites.socket, "create_connection"),
-                patch.object(websites.ssl, "create_default_context") as context,
-                patch("requests.get", return_value=response, side_effect=http_error) as get,
-            ):
-                handshake = context.return_value.wrap_socket
-                handshake.side_effect = tls_error
-                outcome, _ = run(websites.poll, {}, {}, lambda *args: None)
+            return run(websites.poll, {}, {}, lambda *args: None)
+
+    def test_a_handshake_timeout_is_unknown_and_a_refusal_is_still_down(self):
+        for error, expected, failing_level, tls_state in (
+            (TimeoutError("timed out"), "unknown", None, "unknown"),
+            (ConnectionRefusedError("refused"), "down", "tls", "down"),
+        ):
+            opened = []
+
+            def open_host(host, error=error):
+                opened.append(host)
+                raise error
+
+            with self.subTest(error=type(error).__name__):
+                outcome, _ = self._poll(open_host)
                 records = {record.dataset: record for record in outcome.records}
                 self.assertFalse(outcome.failed)
-                self.assertEqual(get.call_count, attempts)
-                self.assertEqual(handshake.call_count, attempts)
-                self.assertEqual(records["tls"].payload["state"], "unknown" if tls_error is TimeoutError else "down")
+                self.assertEqual(opened, ["junglestem.com", "junglestem.com"])
+                self.assertEqual(records["tls"].payload["state"], tls_state)
+                self.assertEqual(records["http"].payload["state"], "unknown")
                 self.assertEqual(records["verdict"].payload["state"], expected)
                 self.assertEqual(records["verdict"].payload["failing_level"], failing_level)
+
+    def test_a_reset_after_the_handshake_is_down_at_http_and_the_certificate_stands(self):
+        page = _Page(fail="response")
+        page.fail_error = ConnectionResetError("reset")
+        opened = []
+
+        def open_host(host):
+            conn = _Conn(page, self._cert())
+            opened.append(conn)
+            return conn
+
+        outcome, _ = self._poll(open_host)
+        records = {record.dataset: record for record in outcome.records}
+        self.assertEqual(len(opened), 2)
+        self.assertTrue(all(conn.closed for conn in opened))
+        self.assertEqual(records["tls"].payload["state"], "up")
+        self.assertIn("cert_days_left", records["tls"].payload)
+        self.assertEqual(records["http"].payload["state"], "down")
+        self.assertEqual(records["verdict"].payload["state"], "down")
+        self.assertEqual(records["verdict"].payload["failing_level"], "http")
+
+    def test_a_healthy_page_is_one_closed_connection_and_a_read_timeout_stays_unknown(self):
+        for fail, expected, attempts in (
+            (None, "up", 1),
+            ("request", "unknown", 2),
+        ):
+            opened = []
+
+            def open_host(host, fail=fail):
+                conn = _Conn(_Page(fail=fail), self._cert())
+                opened.append(conn)
+                return conn
+
+            with self.subTest(fail=fail):
+                outcome, _ = self._poll(open_host)
+                records = {record.dataset: record for record in outcome.records}
+                self.assertEqual(len(opened), attempts)
+                self.assertTrue(all(conn.closed for conn in opened))
+                self.assertEqual(records["verdict"].payload["state"], expected)
+                if fail is None:
+                    self.assertEqual(records["http"].payload["status_code"], 200)
+                    self.assertEqual(records["app"].payload["state"], "up")
+                    self.assertEqual(records["tls"].payload["state"], "up")
+                    self.assertEqual(opened[0].sock.timeouts, [websites.READ_TIMEOUT])
+
+    def test_the_live_client_is_a_fresh_stdlib_connection_with_no_proxy_context(self):
+        seen = []
+
+        class Connection:
+            def __init__(self, host, port, timeout=None, context=None):
+                self.host, self.port, self.timeout, self.context = host, port, timeout, context
+                self.sock = _Socket({"notAfter": "Dec 31 23:59:59 2027 GMT"})
+                self.closed = False
+                seen.append(self)
+
+            def connect(self):
+                return None
+
+            def request(self, method, path, headers=None):
+                self.method, self.path, self.headers = method, path, headers
+
+            def getresponse(self):
+                return _Page().getresponse()
+
+            def close(self):
+                self.closed = True
+
+        with (
+            patch.object(websites.http.client, "HTTPSConnection", Connection),
+            patch("requests.get", side_effect=AssertionError("the website probe must not use requests")),
+        ):
+            tls, http, app = websites.RealProber().observe("junglestem.com", "https://junglestem.com/path")
+            websites.RealProber().observe("junglestem.com", "https://junglestem.com/path")
+        self.assertEqual(len(seen), 2)
+        self.assertTrue(all(conn.closed for conn in seen))
+        self.assertEqual(seen[0].host, "junglestem.com")
+        self.assertEqual((seen[0].port, seen[0].timeout), (443, websites.CONNECT_TIMEOUT))
+        self.assertIsInstance(seen[0].context, ssl.SSLContext)
+        self.assertFalse(seen[0].context.post_handshake_auth)
+        self.assertEqual(seen[0].method, "GET")
+        self.assertEqual(seen[0].path, "/path")
+        self.assertEqual(seen[0].headers["Connection"], "close")
+        self.assertEqual(tls.state, "up")
+        self.assertEqual(http.state, "up")
+        self.assertEqual(app.state, "up")
+
+    def test_an_https_redirect_is_followed_on_a_new_connection(self):
+        pages = [
+            _Page(status=301, body=b"moved", location="https://www.example.test/home"),
+            _Page(status=200, body=b"<html>ok</html>"),
+        ]
+        opened = []
+
+        def open_host(host):
+            conn = _Conn(pages[len(opened)], self._cert())
+            opened.append((host, conn))
+            return conn
+
+        outcome, _ = self._poll(open_host)
+        records = {record.dataset: record for record in outcome.records}
+        self.assertEqual([host for host, _ in opened], ["junglestem.com", "www.example.test"])
+        self.assertTrue(all(conn.closed for _, conn in opened))
+        self.assertEqual(records["http"].payload["status_code"], 200)
+        self.assertEqual(records["app"].payload["state"], "up")
+        self.assertEqual(records["verdict"].payload["state"], "up")
+        self.assertEqual(records["tls"].payload["state"], "up")
 
     def test_retries_a_down_level_once_and_stages_the_final_observation(self):
         calls = []

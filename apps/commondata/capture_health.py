@@ -300,11 +300,12 @@ def _dataset_status(key, datasets, facts, failures, markers, empty_markers):
                 latest, state, error_class = marked_at, marker_state, marker_error
         if dataset in empty_markers:
             empty_ever, empty_at, empty_state, empty_fresh, _empty_error = facts[key, empty_markers[dataset]]
-            # A failed read and an empty read from different sites in the same
-            # poll share a staging timestamp. The failure must remain visible.
+            # A successful empty read stays in the history when a later failure
+            # is the latest state. Sites in one poll share a staging timestamp,
+            # and that tie keeps the failure visible.
+            ever = ever or empty_ever
             if empty_state == "settled" and (latest is None or empty_at > latest):
                 latest, state, fresh = empty_at, empty_state, empty_fresh
-                ever = ever or empty_ever
         fresh_count += fresh
         if latest is not None and (latest_data is None or latest > latest_data):
             latest_data = latest

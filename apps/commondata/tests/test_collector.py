@@ -842,7 +842,7 @@ class SchedulerTests(TestCase):
             ])
         if failure:
             self.assertEqual(badge["value"], "Partial")
-            self.assertEqual(issues, ["stat_report_hourly.user (failed, never staged: HTTP_500)"])
+            self.assertEqual(issues, ["stat_report_hourly.user (failed: HTTP_500)"])
         else:
             self.assertEqual(badge["value"], "Connected")
             self.assertEqual(issues, [])

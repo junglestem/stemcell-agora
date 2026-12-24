@@ -2557,7 +2557,7 @@ class ShellBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
             expect(title).to_have_text("Alpha")
             expect(page.locator("#pinned-result .moab-board")).to_be_visible()
             expect(page.get_by_role("button", name="Pause", exact=True)).to_be_visible()
-            # The pin title is set before the fetch, so a failed Beta still reads "Beta" until the next board replaces it.
+            # A failed Beta leaves Alpha mounted. The next pass is the one that replaces it.
             # Board sections add their own h2s inside the canvas; the pin title is the direct child.
             page.wait_for_function("""() => {
                 const heading = document.querySelector("#pinned-result > h2");
@@ -2604,6 +2604,116 @@ class ShellBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
             expect(page.locator("#rotation-player")).to_be_hidden()
             expect(page.locator("body")).not_to_have_class(re.compile(r"board-rotation"))
             browser.close()
+
+    def test_rotation_pause_during_load_keeps_the_presented_board(self):
+        # Pause while the next pin's response is still out. The board on screen stays presented,
+        # and the late response must not replace it.
+        from urllib.parse import urlparse
+
+        from playwright.sync_api import expect, sync_playwright
+
+        from apps.moab.boards.models import Pin
+        from apps.moab.components.validate import manifest_for
+
+        world = World()
+        call_command("seed_collector_config", org_node_id=world.acme_root.pk, verbosity=0)
+        alpha = Pin.objects.create(
+            owner_sub=str(world.olive.pk), kind=Pin.INTEGRATION, title="Alpha", spec_key="alpha", question="Alpha",
+        )
+        beta = Pin.objects.create(
+            owner_sub=str(world.olive.pk), kind=Pin.INTEGRATION, title="Beta", spec_key="beta", question="Beta",
+        )
+        self.client.force_login(world.olive)
+        session = self.client.cookies[settings.SESSION_COOKIE_NAME]
+        board = {
+            "shape": "board",
+            "lang": "\n".join([
+                "root = Dashboard([section])",
+                'section = Section("Sales", [row])',
+                "row = Row([card])",
+                'card = Card("Card 0", [table], "full")',
+                'table = Table("sales", [name])',
+                'name = Column("name", "Name")',
+            ]),
+            "manifest": manifest_for(None, surface="integration"),
+            "datasets": {"sales": {
+                "fields": [{"name": "name", "type": "text"}],
+                "rows": [{"name": "Ada"}],
+                "total": 1,
+                "source": {"mode": "live", "state": "ok", "outcome": "matched"},
+            }},
+        }
+        held = []
+
+        def fulfill(route):
+            if route.request.method != "GET":
+                return route.fallback()
+            path = urlparse(route.request.url).path.rstrip("/")
+            if path.endswith(f"/{beta.pk}"):
+                held.append(route)
+                return
+            return route.fulfill(json=board)
+
+        def presented():
+            return page.evaluate("""() => {
+                const heading = document.querySelector("#pinned-result > h2");
+                const view = document.querySelector("#pinned-result .board-view");
+                return {
+                    title: heading ? heading.textContent : "",
+                    board: Boolean(document.querySelector("#pinned-result .moab-board")),
+                    presented: Boolean(document.querySelector("#pinned-result .board-stage.board-stage-present")),
+                    rotating: document.body.classList.contains("board-rotation"),
+                    opening: Boolean(view && view.textContent.includes("Opening")),
+                };
+            }""")
+
+        with sync_playwright() as playwright:
+            browser = playwright.chromium.launch(executable_path=which("google-chrome"), args=["--no-sandbox"])
+            try:
+                page = browser.new_page(viewport={"width": 1280, "height": 800})
+                page.context.add_cookies([{"name": session.key, "value": session.value, "url": self.live_server_url}])
+                page.route("**/pinned-views/pins/**", fulfill)
+                page.goto(f"{self.live_server_url}/monitor/analytics/")
+                page.locator("#open-scope").click()
+                scope = page.locator("#scope-card")
+                pins = scope.locator("#scope-pins")
+                if pins.get_attribute("open") is None:
+                    pins.locator("summary").click()
+                scope.get_by_role("checkbox", name="Include Alpha in the rotation").check()
+                scope.get_by_role("checkbox", name="Include Beta in the rotation").check()
+                scope.locator("#rotation-seconds").fill("1")
+                scope.locator("#rotation-seconds").blur()
+                scope.get_by_role("button", name="Close scope").click()
+
+                page.get_by_role("button", name="Play", exact=True).click()
+                expect(page.locator("#pinned-result > h2")).to_have_text("Alpha")
+                expect(page.locator("#pinned-result .moab-board")).to_be_visible()
+                waited = 0
+                while len(held) < 1 and waited < 5000:
+                    page.wait_for_timeout(50)
+                    waited += 50
+                self.assertEqual(len(held), 1)
+                # The request is out and Alpha is still the presented board.
+                staying = presented()
+                self.assertEqual(staying["title"], "Alpha")
+                self.assertTrue(staying["board"])
+                self.assertTrue(staying["presented"])
+                self.assertTrue(staying["rotating"])
+                self.assertFalse(staying["opening"])
+
+                page.get_by_role("button", name="Pause", exact=True).click()
+                expect(page.get_by_role("button", name="Play", exact=True)).to_be_visible()
+                held[0].fulfill(json=board)
+                page.wait_for_timeout(1000)
+                stayed = presented()
+                self.assertEqual(stayed["title"], "Alpha")
+                self.assertTrue(stayed["board"])
+                self.assertTrue(stayed["presented"])
+                self.assertTrue(stayed["rotating"])
+                self.assertFalse(stayed["opening"])
+                expect(page.get_by_role("button", name="Play", exact=True)).to_be_visible()
+            finally:
+                browser.close()
 
 
 class DismissGlyphContractTests(SimpleTestCase):

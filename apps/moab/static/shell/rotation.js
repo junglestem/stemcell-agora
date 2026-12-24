@@ -258,6 +258,16 @@
     label("Play");
   }
 
+  // The open in flight records this generation. It may mount the next board only while that
+  // generation is still playing, so pause during the request keeps the board on screen.
+  function generation() {
+    return token;
+  }
+
+  function playing(seen) {
+    return phase === "playing" && seen === token;
+  }
+
   const pinned = document.getElementById("pinned-views");
   const templates = document.getElementById("template-views");
   decorate(pinned);
@@ -270,5 +280,5 @@
   button.addEventListener("click", () => { if (phase === "playing") pause(); else play(); });
   if (window.MoabPins && window.MoabPins.subscribe) window.MoabPins.subscribe(() => { decorate(pinned); prune(); });
   syncPlayer();
-  window.MoabRotation = { interrupt };
+  window.MoabRotation = { interrupt, generation, playing };
 })();

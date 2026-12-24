@@ -29,8 +29,17 @@
     label.tabIndex = 0;
     label.title = "Load this template";
     label.textContent = item.title;
-    node.append(document.createElement("span"), label);
-    node.firstElementChild.className = "view-marks";
+    const choice = document.createElement("label");
+    choice.className = "shell-checkbox";
+    const box = document.createElement("input");
+    box.type = "checkbox";
+    box.dataset.rotationKind = "template";
+    box.dataset.rotationId = item.id;
+    box.setAttribute("aria-label", "Include " + item.title + " in the rotation");
+    choice.append(box);
+    const marks = document.createElement("span");
+    marks.className = "view-marks";
+    node.append(choice, marks, label);
     if (author && item.removable !== false) {
       const remove = document.createElement("button");
       remove.type = "button";
@@ -131,6 +140,7 @@
   }
 
   views.addEventListener("click", (event) => {
+    if (event.target.closest(".shell-checkbox")) return;
     const control = event.target.closest(".view-x");
     const view = event.target.closest(".view");
     if (!view) return;

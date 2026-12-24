@@ -233,6 +233,7 @@
     stage.classList.remove("board-stage-present");
     if (document.fullscreenElement === stage && document.exitFullscreen) document.exitFullscreen();
     syncKiosk();
+    window.MoabRotation?.interrupt?.();
   }
 
   function releaseStages(root) {
@@ -590,12 +591,15 @@
   }
 
   let pinEpoch = 0;
-  function closePin() {
+  // keepEpoch is a rotation commit. That open already owns pinEpoch, so replacing the board
+  // on screen must not retire the open that is about to mount the next one.
+  function closePin(options) {
+    const keepEpoch = Boolean(options && options.keepEpoch);
     // The applied template ends here even when the board is already hidden (clear, a pin, a source change).
     delete pinnedResult.dataset.template;
     document.getElementById("template-views")?.querySelector("[aria-current]")?.removeAttribute("aria-current");
     if (pinnedResult.hidden) return;
-    pinEpoch += 1;
+    if (!keepEpoch) pinEpoch += 1;
     $("pinned-views").querySelector("[aria-current]")?.removeAttribute("aria-current");
     releaseStages(pinnedResult);
     const previous = pinnedResult.querySelector(".board-view");
@@ -606,43 +610,77 @@
     delete pinnedResult.dataset.template;
   }
 
-  async function openPin(id, title) {
-    closePin();
+  // A rotation open leaves the presented board mounted until its own response is ready.
+  // The swap is dropped when pause, or a newer open, wins during the request.
+  function beginOpen(source) {
+    if (source !== "rotation") window.MoabRotation?.interrupt?.();
+    const held = source === "rotation";
+    if (!held) closePin();
     const mine = ++pinEpoch;
+    const generation = held ? window.MoabRotation?.generation?.() : 0;
+    const current = () => mine === pinEpoch && (!held || Boolean(window.MoabRotation?.playing?.(generation)));
+    return { held, current };
+  }
+
+  function ensureKioskStage() {
+    const stage = pinnedResult.querySelector(".board-stage");
+    if (stage) return stage;
+    const canvas = pinnedResult.querySelector(".board-view");
+    if (!canvas) return null;
+    mountStage(canvas, { kiosk: true });
+    return pinnedResult.querySelector(".board-stage");
+  }
+
+  async function openPin(id, title, source) {
+    const open = beginOpen(source);
     const heading = el("h2", "", title.trim());
     const canvas = el("div", "board-view");
-    pinnedResult.append(heading, canvas);
-    pinnedResult.dataset.pin = id;
-    $("pinned-views").querySelector(`.view[data-key="${id}"] .view-label`)?.setAttribute("aria-current", "true");
-    pinnedResult.hidden = false;
-    window.MoabPins.share(id, heading);
-    canvas.textContent = "Opening…";
+    const show = () => {
+      pinnedResult.append(heading, canvas);
+      pinnedResult.dataset.pin = id;
+      $("pinned-views").querySelector(`.view[data-key="${id}"] .view-label`)?.setAttribute("aria-current", "true");
+      pinnedResult.hidden = false;
+      window.MoabPins.share(id, heading);
+    };
+    if (!open.held) {
+      show();
+      canvas.textContent = "Opening…";
+    }
     try {
       const zone = encodeURIComponent(localZone());
       const response = await fetch(`${form.dataset.pins}/${id}${zone ? `?timezone=${zone}` : ""}`);
-      if (mine !== pinEpoch) return;
+      if (!open.current()) return null;
       if (response.status === 404) {
+        if (open.held) return false;
         canvas.textContent = "That pinned answer is not available to your role.";
-        return;
+        return false;
       }
       const payload = await response.json();
-      if (mine !== pinEpoch) return;
+      if (!open.current()) return null;
       if (!response.ok) {
         if (payload.state && payload.state !== "unavailable") window.MoabPins.mark(id, payload.state);
+        if (open.held) return false;
         canvas.textContent = "";
         draw(canvas, { outcome: "unavailable" });
-        return;
+        return false;
+      }
+      if (!open.current()) return null;
+      if (open.held) {
+        closePin({ keepEpoch: true });
+        show();
       }
       window.MoabPins.mark(id, "ok");
       canvas.textContent = "";
       if (payload.shape === "board" && !payload.board) mountStage(canvas, { kiosk: true });
       draw(canvas, payload);
       if (window.MoabTemplates) window.MoabTemplates.offer(payload, pinnedResult, { pin: id });
+      return true;
     } catch {
-      if (mine === pinEpoch) {
-        canvas.textContent = "";
-        draw(canvas, { outcome: "unavailable" });
-      }
+      if (!open.current()) return null;
+      if (open.held) return false;
+      canvas.textContent = "";
+      draw(canvas, { outcome: "unavailable" });
+      return false;
     }
   }
 
@@ -664,6 +702,7 @@
 
   // Erase clears the conversation and its board state while keeping the selected sources.
   function clear() {
+    window.MoabRotation?.interrupt?.();
     const binding = onBoard?.binding;
     closePin();
     const clearedEpoch = ++epoch;
@@ -687,44 +726,57 @@
     }
   }
 
-  async function openTemplate(id, title) {
-    closePin();
-    const mine = ++pinEpoch;
+  async function openTemplate(id, title, source) {
+    const open = beginOpen(source);
     const heading = el("h2", "", title.trim());
     const canvas = el("div", "board-view");
-    pinnedResult.append(heading, canvas);
-    pinnedResult.dataset.template = id;
-    const current = document.querySelector(`#template-views .view[data-key="${id}"] .view-label`);
-    if (current) current.setAttribute("aria-current", "true");
-    pinnedResult.hidden = false;
-    canvas.textContent = "Opening…";
+    const show = () => {
+      pinnedResult.append(heading, canvas);
+      pinnedResult.dataset.template = id;
+      const current = document.querySelector(`#template-views .view[data-key="${id}"] .view-label`);
+      if (current) current.setAttribute("aria-current", "true");
+      pinnedResult.hidden = false;
+    };
+    if (!open.held) {
+      show();
+      canvas.textContent = "Opening…";
+    }
     try {
       const response = await fetch(`${form.dataset.templates}/${id}`);
-      if (mine !== pinEpoch) return;
+      if (!open.current()) return null;
       if (response.status === 404) {
+        if (open.held) return false;
         canvas.textContent = "That template is not available to you.";
-        return;
+        return false;
       }
       const payload = await response.json();
-      if (mine !== pinEpoch) return;
+      if (!open.current()) return null;
       if (!response.ok) {
+        if (open.held) return false;
         canvas.textContent = payload.error || "That template could not be opened.";
-        return;
+        return false;
+      }
+      if (!open.current()) return null;
+      if (open.held) {
+        closePin({ keepEpoch: true });
+        show();
       }
       canvas.textContent = "";
       if (payload.shape === "board" && !payload.board) mountStage(canvas, { kiosk: true });
       draw(canvas, payload);
       if (window.MoabPins) window.MoabPins.offer(payload, pinnedResult);
       if (window.MoabTemplates) window.MoabTemplates.offer(payload, pinnedResult, { template: id });
+      return true;
     } catch {
-      if (mine === pinEpoch) {
-        canvas.textContent = "";
-        draw(canvas, { outcome: "unavailable" });
-      }
+      if (!open.current()) return null;
+      if (open.held) return false;
+      canvas.textContent = "";
+      draw(canvas, { outcome: "unavailable" });
+      return false;
     }
   }
 
-  window.MoabShell = { openPin, closePin, openTemplate, say, interaction };
+  window.MoabShell = { openPin, closePin, openTemplate, ensureKioskStage, say, interaction };
   if (!form) return;
 
   // One write for every context change (scope card, cycling, dismiss). The first paint does not post:

@@ -17,6 +17,9 @@
   </div>
 
   <div class="dock" id="dock">
+    <div id="rotation-player" class="rotation-player" data-url="{% url 'moab_settings:preferences' %}"{% if not rotation.pins and not rotation.templates %} hidden{% endif %}>
+      <button type="button" class="shell-ghost" id="rotation-toggle">Play</button>
+    </div>
 
     <div id="status" class="status" role="status"></div>
     <div class="ask-row">
@@ -38,6 +41,11 @@
   {% url 'moab_settings:preferences' as preferences_url %}
   {% include "core/switch.html" with id="smart-board" label="Smart Board" checked=smart_board_enabled url=preferences_url only %}
   <p id="smart-board-status" role="status" hidden></p>
+  <div class="rotation-setting">
+    <label for="rotation-seconds">Rotation interval</label>
+    <input id="rotation-seconds" type="number" inputmode="numeric" min="1" max="3600" step="1" value="{{ rotation.seconds }}" data-last="{{ rotation.seconds }}" aria-describedby="rotation-seconds-unit">
+    <span id="rotation-seconds-unit">seconds</span>
+  </div>
   <div id="scope-options">
   {% if can_edit_smart_board %}
   <button type="button" class="shell-ghost" id="edit-smart-board" aria-controls="smart-board-policy"
@@ -76,7 +84,7 @@
 <details class="scope-section" id="scope-pins">
   {% include "shell/_scope_summary.html" with id="pinned-views-label" label="Pinned Views" only %}
   <div id="pinned-views" class="selector-views" role="group" aria-labelledby="pinned-views-label">
-    {% for v in pins %}{% include "shell/_view_card.html" %}{% endfor %}
+    {% for v in pins %}{% include "shell/_view_card.html" with v=v rotation_kind=v.rotation_kind %}{% endfor %}
     {% include "core/empty_state.html" with id="views-empty" hidden=pins icon="dashboard" heading="No saved views" body="Pin a view from an Analytics board to find it here." only %}
     <template id="pin-card-template">{% include "shell/_view_card.html" with v=None only %}</template>
   </div>
@@ -87,7 +95,7 @@
   {% include "shell/_template_save.html" with nodes=template_nodes only %}
   {% endif %}
   <div id="template-views" class="selector-views" role="group" aria-labelledby="templates-label">
-    {% for v in templates %}{% include "shell/_view_card.html" with v=v only %}{% endfor %}
+    {% for v in templates %}{% include "shell/_view_card.html" with v=v rotation_kind=v.rotation_kind only %}{% endfor %}
     {% if can_author_templates %}
     {% include "core/empty_state.html" with id="templates-empty" hidden=templates icon="dashboard" heading="No templates" body="Save a board as a template to share its layout." only %}
     {% else %}
@@ -116,6 +124,7 @@
     </section>
   </dialog>
 
+{{ rotation|json_script:"rotation-state" }}
 {{ query_history|json_script:"query-history" }}
 {{ selected_context|json_script:"selected-context" }}
 {{ templates|json_script:"dashboard-templates" }}
@@ -129,6 +138,7 @@
 <script src="{% static 'shell/board-view.js' %}" defer></script>
 <script src="{% static 'shell/training.js' %}" defer></script>
 <script src="{% static 'shell/shell.js' %}" defer></script>
+<script src="{% static 'shell/rotation.js' %}" defer></script>
 <template id="answer-feedback">
   <div class="response-actions">
     <div class="feedback">

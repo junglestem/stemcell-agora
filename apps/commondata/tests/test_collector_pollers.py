@@ -1,10 +1,12 @@
 import json
 import logging
 import tempfile
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from io import StringIO
-from unittest.mock import patch
+from unittest.mock import Mock, patch
+
+import requests
 
 from django.test import SimpleTestCase
 
@@ -1622,6 +1624,33 @@ class UniFiTests(SimpleTestCase):
 
 
 class WebsitesTests(SimpleTestCase):
+    def test_stages_timeout_evidence_and_preserves_confirmed_outages(self):
+        response = Mock(status_code=200, elapsed=timedelta(milliseconds=150), text="<html></html>", content=b"<html></html>")
+        for http_error, tls_error, expected, failing_level, attempts in (
+            (None, TimeoutError, "up", None, 1),
+            (requests.ConnectTimeout, TimeoutError, "unknown", None, 2),
+            (requests.ConnectTimeout, ConnectionRefusedError, "down", "tls", 2),
+            (requests.ConnectionError, TimeoutError, "down", "http", 2),
+        ):
+            with (
+                self.subTest(http_error=http_error, tls_error=tls_error),
+                patch.object(websites, "SITES", websites.SITES[:1]),
+                patch.object(websites.RealProber, "dns", return_value={"state": "up"}),
+                patch.object(websites.socket, "create_connection"),
+                patch.object(websites.ssl, "create_default_context") as context,
+                patch("requests.get", return_value=response, side_effect=http_error) as get,
+            ):
+                handshake = context.return_value.wrap_socket
+                handshake.side_effect = tls_error
+                outcome, _ = run(websites.poll, {}, {}, lambda *args: None)
+                records = {record.dataset: record for record in outcome.records}
+                self.assertFalse(outcome.failed)
+                self.assertEqual(get.call_count, attempts)
+                self.assertEqual(handshake.call_count, attempts)
+                self.assertEqual(records["tls"].payload["state"], "unknown" if tls_error is TimeoutError else "down")
+                self.assertEqual(records["verdict"].payload["state"], expected)
+                self.assertEqual(records["verdict"].payload["failing_level"], failing_level)
+
     def test_retries_a_down_level_once_and_stages_the_final_observation(self):
         calls = []
 

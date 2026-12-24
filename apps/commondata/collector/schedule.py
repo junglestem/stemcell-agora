@@ -32,14 +32,13 @@ from apps.commondata.collector.pollers.qbo_auth import CLIENT_ENV, KEY_ENV
 from apps.commondata.collector.project import guard, guard_text, secret_values
 from apps.commondata.collector.stage import Outcome, Record, stage_records
 
-# Serializes a deadline rebase with a poll that is finishing. Dispatch's overlap
-# lock is 118102 and is taken first; this one is taken while that row lock is held.
+# Planning and deadline writes use short transactions. The row lock protects
+# schedule changes, while a per-integration session lock protects the read and
+# settlement after the mark commits.
+DISPATCH_LOCK = 118102
 CLOCK_LOCK = 118103
-
-# The dispatch connection is one session. Cohort threads borrow it for the start
-# database work. The enclosing transaction carries the keeper locks through
-# invocation while the network reads overlap.
-_CONNECTION_GATE = threading.Lock()
+POLL_LOCK_NAMESPACE = 118104
+HOUSEKEEP_LOCK = 118105
 
 LOAD = """
     SELECT i.integration_key, i.enabled, i.cadence_seconds, i.timeout_seconds, i.credential_env, i.settings,
@@ -79,6 +78,28 @@ def _as_utc(moment):
     if moment.tzinfo is None:
         return moment.replace(tzinfo=timezone.utc)
     return moment.astimezone(timezone.utc)
+
+
+def running_integrations(cursor):
+    """Integration keys whose network read or settlement still owns its session lock."""
+    cursor.execute("""
+        SELECT i.integration_key
+        FROM public.collector_integration i
+        JOIN pg_locks l ON l.locktype = 'advisory' AND l.granted
+          AND l.database = (SELECT oid FROM pg_database WHERE datname = current_database())
+          AND l.classid = %s AND l.objsubid = 2
+          AND l.objid::bigint = (hashtext(i.integration_key)::bigint & 4294967295)
+    """, (POLL_LOCK_NAMESPACE,))
+    return {row[0] for row in cursor.fetchall()}
+
+
+def _poll_lock(connection, key, *, release=False):
+    with connection.cursor() as cursor:
+        if release:
+            cursor.execute("SELECT pg_advisory_unlock(%s, hashtext(%s))", (POLL_LOCK_NAMESPACE, key))
+        else:
+            cursor.execute("SELECT pg_try_advisory_lock(%s, hashtext(%s))", (POLL_LOCK_NAMESPACE, key))
+        return cursor.fetchone()[0]
 
 
 def _clock_lock(cursor):
@@ -197,8 +218,12 @@ def defer_missed_auto(connection, moment, only_keys=None):
               AND s.due_at < %s
               AND coalesce(s.partial_retries, 0) = 0
         """, (moment,))
+        deadlines = cursor.fetchall()
+        running = running_integrations(cursor)
         missed = []
-        for key, due in cursor.fetchall():
+        for key, due in deadlines:
+            if key in running:
+                continue
             if only_keys is not None and key not in only_keys:
                 continue
             due = _as_utc(due).replace(microsecond=0)
@@ -353,21 +378,29 @@ def _near_beat(moment, beat):
 
 def housekeep(connection, now, log=None):
     """Refresh capture stats and reconcile integration health. A poll is not required."""
-    # Snapshot only. capture_mode is not read, so this does not change what a poll writes.
+    # Multiple wakes can finish together. Serialize the shared snapshot and
+    # health-event writes without taking the planner's lock.
+    with connection.cursor() as cursor:
+        cursor.execute("SELECT pg_try_advisory_lock(%s)", (HOUSEKEEP_LOCK,))
+        if not cursor.fetchone()[0]:
+            return
     try:
-        refresh_capture_stats(connection, now)
-    except Exception as exc:
-        if log:
-            log(f"collector capture stats failed {type(exc).__name__}")
-    try:
-        reconcile_integration_health(connection, now)
-    except Exception as exc:
-        # A bookkeeping failure must not drop the rest of the tick. Tests pass no log
-        # and see the traceback; the worker logs the type and tries again next wake.
-        if log:
+        try:
+            refresh_capture_stats(connection, now)
+        except Exception as exc:
+            if log:
+                log(f"collector capture stats failed {type(exc).__name__}")
+        try:
+            with connection.cursor() as cursor:
+                running = running_integrations(cursor)
+            reconcile_integration_health(connection, now, running=running)
+        except Exception as exc:
+            if not log:
+                raise
             log(f"collector health events failed {type(exc).__name__}")
-        else:
-            raise
+    finally:
+        with connection.cursor() as cursor:
+            cursor.execute("SELECT pg_advisory_unlock(%s)", (HOUSEKEEP_LOCK,))
 
 
 def cycle(connection, *, now, environ, registry, transport=None, sleep=None, prober=None, log=None, clock=None, completed=None, wall=None, warmed=None):
@@ -377,13 +410,10 @@ def cycle(connection, *, now, environ, registry, transport=None, sleep=None, pro
     The poller's clock is the keeper's mark. Automatic rows that share a mark
     are started together on it. The load can leave that mark's five-second
     window. Those rows are then deferred to the next beat instead of being
-    started on the later read. A slow
-    poll does not move the next of those starts off the mark. Each entry binds
-    its call, then the start decision reloads the row under the row and clock
-    locks and stages the start. The invocation then asks the keeper and checks
-    the server floor before making the call. Only an entry that has left
-    the window is deferred. A manual pin and a partial retry start after the
-    cohort, at their own mark. ``warmed`` is credentials already resolved for
+    started on the later read. Each entry binds its call, claims the integration,
+    and commits its keeper decision before doing the network read. Only an
+    entry that has left the window is deferred. A manual pin and a partial retry
+    start after the cohort, at their own mark. ``warmed`` is credentials already resolved for
     this wake.
     """
     # The ask is the moment the worker brought to this call. Reading the wall
@@ -394,9 +424,10 @@ def cycle(connection, *, now, environ, registry, transport=None, sleep=None, pro
         cursor.execute(LOAD + " ORDER BY i.integration_key")
         rows = cursor.fetchall()
         beat = read_beat(cursor)
+        running = running_integrations(cursor)
     due = []
     for raw in rows:
-        if not raw[1]:
+        if not raw[1] or raw[0] in running:
             continue
         row = _integration(raw)
         row["beat"] = beat
@@ -414,6 +445,9 @@ def cycle(connection, *, now, environ, registry, transport=None, sleep=None, pro
             order.append(row["mark"])
         groups[row["mark"]].append(row)
     missed = False
+    # Cohort threads share this session for short writes. Independent wakes use
+    # their own connections and gates.
+    gate = threading.Lock()
     for mark in order:
         members = groups[mark]
         cohort = [row for row in members if _on_auto_mark(row, mark)]
@@ -425,7 +459,7 @@ def cycle(connection, *, now, environ, registry, transport=None, sleep=None, pro
                 if _attempt_together(
                     connection, cohort, now=mark, environ=environ, registry=registry,
                     transport=transport, sleep=sleep, prober=prober, log=log, clock=clock,
-                    completed=completed, wall=wall, warmed=warmed,
+                    completed=completed, wall=wall, warmed=warmed, gate=gate,
                 ) == "missed":
                     missed = True
             except Exception as exc:
@@ -438,7 +472,7 @@ def cycle(connection, *, now, environ, registry, transport=None, sleep=None, pro
                 if _attempt(
                     connection, row, now=mark, environ=environ, registry=registry,
                     transport=transport, sleep=sleep, prober=prober, log=log, clock=clock,
-                    completed=completed, wall=wall, warmed=warmed,
+                    completed=completed, wall=wall, warmed=warmed, gate=gate,
                 ) == "missed":
                     missed = True
             except Exception as exc:
@@ -448,7 +482,7 @@ def cycle(connection, *, now, environ, registry, transport=None, sleep=None, pro
         # Inside the window this would no-op. The wall clock has left it, so the
         # next boundary is the one stored.
         defer_missed_auto(connection, wall() if wall is not None else ask_at)
-    housekeep(connection, now, log)
+    housekeep(connection, _as_utc(wall()) if wall is not None else now, log)
     # The bakeoff does not run here. This process has no composer settings, no
     # moab_ro login, and its owner reads sit on the dummy default database.
     # The deployed web process runs the queued tune on the web database layout.
@@ -526,11 +560,11 @@ def _secrets(credentials, runtime):
     return list(dict.fromkeys(values))
 
 
-def _attempt(connection, row, *, now, environ, registry, transport, sleep, prober, log, clock, completed, wall=None, warmed=None, started=None):
+def _attempt(connection, row, *, now, environ, registry, transport, sleep, prober, log, clock, completed, gate, wall=None, warmed=None, started=None):
     ctx = _open_poll(
         connection, row, now=now, environ=environ, registry=registry, transport=transport,
         sleep=sleep, prober=prober, log=log, clock=clock, completed=completed, wall=wall,
-        warmed=warmed, started=started,
+        warmed=warmed, started=started, gate=gate,
     )
     if ctx == "missed":
         return "missed"
@@ -540,25 +574,11 @@ def _attempt(connection, row, *, now, environ, registry, transport, sleep, probe
     return "missed" if result == "missed" else None
 
 
-class _MissedEntry:
-    """An invocation that found the boundary second already gone. Not a poll result."""
-
-
-class _HeldPoll:
-    """The prepared invocation was refused."""
-
-
-_MISSED_ENTRY = _MissedEntry()
-_HELD = _HeldPoll()
-
-
 def _attempt_together(connection, rows, **kwargs):
-    """Start every poll still on the cut, then record each result.
+    """Start every poll still on the cut and settle each as it finishes.
 
     QuickBooks runs on the caller's thread. The network reads overlap. Each entry
-    reads the clock and starts, or is deferred, as one step. A member that misses
-    the cut does not cancel a member that is still on it. Each run stores its own
-    invocation. Recording stays on this thread, in key order.
+    checks the clock and spends its own mark before entering the poll.
     """
     log = kwargs.get("log")
     wall = kwargs.get("wall")
@@ -577,83 +597,71 @@ def _attempt_together(connection, rows, **kwargs):
             missed_keys.append(row["key"])
         elif ctx is not None:
             prepared.append(ctx)
-    # A single transaction keeps each row and the keeper clock locked through
-    # invocation. The gate only serializes use of its database connection.
     parallel = MAX_WORKERS - int(any(ctx["row"]["key"] == "quickbooks" for ctx in prepared))
     threads = []
-    with transaction.atomic(using=connection.alias):
-        try:
-            for ctx in prepared:
-                if ctx["row"]["key"] == "quickbooks":
-                    _stash_read(ctx, results)
-                    continue
-                if len(threads) == parallel:
-                    threads.pop(0).join()
-                thread = threading.Thread(
-                    target=_stash_read, args=(ctx, results), name=f"collector-{ctx['row']['key']}",
-                )
-                thread.start()
-                threads.append(thread)
-        finally:
-            for thread in threads:
-                thread.join()
+    try:
         for ctx in prepared:
-            key = ctx["row"]["key"]
-            if key not in results:
-                results[key] = (_HELD, None, None)
-                if ctx.get("invoked"):
-                    results[key] = (None, RuntimeError("collector poll did not return"), ctx["started"])
-            _settle_start(ctx, results[key])
-    ran = False
-    for ctx in sorted(prepared, key=lambda item: item["row"]["key"]):
-        key = ctx["row"]["key"]
-        read = results[key]
-        if read[0] is _MISSED_ENTRY:
-            missed_keys.append(key)
-            continue
-        if read[0] is _HELD:
-            continue
-        # The poll was entered. A later recording failure must not defer this member.
-        ran = True
-        try:
-            _close_poll(ctx, *read)
-        except Exception as exc:
-            if log:
-                log(f"collector {key} failed {type(exc).__name__}")
+            if ctx["row"]["key"] == "quickbooks":
+                _stash_read(ctx, results)
+                continue
+            if len(threads) == parallel:
+                threads.pop(0).join()
+            thread = threading.Thread(
+                target=_stash_read, args=(ctx, results), name=f"collector-{ctx['row']['key']}",
+            )
+            thread.start()
+            threads.append(thread)
+    finally:
+        for thread in threads:
+            thread.join()
+    missed_keys.extend(key for key, result in results.items() if result == "missed")
     if missed_keys:
-        # Only these members. A sibling that already ran keeps the deadline it stored.
         defer_missed_auto(connection, wall() if wall is not None else now, only_keys=set(missed_keys))
-    if missed_keys and not ran:
-        return "missed"
-    return None
+    return "missed" if missed_keys and "ran" not in results.values() else None
 
 
 def _finish_entry(ctx):
-    """Invoke one prepared poll on this thread."""
+    """Spend the mark in a short transaction and settle under the per-key lock."""
+    connection = ctx["connection"]
+    key = ctx["row"]["key"]
+    borrowed = _borrow_dispatch_connection(connection)
+    locked = False
     try:
-        with transaction.atomic(using=ctx["connection"].alias):
-            read = _read_poll(ctx)
-            _settle_start(ctx, read)
+        with _poll_connection(ctx) as poll_connection:
+            invoke = _bound_poll(ctx, poll_connection)
+            mark = ctx["row"].get("mark") or ctx["now"]
+            with ctx["gate"]:
+                locked = _poll_lock(connection, key)
+                if not locked:
+                    return None
+                with _planning_lock(connection):
+                    decision = _claim_entry(ctx, mark)
+                if decision != "ran":
+                    return decision
+                if key == "quickbooks" and poll_connection is connection:
+                    read = _run_entry(ctx, invoke)
+                else:
+                    read = None
+            if read is None:
+                read = _run_entry(ctx, invoke)
+            with ctx["gate"]:
+                _close_poll(ctx, *read)
+            return "ran"
     except Exception as exc:
-        log = ctx["log"]
-        if log:
-            log(f"collector {ctx['row']['key']} failed {type(exc).__name__}")
+        if ctx["log"]:
+            ctx["log"](f"collector {key} failed {type(exc).__name__}")
         return None
-    if read[0] is _MISSED_ENTRY:
-        return "missed"
-    if read[0] is _HELD:
-        return None
-    try:
-        _close_poll(ctx, *read)
-    except Exception as exc:
-        log = ctx["log"]
-        if log:
-            log(f"collector {ctx['row']['key']} failed {type(exc).__name__}")
-    return None
+    finally:
+        try:
+            if locked:
+                with ctx["gate"]:
+                    _poll_lock(connection, key, release=True)
+        finally:
+            _return_dispatch_connection(connection, borrowed)
 
 
 def _stash_read(ctx, results):
-    results[ctx["row"]["key"]] = _read_poll(ctx)
+    results[ctx["row"]["key"]] = _finish_entry(ctx)
 
 
 def warm_boundary(connection, target, environ, warmed, wall=None):
@@ -707,16 +715,6 @@ def _cached_credentials(connection, row, environ, warmed):
     return result
 
 
-def _drop_run(connection, run_id):
-    """Remove a run that never started. A finished run stays for its own record."""
-    with transaction.atomic(using=connection.alias):
-        with connection.cursor() as cursor:
-            cursor.execute(
-                "DELETE FROM public.collector_run WHERE id = %s AND finished_at IS NULL",
-                (run_id,),
-            )
-
-
 def _insert_run(connection, key, started):
     with transaction.atomic(using=connection.alias):
         with connection.cursor() as cursor:
@@ -727,19 +725,22 @@ def _insert_run(connection, key, started):
             return cursor.fetchone()[0]
 
 
-def _open_poll(connection, row, *, now, environ, registry, transport, sleep, prober, log, clock, completed, wall, warmed=None, started=None):
+def _open_poll(connection, row, *, now, environ, registry, transport, sleep, prober, log, clock, completed, wall, gate, warmed=None, started=None):
     """Resolve credentials for one opened poll. ``None`` means it will not be called.
 
     ``"missed"`` means the boundary's second was left before preparation finished.
     A poll that can still be called does not record its mark here. The invocation
     records that mark, after signature binding. ``now`` stays the scheduled cut.
     """
-    with _CONNECTION_GATE:
-        return _open_prepared(
+    with gate:
+        ctx = _open_prepared(
             connection, row, now=now, environ=environ, registry=registry, transport=transport,
             sleep=sleep, prober=prober, log=log, clock=clock, completed=completed, wall=wall,
             warmed=warmed, started=started,
         )
+    if isinstance(ctx, dict):
+        ctx["gate"] = gate
+    return ctx
 
 
 def _open_prepared(connection, row, *, now, environ, registry, transport, sleep, prober, log, clock, completed, wall, warmed=None, started=None):
@@ -757,7 +758,7 @@ def _open_prepared(connection, row, *, now, environ, registry, transport, sleep,
             credentials = payload
         else:
             cred_error = (kind, payload)
-    with transaction.atomic(using=connection.alias):
+    with _planning_lock(connection), transaction.atomic(using=connection.alias):
         with connection.cursor() as cursor:
             _lock_row(cursor, key)
             _clock_lock(cursor)
@@ -847,9 +848,8 @@ def _record_mark(connection, row, key, mark):
 def _real_connection(connection):
     """The wrapper behind ``django.db.connection``.
 
-    Call this on the dispatch thread. The test handle is a proxy, and reading
-    that proxy on a cohort thread opens a second session. That session then
-    waits on the clock lock the dispatch transaction already holds.
+    Resolve the thread-local proxy on the dispatch thread so cohort writes use
+    the dispatch session, including when the caller has an open transaction.
     """
     return connections[connection.alias]
 
@@ -878,42 +878,68 @@ def _return_dispatch_connection(connection, borrowed):
     connection.dec_thread_sharing()
 
 
-def _prepare_start(ctx, mark):
-    """Stage the start under keeper locks owned by the enclosing transaction."""
+@contextmanager
+def _planning_lock(connection):
+    with connection.cursor() as cursor:
+        cursor.execute("SELECT pg_advisory_lock(%s)", (DISPATCH_LOCK,))
+    try:
+        yield
+    finally:
+        with connection.cursor() as cursor:
+            cursor.execute("SELECT pg_advisory_unlock(%s)", (DISPATCH_LOCK,))
+
+
+def _claim_entry(ctx, mark):
+    """Recheck the keeper after binding and commit the mark before the network read."""
     connection = ctx["connection"]
     row = ctx["row"]
     key = row["key"]
-    borrowed = _borrow_dispatch_connection(connection)
+    wall = ctx["wall"]
     try:
-        with transaction.atomic(using=connection.alias):
-            with connection.cursor() as cursor:
-                # Another member of this cohort may already own the clock
-                # lock. Do not wait for a sidecar holding this row and waiting
-                # for that clock.
-                _lock_row(cursor, key, nowait=True)
-                _clock_lock(cursor)
-                cursor.execute(LOAD_ONE, (key,))
-                raw = cursor.fetchone()
-                if raw is None or not raw[1]:
-                    transaction.set_rollback(True, using=connection.alias)
-                    return None
-                current = _integration(raw)
-                current["beat"] = read_beat(cursor)
-                current["partial"] = _row_partial(current)
-            if not _same_row(current, row):
-                transaction.set_rollback(True, using=connection.alias)
+        with transaction.atomic(using=connection.alias), connection.cursor() as cursor:
+            # Take the row before the clock, matching owner changes.
+            _lock_row(cursor, key, nowait=True)
+            _clock_lock(cursor)
+            cursor.execute(LOAD_ONE, (key,))
+            raw = cursor.fetchone()
+            if raw is None or not raw[1]:
                 return None
+            current = _integration(raw)
+            current["beat"] = read_beat(cursor)
+            current["partial"] = _row_partial(current)
+            if not _same_row(current, row):
+                return None
+
             run_id = _insert_run(connection, key, ctx["started"])
             _record_mark(connection, current.copy(), key, mark)
-        ctx["run_id"] = run_id
-        ctx["before_start"] = current
-        return current
+            moment = _as_utc(wall()) if wall is not None else _as_utc(ctx["started"])
+            floor = current["due_at"] if _server_wait(current) else None
+            yes, _, current_mark = _consult(current, moment)
+            within_window = abs((moment - _as_utc(mark)).total_seconds()) <= TOLERANCE
+            if yes and current_mark == mark and within_window and (floor is None or moment >= _as_utc(floor)):
+                cursor.execute("UPDATE public.collector_run SET started_at = %s WHERE id = %s", (moment, run_id))
+                ctx["run_id"] = run_id
+                ctx["started"] = moment
+                if row["due_at"] is None and _on_auto_mark(row, mark):
+                    row["due_at"] = mark
+                return "ran"
+            transaction.set_rollback(True, using=connection.alias)
     except OperationalError as exc:
         if getattr(exc.__cause__, "sqlstate", None) != "55P03":
             raise
         return None
-    finally:
-        _return_dispatch_connection(connection, borrowed)
+    if _on_auto_mark(current, mark) and moment > mark + timedelta(seconds=TOLERANCE):
+        _arm_refused(connection, row, moment)
+        return "missed"
+    return None
+
+
+def _run_entry(ctx, invoke):
+    try:
+        outcome = invoke()
+    except Exception as exc:
+        return None, exc, _closed(ctx["started"], ctx["wall"])
+    return outcome, None, _closed(ctx["started"], ctx["wall"])
 
 
 @contextmanager
@@ -923,8 +949,8 @@ def _poll_connection(ctx):
     if ctx["row"]["key"] != "quickbooks" or ctx["caller_atomic"]:
         yield connection
         return
-    # The caller's transaction owns the scheduler locks. Token refresh must
-    # still commit before QuickBooks reads the data API.
+    # Token refresh must commit before QuickBooks reads the data API, and its
+    # network path can use the database while cohort writes use dispatch's session.
     poll_connection = connection.copy(alias="collector_qbo_poll")
     connections[poll_connection.alias] = poll_connection
     try:
@@ -934,74 +960,6 @@ def _poll_connection(ctx):
             poll_connection.close()
         finally:
             del connections[poll_connection.alias]
-
-
-def _read_poll(ctx):
-    """Bind the callable and complete the provisional database writes first."""
-    try:
-        with _poll_connection(ctx) as poll_connection:
-            invoke = _bound_poll(ctx, poll_connection)
-            mark = ctx["row"].get("mark") or ctx["now"]
-            with _CONNECTION_GATE:
-                current = _prepare_start(ctx, mark)
-                if current is None:
-                    return _HELD, None, None
-                if current["key"] == "quickbooks" and poll_connection is ctx["connection"]:
-                    return _invoke_poll(ctx, invoke, current, mark)
-            return _invoke_poll(ctx, invoke, current, mark)
-    except Exception as exc:
-        if ctx.get("invoked"):
-            return None, exc, ctx["started"]
-        if ctx["log"]:
-            ctx["log"](f"collector {ctx['row']['key']} failed {type(exc).__name__}")
-        return _HELD, None, None
-
-
-def _invoke_poll(ctx, invoke, current, mark):
-    """Check and call together while the transaction still holds the keeper locks."""
-    wall = ctx["wall"]
-    moment = _as_utc(wall()) if wall is not None else _as_utc(ctx["started"])
-    floor = current["due_at"] if _server_wait(current) else None
-    yes, _, current_mark = _consult(current, moment)
-    within_window = abs((moment - _as_utc(mark)).total_seconds()) <= TOLERANCE
-    if yes and current_mark == mark and within_window and (floor is None or moment >= _as_utc(floor)):
-        ctx["started"] = moment
-        ctx["invoked"] = True
-        try:
-            outcome = invoke()
-        except Exception as exc:
-            return None, exc, _closed(moment, wall)
-        return outcome, None, _closed(moment, wall)
-    if _on_auto_mark(current, mark) and moment > _as_utc(mark) + timedelta(seconds=TOLERANCE):
-        return _MISSED_ENTRY, None, moment
-    return _HELD, None, None
-
-
-def _settle_start(ctx, read):
-    """Discard a refused provisional start before releasing the keeper locks."""
-    run_id = ctx.get("run_id")
-    if run_id is None:
-        return
-    row = ctx["row"]
-    mark = row.get("mark") or ctx["now"]
-    if read[0] is not _MISSED_ENTRY and read[0] is not _HELD:
-        _stamp_start(ctx)
-        if row["due_at"] is None and _on_auto_mark(row, mark):
-            row["due_at"] = mark
-        return
-    connection = ctx["connection"]
-    current = ctx["before_start"]
-    _drop_run(connection, run_id)
-    with connection.cursor() as cursor:
-        if current["has_state"]:
-            cursor.execute("""
-                UPDATE public.collector_state SET last_fire_mark = %s, due_at = %s
-                WHERE integration_key = %s
-            """, (current["last_fire_mark"], current["due_at"], row["key"]))
-        else:
-            cursor.execute("DELETE FROM public.collector_state WHERE integration_key = %s", (row["key"],))
-    if read[0] is _MISSED_ENTRY:
-        _arm_refused(connection, row, read[2])
 
 
 def _arm_refused(connection, row, moment):
@@ -1041,7 +999,7 @@ def _bound_poll(ctx, poll_connection):
     """The poll callable with its signature already applied.
 
     Building this is preparation. Calling it does not inspect or filter again.
-    The start decision in ``_invoke_poll`` is the last step before the poll runs.
+    The start decision in ``_claim_entry`` is the last step before the poll runs.
     """
     row = ctx["row"]
     kwargs = {
@@ -1068,19 +1026,6 @@ def _bound_poll(ctx, poll_connection):
         return poll(credentials, settings, **kwargs)
 
     return invoke
-
-
-def _stamp_start(ctx):
-    """Store this entry's invocation. The insert may have used an earlier placeholder."""
-    started = ctx.get("started")
-    run_id = ctx.get("run_id")
-    if started is None or run_id is None:
-        return
-    with ctx["connection"].cursor() as cursor:
-        cursor.execute(
-            "UPDATE public.collector_run SET started_at = %s WHERE id = %s",
-            (started, run_id),
-        )
 
 
 def _close_poll(ctx, outcome, exc, finished):

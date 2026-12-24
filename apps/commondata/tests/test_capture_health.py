@@ -578,71 +578,35 @@ class DatasetCoverageTests(TestCase):
         with patch("apps.commondata.capture_health.utcnow", return_value=self.now + timedelta(seconds=2401)):
             self.assertEqual(_github()["badges"][0]["value"], "Broken")
 
-    def test_successful_polls_stay_connected_when_an_overrun_doubles_the_interval(self):
+    def test_health_uses_the_keeper_interval_after_a_missed_beat(self):
         start = snap_down(self.now, 300)
+        missed = start + timedelta(seconds=300)
         following = start + timedelta(seconds=600)
-        with connection.cursor() as cursor:
-            cursor.execute("UPDATE collector_integration SET enabled = (integration_key = 'github')")
-
-        connected = _badge("api", "API", "Connected", "positive")
-        wall = ElapsedClock(start, source=lambda: 0.0)
-        calls = []
-        skipped = []
-
-        def poll(credentials, settings, **kwargs):
-            calls.append(kwargs["now"])
-            if len(calls) == 1:
-                # Huey's next mark arrives while the first tick still owns the lock.
-                wall.advance(300)
-                other = connection.copy()
-                try:
-                    skipped.append(not dispatch_due(other, now=wall(), environ={}))
-                finally:
-                    other.close()
-                wall.advance(6)
-            return Outcome([
-                Record(dataset, "one", {"ok": True}, scope={"account": "junglestem"})
-                for dataset in github.DATASETS
-            ])
-
-        def dispatch_at(moment):
-            dispatch_due(
-                connection, now=moment, environ={}, wall=wall, pause=lambda seconds: None,
-                registry={"github": SimpleNamespace(poll=poll)},
-            )
-
-        dispatch_at(start)
-        self.assertEqual(skipped, [True])
-        self.assertEqual(calls, [start])
+        staged = start + timedelta(seconds=60)
+        self._stage("github", self._records(github.DATASETS), age=(self.now - staged).total_seconds())
         with connection.cursor() as cursor:
             cursor.execute("""
-                UPDATE facts_fact SET staged_at = %s
-                WHERE endpoint_id IN (SELECT id FROM facts_endpoint WHERE integration_key = 'github')
-            """, (start + timedelta(seconds=60),))
-        dispatch_at(wall())
-        with connection.cursor() as cursor:
-            cursor.execute("""
-                SELECT s.last_fire_mark, s.due_at, i.cadence_seconds
-                FROM collector_state s JOIN collector_integration i USING (integration_key)
-                WHERE integration_key = 'github'
-            """)
-            self.assertEqual(cursor.fetchone(), (start, following, 300))
+                INSERT INTO collector_state (integration_key, last_fire_mark, due_at, last_success_at)
+                VALUES ('github', %s, %s, %s)
+            """, (start, missed, start))
 
-        for elapsed in (306, 450, 599, 600, 661):
+        late = missed + timedelta(seconds=6)
+        dispatch_due(
+            connection, now=late, environ={},
+            wall=ElapsedClock(late, source=lambda: 0.0), pause=lambda seconds: None,
+            registry={},
+        )
+        with connection.cursor() as cursor:
+            cursor.execute("SELECT due_at FROM collector_state WHERE integration_key = 'github'")
+            self.assertEqual(cursor.fetchone()[0], following)
+
+        for elapsed in (306, 450, 599, 600, 661, 1260):
             with self.subTest(elapsed=elapsed), patch(
                 "apps.commondata.capture_health.utcnow", return_value=start + timedelta(seconds=elapsed),
             ):
-                self.assertEqual(_github()["badges"][0], connected)
-
-        wall = ElapsedClock(following, source=lambda: 0.0)
-        dispatch_at(following)
-        self.assertEqual(calls, [start, following])
-        with connection.cursor() as cursor:
-            cursor.execute("""
-                SELECT last_fire_mark, last_success_at, consecutive_failures
-                FROM collector_state WHERE integration_key = 'github'
-            """)
-            self.assertEqual(cursor.fetchone(), (following, following, 0))
+                self.assertEqual(_github()["badges"][0]["value"], "Connected")
+        with patch("apps.commondata.capture_health.utcnow", return_value=start + timedelta(seconds=1261)):
+            self.assertEqual(_github()["badges"][0]["value"], "Broken")
 
     def test_a_healthy_poll_stays_connected_across_the_minute_wake_and_breaks_when_a_cycle_is_missed(self):
         """GitHub's first wake is 12:00:00, on the beat, and stages at 12:00:01.

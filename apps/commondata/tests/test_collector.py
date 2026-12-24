@@ -3,6 +3,8 @@ import os
 import socket
 import subprocess
 import sys
+import threading
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 from io import StringIO
 from types import SimpleNamespace
@@ -13,7 +15,7 @@ from cryptography.fernet import Fernet
 from django.conf import settings
 from django.core.management import call_command
 from django.core.management.base import CommandError
-from django.db import connection
+from django.db import connection, connections
 from django.test import SimpleTestCase, TestCase
 
 from apps.commondata.capture_health import list_capture_health
@@ -21,6 +23,7 @@ from apps.commondata.collector.dispatch import DISPATCH_INTERVAL, LOCK_KEY, Elap
 from apps.commondata.collector.errors import NotConfigured, PollError
 from apps.commondata.collector.http import Response
 from apps.commondata.collector.pollers import godaddy, proxmox, quickbooks, render
+from apps.commondata.collector import schedule
 from apps.commondata.collector.schedule import cycle
 from apps.commondata.collector.stage import Outcome, Record
 from apps.commondata.dbroles import relation_grants
@@ -28,7 +31,7 @@ from apps.logs.models import LogEntry
 from apps.notifications.models import NotificationEvent
 from apps.commondata.management.commands.seed_collector_config import PRISM_ALERT_GROUPS, bind_scope
 from config.db_router import ModuleRouter
-from config.testkit import World
+from config.testkit import RealCommitTestCase, World
 
 
 class PrismBindingTests(SimpleTestCase):
@@ -1657,6 +1660,97 @@ def _settled_proxmox():
     return Outcome([Record(dataset, "pve", {"name": "pve"}) for dataset in proxmox.DATASETS])
 
 
+class ConcurrentDispatchTests(RealCommitTestCase):
+    def test_an_overrunning_poll_does_not_take_the_next_mark_from_its_peers(self):
+        call_command("seed_collector_config", org_node_id=World().north.pk, stdout=StringIO())
+        start = datetime(2026, 12, 16, 12, 0, tzinfo=timezone.utc)
+        next_mark = start + timedelta(seconds=300)
+        following = start + timedelta(seconds=600)
+        with connection.cursor() as cursor:
+            cursor.execute("""
+                UPDATE collector_integration SET enabled = (integration_key IN ('proxmox', 'render'))
+            """)
+
+        slow_started = threading.Event()
+        fast_settled = threading.Event()
+        release_slow = threading.Event()
+        first_wall = ElapsedClock(start, source=lambda: 0.0)
+        main_thread = threading.get_ident()
+        calls = {"proxmox": [], "render": []}
+
+        def slow(credentials, settings, **kwargs):
+            calls["proxmox"].append(kwargs["now"])
+            slow_started.set()
+            if not release_slow.wait(15):
+                raise AssertionError("the next wake did not complete while Proxmox was polling")
+            first_wall.advance(306)
+            return _settled_proxmox()
+
+        def fast(credentials, settings, **kwargs):
+            calls["render"].append(kwargs["now"])
+            return Outcome([
+                Record(render.SERVICE_DATASET, "srv", {"id": "srv"}),
+                Record(render.DEPLOY_DATASET, "dep", {"id": "dep"}),
+            ])
+
+        registry = {"proxmox": SimpleNamespace(poll=slow), "render": SimpleNamespace(poll=fast)}
+        poll_lock = schedule._poll_lock
+
+        def notify_fast_settlement(db, key, *, release=False):
+            result = poll_lock(db, key, release=release)
+            if key == "render" and release and threading.get_ident() != main_thread:
+                fast_settled.set()
+            return result
+
+        def first_wake():
+            try:
+                return dispatch_due(
+                    connections["default"], now=start, environ={}, wall=first_wall,
+                    pause=lambda seconds: None, registry=registry,
+                )
+            finally:
+                connections.close_all()
+
+        def wake_at(moment):
+            return dispatch_due(
+                connection, now=moment, environ={}, registry=registry,
+                wall=ElapsedClock(moment, source=lambda: 0.0), pause=lambda seconds: None,
+            )
+
+        with patch.object(schedule, "_poll_lock", side_effect=notify_fast_settlement):
+            with ThreadPoolExecutor(max_workers=1) as pool:
+                first = pool.submit(first_wake)
+                try:
+                    self.assertTrue(slow_started.wait(10))
+                    self.assertTrue(fast_settled.wait(10))
+                    self.assertFalse(first.done())
+                    with connection.cursor() as cursor:
+                        cursor.execute("""
+                            SELECT s.last_fire_mark, r.finished_at
+                            FROM collector_state s JOIN collector_run r USING (integration_key)
+                            WHERE s.integration_key = 'proxmox'
+                        """)
+                        self.assertEqual(cursor.fetchall(), [(start, None)])
+                    self.assertTrue(wake_at(next_mark))
+                    self.assertEqual(calls, {"proxmox": [start], "render": [start, next_mark]})
+                    self.assertFalse(wake_at(next_mark))
+                finally:
+                    release_slow.set()
+                self.assertTrue(first.result(timeout=10))
+
+        wake_at(next_mark + timedelta(seconds=6))
+        with connection.cursor() as cursor:
+            cursor.execute("""
+                SELECT integration_key, last_fire_mark, due_at
+                FROM collector_state WHERE integration_key IN ('proxmox', 'render')
+                ORDER BY integration_key
+            """)
+            self.assertEqual(cursor.fetchall(), [
+                ("proxmox", start, following),
+                ("render", next_mark, following),
+            ])
+
+
 class HealthGrantTests(SimpleTestCase):
     def test_the_collector_can_write_the_health_event_and_its_log_line(self):
         self.assertEqual(
@@ -1816,7 +1910,7 @@ class CollectorTests(SimpleTestCase):
                 patch.object(socket.socket, "connect", side_effect=AssertionError("unexpected dial-out")), \
                 patch.object(socket.socket, "connect_ex", side_effect=AssertionError("unexpected dial-out")):
             call_command("run_collector", stdout=output)
-        run_huey.assert_called_once_with("run_huey", workers=0, worker_type="thread")
+        run_huey.assert_called_once_with("run_huey", workers=2, worker_type="thread")
         polled.assert_not_called()
         self.assertEqual(cursor.execute.call_count, 2)
         self.assertEqual(runtime.close.call_count, 1)
@@ -1833,7 +1927,7 @@ class CollectorTests(SimpleTestCase):
             patch.object(settings, "HUEY", {"name": "agora-collector"}, create=True),
             patch(f"{self.command}.call_command") as run_huey,
         ):
-            for enabled, workers in ((3, 3), (18, 16)):
+            for enabled, workers in ((1, 2), (3, 3), (18, 16)):
                 with self.subTest(enabled=enabled):
                     cursor.fetchall.return_value = [(str(i), i < enabled) for i in range(20)]
                     run_huey.reset_mock()

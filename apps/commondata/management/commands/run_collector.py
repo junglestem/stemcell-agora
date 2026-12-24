@@ -32,7 +32,8 @@ class Command(BaseCommand):
             self.log(f"collector started with {enabled} enabled integrations")
         else:
             self.log(f"collector started with {len(integrations)} disabled integrations")
-        call_command("run_huey", workers=min(enabled, MAX_WORKERS), worker_type="thread")
+        # Keep a planner available when one integration is still on the network.
+        call_command("run_huey", workers=max(2, min(enabled, MAX_WORKERS)), worker_type="thread")
 
     def log(self, message):
         self.stdout.write(message)

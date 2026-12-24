@@ -1553,7 +1553,7 @@ class UniFiTests(SimpleTestCase):
             if url.endswith("/stat/health"):
                 return 500, {}, None
             if url.endswith("/api/self/sites"):
-                return 200, {"meta": {"rc": "ok"}, "data": [{"name": "default", "desc": "Home"}]}, None
+                return 200, {"meta": {"rc": "ok"}, "data": [{"_id": "site-id", "name": "default", "desc": "Home"}]}, None
             if url.endswith("/rest/account"):
                 return 200, {"meta": {"rc": "ok"}, "data": [{"_id": "acct", "name": "wifi", "password": "radius-password-value"}]}, None
             if url.endswith("/rest/radiusprofile"):
@@ -1564,6 +1564,10 @@ class UniFiTests(SimpleTestCase):
             "UNIFI_HOME_USERNAME": "admin", "UNIFI_HOME_PASSWORD": "pw",
         }, {"UNIFI_HOME_URL": "https://unifi.example.test"}, handler, target_scope={"site": "default"})
         self.assertFalse(outcome.failed)
+        site = next(record for record in outcome.records if record.dataset == "site" and record.state == "settled")
+        self.assertEqual(site.source_record, "default")
+        self.assertEqual(site.scope, {"site": "default"})
+        self.assertFalse(site.empty)
         self.assertTrue(any(record.dataset == "device" and record.state == "settled" for record in outcome.records))
         self.assertTrue(any(record.dataset == "stat_health" and record.state == "failed" for record in outcome.records))
         self.assertTrue(any(url.endswith("/logout") for url in urls(calls)))
@@ -1586,6 +1590,35 @@ class UniFiTests(SimpleTestCase):
             self.assertTrue(any(record.dataset == dataset and record.state == "settled" for record in outcome.records), dataset)
         excluded = {unifi_home._dataset(path) for path in unifi_home.CONTROLLER_EXCLUSIONS}
         self.assertFalse(any(record.dataset in excluded for record in outcome.records))
+
+    def test_an_empty_site_catalog_is_controller_evidence_and_skips_site_reads(self):
+        """A fresh controller with ``data: []`` must not look like site was never staged."""
+        self.assertEqual(unifi_home.CLASSIC_CONTROLLER_READS[0], unifi_home.DISCOVERY_READ)
+        self.assertEqual(unifi_home.EMPTY_MARKERS["site"], "_empty.site")
+
+        def handler(method, url, kwargs):
+            if url.endswith("/api/login"):
+                return 200, {"meta": {"rc": "ok"}}, {"cookies": {"unifises": "session-secret"}}
+            if url.endswith("/logout"):
+                return 200, {}, None
+            if "/api/s/" in url:
+                raise AssertionError(url)
+            return 200, {"meta": {"rc": "ok"}, "data": []}, None
+
+        outcome, calls = run(unifi_home.poll, {
+            "UNIFI_HOME_USERNAME": "admin", "UNIFI_HOME_PASSWORD": "pw",
+        }, {"UNIFI_HOME_URL": "https://unifi.example.test"}, handler)
+        gets = [url for method, url, _kwargs in calls if method == "GET"]
+        self.assertTrue(gets[0].endswith("/api/self/sites"))
+        self.assertTrue(any(url.endswith("/api/stat/sites") for url in gets[1:]))
+        self.assertFalse(any("/api/s/" in url for url in gets))
+        empty = [record for record in outcome.records if record.dataset == "site"]
+        self.assertEqual(len(empty), 1)
+        self.assertTrue(empty[0].empty)
+        self.assertEqual(empty[0].source_record, "controller")
+        self.assertIsNone(empty[0].scope)
+        self.assertEqual(empty[0].payload, {"data": []})
+        self.assertEqual(empty[0].state, "settled")
 
     def test_controller_confirmed_exclusions_are_recorded_and_not_issued(self):
         """Bare session and extension are 400s. Admin is 403 for the view-only login."""

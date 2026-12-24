@@ -847,6 +847,39 @@ class SchedulerTests(TestCase):
             self.assertEqual(badge["value"], "Connected")
             self.assertEqual(issues, [])
 
+    def test_unifi_empty_site_discovery_stays_in_dataset_health(self):
+        """A controller that lists no sites still stages ``_empty.site`` and skips per-site reads."""
+        self._enable("unifi_home", {"site": ["default"]}, {"UNIFI_HOME_URL": "https://unifi.example.test"})
+        requested = []
+
+        def transport(method, url, **kwargs):
+            requested.append(url)
+            if url.endswith("/api/login"):
+                return Response(200, "{}", cookies={"unifises": "session-secret"})
+            if url.endswith("/logout"):
+                return Response(200, "{}")
+            if "/api/s/" in url:
+                raise AssertionError(url)
+            return Response(200, json.dumps({"meta": {"rc": "ok"}, "data": []}))
+
+        dispatch_due(connection, now=self.now, environ={
+            "UNIFI_HOME_USERNAME": "admin", "UNIFI_HOME_PASSWORD": "pw",
+        }, transport=transport)
+        gets = [url for url in requested if "/api/" in url and not url.endswith("/api/login")]
+        self.assertTrue(gets[0].endswith("/api/self/sites"))
+        self.assertFalse(any("/api/s/" in url for url in requested))
+        with connection.cursor() as cursor:
+            badge, issues, _, _seconds = dataset_health(cursor, ["unifi_home"], now=self.now)["unifi_home"]
+            cursor.execute("""
+                SELECT f.source_record, f.state, f.payload::text
+                FROM facts_fact f JOIN facts_endpoint e ON e.id = f.endpoint_id
+                WHERE e.integration_key = 'unifi_home' AND e.dataset = '_empty.site'
+            """)
+            self.assertEqual(cursor.fetchall(), [("controller", "settled", '{"data": []}')])
+        self.assertNotIn("site (never staged)", issues)
+        self.assertFalse(any(issue.startswith("site (") for issue in issues))
+        self.assertEqual(badge["value"], "Partial")
+
     def test_unifi_stages_the_missing_tranche_when_the_binding_says_default(self):
         """Binding stays the classic name. Integration rows use the site UUID. Classic rows use ``default``."""
         site_id = "88f7af54-98f8-306a-a1c7-c9349722b1f6"

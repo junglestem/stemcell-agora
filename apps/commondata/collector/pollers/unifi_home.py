@@ -1,6 +1,8 @@
 """Read-only UniFi Home poll. Each configured credential is used. An API key does not suppress login.
 
-Every site the credential can list is staged. ``target_scope`` is not an intake filter: the live
+Every site the credential can list is staged. A successful empty site list is
+controller-scoped evidence and does not fan out into per-site reads.
+``target_scope`` is not an intake filter: the live
 binding ``{"site": ["default"]}`` is the classic site name, and the integration API identifies that
 same site by a UUID (``internalReference`` holds the classic name, ``name`` is the display label).
 Matching the label and then stamping the UUID dropped client and device rows before they became
@@ -232,19 +234,22 @@ def _classic(http, root, username, password, verify):
     cookies = response.cookies
     headers = {"Accept": "application/json"}
     try:
-        listed = _classic_data(_classic_get(http, root, headers, cookies, verify, "/api/self/sites"))
         records = []
+        discovered = []
+        # Discovery is the first shared controller read. Per-site routes run only
+        # for sites the catalog names.
         for template, dataset in CLASSIC_CONTROLLER_READS:
-            records.extend(_classic_records(http, root, headers, cookies, verify, template, dataset))
-        for site in listed:
-            try:
-                ref = segment(site.get("name"), SITE_REF)
-            except PollError as exc:
-                propagate_throttle(exc)
-                records.append(Record(SITE, "controller", state="failed", error_class=exc.error_class))
+            if (template, dataset) == DISCOVERY_READ:
+                batch = _discovery_records(http, root, headers, cookies, verify)
+                records.extend(batch)
+                discovered = [
+                    record.scope["site"]
+                    for record in batch
+                    if record.state == "settled" and not record.empty and record.scope
+                ]
                 continue
-            scope = {"site": ref}
-            records.append(Record(SITE, ref, site, scope=scope, snapshot=True))
+            records.extend(_classic_records(http, root, headers, cookies, verify, template, dataset))
+        for ref in discovered:
             for template, dataset in CLASSIC_SITE_READS:
                 records.extend(_classic_records(http, root, headers, cookies, verify, template, dataset, site=ref))
         return Outcome(records, secrets=_cookie_secrets(cookies))
@@ -253,6 +258,28 @@ def _classic(http, root, username, password, verify):
             http.request("POST", root + LOGOUT_PATH, cookies=cookies, verify=verify, timeout=(5, 10))
         except PollError:
             pass
+
+
+def _discovery_records(http, root, headers, cookies, verify):
+    """Read the site catalog. An empty success is ``_empty.site`` at controller scope.
+
+    The path key is ``name``. ``_id`` on this route is not the segment later reads use.
+    A discovery failure still aborts the classic poll: later reads need the catalog.
+    """
+    template, dataset = DISCOVERY_READ
+    data = _classic_data(_classic_get(http, root, headers, cookies, verify, template))
+    if not data:
+        return _empty_observation(dataset, site=None)
+    records = []
+    for site in data:
+        try:
+            ref = segment(site.get("name"), SITE_REF)
+        except PollError as exc:
+            propagate_throttle(exc)
+            records.append(Record(dataset, "controller", state="failed", error_class=exc.error_class))
+            continue
+        records.append(Record(dataset, ref, site, scope={"site": ref}, snapshot=True))
+    return records
 
 
 def _classic_records(http, root, headers, cookies, verify, template, dataset, *, site=None):
@@ -265,8 +292,7 @@ def _classic_records(http, root, headers, cookies, verify, template, dataset, *,
         propagate_throttle(exc)
         return [Record(dataset, source, state="failed", error_class=exc.error_class, scope=scope)]
     if not data:
-        # Keep evidence of an empty controller response out of the source dataset.
-        return [Record(dataset, source, {"data": []}, scope=scope, empty=True)]
+        return _empty_observation(dataset, site=site)
 
     records = []
     for index, item in enumerate(data):
@@ -333,6 +359,13 @@ def _classic_get(http, root, headers, cookies, verify, template, **parts):
     return body
 
 
+def _empty_observation(dataset, *, site):
+    """One settled empty read. Controller scope has no site segment."""
+    scope = {"site": site} if site else None
+    source = site or "controller"
+    return [Record(dataset, source, {"data": []}, scope=scope, empty=True)]
+
+
 def _classic_data(payload):
     meta, data = payload.get("meta"), payload.get("data")
     if not isinstance(meta, dict) or meta.get("rc") != "ok":
@@ -358,11 +391,15 @@ def _dataset(template):
     return template.replace("/api/s/{site}/", "").replace("/api/", "").replace("/", "_")
 
 
+DISCOVERY_READ = (CLASSIC_BASE[0], SITE)
 CLASSIC_SITE_READS = (
     (CLASSIC_BASE[1], DEVICE),
     (CLASSIC_BASE[2], CLIENT),
     *((path, _dataset(path)) for path in CLASSIC_SURFACE + CLASSIC_READS if "{site}" in path),
 )
-CLASSIC_CONTROLLER_READS = tuple((path, _dataset(path)) for path in CLASSIC_READS if "{site}" not in path)
+CLASSIC_CONTROLLER_READS = (
+    DISCOVERY_READ,
+    *tuple((path, _dataset(path)) for path in CLASSIC_READS if "{site}" not in path),
+)
 EMPTY_MARKERS = {dataset: empty_dataset(dataset) for _, dataset in CLASSIC_SITE_READS + CLASSIC_CONTROLLER_READS}
 DATASETS = frozenset({SITE, DEVICE_DETAIL, DEVICE_STATISTICS, *EMPTY_MARKERS})

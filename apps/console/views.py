@@ -18,6 +18,7 @@ from django.utils.http import url_has_allowed_host_and_scheme
 from django.views.decorators.cache import never_cache
 from django.views.decorators.debug import sensitive_post_parameters, sensitive_variables
 from django.views.decorators.http import require_http_methods, require_POST, require_safe
+from django.views.decorators.vary import vary_on_headers
 
 from apps.access import services as access
 from apps.accounts import services as accounts
@@ -1123,15 +1124,17 @@ def partner_integrations(request):
 
 @login_required
 @never_cache
+@vary_on_headers("HX-Request")
 @sensitive_post_parameters()
 @sensitive_variables()
 @require_http_methods(["GET", "POST"])
 def partner_integration_detail(request, key):
     if not open_tenant(request) or not access.is_owner(request.user, request.tenant):
         raise Http404("Not found.")
+    htmx = is_htmx(request)
     error = ""
+    action = request.POST.get("action") if request.method == "POST" else ""
     if request.method == "POST":
-        action = request.POST.get("action")
         try:
             value = change_partner(
                 actor=request.user, node=request.root, key=key, action=action, data=request.POST,
@@ -1143,17 +1146,31 @@ def partner_integration_detail(request, key):
         else:
             if action == "reveal":
                 return JsonResponse({"value": value})
-            if action in {"rotate", "auto_tune", "set_model"}:
+            if action == "auto_tune" and htmx:
+                pass
+            elif action in {"rotate", "auto_tune", "set_model"}:
                 return redirect("console:partner_integration_detail", key=key)
-            return redirect("console:partner_integrations")
-    rows, departments = partner_catalog(actor=request.user, node=request.root, selected=key)
+            else:
+                return redirect("console:partner_integrations")
+    status_poll = request.method == "GET" and request.GET.get("refresh") == "status" and htmx
+    tune_fragment = htmx and not status_poll and (request.method == "GET" or action == "auto_tune")
+    rows, departments = partner_catalog(
+        actor=request.user, node=request.root, selected=None if tune_fragment else key,
+    )
     row = next((row for row in rows if row["key"] == key), None)
     if row is None:
         raise Http404("Not found.")
-    poll = request.method == "GET" and request.GET.get("refresh") == "status" and request.headers.get("HX-Request") == "true"
-    template = "console/_partner_live.html" if poll else "console/partner_integration_detail.html"
-    return render(request, template, {
-        "row": row, "departments": departments, "error": error, "refresh_beat": system_beat_seconds(), "poll": poll,
+    if status_poll:
+        return render(request, "console/_partner_live.html", {
+            "row": row, "departments": departments, "error": error,
+            "refresh_beat": system_beat_seconds(), "poll": True,
+        }, status=400 if error else 200)
+    if tune_fragment:
+        return render(request, "console/_model_tune.html", {
+            "row": row, "tune_error": error, "oob_badge": True,
+        }, status=400 if error else 200)
+    return render(request, "console/partner_integration_detail.html", {
+        "row": row, "departments": departments, "error": error, "refresh_beat": system_beat_seconds(),
     }, status=400 if error else 200)
 
 

@@ -10,7 +10,14 @@
     const target = event.detail.target;
     const active = document.activeElement;
     if (!target || !active || active === document.body) return;
-    if (target === active || target.contains(active)) event.detail.shouldSwap = false;
+    if (target === active || target.contains(active)) {
+      // The tune section keeps polling while its button is focused. Its own
+      // trigger already skips an open menu or a dirty model choice. A button
+      // is not an edit the way a field is, so that poll may still swap.
+      const editing = active.closest?.("input, textarea, select, abos-dropdown");
+      if (target.id === "model-tune" && !editing) return;
+      event.detail.shouldSwap = false;
+    }
   });
 })();
 
@@ -139,8 +146,12 @@
       }
       content.replaceChildren(section);
       window.ABOSLocalTime?.localize(section);
-      // Sidecar forms post through this file. Only the status poll is HTMX.
+      // Sidecar forms post through this file. Polls, and an hx-post that swaps
+      // its own target, are HTMX: fetching that post here would remount the sidecar.
       section.querySelectorAll("[hx-trigger*='every']").forEach((node) => window.htmx?.process(node));
+      section.querySelectorAll("form[hx-post]").forEach((node) => {
+        if (!node.closest("[hx-trigger*='every']")) window.htmx?.process(node);
+      });
       section.dispatchEvent(new Event("shell-detail:mounted", { bubbles: true }));
       if (!detail.open) {
         detail.addEventListener("close", () => {
@@ -318,10 +329,17 @@
       loadDetail(form.action, event.submitter);
     });
 
+    detail.addEventListener("htmx:afterSwap", event => {
+      // The tune section drops its poll once the bakeoff leaves 'tuning'. The open list then shows that model.
+      if (event.target.id === "model-tune" && !event.target.hasAttribute("hx-trigger") && sameOpenEdit(editSession)) {
+        refreshList().catch(() => {});
+      }
+    });
+
     detail.addEventListener("submit", event => {
       const form = event.target;
-      // method=dialog closes natively. Only mounted mutation POSTs are fetched.
-      if (event.defaultPrevented || !(form instanceof HTMLFormElement) || form.method !== "post") return;
+      // method=dialog closes natively. An hx-post swaps its own target, so fetching it here would remount the sidecar.
+      if (event.defaultPrevented || !(form instanceof HTMLFormElement) || form.method !== "post" || form.hasAttribute("hx-post")) return;
       event.preventDefault();
       // A failure after the POST must not reach form.submit(). That replayed a committed delete.
       const session = editSession;

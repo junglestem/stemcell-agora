@@ -1,0 +1,33 @@
+{% if oob_badge %}
+  {% include "core/labeled_value_badge.html" with badge=row.api model=row.model badge_id="partner-api-badge" oob="outerHTML" only %}
+{% endif %}
+<section id="model-tune" class="stack"{% if row.tune_polling %}
+         hx-get="{% url 'console:partner_integration_detail' row.key %}"
+         hx-trigger="every {{ row.refresh_beat }}s [!this.querySelector('abos-dropdown[open]') &amp;&amp; !(this.contains(document.activeElement) &amp;&amp; document.activeElement &amp;&amp; document.activeElement.closest('abos-dropdown')) &amp;&amp; (this.querySelector('option[selected]') ? this.querySelector('select').value === this.querySelector('option[selected]').value : true)]"
+         hx-target="this"
+         hx-swap="outerHTML"
+         hx-sync="this:replace"{% endif %}>
+  {% if tune_error %}<p class="errorlist" role="alert">{{ tune_error }}</p>{% endif %}
+  {% include "console/_partner_tune_region.html" %}
+  <form method="post" action="{% url 'console:partner_integration_detail' row.key %}"
+        hx-post="{% url 'console:partner_integration_detail' row.key %}"
+        hx-target="#model-tune" hx-swap="outerHTML" hx-sync="#model-tune:replace">
+    {% csrf_token %}
+    <input type="hidden" name="action" value="auto_tune">
+    <button type="submit">Auto-tune</button>
+  </form>
+  <form method="post" action="{% url 'console:partner_integration_detail' row.key %}" class="stack">
+    {% csrf_token %}
+    <input type="hidden" name="action" value="set_model">
+    <label>Model
+      <select required name="model">
+        {% if not row.model_id %}<option value="" selected>Select a model</option>{% endif %}
+        {% for choice in row.model_choices %}
+        <option value="{{ choice.id }}"{% if choice.id == row.model_id %} selected{% endif %}>{{ choice.label }}</option>
+        {% endfor %}
+      </select>
+    </label>
+    <button type="submit">Set model</button>
+  </form>
+  {% include "console/_partner_scores_region.html" %}
+</section>

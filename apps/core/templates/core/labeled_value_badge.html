@@ -1,4 +1,4 @@
 {% load core_tags %}
-<span class="lv-badge lv-badge--{{ badge.tone }}" aria-label="{{ badge.label }} | {{ badge.value }}{% if model %} | {{ model.label }}{% endif %}"{% if badge_id %} id="{{ badge_id }}"{% endif %}>
+<span class="lv-badge lv-badge--{{ badge.tone }}" aria-label="{{ badge.label }} | {{ badge.value }}{% if model %} | {{ model.label }}{% endif %}"{% if badge_id %} id="{{ badge_id }}"{% endif %}{% if oob %} hx-swap-oob="{{ oob }}"{% endif %}>
   <span class="lv-badge-label">{{ badge.label }}</span><span class="lv-badge-value"{% if badge.cadence_mode == "auto" or badge.cadence_mode == "manual" %} data-cadence-mode="{{ badge.cadence_mode }}"{% endif %}>{% with samples=badge|badge_value_sizers %}{% if samples %}<span class="lv-badge-copy">{{ badge.value }}</span>{% for sample in samples %}<span class="lv-badge-sizer" aria-hidden="true">{{ sample }}</span>{% endfor %}{% else %}{{ badge.value }}{% endif %}{% endwith %}</span>{% if model %}{% include "core/model_half.html" %}{% endif %}
 </span>

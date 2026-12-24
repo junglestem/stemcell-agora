@@ -119,6 +119,16 @@ class ModelScoreTests(SimpleTestCase):
         self.assertEqual(decide(steadier)[0], SONNET)
         self.assertIn("repeat-stability", rationale(steadier))
 
+    def test_a_caught_run_says_it_failed_and_will_retry(self):
+        self.assertEqual(
+            reason_text("RuntimeError"),
+            "This tune failed (RuntimeError), so Auto-tune will retry.",
+        )
+        self.assertNotIn("has not run", reason_text("OperationalError"))
+        self.assertIn("has not run", reason_text("composer_not_configured"))
+        self.assertEqual(reason_text(""), "")
+        self.assertEqual(reason_text("not_a_known_code"), "This tune has not run.")
+
     def test_a_stored_rationale_is_the_scores(self):
         runs = []
         for model, passed in ((SONNET, True), (MUSE, False)):

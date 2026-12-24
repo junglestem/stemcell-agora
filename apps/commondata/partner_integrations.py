@@ -130,6 +130,7 @@ def partner_catalog(*, actor, node, selected=None):
                 "api": api,
                 "cadence_mode": cadence_mode, "cadence_seconds": int(cadence_seconds),
                 "beat": beat_badge(cadence_mode, seconds),
+                "refresh_beat": beat,
                 "list_badge": cadence_status_badge(
                     api, seconds if key in current else None, cadence_mode,
                 ),
@@ -138,6 +139,7 @@ def partner_catalog(*, actor, node, selected=None):
                 "tune_state": tune_state,
                 "tune_label": TUNE_LABELS.get(tune_state, "Never tuned"),
                 "tuned_at": tuned_at,
+                "tune_polling": tune_state == "tuning",
                 "model_choices": model_choices,
                 "bakeoff": bakeoff_document if isinstance(bakeoff_document, dict) else None,
                 "bakeoff_reason": reason_text(bakeoff_document.get("reason")) if isinstance(bakeoff_document, dict) else "",
@@ -201,13 +203,14 @@ def change_partner(*, actor, node, key, action, data):
             return
         if action == "auto_tune":
             # The previous selection keeps serving. This request gets a new
-            # generation. A battery already running for an older generation
-            # cannot apply over this one, and it may clear only the override
-            # that was current when its own request was made.
+            # generation and drops the previous bakeoff, so an open tune
+            # section does not show the last run as this one's result. A
+            # battery already running for an older generation cannot apply
+            # over this one, and it may clear only the override that was
+            # current when its own request was made.
             cursor.execute("""
                 UPDATE public.collector_integration
-                SET tune_state = 'tuning', tune_due_at = NULL,
-                    bakeoff = CASE WHEN bakeoff->>'reason' = 'running' THEN NULL ELSE bakeoff END,
+                SET tune_state = 'tuning', tune_due_at = NULL, bakeoff = NULL,
                     tune_generation = tune_generation + 1,
                     tune_clear_generation = override_generation
                 WHERE integration_key = %s
@@ -261,6 +264,7 @@ def change_partner(*, actor, node, key, action, data):
                 department_code = %s, settings = %s, target_scope = %s,
                 tune_state = CASE WHEN enabled OR tune_state <> 'never' THEN tune_state ELSE 'tuning' END,
                 tune_due_at = CASE WHEN enabled OR tune_state <> 'never' THEN tune_due_at ELSE NULL END,
+                bakeoff = CASE WHEN enabled OR tune_state <> 'never' THEN bakeoff ELSE NULL END,
                 tune_generation = CASE WHEN enabled OR tune_state <> 'never' THEN tune_generation ELSE tune_generation + 1 END,
                 tune_clear_generation = CASE WHEN enabled OR tune_state <> 'never' THEN tune_clear_generation ELSE override_generation END
             WHERE integration_key = %s

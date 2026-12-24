@@ -13,16 +13,23 @@ from apps.commondata.collector.project import guard, guard_text
 from apps.commondata.collector.scope import scope_allows
 
 
+def empty_dataset(dataset):
+    return f"_empty.{dataset}"
+
+
 class Record:
     """One staged observation.
 
     ``snapshot`` opts a stable source identity into comparison across polls.
     The default is append-only for events and records with uncertain identity.
+    ``empty`` stores a successful empty response on a health-only endpoint.
     """
 
     def __init__(self, dataset, source_record, payload=None, *, state="settled", error_class=None,
-                 source_revision=None, observed_at=None, keep=None, prune_before=None, scope=None, snapshot=False):
+                 source_revision=None, observed_at=None, keep=None, prune_before=None, scope=None, snapshot=False,
+                 empty=False):
         self.dataset = dataset
+        self.empty = empty
         self.source_record = str(source_record)
         self.payload = payload
         self.state = state
@@ -111,9 +118,10 @@ def stage_records(cursor, integration, records, now, *, complete=True, complete_
     endpoints = {}
     for record in admitted:
         observed = record.observed_at or now
-        cached = endpoints.get(record.dataset)
+        dataset = empty_dataset(record.dataset) if record.empty else record.dataset
+        cached = endpoints.get(dataset)
         if cached is None or cached[1] != record.keep:
-            cached = endpoints[record.dataset] = _endpoint(cursor, integration, record), record.keep
+            cached = endpoints[dataset] = _endpoint(cursor, integration, record, dataset), record.keep
         endpoint_id = cached[0]
         if _counts_as_staged(record):
             admitted_count += 1
@@ -223,10 +231,10 @@ def _admits(integration, target_scope, record):
 
 def _counts_as_staged(record):
     """A data observation. Poll-attempt markers and failed facts are not one."""
-    return record.dataset != "_attempt" and record.state == "settled"
+    return record.dataset != "_attempt" and record.state == "settled" and not record.empty
 
 
-def _endpoint(cursor, integration, record):
+def _endpoint(cursor, integration, record, dataset):
     cursor.execute("""
         INSERT INTO public.facts_endpoint
             (integration_key, dataset, org_node_id, rbac_domain, public, category, keep_snapshots)
@@ -236,7 +244,7 @@ def _endpoint(cursor, integration, record):
                       keep_snapshots = COALESCE(EXCLUDED.keep_snapshots, facts_endpoint.keep_snapshots)
         RETURNING id
     """, (
-        integration["key"], record.dataset, integration["org_node_id"], integration["rbac_domain"],
+        integration["key"], dataset, integration["org_node_id"], integration["rbac_domain"],
         integration["public"], record.keep,
     ))
     return cursor.fetchone()[0]

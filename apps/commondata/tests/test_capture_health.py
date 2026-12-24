@@ -549,6 +549,130 @@ class DatasetCoverageTests(TestCase):
         self.assertEqual(row["badges"][0], _badge("api", "API", "Partial", "warning"))
         self.assertEqual(row["dataset_issues"], ["client (never staged)", "device (never staged)"])
 
+    def test_unifi_alarm_health_tracks_the_latest_read_even_when_it_is_empty(self):
+        expected = set(unifi_home.expected_datasets({}, {}))
+        self._stage("unifi_home", self._records(expected - {"list_alarm"}))
+        self._stage("unifi_home", [Record("list_alarm", "default:alarm", {"archived": False})], age=172800)
+
+        def issues():
+            return next(row for row in list_capture_health() if row["key"] == "unifi_home")["dataset_issues"]
+
+        self.assertEqual(issues(), ["list_alarm (stale)"])
+        empty = Record("list_alarm", "default", {"data": []}, empty=True)
+        self._stage("unifi_home", [empty], age=20)
+        self.assertEqual(issues(), [])
+        self._stage("unifi_home", [
+            Record("list_alarm", "default", state="failed", error_class="HTTP_500"),
+        ], age=10)
+        self.assertEqual(issues(), ["list_alarm (failed: HTTP_500)"])
+        self._stage("unifi_home", [empty])
+        self.assertEqual(issues(), [])
+
+    def test_an_empty_only_classic_read_stays_staged_after_a_later_failure(self):
+        """A dataset that has only ever returned empty still has that history after a failure."""
+        expected = set(unifi_home.expected_datasets({}, {}))
+        self._stage("unifi_home", self._records(expected - {"list_alarm"}))
+        self._stage("unifi_home", [
+            Record("list_alarm", "default", {"data": []}, empty=True),
+        ], age=40)
+
+        def issues():
+            return next(row for row in list_capture_health() if row["key"] == "unifi_home")["dataset_issues"]
+
+        def alarm_facts():
+            with connection.cursor() as cursor:
+                cursor.execute("""
+                    SELECT e.dataset, f.state, f.staged_at
+                    FROM facts_fact f JOIN facts_endpoint e ON e.id = f.endpoint_id
+                    WHERE e.integration_key = 'unifi_home'
+                      AND e.dataset IN ('list_alarm', '_empty.list_alarm')
+                    ORDER BY e.dataset, f.staged_at
+                """)
+                return cursor.fetchall()
+
+        self.assertEqual(alarm_facts(), [("_empty.list_alarm", "settled", self.now - timedelta(seconds=40))])
+        self.assertEqual(issues(), [])
+        self._stage("unifi_home", [
+            Record("list_alarm", "default", state="failed", error_class="HTTP_500"),
+        ], age=10)
+        self.assertEqual(alarm_facts(), [
+            ("_empty.list_alarm", "settled", self.now - timedelta(seconds=40)),
+            ("list_alarm", "failed", self.now - timedelta(seconds=10)),
+        ])
+        self.assertEqual(issues(), ["list_alarm (failed: HTTP_500)"])
+
+    def test_an_empty_read_does_not_hide_a_failure_staged_at_the_same_time(self):
+        expected = set(unifi_home.expected_datasets({}, {}))
+        when = self.now - timedelta(seconds=10)
+        self._stage("unifi_home", self._records(expected - {"list_alarm"}))
+        self._stage("unifi_home", [
+            Record("list_alarm", "default", {"data": []}, empty=True),
+            Record("list_alarm", "other", state="failed", error_class="HTTP_500"),
+        ], age=10)
+        with connection.cursor() as cursor:
+            cursor.execute("""
+                SELECT e.dataset, f.state, f.staged_at
+                FROM facts_fact f JOIN facts_endpoint e ON e.id = f.endpoint_id
+                WHERE e.integration_key = 'unifi_home'
+                  AND e.dataset IN ('list_alarm', '_empty.list_alarm')
+                ORDER BY e.dataset
+            """)
+            rows = cursor.fetchall()
+        self.assertEqual(rows, [
+            ("_empty.list_alarm", "settled", when),
+            ("list_alarm", "failed", when),
+        ])
+        row = next(row for row in list_capture_health() if row["key"] == "unifi_home")
+        self.assertEqual(row["dataset_issues"], ["list_alarm (failed: HTTP_500)"])
+
+    def test_a_fresh_empty_marker_counts_when_it_is_the_only_fresh_observation(self):
+        """A later failure stays latest, and the empty read still keeps the badge off Broken.
+
+        The other datasets are stale, so this marker is the only fresh observation.
+        """
+        expected = set(unifi_home.expected_datasets({}, {}))
+        self._stage("unifi_home", self._records(expected - {"list_alarm"}), age=601)
+        self._stage("unifi_home", [
+            Record("list_alarm", "default", {"data": []}, empty=True),
+        ], age=30)
+        self._stage("unifi_home", [
+            Record("list_alarm", "default", state="failed", error_class="HTTP_500"),
+        ], age=10)
+        row = next(row for row in list_capture_health() if row["key"] == "unifi_home")
+        self.assertEqual(row["badges"][0], _badge("api", "API", "Partial", "warning"))
+        stale = {
+            issue.removesuffix(" (stale)")
+            for issue in row["dataset_issues"]
+            if issue.endswith(" (stale)")
+        }
+        self.assertEqual(stale, expected - {"list_alarm"})
+        self.assertIn("list_alarm (failed: HTTP_500)", row["dataset_issues"])
+
+    def test_a_fresh_empty_marker_still_counts_when_the_failure_shares_its_timestamp(self):
+        """A same-timestamp failure wins the latest state and does not erase empty freshness."""
+        expected = set(unifi_home.expected_datasets({}, {}))
+        when = self.now - timedelta(seconds=20)
+        self._stage("unifi_home", self._records(expected - {"list_alarm"}), age=601)
+        self._stage("unifi_home", [
+            Record("list_alarm", "default", {"data": []}, empty=True),
+            Record("list_alarm", "default", state="failed", error_class="HTTP_500"),
+        ], age=20)
+        row = next(row for row in list_capture_health() if row["key"] == "unifi_home")
+        self.assertEqual(row["badges"][0], _badge("api", "API", "Partial", "warning"))
+        self.assertIn("list_alarm (failed: HTTP_500)", row["dataset_issues"])
+        with connection.cursor() as cursor:
+            cursor.execute("""
+                SELECT e.dataset, f.state, f.staged_at
+                FROM facts_fact f JOIN facts_endpoint e ON e.id = f.endpoint_id
+                WHERE e.integration_key = 'unifi_home'
+                  AND e.dataset IN ('list_alarm', '_empty.list_alarm')
+                ORDER BY e.dataset
+            """)
+            self.assertEqual(cursor.fetchall(), [
+                ("_empty.list_alarm", "settled", when),
+                ("list_alarm", "failed", when),
+            ])
+
     def test_unifi_uses_the_worker_catalog_for_a_legacy_api_key(self):
         with connection.cursor() as cursor:
             cursor.execute("UPDATE collector_integration SET enabled = true WHERE integration_key = 'unifi_home'")

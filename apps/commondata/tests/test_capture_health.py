@@ -549,6 +549,25 @@ class DatasetCoverageTests(TestCase):
         self.assertEqual(row["badges"][0], _badge("api", "API", "Partial", "warning"))
         self.assertEqual(row["dataset_issues"], ["client (never staged)", "device (never staged)"])
 
+    def test_unifi_alarm_health_tracks_the_latest_read_even_when_it_is_empty(self):
+        expected = set(unifi_home.expected_datasets({}, {}))
+        self._stage("unifi_home", self._records(expected - {"list_alarm"}))
+        self._stage("unifi_home", [Record("list_alarm", "default:alarm", {"archived": False})], age=172800)
+
+        def issues():
+            return next(row for row in list_capture_health() if row["key"] == "unifi_home")["dataset_issues"]
+
+        self.assertEqual(issues(), ["list_alarm (stale)"])
+        empty = Record("list_alarm", "default", {"data": []}, empty=True)
+        self._stage("unifi_home", [empty], age=20)
+        self.assertEqual(issues(), [])
+        self._stage("unifi_home", [
+            Record("list_alarm", "default", state="failed", error_class="HTTP_500"),
+        ], age=10)
+        self.assertEqual(issues(), ["list_alarm (failed: HTTP_500)"])
+        self._stage("unifi_home", [empty])
+        self.assertEqual(issues(), [])
+
     def test_unifi_uses_the_worker_catalog_for_a_legacy_api_key(self):
         with connection.cursor() as cursor:
             cursor.execute("UPDATE collector_integration SET enabled = true WHERE integration_key = 'unifi_home'")

@@ -18,7 +18,7 @@ from django.core.management.base import CommandError
 from django.db import connection, connections
 from django.test import SimpleTestCase, TestCase
 
-from apps.commondata.capture_health import list_capture_health
+from apps.commondata.capture_health import dataset_health, list_capture_health
 from apps.commondata.collector.dispatch import DISPATCH_INTERVAL, LOCK_KEY, ElapsedClock, dispatch_due
 from apps.commondata.collector.errors import NotConfigured, PollError
 from apps.commondata.collector.http import Response
@@ -796,6 +796,56 @@ class SchedulerTests(TestCase):
         node_id, domain = self._enable("square", {}, {"SQUARE_ENVIRONMENT": "sandbox"})
         dispatch_due(connection, now=self.now, environ={"SQUARE_ACCESS_TOKEN": "square-token-value"}, transport=_Transport(_square_handler))
         self._assert_square_rows_stay_on_their_node(domain, node_id)
+
+    def test_unifi_health_distinguishes_empty_classic_reads_from_failures(self):
+        self._assert_unifi_classic_health(failure=False)
+
+    def test_unifi_failed_site_read_is_visible_alongside_an_empty_site(self):
+        self._assert_unifi_classic_health(failure=True)
+
+    def _assert_unifi_classic_health(self, *, failure):
+        self._enable("unifi_home", {"site": ["default"]}, {"UNIFI_HOME_URL": "https://unifi.example.test"})
+
+        def transport(method, url, **kwargs):
+            if url.endswith("/api/login"):
+                return Response(200, "{}", cookies={"unifises": "session-secret"})
+            if url.endswith("/logout"):
+                return Response(200, "{}")
+            if url.endswith("/api/self/sites"):
+                data = [{"name": "default"}, {"name": "other"}]
+            elif url.endswith("/cnt/alarm"):
+                data = {"count": 0}
+            elif url.endswith("/rest/radiusprofile"):
+                data = [{"_id": "profile"}]
+            elif failure and url.endswith("/other/stat/report/hourly.user"):
+                return Response(500, "{}")
+            else:
+                data = []
+            return Response(200, json.dumps({"meta": {"rc": "ok"}, "data": data}))
+
+        dispatch_due(connection, now=self.now, environ={
+            "UNIFI_HOME_USERNAME": "admin", "UNIFI_HOME_PASSWORD": "pw",
+        }, transport=transport)
+        with connection.cursor() as cursor:
+            badge, issues, _, _seconds = dataset_health(cursor, ["unifi_home"], now=self.now)["unifi_home"]
+            cursor.execute("""
+                SELECT e.dataset, f.state, f.payload::text
+                FROM facts_fact f JOIN facts_endpoint e ON e.id = f.endpoint_id
+                WHERE e.integration_key = 'unifi_home'
+                  AND e.dataset IN ('list_alarm', '_empty.list_alarm', 'cnt_alarm')
+            """)
+            self.assertCountEqual(cursor.fetchall(), [
+                ("_empty.list_alarm", "settled", '{"data": []}'),
+                ("_empty.list_alarm", "settled", '{"data": []}'),
+                ("cnt_alarm", "settled", '{"count": 0}'),
+                ("cnt_alarm", "settled", '{"count": 0}'),
+            ])
+        if failure:
+            self.assertEqual(badge["value"], "Partial")
+            self.assertEqual(issues, ["stat_report_hourly.user (failed, never staged: HTTP_500)"])
+        else:
+            self.assertEqual(badge["value"], "Connected")
+            self.assertEqual(issues, [])
 
     def test_unifi_stages_the_missing_tranche_when_the_binding_says_default(self):
         """Binding stays the classic name. Integration rows use the site UUID. Classic rows use ``default``."""

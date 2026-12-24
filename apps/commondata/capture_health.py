@@ -223,6 +223,7 @@ def dataset_health(cursor, keys, *, now=None):
     now = now or utcnow()
     expected = {}
     failure_markers = {}
+    empty_markers = {}
     requested = []
     cadences = {}
     for key, document, declared, cadence, mode, aligned, stored, resolved, _, scheduled in configurations:
@@ -240,6 +241,10 @@ def dataset_health(cursor, keys, *, now=None):
             datasets = catalog(json.loads(document) if isinstance(document, str) else document, credentials)
         expected[key] = sorted(set(datasets))
         failure_markers[key] = markers
+        empty_markers[key] = {
+            dataset: marker for dataset, marker in getattr(poller, "EMPTY_MARKERS", {}).items()
+            if dataset in expected[key]
+        }
         seconds = effective_cadence(mode, cadence, aligned, beat)
         # Allow an automatic poll to miss one beat. Repeated misses or a held
         # deadline cannot keep old facts fresh indefinitely.
@@ -248,7 +253,7 @@ def dataset_health(cursor, keys, *, now=None):
             seconds = int(scheduled)
         cadences[key] = seconds
         cutoff = now - timedelta(seconds=2 * seconds)
-        reads = {*expected[key], *failure_markers[key].values(), "_attempt"}
+        reads = {*expected[key], *failure_markers[key].values(), *empty_markers[key].values(), "_attempt"}
         requested.extend((key, dataset, cutoff) for dataset in reads)
     if not requested:
         return {}
@@ -276,12 +281,14 @@ def dataset_health(cursor, keys, *, now=None):
     facts = {(key, dataset): (ever, latest, state, fresh, error_class)
              for key, dataset, ever, latest, state, error_class, fresh in cursor.fetchall()}
     return {
-        key: (*_dataset_status(key, expected[key], facts, failures, failure_markers[key]), cadences[key])
+        key: (*_dataset_status(
+            key, expected[key], facts, failures, failure_markers[key], empty_markers[key],
+        ), cadences[key])
         for key, _, _, _, _, _, _, _, failures, _ in configurations
     }
 
 
-def _dataset_status(key, datasets, facts, failures, markers):
+def _dataset_status(key, datasets, facts, failures, markers, empty_markers):
     issues = []
     fresh_count = 0
     latest_data = None
@@ -291,6 +298,13 @@ def _dataset_status(key, datasets, facts, failures, markers):
             _, marked_at, marker_state, _, marker_error = facts[key, markers[dataset]]
             if marker_state == "failed" and (latest is None or marked_at >= latest):
                 latest, state, error_class = marked_at, marker_state, marker_error
+        if dataset in empty_markers:
+            empty_ever, empty_at, empty_state, empty_fresh, _empty_error = facts[key, empty_markers[dataset]]
+            # A failed read and an empty read from different sites in the same
+            # poll share a staging timestamp. The failure must remain visible.
+            if empty_state == "settled" and (latest is None or empty_at > latest):
+                latest, state, fresh = empty_at, empty_state, empty_fresh
+                ever = ever or empty_ever
         fresh_count += fresh
         if latest is not None and (latest_data is None or latest > latest_data):
             latest_data = latest

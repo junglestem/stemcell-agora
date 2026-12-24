@@ -311,7 +311,7 @@ class QuickBooksDittoTests(TestCase):
             """)
         }
 
-    def test_unchanged_list_rows_ditto_and_a_partial_sweep_cannot_retire(self):
+    def test_unchanged_rows_ditto_and_a_partial_sweep_cannot_retire(self):
         for _ in range(BURN_IN + 2):
             self.sweep()
         self.assertEqual(self.tail("customer", "A")[-1], ("ditto", None))
@@ -319,7 +319,7 @@ class QuickBooksDittoTests(TestCase):
         self.assertEqual(self.current()[("customer", "A")]["DisplayName"], "Ada")
         invoice = self.tail("invoice", "inv-1")
         self.assertGreater(len(invoice), 1)
-        self.assertTrue(all(marker == "" and payload for marker, payload in invoice))
+        self.assertEqual(invoice[-1], ("ditto", None))
 
         self.customers[0]["DisplayName"] = "Ada Lovelace"
         self.sweep()
@@ -327,7 +327,7 @@ class QuickBooksDittoTests(TestCase):
         self.assertEqual(self.current()[("customer", "A")]["DisplayName"], "Ada Lovelace")
         self.assertEqual(self.tail("customer", "B")[-1][0], "ditto")
         self.assertEqual(self.current()[("customer", "B")]["DisplayName"], "Bea")
-        self.assertIn("TotalAmt", self.tail("invoice", "inv-1")[-1][1])
+        self.assertIn("TotalAmt", self.current()[("invoice", "inv-1")])
 
         opened_at = self.now
         with patch.object(quickbooks, "PAGE_SIZE", 1), patch.object(quickbooks, "REQUEST_BUDGET", 3):

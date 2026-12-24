@@ -8,8 +8,11 @@ are one page. Closed pulls are walked until the ten newest merges are proven or 
 read. Every row is bound to the owner in the repository path. A payload ``owner.login`` that
 names someone else is rejected.
 """
+from collections import Counter
+
 from apps.commondata.collector.errors import PollError, propagate_throttle
 from apps.commondata.collector.http import status_error
+from apps.commondata.collector.scope import scope_values
 from apps.commondata.collector.stage import Outcome, Record
 
 from .common import require_credentials
@@ -43,7 +46,7 @@ DATASETS = (
 )
 
 
-def poll(credentials, settings, *, now, timeout, state_cursor, http, sleep=None, prober=None):
+def poll(credentials, settings, *, now, timeout, state_cursor, http, sleep=None, prober=None, target_scope=None):
     require_credentials(credentials, "GITHUB_TOKEN")
     headers = {
         "Authorization": f"Bearer {credentials['GITHUB_TOKEN']}",
@@ -54,14 +57,22 @@ def poll(credentials, settings, *, now, timeout, state_cursor, http, sleep=None,
     records = []
     failed = False
     error_class = None
-    for repo in _accessible_repos(http, headers):
+    repos = _accessible_repos(http, headers)
+    accounts = set(scope_values(target_scope, "account"))
+    slugs = Counter(
+        name for owner, name in (repo.split("/", 1) for repo in repos)
+        if not accounts or owner in accounts
+    )
+    for repo in repos:
+        owner, name = repo.split("/", 1)
+        # Keep the existing slug where it identifies one repository in the publication scope.
+        source = repo if slugs[name] > 1 or (accounts and owner not in accounts) else name
         try:
-            repo_records, repo_failed, repo_error = _repo(http, headers, repo, NAMED_CHECKS.get(repo, ()))
+            repo_records, repo_failed, repo_error = _repo(http, headers, repo, source, NAMED_CHECKS.get(repo, ()))
         except PollError as exc:
             propagate_throttle(exc)
-            slug = repo.split("/", 1)[1]
             records.append(Record(
-                "repository", slug, state="failed", error_class=exc.error_class, scope={"account": repo.split("/", 1)[0]},
+                REPOSITORY_DATASET, source, state="failed", error_class=exc.error_class, scope={"account": owner},
             ))
             failed, error_class = True, exc.error_class
             continue
@@ -113,20 +124,17 @@ def _full_name(item):
     return name
 
 
-def _repo(http, headers, repo, checks):
-    slug = repo.split("/", 1)[1]
+def _repo(http, headers, repo, slug, checks):
     repository = _get(http, headers, f"/repos/{repo}")
     if not isinstance(repository, dict) or not repository.get("default_branch"):
         raise PollError("invalid_response")
     branch = repository["default_branch"]
-    records = [Record(REPOSITORY_DATASET, slug, repository)]
+    records = [Record(REPOSITORY_DATASET, slug, repository, snapshot=True)]
     pulls = _get(http, headers, f"/repos/{repo}/pulls", state="open", per_page=50)
     if not isinstance(pulls, list):
         raise PollError("invalid_response")
-    for pull in pulls:
-        if isinstance(pull, dict) and pull.get("number") is not None:
-            records.append(Record(PULL_DATASET, f"{slug}#{pull['number']}", pull))
-    records.append(Record(OPEN_COUNT_DATASET, slug, {"number": len(pulls)}))
+    pull_rows = {pull["number"]: pull for pull in pulls if isinstance(pull, dict) and pull.get("number") is not None}
+    records.append(Record(OPEN_COUNT_DATASET, slug, {"number": len(pulls)}, snapshot=True))
     failed = False
     error_class = None
     try:
@@ -134,19 +142,19 @@ def _repo(http, headers, repo, checks):
         for pull in pulls:
             if checks and isinstance(pull, dict):
                 sha = (pull.get("head") or {}).get("sha")
-                if sha:
+                if sha and sha not in jobs_by_sha:
                     jobs_by_sha[sha] = _jobs(http, headers, repo, sha)
         head = _branch_head(http, headers, repo, branch)
-        main_jobs = _jobs(http, headers, repo, head) if head else []
-        for sha, jobs in jobs_by_sha.items():
+        main_jobs = jobs_by_sha.get(head)
+        if main_jobs is None:
+            main_jobs = _jobs(http, headers, repo, head) if head else []
+        for sha, jobs in {**jobs_by_sha, head: main_jobs}.items():
             for index, job in enumerate(jobs):
-                records.append(Record(WORKFLOW_JOB_DATASET, f"{slug}:{sha}:{(job or {}).get('id', index)}", job))
-        for index, job in enumerate(main_jobs):
-            records.append(Record(WORKFLOW_JOB_DATASET, f"{slug}:{head}:{(job or {}).get('id', index)}", job))
+                records.append(Record(WORKFLOW_JOB_DATASET, f"{slug}:{sha}:{(job or {}).get('id', index)}", job, snapshot=True))
         if checks:
             for check, state in _required(jobs_by_sha, pulls, checks).items():
-                records.append(Record(GATE_DATASET, f"{slug}:{check}", {"check": check, "pulls": state}))
-            records.append(Record(MAIN_CI_DATASET, slug, _main_ci(main_jobs)))
+                records.append(Record(GATE_DATASET, f"{slug}:{check}", {"check": check, "pulls": state}, snapshot=True))
+            records.append(Record(MAIN_CI_DATASET, slug, _main_ci(main_jobs), snapshot=True))
     except PollError as exc:
         propagate_throttle(exc)
         failed, error_class = True, exc.error_class
@@ -155,14 +163,14 @@ def _repo(http, headers, repo, checks):
         records.append(Record(MAIN_CI_DATASET, slug, state="failed", error_class=exc.error_class))
     try:
         merged = _merged(http, headers, repo, branch)
-        for pull in merged:
-            records.append(Record(PULL_DATASET, f"{slug}#{pull['number']}", pull))
-        records.append(Record(MERGES_DATASET, slug, {"count": len(merged)}))
+        pull_rows.update((pull["number"], pull) for pull in merged)
+        records.append(Record(MERGES_DATASET, slug, {"count": len(merged)}, snapshot=True))
     except PollError as exc:
         if exc.error_class != "MergeSearchExhausted":
             raise
         records.append(Record(MERGES_DATASET, slug, state="failed", error_class="MergeSearchExhausted"))
         failed, error_class = True, "MergeSearchExhausted"
+    records.extend(Record(PULL_DATASET, f"{slug}#{number}", pull, snapshot=True) for number, pull in pull_rows.items())
     _assign_scope(records, repo, repository)
     return records, failed, error_class
 

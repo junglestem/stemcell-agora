@@ -326,7 +326,7 @@ def _query_page(http, host, headers, entity, realm, start, seen):
         seen.add(record_id)
         records.append(Record(
             entity.lower(), record_id, row, scope=_realm_scope(row, realm),
-            snapshot=entity in ALL_STATUS_ENTITIES,
+            snapshot=True,
         ))
     done = len(rows) < PAGE_SIZE
     return records, 1 if done else start + len(rows), done
@@ -364,7 +364,7 @@ def _read(http, host, headers, entity, realm):
     record_id = body.get("Id")
     if record_id in (None, ""):
         record_id = realm
-    return Record(entity.lower(), str(record_id), body, scope=_realm_scope(body, realm))
+    return Record(entity.lower(), str(record_id), body, scope=_realm_scope(body, realm), snapshot=True)
 
 
 def _interpret(response, *, missing_is_refusal=False):

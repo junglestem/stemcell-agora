@@ -73,4 +73,4 @@ def _owned(dataset, source, payload, owner):
         found = payload.get("ownerId")
         if found not in (None, "") and str(found) != owner:
             raise PollError("conflicting_scope")
-    return Record(dataset, source, payload, scope={"account": owner}, snapshot=dataset == SERVICE_DATASET)
+    return Record(dataset, source, payload, scope={"account": owner}, snapshot=True)

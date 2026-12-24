@@ -37,7 +37,7 @@ def poll(credentials, settings, *, now, timeout, state_cursor, http, sleep=None,
     records = []
     for item in domains:
         payload = {key: value for key, value in item.items() if key not in auth}
-        records.append(Record(DOMAIN_DATASET, item["domain"].lower(), payload))
+        records.append(Record(DOMAIN_DATASET, item["domain"].lower(), payload, snapshot=True))
     for item in domains:
         name = item["domain"].lower()
         if name in external:
@@ -45,7 +45,7 @@ def poll(credentials, settings, *, now, timeout, state_cursor, http, sleep=None,
         pause(PACE_SECONDS)
         zone = _post(http, f"/dns/retrieve/{quote(name, safe='')}", auth, tolerate=ACCESS_DISABLED)
         if zone is None:
-            records.append(Record(DNS_ACCESS_DATASET, name, {"domain": name, "api_access": False}))
+            records.append(Record(DNS_ACCESS_DATASET, name, {"domain": name, "api_access": False}, snapshot=True))
             continue
         zone_records = zone.get("records")
         if not isinstance(zone_records, list):
@@ -53,7 +53,7 @@ def poll(credentials, settings, *, now, timeout, state_cursor, http, sleep=None,
         for index, record in enumerate(zone_records):
             if not isinstance(record, dict):
                 raise PollError("invalid_response")
-            records.append(Record(DNS_RECORD_DATASET, f"{name}:{record.get('type')}:{record.get('name')}:{index}", record))
+            records.append(Record(DNS_RECORD_DATASET, f"{name}:{record.get('type')}:{record.get('name')}:{index}", record, snapshot=True))
     return Outcome(records)
 
 

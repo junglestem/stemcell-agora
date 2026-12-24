@@ -64,24 +64,24 @@ def poll(credentials, settings, *, now, timeout, state_cursor, http, sleep=None,
     for index, item in enumerate(cluster):
         if not isinstance(item, dict):
             raise PollError("invalid_response")
-        records.append(Record(CLUSTER_STATUS_DATASET, f"{index}:{item.get('name', index)}", item))
+        records.append(Record(CLUSTER_STATUS_DATASET, f"{index}:{item.get('name', index)}", item, snapshot=True))
         if item.get("type") == "node" and item.get("online") in (1, True) and isinstance(item.get("name"), str):
             online.append(segment(item["name"], _NODE))
     since = int(now.timestamp()) - BACKUP_WINDOW_SECONDS
     for node in online:
         status = get("/nodes/{node}/status", node=node)
-        records.append(Record(NODE_STATUS_DATASET, node, status if isinstance(status, dict) else {"data": status}))
+        records.append(Record(NODE_STATUS_DATASET, node, status if isinstance(status, dict) else {"data": status}, snapshot=True))
         for dataset, template in ((QEMU_DATASET, "/nodes/{node}/qemu"), (LXC_DATASET, "/nodes/{node}/lxc"), (STORAGE_DATASET, "/nodes/{node}/storage")):
             rows = get(template, node=node)
             if not isinstance(rows, list):
                 raise PollError("invalid_response")
             for index, item in enumerate(rows):
-                records.append(Record(dataset, f"{node}:{_item_id(item, index)}", item))
+                records.append(Record(dataset, f"{node}:{_item_id(item, index)}", item, snapshot=True))
         tasks = get("/nodes/{node}/tasks", {"typefilter": "vzdump", "since": since, "limit": BACKUP_LIMIT}, node=node)
         if not isinstance(tasks, list):
             raise PollError("invalid_response")
         for index, item in enumerate(tasks):
-            records.append(Record(TASKS_DATASET, f"{node}:{_item_id(item, index)}", item))
+            records.append(Record(TASKS_DATASET, f"{node}:{_item_id(item, index)}", item, snapshot=True))
     return Outcome(records)
 
 

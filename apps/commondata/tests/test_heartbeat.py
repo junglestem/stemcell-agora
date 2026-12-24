@@ -4,7 +4,7 @@ import time
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 import psycopg
 from django.core.management import call_command
@@ -19,13 +19,14 @@ from apps.commondata.collector.heartbeat import (
     DEFAULT_BEAT, effective_cadence, floor_due, migrated_cadence, nearest_beat, next_auto_due,
     require_seconds, snap_up, step_cadence,
 )
-from apps.commondata.collector.pollers import github, proxmox
+from apps.commondata.collector.pollers import github, godaddy, porkbun, proxmox
 from apps.commondata.collector.schedule import cycle
 from apps.commondata.collector.stage import Outcome, Record
 from apps.commondata.dbroles import (
     CADENCE_UPDATES, DEADLINE_UPDATES, SCHEMA_ROLES, expected_grants, relation_grants, table_key,
 )
 from apps.commondata.partner_integrations import change_partner, set_system_beat
+from apps.commondata.tests.test_collector_pollers import run
 from apps.tenancy import services as tenancy
 from apps.tenancy.setting_seeds import SYSTEM_HEARTBEAT_V1
 from config.testkit import World
@@ -54,6 +55,28 @@ class HeartbeatLadderTests(SimpleTestCase):
         self.assertEqual(step_cadence("manual", 60, 300, 300, 1), (60, 300))
         self.assertEqual(step_cadence("auto", 3400, 200, 200, 1), (3600, 200))
         self.assertEqual(step_cadence("auto", 3600, 200, 200, 1), (3600, 200))
+
+    def test_ditto_tuning_respects_a_beat_that_does_not_divide_an_hour(self):
+        for cadence, streak, ditto, expected in (
+            (700, 0, False, (700, 0)),
+            (1400, 0, False, (700, 0)),
+            (1400, 0, True, (1400, 1)),
+            (1400, 1, True, (1400, 2)),
+            (1400, 2, True, (2100, 3)),
+            (2800, 3, True, (3500, 3)),
+            (3500, 3, True, (3500, 3)),
+        ):
+            with self.subTest(cadence=cadence, streak=streak, ditto=ditto):
+                cursor = Mock()
+                row = {
+                    "key": "porkbun", "beat": 700, "cadence_mode": "auto", "cadence": cadence,
+                    "aligned_beat": 700, "consecutive_dittos": streak, "ditto_capture": ditto,
+                }
+                self.assertEqual(collector_schedule._tune_cadence(cursor, row, settled=True), expected)
+                if expected[0] == cadence:
+                    cursor.execute.assert_not_called()
+                else:
+                    self.assertEqual(cursor.execute.call_args.args[1], (expected[0], 700, "porkbun"))
 
     def test_ordinary_due_lands_on_the_beat_and_a_hint_snaps_forward(self):
         boundary = datetime(2026, 12, 16, 12, 0, tzinfo=timezone.utc)
@@ -319,6 +342,61 @@ class HeartbeatSchedulerTests(TestCase):
         payload["status"] = "down"
         cycle(connection, now=self._due()[0], environ={}, registry=registry)
         self.assertEqual(self._cadence()[1], 600)
+
+    def test_porkbun_repeated_poll_stages_dittos_and_tunes(self):
+        def handler(method, url, kwargs):
+            if url.endswith("/domain/listAll"):
+                return 200, {"status": "SUCCESS", "domains": [{"domain": "example.test", "notLocal": 0}]}, None
+            return 200, {"status": "SUCCESS", "records": [{"type": "A", "name": "example.test", "content": "192.0.2.1"}]}, None
+
+        self._assert_domain_poll_dittos(porkbun, {"PORKBUN_API_KEY": "test-key", "PORKBUN_SECRET_API_KEY": "test-secret"}, handler)
+
+    def test_godaddy_repeated_poll_stages_dittos_and_tunes(self):
+        def handler(method, url, kwargs):
+            if url.endswith("/v1/domains"):
+                return 200, [{"domain": "example.test"}], None
+            return 200, [{"type": "A", "name": "@", "data": "192.0.2.1"}], None
+
+        self._assert_domain_poll_dittos(godaddy, {"GODADDY_API_KEY": "test-key", "GODADDY_API_SECRET": "test-secret"}, handler)
+
+    def _assert_domain_poll_dittos(self, poller, credentials, handler):
+        key = poller.__name__.rsplit(".", 1)[-1]
+        self._only(key)
+        with connection.cursor() as cursor:
+            cursor.execute("""
+                UPDATE collector_integration
+                SET capture_mode = 'on', capture_pinned = true, capture_set_kind = 'manual',
+                    capture_set_by = 'owner', capture_reason = 'test pin', capture_set_at = now()
+                WHERE integration_key = %s
+            """, (key,))
+
+        def poll(_credentials, settings, **kwargs):
+            outcome, _ = run(poller.poll, credentials, settings, handler, cursor=kwargs["state_cursor"])
+            return outcome
+
+        registry = {key: SimpleNamespace(poll=poll)}
+        cycle(connection, now=self.now, environ={}, registry=registry)
+        with connection.cursor() as cursor:
+            cursor.execute("""
+                UPDATE collector_integration
+                SET capture_evidence = jsonb_set(capture_evidence, '{samples}', '100')
+                WHERE integration_key = %s
+            """, (key,))
+
+        for streak, cadence in ((1, 300), (2, 300), (3, 600)):
+            at = self._due(key)[0]
+            cycle(connection, now=at, environ={}, registry=registry)
+            self.assertEqual(self._cadence(key)[1], cadence)
+            with connection.cursor() as cursor:
+                cursor.execute("SELECT consecutive_dittos FROM collector_state WHERE integration_key = %s", (key,))
+                self.assertEqual(cursor.fetchone()[0], streak)
+                cursor.execute("""
+                    SELECT e.dataset, f.marker
+                    FROM facts_fact f JOIN facts_endpoint e ON e.id = f.endpoint_id
+                    WHERE e.integration_key = %s AND f.observed_at = %s AND e.dataset <> '_attempt'
+                    ORDER BY e.dataset
+                """, (key, at))
+                self.assertEqual(cursor.fetchall(), [("dns_record", "ditto"), ("domain", "ditto")])
 
     def test_config_change_during_credential_resolution_refuses_the_prepared_poll(self):
         self._only()

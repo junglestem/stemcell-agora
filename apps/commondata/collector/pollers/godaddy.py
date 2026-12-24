@@ -76,7 +76,7 @@ def poll(credentials, settings, *, now, timeout, state_cursor, http, sleep=None,
                 raise PollError("invalid_response")
             seen.add(name)
             plan["pending"].append(name)
-            records.append(Record(DOMAIN_DATASET, name, item))
+            records.append(Record(DOMAIN_DATASET, name, item, snapshot=True))
         if len(page) < PAGE_SIZE:
             plan["list_done"] = True
             plan["list_marker"] = None
@@ -102,7 +102,7 @@ def poll(credentials, settings, *, now, timeout, state_cursor, http, sleep=None,
             if not isinstance(item, dict):
                 raise PollError("invalid_response")
             records.append(Record(
-                DNS_RECORD_DATASET, f"{name}:{item.get('type')}:{item.get('name')}:{item_index}", item,
+                DNS_RECORD_DATASET, f"{name}:{item.get('type')}:{item.get('name')}:{item_index}", item, snapshot=True,
             ))
     wait = _resume_wait(snapshot) if _blocked(calls, snapshot) else None
     return Outcome(records, cursor={}, resume_after=wait, rate_limit=_reported(snapshot))

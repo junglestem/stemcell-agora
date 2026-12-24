@@ -171,7 +171,8 @@ def list_capture_health():
                    state.consecutive_failures, state.last_success_at, state.last_error_class,
                    COALESCE(state.partial_retries, 0),
                    state.rate_limit, i.settings,
-                   i.cadence_seconds, i.cadence_mode, i.aligned_beat_seconds
+                   i.cadence_seconds, i.cadence_mode, i.aligned_beat_seconds,
+                   COALESCE(state.throttle_streak > 0 OR state.waiting_for_reset, false)
             FROM public.collector_integration AS i
             LEFT JOIN public.collector_capture_stat AS s ON s.integration_key = i.integration_key
             LEFT JOIN public.collector_state AS state ON state.integration_key = i.integration_key
@@ -423,7 +424,7 @@ def _present(row, names, coverage, beat):
      measured_at, captures, changes, records, history, staged_observations,
      latency_ms, latency_at, dedup_active, dittos, volatile,
      has_state, failures, last_success, error_class, partial_retries, rate_limit, document,
-     cadence_seconds, cadence_mode, aligned_beat) = row
+     cadence_seconds, cadence_mode, aligned_beat, server_wait) = row
     measured = measured_at is not None
     dedup_active = bool(dedup_active)
     has_state = bool(has_state)
@@ -464,7 +465,7 @@ def _present(row, names, coverage, beat):
         "partial_retries": int(partial_retries or 0),
         "badges": _status_badges(
             mode, badge, measured, records, history,
-            beat_badge(cadence_mode, seconds),
+            beat_badge(cadence_mode, seconds, server_wait=enabled and server_wait),
         ),
         "dataset_issues": issues,
         "latest_capture_at": latest_capture_at,

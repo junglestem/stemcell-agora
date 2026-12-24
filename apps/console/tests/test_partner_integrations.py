@@ -126,6 +126,17 @@ class PartnerIntegrationTests(TestCase):
         self.assertEqual(row["list_badge"]["tone"], "positive")
         self.assertContains(page, 'aria-label="API | 600s |')
 
+    def test_server_wait_replaces_cadence_on_list_and_detail(self):
+        call_command("seed_collector_config", org_node_id=self.world.acme_root.pk, stdout=StringIO())
+        with connection.cursor() as cursor:
+            cursor.execute("UPDATE collector_integration SET enabled = true WHERE integration_key = 'godaddy'")
+            cursor.execute("""
+                INSERT INTO collector_state (integration_key, due_at, waiting_for_reset)
+                VALUES ('godaddy', %s, true)
+            """, (utcnow() + timedelta(minutes=15),))
+        self.assertContains(self.client.get(self.url), 'aria-label="API | Waiting |')
+        self.assertContains(self.client.get(self.detail("godaddy")), 'aria-label="Beat | Waiting"')
+
     @override_settings(COMPOSER_MODEL="")
     def test_badges_and_health_use_the_staged_dataset_coverage(self):
         node = self.world.acme_root.pk

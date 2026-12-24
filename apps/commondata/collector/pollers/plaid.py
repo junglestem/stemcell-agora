@@ -65,13 +65,14 @@ def poll(credentials, settings, *, now, timeout, state_cursor, http, sleep=None,
             raise PollError("missing_scope")
         account_ids.add(account_id)
         records.append(Record(ACCOUNT_DATASET, source_id(row, index, "account_id"), row, scope=scope, snapshot=True))
+    # A sync from the beginning folds additions, edits and removals into current transactions.
     for index, row in enumerate(_sync(http, host, headers, token)):
         account_id = row.get("account_id")
         if not isinstance(account_id, str) or not account_id:
             raise PollError("missing_scope")
         if account_id not in account_ids:
             continue
-        records.append(Record(TRANSACTION_DATASET, source_id(row, index, "transaction_id"), row, scope=scope))
+        records.append(Record(TRANSACTION_DATASET, source_id(row, index, "transaction_id"), row, scope=scope, snapshot=True))
     return Outcome(records, complete_datasets=(ITEM_DATASET, ACCOUNT_DATASET))
 
 

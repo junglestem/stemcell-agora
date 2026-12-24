@@ -82,7 +82,7 @@ def _scoped(dataset, source, payload, scope, user, *, state="settled", error_cla
         found = payload.get("user")
         if found not in (None, "") and str(found) != user:
             raise PollError("conflicting_scope")
-    return Record(dataset, source, payload, state=state, error_class=error_class, scope=scope)
+    return Record(dataset, source, payload, state=state, error_class=error_class, scope=scope, snapshot=state == "settled")
 
 
 def normalize_host(value):

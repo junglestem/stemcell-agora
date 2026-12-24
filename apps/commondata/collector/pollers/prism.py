@@ -134,7 +134,7 @@ def _influx(http, credentials, settings, now, state_cursor, projects):
     error = None
     try:
         newest = _parse_newest(_flux(http, root, headers, params, newest_query))
-        records.append(Record(INFLUX_NEWEST_DATASET, "newest", newest or {"empty": True}))
+        records.append(Record(INFLUX_NEWEST_DATASET, "newest", newest or {"empty": True}, snapshot=True))
     except PollError as exc:
         propagate_throttle(exc)
         error = exc.error_class
@@ -146,11 +146,12 @@ def _influx(http, credentials, settings, now, state_cursor, projects):
         records.append(Record(INFLUX_READINGS_DATASET, "window", state="failed", error_class=exc.error_class))
         return _bind(records, bucket), None, exc.error_class
     prune_before = now - timedelta(days=RETENTION_DAYS)
-    records.append(Record(INFLUX_READINGS_DATASET, "window", {"start": _stamp(start), "count": len(readings), "skipped": skipped}))
+    records.append(Record(INFLUX_READINGS_DATASET, "window", {"start": _stamp(start), "count": len(readings), "skipped": skipped}, snapshot=True))
     newest_stamp = None
     for point in readings:
         observed = point["time"]
         bucket_at = datetime.fromtimestamp(int(observed.timestamp()) // BUCKET_SECONDS * BUCKET_SECONDS, tz=timezone.utc)
+        # Timestamped measurements are individual events, even within the same time bucket.
         records.append(Record(
             MEASUREMENT, f"{point['device']}/{point['field']}/{_stamp(bucket_at)}",
             {"device": point["device"], "field": point["field"], "value": point["value"], "time": _stamp(observed)},
@@ -196,7 +197,7 @@ def _grafana(http, credentials, settings, now, projects):
         records.append(Record(GRAFANA_RULES_DATASET, source, state="failed", error_class="out_of_scope", scope=scope))
         projected = {}
     else:
-        records.append(Record(GRAFANA_RULES_DATASET, source, projected, scope=scope))
+        records.append(Record(GRAFANA_RULES_DATASET, source, projected, scope=scope, snapshot=True))
     try:
         states = _project_states(
             _json(http, root, headers, STATES_PATH), set(bindings), set(rule_ids) | set(_prism_uids(projected, source)), index,
@@ -210,7 +211,7 @@ def _grafana(http, credentials, settings, now, projects):
         error = "out_of_scope"
         records.append(Record(GRAFANA_STATES_DATASET, "prometheus", state="failed", error_class="out_of_scope", scope=scope))
     elif states is not None:
-        records.append(Record(GRAFANA_STATES_DATASET, "prometheus", states, scope=scope))
+        records.append(Record(GRAFANA_STATES_DATASET, "prometheus", states, scope=scope, snapshot=True))
     end = now
     start = now - timedelta(days=7)
     for uid in _prism_uids(projected, source):
@@ -225,6 +226,7 @@ def _grafana(http, credentials, settings, now, projects):
                 error = exc.error_class
                 records.append(Record(GRAFANA_HISTORY_DATASET, f"{uid}:{page}", state="failed", error_class=exc.error_class, scope=scope))
                 break
+            # Grafana history pages contain append-only alert transition events.
             records.append(Record(GRAFANA_HISTORY_DATASET, f"{uid}:{page}", body if isinstance(body, dict) else {"empty": True}, scope=scope))
             stamps = _history_stamps(body)
             if stamps is None:

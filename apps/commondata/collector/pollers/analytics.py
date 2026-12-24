@@ -119,7 +119,7 @@ def _property(http, token, property_id):
     records = []
     for kind, dimensions, metrics, order, limit in REPORTS:
         for index, row in enumerate(_report(http, token, property_id, dimensions, metrics, order, limit)):
-            records.append(Record(kind, _source(kind, property_id, row, index), row, scope={"account": property_id}))
+            records.append(Record(kind, _source(kind, property_id, row, index), row, scope={"account": property_id}, snapshot=True))
     return records
 
 

@@ -1,17 +1,19 @@
 """Dashboard templates (#259): owner authoring, view grants, the viewer's own data cut, and generation precedence."""
 import json
 from unittest.mock import MagicMock, patch
+from urllib.parse import urlsplit
 
 from django.core import signing
 from django.db import connections
-from django.test import SimpleTestCase, TestCase, override_settings
+from django.test import Client, SimpleTestCase, TestCase, override_settings
+from django.urls import reverse
 from django.utils import timezone
 
 from apps.locations import services as locations
 from apps.moab import dashboard_templates as templates
 from apps.moab.boards.models import Pin
 from apps.moab.integrations import generation, prompt, query
-from apps.moab.query_views import SALT, shelf
+from apps.moab.query_views import SALT, _offer, shelf
 from apps.moab.scope import Scope
 from apps.commondata.services import assign_integration_department, configure_disabled_integration
 from config.testkit import ADDRESS, World, member
@@ -24,6 +26,12 @@ SPEC = {
     "lang": LANG,
     "summary": "Website status.",
 }
+MULTI_LANG = (
+    'root = Stack([t, v, s])\n'
+    't = SectionTitle("Show status of all websites")\n'
+    'v = DataTable("Verdict", "verdict", ["site", "state", "failing_level"])\n'
+    's = DataTable("TLS", "tls", ["site", "state", "cert_days_left"])\n'
+)
 
 
 class PrecedenceTests(SimpleTestCase):
@@ -298,6 +306,203 @@ class TemplateTests(TestCase):
         self.assertEqual(pin.binding, templates.EXACT)
         self.assertEqual(pin.spec["keys"], ["websites"])
         self.assertEqual(templates.apply_spec(pin)["lang"], LANG)
+
+    def multi_spec(self):
+        return {
+            "keys": ["websites"],
+            "queries": [
+                {"id": "verdict", "entity": "verdict", "select": ["site", "state", "failing_level"]},
+                {"id": "tls", "entity": "tls_status", "select": ["site", "state", "cert_days_left"]},
+            ],
+            "lang": MULTI_LANG,
+            "summary": "Show status of all websites.",
+        }
+
+    def _save_answer(self, spec, *, binding):
+        token = signing.dumps({
+            "sub": str(self.owner.pk), "interaction": None, "spec": spec,
+            "question": "Show status of all websites",
+        }, salt=SALT)
+        return self.client.post(
+            "/monitor/analytics/templates",
+            {
+                "answer": token, "title": "Show status of all websites", "binding": binding,
+                "audience": [str(self.world.north.pk)],
+            },
+            content_type="application/json", HTTP_HOST=HOST,
+        )
+
+    def _read_websites(self):
+        """Rows for the verdict dataset and the tls dataset, and the datasets the reads asked for."""
+        connection = MagicMock()
+        cursor = connection.cursor.return_value.__enter__.return_value
+        now = timezone.now()
+        asked = []
+
+        def execute(sql, params=None):
+            if isinstance(sql, str) and "v_shared_facts" in sql and params:
+                asked.append(params[0])
+
+        def fetchall():
+            dataset = asked[-1] if asked else ""
+            if dataset == "verdict":
+                payload = {
+                    "state": "down", "failing_level": "tls", "latency_ms": 40, "disagreement": False,
+                    "levels": {"dns": "up", "tls": "down", "http": "up", "app": "up"},
+                }
+            elif dataset == "tls":
+                payload = {"state": "up", "latency_ms": 12, "detail": "certificate valid", "cert_days_left": 40}
+            else:
+                payload = {"state": "up"}
+            return [("junglestem-com", now, now, payload)]
+
+        cursor.execute.side_effect = execute
+        cursor.fetchall.side_effect = fetchall
+        stack = (
+            patch("apps.moab.read_models.websites.connections", {"moab_ro": connection}),
+            patch("apps.commondata.services.connections", {"default": connections["default"], "moab_ro": connection}),
+            patch("apps.commondata.services.transaction"),
+        )
+        return cursor, asked, stack
+
+    def _load_both(self, key):
+        cursor, asked, stack = self._read_websites()
+        with stack[0], stack[1], stack[2]:
+            response = self.client.get(f"/monitor/analytics/templates/{key}", HTTP_HOST=HOST)
+        self.assertEqual(response.status_code, 200, response.content)
+        body = response.json()
+        self.assertEqual(body["datasets"]["verdict"]["entity"], "verdict")
+        self.assertEqual(body["datasets"]["verdict"]["rows"], [
+            {"site": "junglestem.com", "state": "down", "failing_level": "tls"},
+        ])
+        self.assertEqual(body["datasets"]["tls"]["entity"], "tls_status")
+        self.assertEqual(body["datasets"]["tls"]["rows"], [
+            {"site": "junglestem.com", "state": "up", "cert_days_left": 40},
+        ])
+        self.assertEqual(asked, ["verdict", "tls"])
+        grants = [
+            json.loads(call.args[1][0])
+            for call in cursor.execute.call_args_list
+            if "department_grants" in call.args[0]
+        ]
+        self.assertEqual(grants, [{"operations": {"read": [str(self.world.north.pk)]}}] * len(grants))
+        self.assertGreaterEqual(len(grants), 2)
+        self.assertNotIn(str(self.world.south.pk), json.dumps(grants))
+        self.assertNotIn(str(self.owner.pk), json.dumps(body["datasets"]))
+        return body
+
+    def test_show_status_of_all_websites_saves_and_loads_both_datasets(self):
+        self.client.force_login(self.owner)
+        saved = self._save_answer(self.multi_spec(), binding=templates.EXACT)
+        self.assertEqual(saved.status_code, 201, saved.content)
+        pin = templates.current(saved.json()["template"]["id"])
+        self.assertEqual(pin.spec["keys"], ["websites"])
+        self.assertEqual([query["entity"] for query in pin.spec["queries"]], ["verdict", "tls_status"])
+        self.assertTrue(all("integration" not in query for query in pin.spec["queries"]))
+        self.client.force_login(self.viewer)
+        body = self._load_both(pin.template_key)
+        self.assertEqual(body["lang"], MULTI_LANG)
+        self.assertTrue(body["pin"]["pinnable"])
+
+    def test_an_open_binding_loads_each_dataset_on_its_own(self):
+        self.client.force_login(self.owner)
+        saved = self._save_answer(self.multi_spec(), binding=templates.OPEN)
+        self.assertEqual(saved.status_code, 201, saved.content)
+        pin = templates.current(saved.json()["template"]["id"])
+        self.assertEqual(pin.binding, templates.EXACT)
+        self.assertEqual([query["entity"] for query in pin.spec["queries"]], ["verdict", "tls_status"])
+        pin.binding = templates.OPEN
+        pin.save(update_fields=["binding"])
+        self.client.force_login(self.viewer)
+        self._load_both(pin.template_key)
+
+    def test_a_board_spanning_two_integrations_is_refused(self):
+        self.client.force_login(self.owner)
+        spec = self.multi_spec()
+        spec["keys"] = ["websites", "github"]
+        spec["queries"] = [
+            {"id": "verdict", "entity": "verdict", "select": ["site", "state"], "integration": "websites"},
+            {"id": "repos", "entity": "repository", "select": ["name"], "integration": "github"},
+        ]
+        refused = self._save_answer(spec, binding=templates.EXACT)
+        self.assertEqual(refused.status_code, 400, refused.content)
+        self.assertEqual(refused.json()["error"], "A saved board must use one integration.")
+        self.assertFalse(Pin.objects.filter(kind=Pin.TEMPLATE, title="Show status of all websites").exists())
+
+    def test_queries_of_one_integration_keep_both_datasets_when_an_extra_key_is_listed(self):
+        spec = self.multi_spec()
+        spec["keys"] = ["websites", "github"]
+        for query in spec["queries"]:
+            query["integration"] = "websites"
+        pin = templates.create(
+            self.owner, spec, title="Show status of all websites", binding=templates.EXACT,
+            audience=[str(self.world.north.pk)],
+        )
+        self.assertEqual(pin.spec["keys"], ["websites"])
+        self.assertEqual([query["entity"] for query in pin.spec["queries"]], ["verdict", "tls_status"])
+
+    def _pin_answer(self, spec):
+        token = signing.dumps({
+            "sub": str(self.owner.pk), "interaction": None, "spec": spec, "question": "Show status of all websites",
+        }, salt=SALT)
+        return self.client.post(
+            "/monitor/pinned-views/pins", {"answer": token}, content_type="application/json", HTTP_HOST=HOST,
+        )
+
+    def test_show_status_of_all_websites_pins_opens_and_shares(self):
+        self.client.force_login(self.owner)
+        spec = self.multi_spec()
+        self.assertTrue(_offer(str(self.owner.pk), spec)["pinnable"])
+        _cursor, asked, stack = self._read_websites()
+        with stack[0], stack[1], stack[2]:
+            created = self._pin_answer(spec)
+            self.assertEqual(created.status_code, 201, created.content)
+            saved = Pin.objects.get(pk=created.json()["pin"]["id"])
+            self.assertEqual(saved.kind, Pin.INTEGRATION)
+            self.assertEqual(saved.spec["keys"], ["websites"])
+            self.assertEqual([query["entity"] for query in saved.spec["queries"]], ["verdict", "tls_status"])
+            opened = self.client.get(f"/monitor/pinned-views/pins/{saved.pk}", HTTP_HOST=HOST)
+            self.assertEqual(opened.status_code, 200, opened.content)
+            body = opened.json()
+            self.assertEqual(body["datasets"]["verdict"]["entity"], "verdict")
+            self.assertEqual(body["datasets"]["verdict"]["rows"], [
+                {"site": "junglestem.com", "state": "down", "failing_level": "tls"},
+            ])
+            self.assertEqual(body["datasets"]["tls"]["entity"], "tls_status")
+            self.assertEqual(body["datasets"]["tls"]["rows"], [
+                {"site": "junglestem.com", "state": "up", "cert_days_left": 40},
+            ])
+            self.assertEqual(asked, ["verdict", "tls"])
+            manage = reverse("shell:pin_share", args=[saved.pk])
+            enabled = self.client.post(
+                manage, {"action": "enable", "acknowledgement": "yes"}, secure=True, HTTP_HOST=HOST,
+            )
+            self.assertContains(enabled, "Turn off sharing")
+            path = urlsplit(enabled.context["url"]).path
+            self.assertRegex(path, r"^/s/[A-Za-z0-9_-]{43}/$")
+            page = Client(HTTP_HOST=HOST).get(path)
+            self.assertEqual(page.status_code, 200, page.content)
+            self.assertContains(page, "junglestem.com")
+            self.assertContains(page, "failing_level")
+            self.assertContains(page, "cert_days_left")
+            self.client.post(manage, {"action": "revoke"}, HTTP_HOST=HOST)
+        revoked = Client(HTTP_HOST=HOST).get(path)
+        self.assertEqual(revoked.status_code, 404)
+        self.assertEqual(revoked.content, b"This shared view is unavailable.")
+
+    def test_a_pin_spanning_two_integrations_is_refused(self):
+        self.client.force_login(self.owner)
+        spec = self.multi_spec()
+        spec["keys"] = ["websites", "github"]
+        spec["queries"] = [
+            {"id": "verdict", "entity": "verdict", "select": ["site", "state"], "integration": "websites"},
+            {"id": "repos", "entity": "repository", "select": ["name"], "integration": "github"},
+        ]
+        self.assertFalse(_offer(str(self.owner.pk), spec)["pinnable"])
+        refused = self._pin_answer(spec)
+        self.assertEqual(refused.status_code, 400, refused.content)
+        self.assertEqual(refused.json()["error"], "A saved board must use one integration.")
+        self.assertFalse(Pin.objects.filter(kind=Pin.INTEGRATION).exists())
 
     def test_old_open_board_cannot_bind_to_viewer_selection(self):
         pin = self.save()

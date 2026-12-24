@@ -556,7 +556,7 @@ class DatasetCoverageTests(TestCase):
         self.assertEqual(row["dataset_issues"], ["repository (failed)"])
 
     def test_only_expired_observations_and_attempt_markers_are_broken(self):
-        self._stage("github", self._records(github.DATASETS), age=600)
+        self._stage("github", self._records(github.DATASETS), age=601)
         self._stage("github", self._records(["_attempt"]))
         row = _github()
         self.assertEqual(row["badges"][0], _badge("api", "API", "Broken", "negative"))
@@ -569,33 +569,57 @@ class DatasetCoverageTests(TestCase):
             cursor.execute("INSERT INTO collector_state (integration_key, consecutive_failures) VALUES ('github', 1)")
         self.assertEqual(_github()["badges"][0], _badge("api", "API", "Broken", "negative"))
 
-    def test_successful_polls_stay_connected_when_a_missed_beat_doubles_the_interval(self):
-        start = snap_down(self.now, 300)
-        missed = start + timedelta(seconds=300)
-        following = start + timedelta(seconds=600)
-        staged = start + timedelta(seconds=60)
-        self._stage("github", self._records(github.DATASETS), age=(self.now - staged).total_seconds())
+    def test_tuned_cadence_has_an_exact_two_interval_freshness_window(self):
+        self._stage("github", self._records(github.DATASETS))
         with connection.cursor() as cursor:
-            cursor.execute("""
-                INSERT INTO collector_state (integration_key, last_fire_mark, due_at, last_success_at)
-                VALUES ('github', %s, %s, %s)
-            """, (start, missed, start))
+            cursor.execute("UPDATE collector_integration SET cadence_seconds = 1200 WHERE integration_key = 'github'")
+        with patch("apps.commondata.capture_health.utcnow", return_value=self.now + timedelta(seconds=2400)):
+            self.assertEqual(_github()["badges"][0]["value"], "Connected")
+        with patch("apps.commondata.capture_health.utcnow", return_value=self.now + timedelta(seconds=2401)):
+            self.assertEqual(_github()["badges"][0]["value"], "Broken")
+
+    def test_successful_polls_stay_connected_when_an_overrun_doubles_the_interval(self):
+        start = snap_down(self.now, 300)
+        following = start + timedelta(seconds=600)
+        with connection.cursor() as cursor:
+            cursor.execute("UPDATE collector_integration SET enabled = (integration_key = 'github')")
+
+        connected = _badge("api", "API", "Connected", "positive")
+        wall = ElapsedClock(start, source=lambda: 0.0)
+        calls = []
+        skipped = []
 
         def poll(credentials, settings, **kwargs):
-            return Outcome(self._records(github.DATASETS))
+            calls.append(kwargs["now"])
+            if len(calls) == 1:
+                # Huey's next mark arrives while the first tick still owns the lock.
+                wall.advance(300)
+                other = connection.copy()
+                try:
+                    skipped.append(not dispatch_due(other, now=wall(), environ={}))
+                finally:
+                    other.close()
+                wall.advance(6)
+            return Outcome([
+                Record(dataset, "one", {"ok": True}, scope={"account": "junglestem"})
+                for dataset in github.DATASETS
+            ])
 
         def dispatch_at(moment):
             dispatch_due(
-                connection, now=moment, environ={},
-                wall=ElapsedClock(moment, source=lambda: 0.0), pause=lambda seconds: None,
+                connection, now=moment, environ={}, wall=wall, pause=lambda seconds: None,
                 registry={"github": SimpleNamespace(poll=poll)},
             )
 
-        connected = _badge("api", "API", "Connected", "positive")
-        first_late_wake = missed + timedelta(seconds=6)
-        with patch("apps.commondata.capture_health.utcnow", return_value=first_late_wake):
-            self.assertEqual(_github()["badges"][0], connected)
-        dispatch_at(first_late_wake)
+        dispatch_at(start)
+        self.assertEqual(skipped, [True])
+        self.assertEqual(calls, [start])
+        with connection.cursor() as cursor:
+            cursor.execute("""
+                UPDATE facts_fact SET staged_at = %s
+                WHERE endpoint_id IN (SELECT id FROM facts_endpoint WHERE integration_key = 'github')
+            """, (start + timedelta(seconds=60),))
+        dispatch_at(wall())
         with connection.cursor() as cursor:
             cursor.execute("""
                 SELECT s.last_fire_mark, s.due_at, i.cadence_seconds
@@ -604,13 +628,15 @@ class DatasetCoverageTests(TestCase):
             """)
             self.assertEqual(cursor.fetchone(), (start, following, 300))
 
-        for elapsed in range(306, 601):
+        for elapsed in (306, 450, 599, 600, 661):
             with self.subTest(elapsed=elapsed), patch(
                 "apps.commondata.capture_health.utcnow", return_value=start + timedelta(seconds=elapsed),
             ):
                 self.assertEqual(_github()["badges"][0], connected)
 
+        wall = ElapsedClock(following, source=lambda: 0.0)
         dispatch_at(following)
+        self.assertEqual(calls, [start, following])
         with connection.cursor() as cursor:
             cursor.execute("""
                 SELECT last_fire_mark, last_success_at, consecutive_failures
@@ -623,8 +649,7 @@ class DatasetCoverageTests(TestCase):
 
         The 12:04:00 wake sleeps and invokes the 12:05:00 boundary. Staging follows
         that invocation by one second. A 12:06:02 wake does not start the next poll:
-        that boundary is 12:10:00. Freshness still covers the cadence, one wake, and
-        the timeout. Missing 12:10 breaks the row. ``staged_at`` is the database
+        that boundary is 12:10:00. The last fact expires just after two cadences. ``staged_at`` is the database
         insert clock, which this test's dispatch clock is not.
         """
         start = datetime(2026, 12, 21, 12, 0, tzinfo=timezone.utc)
@@ -636,11 +661,11 @@ class DatasetCoverageTests(TestCase):
             cursor.execute("""
                 UPDATE collector_integration SET enabled = true
                 WHERE integration_key = 'github'
-                RETURNING cadence_seconds, timeout_seconds
+                RETURNING cadence_seconds
             """)
-            cadence, timeout = cursor.fetchone()
+            cadence = cursor.fetchone()[0]
         self.assertEqual(DISPATCH_INTERVAL, timedelta(minutes=1))
-        self.assertEqual((cadence, timeout), (300, 30))
+        self.assertEqual(cadence, 300)
 
         stamps = []
 
@@ -710,8 +735,7 @@ class DatasetCoverageTests(TestCase):
             self.assertEqual(settled_runs(), 2)
             expect(late, connected)
 
-            # The 12:05 poll staged at 12:05:01. Missing 12:10 still covers one wake and the timeout.
             second_staged = boundary + completion
-            held = second_staged + timedelta(seconds=cadence + timeout) + DISPATCH_INTERVAL
+            held = second_staged + timedelta(seconds=2 * cadence)
             expect(held, connected)
             expect(held + timedelta(seconds=1), broken, stale)

@@ -36,8 +36,7 @@ CAPTURE_MODE_NOTE = (
     "An enabled integration reads as staging nothing when its latest settled run inserted no data "
     "observations. Poll-attempt rows are not data. History appended by a failed poll, or removed by "
     "retention, does not change that reading. It changes when a later settled run inserts data. "
-    "API status checks which configured datasets staged during the last polling interval, "
-    "one collector wake, and the poll timeout. "
+    "API status checks which configured datasets staged within twice the polling cadence. "
     "Consecutive failures and last success are the collector's own state. "
     "Partial retry is the early poll after a settled run staged only part of the configured "
     "datasets. It stops at its bound. A 429 wait is a different clock. "
@@ -191,20 +190,16 @@ def dataset_health(cursor, keys, *, now=None):
     that transaction makes the dataset's latest cycle failed even if other records
     in that cycle succeeded. Staging time also covers backdated source observations.
 
-    A dataset stays fresh for its cadence, one collector wake, and the row's poll
-    timeout. Use the keeper's next ordinary deadline and last fire mark when
-    available. Dispatch waits inside a wake for a deadline in that minute. A deadline
-    in the following minute waits for the next wake, and the poll can then run until
-    its timeout. ``staged_at`` is the insert clock after it returns.
+    A dataset stays fresh for twice the effective polling cadence. Use the
+    keeper's ordinary schedule when a missed beat lengthens that cadence.
     """
-    from apps.commondata.collector.dispatch import DISPATCH_INTERVAL
     from apps.commondata.collector.pollers import REGISTRY
 
     if not keys:
         return {}
     cursor.execute("""
         SELECT i.integration_key, i.settings, i.credential_env, i.cadence_seconds, i.cadence_mode,
-               i.aligned_beat_seconds, i.timeout_seconds,
+               i.aligned_beat_seconds,
                ARRAY(SELECT name FROM public.collector_credential WHERE integration_key = i.integration_key),
                s.resolved_credential_names, COALESCE(s.consecutive_failures, 0),
                CASE WHEN s.consecutive_failures = 0
@@ -229,7 +224,7 @@ def dataset_health(cursor, keys, *, now=None):
     failure_markers = {}
     requested = []
     cadences = {}
-    for key, document, declared, cadence, mode, aligned, timeout, stored, resolved, _, scheduled in configurations:
+    for key, document, declared, cadence, mode, aligned, stored, resolved, _, scheduled in configurations:
         poller = REGISTRY.get(key)
         catalog = getattr(poller, "expected_datasets", None)
         markers = getattr(poller, "FAILURE_MARKERS", {})
@@ -251,7 +246,7 @@ def dataset_health(cursor, keys, *, now=None):
         if scheduled is not None and 1 <= scheduled <= latest_ordinary:
             seconds = int(scheduled)
         cadences[key] = seconds
-        cutoff = now - (timedelta(seconds=seconds + timeout) + DISPATCH_INTERVAL)
+        cutoff = now - timedelta(seconds=2 * seconds)
         reads = {*expected[key], *failure_markers[key].values(), "_attempt"}
         requested.extend((key, dataset, cutoff) for dataset in reads)
     if not requested:
@@ -281,7 +276,7 @@ def dataset_health(cursor, keys, *, now=None):
              for key, dataset, ever, latest, state, fresh in cursor.fetchall()}
     return {
         key: (*_dataset_status(key, expected[key], facts, failures, failure_markers[key]), cadences[key])
-        for key, _, _, _, _, _, _, _, _, failures, _ in configurations
+        for key, _, _, _, _, _, _, _, failures, _ in configurations
     }
 
 

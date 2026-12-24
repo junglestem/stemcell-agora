@@ -1510,11 +1510,6 @@ class SchedulerTests(TestCase):
                 Record(render.DEPLOY_DATASET, "dep", {"id": "dep"}),
             ])
 
-        with connection.cursor() as cursor:
-            cursor.execute(
-                "SELECT timeout_seconds FROM collector_integration WHERE integration_key = 'render'",
-            )
-            timeout = cursor.fetchone()[0]
         with patch.object(socket.socket, "connect", side_effect=AssertionError("unexpected dial-out")):
             cycle(connection, now=self.now, environ={}, registry={"render": SimpleNamespace(poll=poll)})
         with connection.cursor() as cursor:
@@ -1528,7 +1523,7 @@ class SchedulerTests(TestCase):
                 "UPDATE collector_state SET due_at = %s WHERE integration_key = 'render'",
                 [held],
             )
-        later = self.now + timedelta(seconds=300 + int(timeout)) + DISPATCH_INTERVAL + timedelta(seconds=1)
+        later = self.now + timedelta(seconds=601)
         with patch.object(socket.socket, "connect", side_effect=AssertionError("unexpected dial-out")):
             self.assertFalse(cycle(
                 connection, now=later, environ={}, registry={"render": SimpleNamespace(poll=poll)},

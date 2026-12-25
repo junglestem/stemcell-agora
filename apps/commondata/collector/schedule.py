@@ -21,8 +21,8 @@ from psycopg.types.json import Jsonb
 
 from apps.commondata.capture_health import refresh_capture_stats
 from apps.commondata.collector import vault
-from apps.commondata.collector.health import reconcile_integration_health
 from apps.commondata.collector.errors import NotConfigured, PollError
+from apps.commondata.collector.health import clear_settled_retry, reconcile_integration_health
 from apps.commondata.collector.heartbeat import (
     MAX_WORKERS, TOLERANCE, ask, effective_cadence, floor_due, nearest_beat, next_auto_due, read_beat,
     snap_down, snap_up, step_cadence,
@@ -1116,6 +1116,7 @@ def _close_poll(ctx, outcome, exc, finished):
                     completed=completed,
                     finished=finished,
                     wall=wall,
+                    log=log,
                 )
     except Exception as settle_exc:
         _finish(
@@ -1183,7 +1184,7 @@ def _tune_cadence(cursor, row, *, settled):
     return cadence, dittos
 
 
-def _finish_cursor(cursor, row, run_id, now, *, outcome, error_class, failures, success_at, store_success, cursor_value, store_cursor, store_error, staged_observations=None, retry_after=None, resume_after=None, rate_limit=None, completed=None, finished=None, wall=None):
+def _finish_cursor(cursor, row, run_id, now, *, outcome, error_class, failures, success_at, store_success, cursor_value, store_cursor, store_error, staged_observations=None, retry_after=None, resume_after=None, rate_limit=None, completed=None, finished=None, wall=None, log=None):
     # Row lock first, then the clock lock: the sidecar holds the integration row
     # before it rebases. The reload replaces the clock this poll started with.
     _lock_row(cursor, row["key"])
@@ -1233,11 +1234,21 @@ def _finish_cursor(cursor, row, run_id, now, *, outcome, error_class, failures, 
             consecutive_dittos = EXCLUDED.consecutive_dittos,
             resolved_credential_names = COALESCE(EXCLUDED.resolved_credential_names, collector_state.resolved_credential_names),
             rate_limit = CASE WHEN %s THEN EXCLUDED.rate_limit ELSE collector_state.rate_limit END
+        RETURNING partial_retries
     """, (
         row["key"], due, Jsonb(cursor_value) if cursor_value is not None else None, success_at, failures, error_class,
         int(retry_after is not None), row.get("resolved_credential_names"), Jsonb(stored_limit) if store_rate else None,
         paced_continuation, dittos, cadence_anchor, store_cursor, store_success, store_error, store_rate,
     ))
+    retries = cursor.fetchone()[0]
+    if outcome == "settled" and retries:
+        # Settlement owns this key even when housekeep is locked or sees it running.
+        try:
+            with transaction.atomic(using=cursor.db.alias):
+                clear_settled_retry(cursor, row["key"], finished or now)
+        except Exception as exc:
+            if log:
+                log(f"collector {row['key']} retry clear failed {type(exc).__name__}")
     # The run's finished_at is the return. The schedule takes effect at this write,
     # after the row lock and the clock lock, not at the return captured above.
     _record_schedule(cursor, [row["key"]], _schedule_in_effect(now, wall, completed))

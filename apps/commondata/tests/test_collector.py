@@ -22,7 +22,7 @@ from apps.commondata.capture_health import dataset_health, list_capture_health
 from apps.commondata.collector.dispatch import DISPATCH_INTERVAL, LOCK_KEY, ElapsedClock, dispatch_due
 from apps.commondata.collector.errors import NotConfigured, PollError
 from apps.commondata.collector.http import Response
-from apps.commondata.collector.pollers import godaddy, proxmox, quickbooks, render
+from apps.commondata.collector.pollers import godaddy, proxmox, quickbooks, render, square
 from apps.commondata.collector import schedule
 from apps.commondata.collector.schedule import cycle
 from apps.commondata.collector.stage import Outcome, Record
@@ -1702,6 +1702,52 @@ class SchedulerTests(TestCase):
         self.assertEqual(live["captures_n"], 1)
         self.assertEqual(live["records_n"], len(proxmox.DATASETS))
         self.assertEqual(live["history_n"], len(proxmox.DATASETS))
+
+    def test_settled_empty_clears_bound_when_housekeep_is_locked(self):
+        self._only("square")
+        with connection.cursor() as cursor:
+            cursor.execute("UPDATE collector_integration SET enabled = true WHERE integration_key = 'render'")
+            cursor.execute("""
+                INSERT INTO collector_state (integration_key, due_at, cadence_anchor, partial_retries)
+                VALUES ('square', %s, %s, 3)
+            """, (self.now, self.now - timedelta(seconds=300)))
+
+        def poll_square(*args, **kwargs):
+            return Outcome([
+                Record(square.LOCATIONS_DATASET, "site", {"id": "site"}, scope={"site": "site"}, snapshot=True),
+                Record(square.BANK_ACCOUNTS_DATASET, "bank", {"id": "bank"}, snapshot=True),
+                *[
+                    Record(dataset, "poll", {"data": []}, empty=True)
+                    for dataset in square.DATASETS
+                    if dataset not in {square.LOCATIONS_DATASET, square.BANK_ACCOUNTS_DATASET}
+                ],
+            ])
+
+        def poll_render(*args, **kwargs):
+            return Outcome([Record(render.SERVICE_DATASET, "srv", {"id": "srv"})])
+
+        registry = {
+            "square": SimpleNamespace(poll=poll_square),
+            "render": SimpleNamespace(poll=poll_render),
+        }
+        holder = connection.copy()
+        holder.ensure_connection()
+        try:
+            with holder.cursor() as cursor:
+                cursor.execute("SELECT pg_advisory_lock(%s)", (schedule.HOUSEKEEP_LOCK,))
+            self.assertTrue(cycle(connection, now=self.now, environ={}, registry=registry))
+            self.assertEqual(self._health_state("square")[:2], (self.now + timedelta(seconds=300), 0))
+            self.assertEqual(self._health_state("render")[:2], (self.now + timedelta(seconds=300), 0))
+        finally:
+            holder.close()
+
+        # On the next idle wake, the original retry policy still pulls forward
+        # the silent gap and leaves Square on its cadence.
+        wake = self.now + timedelta(seconds=60)
+        self.assertFalse(cycle(connection, now=wake, environ={}, registry=registry))
+        self.assertEqual(self._health_state("square")[:2], (self.now + timedelta(seconds=300), 0))
+        self.assertEqual(self._health_state("render")[:2], (wake + timedelta(seconds=60), 1))
+        self.assertEqual(self._open_health("render").detail_lines, [f"{render.DEPLOY_DATASET} (never staged)"])
 
     def test_an_idle_wake_clears_health_when_the_last_integration_is_disabled(self):
         self._only("render")

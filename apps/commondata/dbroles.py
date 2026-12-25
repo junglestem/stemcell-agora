@@ -65,9 +65,11 @@ CADENCE_UPDATES = {
     "agora_collector": ("aligned_beat_seconds", "cadence_seconds"),
 }
 # The owner's beat or pin is saved in the web transaction. That save may move an
-# ordinary deadline. The collector still owns every other column on the state row.
+# ordinary deadline. schedule_revised_at is the instant of that save, so a closed
+# beat stays on the schedule that governed it. The collector still owns every
+# other column on the state row.
 DEADLINE_UPDATES = {
-    "agora_app": ("due_at",),
+    "agora_app": ("due_at", "schedule_revised_at"),
 }
 
 CAPTURE_UPDATES = {

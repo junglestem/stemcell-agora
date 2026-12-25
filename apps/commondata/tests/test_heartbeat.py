@@ -136,9 +136,9 @@ class HeartbeatLadderTests(SimpleTestCase):
             {"aligned_beat_seconds", "cadence_seconds"},
         )
 
-    def test_the_web_role_updates_only_the_deadline(self):
+    def test_the_web_role_updates_the_deadline_and_when_it_changed(self):
         self.assertEqual(relation_grants("collector_state")["agora_app"], {"SELECT"})
-        self.assertEqual(DEADLINE_UPDATES["agora_app"], ("due_at",))
+        self.assertEqual(set(DEADLINE_UPDATES["agora_app"]), {"due_at", "schedule_revised_at"})
         self.assertNotIn("agora_app", CADENCE_UPDATES)
 
 

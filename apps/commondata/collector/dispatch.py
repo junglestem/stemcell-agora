@@ -49,7 +49,7 @@ import threading
 import time
 from datetime import datetime, timedelta, timezone
 
-from apps.commondata.collector.compression import account_skipped_beats
+from apps.commondata.collector.compression import account_skipped_beats, remember_governing_schedule
 from apps.commondata.collector.heartbeat import (
     FIRST_WAIT, ask, effective_cadence, read_beat, snap_down,
 )
@@ -178,10 +178,14 @@ def _cover_wake(connection, start, *, pause, wall, answers, **poll):
                 poll["log"]("collector planning overlapped")
             return attempted
         try:
-            normalize_legacy_deadlines(connection)
+            # Each step reads the clock again. A slow read between them is visible
+            # to the missed-deadline move, the same as a slow cycle load.
+            normalize_legacy_deadlines(connection, _aware(wall()))
             # Count a closed beat before a missed one-times deadline moves forward.
+            # The decision was recorded while that boundary was still open.
             account_skipped_beats(connection, _aware(wall()))
             defer_missed_auto(connection, _aware(wall()))
+            remember_governing_schedule(connection, _aware(wall()))
             moment = _aware(wall())
             if _past_window(moment, window_end):
                 break

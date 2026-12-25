@@ -6,7 +6,7 @@ from unittest.mock import patch
 
 from django.core.exceptions import PermissionDenied
 from django.core.management import call_command
-from django.db import connection
+from django.db import connection, transaction
 from django.test import TestCase
 
 from apps.commondata.capture_health import (
@@ -22,7 +22,7 @@ from apps.commondata.capture_health import (
 from apps.commondata.collector.dispatch import DISPATCH_INTERVAL, ElapsedClock, dispatch_due
 from apps.commondata.collector.heartbeat import snap_down
 from apps.commondata.collector.pollers import github, square, unifi_home
-from apps.commondata.collector.schedule import LOAD, cycle
+from apps.commondata.collector.schedule import LOAD, cycle, rebase_ordinary_deadlines
 from apps.commondata.collector.stage import Outcome, Record, stage_records
 from apps.core.services import utcnow
 from config.testkit import World, member
@@ -619,6 +619,88 @@ class CaptureSignalTests(TestCase):
         self.assertEqual(self._skipped("proxmox")[0], 5)
         refresh_capture_stats(connection, start + timedelta(seconds=1860))
         self.assertEqual(self._compression("proxmox"), "2.7:1")
+
+    def test_a_schedule_change_after_the_boundary_keeps_the_governing_decision(self):
+        """A rebase after the tolerance window does not turn a missed one-times poll into a skip.
+
+        The open boundary is recorded at 1× with its deadline on that boundary.
+        The cadence and deadline then move, before accounting runs. That closed
+        beat stays a miss. The following beat uses the rebased schedule.
+        """
+        start = self.now
+        boundary = start + timedelta(seconds=300)
+        self._stage_current("proxmox", "a", start)
+        self._stage_current("proxmox", "b", start)
+        self._arm(
+            "proxmox", cadence=300, mode="auto", due=boundary,
+            last=start, anchor=start,
+        )
+        self._wake(start + timedelta(seconds=60))
+        self.assertEqual(self._skipped("proxmox"), (0, start))
+        with connection.cursor() as cursor:
+            cursor.execute("""
+                SELECT compression_boundary, compression_cadence, compression_due
+                FROM collector_state WHERE integration_key = 'proxmox'
+            """)
+            self.assertEqual(cursor.fetchone(), (boundary, 300, boundary))
+
+        with transaction.atomic(), connection.cursor() as cursor:
+            cursor.execute("""
+                UPDATE collector_integration
+                SET cadence_seconds = 900, aligned_beat_seconds = 300, cadence_mode = 'auto'
+                WHERE integration_key = 'proxmox'
+            """)
+            rebase_ordinary_deadlines(cursor, only_key="proxmox", moment=start + timedelta(seconds=310))
+            cursor.execute("""
+                SELECT cadence_seconds, due_at, schedule_revised_at
+                FROM collector_integration i
+                JOIN collector_state s ON s.integration_key = i.integration_key
+                WHERE i.integration_key = 'proxmox'
+            """)
+            cadence, due, revised = cursor.fetchone()
+        self.assertEqual((cadence, due), (900, start + timedelta(seconds=900)))
+        self.assertGreater(revised, boundary + timedelta(seconds=5))
+
+        self._wake(start + timedelta(seconds=360))
+        self.assertEqual(self._skipped("proxmox"), (0, boundary))
+        self._wake(start + timedelta(seconds=660))
+        self.assertEqual(self._skipped("proxmox")[0], 2)
+
+    def test_a_pinned_server_wait_counts_the_blocked_beat(self):
+        """A manual pin at one beat is not a skip. The same pin under a server wait is.
+
+        The deadline sits two beats past the boundary and the last poll is one
+        beat before it. Without a throttle streak or a paced continuation the
+        keeper still owes that poll. With either flag the wait blocked it.
+        A 90-second pin under a throttle streak is that same skip.
+        """
+        start = self.now
+        boundary = start + timedelta(seconds=300)
+        self._stage_current("square", "a", start)
+        self._stage_current("square", "b", start)
+
+        def run(*, streak, paced, cadence=300):
+            with connection.cursor() as cursor:
+                cursor.execute("DELETE FROM collector_state WHERE integration_key = 'square'")
+            self._arm(
+                "square", cadence=cadence, mode="manual", due=start + timedelta(seconds=900),
+                last=start, anchor=None, streak=streak,
+            )
+            if paced:
+                with connection.cursor() as cursor:
+                    cursor.execute("""
+                        UPDATE collector_state
+                        SET paced_continuation = true, throttle_streak = 0, cadence_anchor = NULL
+                        WHERE integration_key = 'square'
+                    """)
+            self._wake(start + timedelta(seconds=60))
+            self._wake(start + timedelta(seconds=360))
+            return self._skipped("square")
+
+        self.assertEqual(run(streak=0, paced=False), (0, boundary))
+        self.assertEqual(run(streak=1, paced=False), (2, boundary))
+        self.assertEqual(run(streak=0, paced=True), (2, boundary))
+        self.assertEqual(run(cadence=90, streak=1, paced=False), (2, boundary))
 
     def test_a_server_wait_counts_beats_as_they_close_and_keeps_them(self):
         start = self.now

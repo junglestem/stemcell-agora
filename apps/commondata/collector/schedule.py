@@ -140,21 +140,39 @@ def _reload_clock(cursor, row):
     row["beat"] = read_beat(cursor)
 
 
+def _record_schedule(cursor, keys, moment):
+    """Append the schedule now in effect. ``moment`` is when it takes effect."""
+    from apps.commondata.collector.compression import record_live_schedule
+
+    record_live_schedule(cursor, keys, moment)
+
+
+def _schedule_changed_at(now, finished, completed):
+    """When the deadline written at settlement takes effect.
+
+    ``now`` is the poll's start. The cadence and deadline are chosen when the
+    attempt finishes. A finish after the tolerance window does not govern the
+    boundary the poll started in.
+    """
+    if finished is not None:
+        return _as_utc(finished)
+    return _recorded_at(now, completed)
+
+
 def rebase_ordinary_deadlines(cursor, *, only_key=None, moment=None):
     """Move pending cadence deadlines onto the clock the owner just saved.
 
     A mark without a cadence anchor stays committed and can only snap forward.
     A partial retry that is already sooner than the new deadline stays too.
     ``only_key`` limits a cadence pin to one row. A beat change rebases all rows.
-    ``moment`` is when the save landed. A closed beat keeps the schedule that
-    governed it, so the stamp is that instant rather than the next accounting.
+    ``moment`` is when the save landed. That save appends the schedule that
+    takes effect then. A later save does not erase it, and a save after a
+    boundary's window does not govern that boundary.
 
     The clock lock is held until the caller's transaction commits. A poll that
     finishes in that window waits, then schedules from the saved clock instead of
     writing the deadline it computed when it started.
     """
-    from apps.commondata.collector.compression import note_schedule_revision
-
     _clock_lock(cursor)
     beat = read_beat(cursor)
     moment = _as_utc(moment or datetime.now(timezone.utc))
@@ -183,7 +201,7 @@ def rebase_ordinary_deadlines(cursor, *, only_key=None, moment=None):
                 "UPDATE public.collector_state SET due_at = %s WHERE integration_key = %s",
                 (new_due, key),
             )
-    note_schedule_revision(cursor, [key for key, *_rest in rows], moment)
+    _record_schedule(cursor, [key for key, *_rest in rows], moment)
 
 
 def defer_missed_auto(connection, moment, only_keys=None):
@@ -255,11 +273,12 @@ def defer_missed_auto(connection, moment, only_keys=None):
                 cursor.execute(
                     """
                     UPDATE public.collector_state
-                    SET due_at = %s, schedule_revised_at = %s
+                    SET due_at = %s
                     WHERE integration_key = %s
                     """,
-                    (nxt, moment, key),
+                    (nxt, key),
                 )
+                _record_schedule(cursor, [key], moment)
 
 
 def normalize_legacy_deadlines(connection, moment=None):
@@ -269,8 +288,8 @@ def normalize_legacy_deadlines(connection, moment=None):
     forward. A committed mark without a cadence anchor can only snap forward.
     A genuine partial retry stays off the grid. A manual pin is left alone.
     Disabled automatic rows are included, so a later enable is already on the beat.
-    ``moment`` is the wake that noticed the old deadline. It is the revision
-    time, so the move does not reclassify a boundary that already closed.
+    ``moment`` is the wake that noticed the old deadline. The moved deadline
+    takes effect then, so it does not reclassify a boundary that already closed.
     """
     moment = _as_utc(moment or datetime.now(timezone.utc))
     with connection.cursor() as cursor:
@@ -314,11 +333,12 @@ def normalize_legacy_deadlines(connection, moment=None):
                 cursor.execute(
                     """
                     UPDATE public.collector_state
-                    SET due_at = %s, schedule_revised_at = %s
+                    SET due_at = %s
                     WHERE integration_key = %s
                     """,
-                    (target, moment, key),
+                    (target, key),
                 )
+                _record_schedule(cursor, [key], moment)
 
 
 def _normalized_due(due, beat, anchor, partials):
@@ -913,6 +933,9 @@ def _claim_entry(ctx, mark):
             run_id = _insert_run(connection, key, ctx["started"])
             _record_mark(connection, current.copy(), key, mark)
             moment = _as_utc(wall()) if wall is not None else _as_utc(ctx["started"])
+            # The mark takes effect at the fire, before settlement chooses the
+            # next deadline. A finish after the window cannot hide this fire.
+            _record_schedule(cursor, [key], moment)
             yes, _, current_mark = _consult(current, moment)
             within_window = abs((moment - _as_utc(mark)).total_seconds()) <= TOLERANCE
             if yes and current_mark == mark and within_window:
@@ -1187,11 +1210,10 @@ def _finish_cursor(cursor, row, run_id, now, *, outcome, error_class, failures, 
         INSERT INTO public.collector_state
             (integration_key, due_at, cursor, last_success_at, consecutive_failures, last_error_class,
              throttle_streak, resolved_credential_names, rate_limit, paced_continuation, consecutive_dittos,
-             cadence_anchor, schedule_revised_at)
-        VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+             cadence_anchor)
+        VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
         ON CONFLICT (integration_key) DO UPDATE SET
             due_at = EXCLUDED.due_at,
-            schedule_revised_at = EXCLUDED.schedule_revised_at,
             cursor = CASE WHEN %s THEN EXCLUDED.cursor ELSE collector_state.cursor END,
             last_success_at = CASE WHEN %s THEN EXCLUDED.last_success_at ELSE collector_state.last_success_at END,
             consecutive_failures = EXCLUDED.consecutive_failures,
@@ -1206,8 +1228,10 @@ def _finish_cursor(cursor, row, run_id, now, *, outcome, error_class, failures, 
     """, (
         row["key"], due, Jsonb(cursor_value) if cursor_value is not None else None, success_at, failures, error_class,
         int(retry_after is not None), row.get("resolved_credential_names"), Jsonb(stored_limit) if store_rate else None,
-        paced_continuation, dittos, cadence_anchor, _as_utc(now), store_cursor, store_success, store_error, store_rate,
+        paced_continuation, dittos, cadence_anchor, store_cursor, store_success, store_error, store_rate,
     ))
+    # The new cadence and deadline take effect at settlement, not at the start.
+    _record_schedule(cursor, [row["key"]], _schedule_changed_at(now, finished, completed))
 
 
 def _manual_due(previous, anchor, cadence):

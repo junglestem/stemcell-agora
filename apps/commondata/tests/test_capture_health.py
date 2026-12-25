@@ -19,7 +19,9 @@ from apps.commondata.capture_health import (
     refresh_capture_stats,
     set_capture_mode,
 )
+from apps.commondata.collector.compression import record_live_schedule
 from apps.commondata.collector.dispatch import DISPATCH_INTERVAL, ElapsedClock, dispatch_due
+from apps.commondata.collector.errors import PollError
 from apps.commondata.collector.heartbeat import snap_down
 from apps.commondata.collector.pollers import github, square, unifi_home
 from apps.commondata.collector.schedule import LOAD, cycle, rebase_ordinary_deadlines
@@ -590,7 +592,7 @@ class CaptureSignalTests(TestCase):
         self._wake(start + timedelta(seconds=660))
         self.assertEqual(self._skipped("proxmox")[0], 0)
 
-        with connection.cursor() as cursor:
+        with transaction.atomic(), connection.cursor() as cursor:
             cursor.execute("""
                 UPDATE collector_integration
                 SET cadence_seconds = 900, aligned_beat_seconds = 300, cadence_mode = 'auto'
@@ -599,13 +601,15 @@ class CaptureSignalTests(TestCase):
             cursor.execute("""
                 UPDATE collector_state SET due_at = %s WHERE integration_key = 'proxmox'
             """, [start + timedelta(seconds=1800)])
+            # After the wake at 660s, and before the 900s boundary's window ends.
+            record_live_schedule(cursor, ["proxmox"], start + timedelta(seconds=800))
         self._wake(start + timedelta(seconds=960))
         self.assertEqual(self._skipped("proxmox")[0], 2)
         self._stage_current("proxmox", "c", start + timedelta(seconds=1000))
         self._wake(start + timedelta(seconds=1260))
         self.assertEqual(self._skipped("proxmox")[0], 5)
 
-        with connection.cursor() as cursor:
+        with transaction.atomic(), connection.cursor() as cursor:
             cursor.execute("""
                 UPDATE collector_integration
                 SET cadence_seconds = 300, aligned_beat_seconds = 300
@@ -614,6 +618,8 @@ class CaptureSignalTests(TestCase):
             cursor.execute("""
                 UPDATE collector_state SET due_at = %s WHERE integration_key = 'proxmox'
             """, [start + timedelta(seconds=1500)])
+            # After the 1200s boundary has been counted, and before the 1500s window ends.
+            record_live_schedule(cursor, ["proxmox"], start + timedelta(seconds=1400))
         self._wake(start + timedelta(seconds=1560))
         self._wake(start + timedelta(seconds=1860))
         self.assertEqual(self._skipped("proxmox")[0], 5)
@@ -639,10 +645,13 @@ class CaptureSignalTests(TestCase):
         self.assertEqual(self._skipped("proxmox"), (0, start))
         with connection.cursor() as cursor:
             cursor.execute("""
-                SELECT compression_boundary, compression_cadence, compression_due
-                FROM collector_state WHERE integration_key = 'proxmox'
-            """)
-            self.assertEqual(cursor.fetchone(), (boundary, 300, boundary))
+                SELECT cadence_seconds, due_at
+                FROM collector_schedule_revision
+                WHERE integration_key = 'proxmox' AND effective_at <= %s
+                ORDER BY effective_at DESC, id DESC
+                LIMIT 1
+            """, [boundary + timedelta(seconds=5)])
+            self.assertEqual(cursor.fetchone(), (300, boundary))
 
         with transaction.atomic(), connection.cursor() as cursor:
             cursor.execute("""
@@ -652,12 +661,19 @@ class CaptureSignalTests(TestCase):
             """)
             rebase_ordinary_deadlines(cursor, only_key="proxmox", moment=start + timedelta(seconds=310))
             cursor.execute("""
-                SELECT cadence_seconds, due_at, schedule_revised_at
+                SELECT i.cadence_seconds, s.due_at
                 FROM collector_integration i
                 JOIN collector_state s ON s.integration_key = i.integration_key
                 WHERE i.integration_key = 'proxmox'
             """)
-            cadence, due, revised = cursor.fetchone()
+            cadence, due = cursor.fetchone()
+            cursor.execute("""
+                SELECT effective_at FROM collector_schedule_revision
+                WHERE integration_key = 'proxmox'
+                ORDER BY effective_at DESC, id DESC
+                LIMIT 1
+            """)
+            revised = cursor.fetchone()[0]
         self.assertEqual((cadence, due), (900, start + timedelta(seconds=900)))
         self.assertGreater(revised, boundary + timedelta(seconds=5))
 
@@ -665,6 +681,105 @@ class CaptureSignalTests(TestCase):
         self.assertEqual(self._skipped("proxmox"), (0, boundary))
         self._wake(start + timedelta(seconds=660))
         self.assertEqual(self._skipped("proxmox")[0], 2)
+
+    def test_a_save_on_each_side_of_the_close_keeps_the_one_that_governed(self):
+        """A slower cadence saved while the window is open still governs it.
+
+        Dispatch has already recorded a one-times deadline on boundary B.
+        A save before B+5 moves the deadline to B+600. A second save after
+        B+5, still before accounting, must not put the original snapshot back
+        in charge.
+        """
+        start = self.now
+        boundary = start + timedelta(seconds=300)
+        self._stage_current("proxmox", "a", start)
+        self._stage_current("proxmox", "b", start)
+        self._arm(
+            "proxmox", cadence=300, mode="auto", due=boundary,
+            last=start, anchor=start,
+        )
+        self._wake(start + timedelta(seconds=60))
+        self.assertEqual(self._skipped("proxmox"), (0, start))
+
+        with transaction.atomic(), connection.cursor() as cursor:
+            cursor.execute("""
+                UPDATE collector_integration
+                SET cadence_seconds = 900, aligned_beat_seconds = 300, cadence_mode = 'auto'
+                WHERE integration_key = 'proxmox'
+            """)
+            rebase_ordinary_deadlines(cursor, only_key="proxmox", moment=start + timedelta(seconds=200))
+            cursor.execute("""
+                SELECT due_at FROM collector_state WHERE integration_key = 'proxmox'
+            """)
+            self.assertEqual(cursor.fetchone()[0], boundary + timedelta(seconds=600))
+
+        with transaction.atomic(), connection.cursor() as cursor:
+            cursor.execute("""
+                UPDATE collector_integration
+                SET cadence_seconds = 300, aligned_beat_seconds = 300, cadence_mode = 'auto'
+                WHERE integration_key = 'proxmox'
+            """)
+            rebase_ordinary_deadlines(cursor, only_key="proxmox", moment=start + timedelta(seconds=310))
+
+        self._wake(start + timedelta(seconds=360))
+        self.assertEqual(self._skipped("proxmox"), (2, boundary))
+        self._wake(start + timedelta(seconds=660))
+        self.assertEqual(self._skipped("proxmox")[0], 2)
+
+    def test_a_settlement_after_the_close_does_not_govern_the_boundary(self):
+        """A Retry-After written when the poll finishes does not cover the boundary it started before.
+
+        The manual poll starts before B and settles after B+5. Its fire mark
+        is off the beat, so the mark does not suppress B. The wait takes effect
+        at settlement, and the next beat is the one it skips.
+        """
+        start = self.now
+        boundary = start + timedelta(seconds=300)
+        began = start + timedelta(seconds=240)
+        settled = start + timedelta(seconds=310)
+        self._stage_current("square", "a", start)
+        self._stage_current("square", "b", start)
+        self._arm(
+            "square", cadence=60, mode="manual", due=began,
+            last=start, anchor=None,
+        )
+        self._wake(start + timedelta(seconds=60))
+        self.assertEqual(self._skipped("square"), (0, start))
+
+        clock = ElapsedClock(began, source=lambda: 0.0)
+
+        def poll(credentials, settings, **kwargs):
+            clock.advance(70)
+            raise PollError("HTTP_429", retry_after=900)
+
+        cycle(
+            connection, now=began, environ={}, wall=clock,
+            registry={"square": SimpleNamespace(poll=poll)},
+            completed=lambda: settled,
+        )
+        with connection.cursor() as cursor:
+            cursor.execute("""
+                SELECT due_at, throttle_streak FROM collector_state WHERE integration_key = 'square'
+            """)
+            due, streak = cursor.fetchone()
+            cursor.execute("""
+                SELECT effective_at, server_wait
+                FROM collector_schedule_revision
+                WHERE integration_key = 'square' AND server_wait
+                ORDER BY effective_at DESC, id DESC
+                LIMIT 1
+            """)
+            effective, waiting = cursor.fetchone()
+        self.assertEqual(streak, 1)
+        self.assertGreaterEqual(due, boundary + timedelta(seconds=300))
+        self.assertEqual(waiting, True)
+        self.assertEqual(effective, settled)
+        self.assertGreater(effective, boundary + timedelta(seconds=5))
+
+        self._wake(start + timedelta(seconds=360))
+        self.assertEqual(self._skipped("square"), (0, boundary))
+        self._wake(start + timedelta(seconds=660))
+        self.assertEqual(self._skipped("square"), (2, boundary + timedelta(seconds=300)))
 
     def test_a_pinned_server_wait_counts_the_blocked_beat(self):
         """A manual pin at one beat is not a skip. The same pin under a server wait is.

@@ -5,10 +5,11 @@ the keeper did not poll, because cadence is above one beat or a server wait
 defers the poll, avoids that many full writes. The count is stored on the
 state row. A later cadence change or the end of the wait does not recompute it.
 
-The decision is recorded from the schedule that governs the boundary, while
-that boundary is still open. Accounting uses the record when a cadence or
-deadline change lands after the tolerance window. A change that lands before
-the window still governs the boundary.
+The schedule that governs a boundary is the revision in effect when that
+boundary's window closes. Every save, dispatch observation, mark, and
+settlement appends an interval at the moment it takes effect. A later write
+does not replace an earlier one, and a write after the window does not govern
+the boundary.
 
 The first time a row is seen, the cursor starts at the last closed boundary
 and nothing is counted. A gap of more than one beat is time the worker was
@@ -18,29 +19,14 @@ pin at or under the beat is not a skip, unless a server wait blocks the poll.
 The record count is the current pointers at that close, so a later change
 does not rewrite it.
 """
-from collections import namedtuple
 from datetime import timedelta, timezone
 
 from apps.commondata.collector.heartbeat import (
     TOLERANCE, ask, effective_cadence, read_beat, snap_down,
 )
 
-_Row = namedtuple("_Row", [
-    "key", "enabled", "mode", "cadence", "aligned", "due", "partials", "mark",
-    "accounted", "revised", "server_wait",
-    "stored_boundary", "stored_mode", "stored_cadence", "stored_due", "stored_mark",
-    "stored_partials", "stored_server_wait",
-])
-
 _LOAD = """
-    SELECT i.integration_key, i.enabled,
-           coalesce(i.cadence_mode, 'auto'), i.cadence_seconds, i.aligned_beat_seconds,
-           s.due_at, coalesce(s.partial_retries, 0), s.last_fire_mark,
-           s.compression_accounted, s.schedule_revised_at,
-           coalesce(s.throttle_streak > 0 OR s.paced_continuation, false),
-           s.compression_boundary, s.compression_mode, s.compression_cadence,
-           s.compression_due, s.compression_mark, s.compression_partials,
-           s.compression_server_wait
+    SELECT i.integration_key, i.enabled, s.compression_accounted
     FROM public.collector_integration i
     JOIN public.collector_state s ON s.integration_key = i.integration_key
 """
@@ -52,43 +38,52 @@ def account_skipped_beats(connection, moment):
     with connection.cursor() as cursor:
         beat = read_beat(cursor)
         cursor.execute(_LOAD)
-        rows = [_Row(*row) for row in cursor.fetchall()]
+        rows = cursor.fetchall()
     closed = _last_closed(moment, beat)
-    for row in rows:
-        _account_one(connection, row, beat, closed)
+    for key, enabled, accounted in rows:
+        _account_one(connection, key, enabled, accounted, beat, closed)
 
 
 def remember_governing_schedule(connection, moment):
-    """Record the skip decision for the boundary whose window is still open.
+    """Observe the schedule in effect now, for the boundary that is still open.
 
-    A deadline move in this same wake has already landed. The record is the
-    schedule that governs the next boundary, and it stays put once that
-    boundary closes.
+    A deadline move in this same wake has already landed. An observation that
+    matches the latest interval does not move that interval's effective time,
+    so a later pass cannot hide a change that already took effect.
     """
     moment = _aware(moment)
     with connection.cursor() as cursor:
-        beat = read_beat(cursor)
-        cursor.execute(_LOAD)
-        rows = [_Row(*row) for row in cursor.fetchall()]
-    upcoming = _last_closed(moment, beat) + timedelta(seconds=beat)
-    for row in rows:
-        _remember_one(connection, row, beat, upcoming)
+        cursor.execute("SELECT integration_key FROM public.collector_state")
+        keys = [row[0] for row in cursor.fetchall()]
+        record_live_schedule(cursor, keys, moment)
 
 
-def note_schedule_revision(cursor, keys, moment):
-    """A cadence or deadline write landed at ``moment``.
+def record_live_schedule(cursor, keys, moment):
+    """Append the schedule that takes effect at ``moment``.
 
-    Accounting compares this instant with the closed boundary. A write after
-    the tolerance window does not replace the decision already recorded.
+    The row is the integration and state as they stand in this transaction,
+    after the cadence or deadline write. A repeat of the latest interval is
+    not a new one: the earlier effective time still governs.
     """
+    moment = _aware(moment)
     keys = list(dict.fromkeys(key for key in keys if key))
     if not keys:
         return
+    beat = read_beat(cursor)
     cursor.execute("""
-        UPDATE public.collector_state
-        SET schedule_revised_at = %s
-        WHERE integration_key = ANY(%s)
-    """, (_aware(moment), keys))
+        SELECT i.integration_key, coalesce(i.cadence_mode, 'auto'), i.cadence_seconds,
+               i.aligned_beat_seconds, s.due_at, s.last_fire_mark,
+               coalesce(s.partial_retries, 0),
+               coalesce(s.throttle_streak > 0 OR s.paced_continuation, false)
+        FROM public.collector_integration i
+        JOIN public.collector_state s ON s.integration_key = i.integration_key
+        WHERE i.integration_key = ANY(%s)
+    """, (keys,))
+    for key, mode, cadence, aligned, due, mark, partials, server_wait in cursor.fetchall():
+        seconds = effective_cadence(mode, cadence, aligned, beat)
+        _insert_revision(
+            cursor, key, moment, mode, seconds, due, mark, partials, server_wait,
+        )
 
 
 def _aware(moment):
@@ -113,71 +108,74 @@ def _one_beat(accounted, closed, beat):
     return abs((closed - accounted).total_seconds() - beat) <= 1
 
 
-def _live(row, beat):
-    seconds = effective_cadence(row.mode, row.cadence, row.aligned, beat)
+def _schedule(mode, cadence, due, mark, partials, server_wait):
     return (
-        row.mode or "auto", seconds, _optional(row.due), int(row.partials or 0),
-        _optional(row.mark), bool(row.server_wait),
+        mode or "auto", int(cadence), _optional(due), _optional(mark),
+        int(partials or 0), bool(server_wait),
     )
 
 
-def _stored(row):
-    if row.stored_boundary is None or row.stored_cadence is None:
+def _latest_revision(cursor, key):
+    cursor.execute("""
+        SELECT mode, cadence_seconds, due_at, last_fire_mark, partial_retries, server_wait
+        FROM public.collector_schedule_revision
+        WHERE integration_key = %s
+        ORDER BY effective_at DESC, id DESC
+        LIMIT 1
+    """, (key,))
+    row = cursor.fetchone()
+    if row is None:
         return None
-    return (
-        row.stored_mode or "auto", int(row.stored_cadence), _optional(row.stored_due),
-        int(row.stored_partials or 0), _optional(row.stored_mark), bool(row.stored_server_wait),
-    )
+    return _schedule(*row)
 
 
-def _account_one(connection, row, beat, closed):
-    key = row.key
-    accounted = _optional(row.accounted)
+def _insert_revision(cursor, key, moment, mode, cadence, due, mark, partials, server_wait):
+    incoming = _schedule(mode, cadence, due, mark, partials, server_wait)
+    if _latest_revision(cursor, key) == incoming:
+        return
+    cursor.execute("""
+        INSERT INTO public.collector_schedule_revision
+            (integration_key, effective_at, mode, cadence_seconds, due_at,
+             last_fire_mark, partial_retries, server_wait)
+        VALUES (%s, %s, %s, %s, %s, %s, %s, %s)
+    """, (key, moment, *incoming))
+
+
+def _governing(cursor, key, close):
+    """The schedule in effect at ``close``, or ``None`` when none was recorded."""
+    cursor.execute("""
+        SELECT mode, cadence_seconds, due_at, partial_retries, last_fire_mark, server_wait
+        FROM public.collector_schedule_revision
+        WHERE integration_key = %s AND effective_at <= %s
+        ORDER BY effective_at DESC, id DESC
+        LIMIT 1
+    """, (key, close))
+    row = cursor.fetchone()
+    if row is None:
+        return None
+    mode, cadence, due, partials, mark, server_wait = row
+    return _schedule(mode, cadence, due, mark, partials, server_wait)
+
+
+def _account_one(connection, key, enabled, accounted, beat, closed):
+    accounted = _optional(accounted)
     if accounted is not None and closed <= accounted:
         return
-    if not row.enabled or accounted is None or not _one_beat(accounted, closed, beat):
+    if not enabled or accounted is None or not _one_beat(accounted, closed, beat):
         _set_accounted(connection, key, closed)
         return
     boundary = accounted + timedelta(seconds=beat)
-    if _governed_skip(row, beat, boundary):
+    close = boundary + timedelta(seconds=TOLERANCE)
+    with connection.cursor() as cursor:
+        revision = _governing(cursor, key, close)
+    if revision is None:
+        _set_accounted(connection, key, closed)
+        return
+    mode, seconds, due, mark, partials, server_wait = revision
+    if _skipped(beat, boundary, mode, seconds, due, partials, mark, server_wait):
         _add_skips(connection, key, _record_count(connection, key), closed)
     else:
         _set_accounted(connection, key, closed)
-
-
-def _governed_skip(row, beat, boundary):
-    """The decision from the schedule that governed ``boundary``.
-
-    The stored record is that schedule. A revision stamped after the tolerance
-    window came too late to govern the boundary, so the live row is ignored.
-    Any other change, including one with no stamp, still governs it.
-    """
-    live = _live(row, beat)
-    stored = _stored(row)
-    stored_boundary = _optional(row.stored_boundary)
-    if stored is None or stored_boundary != boundary or stored == live:
-        return _skipped(beat, boundary, *live)
-    revised = _optional(row.revised)
-    if revised is not None and revised > boundary + timedelta(seconds=TOLERANCE):
-        return _skipped(beat, boundary, *stored)
-    return _skipped(beat, boundary, *live)
-
-
-def _remember_one(connection, row, beat, upcoming):
-    stored_boundary = _optional(row.stored_boundary)
-    accounted = _optional(row.accounted)
-    if stored_boundary is not None and stored_boundary != upcoming:
-        if accounted is None or stored_boundary > accounted:
-            return
-    mode, seconds, due, partials, mark, server_wait = _live(row, beat)
-    with connection.cursor() as cursor:
-        cursor.execute("""
-            UPDATE public.collector_state
-            SET compression_boundary = %s, compression_mode = %s, compression_cadence = %s,
-                compression_due = %s, compression_mark = %s, compression_partials = %s,
-                compression_server_wait = %s
-            WHERE integration_key = %s
-        """, (upcoming, mode, seconds, due, mark, partials, server_wait, row.key))
 
 
 def _skipped(beat, boundary, mode, seconds, due, partials, last_mark, server_wait):

@@ -1059,6 +1059,7 @@ class ShellBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
         payload = {
             "shape": "board",
             "source": "integration",
+            "feedback_token": "repository-board-test",
             "lang": '\n'.join([
                 'root = Dashboard([filters, section])',
                 'filters = FilterBar([branch_filter])',
@@ -1102,6 +1103,23 @@ class ShellBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
             expect(stage.get_by_text("Default Branch", exact=True)).to_be_visible()
             expect(table.get_by_role("cell", name="repo-00")).to_have_count(1)
 
+            rerun = page.locator("#ask").get_attribute("data-rerun")
+
+            def select_branch(label, params):
+                trigger = stage.locator("abos-dropdown .abos-dropdown-trigger")
+                page.route(f"**{rerun}", lambda route: route.fulfill(json={
+                    **payload, "controls": {"params": params},
+                }), times=1)
+                trigger.click()
+                option = page.get_by_role("option", name=label, exact=True)
+                expect(option).to_be_visible()
+                with page.expect_request(f"**{rerun}") as request:
+                    option.click(timeout=3000)
+                self.assertEqual(request.value.post_data_json["params"], params)
+                expect(trigger).to_have_text(label)
+
+            select_branch("main", {"filters": {"repos": {"branch": "main"}}})
+
             dock = page.locator("#dock")
             dock_box = dock.bounding_box()
             expect(canvas).to_have_css("overflow-y", "auto")
@@ -1138,6 +1156,12 @@ class ShellBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
                     else:
                         self.assertEqual(repo_box["y"], branch_box["y"])
                         self.assertGreater(branch_box["x"], repo_box["x"])
+                    if width == 1440:
+                        self.assertTrue(stage.evaluate("el => el === document.fullscreenElement"))
+                        select_branch("All", {})
+                    else:
+                        expect(stage).to_have_class(re.compile(r"\bboard-stage-present\b"))
+                        select_branch("main", {"filters": {"repos": {"branch": "main"}}})
                     stage.locator(".board-close").click()
                     expect(stage.locator(".board-close")).to_be_hidden()
             browser.close()

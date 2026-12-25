@@ -332,7 +332,9 @@
     }
 
     layer() {
-      return this.closest("dialog") || document.querySelector(".app-signed-in") || document.body;
+      // Keep the menu inside the active presentation layer and outside the board's scroller.
+      return this.closest("dialog, :fullscreen, .board-stage-present")
+        || document.querySelector(".app-signed-in") || document.body;
     }
 
     place = () => {

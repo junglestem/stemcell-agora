@@ -1,18 +1,19 @@
-// A second edit while a save is in flight waits on the shared queue. htmx
-// reads the form when that request starts, which is after the first response
-// has already swapped. Those swaps put the submitted value back into both
-// capture dropdowns and the beat field, so the queued post would repeat it.
-// Snapshot the edit as it happens, send that snapshot, and keep it across the
-// swap. An edit that matches what this control already submitted is the
+// Each hx-sync queue keeps the newest edit that has not been sent. The beat
+// form and a capture card name different queues, so a capture change must not
+// drop a beat edit that is still waiting, or the reverse. queue last still
+// drops an older waiting edit on that same queue. htmx reads the form when the
+// queued request starts, which is after the in-flight response has swapped, so
+// the snapshot is what that request sends and what the swap has to leave in
+// place. An edit that matches what this control already submitted is the
 // server's confirmation or its refusal, so that response still replaces it.
-// queue:last keeps only the newest waiting edit; an older one was dropped.
 (function () {
     if (document.documentElement.dataset.healthCaptureQueue) return;
     document.documentElement.dataset.healthCaptureQueue = "1";
 
     const pending = new Map();
     const submitted = new Map();
-    let queuedId = "";
+    // Sync element → control id of the edit queue last has not sent yet.
+    const queuedOn = new Map();
 
     function controlId(elt) {
         if (!elt || !elt.id) return "";
@@ -34,18 +35,58 @@
         return "";
     }
 
-    function remember(id, value) {
-        if (queuedId && queuedId !== id) pending.delete(queuedId);
-        pending.set(id, value);
-        queuedId = id;
+    // The same element htmx queues on: hx-sync="this" is the posting element,
+    // and a selector is resolved from its root the way a plain hx-sync id is.
+    function syncNode(elt) {
+        if (!elt || !elt.closest) return elt;
+        const poster = elt.closest("[hx-post]") || elt;
+        let spec = "";
+        let owner = poster;
+        let cursor = poster;
+        while (cursor && cursor.getAttribute) {
+            const found = cursor.getAttribute("hx-sync");
+            if (found) {
+                spec = found;
+                owner = cursor;
+                break;
+            }
+            cursor = cursor.parentElement;
+        }
+        if (!spec) return poster;
+        const head = spec.split(":")[0].trim();
+        if (!head || head === "this") return owner;
+        const root = poster.getRootNode ? poster.getRootNode() : document;
+        return (root.querySelector && root.querySelector(head)) || poster;
+    }
+
+    function remember(elt) {
+        const id = controlId(elt);
+        if (!id) return;
+        const sync = syncNode(elt);
+        const previous = queuedOn.get(sync);
+        if (previous && previous !== id) pending.delete(previous);
+        pending.set(id, elt.value);
+        queuedOn.set(sync, id);
+    }
+
+    function dropQueued(id) {
+        queuedOn.forEach(function (queued, sync) {
+            if (queued === id) queuedOn.delete(sync);
+        });
+    }
+
+    function isQueued(id) {
+        let found = false;
+        queuedOn.forEach(function (queued) {
+            if (queued === id) found = true;
+        });
+        return found;
     }
 
     // Capture runs before htmx's own change listener, so the snapshot is the
     // value the queue will send even when this request does not start yet.
     document.addEventListener("change", function (event) {
-        const id = controlId(event.target);
-        if (!id) return;
-        remember(id, event.target.value);
+        remember(event.target);
     }, true);
 
     document.addEventListener("htmx:configRequest", function (event) {
@@ -56,11 +97,11 @@
         const value = pending.get(id);
         detail.parameters[name] = value;
         submitted.set(id, value);
-        if (queuedId === id) queuedId = "";
+        dropQueued(id);
     });
 
     function waiting(id) {
-        return Boolean(id) && id === queuedId && pending.has(id) && pending.get(id) !== submitted.get(id);
+        return Boolean(id) && isQueued(id) && pending.has(id) && pending.get(id) !== submitted.get(id);
     }
 
     function optionsIn(node) {
@@ -96,7 +137,9 @@
         const target = detail.target;
         const id = controlId(target);
         if (!waiting(id)) {
-            if (id && id !== queuedId) {
+            // A response for the edit already sent may replace that control.
+            // A different queue's unsent edit stays snapshotted.
+            if (id && !isQueued(id)) {
                 pending.delete(id);
                 submitted.delete(id);
             }
@@ -109,7 +152,7 @@
                 detail.keptValue = value;
                 return;
             }
-            if (queuedId === id) queuedId = "";
+            dropQueued(id);
             pending.delete(id);
             return;
         }

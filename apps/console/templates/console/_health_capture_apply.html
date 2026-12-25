@@ -1,0 +1,9 @@
+{% if row %}
+{% include "console/_health_badges_region.html" %}
+{% include "console/_health_figures_region.html" %}
+<select id="capture-mode-{{ row.key }}" hx-swap-oob="innerHTML">{% include "console/_capture_mode_options.html" %}</select>
+<select id="capture-hold-{{ row.key }}" hx-swap-oob="innerHTML">{% include "console/_capture_hold_options.html" %}</select>
+<p class="errorlist" id="capture-error-{{ row.key }}" role="alert" hx-swap-oob="outerHTML"{% if not error %} hidden{% endif %}>{{ error }}</p>
+{% elif error %}
+<p class="errorlist" role="alert">{{ error }}</p>
+{% endif %}

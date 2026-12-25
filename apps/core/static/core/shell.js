@@ -19,6 +19,25 @@
       event.detail.shouldSwap = false;
     }
   });
+  // Out-of-band swaps skip the check above. A focused field keeps what the
+  // operator is typing; the next refresh restores the stored value once they leave it.
+  document.addEventListener("htmx:oobBeforeSwap", (event) => {
+    const target = event.detail?.target;
+    if (!target || document.activeElement !== target) return;
+    if (!target.matches?.("input, textarea, select")) return;
+    event.detail.shouldSwap = false;
+  });
+  // Inserting options leaves the select's previous choice selected. The
+  // selected attribute is then only an attribute, so the dropdown keeps painting
+  // the old label. Apply it through the value property, which repaints and does
+  // not dispatch change.
+  document.addEventListener("htmx:oobAfterSwap", (event) => {
+    const target = event.detail?.target;
+    if (!(target instanceof HTMLSelectElement)) return;
+    const chosen = [...target.options].find((option) => option.hasAttribute("selected"));
+    if (!chosen || target.value === chosen.value) return;
+    target.value = chosen.value;
+  });
 })();
 
 (() => {

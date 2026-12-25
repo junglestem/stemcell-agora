@@ -2,3 +2,6 @@
   {% include "console/_health_badges_region.html" %}
   {% include "console/_health_figures_region.html" %}
 {% endfor %}
+{% if can_set_beat %}
+<input id="system-beat-seconds" hx-swap-oob="outerHTML" type="number" name="system_beat_seconds" min="1" max="3600" step="1" required value="{{ beat_seconds }}">
+{% endif %}

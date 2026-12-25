@@ -146,6 +146,63 @@ class CaptureDispatchTests(TestCase):
             )
         self.assertEqual(_github()["mode"], "off")
 
+    def test_a_reason_edit_keeps_the_mode_a_worker_just_promoted(self):
+        set_capture_mode(
+            actor=self.world.olive, integration_key="github", mode="shadow", hold="automatic", reason="Open card.",
+        )
+        with connection.cursor() as cursor:
+            cursor.execute("""
+                UPDATE collector_integration
+                SET capture_mode = 'on', capture_pinned = false, capture_set_kind = 'worker',
+                    capture_set_by = 'promotion-worker', capture_set_at = %s,
+                    capture_reason = 'Shadow sample passed verification and stability thresholds.'
+                WHERE integration_key = 'github'
+            """, [self.now])
+        edited = set_capture_mode(
+            actor=self.world.olive, integration_key="github", mode="shadow", hold="automatic",
+            reason="Noted while the card was open.", changed="capture_reason",
+        )
+        self.assertEqual(edited, "updated")
+        github = _github()
+        self.assertEqual(github["mode"], "on")
+        self.assertEqual(github["hold"], "automatic")
+        self.assertEqual(github["reason"], "Noted while the card was open.")
+        self.assertEqual(github["provenance"], "Set by the promotion worker (promotion-worker).")
+        again = set_capture_mode(
+            actor=self.world.olive, integration_key="github", mode="live", hold="pinned",
+            reason="Noted while the card was open.", changed="capture_reason",
+        )
+        self.assertEqual(again, "unchanged")
+        self.assertEqual(_github()["mode"], "on")
+        self.assertEqual(_github()["set_at"], github["set_at"])
+
+    def test_stewardship_uses_the_locked_mode_when_the_posted_mode_is_stale(self):
+        set_capture_mode(
+            actor=self.world.olive, integration_key="github", mode="on", hold="pinned", reason="Hold it.",
+        )
+        released = set_capture_mode(
+            actor=self.world.olive, integration_key="github", mode="shadow", hold="automatic",
+            reason="", changed="capture_hold",
+        )
+        self.assertEqual(released, "updated")
+        github = _github()
+        self.assertEqual(github["mode"], "on")
+        self.assertEqual(github["hold"], "automatic")
+        self.assertEqual(github["reason"], RELEASE_REASON)
+        self.assertEqual(github["provenance"], "Automatic. Handed back by olive@acme.example.")
+        pinned = set_capture_mode(
+            actor=self.world.olive, integration_key="github", mode="off", hold="pinned",
+            reason="", changed="capture_hold",
+        )
+        self.assertEqual(pinned, "updated")
+        self.assertEqual(_github()["mode"], "on")
+        self.assertEqual(_github()["hold"], "pinned")
+        with self.assertRaisesMessage(CaptureModeError, "Unknown field"):
+            set_capture_mode(
+                actor=self.world.olive, integration_key="github", mode="on", hold="pinned",
+                reason="", changed="capture_note",
+            )
+
     def test_a_worker_switch_reads_as_the_worker(self):
         with connection.cursor() as cursor:
             cursor.execute("""

@@ -6,6 +6,8 @@ columns stay as their own writers left them.
 
 A manual mode choice pins the row. Automatic releases it to the collector's
 promotion worker. Both writers serialize changes on the integration row.
+A post names the field that changed. The mode and the pin that field did not
+change are read from the locked row, so an open card cannot put an old mode back.
 """
 import json
 import logging
@@ -422,8 +424,13 @@ def capture_totals(rows):
     }
 
 
-def set_capture_mode(*, actor, integration_key, mode, hold, reason):
-    """Store a manual choice. A changed mode pins. Automatic with the same mode releases the pin.
+def set_capture_mode(*, actor, integration_key, mode, hold, reason, changed=""):
+    """Store one Integration health field. A mode change pins. Automatic releases the pin.
+
+    ``changed`` is ``capture_mode``, ``capture_hold``, or ``capture_reason`` for a
+    control that posted on its own. The mode and the pin that control did not
+    change come from the locked row. A combined post omits ``changed`` and still
+    pins when its mode differs from the row.
 
     Returns ``updated`` or ``unchanged``. Raises ``CaptureModeError`` for a bad post and
     ``PermissionDenied`` when the actor is not an operator.
@@ -431,9 +438,13 @@ def set_capture_mode(*, actor, integration_key, mode, hold, reason):
     _operator(actor)
     if not isinstance(integration_key, str) or not _KEY.fullmatch(integration_key):
         raise CaptureModeError("Unknown integration.")
-    if mode not in MODES:
+    changed = (changed or "").strip()
+    if changed and changed not in {"capture_mode", "capture_hold", "capture_reason"}:
+        raise CaptureModeError("Unknown field.")
+    # A reason edit must not be refused because the open card still holds an old mode.
+    if changed in {"", "capture_mode"} and mode not in MODES:
         raise CaptureModeError("Capture mode must be off, shadow, or on.")
-    if hold not in HOLDS:
+    if changed in {"", "capture_hold"} and hold not in HOLDS:
         raise CaptureModeError("Stewardship must be pinned or automatic.")
     text = (reason or "").strip()
     if len(text) > 200:
@@ -454,7 +465,30 @@ def set_capture_mode(*, actor, integration_key, mode, hold, reason):
         if current is None:
             raise CaptureModeError("Unknown integration.")
         stored_mode, stored_pinned, stored_by, stored_kind, stored_reason, never, node_id = current
-        if mode != stored_mode:
+        # The beat refresh does not rewrite the open controls. Trust the named
+        # field, and keep the mode and pin the operator did not change.
+        if changed == "capture_reason":
+            if text == (stored_reason or ""):
+                return "unchanged"
+            cursor.execute("""
+                UPDATE public.collector_integration
+                SET capture_reason = %s
+                WHERE integration_key = %s
+            """, (text, integration_key))
+            return "updated"
+        if changed == "capture_mode":
+            if mode == stored_mode:
+                return "unchanged"
+            pinned, chosen, why = True, mode, text or PIN_REASON
+        elif changed == "capture_hold":
+            chosen = stored_mode
+            if hold == "pinned":
+                pinned, why = True, text or PIN_REASON
+            else:
+                if never and not text:
+                    return "unchanged"
+                pinned, why = False, text or RELEASE_REASON
+        elif mode != stored_mode:
             pinned, chosen, why = True, mode, text or PIN_REASON
         elif hold == "pinned":
             pinned, chosen, why = True, stored_mode, text or PIN_REASON

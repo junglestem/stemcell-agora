@@ -311,10 +311,14 @@ def dataset_health(cursor, keys, *, now=None):
     cursor.execute("""
         SELECT wanted.integration_key, wanted.dataset, e.latest_settled_fact_id IS NOT NULL,
                latest.staged_at, latest.state, latest.error_class,
-               EXISTS (
-                   SELECT 1 FROM public.facts_fact AS f
-                   WHERE f.endpoint_id = e.id AND f.staged_at >= wanted.cutoff AND f.state = 'settled'
-               )
+               -- Probe only the requested endpoint. EXISTS can be planned as a
+               -- hashed scan across integrations.
+               COALESCE((
+                   SELECT true FROM public.facts_fact AS f
+                   WHERE e.id IS NOT NULL AND f.endpoint_id = e.id
+                     AND f.staged_at >= wanted.cutoff AND f.state = 'settled'
+                   LIMIT 1
+               ), false)
         FROM unnest(%s::text[], %s::text[], %s::timestamptz[])
             AS wanted(integration_key, dataset, cutoff)
         JOIN public.collector_integration AS i ON i.integration_key = wanted.integration_key
@@ -323,7 +327,7 @@ def dataset_health(cursor, keys, *, now=None):
         LEFT JOIN LATERAL (
             SELECT staged_at, state, error_class
             FROM public.facts_fact
-            WHERE endpoint_id = e.id
+            WHERE e.id IS NOT NULL AND endpoint_id = e.id
             ORDER BY staged_at DESC, state
             LIMIT 1
         ) AS latest ON true

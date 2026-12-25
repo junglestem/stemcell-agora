@@ -33,4 +33,5 @@
   window.ABOSLocalTime = { format, localize };
   document.addEventListener("DOMContentLoaded", () => localize(document));
   document.addEventListener("htmx:afterSwap", event => localize(event.target));
+  document.addEventListener("htmx:oobAfterSwap", event => localize(event.detail.target));
 })();

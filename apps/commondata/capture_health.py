@@ -9,7 +9,6 @@ promotion worker. Both writers serialize changes on the integration row.
 """
 import json
 import logging
-import math
 import re
 from datetime import timedelta
 
@@ -56,14 +55,17 @@ _KEY = re.compile(r"[a-z][a-z0-9_]{0,63}")
 
 _REFRESH = """
     INSERT INTO public.collector_capture_stat AS stat (
-        integration_key, measured_at, captures, changes, records, history_rows, staged_observations
+        integration_key, measured_at, captures, changes, records, history_rows, staged_observations,
+        full_writes, stored_dittos
     )
     SELECT i.integration_key, %s,
            COALESCE(runs.captures, 0),
            COALESCE(facts.changes, 0),
            COALESCE(pointers.records, 0),
            COALESCE(facts.history_rows, 0),
-           settled.staged_observations
+           settled.staged_observations,
+           COALESCE(facts.full_writes, 0),
+           COALESCE(facts.stored_dittos, 0)
     FROM public.collector_integration AS i
     LEFT JOIN (
         SELECT integration_key, count(*) AS captures
@@ -88,6 +90,12 @@ _REFRESH = """
                count(*) FILTER (
                    WHERE fact.state = 'settled' AND fact.is_change AND fact.marker <> 'ditto' AND endpoint.dataset <> '_attempt'
                ) AS changes,
+               count(*) FILTER (
+                   WHERE fact.state = 'settled' AND fact.marker = '' AND endpoint.dataset <> '_attempt'
+               ) AS full_writes,
+               count(*) FILTER (
+                   WHERE fact.state = 'settled' AND fact.marker = 'ditto' AND endpoint.dataset <> '_attempt'
+               ) AS stored_dittos,
                count(*) FILTER (WHERE endpoint.dataset <> '_attempt') AS history_rows
         FROM public.facts_fact AS fact
         JOIN public.facts_endpoint AS endpoint ON endpoint.id = fact.endpoint_id
@@ -106,7 +114,9 @@ _REFRESH = """
         changes = EXCLUDED.changes,
         records = EXCLUDED.records,
         history_rows = EXCLUDED.history_rows,
-        staged_observations = EXCLUDED.staged_observations
+        staged_observations = EXCLUDED.staged_observations,
+        full_writes = EXCLUDED.full_writes,
+        stored_dittos = EXCLUDED.stored_dittos
 """
 
 
@@ -175,7 +185,8 @@ def list_capture_health():
                    COALESCE(state.partial_retries, 0),
                    state.rate_limit, i.settings,
                    i.cadence_seconds, i.cadence_mode, i.aligned_beat_seconds,
-                   COALESCE(state.throttle_streak > 0 OR state.paced_continuation, false), state.due_at
+                   COALESCE(state.throttle_streak > 0 OR state.paced_continuation, false), state.due_at,
+                   s.full_writes, s.stored_dittos, COALESCE(state.skipped_full_writes, 0)
             FROM public.collector_integration AS i
             LEFT JOIN public.collector_capture_stat AS s ON s.integration_key = i.integration_key
             LEFT JOIN public.collector_state AS state ON state.integration_key = i.integration_key
@@ -446,15 +457,15 @@ def _present(row, names, coverage, beat, now):
      measured_at, captures, changes, records, history, staged_observations,
      latency_ms, latency_at, dedup_active, dittos, volatile,
      has_state, failures, last_success, error_class, partial_retries, rate_limit, document,
-     cadence_seconds, cadence_mode, aligned_beat, server_wait, due_at) = row
+     cadence_seconds, cadence_mode, aligned_beat, server_wait, due_at,
+     full_writes, stored_dittos, skipped_full_writes) = row
     measured = measured_at is not None
     dedup_active = bool(dedup_active)
     has_state = bool(has_state)
     enabled = bool(enabled)
-    tuned = effective_cadence(cadence_mode, cadence_seconds, aligned_beat, beat)
     remaining = wait_seconds(due_at, now) if enabled and server_wait else 0
     compression, baseline, actual = _compression(
-        measured, changes, dittos, dedup_active, captures, records, tuned, beat, remaining,
+        measured, full_writes, stored_dittos, skipped_full_writes,
     )
     staging = _staging(enabled, measured, captures, records, history, staged_observations)
     failure = _failures(has_state, failures, error_class)
@@ -657,15 +668,6 @@ def _latency(value):
     return f"{int(value):,} ms"
 
 
-def _interval_beats(seconds, beat):
-    """How many beats a positive duration spans. Zero stays zero."""
-    span = int(seconds or 0)
-    if span <= 0:
-        return 0
-    step = max(int(beat or 0), 1)
-    return max(1, math.ceil(span / step))
-
-
 def _n_to_1(baseline, actual):
     """Baseline writes to one actual full write. A whole number drops the decimal."""
     shown = f"{baseline / actual:.1f}"
@@ -685,28 +687,17 @@ def _compression_from_counts(measured, baseline, actual):
     return (_n_to_1(baseline, actual), False), baseline, actual
 
 
-def _compression(measured, changes, dittos, dedup_active, captures, records, cadence_seconds, beat, wait_remaining):
+def _compression(measured, full_writes, stored_dittos, skipped_full_writes):
     """Avoided full writes against the every-beat baseline.
 
-    A Ditto is one marker stored instead of a full row. A backed-off cadence
-    polls once per multiple beats, so each completed capture skipped
-    ``multiple - 1`` beats. A server wait is that same interval, in beats, for
-    the open cycle, and only the beats beyond the cadence are added. Each
-    skipped beat avoids one full write per current record. The reading is
-    baseline writes to actual full writes. No savings reads 1:1.
+    A stored Ditto is a marker kept instead of a full row. A skipped beat was
+    counted when that boundary closed. Both are kept as they happened. The
+    reading is baseline writes to actual full writes. No savings reads 1:1.
     """
     if not measured:
         return _compression_from_counts(False, 0, 0)
-    actual = int(changes or 0)
-    record_n = int(records or 0)
-    multiple = max(1, _interval_beats(cadence_seconds, beat))
-    wait_beats = _interval_beats(wait_remaining, beat)
-    skipped = int(captures or 0) * (multiple - 1)
-    if wait_beats > multiple:
-        skipped += wait_beats - multiple
-    avoided = skipped * record_n
-    if dedup_active and dittos is not None:
-        avoided += int(dittos)
+    actual = int(full_writes or 0)
+    avoided = int(stored_dittos or 0) + int(skipped_full_writes or 0)
     return _compression_from_counts(True, actual + avoided, actual)
 
 

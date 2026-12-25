@@ -155,8 +155,8 @@ class CapturePageTests(ConsoleBase):
             """)
             cursor.execute("""
                 INSERT INTO collector_capture_stat
-                    (integration_key, measured_at, captures, changes, records, history_rows)
-                VALUES ('github', %s, 1, 1, 1, 10)
+                    (integration_key, measured_at, captures, changes, records, history_rows, full_writes)
+                VALUES ('github', %s, 1, 1, 1, 10, 1)
             """, [now])
         body = self.html(self.olive_c, "/health/integration-health/")
         self.assertIn('id="capture-api-github"', body)

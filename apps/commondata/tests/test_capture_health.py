@@ -1,4 +1,5 @@
 """Capture controls and staged Health & Events statistics."""
+import json
 from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -473,11 +474,11 @@ class CaptureSignalTests(TestCase):
             cursor.execute("""
                 INSERT INTO collector_capture_stat
                     (integration_key, measured_at, captures, changes, records, history_rows,
-                     dedup_active, dittos)
+                     dedup_active, dittos, full_writes, stored_dittos)
                 VALUES
-                    ('github', %s, 1, 4, 4, 8, true, 4),
-                    ('quickbooks', %s, 1, 2, 2, 3, false, NULL),
-                    ('godaddy', %s, 1, 0, 0, 4, false, NULL)
+                    ('github', %s, 1, 4, 4, 8, true, 9, 4, 4),
+                    ('quickbooks', %s, 1, 2, 2, 3, false, NULL, 2, 0),
+                    ('godaddy', %s, 1, 0, 0, 4, false, NULL, 0, 0)
             """, [self.now, self.now, self.now])
         github = _github()
         quickbooks = next(item for item in list_capture_health() if item["key"] == "quickbooks")
@@ -511,6 +512,7 @@ class CaptureSignalTests(TestCase):
             "dittos", "volatile", "staging", "failures", "success", "partial_retry", "ratelimit",
         ])
         self.assertEqual(_figure(github, "ratelimit")["value"], "Not reported")
+        self.assertEqual(_figure(github, "dittos")["value"], "9")
         self.assertEqual(_figure(github, "ratio")["value"], "2:1")
         self.assertEqual(_figure(github, "ratio")["label"], "Compression")
         self.assertEqual(github["figures"][5]["slug"], "latency")
@@ -519,57 +521,210 @@ class CaptureSignalTests(TestCase):
         self.assertEqual(_figure({"figures": totals["figures"]}, "ratio")["label"], "Compression")
         self.assertEqual(_figure({"figures": totals["figures"]}, "ratio")["value"], "1.7:1")
 
-    def test_compression_counts_dittos_skipped_beats_and_server_waits(self):
-        """1x with Dittos, a step above 1x, 1x with none, and a server wait in beats."""
+    def _wake(self, moment):
+        dispatch_due(
+            connection, now=moment, environ={},
+            wall=ElapsedClock(moment, source=lambda: 0.0), pause=lambda seconds: None,
+            registry={},
+        )
+
+    def _arm(self, key, *, cadence, mode, due, last, anchor, streak=0):
         with connection.cursor() as cursor:
+            cursor.execute("UPDATE collector_integration SET enabled = false")
             cursor.execute("""
                 UPDATE collector_integration
-                SET enabled = true
-                WHERE integration_key IN ('github', 'proxmox', 'square', 'godaddy')
-            """)
+                SET enabled = true, cadence_seconds = %s, cadence_mode = %s, aligned_beat_seconds = 300
+                WHERE integration_key = %s
+            """, [cadence, mode, key])
+            cursor.execute("""
+                INSERT INTO collector_state
+                    (integration_key, due_at, last_fire_mark, cadence_anchor, throttle_streak)
+                VALUES (%s, %s, %s, %s, %s)
+            """, [key, due, last, anchor, streak])
+
+    def _stage_current(self, key, source, when):
+        with connection.cursor() as cursor:
+            cursor.execute("""
+                SELECT org_node_id::text, rbac_domain, public, target_scope
+                FROM collector_integration WHERE integration_key = %s
+            """, [key])
+            org_node_id, domain, public, target_scope = cursor.fetchone()
+            if isinstance(target_scope, str):
+                target_scope = json.loads(target_scope)
+            stage_records(cursor, {
+                "key": key,
+                "org_node_id": org_node_id,
+                "rbac_domain": domain,
+                "public": bool(public),
+                "target_scope": target_scope or {},
+            }, [Record("state", source, {"closed": True}, snapshot=True)], when)
+
+    def _skipped(self, key):
+        with connection.cursor() as cursor:
+            cursor.execute("""
+                SELECT skipped_full_writes, compression_accounted
+                FROM collector_state WHERE integration_key = %s
+            """, [key])
+            return cursor.fetchone()
+
+    def _compression(self, key):
+        item = next(row for row in list_capture_health() if row["key"] == key)
+        badge = next(part for part in item["badges"] if part["slug"] == "ratio")
+        figure = _figure(item, "ratio")
+        self.assertEqual(badge["value"], figure["value"])
+        self.assertEqual(figure["label"], "Compression")
+        return badge["value"]
+
+    def test_skipped_beats_survive_a_cadence_change(self):
+        """Today's cadence does not rewrite beats that already closed."""
+        start = self.now
+        self._stage_current("proxmox", "a", start)
+        self._stage_current("proxmox", "b", start)
+        self._arm(
+            "proxmox", cadence=300, mode="auto", due=start + timedelta(seconds=300),
+            last=start, anchor=start,
+        )
+        self._wake(start + timedelta(seconds=60))
+        self.assertEqual(self._skipped("proxmox"), (0, start))
+        self._wake(start + timedelta(seconds=360))
+        self._wake(start + timedelta(seconds=660))
+        self.assertEqual(self._skipped("proxmox")[0], 0)
+
+        with connection.cursor() as cursor:
             cursor.execute("""
                 UPDATE collector_integration
                 SET cadence_seconds = 900, aligned_beat_seconds = 300, cadence_mode = 'auto'
                 WHERE integration_key = 'proxmox'
             """)
             cursor.execute("""
-                INSERT INTO collector_capture_stat
-                    (integration_key, measured_at, captures, changes, records, history_rows,
-                     dedup_active, dittos)
-                VALUES
-                    ('github', %s, 1, 4, 4, 4, true, 4),
-                    ('proxmox', %s, 1, 10, 10, 10, false, NULL),
-                    ('square', %s, 2, 8, 4, 8, false, NULL),
-                    ('godaddy', %s, 1, 10, 10, 10, false, NULL)
-            """, [self.now, self.now, self.now, self.now])
-            cursor.execute("""
-                INSERT INTO collector_state (integration_key, due_at, throttle_streak)
-                VALUES ('godaddy', %s, 1)
-            """, [self.now + timedelta(seconds=900)])
-
-        def row(key):
-            return next(item for item in list_capture_health() if item["key"] == key)
-
-        def shown(item):
-            badge = next(part for part in item["badges"] if part["slug"] == "ratio")
-            figure = _figure(item, "ratio")
-            self.assertEqual(badge["value"], figure["value"])
-            self.assertEqual(figure["label"], "Compression")
-            return badge["value"]
-
-        with patch("apps.commondata.capture_health.utcnow", return_value=self.now):
-            health = {key: row(key) for key in ("github", "proxmox", "square", "godaddy")}
-            totals = capture_totals(list_capture_health())
-        self.assertEqual(shown(health["github"]), "2:1")
-        self.assertEqual(_figure(health["github"], "dittos")["value"], "4")
-        self.assertEqual(shown(health["proxmox"]), "3:1")
-        self.assertEqual(shown(health["square"]), "1:1")
-        self.assertEqual(shown(health["godaddy"]), "3:1")
-        self.assertEqual(_figure({"figures": totals["figures"]}, "ratio")["value"], "2.4:1")
+                UPDATE collector_state SET due_at = %s WHERE integration_key = 'proxmox'
+            """, [start + timedelta(seconds=1800)])
+        self._wake(start + timedelta(seconds=960))
+        self.assertEqual(self._skipped("proxmox")[0], 2)
+        self._stage_current("proxmox", "c", start + timedelta(seconds=1000))
+        self._wake(start + timedelta(seconds=1260))
+        self.assertEqual(self._skipped("proxmox")[0], 5)
 
         with connection.cursor() as cursor:
-            cursor.execute("UPDATE collector_state SET throttle_streak = 0 WHERE integration_key = 'godaddy'")
-        self.assertEqual(shown(row("godaddy")), "1:1")
+            cursor.execute("""
+                UPDATE collector_integration
+                SET cadence_seconds = 300, aligned_beat_seconds = 300
+                WHERE integration_key = 'proxmox'
+            """)
+            cursor.execute("""
+                UPDATE collector_state SET due_at = %s WHERE integration_key = 'proxmox'
+            """, [start + timedelta(seconds=1500)])
+        self._wake(start + timedelta(seconds=1560))
+        self._wake(start + timedelta(seconds=1860))
+        self.assertEqual(self._skipped("proxmox")[0], 5)
+        refresh_capture_stats(connection, start + timedelta(seconds=1860))
+        self.assertEqual(self._compression("proxmox"), "2.7:1")
+
+    def test_a_server_wait_counts_beats_as_they_close_and_keeps_them(self):
+        start = self.now
+        self._stage_current("godaddy", "a", start)
+        self._stage_current("godaddy", "b", start)
+        self._arm(
+            "godaddy", cadence=300, mode="auto", due=start + timedelta(seconds=900),
+            last=start, anchor=None, streak=1,
+        )
+        refresh_capture_stats(connection, start)
+        self._wake(start + timedelta(seconds=60))
+        with patch("apps.commondata.capture_health.utcnow", return_value=start + timedelta(seconds=60)):
+            self.assertEqual(self._compression("godaddy"), "1:1")
+            row = next(item for item in list_capture_health() if item["key"] == "godaddy")
+        self.assertIn(_badge("beat", "Beat", "840s", "warning"), row["badges"])
+        self.assertEqual(self._skipped("godaddy")[0], 0)
+
+        self._wake(start + timedelta(seconds=360))
+        self._wake(start + timedelta(seconds=660))
+        self.assertEqual(self._skipped("godaddy")[0], 4)
+        self._wake(start + timedelta(seconds=840))
+        self.assertEqual(self._skipped("godaddy")[0], 4)
+
+        with connection.cursor() as cursor:
+            cursor.execute("""
+                UPDATE collector_state SET throttle_streak = 0 WHERE integration_key = 'godaddy'
+            """)
+        self._wake(start + timedelta(seconds=840))
+        self.assertEqual(self._skipped("godaddy")[0], 4)
+        refresh_capture_stats(connection, start + timedelta(seconds=840))
+        self.assertEqual(self._compression("godaddy"), "3:1")
+
+    def test_a_missed_stretch_and_a_fast_pin_add_no_skips(self):
+        start = self.now
+        self._stage_current("proxmox", "a", start)
+        self._stage_current("proxmox", "b", start)
+        self._arm(
+            "proxmox", cadence=900, mode="auto", due=start + timedelta(seconds=1800),
+            last=start, anchor=start,
+        )
+        self._wake(start + timedelta(seconds=60))
+        self._wake(start + timedelta(seconds=960))
+        self.assertEqual(self._skipped("proxmox"), (0, start + timedelta(seconds=900)))
+
+        self._arm(
+            "square", cadence=90, mode="manual", due=start + timedelta(seconds=420),
+            last=start, anchor=None,
+        )
+        self._stage_current("square", "a", start)
+        self._stage_current("square", "b", start)
+        self._wake(start + timedelta(minutes=1))
+        self._wake(start + timedelta(seconds=360))
+        self.assertEqual(self._skipped("square"), (0, start + timedelta(seconds=300)))
+
+    def test_shadow_matches_stay_full_writes_and_a_stored_ditto_counts(self):
+        key = "homeassistant"
+        with connection.cursor() as cursor:
+            cursor.execute("UPDATE collector_integration SET enabled = true WHERE integration_key = %s", [key])
+            cursor.execute("""
+                SELECT org_node_id::text, rbac_domain, public, target_scope, settings
+                FROM collector_integration WHERE integration_key = %s
+            """, [key])
+            org_node_id, domain, public, target_scope, _settings = cursor.fetchone()
+        if isinstance(target_scope, str):
+            target_scope = json.loads(target_scope)
+        integration = {
+            "key": key, "org_node_id": org_node_id, "rbac_domain": domain, "public": bool(public),
+            "target_scope": target_scope or {},
+        }
+        set_capture_mode(
+            actor=self.world.olive, integration_key=key, mode="shadow", hold="pinned", reason="Test.",
+        )
+        record = Record("state", "door", {"closed": True}, snapshot=True)
+
+        def stage(at):
+            with connection.cursor() as cursor:
+                stage_records(cursor, integration, [record], at)
+
+        stage(self.now)
+        stage(self.now + timedelta(minutes=1))
+        refresh_capture_stats(connection, self.now)
+        with connection.cursor() as cursor:
+            cursor.execute("""
+                SELECT marker, is_change, payload IS NOT NULL
+                FROM facts_fact ORDER BY id
+            """)
+            self.assertEqual(cursor.fetchall(), [("", True, True), ("", False, True)])
+        row = next(item for item in list_capture_health() if item["key"] == key)
+        self.assertEqual(_figure(row, "dittos")["value"], "1")
+        self.assertEqual(self._compression(key), "1:1")
+
+        set_capture_mode(
+            actor=self.world.olive, integration_key=key, mode="on", hold="pinned", reason="Test.",
+        )
+        for step in range(1, 6):
+            stage(self.now + timedelta(minutes=1 + step))
+        refresh_capture_stats(connection, self.now)
+        with connection.cursor() as cursor:
+            cursor.execute("""
+                SELECT count(*) FILTER (WHERE marker = '' AND state = 'settled'),
+                       count(*) FILTER (WHERE marker = 'ditto')
+                FROM facts_fact
+            """)
+            full_writes, stored = cursor.fetchone()
+        self.assertEqual((full_writes, stored), (6, 1))
+        self.assertEqual(self._compression(key), "1.2:1")
 
 
 class DatasetCoverageTests(TestCase):

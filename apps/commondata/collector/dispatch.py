@@ -49,6 +49,7 @@ import threading
 import time
 from datetime import datetime, timedelta, timezone
 
+from apps.commondata.collector.compression import account_skipped_beats
 from apps.commondata.collector.heartbeat import (
     FIRST_WAIT, ask, effective_cadence, read_beat, snap_down,
 )
@@ -178,6 +179,8 @@ def _cover_wake(connection, start, *, pause, wall, answers, **poll):
             return attempted
         try:
             normalize_legacy_deadlines(connection)
+            # Count a closed beat before a missed one-times deadline moves forward.
+            account_skipped_beats(connection, _aware(wall()))
             defer_missed_auto(connection, _aware(wall()))
             moment = _aware(wall())
             if _past_window(moment, window_end):

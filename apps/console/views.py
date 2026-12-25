@@ -1075,6 +1075,7 @@ def integration_health(request):
             set_capture_mode(
                 actor=request.user, integration_key=key, mode=request.POST.get("capture_mode", ""),
                 hold=request.POST.get("capture_hold", ""), reason=request.POST.get("capture_reason", ""),
+                changed=request.POST.get("changed", ""),
             )
         except CaptureModeError as exc:
             error, error_key = exc.message, key

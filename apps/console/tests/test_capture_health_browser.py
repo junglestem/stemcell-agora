@@ -248,6 +248,52 @@ class CaptureHealthBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
             self.assertEqual(errors, [])
             browser.close()
 
+    def test_choosing_automatic_posts_and_clears_the_pin(self):
+        from playwright.sync_api import expect, sync_playwright
+
+        world = World()
+        call_command("seed_collector_config", org_node_id=world.north.pk, verbosity=0)
+        self.client.force_login(world.olive)
+        session = self.client.cookies[settings.SESSION_COOKIE_NAME]
+
+        with sync_playwright() as playwright:
+            browser = playwright.chromium.launch(executable_path=which("google-chrome"), args=["--no-sandbox"])
+            page = browser.new_page()
+            page.context.add_cookies([{
+                "name": session.key, "value": session.value, "url": self.live_server_url,
+            }])
+            page.goto(f"{self.live_server_url}/health/integration-health/")
+            mode = page.locator("abos-dropdown:has(#capture-mode-github)")
+            mode.locator(".abos-dropdown-trigger").click()
+            with page.expect_response(lambda response: response.request.method == "POST") as pinned:
+                page.locator(".abos-dropdown-menu:not([hidden]) .abos-dropdown-option", has_text="Shadow").click()
+            self.assertEqual(pinned.value.status, 200)
+            self.assertIn("changed=capture_mode", pinned.value.request.post_data or "")
+            expect(page.locator("#capture-mode-github")).to_have_value("shadow")
+            expect(page.locator("#capture-hold-github")).to_have_value("pinned")
+
+            hold = page.locator("abos-dropdown:has(#capture-hold-github)")
+            hold.locator(".abos-dropdown-trigger").click()
+            with page.expect_response(lambda response: response.request.method == "POST") as released:
+                page.locator(
+                    ".abos-dropdown-menu:not([hidden]) .abos-dropdown-option", has_text="Automatic",
+                ).click()
+            self.assertEqual(released.value.status, 200)
+            posted = released.value.request.post_data or ""
+            self.assertIn("changed=capture_hold", posted)
+            self.assertIn("capture_hold=automatic", posted)
+            expect(page.locator("#capture-hold-github")).to_have_value("automatic")
+            expect(page.locator("#capture-mode-github")).to_have_value("shadow")
+            expect(page.locator("#capture-provenance-github")).to_contain_text("Handed back by olive@acme.example.")
+            browser.close()
+
+        with connection.cursor() as cursor:
+            cursor.execute("""
+                SELECT capture_mode, capture_pinned, capture_reason
+                FROM collector_integration WHERE integration_key = 'github'
+            """)
+            self.assertEqual(cursor.fetchone(), ("shadow", False, "Handed back to the promotion worker."))
+
     def test_the_system_beat_applies_when_the_field_changes(self):
         from playwright.sync_api import expect, sync_playwright
 

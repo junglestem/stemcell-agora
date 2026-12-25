@@ -190,13 +190,20 @@ class CapturePageTests(ConsoleBase):
         self.assertNotIn("Save system beat", page)
         self.assertNotIn('id="capture-save-', page)
         self.assertIn('hx-post="/health/integration-health/"', page)
-        self.assertIn("change from:find select, blur changed from:find input[name=capture_reason], submit", page)
+        self.assertNotIn("from:find select", page)
+        self.assertIn('id="capture-mode-github"', page)
+        self.assertIn('hx-trigger="change"', page)
+        self.assertIn('hx-vals=\'{"changed": "capture_mode"}\'', page)
+        self.assertIn('id="capture-hold-github"', page)
+        self.assertIn('hx-vals=\'{"changed": "capture_hold"}\'', page)
+        self.assertIn('hx-trigger="blur changed"', page)
+        self.assertIn('hx-vals=\'{"changed": "capture_reason"}\'', page)
         self.assertIn('id="system-beat-form"', page)
         self.assertIn('hx-trigger="change, submit"', page)
 
         posted = self.olive_c.post("/health/integration-health/", {
             "integration_key": "github", "capture_mode": "shadow", "capture_hold": "automatic",
-            "capture_reason": "Checked the row.",
+            "capture_reason": "Checked the row.", "changed": "capture_mode",
         }, **HX)
         self.assertEqual(posted.status_code, 200)
         self.assertIsNone(posted.headers.get("Location"))
@@ -217,7 +224,7 @@ class CapturePageTests(ConsoleBase):
 
         noted = self.olive_c.post("/health/integration-health/", {
             "integration_key": "github", "capture_mode": "shadow", "capture_hold": "pinned",
-            "capture_reason": "A later note.",
+            "capture_reason": "A later note.", "changed": "capture_reason",
         }, **HX)
         self.assertEqual(noted.status_code, 200)
         self.assertIn("A later note.", noted.content.decode())
@@ -230,7 +237,7 @@ class CapturePageTests(ConsoleBase):
 
         released = self.olive_c.post("/health/integration-health/", {
             "integration_key": "github", "capture_mode": "shadow", "capture_hold": "automatic",
-            "capture_reason": "",
+            "capture_reason": "", "changed": "capture_hold",
         }, **HX)
         self.assertEqual(released.status_code, 200)
         self.assertIn("Handed back by olive@acme.example.", released.content.decode())
@@ -276,6 +283,41 @@ class CapturePageTests(ConsoleBase):
         self.assertIn("every 90s", applied_body)
         refreshed = self.olive_c.get("/health/integration-health/", **HX).content.decode()
         self.assertIn('value="90"', refreshed)
+
+    def test_a_reason_edit_does_not_restore_a_mode_the_collector_promoted(self):
+        self.olive_c.post("/health/integration-health/", {
+            "integration_key": "github", "capture_mode": "shadow", "capture_hold": "automatic",
+            "capture_reason": "Open card.", "changed": "capture_mode",
+        }, **HX)
+        with connection.cursor() as cursor:
+            cursor.execute("""
+                UPDATE collector_integration
+                SET capture_mode = 'on', capture_pinned = false, capture_set_kind = 'worker',
+                    capture_set_by = 'promotion-worker', capture_set_at = %s,
+                    capture_reason = 'Shadow sample passed verification and stability thresholds.'
+                WHERE integration_key = 'github'
+            """, [utcnow()])
+        noted = self.olive_c.post("/health/integration-health/", {
+            "integration_key": "github", "capture_mode": "shadow", "capture_hold": "automatic",
+            "capture_reason": "Noted while the card was open.", "changed": "capture_reason",
+        }, **HX)
+        self.assertEqual(noted.status_code, 200)
+        body = noted.content.decode()
+        self.assertIn('<option value="on" selected>', body)
+        self.assertIn('<option value="automatic" selected>', body)
+        self.assertNotIn('<option value="shadow" selected>', body)
+        self.assertIn("Noted while the card was open.", body)
+        self.assertIn("Set by the promotion worker (promotion-worker).", body)
+        self.assertNotIn("Pinned by olive@acme.example.", body)
+        with connection.cursor() as cursor:
+            cursor.execute("""
+                SELECT capture_mode, capture_pinned, capture_set_kind, capture_reason
+                FROM collector_integration WHERE integration_key = 'github'
+            """)
+            self.assertEqual(
+                cursor.fetchone(),
+                ("on", False, "worker", "Noted while the card was open."),
+            )
 
 
 class SlowCaptureRefreshTests(RealCommitTestCase):

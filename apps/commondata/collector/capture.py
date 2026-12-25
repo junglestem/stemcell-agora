@@ -17,6 +17,9 @@ LEARNING_TRANSITIONS = 3
 SHADOW_CAPTURES = 12
 SHADOW_TIME = timedelta(hours=1)
 MASS_APPEND_MINIMUM = 10
+# Prior payloads for one comparison query. A device row is tens of kilobytes, so
+# the slice bounds that set; a high-churn endpoint takes several queries.
+COMPARE_SLICE = 64
 
 
 def _json(value):
@@ -105,72 +108,35 @@ class Capture:
         self.evidence.update(samples=0, since=self.now.isoformat(), matches=0, false=0)
 
     def prepare(self, observations):
-        """Inspect the entire batch before emitting markers, so a shape change appends the batch."""
+        """Fold one endpoint at a time, then choose markers for the whole batch.
+
+        A shape change still appends every dataset: nothing is marked until the
+        last slice has been counted. Prior payloads are loaded per endpoint, in
+        slices, and dropped before the next slice is loaded.
+        """
         self.eligible = len(observations)
         if self.mode == "off":
             return {}
 
-        keys_by_endpoint = defaultdict(set)
+        grouped = defaultdict(list)
+        for observation in observations:
+            grouped[observation[0]].append(observation)
         shapes = defaultdict(set)
-        for endpoint, source, dataset, observed, payload in observations:
-            keys_by_endpoint[endpoint].add(source)
-            shapes[dataset].add(payload_hash(_shape(payload)))
-
-        known_shapes = self.evidence.setdefault("shapes", {})
-        self.shape_changed = any(known_shapes.get(dataset) and not found.issubset(known_shapes[dataset])
-                                 for dataset, found in shapes.items())
-
-        prior = {}
-        for endpoint, sources in keys_by_endpoint.items():
-            self.cursor.execute("""
-                SELECT c.source_record, c.payload_hash,
-                       COALESCE(c.last_seen, f.observed_at), f.payload::text, f.clock_fields
-                FROM public.facts_record_current c
-                JOIN public.facts_fact f ON f.id = c.fact_id
-                WHERE c.endpoint_id = %s AND c.source_record = ANY(%s)
-            """, (endpoint, sorted(sources)))
-            for source, digest, seen, payload, fields in self.cursor.fetchall():
-                prior[endpoint, source] = digest, seen, json.loads(payload), fields
-
         candidates = defaultdict(set)
         invalidated = defaultdict(set)
         decisions = {}
-        for endpoint, source, dataset, observed, payload in observations:
-            previous = prior.get((endpoint, source))
-            if previous is None:
-                continue
-            digest, seen, anchor, anchor_fields = previous
-            if seen >= observed:
-                continue
-            if _shape(anchor) != _shape(payload):
-                self.shape_changed = True
-                continue
-            baseline = _at(anchor, anchor_fields, seen)
-            learned = self.datasets.get(dataset, {}).get("fields", [])
-            clock_fields = [
-                field for field in learned if isinstance(payload, dict) and payload.get(field) == _clock(observed)
-            ]
-            digest_now = payload_hash(payload, clock_fields)
-            # An anchor records the precise reconstruction rule used for its dittos.
-            # Changing that rule requires a new full anchor.
-            projected_match = digest == (digest_now if anchor_fields == clock_fields else payload_hash(payload, anchor_fields))
-            reconstructs = projected_match and _json(_at(anchor, anchor_fields, observed)) == _json(payload)
-            exact_match = reconstructs and anchor_fields == clock_fields
-            if projected_match and not reconstructs:
-                self.false += 1
-                invalidated[dataset].update(set(anchor_fields) - set(clock_fields))
-            self.compared += 1
-            self.matched += int(exact_match)
-            self.full += int(not exact_match)
-            decisions[endpoint, source] = (exact_match, digest_now, clock_fields)
-            if exact_match:
-                self.verified.add((endpoint, source))
-            if self.complete and isinstance(payload, dict):
-                changed = [key for key in payload if _json(payload[key]) != _json(baseline[key])]
-                if len(changed) == 1:
-                    name = changed[0]
-                    if payload[name] == _clock(observed) and baseline[name] == _clock(seen):
-                        candidates[dataset].add(name)
+        known_shapes = self.evidence.setdefault("shapes", {})
+        for endpoint in list(grouped):
+            rows = grouped.pop(endpoint)
+            for start in range(0, len(rows), COMPARE_SLICE):
+                self._compare_slice(
+                    endpoint, rows[start:start + COMPARE_SLICE], shapes, candidates, invalidated, decisions,
+                )
+            del rows
+        self.shape_changed = self.shape_changed or any(
+            known_shapes.get(dataset) and not found.issubset(known_shapes[dataset])
+            for dataset, found in shapes.items()
+        )
 
         ready = self.evidence.get("samples", 0) >= BURN_IN
         if self.shape_changed:
@@ -195,6 +161,67 @@ class Capture:
         return {
             key: ("ditto" if match and allow else "", digest, field)
             for key, (match, digest, field) in decisions.items()
+        }
+
+    def _compare_slice(self, endpoint, segment, shapes, candidates, invalidated, decisions):
+        sources = []
+        for _endpoint, source, dataset, _observed, payload in segment:
+            sources.append(source)
+            shapes[dataset].add(payload_hash(_shape(payload)))
+        prior = self._load_priors(endpoint, sources)
+        try:
+            for _endpoint, source, dataset, observed, payload in segment:
+                previous = prior.get(source)
+                if previous is None:
+                    continue
+                digest, seen, anchor, anchor_fields = previous
+                if seen >= observed:
+                    continue
+                if _shape(anchor) != _shape(payload):
+                    self.shape_changed = True
+                    continue
+                baseline = _at(anchor, anchor_fields, seen)
+                learned = self.datasets.get(dataset, {}).get("fields", [])
+                clock_fields = [
+                    field for field in learned if isinstance(payload, dict) and payload.get(field) == _clock(observed)
+                ]
+                digest_now = payload_hash(payload, clock_fields)
+                # An anchor records the precise reconstruction rule used for its dittos.
+                # Changing that rule requires a new full anchor.
+                projected_match = digest == (
+                    digest_now if anchor_fields == clock_fields else payload_hash(payload, anchor_fields)
+                )
+                reconstructs = projected_match and _json(_at(anchor, anchor_fields, observed)) == _json(payload)
+                exact_match = reconstructs and anchor_fields == clock_fields
+                if projected_match and not reconstructs:
+                    self.false += 1
+                    invalidated[dataset].update(set(anchor_fields) - set(clock_fields))
+                self.compared += 1
+                self.matched += int(exact_match)
+                self.full += int(not exact_match)
+                decisions[endpoint, source] = (exact_match, digest_now, clock_fields)
+                if exact_match:
+                    self.verified.add((endpoint, source))
+                if self.complete and isinstance(payload, dict):
+                    changed = [key for key in payload if _json(payload[key]) != _json(baseline[key])]
+                    if len(changed) == 1:
+                        name = changed[0]
+                        if payload[name] == _clock(observed) and baseline[name] == _clock(seen):
+                            candidates[dataset].add(name)
+        finally:
+            prior.clear()
+
+    def _load_priors(self, endpoint, sources):
+        self.cursor.execute("""
+            SELECT c.source_record, c.payload_hash,
+                   COALESCE(c.last_seen, f.observed_at), f.payload::text, f.clock_fields
+            FROM public.facts_record_current c
+            JOIN public.facts_fact f ON f.id = c.fact_id
+            WHERE c.endpoint_id = %s AND c.source_record = ANY(%s)
+        """, (endpoint, sorted(sources)))
+        return {
+            source: (digest, seen, json.loads(payload), fields)
+            for source, digest, seen, payload, fields in self.cursor.fetchall()
         }
 
     def _learn(self, candidates, datasets):

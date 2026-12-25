@@ -533,6 +533,108 @@ class CaptureHealthBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
             self.assertEqual(cursor.fetchone(), ("on", True))
         self.assertEqual(system_beat_seconds(), 120)
 
+    def test_distinct_fields_keep_their_edits_while_a_reason_post_is_in_flight(self):
+        """Reason, Capture mode, and Stewardship share one card queue.
+
+        Hold the Reason response, then choose On and Pinned before it returns.
+        queue all must send those edits after the reason, in that order. The
+        stored row ends On and pinned. A queue that keeps only the last request
+        would leave the card pinned in Shadow.
+        """
+        from playwright.sync_api import expect, sync_playwright
+
+        world = World()
+        call_command("seed_collector_config", org_node_id=world.north.pk, verbosity=0)
+        self.client.force_login(world.olive)
+        session = self.client.cookies[settings.SESSION_COOKIE_NAME]
+
+        with sync_playwright() as playwright:
+            browser = playwright.chromium.launch(executable_path=which("google-chrome"), args=["--no-sandbox"])
+            page = browser.new_page()
+            errors = []
+            page.on("pageerror", lambda error: errors.append(str(error)))
+            page.context.add_cookies([{
+                "name": session.key, "value": session.value, "url": self.live_server_url,
+            }])
+            page.goto(f"{self.live_server_url}/health/integration-health/")
+
+            def choose(kind, label):
+                control = "#capture-mode-github" if kind == "mode" else "#capture-hold-github"
+                page.locator(f"abos-dropdown:has({control}) .abos-dropdown-trigger").click()
+                page.locator(
+                    ".abos-dropdown-menu:not([hidden]) .abos-dropdown-option", has_text=label,
+                ).click()
+
+            with page.expect_response(lambda response: response.request.method == "POST") as shadowed:
+                choose("mode", "Shadow")
+            self.assertEqual(shadowed.value.status, 200)
+            with page.expect_response(lambda response: response.request.method == "POST") as released:
+                choose("hold", "Automatic")
+            self.assertEqual(released.value.status, 200)
+            expect(page.locator("#capture-mode-github")).to_have_value("shadow")
+            expect(page.locator("#capture-hold-github")).to_have_value("automatic")
+
+            page.evaluate("""() => {
+              const origOpen = XMLHttpRequest.prototype.open;
+              const origSend = XMLHttpRequest.prototype.send;
+              window.__postBodies = [];
+              window.__completedPosts = 0;
+              window.__releasePosts = [];
+              window.__holdNextPost = true;
+              XMLHttpRequest.prototype.open = function (method, url) {
+                this.__agoraMethod = String(method || "GET").toUpperCase();
+                this.__agoraUrl = String(url || "");
+                return origOpen.apply(this, arguments);
+              };
+              XMLHttpRequest.prototype.send = function (body) {
+                const track = this.__agoraMethod === "POST" && this.__agoraUrl.indexOf("integration-health") !== -1;
+                if (track) {
+                  window.__postBodies.push(String(body == null ? "" : body));
+                  this.addEventListener("loadend", () => { window.__completedPosts += 1; });
+                }
+                if (track && window.__holdNextPost) {
+                  window.__holdNextPost = false;
+                  const xhr = this;
+                  window.__releasePosts.push(() => origSend.call(xhr, body));
+                  return;
+                }
+                return origSend.apply(this, arguments);
+              };
+            }""")
+
+            reason = page.locator("#capture-reason-github")
+            reason.fill("Checked the row.")
+            reason.blur()
+            page.wait_for_function("() => window.__releasePosts.length === 1")
+            choose("mode", "On")
+            choose("hold", "Pinned")
+            self.assertEqual(page.evaluate("() => window.__postBodies.length"), 1)
+            self.assertEqual(page.evaluate("() => window.__releasePosts.length"), 1)
+            page.evaluate("() => window.__releasePosts.shift()()")
+            page.wait_for_function("() => window.__postBodies.length >= 3 && window.__completedPosts >= 3")
+            bodies = page.evaluate("() => window.__postBodies.slice()")
+            self.assertEqual(len(bodies), 3)
+            self.assertIn("changed=capture_reason", bodies[0])
+            self.assertIn("capture_reason=Checked%20the%20row.", bodies[0])
+            self.assertIn("changed=capture_mode", bodies[1])
+            self.assertIn("capture_mode=on", bodies[1])
+            self.assertNotIn("capture_mode=shadow", bodies[1])
+            self.assertIn("changed=capture_hold", bodies[2])
+            self.assertIn("capture_hold=pinned", bodies[2])
+            expect(page.locator("#capture-mode-github")).to_have_value("on")
+            expect(page.locator("abos-dropdown:has(#capture-mode-github) .abos-dropdown-value")).to_have_text("On")
+            expect(page.locator("#capture-hold-github")).to_have_value("pinned")
+            expect(page.locator("abos-dropdown:has(#capture-hold-github) .abos-dropdown-value")).to_have_text("Pinned")
+            self.assertEqual(errors, [])
+            browser.close()
+
+        with connection.cursor() as cursor:
+            cursor.execute("""
+                SELECT capture_mode, capture_pinned, capture_reason
+                FROM collector_integration WHERE integration_key = 'github'
+            """)
+            self.assertEqual(cursor.fetchone(), ("on", True, "Checked the row."))
+
     def test_partner_card_layout_across_themes(self):
         from playwright.sync_api import expect, sync_playwright
 

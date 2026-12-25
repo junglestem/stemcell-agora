@@ -25,7 +25,8 @@
     <h2>{{ row.name }} <span class="capture-id">{{ row.key }}</span></h2>
     {% include "console/_health_badges_region.html" %}
     <p class="errorlist" id="capture-error-{{ row.key }}" role="alert"{% if not error or error_key != row.key %} hidden{% endif %}>{% if error_key == row.key %}{{ error }}{% endif %}</p>
-    {# find select is querySelector, so it bound only Capture mode. Each control posts the field it changed. #}
+    {# Each control posts the field it changed. queue all keeps every field's request, in order.
+       A bare queue is htmx's "last" and would drop an earlier field while one request is in flight. #}
     <form class="row" id="capture-controls-{{ row.key }}" method="post" action="{% url 'console:integration_health' %}#{{ row.key }}"
           hx-on:submit="event.preventDefault()">
       {% csrf_token %}
@@ -33,21 +34,21 @@
       <label>Capture mode
         <select id="capture-mode-{{ row.key }}" name="capture_mode" aria-label="Capture mode for {{ row.name }}"
                 hx-post="{% url 'console:integration_health' %}" hx-trigger="change" hx-swap="none"
-                hx-sync="#capture-controls-{{ row.key }}:queue" hx-vals='{"changed": "capture_mode"}'>
+                hx-sync="#capture-controls-{{ row.key }}:queue all" hx-vals='{"changed": "capture_mode"}'>
           {% include "console/_capture_mode_options.html" %}
         </select>
       </label>
       <label>Stewardship
         <select id="capture-hold-{{ row.key }}" name="capture_hold" aria-label="Stewardship for {{ row.name }}"
                 hx-post="{% url 'console:integration_health' %}" hx-trigger="change" hx-swap="none"
-                hx-sync="#capture-controls-{{ row.key }}:queue" hx-vals='{"changed": "capture_hold"}'>
+                hx-sync="#capture-controls-{{ row.key }}:queue all" hx-vals='{"changed": "capture_hold"}'>
           {% include "console/_capture_hold_options.html" %}
         </select>
       </label>
       <label class="capture-reason-field">Reason
         <input id="capture-reason-{{ row.key }}" type="text" name="capture_reason" value="{{ row.reason }}" maxlength="200"
                aria-label="Reason for {{ row.name }}" hx-post="{% url 'console:integration_health' %}"
-               hx-trigger="blur changed" hx-swap="none" hx-sync="#capture-controls-{{ row.key }}:queue"
+               hx-trigger="blur changed" hx-swap="none" hx-sync="#capture-controls-{{ row.key }}:queue all"
                hx-vals='{"changed": "capture_reason"}'
                hx-on:keydown="if (event.key === 'Enter') { event.preventDefault(); this.blur(); }">
       </label>

@@ -200,6 +200,9 @@ class CapturePageTests(ConsoleBase):
         self.assertIn('hx-vals=\'{"changed": "capture_reason"}\'', page)
         self.assertIn('id="system-beat-form"', page)
         self.assertIn('hx-trigger="change, submit"', page)
+        self.assertIn('hx-sync="this:queue"', page)
+        self.assertEqual(page.count('hx-sync="#capture-controls-github:queue all"'), 3)
+        self.assertNotIn('hx-sync="#capture-controls-github:queue"', page)
         self.assertIn("console/integration-health.js", page)
 
         posted = self.olive_c.post("/health/integration-health/", {

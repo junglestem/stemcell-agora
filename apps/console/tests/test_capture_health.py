@@ -1,13 +1,21 @@
 """Integration health and Collector state, the operator surfaces for capture mode."""
+from concurrent.futures import ThreadPoolExecutor
+from datetime import timedelta
+from time import monotonic, sleep
+from unittest.mock import patch
+
 from django.core.management import call_command
 from django.db import connection
 from django.urls import reverse
 
+from apps.commondata import capture_health_loop
 from apps.commondata.capture_health import refresh_capture_stats
+from apps.commondata.collector.heartbeat import read_beat
 from apps.commondata.collector.pollers import github
 from apps.commondata.collector.stage import Record, stage_records
-from apps.moab.read_models.exposure import _schema_exposure
 from apps.core.services import utcnow
+from apps.moab.read_models.exposure import _schema_exposure
+from config.testkit import RealCommitTestCase, World
 
 from .test_console import ConsoleBase
 
@@ -30,7 +38,7 @@ class CapturePageTests(ConsoleBase):
         self.assertIn(">Not active<", body)
         self.assertIn(">Not staged<", body)
         self.assertIn('aria-label="Mode | Off"', body)
-        self.assertIn('aria-label="Compression | —"', body)
+        self.assertIn('aria-label="Compression | Not staged"', body)
         exposed = len(_schema_exposure()[0]["github"])
         self.assertIn('id="capture-datasets-github"', body)
         self.assertIn(
@@ -174,25 +182,91 @@ class CapturePageTests(ConsoleBase):
         self.assertIn('id="capture-mode-github"', body)
         self.assertIn('<option value="on" selected>', body)
 
-    def test_health_poll_counts_facts_housekeep_has_not_snapshotted(self):
+
+class SlowCaptureRefreshTests(RealCommitTestCase):
+    def test_page_and_poll_serve_the_snapshot_during_a_slow_refresh(self):
+        world = World()
+        call_command("seed_collector_config", org_node_id=world.north.pk, verbosity=0)
+        self.client.force_login(world.olive)
         now = utcnow()
+        refresh_capture_stats(connection, now - timedelta(hours=2))
         with connection.cursor() as cursor:
             cursor.execute("UPDATE collector_integration SET enabled = true WHERE integration_key = 'github'")
             integration = {
-                "key": "github", "org_node_id": self.w.north.pk, "rbac_domain": "operations",
+                "key": "github", "org_node_id": world.north.pk, "rbac_domain": "operations",
                 "target_scope": {"account": ["junglestem"]}, "public": False,
             }
             stage_records(cursor, integration, [
                 Record("brand_new", "one", {"ok": True}, scope={"account": "junglestem"}),
             ], now)
-        self.assertNotIn("brand_new", github.DATASETS)
+
+        def tick():
+            try:
+                with connection.cursor() as cursor:
+                    # Scale down the session budget to exercise the boundary in CI.
+                    cursor.execute("SET statement_timeout = '500ms'")
+                refreshed = capture_health_loop.refresh_if_due(connection)
+                with connection.cursor() as cursor:
+                    cursor.execute("SHOW statement_timeout")
+                    return refreshed, cursor.fetchone()[0]
+            finally:
+                connection.close()
+
+        path = reverse("console:integration_health")
         exposed = len(_schema_exposure()[0]["github"])
-        fragment = self.olive_c.get("/health/integration-health/", HTTP_HX_REQUEST="true")
-        body = fragment.content.decode()
-        self.assertIn('id="capture-records-github">1<', body)
-        self.assertIn('id="capture-history-github">1<', body)
-        self.assertIn(
-            f'aria-label="Datasets | staged 1 / exposed {exposed}"',
-            body,
-        )
-        self.assertNotIn("name=\"capture_reason\"", body)
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            blocker = connection.copy()
+            try:
+                blocker.set_autocommit(False)
+                with blocker.cursor() as cursor:
+                    cursor.execute("""
+                        SELECT integration_key FROM collector_capture_stat
+                        WHERE integration_key = 'github' FOR NO KEY UPDATE
+                    """)
+                refresh = pool.submit(tick)
+                # Wait for PostgreSQL to report the actual upsert waiting on the row.
+                deadline = monotonic() + 5
+                with connection.cursor() as cursor:
+                    while monotonic() < deadline:
+                        cursor.execute("""
+                            SELECT EXISTS (
+                                SELECT 1 FROM pg_stat_activity
+                                WHERE datname = current_database() AND wait_event_type = 'Lock'
+                                  AND query LIKE '%INSERT INTO public.collector_capture_stat AS stat%'
+                            )
+                        """)
+                        if cursor.fetchone()[0]:
+                            break
+                        sleep(0.02)
+                    else:
+                        self.fail("The capture-stat upsert did not reach the locked row")
+                self.assertFalse(capture_health_loop.refresh_if_due(connection))
+                sleep(0.55)
+                self.assertFalse(refresh.done())
+                for headers in ({}, {"HTTP_HX_REQUEST": "true"}):
+                    started = monotonic()
+                    response = self.client.get(path, **headers)
+                    self.assertLess(monotonic() - started, 2)
+                    self.assertContains(response, 'id="capture-records-github">0<')
+                    self.assertContains(response, 'id="capture-history-github">0<')
+                    self.assertContains(response, f'aria-label="Datasets | staged 1 / exposed {exposed}"')
+            finally:
+                blocker.close()
+            self.assertEqual(refresh.result(timeout=5), (True, "500ms"))
+
+        fragment = self.client.get(path, HTTP_HX_REQUEST="true")
+        self.assertContains(fragment, 'id="capture-records-github">1<')
+        self.assertContains(fragment, 'id="capture-history-github">1<')
+        self.assertNotContains(fragment, 'name="capture_reason"')
+        self.assertFalse(capture_health_loop.refresh_if_due(connection))
+
+        with connection.cursor() as cursor:
+            beat = read_beat(cursor)
+            cursor.execute("SELECT measured_at FROM collector_capture_stat WHERE integration_key = 'github'")
+            measured_at = cursor.fetchone()[0]
+        next_beat = measured_at + timedelta(seconds=beat)
+        with patch.object(capture_health_loop, "utcnow", return_value=next_beat):
+            self.assertTrue(capture_health_loop.refresh_if_due(connection))
+        with connection.cursor() as cursor:
+            cursor.execute("SELECT measured_at FROM collector_capture_stat WHERE integration_key = 'github'")
+            self.assertEqual(cursor.fetchone()[0], next_beat)

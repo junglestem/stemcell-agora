@@ -772,6 +772,21 @@ CUSTOMER_WITH_NESTING = {
 }
 
 
+def tax_classification_row(index):
+    """One authority-catalog row. The sandbox returned 2,243 of these in a single page."""
+    name = "Fuel" if index == 1 else f"Class {index}"
+    return {
+        "Id": str(index),
+        "SyncToken": "0",
+        "Code": f"TC{index}",
+        "Name": name,
+        "Description": name,
+        "Level": "1",
+        "domain": "QBO",
+        "sparse": False,
+    }
+
+
 # Intuit's ExchangeRate query example returns this shape: no Id, identified by the currency pair and AsOfDate.
 EXCHANGE_RATE_ROW = {
     "SourceCurrencyCode": "EUR",
@@ -843,6 +858,8 @@ class QuickBooksTests(SimpleTestCase):
             set(INTUIT_OBJECTS) - {"CompanyInfo", "Preferences"},
         )
         self.assertEqual(quickbooks.SORT_FIELD, {"Account": "Name"})
+        self.assertEqual(quickbooks.UNPAGED_ENTITIES, frozenset({"TaxClassification"}))
+        self.assertTrue(quickbooks.UNPAGED_ENTITIES <= set(INTUIT_OBJECTS))
         self.assertTrue(quickbooks.ALL_STATUS_ENTITIES <= set(INTUIT_OBJECTS))
         self.assertIn("Account", quickbooks.ALL_STATUS_ENTITIES)
         self.assertNotIn("ExchangeRate", quickbooks.ALL_STATUS_ENTITIES)
@@ -973,6 +990,115 @@ class QuickBooksTests(SimpleTestCase):
         self.assertEqual(outcome.present_sources, {})
         self.assertEqual(outcome.cursor, {"index": 0, "start": 1})
         self.assertFalse(outcome.failed)
+
+    def test_an_over_page_catalog_finishes_the_entity(self):
+        # 2,243 is the sandbox catalog measured against MAXRESULTS 1000.
+        catalog = [tax_classification_row(index) for index in range(1, 2244)]
+        self.assertEqual(len(catalog), 2243)
+        self.assertGreater(len(catalog), quickbooks.PAGE_SIZE)
+        rates = [{"Id": f"rate-{index}"} for index in range(quickbooks.PAGE_SIZE + 1)]
+        asked = []
+
+        def handler(method, url, kwargs):
+            query = kwargs["params"].get("query")
+            if query:
+                entity = qbo_query_entity(query)
+                self.assertEqual(query, qbo_expected_query(entity))
+                if entity in ("TaxClassification", "TaxRate"):
+                    start = int(query.split("STARTPOSITION ", 1)[1].split(" ", 1)[0])
+                    asked.append((entity, start))
+                    self.assertEqual(start, 1)
+                    rows = catalog if entity == "TaxClassification" else rates
+                    return 200, {"QueryResponse": {
+                        entity: rows, "startPosition": 1, "maxResults": len(rows),
+                    }}, None
+                if entity == "ExchangeRate":
+                    return 200, {"QueryResponse": {"ExchangeRate": [EXCHANGE_RATE_ROW]}}, None
+                return 200, {"QueryResponse": {entity: [{"Id": entity}]}}, None
+            if url.endswith("/preferences"):
+                return 200, {"Preferences": {"Id": "pref-1"}}, None
+            if "/companyinfo/" in url:
+                return 200, {"CompanyInfo": {"Id": "info-1"}}, None
+            raise AssertionError(url)
+
+        outcome, paused = self._poll(handler)
+        self.assertEqual(asked, [("TaxClassification", 1), ("TaxRate", 1)])
+        self.assertEqual(paused, [quickbooks.PACE_SECONDS] * (len(INTUIT_OBJECTS) - 1))
+        self.assertFalse(outcome.failed)
+        self.assertFalse(outcome.partial)
+        self.assertEqual(outcome.cursor, {"index": 0, "start": 1})
+        self.assertIn("TaxClassification", quickbooks.SCHEMA_ENTITIES)
+        self.assertIn("TaxRate", quickbooks.SCHEMA_ENTITIES)
+        self.assertEqual(
+            {record.dataset for record in outcome.records}, set(quickbooks.DATASETS),
+        )
+        self.assertEqual(
+            outcome.complete_datasets,
+            frozenset(name.lower() for name in quickbooks.ALL_STATUS_ENTITIES),
+        )
+        staged = [record for record in outcome.records if record.dataset == "taxclassification"]
+        self.assertEqual([record.source_record for record in staged], [str(index) for index in range(1, 2244)])
+        self.assertEqual(staged[0].payload, catalog[0])
+        self.assertTrue(all(
+            record.state == "settled" and record.snapshot and record.scope == {"account": "1234"}
+            for record in staged
+        ))
+        rate_rows = [record for record in outcome.records if record.dataset == "taxrate"]
+        self.assertEqual(
+            [record.source_record for record in rate_rows],
+            [f"rate-{index}" for index in range(quickbooks.PAGE_SIZE + 1)],
+        )
+        self.assertTrue(all(record.state == "settled" for record in rate_rows))
+
+    def test_an_unpaged_catalog_the_size_of_one_page_is_not_fetched_again(self):
+        rows = [tax_classification_row(index) for index in range(1, quickbooks.PAGE_SIZE + 1)]
+        asked = []
+
+        def handler(method, url, kwargs):
+            query = kwargs["params"].get("query")
+            if query and qbo_query_entity(query) == "TaxClassification":
+                start = int(query.split("STARTPOSITION ", 1)[1].split(" ", 1)[0])
+                asked.append(start)
+                return 200, {"QueryResponse": {
+                    "TaxClassification": rows, "startPosition": 1, "maxResults": len(rows),
+                }}, None
+            if query:
+                entity = qbo_query_entity(query)
+                if entity == "ExchangeRate":
+                    return 200, {"QueryResponse": {"ExchangeRate": [EXCHANGE_RATE_ROW]}}, None
+                return 200, {"QueryResponse": {entity: [{"Id": entity}]}}, None
+            if url.endswith("/preferences"):
+                return 200, {"Preferences": {"Id": "pref-1"}}, None
+            if "/companyinfo/" in url:
+                return 200, {"CompanyInfo": {"Id": "info-1"}}, None
+            raise AssertionError(url)
+
+        outcome, _paused = self._poll(handler)
+        self.assertEqual(asked, [1])
+        self.assertFalse(outcome.failed)
+        self.assertFalse(outcome.partial)
+        staged = [record for record in outcome.records if record.dataset == "taxclassification"]
+        self.assertEqual(len(staged), quickbooks.PAGE_SIZE)
+        self.assertEqual(staged[0].source_record, "1")
+        self.assertEqual(staged[-1].source_record, str(quickbooks.PAGE_SIZE))
+
+    def test_a_corrupt_query_shape_fails_the_cycle(self):
+        def fails(body):
+            def handler(method, url, kwargs):
+                return 200, body, None
+
+            with self.assertRaisesRegex(PollError, "invalid_response"):
+                self._poll(handler)
+
+        fails(["TaxClassification"])
+        fails({"QueryResponse": {"Fault": {"type": "Validation", "Error": []}}})
+        fails({"QueryResponse": {"fault": {"type": "SystemFault"}}})
+        fails({"QueryResponse": {"RecurringTransaction": {"Id": "1"}}})
+        repeated = [{"Id": str(index)} for index in range(1, quickbooks.PAGE_SIZE + 2)]
+        repeated[-1] = {"Id": "1"}
+        fails({"QueryResponse": {
+            "RecurringTransaction": repeated, "startPosition": 1, "maxResults": len(repeated),
+        }})
 
     def test_the_request_budget_resumes_without_dropping_a_type(self):
         def handler(method, url, kwargs):

@@ -10,7 +10,9 @@ singleton class and are read from their dedicated endpoints. A production host
 is refused before any request. A type the API rejects, and a row that yields no
 identity, are recorded as a failed row and the cycle continues. Authentication,
 throttle, and transport failures still fail the cycle, as do a duplicate id and
-a conflicting realm. Every row is bound to the realm in the request URL.
+a conflicting realm. A response longer than the page is that type's catalog:
+every row is staged and the type is finished, because the next page would be
+the same rows. Every row is bound to the realm in the request URL.
 
 ``ALL_STATUS_ENTITIES`` are the stable lists: one upstream id, including inactive
 rows. Those rows opt into capture. A transaction, an exchange-rate observation,
@@ -138,6 +140,15 @@ ALL_STATUS_ENTITIES = frozenset({
     "Vendor",
     "VendorType",
 })
+# One response is the whole catalog. The next page repeats those rows.
+# TaxClassification is the authority list in Finance.xsd (India, Malaysia, Exactor).
+# A sandbox query with MAXRESULTS 1000 returned 2,243 unique rows (issue #454).
+# TaxCode still pages: a US response adds the system codes TAX, NON, and
+# CustomSalesTax to the requested page. No other SCHEMA_ENTITIES type is
+# documented to ignore paging or to return an unbounded set.
+# MAXRESULTS stays on the statement. Without it, a type that honors the clause
+# returns Intuit's default of 100.
+UNPAGED_ENTITIES = frozenset({"TaxClassification"})
 _AUTH_FAULTS = {
     "authentication",
     "authenticationfault",
@@ -296,7 +307,11 @@ def _finished(records, secrets, *, trusted, sweep, prior_sweep, prior_open, resu
 
 
 def _statement(entity, start):
-    """One page. No date window. List entities ask for inactive rows. ExchangeRate is not ordered by Id."""
+    """One page. No date window. List entities ask for inactive rows. ExchangeRate is not ordered by Id.
+
+    ``UNPAGED_ENTITIES`` ignore the page clauses. The clauses stay so a type that
+    honors MAXRESULTS does not fall through to the 100-row default.
+    """
     where = " WHERE Active IN (true, false)" if entity in ALL_STATUS_ENTITIES else ""
     # The documented ExchangeRate row has no Id. ORDERBY Id is not a query for this type.
     order = "" if entity == "ExchangeRate" else f" ORDERBY {SORT_FIELD.get(entity, 'Id')}"
@@ -314,7 +329,7 @@ def _query_page(http, host, headers, entity, realm, start, seen):
     if not isinstance(page, dict) or "Fault" in page or "fault" in page:
         raise PollError("invalid_response")
     rows = [] if entity not in page or page.get(entity) is None else page[entity]
-    if not isinstance(rows, list) or len(rows) > PAGE_SIZE:
+    if not isinstance(rows, list):
         raise PollError("invalid_response")
     if rows and page.get("startPosition", start) != start:
         raise PollError("invalid_response")
@@ -331,7 +346,10 @@ def _query_page(http, host, headers, entity, realm, start, seen):
             entity.lower(), record_id, row, scope=_realm_scope(row, realm),
             snapshot=True,
         ))
-    done = len(rows) < PAGE_SIZE
+    # A short page ends a paged type. A longer page is the catalog: the endpoint
+    # ignored MAXRESULTS, and the next request would repeat these ids. A known
+    # unpaged type is finished even when that catalog is exactly one page long.
+    done = len(rows) != PAGE_SIZE or entity in UNPAGED_ENTITIES
     return records, 1 if done else start + len(rows), done
 
 

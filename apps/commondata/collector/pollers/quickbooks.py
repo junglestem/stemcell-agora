@@ -9,8 +9,10 @@ object, namespaced by that object's key. CompanyInfo and Preferences are the
 singleton class and are read from their dedicated endpoints. A production host
 is refused before any request. A type the API rejects, and a row that yields no
 identity, are recorded as a failed row and the cycle continues. Authentication,
-throttle, and transport failures still fail the cycle, as do a duplicate id and
-a conflicting realm. A response longer than the page is that type's catalog:
+throttle, and transport failures still fail the cycle, as do a duplicate id on an
+ordered type and a conflicting realm. ExchangeRate has no stable sort. A later page
+repeats rows already staged; that repeat is the same identity, and a page that adds
+none finishes the type. A response longer than the page is that type's catalog:
 every row is staged and the type is finished, because the next page would be
 the same rows. Every row is bound to the realm in the request URL.
 
@@ -149,6 +151,12 @@ ALL_STATUS_ENTITIES = frozenset({
 # MAXRESULTS stays on the statement. Without it, a type that honors the clause
 # returns Intuit's default of 100.
 UNPAGED_ENTITIES = frozenset({"TaxClassification"})
+# ExchangeRate has no sortable field. STARTPOSITION over that query is not stable:
+# a later page repeats rows already staged. A repeated identity is the same row,
+# and a page that adds none finishes the entity. Every ordered type still fails
+# the cycle on a repeated id. Intuit returns at most 1,000 rows in one response,
+# so one MAXRESULTS cannot hold a set that already filled several pages.
+UNORDERED_ENTITIES = frozenset({"ExchangeRate"})
 _AUTH_FAULTS = {
     "authentication",
     "authenticationfault",
@@ -307,14 +315,15 @@ def _finished(records, secrets, *, trusted, sweep, prior_sweep, prior_open, resu
 
 
 def _statement(entity, start):
-    """One page. No date window. List entities ask for inactive rows. ExchangeRate is not ordered by Id.
+    """One page. No date window. List entities ask for inactive rows.
 
-    ``UNPAGED_ENTITIES`` ignore the page clauses. The clauses stay so a type that
-    honors MAXRESULTS does not fall through to the 100-row default.
+    ``UNORDERED_ENTITIES`` omit ORDERBY. ExchangeRate's documented row has no Id,
+    and QuickBooks has no other stable sort for it. ``UNPAGED_ENTITIES`` ignore
+    the page clauses. The clauses stay so a type that honors MAXRESULTS does not
+    fall through to the 100-row default.
     """
     where = " WHERE Active IN (true, false)" if entity in ALL_STATUS_ENTITIES else ""
-    # The documented ExchangeRate row has no Id. ORDERBY Id is not a query for this type.
-    order = "" if entity == "ExchangeRate" else f" ORDERBY {SORT_FIELD.get(entity, 'Id')}"
+    order = "" if entity in UNORDERED_ENTITIES else f" ORDERBY {SORT_FIELD.get(entity, 'Id')}"
     return f"SELECT * FROM {entity}{where}{order} STARTPOSITION {start} MAXRESULTS {PAGE_SIZE}"
 
 
@@ -334,14 +343,21 @@ def _query_page(http, host, headers, entity, realm, start, seen):
     if rows and page.get("startPosition", start) != start:
         raise PollError("invalid_response")
     records = []
+    added = 0
     for row in rows:
         # A misshapen row fails this type. It must not end the cycle.
         if not isinstance(row, dict):
             raise _EntityRefused("invalid_response")
         record_id = _record_id(entity, row)
         if record_id in seen:
-            raise PollError("invalid_response")
+            # The same id on an ordered type is a broken page and fails the cycle.
+            # ExchangeRate has no stable order, so this is the row from an earlier page.
+            if entity not in UNORDERED_ENTITIES:
+                raise PollError("invalid_response")
+            _realm_scope(row, realm)
+            continue
         seen.add(record_id)
+        added += 1
         records.append(Record(
             entity.lower(), record_id, row, scope=_realm_scope(row, realm),
             snapshot=True,
@@ -349,7 +365,12 @@ def _query_page(http, host, headers, entity, realm, start, seen):
     # A short page ends a paged type. A longer page is the catalog: the endpoint
     # ignored MAXRESULTS, and the next request would repeat these ids. A known
     # unpaged type is finished even when that catalog is exactly one page long.
-    done = len(rows) != PAGE_SIZE or entity in UNPAGED_ENTITIES
+    # An unordered page that adds no identity is the end of that set.
+    done = (
+        len(rows) != PAGE_SIZE
+        or entity in UNPAGED_ENTITIES
+        or (entity in UNORDERED_ENTITIES and added == 0)
+    )
     return records, 1 if done else start + len(rows), done
 
 

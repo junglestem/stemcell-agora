@@ -1664,6 +1664,45 @@ class SchedulerTests(TestCase):
             )
             self.assertEqual(cursor.fetchone()[0], wake + timedelta(seconds=5))
 
+    def test_a_polling_wake_leaves_health_figures_current_when_housekeep_cannot_run(self):
+        """Polls ran, and the housekeeping lock was already held.
+
+        An idle wake is the path that used to be the only reliable rewrite.
+        This wake attempts a poll. Housekeep does not get the lock, so the
+        stored snapshot stays empty. The health read still counts the facts.
+        """
+        self._only("proxmox")
+
+        def poll(credentials, settings, **kwargs):
+            return _settled_proxmox()
+
+        registry = {"proxmox": SimpleNamespace(poll=poll)}
+        holder = connection.copy()
+        holder.ensure_connection()
+        try:
+            with holder.cursor() as cursor:
+                cursor.execute("SELECT pg_advisory_lock(%s)", (schedule.HOUSEKEEP_LOCK,))
+            with patch.object(socket.socket, "connect", side_effect=AssertionError("unexpected dial-out")):
+                attempted = cycle(connection, now=self.now, environ={}, registry=registry)
+            self.assertTrue(attempted)
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    "SELECT measured_at, captures FROM collector_capture_stat WHERE integration_key = 'proxmox'",
+                )
+                stored = cursor.fetchone()
+            self.assertTrue(stored is None or stored[0] is None)
+            stale = next(item for item in list_capture_health(refresh=False) if item["key"] == "proxmox")
+            self.assertFalse(stale["measured"])
+            live = next(item for item in list_capture_health() if item["key"] == "proxmox")
+        finally:
+            with holder.cursor() as cursor:
+                cursor.execute("SELECT pg_advisory_unlock(%s)", (schedule.HOUSEKEEP_LOCK,))
+            holder.close()
+        self.assertTrue(live["measured"])
+        self.assertEqual(live["captures_n"], 1)
+        self.assertEqual(live["records_n"], len(proxmox.DATASETS))
+        self.assertEqual(live["history_n"], len(proxmox.DATASETS))
+
     def test_an_idle_wake_clears_health_when_the_last_integration_is_disabled(self):
         self._only("render")
 

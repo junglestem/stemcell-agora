@@ -18,7 +18,7 @@ from unittest.mock import patch
 from django.test import SimpleTestCase
 
 from apps.commondata.collector.http import Http, Response
-from apps.moab.read_models.exposure import coverage_map, dataset_badges, exposure_problems
+from apps.moab.read_models.exposure import _staged, coverage_map, dataset_badges, exposure_problems
 
 
 class ExposureContractTests(SimpleTestCase):
@@ -84,7 +84,8 @@ class ExposureContractTests(SimpleTestCase):
             self.assertIn("websites.dns: staged dataset is neither exposed nor excluded", problems)
             staged, exposed = coverage_map()["websites"]
             self.assertEqual(exposed, staged - 1)
-            badge = dataset_badges()["websites"]
+            emitted, _problems = _staged()
+            badge = dataset_badges(emitted)["websites"]
             self.assertEqual(badge["value"], f"staged {staged} / exposed {exposed}")
             self.assertEqual(badge["tone"], "info")
         finally:

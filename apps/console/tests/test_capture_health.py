@@ -6,7 +6,7 @@ from django.urls import reverse
 from apps.commondata.capture_health import refresh_capture_stats
 from apps.commondata.collector.pollers import github
 from apps.commondata.collector.stage import Record, stage_records
-from apps.moab.read_models.exposure import coverage_map
+from apps.moab.read_models.exposure import _schema_exposure
 from apps.core.services import utcnow
 
 from .test_console import ConsoleBase
@@ -30,15 +30,15 @@ class CapturePageTests(ConsoleBase):
         self.assertIn(">Not active<", body)
         self.assertIn(">Not staged<", body)
         self.assertIn('aria-label="Mode | Off"', body)
-        self.assertIn('aria-label="Compression | Not staged"', body)
-        staged, exposed = coverage_map()["github"]
-        self.assertIn(f'id="capture-datasets-github"', body)
+        self.assertIn('aria-label="Compression | —"', body)
+        exposed = len(_schema_exposure()[0]["github"])
+        self.assertIn('id="capture-datasets-github"', body)
         self.assertIn(
-            f'class="lv-badge lv-badge--positive" aria-label="Datasets | staged {staged} / exposed {exposed}"',
+            f'class="lv-badge lv-badge--info" aria-label="Datasets | staged 0 / exposed {exposed}"',
             body,
         )
         self.assertIn(
-            f'<span class="lv-badge-label">Datasets</span><span class="lv-badge-value">staged {staged} / exposed {exposed}</span>',
+            f'<span class="lv-badge-label">Datasets</span><span class="lv-badge-value">staged 0 / exposed {exposed}</span>',
             body,
         )
         self.assertEqual(page.context["shell_current"]["url"], reverse("console:integration_health"))
@@ -111,9 +111,9 @@ class CapturePageTests(ConsoleBase):
         refresh_capture_stats(connection, now)
         body = self.html(self.olive_c, "/health/integration-health/")
         self.assertIn('id="capture-staging-quickbooks" class="capture-warn">Settled, staging nothing<', body)
-        staged, exposed = coverage_map()["quickbooks"]
-        self.assertIn(f'id="capture-datasets-quickbooks"', body)
-        self.assertIn(f'aria-label="Datasets | staged {staged} / exposed {exposed}"', body)
+        exposed = len(_schema_exposure()[0]["quickbooks"])
+        self.assertIn('id="capture-datasets-quickbooks"', body)
+        self.assertIn(f'aria-label="Datasets | staged 0 / exposed {exposed}"', body)
         self.assertIn('id="capture-failures-godaddy" class="capture-warn">797 · HTTP_429<', body)
         self.assertIn('id="capture-success-godaddy">None<', body)
         self.assertIn('id="capture-ratelimit-github" class="capture-quiet">Not reported<', body)
@@ -173,3 +173,26 @@ class CapturePageTests(ConsoleBase):
         self.assertNotIn(">History per record<", body)
         self.assertIn('id="capture-mode-github"', body)
         self.assertIn('<option value="on" selected>', body)
+
+    def test_health_poll_counts_facts_housekeep_has_not_snapshotted(self):
+        now = utcnow()
+        with connection.cursor() as cursor:
+            cursor.execute("UPDATE collector_integration SET enabled = true WHERE integration_key = 'github'")
+            integration = {
+                "key": "github", "org_node_id": self.w.north.pk, "rbac_domain": "operations",
+                "target_scope": {"account": ["junglestem"]}, "public": False,
+            }
+            stage_records(cursor, integration, [
+                Record("brand_new", "one", {"ok": True}, scope={"account": "junglestem"}),
+            ], now)
+        self.assertNotIn("brand_new", github.DATASETS)
+        exposed = len(_schema_exposure()[0]["github"])
+        fragment = self.olive_c.get("/health/integration-health/", HTTP_HX_REQUEST="true")
+        body = fragment.content.decode()
+        self.assertIn('id="capture-records-github">1<', body)
+        self.assertIn('id="capture-history-github">1<', body)
+        self.assertIn(
+            f'aria-label="Datasets | staged 1 / exposed {exposed}"',
+            body,
+        )
+        self.assertNotIn("name=\"capture_reason\"", body)

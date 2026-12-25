@@ -65,10 +65,11 @@ def entitled(user):
 
 
 def dataset_badges():
-    """E8c badges for Integration health: datasets staged N / exposed M."""
+    """E8c badges for Integration health, counted from facts that are stored."""
+    from apps.commondata.services import staged_dataset_names
     from .read_models.exposure import dataset_badges as build
 
-    return build()
+    return build(staged_dataset_names())
 
 
 def source_links(user):

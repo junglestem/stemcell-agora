@@ -19,6 +19,7 @@ from django.db import connection, connections
 from django.test import SimpleTestCase, TestCase
 
 from apps.commondata.capture_health import dataset_health, list_capture_health
+from apps.commondata.capture_health_loop import refresh_if_due
 from apps.commondata.collector.dispatch import DISPATCH_INTERVAL, LOCK_KEY, ElapsedClock, dispatch_due
 from apps.commondata.collector.errors import NotConfigured, PollError
 from apps.commondata.collector.http import Response
@@ -1669,7 +1670,7 @@ class SchedulerTests(TestCase):
 
         An idle wake is the path that used to be the only reliable rewrite.
         This wake attempts a poll. Housekeep does not get the lock, so the
-        stored snapshot stays empty. The health read still counts the facts.
+        stored snapshot stays empty until the web refresh runs.
         """
         self._only("proxmox")
 
@@ -1691,8 +1692,10 @@ class SchedulerTests(TestCase):
                 )
                 stored = cursor.fetchone()
             self.assertTrue(stored is None or stored[0] is None)
-            stale = next(item for item in list_capture_health(refresh=False) if item["key"] == "proxmox")
+            stale = next(item for item in list_capture_health() if item["key"] == "proxmox")
             self.assertFalse(stale["measured"])
+            self.assertTrue(refresh_if_due(connection))
+            self.assertFalse(refresh_if_due(connection))
             live = next(item for item in list_capture_health() if item["key"] == "proxmox")
         finally:
             with holder.cursor() as cursor:

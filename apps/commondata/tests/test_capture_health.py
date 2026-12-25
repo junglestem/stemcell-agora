@@ -168,7 +168,7 @@ class CaptureDispatchTests(TestCase):
         note_staged_read("github", 12, datetime(2026, 12, 20, 12, 5, tzinfo=timezone.utc))
         before = _github()
         self.assertEqual(before["figures"][5]["value"], "12 ms")
-        self.assertEqual(before["figures"][0]["value"], "0")
+        self.assertEqual(before["figures"][0]["value"], "Not staged")
         self.assertEqual(before["figures"][6]["value"], "Not active")
         refresh_capture_stats(connection, utcnow())
         github = _github()
@@ -484,10 +484,10 @@ class CaptureSignalTests(TestCase):
                     ('quickbooks', %s, 1, 2, 2, 3, false, NULL, 2, 0),
                     ('godaddy', %s, 1, 0, 0, 4, false, NULL, 0, 0)
             """, [self.now, self.now, self.now])
-        github = next(item for item in list_capture_health(refresh=False) if item["key"] == "github")
-        quickbooks = next(item for item in list_capture_health(refresh=False) if item["key"] == "quickbooks")
-        godaddy = next(item for item in list_capture_health(refresh=False) if item["key"] == "godaddy")
-        square = next(item for item in list_capture_health(refresh=False) if item["key"] == "square")
+        github = next(item for item in list_capture_health() if item["key"] == "github")
+        quickbooks = next(item for item in list_capture_health() if item["key"] == "quickbooks")
+        godaddy = next(item for item in list_capture_health() if item["key"] == "godaddy")
+        square = next(item for item in list_capture_health() if item["key"] == "square")
         beat = _badge("beat", "Beat", "300s", "info")
         self.assertEqual(github["badges"], [
             _badge("api", "API", "Broken", "negative"),
@@ -520,7 +520,7 @@ class CaptureSignalTests(TestCase):
         self.assertEqual(_figure(github, "ratio")["value"], "2:1")
         self.assertEqual(_figure(github, "ratio")["label"], "Compression")
         self.assertEqual(github["figures"][5]["slug"], "latency")
-        totals = capture_totals(list_capture_health(refresh=False))
+        totals = capture_totals(list_capture_health())
         self.assertNotIn("badges", totals)
         self.assertEqual(_figure({"figures": totals["figures"]}, "ratio")["label"], "Compression")
         self.assertEqual(_figure({"figures": totals["figures"]}, "ratio")["value"], "1.7:1")

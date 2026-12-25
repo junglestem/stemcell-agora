@@ -1,9 +1,8 @@
 """Capture-mode setting and the staged health counts the Health & Events pages read.
 
-A beat poll reads these counts in the same request. The request recomputes them from
-staged facts first, so the page does not repeat a snapshot housekeeping failed to
-rewrite while the fleet was polling. The recompute covers every staged fact. Latency
-and dedup columns stay as their own writers left them.
+Health reads serve the last committed snapshot. Collector housekeeping and the
+web background loop refresh the counts from staged facts. Latency and dedup
+columns stay as their own writers left them.
 
 A manual mode choice pins the row. Automatic releases it to the collector's
 promotion worker. Both writers serialize changes on the integration row.
@@ -45,7 +44,7 @@ CAPTURE_MODE_NOTE = (
     "The rate limit line is the last poll's RateLimit-Limit, RateLimit-Remaining, and RateLimit-Reset."
 )
 CAPTURE_TOTALS_NOTE = (
-    "Totals counted from staged facts when this page is read. Staged-read latency is the latest sample, not a sum. "
+    "Totals from the latest staged snapshot. Staged-read latency is the latest sample, not a sum. "
     "Staging nothing counts enabled integrations in that state. Consecutive failures are a sum. "
     "Last success is the latest time. Dedup counters stay not active until the capture engine is running. "
     "Partial retries counts integrations the collector is re-polling early after partial coverage. "
@@ -125,6 +124,8 @@ _REFRESH = f"""
         full_writes = EXCLUDED.full_writes,
         stored_dittos = EXCLUDED.stored_dittos,
         skipped_full_writes = EXCLUDED.skipped_full_writes
+    -- A slower writer can reach the upsert after a newer snapshot commits.
+    WHERE stat.measured_at IS NULL OR stat.measured_at <= EXCLUDED.measured_at
 """
 
 
@@ -174,19 +175,13 @@ def note_staged_read(integration, latency_ms, when=None):
         logger.warning("capture stat latency was not recorded: %s", type(exc).__name__)
 
 
-def list_capture_health(*, refresh=True):
-    """One display row per integration.
-
-    ``refresh`` recomputes the count snapshot from staged facts before the read.
-    Health pages leave it on. ``refresh=False`` reads the stored row as it sits.
-    """
+def list_capture_health():
+    """One display row per integration from the last committed counts."""
     from apps.moab.services import INTEGRATION_NAMES
 
     alias = settings.AGORA_DB_ALIAS
     if alias not in connections:
         return []
-    if refresh:
-        refresh_capture_stats(connections[alias], utcnow())
     with connections[alias].cursor() as cursor:
         cursor.execute("""
             SELECT i.integration_key, i.enabled, i.capture_mode, i.capture_pinned,
@@ -217,7 +212,8 @@ def staged_dataset_names():
     """Datasets that have a stored fact, per integration.
 
     ``_attempt`` is the poll marker, not a dataset. Every other stored fact counts,
-    including a failed record and a settled empty marker.
+    including a failed record and a settled empty marker. Probe each endpoint
+    with a limit so PostgreSQL can stop at one matching fact.
     """
     alias = settings.AGORA_DB_ALIAS
     if alias not in connections:
@@ -227,9 +223,10 @@ def staged_dataset_names():
             SELECT endpoint.integration_key, endpoint.dataset
             FROM public.facts_endpoint AS endpoint
             WHERE endpoint.dataset <> '_attempt'
-              AND EXISTS (
-                  SELECT 1 FROM public.facts_fact AS fact
+              AND (
+                  SELECT true FROM public.facts_fact AS fact
                   WHERE fact.endpoint_id = endpoint.id
+                  LIMIT 1
               )
         """)
         found = {}

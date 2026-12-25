@@ -38,6 +38,9 @@ def refresh_if_due(connection):
         now = utcnow()
         if not missing and (now - measured_at).total_seconds() < beat:
             return False
+        # The full history scan can outlast agora_app's 30s role default.
+        # This transaction belongs to the background worker and ends after the upsert.
+        cursor.execute("SET LOCAL statement_timeout = '5min'")
         refresh_capture_stats(connection, now)
         return True
 

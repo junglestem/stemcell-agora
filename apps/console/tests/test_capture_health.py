@@ -1,15 +1,14 @@
 """Integration health and Collector state, the operator surfaces for capture mode."""
 from concurrent.futures import ThreadPoolExecutor
 from datetime import timedelta
-from threading import Event
-from time import monotonic
+from time import monotonic, sleep
 from unittest.mock import patch
 
 from django.core.management import call_command
 from django.db import connection
 from django.urls import reverse
 
-from apps.commondata import capture_health, capture_health_loop
+from apps.commondata import capture_health_loop
 from apps.commondata.capture_health import refresh_capture_stats
 from apps.commondata.collector.heartbeat import read_beat
 from apps.commondata.collector.pollers import github
@@ -203,29 +202,47 @@ class SlowCaptureRefreshTests(RealCommitTestCase):
 
         def tick():
             try:
-                return capture_health_loop.refresh_if_due(connection)
+                with connection.cursor() as cursor:
+                    # Scale down the session budget to exercise the boundary in CI.
+                    cursor.execute("SET statement_timeout = '500ms'")
+                refreshed = capture_health_loop.refresh_if_due(connection)
+                with connection.cursor() as cursor:
+                    cursor.execute("SHOW statement_timeout")
+                    return refreshed, cursor.fetchone()[0]
             finally:
                 connection.close()
 
-        refreshing, release = Event(), Event()
-
-        def slow_recompute(db, measured_at):
-            refreshing.set()
-            if not release.wait(10):
-                raise AssertionError("Health reads did not return while the recompute was blocked")
-            refresh_capture_stats(db, measured_at)
-
         path = reverse("console:integration_health")
         exposed = len(_schema_exposure()[0]["github"])
-        with (
-            patch.object(capture_health_loop, "refresh_capture_stats", slow_recompute),
-            patch.object(capture_health, "refresh_capture_stats", slow_recompute),
-            ThreadPoolExecutor() as pool,
-        ):
-            refresh = pool.submit(tick)
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            blocker = connection.copy()
             try:
-                self.assertTrue(refreshing.wait(5))
+                blocker.set_autocommit(False)
+                with blocker.cursor() as cursor:
+                    cursor.execute("""
+                        SELECT integration_key FROM collector_capture_stat
+                        WHERE integration_key = 'github' FOR NO KEY UPDATE
+                    """)
+                refresh = pool.submit(tick)
+                # Wait for PostgreSQL to report the actual upsert waiting on the row.
+                deadline = monotonic() + 5
+                with connection.cursor() as cursor:
+                    while monotonic() < deadline:
+                        cursor.execute("""
+                            SELECT EXISTS (
+                                SELECT 1 FROM pg_stat_activity
+                                WHERE datname = current_database() AND wait_event_type = 'Lock'
+                                  AND query LIKE '%INSERT INTO public.collector_capture_stat AS stat%'
+                            )
+                        """)
+                        if cursor.fetchone()[0]:
+                            break
+                        sleep(0.02)
+                    else:
+                        self.fail("The capture-stat upsert did not reach the locked row")
                 self.assertFalse(capture_health_loop.refresh_if_due(connection))
+                sleep(0.55)
+                self.assertFalse(refresh.done())
                 for headers in ({}, {"HTTP_HX_REQUEST": "true"}):
                     started = monotonic()
                     response = self.client.get(path, **headers)
@@ -234,8 +251,8 @@ class SlowCaptureRefreshTests(RealCommitTestCase):
                     self.assertContains(response, 'id="capture-history-github">0<')
                     self.assertContains(response, f'aria-label="Datasets | staged 1 / exposed {exposed}"')
             finally:
-                release.set()
-            self.assertTrue(refresh.result(timeout=5))
+                blocker.close()
+            self.assertEqual(refresh.result(timeout=5), (True, "500ms"))
 
         fragment = self.client.get(path, HTTP_HX_REQUEST="true")
         self.assertContains(fragment, 'id="capture-records-github">1<')

@@ -472,11 +472,12 @@ class CaptureSignalTests(TestCase):
             """)
             cursor.execute("""
                 INSERT INTO collector_capture_stat
-                    (integration_key, measured_at, captures, changes, records, history_rows)
+                    (integration_key, measured_at, captures, changes, records, history_rows,
+                     dedup_active, dittos)
                 VALUES
-                    ('github', %s, 1, 0, 1, 10),
-                    ('quickbooks', %s, 1, 0, 2, 3),
-                    ('godaddy', %s, 1, 0, 0, 4)
+                    ('github', %s, 1, 4, 4, 8, true, 4),
+                    ('quickbooks', %s, 1, 2, 2, 3, false, NULL),
+                    ('godaddy', %s, 1, 0, 0, 4, false, NULL)
             """, [self.now, self.now, self.now])
         github = _github()
         quickbooks = next(item for item in list_capture_health() if item["key"] == "quickbooks")
@@ -486,12 +487,12 @@ class CaptureSignalTests(TestCase):
         self.assertEqual(github["badges"], [
             _badge("api", "API", "Broken", "negative"),
             _badge("mode", "Mode", "On", "positive"),
-            _badge("ratio", "Compression", "10×", "info"),
+            _badge("ratio", "Compression", "2:1", "info"),
             beat,
         ])
         self.assertEqual(quickbooks["badges"], [
             _badge("mode", "Mode", "Shadow", "warning"),
-            _badge("ratio", "Compression", "1.5×", "info"),
+            _badge("ratio", "Compression", "1:1", "info"),
             beat,
         ])
         self.assertEqual(godaddy["badges"], [
@@ -510,11 +511,65 @@ class CaptureSignalTests(TestCase):
             "dittos", "volatile", "staging", "failures", "success", "partial_retry", "ratelimit",
         ])
         self.assertEqual(_figure(github, "ratelimit")["value"], "Not reported")
-        self.assertEqual(_figure(github, "ratio")["value"], "10.0")
+        self.assertEqual(_figure(github, "ratio")["value"], "2:1")
+        self.assertEqual(_figure(github, "ratio")["label"], "Compression")
         self.assertEqual(github["figures"][5]["slug"], "latency")
         totals = capture_totals(list_capture_health())
         self.assertNotIn("badges", totals)
-        self.assertEqual(_figure({"figures": totals["figures"]}, "ratio")["label"], "History per record")
+        self.assertEqual(_figure({"figures": totals["figures"]}, "ratio")["label"], "Compression")
+        self.assertEqual(_figure({"figures": totals["figures"]}, "ratio")["value"], "1.7:1")
+
+    def test_compression_counts_dittos_skipped_beats_and_server_waits(self):
+        """1x with Dittos, a step above 1x, 1x with none, and a server wait in beats."""
+        with connection.cursor() as cursor:
+            cursor.execute("""
+                UPDATE collector_integration
+                SET enabled = true
+                WHERE integration_key IN ('github', 'proxmox', 'square', 'godaddy')
+            """)
+            cursor.execute("""
+                UPDATE collector_integration
+                SET cadence_seconds = 900, aligned_beat_seconds = 300, cadence_mode = 'auto'
+                WHERE integration_key = 'proxmox'
+            """)
+            cursor.execute("""
+                INSERT INTO collector_capture_stat
+                    (integration_key, measured_at, captures, changes, records, history_rows,
+                     dedup_active, dittos)
+                VALUES
+                    ('github', %s, 1, 4, 4, 4, true, 4),
+                    ('proxmox', %s, 1, 10, 10, 10, false, NULL),
+                    ('square', %s, 2, 8, 4, 8, false, NULL),
+                    ('godaddy', %s, 1, 10, 10, 10, false, NULL)
+            """, [self.now, self.now, self.now, self.now])
+            cursor.execute("""
+                INSERT INTO collector_state (integration_key, due_at, throttle_streak)
+                VALUES ('godaddy', %s, 1)
+            """, [self.now + timedelta(seconds=900)])
+
+        def row(key):
+            return next(item for item in list_capture_health() if item["key"] == key)
+
+        def shown(item):
+            badge = next(part for part in item["badges"] if part["slug"] == "ratio")
+            figure = _figure(item, "ratio")
+            self.assertEqual(badge["value"], figure["value"])
+            self.assertEqual(figure["label"], "Compression")
+            return badge["value"]
+
+        with patch("apps.commondata.capture_health.utcnow", return_value=self.now):
+            health = {key: row(key) for key in ("github", "proxmox", "square", "godaddy")}
+            totals = capture_totals(list_capture_health())
+        self.assertEqual(shown(health["github"]), "2:1")
+        self.assertEqual(_figure(health["github"], "dittos")["value"], "4")
+        self.assertEqual(shown(health["proxmox"]), "3:1")
+        self.assertEqual(shown(health["square"]), "1:1")
+        self.assertEqual(shown(health["godaddy"]), "3:1")
+        self.assertEqual(_figure({"figures": totals["figures"]}, "ratio")["value"], "2.4:1")
+
+        with connection.cursor() as cursor:
+            cursor.execute("UPDATE collector_state SET throttle_streak = 0 WHERE integration_key = 'godaddy'")
+        self.assertEqual(shown(row("godaddy")), "1:1")
 
 
 class DatasetCoverageTests(TestCase):

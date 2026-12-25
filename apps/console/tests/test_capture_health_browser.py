@@ -78,7 +78,7 @@ class CaptureHealthBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
         with connection.cursor() as cursor:
             cursor.execute("""
                 UPDATE collector_capture_stat
-                SET records = 1, history_rows = 10
+                SET records = 1, history_rows = 10, changes = 1
                 WHERE integration_key = 'github'
             """)
         self.client.force_login(world.olive)
@@ -153,7 +153,7 @@ class CaptureHealthBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
             expect(account.locator("#capture-provenance-github")).to_contain_text("No switch recorded yet")
             expect(account.locator('#github [aria-label="API | Connected"]')).to_be_visible()
             expect(account.locator('#github [aria-label="Mode | Off"]')).to_be_visible()
-            expect(account.locator('#github [aria-label="Compression | 10×"]')).to_be_visible()
+            expect(account.locator('#github [aria-label="Compression | 1:1"]')).to_be_visible()
             expect(account.locator("#github dt", has_text="History per record")).to_have_count(0)
             expect(account.locator('#godaddy [aria-label="API | Broken"]')).to_be_visible()
             expect(account.locator("#capture-staging-quickbooks")).to_have_text("Settled, staging nothing")
@@ -172,7 +172,7 @@ class CaptureHealthBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
             self.assertEqual(broken["valueColor"], broken["danger"])
             self.assertEqual(broken["valueBg"], broken["dangerSurface"])
             self.assertNotEqual(broken["valueBg"], connected["valueBg"])
-            ratio = badge_paint('#github [aria-label="Compression | 10×"]')
+            ratio = badge_paint('#github [aria-label="Compression | 1:1"]')
             self.assertEqual(ratio["valueColor"], ratio["info"])
             self.assertEqual(ratio["valueBg"], ratio["infoSurface"])
             off = badge_paint('#github [aria-label="Mode | Off"]')
@@ -213,7 +213,7 @@ class CaptureHealthBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
             self.assertEqual(dark_broken["valueColor"], dark_broken["danger"])
             self.assertEqual(dark_broken["valueBg"], dark_broken["dangerSurface"])
             self.assertNotEqual(dark_broken["valueColor"], broken["valueColor"])
-            dark_ratio = badge_paint('#github [aria-label="Compression | 10×"]')
+            dark_ratio = badge_paint('#github [aria-label="Compression | 1:1"]')
             self.assertEqual(dark_ratio["valueColor"], dark_ratio["info"])
             self.assertEqual(dark_ratio["valueBg"], dark_ratio["infoSurface"])
             self.assertNotEqual(dark_ratio["valueBg"], ratio["valueBg"])
@@ -228,7 +228,7 @@ class CaptureHealthBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
             expect(account.locator("#capture-total-staging")).to_have_text("1")
             expect(account.locator("#capture-total-failures")).to_have_text("797 · HTTP_429")
             expect(account.locator(".lv-badge")).to_have_count(0)
-            expect(account.locator("dt", has_text="History per record")).to_have_count(1)
+            expect(account.locator("dt", has_text="Compression")).to_have_count(1)
             dark_state = ink("h1")
             self.assertEqual(dark_state["theme"], "dark")
             self.assertNotEqual(dark_state["color"], dark_state["card"])

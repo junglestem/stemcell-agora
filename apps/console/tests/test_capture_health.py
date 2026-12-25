@@ -93,7 +93,7 @@ class CapturePageTests(ConsoleBase):
         self.assertNotIn('aria-label="Compression | Not staged"', health)
         self.assertNotIn("API | ", health)
         self.assertNotIn(">History per record<", health)
-        self.assertIn(">History per record<", state)
+        self.assertIn(">Compression<", state)
         self.assertNotIn("lv-badge", state)
 
     def test_empty_settled_cycles_and_failures_render(self):
@@ -156,18 +156,18 @@ class CapturePageTests(ConsoleBase):
             cursor.execute("""
                 INSERT INTO collector_capture_stat
                     (integration_key, measured_at, captures, changes, records, history_rows)
-                VALUES ('github', %s, 1, 0, 1, 10)
+                VALUES ('github', %s, 1, 1, 1, 10)
             """, [now])
         body = self.html(self.olive_c, "/health/integration-health/")
         self.assertIn('id="capture-api-github"', body)
         self.assertIn('class="lv-badge lv-badge--positive" aria-label="API | Connected"', body)
         self.assertIn('class="lv-badge lv-badge--positive" aria-label="Mode | On"', body)
         self.assertIn(
-            'class="lv-badge lv-badge--info" aria-label="Compression | 10×" id="capture-ratio-github"',
+            'class="lv-badge lv-badge--info" aria-label="Compression | 1:1" id="capture-ratio-github"',
             body,
         )
         self.assertIn(
-            '<span class="lv-badge-label">Compression</span><span class="lv-badge-value">10×</span>',
+            '<span class="lv-badge-label">Compression</span><span class="lv-badge-value">1:1</span>',
             body,
         )
         self.assertNotIn(">History per record<", body)

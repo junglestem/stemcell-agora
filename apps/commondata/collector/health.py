@@ -63,6 +63,17 @@ def reconcile_integration_health(connection, now, *, running=()):
             )
 
 
+def clear_settled_retry(cursor, key, now):
+    """Clear recovered coverage while settlement still owns the state row."""
+    from apps.commondata.capture_health import dataset_health
+
+    coverage = dataset_health(cursor, [key], now=now)
+    if key in coverage and coverage[key][0]["value"] == "Connected":
+        cursor.execute("""
+            UPDATE public.collector_state SET partial_retries = 0 WHERE integration_key = %s
+        """, (key,))
+
+
 def _retry_update(status, retries, due_at, cadence_managed, cadence, now):
     """The next partial-retry count and due time. ``None`` due means leave the row's clock alone."""
     if status == "Connected":

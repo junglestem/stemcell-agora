@@ -1023,6 +1023,19 @@ def _health_operator(request):
         raise Http404("Not found.")
 
 
+def _health_rows():
+    rows = list_capture_health()
+    badges = dataset_badges()
+    missing = {"slug": "datasets", "label": "Datasets", "value": "—", "tone": "neutral"}
+    for row in rows:
+        row["badges"].append(badges.get(row["key"], missing))
+    return rows
+
+
+def _htmx(request):
+    return request.headers.get("HX-Request") == "true"
+
+
 @login_required
 @never_cache
 @require_http_methods(["GET", "POST"])
@@ -1033,36 +1046,55 @@ def integration_health(request):
     error = ""
     error_key = ""
     status = 200
-    if request.method == "POST":
-        if request.POST.get("action") == "set_system_beat":
-            if not can_set_beat or not open_tenant(request):
-                raise Http404("Not found.")
-            try:
-                set_system_beat(
-                    actor=request.user, tenant=request.tenant, seconds=request.POST.get("system_beat_seconds"),
-                )
-            except PartnerError as exc:
-                beat_error, status = str(exc), 400
-            else:
-                return redirect("console:integration_health")
+    htmx = _htmx(request)
+    if request.method == "POST" and request.POST.get("action") == "set_system_beat":
+        if not can_set_beat or not open_tenant(request):
+            raise Http404("Not found.")
+        try:
+            set_system_beat(
+                actor=request.user, tenant=request.tenant, seconds=request.POST.get("system_beat_seconds"),
+            )
+        except PartnerError as exc:
+            beat_error = str(exc)
+            if not htmx:
+                status = 400
         else:
-            key = request.POST.get("integration_key", "")
-            try:
-                set_capture_mode(
-                    actor=request.user, integration_key=key, mode=request.POST.get("capture_mode", ""),
-                    hold=request.POST.get("capture_hold", ""), reason=request.POST.get("capture_reason", ""),
-                )
-            except CaptureModeError as exc:
-                error, error_key, status = exc.message, key, 400
-            else:
+            if not htmx:
+                return redirect("console:integration_health")
+        if htmx:
+            # 200 so the swap runs: a refusal puts the stored beat back on this response
+            # and on the page's next refresh. The non-HTMX post still answers 400.
+            return render(request, "console/_health_beat_apply.html", {
+                "rows": _health_rows(), "poll": True, "can_set_beat": True,
+                "beat_error": beat_error, "beat_saved": not beat_error,
+                "beat_seconds": system_beat(), "refresh_beat": system_beat_seconds(),
+            })
+    elif request.method == "POST":
+        key = request.POST.get("integration_key", "")
+        try:
+            set_capture_mode(
+                actor=request.user, integration_key=key, mode=request.POST.get("capture_mode", ""),
+                hold=request.POST.get("capture_hold", ""), reason=request.POST.get("capture_reason", ""),
+            )
+        except CaptureModeError as exc:
+            error, error_key = exc.message, key
+            if not htmx:
+                status = 400
+        else:
+            if not htmx:
                 return redirect(f"{reverse('console:integration_health')}#{key}")
-    rows = list_capture_health()
-    badges = dataset_badges()
-    missing = {"slug": "datasets", "label": "Datasets", "value": "—", "tone": "neutral"}
-    for row in rows:
-        row["badges"].append(badges.get(row["key"], missing))
-    if request.method == "GET" and request.headers.get("HX-Request") == "true":
-        return render(request, "console/_health_live.html", {"rows": rows, "poll": True})
+        if htmx:
+            rows = _health_rows()
+            row = next((item for item in rows if item["key"] == key), None)
+            return render(request, "console/_health_capture_apply.html", {
+                "row": row, "poll": True, "error": error,
+            })
+    rows = _health_rows()
+    if request.method == "GET" and htmx:
+        return render(request, "console/_health_live.html", {
+            "rows": rows, "poll": True, "can_set_beat": can_set_beat,
+            "beat_seconds": system_beat() if can_set_beat else None,
+        })
     return render(request, "console/integration_health.html", {
         "rows": rows, "refresh_beat": system_beat_seconds(), "error": error, "error_key": error_key,
         "note": CAPTURE_MODE_NOTE, "can_set_beat": can_set_beat, "beat_error": beat_error,

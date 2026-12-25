@@ -1,0 +1,5 @@
+{% include "console/_health_live.html" %}
+{% if beat_saved %}
+<div id="health-refresh" hidden hx-get="{{ request.path }}" hx-trigger="every {{ refresh_beat }}s" hx-swap="none" hx-swap-oob="outerHTML"></div>
+{% endif %}
+<p class="errorlist" id="beat-error" role="alert" hx-swap-oob="outerHTML"{% if not beat_error %} hidden{% endif %}>{{ beat_error }}</p>

@@ -5,44 +5,43 @@
 <h1>Integration health</h1>
 {% include "core/callout.html" with headline="Stored setting" body=note only %}
 {% if can_set_beat %}
-{% if beat_error %}<p class="errorlist" role="alert">{{ beat_error }}</p>{% endif %}
-<form class="row" method="post" action="{% url 'console:integration_health' %}">
+<p class="errorlist" id="beat-error" role="alert"{% if not beat_error %} hidden{% endif %}>{{ beat_error }}</p>
+<form class="row" id="system-beat-form" method="post" action="{% url 'console:integration_health' %}"
+      hx-post="{% url 'console:integration_health' %}" hx-trigger="change, submit" hx-swap="none" hx-sync="this:queue">
   {% csrf_token %}
   <input type="hidden" name="action" value="set_system_beat">
   <label>System beat (seconds)
-    <input type="number" name="system_beat_seconds" min="1" max="3600" step="1" required value="{{ beat_seconds }}">
+    <input id="system-beat-seconds" type="number" name="system_beat_seconds" min="1" max="3600" step="1" required value="{{ beat_seconds }}">
   </label>
-  <button class="primary" type="submit">Save system beat</button>
 </form>
 {% endif %}
-<div hidden hx-get="{{ request.path }}" hx-trigger="every {{ refresh_beat }}s" hx-swap="none"></div>
+<div id="health-refresh" hidden hx-get="{{ request.path }}" hx-trigger="every {{ refresh_beat }}s" hx-swap="none"></div>
 {% if rows %}
 <div class="capture-grid">
   {% for row in rows %}
   <article class="list-card capture-card" id="{{ row.key }}">
     <h2>{{ row.name }} <span class="capture-id">{{ row.key }}</span></h2>
     {% include "console/_health_badges_region.html" %}
-    {% if error and error_key == row.key %}<p class="errorlist" role="alert">{{ error }}</p>{% endif %}
-    <form class="row" method="post" action="{% url 'console:integration_health' %}#{{ row.key }}">
+    <p class="errorlist" id="capture-error-{{ row.key }}" role="alert"{% if not error or error_key != row.key %} hidden{% endif %}>{% if error_key == row.key %}{{ error }}{% endif %}</p>
+    <form class="row" id="capture-controls-{{ row.key }}" method="post" action="{% url 'console:integration_health' %}#{{ row.key }}"
+          hx-post="{% url 'console:integration_health' %}"
+          hx-trigger="change from:find select, blur changed from:find input[name=capture_reason], submit"
+          hx-swap="none" hx-sync="this:queue">
       {% csrf_token %}
       <input type="hidden" name="integration_key" value="{{ row.key }}">
       <label>Capture mode
         <select id="capture-mode-{{ row.key }}" name="capture_mode" aria-label="Capture mode for {{ row.name }}">
-          <option value="off"{% if row.mode == "off" %} selected{% endif %}>Off</option>
-          <option value="shadow"{% if row.mode == "shadow" %} selected{% endif %}>Shadow</option>
-          <option value="on"{% if row.mode == "on" %} selected{% endif %}>On</option>
+          {% include "console/_capture_mode_options.html" %}
         </select>
       </label>
       <label>Stewardship
         <select id="capture-hold-{{ row.key }}" name="capture_hold" aria-label="Stewardship for {{ row.name }}">
-          <option value="pinned"{% if row.hold == "pinned" %} selected{% endif %}>Pinned</option>
-          <option value="automatic"{% if row.hold == "automatic" %} selected{% endif %}>Automatic</option>
+          {% include "console/_capture_hold_options.html" %}
         </select>
       </label>
       <label class="capture-reason-field">Reason
         <input id="capture-reason-{{ row.key }}" type="text" name="capture_reason" value="{{ row.reason }}" maxlength="200" aria-label="Reason for {{ row.name }}">
       </label>
-      <button class="primary" id="capture-save-{{ row.key }}" type="submit" aria-label="Save capture mode for {{ row.name }}">Save</button>
     </form>
     {% include "console/_health_figures_region.html" %}
   </article>

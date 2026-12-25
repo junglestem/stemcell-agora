@@ -184,15 +184,22 @@ class CaptureHealthBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
 
             card = account.locator("#github")
             mode = card.locator("abos-dropdown:has(#capture-mode-github)")
+            expect(account.locator("#capture-save-github")).to_have_count(0)
+            expect(account.get_by_role("button", name="Save system beat")).to_have_count(0)
             mode.locator(".abos-dropdown-trigger").click()
             # The open menu is moved onto the signed-in layer, outside the card.
-            account.locator(".abos-dropdown-menu:not([hidden]) .abos-dropdown-option", has_text="Shadow").click()
-            account.locator("#capture-reason-github").fill("Checked the row.")
-            account.locator("#capture-save-github").click()
-            expect(account.locator("#capture-provenance-github")).to_contain_text("Pinned by olive@acme.example.")
-            expect(account.locator("#capture-provenance-github")).to_contain_text("Checked the row.")
+            with account.expect_response(lambda response: response.request.method == "POST") as posted:
+                account.locator(".abos-dropdown-menu:not([hidden]) .abos-dropdown-option", has_text="Shadow").click()
+            self.assertEqual(posted.value.status, 200)
+            expect(account.locator("#capture-hold-github")).to_have_value("pinned")
             expect(account.locator("#capture-mode-github")).to_have_value("shadow")
             expect(account.locator('#github [aria-label="Mode | Shadow"]')).to_be_visible()
+            account.locator("#capture-reason-github").fill("Checked the row.")
+            with account.expect_response(lambda response: response.request.method == "POST") as noted:
+                account.locator("#capture-reason-github").blur()
+            self.assertEqual(noted.value.status, 200)
+            expect(account.locator("#capture-provenance-github")).to_contain_text("Pinned by olive@acme.example.")
+            expect(account.locator("#capture-provenance-github")).to_contain_text("Checked the row.")
             shadow = badge_paint('#github [aria-label="Mode | Shadow"]')
             self.assertEqual(shadow["valueColor"], shadow["warn"])
             self.assertEqual(shadow["valueBg"], shadow["warningSurface"])
@@ -239,6 +246,46 @@ class CaptureHealthBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
             self.assertNotEqual(light_state["color"], dark_state["color"])
             expect(account.locator("#capture-total-dittos")).to_have_text("Not active")
             self.assertEqual(errors, [])
+            browser.close()
+
+    def test_the_system_beat_applies_when_the_field_changes(self):
+        from playwright.sync_api import expect, sync_playwright
+
+        world = World()
+        call_command("seed_collector_config", org_node_id=world.north.pk, verbosity=0)
+        self.client.force_login(world.olive)
+        session = self.client.cookies[settings.SESSION_COOKIE_NAME]
+
+        with sync_playwright() as playwright:
+            browser = playwright.chromium.launch(executable_path=which("google-chrome"), args=["--no-sandbox"])
+            page = browser.new_page()
+            page.context.add_cookies([{
+                "name": session.key, "value": session.value, "url": self.live_server_url,
+            }])
+            page.goto(f"{self.live_server_url}/health/integration-health/")
+            beat = page.locator("#system-beat-seconds")
+            expect(beat).to_have_value("300")
+            expect(page.get_by_role("button", name="Save system beat")).to_have_count(0)
+            beat.fill("90")
+            with page.expect_response(lambda response: response.request.method == "POST") as applied:
+                beat.blur()
+            self.assertEqual(applied.value.status, 200)
+            expect(beat).to_have_value("90")
+            # min/max stops the post. The field keeps the typed value until the page's refresh
+            # puts the stored beat back.
+            beat.fill("0")
+            beat.blur()
+            expect(beat).to_have_value("0")
+            with page.expect_response(lambda response: (
+                response.request.method == "GET" and response.request.headers.get("hx-request") == "true"
+            )):
+                page.evaluate("""() => {
+                  const node = document.getElementById("health-refresh");
+                  window.htmx.ajax("GET", node.getAttribute("hx-get"), {source: node, target: node});
+                }""")
+            expect(page.locator("#system-beat-seconds")).to_have_value("90")
+            page.reload()
+            expect(page.locator("#system-beat-seconds")).to_have_value("90")
             browser.close()
 
     def test_partner_card_layout_across_themes(self):

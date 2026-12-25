@@ -9,15 +9,16 @@ from django.db import connection
 from django.urls import reverse
 
 from apps.commondata import capture_health_loop
-from apps.commondata.capture_health import refresh_capture_stats
+from apps.commondata.capture_health import RELEASE_REASON, refresh_capture_stats
 from apps.commondata.collector.heartbeat import read_beat
 from apps.commondata.collector.pollers import github
 from apps.commondata.collector.stage import Record, stage_records
+from apps.commondata.services import system_beat_seconds
 from apps.core.services import utcnow
 from apps.moab.read_models.exposure import _schema_exposure
 from config.testkit import RealCommitTestCase, World
 
-from .test_console import ConsoleBase
+from .test_console import HX, ConsoleBase
 
 
 class CapturePageTests(ConsoleBase):
@@ -181,6 +182,100 @@ class CapturePageTests(ConsoleBase):
         self.assertNotIn(">History per record<", body)
         self.assertIn('id="capture-mode-github"', body)
         self.assertIn('<option value="on" selected>', body)
+
+
+    def test_dropdown_and_beat_apply_through_htmx_without_save_buttons(self):
+        page = self.html(self.olive_c, "/health/integration-health/")
+        self.assertNotIn("Save capture mode", page)
+        self.assertNotIn("Save system beat", page)
+        self.assertNotIn('id="capture-save-', page)
+        self.assertIn('hx-post="/health/integration-health/"', page)
+        self.assertIn("change from:find select, blur changed from:find input[name=capture_reason], submit", page)
+        self.assertIn('id="system-beat-form"', page)
+        self.assertIn('hx-trigger="change, submit"', page)
+
+        posted = self.olive_c.post("/health/integration-health/", {
+            "integration_key": "github", "capture_mode": "shadow", "capture_hold": "automatic",
+            "capture_reason": "Checked the row.",
+        }, **HX)
+        self.assertEqual(posted.status_code, 200)
+        self.assertIsNone(posted.headers.get("Location"))
+        body = posted.content.decode()
+        self.assertIn("Pinned by olive@acme.example.", body)
+        self.assertIn("Checked the row.", body)
+        self.assertIn('<option value="pinned" selected>', body)
+        with connection.cursor() as cursor:
+            cursor.execute("""
+                SELECT capture_mode, capture_pinned, capture_set_kind, capture_set_by, capture_reason,
+                       capture_set_at IS NOT NULL
+                FROM collector_integration WHERE integration_key = 'github'
+            """)
+            self.assertEqual(
+                cursor.fetchone(),
+                ("shadow", True, "manual", "olive@acme.example", "Checked the row.", True),
+            )
+
+        noted = self.olive_c.post("/health/integration-health/", {
+            "integration_key": "github", "capture_mode": "shadow", "capture_hold": "pinned",
+            "capture_reason": "A later note.",
+        }, **HX)
+        self.assertEqual(noted.status_code, 200)
+        self.assertIn("A later note.", noted.content.decode())
+        with connection.cursor() as cursor:
+            cursor.execute("""
+                SELECT capture_pinned, capture_set_kind, capture_reason
+                FROM collector_integration WHERE integration_key = 'github'
+            """)
+            self.assertEqual(cursor.fetchone(), (True, "manual", "A later note."))
+
+        released = self.olive_c.post("/health/integration-health/", {
+            "integration_key": "github", "capture_mode": "shadow", "capture_hold": "automatic",
+            "capture_reason": "",
+        }, **HX)
+        self.assertEqual(released.status_code, 200)
+        self.assertIn("Handed back by olive@acme.example.", released.content.decode())
+        with connection.cursor() as cursor:
+            cursor.execute("""
+                SELECT capture_mode, capture_pinned, capture_set_kind, capture_reason
+                FROM collector_integration WHERE integration_key = 'github'
+            """)
+            self.assertEqual(cursor.fetchone(), ("shadow", False, "manual", RELEASE_REASON))
+        self.assertEqual(self.sid_c.post("/health/integration-health/", {
+            "integration_key": "github", "capture_mode": "on", "capture_hold": "pinned",
+        }, **HX).status_code, 404)
+
+        stored = system_beat_seconds()
+        refused = self.olive_c.post("/health/integration-health/", {
+            "action": "set_system_beat", "system_beat_seconds": "0",
+        }, **HX)
+        self.assertEqual(refused.status_code, 200)
+        refused_body = refused.content.decode()
+        self.assertIn("whole number of seconds from 1 to 3600", refused_body)
+        self.assertIn(f'value="{stored}"', refused_body)
+        self.assertNotIn('value="0"', refused_body)
+        self.assertEqual(system_beat_seconds(), stored)
+        too_high = self.olive_c.post("/health/integration-health/", {
+            "action": "set_system_beat", "system_beat_seconds": "3601",
+        }, **HX)
+        self.assertEqual(too_high.status_code, 200)
+        self.assertEqual(system_beat_seconds(), stored)
+        live = self.olive_c.get("/health/integration-health/", **HX).content.decode()
+        self.assertIn('id="system-beat-seconds"', live)
+        self.assertIn(f'value="{stored}"', live)
+        self.assertNotIn("<form", live)
+        self.assertNotIn('name="capture_reason"', live)
+
+        applied = self.olive_c.post("/health/integration-health/", {
+            "action": "set_system_beat", "system_beat_seconds": "90",
+        }, **HX)
+        self.assertEqual(applied.status_code, 200)
+        self.assertEqual(system_beat_seconds(), 90)
+        applied_body = applied.content.decode()
+        self.assertIn('value="90"', applied_body)
+        self.assertIn('id="health-refresh"', applied_body)
+        self.assertIn("every 90s", applied_body)
+        refreshed = self.olive_c.get("/health/integration-health/", **HX).content.decode()
+        self.assertIn('value="90"', refreshed)
 
 
 class SlowCaptureRefreshTests(RealCommitTestCase):

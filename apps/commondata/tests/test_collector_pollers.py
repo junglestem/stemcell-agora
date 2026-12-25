@@ -746,6 +746,32 @@ def qbo_expected_query(entity, start=1):
     return f"SELECT * FROM {entity}{clause} STARTPOSITION {start} MAXRESULTS {quickbooks.PAGE_SIZE}"
 
 
+# A RecurringTransaction query row is the nested transaction. The live cycle's first
+# row was a Bill and had no top-level Id. Scalar siblings and a MetaData object
+# without an Id do not change which nested object supplies the identity.
+RECURRING_BILL = {
+    "Bill": {
+        "Id": "20",
+        "SyncToken": "0",
+        "VendorRef": {"value": "56", "name": "Books by Bessie"},
+        "RealmId": "1234",
+    },
+}
+RECURRING_INVOICE = {
+    "domain": "QBO",
+    "sparse": False,
+    "MetaData": {"CreateTime": "2026-12-01T00:00:00-08:00"},
+    "Invoice": {"Id": "9", "DocNumber": "1002"},
+}
+# A flat row keeps its top-level Id when it also carries nested objects.
+CUSTOMER_WITH_NESTING = {
+    "Id": "cust-1",
+    "DisplayName": "Ada",
+    "BillAddr": {"Line1": "1 Main"},
+    "MetaData": {"LastUpdatedTime": "2026-01-01T00:00:00-08:00"},
+}
+
+
 # Intuit's ExchangeRate query example returns this shape: no Id, identified by the currency pair and AsOfDate.
 EXCHANGE_RATE_ROW = {
     "SourceCurrencyCode": "EUR",
@@ -774,6 +800,29 @@ class QuickBooksTests(SimpleTestCase):
                 sleep=sleep or record, prober=None, connection=None,
             )
         return outcome, paused
+
+    def _sandbox(self, rows_for):
+        """One full sandbox cycle. ``rows_for`` replaces the default page of an entity."""
+
+        def handler(method, url, kwargs):
+            query = kwargs["params"].get("query")
+            if query:
+                entity = qbo_query_entity(query)
+                self.assertEqual(query, qbo_expected_query(entity))
+                if entity in rows_for:
+                    rows = rows_for[entity]
+                elif entity == "ExchangeRate":
+                    rows = [EXCHANGE_RATE_ROW]
+                else:
+                    rows = [{"Id": entity, "Name": entity}]
+                return 200, {"QueryResponse": {entity: rows}}, None
+            if url.endswith("/preferences"):
+                return 200, {"Preferences": {"Id": "pref-1"}}, None
+            if "/companyinfo/" in url:
+                return 200, {"CompanyInfo": {"Id": "info-1"}}, None
+            raise AssertionError(url)
+
+        return handler
 
     def test_the_intake_is_the_whole_intuit_object_surface(self):
         emitted, unread = emitted_datasets(quickbooks)
@@ -1104,6 +1153,106 @@ class QuickBooksTests(SimpleTestCase):
         with self.assertRaisesRegex(PollError, "conflicting_scope"):
             self._poll(other_company)
 
+        def duplicate_wrappers(method, url, kwargs):
+            row = {"Bill": {"Id": "20", "SyncToken": "0"}}
+            return 200, {"QueryResponse": {"RecurringTransaction": [row, {"Bill": {"Id": "20"}}]}}, None
+
+        with self.assertRaisesRegex(PollError, "invalid_response"):
+            self._poll(duplicate_wrappers)
+
+        def wrapper_realm(method, url, kwargs):
+            return 200, {"QueryResponse": {"RecurringTransaction": [
+                {"Bill": {"Id": "20", "RealmId": "9999"}},
+            ]}}, None
+
+        with self.assertRaisesRegex(PollError, "conflicting_scope"):
+            self._poll(wrapper_realm)
+
+        def wrapper_parent_realm(method, url, kwargs):
+            return 200, {"QueryResponse": {"RecurringTransaction": [
+                {"RealmId": "9999", "Bill": {"Id": "20"}},
+            ]}}, None
+
+        with self.assertRaisesRegex(PollError, "conflicting_scope"):
+            self._poll(wrapper_parent_realm)
+
+    def test_a_wrapper_row_uses_the_nested_id_and_keeps_the_row(self):
+        outcome, paused = self._poll(self._sandbox({
+            "RecurringTransaction": [RECURRING_BILL, RECURRING_INVOICE],
+            "Customer": [CUSTOMER_WITH_NESTING],
+        }))
+        self.assertFalse(outcome.failed)
+        self.assertFalse(outcome.partial)
+        self.assertEqual(outcome.cursor, {"index": 0, "start": 1})
+        self.assertEqual(paused, [quickbooks.PACE_SECONDS] * (len(INTUIT_OBJECTS) - 1))
+        self.assertEqual(
+            outcome.complete_datasets,
+            frozenset(name.lower() for name in quickbooks.ALL_STATUS_ENTITIES),
+        )
+        wrappers = [record for record in outcome.records if record.dataset == "recurringtransaction"]
+        self.assertEqual(
+            [record.source_record for record in wrappers],
+            ["Bill:20", "Invoice:9"],
+        )
+        self.assertEqual(wrappers[0].payload, RECURRING_BILL)
+        self.assertEqual(wrappers[1].payload, RECURRING_INVOICE)
+        self.assertNotIn("Id", wrappers[0].payload)
+        self.assertEqual(wrappers[0].payload["Bill"]["Id"], "20")
+        self.assertTrue(all(record.state == "settled" and record.snapshot for record in wrappers))
+        self.assertTrue(all(record.scope == {"account": "1234"} for record in wrappers))
+        customer = next(record for record in outcome.records if record.dataset == "customer")
+        self.assertEqual(customer.source_record, "cust-1")
+        self.assertEqual(customer.payload, CUSTOMER_WITH_NESTING)
+        for dataset in ("account", "invoice", "payment"):
+            record = next(item for item in outcome.records if item.dataset == dataset)
+            self.assertEqual(record.source_record, dataset.capitalize())
+            self.assertEqual(record.payload["Id"], dataset.capitalize())
+            self.assertEqual(record.state, "settled")
+        rate = next(record for record in outcome.records if record.dataset == "exchangerate")
+        self.assertEqual(rate.source_record, "EUR:INR:2015-07-07")
+
+    def test_a_row_with_no_id_fails_that_entity_and_the_cycle_continues(self):
+        # No Id on the row and none on the nested transaction.
+        outcome, _paused = self._poll(self._sandbox({
+            "RecurringTransaction": [{"Bill": {"DocNumber": "1001", "VendorRef": {"value": "56"}}}],
+        }))
+        self._assert_only_recurring_failed(outcome)
+
+        # Two nested objects each have an Id, so the row does not name one identity.
+        outcome, _paused = self._poll(self._sandbox({
+            "RecurringTransaction": [{"Bill": {"Id": "20"}, "Invoice": {"Id": "9"}}],
+        }))
+        self._assert_only_recurring_failed(outcome)
+
+        # A row that is not an object has no identity either.
+        outcome, _paused = self._poll(self._sandbox({
+            "RecurringTransaction": ["Bill"],
+        }))
+        self._assert_only_recurring_failed(outcome)
+
+    def _assert_only_recurring_failed(self, outcome):
+        self.assertFalse(outcome.failed)
+        self.assertIsNone(outcome.error_class)
+        self.assertFalse(outcome.partial)
+        self.assertEqual(outcome.cursor, {"index": 0, "start": 1})
+        self.assertEqual(
+            outcome.complete_datasets,
+            frozenset(name.lower() for name in quickbooks.ALL_STATUS_ENTITIES),
+        )
+        refused = [record for record in outcome.records if record.state == "failed"]
+        self.assertEqual([
+            (record.dataset, record.source_record, record.error_class, record.scope, record.payload)
+            for record in refused
+        ], [("recurringtransaction", "1234", "invalid_response", {"account": "1234"}, None)])
+        self.assertFalse(refused[0].snapshot)
+        self.assertEqual(
+            {record.dataset for record in outcome.records}, set(quickbooks.DATASETS),
+        )
+        for dataset in ("customer", "account", "invoice", "payment"):
+            record = next(item for item in outcome.records if item.dataset == dataset)
+            self.assertEqual(record.state, "settled")
+            self.assertEqual(record.source_record, dataset.capitalize())
+
     def test_exchange_rate_identity_follows_the_documented_row(self):
         rate_at = next(index for index, (name, _) in enumerate(quickbooks.READS) if name == "ExchangeRate")
         second = {
@@ -1141,15 +1290,26 @@ class QuickBooksTests(SimpleTestCase):
 
         def missing_date(method, url, kwargs):
             query = kwargs["params"].get("query")
-            if query and qbo_query_entity(query) == "ExchangeRate":
+            if not query:
+                raise AssertionError(url)
+            entity = qbo_query_entity(query)
+            if entity == "ExchangeRate":
                 row = dict(EXCHANGE_RATE_ROW)
                 row.pop("AsOfDate")
                 row["Id"] = "rate-1"
                 return 200, {"QueryResponse": {"ExchangeRate": [row]}}, None
-            raise AssertionError(url)
+            return 200, {"QueryResponse": {entity: [{"Id": entity}]}}, None
 
-        with self.assertRaisesRegex(PollError, "invalid_response"):
-            self._poll(missing_date, cursor={"index": rate_at, "start": 1})
+        outcome, _paused = self._poll(missing_date, cursor={"index": rate_at, "start": 1})
+        self.assertFalse(outcome.failed)
+        refused = [record for record in outcome.records if record.dataset == "exchangerate"]
+        self.assertEqual(len(refused), 1)
+        self.assertEqual(refused[0].state, "failed")
+        self.assertEqual(refused[0].error_class, "invalid_response")
+        self.assertNotEqual(refused[0].source_record, "rate-1")
+        journal = next(record for record in outcome.records if record.dataset == "journalcode")
+        self.assertEqual(journal.state, "settled")
+        self.assertEqual(journal.source_record, "JournalCode")
 
 
 ORIGINAL_SIX = (

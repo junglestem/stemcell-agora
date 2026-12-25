@@ -9,7 +9,13 @@ The schedule that governs a boundary is the revision in effect when that
 boundary's window closes. Every save, dispatch observation, mark, and
 settlement appends an interval at the moment it takes effect. A later write
 does not replace an earlier one, and a write after the window does not govern
-the boundary.
+the boundary. A settlement revision is stamped when it is written under the
+row and clock locks, not when the poll returns.
+
+Each credited beat is its own row, stamped with that boundary. Compression
+counts those credits over the same window as the retained full writes and
+Dittos: a credit older than the oldest fact still retained is outside it.
+Retention deletes that credit with the facts.
 
 The first time a row is seen, the cursor starts at the last closed boundary
 and nothing is counted. A gap of more than one beat is time the worker was
@@ -226,11 +232,67 @@ def _set_accounted(connection, key, closed):
         """, (closed, key))
 
 
+def oldest_retained_fact_sql(integration_expr):
+    """Observed time of the oldest settled data fact still retained.
+
+    Full writes, stored Dittos, and skip credits share this instant. ``_attempt``
+    rows, failures, and tombstones are not part of the measurement.
+    """
+    return f"""
+        SELECT min(fact.observed_at)
+        FROM public.facts_fact AS fact
+        JOIN public.facts_endpoint AS endpoint ON endpoint.id = fact.endpoint_id
+        WHERE endpoint.integration_key = {integration_expr}
+          AND fact.state = 'settled'
+          AND endpoint.dataset <> '_attempt'
+          AND fact.marker IN ('', 'ditto')
+    """
+
+
+def windowed_skips_sql():
+    """Skip credits at or after the oldest retained fact, per integration."""
+    oldest = oldest_retained_fact_sql("credit.integration_key")
+    return f"""
+        SELECT credit.integration_key,
+               coalesce(sum(credit.credits), 0) AS skipped_full_writes
+        FROM public.collector_compression_credit AS credit
+        WHERE credit.effective_at >= coalesce(({oldest}), 'infinity'::timestamptz)
+        GROUP BY credit.integration_key
+    """
+
+
+def retain_compression_window(cursor, key):
+    """Drop skip credits that are older than this integration's retained facts.
+
+    Call after fact pruning. The expired interval's credits leave with its
+    facts. No retained data fact means there is no measurement window.
+    """
+    if not key:
+        return
+    oldest = oldest_retained_fact_sql("credit.integration_key")
+    cursor.execute(
+        f"""
+        DELETE FROM public.collector_compression_credit AS credit
+        WHERE credit.integration_key = %s
+          AND credit.effective_at < coalesce(({oldest}), 'infinity'::timestamptz)
+        """,
+        (key,),
+    )
+
+
 def _add_skips(connection, key, records, closed):
+    """Credit ``closed``. That boundary is when the avoided writes took effect."""
     with connection.cursor() as cursor:
         cursor.execute("""
-            UPDATE public.collector_state
-            SET skipped_full_writes = skipped_full_writes + %s,
-                compression_accounted = %s
-            WHERE integration_key = %s
-        """, (records, closed, key))
+            WITH credited AS (
+                UPDATE public.collector_state
+                SET skipped_full_writes = skipped_full_writes + %s,
+                    compression_accounted = %s
+                WHERE integration_key = %s
+                RETURNING integration_key
+            )
+            INSERT INTO public.collector_compression_credit
+                (integration_key, effective_at, credits)
+            SELECT integration_key, %s, %s FROM credited
+            ON CONFLICT (integration_key, effective_at) DO NOTHING
+        """, (records, closed, key, closed, records))

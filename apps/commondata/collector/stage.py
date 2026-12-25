@@ -193,6 +193,12 @@ def stage_records(cursor, integration, records, now, *, complete=True, complete_
             WHERE endpoint.id = %s
         """, (endpoint_id,))
         _prune(cursor, endpoint_id, record)
+    if any(record.keep or record.prune_before is not None for record in touched.values()):
+        # The same batch that dropped expired facts drops the skip credits for
+        # that interval. Refresh then counts writes, Dittos, and credits together.
+        from apps.commondata.collector.compression import retain_compression_window
+
+        retain_compression_window(cursor, integration.get("key") if isinstance(integration, dict) else None)
     if isinstance(integration, dict) and complete and (staged or retired) and (not capture or capture.complete):
         integration["ditto_capture"] = bool(
             capture and admitted_count and capture.dittos == admitted_count and not retired

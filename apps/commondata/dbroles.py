@@ -134,6 +134,11 @@ def relation_grants(table):
     if table == "collector_schedule_revision":
         give("agora_app", "SELECT", "INSERT")
         give("agora_collector", "SELECT", "INSERT")
+    # One row per credited boundary. Retention deletes a row when its facts age out.
+    # The collector writes the credit and the windowed snapshot. The web role reads.
+    if table == "collector_compression_credit":
+        give("agora_app", "SELECT")
+        give("agora_collector", "SELECT", "INSERT", "DELETE")
     if table == "collector_secret.oauth_token":
         give("agora_app", "INSERT")
     if table in FACTS + COLLECTOR_STATE + ["registry_device_seen", "collector_secret.oauth_token"]:
@@ -316,7 +321,7 @@ def verify_catalog(connection):
         required = {
             *KERNEL, *AUDIT, *REGISTRY, *CREDENTIALS, *CONTACTS, *FACTS, *COLLECTOR_STATE, *VIEWS,
             "django_migrations", "registry_device_seen", "collector_integration", "collector_capture_stat",
-            "collector_schedule_revision",
+            "collector_schedule_revision", "collector_compression_credit",
             "composer_model",
             "collector_secret.oauth_token", "collector_credential",
             "telemetry_measurement", "control_endpoint", "control_command", "control_command_audit",

@@ -17,6 +17,7 @@ from django.core.exceptions import PermissionDenied
 from django.db import connections, transaction
 
 from apps.commondata.collector.capture import audit_mode
+from apps.commondata.collector.compression import windowed_skips_sql
 from apps.commondata.collector.health import PARTIAL_RETRY_BOUND
 from apps.commondata.collector.heartbeat import beat_badge, effective_cadence, read_beat, wait_seconds
 from apps.commondata.integration_labels import connection_label
@@ -49,14 +50,15 @@ CAPTURE_TOTALS_NOTE = (
     "Partial retries counts integrations the collector is re-polling early after partial coverage. "
     "Compression is N:1, baseline full writes to actual full writes. "
     "Dittos and beats skipped by backoff or a server wait count as avoided full writes. "
+    "Those counts use the facts still retained. An interval that ages out takes its skip credits with it. "
     "Nothing here changes capture."
 )
 _KEY = re.compile(r"[a-z][a-z0-9_]{0,63}")
 
-_REFRESH = """
+_REFRESH = f"""
     INSERT INTO public.collector_capture_stat AS stat (
         integration_key, measured_at, captures, changes, records, history_rows, staged_observations,
-        full_writes, stored_dittos
+        full_writes, stored_dittos, skipped_full_writes
     )
     SELECT i.integration_key, %s,
            COALESCE(runs.captures, 0),
@@ -65,7 +67,8 @@ _REFRESH = """
            COALESCE(facts.history_rows, 0),
            settled.staged_observations,
            COALESCE(facts.full_writes, 0),
-           COALESCE(facts.stored_dittos, 0)
+           COALESCE(facts.stored_dittos, 0),
+           COALESCE(skips.skipped_full_writes, 0)
     FROM public.collector_integration AS i
     LEFT JOIN (
         SELECT integration_key, count(*) AS captures
@@ -86,6 +89,8 @@ _REFRESH = """
     LEFT JOIN (
         -- ``_attempt`` is a poll marker, not a data observation. Counting it as history
         -- made QuickBooks look staged when the fleet audit found only those rows.
+        -- Full writes and stored Dittos are the settled rows retention has kept.
+        -- Skip credits joined below use that same retained window.
         SELECT endpoint.integration_key,
                count(*) FILTER (
                    WHERE fact.state = 'settled' AND fact.is_change AND fact.marker <> 'ditto' AND endpoint.dataset <> '_attempt'
@@ -102,6 +107,9 @@ _REFRESH = """
         GROUP BY endpoint.integration_key
     ) AS facts ON facts.integration_key = i.integration_key
     LEFT JOIN (
+        {windowed_skips_sql()}
+    ) AS skips ON skips.integration_key = i.integration_key
+    LEFT JOIN (
         SELECT endpoint.integration_key, count(*) AS records
         FROM public.facts_record_current AS current
         JOIN public.facts_endpoint AS endpoint ON endpoint.id = current.endpoint_id
@@ -116,7 +124,8 @@ _REFRESH = """
         history_rows = EXCLUDED.history_rows,
         staged_observations = EXCLUDED.staged_observations,
         full_writes = EXCLUDED.full_writes,
-        stored_dittos = EXCLUDED.stored_dittos
+        stored_dittos = EXCLUDED.stored_dittos,
+        skipped_full_writes = EXCLUDED.skipped_full_writes
 """
 
 
@@ -186,7 +195,7 @@ def list_capture_health():
                    state.rate_limit, i.settings,
                    i.cadence_seconds, i.cadence_mode, i.aligned_beat_seconds,
                    COALESCE(state.throttle_streak > 0 OR state.paced_continuation, false), state.due_at,
-                   s.full_writes, s.stored_dittos, COALESCE(state.skipped_full_writes, 0)
+                   s.full_writes, s.stored_dittos, COALESCE(s.skipped_full_writes, 0)
             FROM public.collector_integration AS i
             LEFT JOIN public.collector_capture_stat AS s ON s.integration_key = i.integration_key
             LEFT JOIN public.collector_state AS state ON state.integration_key = i.integration_key
@@ -690,9 +699,9 @@ def _compression_from_counts(measured, baseline, actual):
 def _compression(measured, full_writes, stored_dittos, skipped_full_writes):
     """Avoided full writes against the every-beat baseline.
 
-    A stored Ditto is a marker kept instead of a full row. A skipped beat was
-    counted when that boundary closed. Both are kept as they happened. The
-    reading is baseline writes to actual full writes. No savings reads 1:1.
+    The three counts are one snapshot of the facts still retained. A stored
+    Ditto is a marker kept instead of a full row. A skip credit counts when
+    its boundary is inside that same window. No savings reads 1:1.
     """
     if not measured:
         return _compression_from_counts(False, 0, 0)

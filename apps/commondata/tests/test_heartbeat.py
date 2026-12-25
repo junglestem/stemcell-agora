@@ -148,6 +148,11 @@ class HeartbeatLadderTests(SimpleTestCase):
             relation_grants("collector_schedule_revision")["agora_collector"],
             {"SELECT", "INSERT"},
         )
+        self.assertEqual(relation_grants("collector_compression_credit")["agora_app"], {"SELECT"})
+        self.assertEqual(
+            relation_grants("collector_compression_credit")["agora_collector"],
+            {"SELECT", "INSERT", "DELETE"},
+        )
         self.assertNotIn("agora_app", CADENCE_UPDATES)
 
 

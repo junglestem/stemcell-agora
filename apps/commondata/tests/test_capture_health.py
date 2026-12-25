@@ -24,6 +24,7 @@ from apps.commondata.collector.dispatch import DISPATCH_INTERVAL, ElapsedClock, 
 from apps.commondata.collector.errors import PollError
 from apps.commondata.collector.heartbeat import snap_down
 from apps.commondata.collector.pollers import github, square, unifi_home
+from apps.commondata.collector import schedule as collector_schedule
 from apps.commondata.collector.schedule import LOAD, cycle, rebase_ordinary_deadlines
 from apps.commondata.collector.stage import Outcome, Record, stage_records
 from apps.core.services import utcnow
@@ -544,7 +545,7 @@ class CaptureSignalTests(TestCase):
                 VALUES (%s, %s, %s, %s, %s)
             """, [key, due, last, anchor, streak])
 
-    def _stage_current(self, key, source, when):
+    def _stage_current(self, key, source, when, prune_before=None):
         with connection.cursor() as cursor:
             cursor.execute("""
                 SELECT org_node_id::text, rbac_domain, public, target_scope
@@ -559,7 +560,9 @@ class CaptureSignalTests(TestCase):
                 "rbac_domain": domain,
                 "public": bool(public),
                 "target_scope": target_scope or {},
-            }, [Record("state", source, {"closed": True}, snapshot=True)], when)
+            }, [Record(
+                "state", source, {"closed": True}, snapshot=True, prune_before=prune_before,
+            )], when)
 
     def _skipped(self, key):
         with connection.cursor() as cursor:
@@ -576,6 +579,14 @@ class CaptureSignalTests(TestCase):
         self.assertEqual(badge["value"], figure["value"])
         self.assertEqual(figure["label"], "Compression")
         return badge["value"]
+
+    def _window(self, key):
+        with connection.cursor() as cursor:
+            cursor.execute("""
+                SELECT full_writes, stored_dittos, skipped_full_writes
+                FROM collector_capture_stat WHERE integration_key = %s
+            """, [key])
+            return cursor.fetchone()
 
     def test_skipped_beats_survive_a_cadence_change(self):
         """Today's cadence does not rewrite beats that already closed."""
@@ -780,6 +791,141 @@ class CaptureSignalTests(TestCase):
         self.assertEqual(self._skipped("square"), (0, boundary))
         self._wake(start + timedelta(seconds=660))
         self.assertEqual(self._skipped("square"), (2, boundary + timedelta(seconds=300)))
+
+    def test_a_wait_written_after_the_close_does_not_govern_the_boundary(self):
+        """Poll return and the schedule write sit on opposite sides of the close.
+
+        The manual poll returns a Retry-After just before B+5. Settlement then
+        takes the clock lock, the same lock a configuration save holds, and the
+        wait is visible only once that lock is held. The revision is stamped at
+        the write. Boundary B gets no skip credit. The following beat does.
+        """
+        start = self.now
+        boundary = start + timedelta(seconds=300)
+        began = start + timedelta(seconds=240)
+        returned = boundary + timedelta(seconds=4)
+        settled = boundary + timedelta(seconds=20)
+        self._stage_current("square", "a", start)
+        self._stage_current("square", "b", start)
+        self._arm(
+            "square", cadence=60, mode="manual", due=began,
+            last=start, anchor=None,
+        )
+        self._wake(start + timedelta(seconds=60))
+        self.assertEqual(self._skipped("square"), (0, start))
+
+        clock = ElapsedClock(began, source=lambda: 0.0)
+        state = {"settle": False}
+        real_lock = collector_schedule._clock_lock
+
+        def locking(cursor):
+            real_lock(cursor)
+            if not state["settle"]:
+                return
+            state["settle"] = False
+            lag = (settled - clock()).total_seconds()
+            if lag > 0:
+                clock.advance(lag)
+
+        def poll(credentials, settings, **kwargs):
+            lag = (returned - clock()).total_seconds()
+            if lag > 0:
+                clock.advance(lag)
+            state["settle"] = True
+            raise PollError("HTTP_429", retry_after=900)
+
+        with patch.object(collector_schedule, "_clock_lock", locking):
+            cycle(
+                connection, now=began, environ={}, wall=clock,
+                registry={"square": SimpleNamespace(poll=poll)},
+                completed=lambda: returned,
+            )
+        with connection.cursor() as cursor:
+            cursor.execute("""
+                SELECT finished_at FROM collector_run
+                WHERE integration_key = 'square'
+                ORDER BY id DESC LIMIT 1
+            """)
+            finished_at = cursor.fetchone()[0]
+            cursor.execute("""
+                SELECT due_at, throttle_streak FROM collector_state WHERE integration_key = 'square'
+            """)
+            due, streak = cursor.fetchone()
+            cursor.execute("""
+                SELECT effective_at, server_wait
+                FROM collector_schedule_revision
+                WHERE integration_key = 'square' AND server_wait
+                ORDER BY effective_at DESC, id DESC
+                LIMIT 1
+            """)
+            effective, waiting = cursor.fetchone()
+        self.assertEqual(streak, 1)
+        self.assertGreaterEqual(due, boundary + timedelta(seconds=300))
+        self.assertEqual(waiting, True)
+        self.assertEqual(finished_at, returned)
+        self.assertLess(finished_at, boundary + timedelta(seconds=5))
+        self.assertEqual(effective, settled)
+        self.assertGreater(effective, boundary + timedelta(seconds=5))
+
+        self._wake(start + timedelta(seconds=360))
+        self.assertEqual(self._skipped("square"), (0, boundary))
+        self._wake(start + timedelta(seconds=660))
+        self.assertEqual(self._skipped("square"), (2, boundary + timedelta(seconds=300)))
+
+    def test_a_refresh_after_retention_drops_skip_credits_with_the_interval(self):
+        """Retention drops an interval's facts and its skip credits together.
+
+        Two full writes and one skipped beat sit in the older interval. A later
+        write of those same records prunes the expired facts. The refresh after
+        that prune counts only the retained writes, so the ratio falls to 1:1
+        instead of rising on the leftover credits.
+        """
+        start = self.now
+        boundary = start + timedelta(seconds=300)
+        kept = start + timedelta(seconds=1000)
+        cutoff = start + timedelta(seconds=500)
+        self._stage_current("proxmox", "a", start)
+        self._stage_current("proxmox", "b", start)
+        self._arm(
+            "proxmox", cadence=300, mode="auto", due=boundary,
+            last=start, anchor=start,
+        )
+        self._wake(start + timedelta(seconds=60))
+        with transaction.atomic(), connection.cursor() as cursor:
+            cursor.execute("""
+                UPDATE collector_integration
+                SET cadence_seconds = 900, aligned_beat_seconds = 300, cadence_mode = 'auto'
+                WHERE integration_key = 'proxmox'
+            """)
+            cursor.execute("""
+                UPDATE collector_state SET due_at = %s WHERE integration_key = 'proxmox'
+            """, [start + timedelta(seconds=900)])
+            record_live_schedule(cursor, ["proxmox"], start + timedelta(seconds=200))
+        self._wake(start + timedelta(seconds=360))
+        self.assertEqual(self._skipped("proxmox")[0], 2)
+        refresh_capture_stats(connection, start + timedelta(seconds=360))
+        self.assertEqual(self._window("proxmox"), (2, 0, 2))
+        self.assertEqual(self._compression("proxmox"), "2:1")
+
+        self._stage_current("proxmox", "a", kept, prune_before=cutoff)
+        self._stage_current("proxmox", "b", kept, prune_before=cutoff)
+        with connection.cursor() as cursor:
+            cursor.execute("""
+                SELECT count(*) FROM collector_compression_credit
+                WHERE integration_key = 'proxmox' AND effective_at < %s
+            """, [cutoff])
+            self.assertEqual(cursor.fetchone()[0], 0)
+            cursor.execute("""
+                SELECT count(*) FROM facts_fact AS fact
+                JOIN facts_endpoint AS endpoint ON endpoint.id = fact.endpoint_id
+                WHERE endpoint.integration_key = 'proxmox'
+                  AND endpoint.dataset <> '_attempt'
+                  AND fact.observed_at < %s
+            """, [cutoff])
+            self.assertEqual(cursor.fetchone()[0], 0)
+        refresh_capture_stats(connection, kept)
+        self.assertEqual(self._window("proxmox"), (2, 0, 0))
+        self.assertEqual(self._compression("proxmox"), "1:1")
 
     def test_a_pinned_server_wait_counts_the_blocked_beat(self):
         """A manual pin at one beat is not a skip. The same pin under a server wait is.

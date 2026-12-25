@@ -4,11 +4,13 @@ Every Intuit object type is read. Queryable types use ``SELECT *`` with no date
 window and are paged. Account stays ordered by Name. Other Id-bearing types are
 ordered by Id. List entities that Intuit returns as active-only also ask for
 inactive rows. ExchangeRate has no Id; a row is the currency pair and AsOfDate.
-CompanyInfo and Preferences are the singleton class and are read from their
-dedicated endpoints. A production host is refused before any request. A type the
-API rejects is recorded as a failed row and the cycle continues. Authentication,
-throttle, and transport failures still fail the cycle. Every row is bound to
-the realm in the request URL.
+A wrapper row also has no top-level Id. Its identity is the Id of the one nested
+object, namespaced by that object's key. CompanyInfo and Preferences are the
+singleton class and are read from their dedicated endpoints. A production host
+is refused before any request. A type the API rejects, and a row that yields no
+identity, are recorded as a failed row and the cycle continues. Authentication,
+throttle, and transport failures still fail the cycle, as do a duplicate id and
+a conflicting realm. Every row is bound to the realm in the request URL.
 
 ``ALL_STATUS_ENTITIES`` are the stable lists: one upstream id, including inactive
 rows. Those rows opt into capture. A transaction, an exchange-rate observation,
@@ -318,8 +320,9 @@ def _query_page(http, host, headers, entity, realm, start, seen):
         raise PollError("invalid_response")
     records = []
     for row in rows:
+        # A misshapen row fails this type. It must not end the cycle.
         if not isinstance(row, dict):
-            raise PollError("invalid_response")
+            raise _EntityRefused("invalid_response")
         record_id = _record_id(entity, row)
         if record_id in seen:
             raise PollError("invalid_response")
@@ -333,17 +336,60 @@ def _query_page(http, host, headers, entity, realm, start, seen):
 
 
 def _record_id(entity, row):
-    """ExchangeRate is the currency pair on AsOfDate. Every other query row is its Id."""
-    if entity != "ExchangeRate":
-        found = row.get("Id")
-        if found in (None, ""):
-            raise PollError("invalid_response")
-        return str(found)
+    """The row's identity. No identity fails this type; the cycle keeps the others.
+
+    ExchangeRate is the currency pair on AsOfDate, and a top-level Id on that row
+    is not a substitute. Every other row is its top-level Id. A wrapper has none:
+    exactly one nested object carries the Id, and the identity is that object's
+    key and Id, for example ``Bill:20``. The staged payload stays the whole row.
+    """
+    found = _source_id(entity, row)
+    if found is None:
+        raise _EntityRefused("invalid_response")
+    return found
+
+
+def _source_id(entity, row):
+    if entity == "ExchangeRate":
+        return _exchange_rate_id(row)
+    plain = _plain_id(row)
+    if plain is not None:
+        return plain
+    return _wrapper_id(row)
+
+
+def _plain_id(row):
+    found = row.get("Id")
+    if found in (None, ""):
+        return None
+    return str(found)
+
+
+def _wrapper_child(row):
+    """The single nested object that carries an Id. Several, or none, is not an identity."""
+    found = []
+    for key, value in row.items():
+        if isinstance(value, dict) and _plain_id(value) is not None:
+            found.append((key, value))
+    if len(found) != 1:
+        return None
+    return found[0]
+
+
+def _wrapper_id(row):
+    child = _wrapper_child(row)
+    if child is None:
+        return None
+    key, nested = child
+    return f"{key}:{_plain_id(nested)}"
+
+
+def _exchange_rate_id(row):
     parts = []
     for key in ("SourceCurrencyCode", "TargetCurrencyCode", "AsOfDate"):
         value = row.get(key)
         if not isinstance(value, str) or value == "" or value != value.strip() or ":" in value:
-            raise PollError("invalid_response")
+            raise _EntityRefused("invalid_response")
         parts.append(value)
     return ":".join(parts)
 
@@ -361,10 +407,10 @@ def _read(http, host, headers, entity, realm):
     body = payload.get(entity)
     if not isinstance(body, dict):
         raise PollError("invalid_response")
-    record_id = body.get("Id")
-    if record_id in (None, ""):
-        record_id = realm
-    return Record(entity.lower(), str(record_id), body, scope=_realm_scope(body, realm), snapshot=True)
+    record_id = _source_id(entity, body)
+    if record_id is None:
+        record_id = str(realm)
+    return Record(entity.lower(), record_id, body, scope=_realm_scope(body, realm), snapshot=True)
 
 
 def _interpret(response, *, missing_is_refusal=False):
@@ -457,12 +503,23 @@ def _url(host, realm, path):
 
 
 def _realm_scope(row, realm):
-    """The company this request addressed. A different realm on the row is a conflict."""
+    """The company this request addressed. A different realm on the row is a conflict.
+
+    A wrapper has no top-level Id, and its realm is on the nested transaction.
+    """
+    _reject_other_realm(row, realm)
+    if _plain_id(row) is None:
+        child = _wrapper_child(row)
+        if child is not None:
+            _reject_other_realm(child[1], realm)
+    return {"account": str(realm)}
+
+
+def _reject_other_realm(row, realm):
     for field in ("RealmId", "realmId"):
         found = row.get(field)
         if found not in (None, "") and str(found) != str(realm):
             raise PollError("conflicting_scope")
-    return {"account": str(realm)}
 
 
 def _pause(seconds):

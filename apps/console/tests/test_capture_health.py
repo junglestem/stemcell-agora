@@ -7,6 +7,7 @@ from unittest.mock import patch
 from django.core.management import call_command
 from django.db import connection
 from django.urls import reverse
+from django.utils.html import strip_tags
 
 from apps.commondata import capture_health_loop
 from apps.commondata.capture_health import RELEASE_REASON, refresh_capture_stats
@@ -62,6 +63,13 @@ class CapturePageTests(ConsoleBase):
             "integration_key": "github", "capture_mode": "on", "capture_hold": "pinned",
         }).status_code, 404)
         self.assertEqual(self.sid_c.get("/health/collector-state/").status_code, 404)
+
+    def test_integration_card_displays_only_the_friendly_name(self):
+        page = self.olive_c.get(reverse("console:integration_health"))
+        self.assertContains(page, '<article class="list-card capture-card" id="unifi_home">')
+        card = page.content.decode().split('id="unifi_home">', 1)[1].split("</article>", 1)[0]
+        self.assertIn("<h2>UniFi</h2>", card)
+        self.assertNotIn("unifi_home", strip_tags(card))
 
     def test_a_mode_change_persists_across_reload(self):
         posted = self.olive_c.post("/health/integration-health/", {

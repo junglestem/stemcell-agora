@@ -22,7 +22,7 @@
 <div class="capture-grid">
   {% for row in rows %}
   <article class="list-card capture-card" id="{{ row.key }}">
-    <h2>{{ row.name }} <span class="capture-id">{{ row.key }}</span></h2>
+    <h2>{{ row.name }}</h2>
     {% include "console/_health_badges_region.html" %}
     <p class="errorlist" id="capture-error-{{ row.key }}" role="alert"{% if not error or error_key != row.key %} hidden{% endif %}>{% if error_key == row.key %}{{ error }}{% endif %}</p>
     {# Each control posts the field it changed. queue all keeps every field's request, in order.

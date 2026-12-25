@@ -134,8 +134,9 @@ def relation_grants(table):
     if table == "collector_schedule_revision":
         give("agora_app", "SELECT", "INSERT")
         give("agora_collector", "SELECT", "INSERT")
-    # One row per credited boundary. Retention deletes a row when its facts age out.
-    # The collector writes the credit and the windowed snapshot. The web role reads.
+    # One row per endpoint per credited boundary. Retention deletes a row when
+    # that endpoint's facts age out. The collector writes the credit and the
+    # windowed snapshot. The web role reads.
     if table == "collector_compression_credit":
         give("agora_app", "SELECT")
         give("agora_collector", "SELECT", "INSERT", "DELETE")

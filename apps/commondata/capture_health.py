@@ -17,7 +17,7 @@ from django.core.exceptions import PermissionDenied
 from django.db import connections, transaction
 
 from apps.commondata.collector.capture import audit_mode
-from apps.commondata.collector.compression import windowed_skips_sql
+from apps.commondata.collector.compression import windowed_skips_sql, windowed_writes_sql
 from apps.commondata.collector.health import PARTIAL_RETRY_BOUND
 from apps.commondata.collector.heartbeat import beat_badge, effective_cadence, read_beat, wait_seconds
 from apps.commondata.integration_labels import connection_label
@@ -50,7 +50,7 @@ CAPTURE_TOTALS_NOTE = (
     "Partial retries counts integrations the collector is re-polling early after partial coverage. "
     "Compression is N:1, baseline full writes to actual full writes. "
     "Dittos and beats skipped by backoff or a server wait count as avoided full writes. "
-    "Those counts use the facts still retained. An interval that ages out takes its skip credits with it. "
+    "Those counts follow each endpoint's retained facts. A skipped beat counts while that endpoint still has the facts it was measured against. "
     "Nothing here changes capture."
 )
 _KEY = re.compile(r"[a-z][a-z0-9_]{0,63}")
@@ -66,8 +66,8 @@ _REFRESH = f"""
            COALESCE(pointers.records, 0),
            COALESCE(facts.history_rows, 0),
            settled.staged_observations,
-           COALESCE(facts.full_writes, 0),
-           COALESCE(facts.stored_dittos, 0),
+           COALESCE(writes.full_writes, 0),
+           COALESCE(writes.stored_dittos, 0),
            COALESCE(skips.skipped_full_writes, 0)
     FROM public.collector_integration AS i
     LEFT JOIN (
@@ -89,23 +89,21 @@ _REFRESH = f"""
     LEFT JOIN (
         -- ``_attempt`` is a poll marker, not a data observation. Counting it as history
         -- made QuickBooks look staged when the fleet audit found only those rows.
-        -- Full writes and stored Dittos are the settled rows retention has kept.
-        -- Skip credits joined below use that same retained window.
         SELECT endpoint.integration_key,
                count(*) FILTER (
                    WHERE fact.state = 'settled' AND fact.is_change AND fact.marker <> 'ditto' AND endpoint.dataset <> '_attempt'
                ) AS changes,
-               count(*) FILTER (
-                   WHERE fact.state = 'settled' AND fact.marker = '' AND endpoint.dataset <> '_attempt'
-               ) AS full_writes,
-               count(*) FILTER (
-                   WHERE fact.state = 'settled' AND fact.marker = 'ditto' AND endpoint.dataset <> '_attempt'
-               ) AS stored_dittos,
                count(*) FILTER (WHERE endpoint.dataset <> '_attempt') AS history_rows
         FROM public.facts_fact AS fact
         JOIN public.facts_endpoint AS endpoint ON endpoint.id = fact.endpoint_id
         GROUP BY endpoint.integration_key
     ) AS facts ON facts.integration_key = i.integration_key
+    LEFT JOIN (
+        -- Full writes, stored Dittos, and skip credits share one per-endpoint window:
+        -- the facts retention kept on that endpoint. A protected current row on
+        -- another endpoint, or a Ditto payload anchor, does not widen it.
+        {windowed_writes_sql()}
+    ) AS writes ON writes.integration_key = i.integration_key
     LEFT JOIN (
         {windowed_skips_sql()}
     ) AS skips ON skips.integration_key = i.integration_key
@@ -699,9 +697,9 @@ def _compression_from_counts(measured, baseline, actual):
 def _compression(measured, full_writes, stored_dittos, skipped_full_writes):
     """Avoided full writes against the every-beat baseline.
 
-    The three counts are one snapshot of the facts still retained. A stored
-    Ditto is a marker kept instead of a full row. A skip credit counts when
-    its boundary is inside that same window. No savings reads 1:1.
+    The three counts are one snapshot of each endpoint's retained window. A stored
+    Ditto is a marker kept instead of a full row. A skip credit counts when its
+    boundary is inside that same endpoint window. No savings reads 1:1.
     """
     if not measured:
         return _compression_from_counts(False, 0, 0)

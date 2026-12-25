@@ -1,25 +1,26 @@
 from django.db import migrations
 
 
-# Skip credits, full writes, and stored Dittos share one measurement window:
-# the facts still retained. Each credited boundary is stamped when it took
-# effect. Retention deletes a credit once it is older than those facts.
+# Full writes, stored Dittos, and skip credits share one per-endpoint window:
+# the facts retention kept on that endpoint. A credit is the records that
+# endpoint held when the boundary closed. The counter added in 0025 is still
+# zero here, because that column ships in this same unreleased series, so there
+# is no integration-wide lump to split across endpoints.
 # The snapshot stores the windowed skip count beside the fact counts so a
 # refresh cannot mix a lifetime total with a pruned history.
 FORWARD = """
 CREATE TABLE public.collector_compression_credit (
     integration_key text NOT NULL
         REFERENCES public.collector_integration (integration_key) ON DELETE CASCADE,
+    endpoint_id bigint NOT NULL
+        REFERENCES public.facts_endpoint (id) ON DELETE CASCADE,
     effective_at timestamptz NOT NULL,
     credits bigint NOT NULL,
-    PRIMARY KEY (integration_key, effective_at),
+    PRIMARY KEY (endpoint_id, effective_at),
     CONSTRAINT collector_compression_credit_check CHECK (credits >= 0)
 );
-
-INSERT INTO public.collector_compression_credit (integration_key, effective_at, credits)
-SELECT integration_key, coalesce(compression_accounted, now()), skipped_full_writes
-FROM public.collector_state
-WHERE skipped_full_writes > 0;
+CREATE INDEX collector_compression_credit_integration
+    ON public.collector_compression_credit (integration_key, effective_at);
 
 ALTER TABLE public.collector_capture_stat
     ADD COLUMN skipped_full_writes bigint NOT NULL DEFAULT 0,

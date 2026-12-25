@@ -545,7 +545,7 @@ class CaptureSignalTests(TestCase):
                 VALUES (%s, %s, %s, %s, %s)
             """, [key, due, last, anchor, streak])
 
-    def _stage_current(self, key, source, when, prune_before=None):
+    def _stage_current(self, key, source, when, prune_before=None, dataset="state", payload=None, *, failed=False):
         with connection.cursor() as cursor:
             cursor.execute("""
                 SELECT org_node_id::text, rbac_domain, public, target_scope
@@ -561,8 +561,27 @@ class CaptureSignalTests(TestCase):
                 "public": bool(public),
                 "target_scope": target_scope or {},
             }, [Record(
-                "state", source, {"closed": True}, snapshot=True, prune_before=prune_before,
+                dataset, source, None if failed else (payload if payload is not None else {"closed": True}),
+                snapshot=not failed, prune_before=prune_before,
+                state="failed" if failed else "settled",
+                error_class="TimeoutError" if failed else None,
             )], when)
+
+    def _open_ditto_window(self, key):
+        """The next identical snapshot may be stored as a Ditto."""
+        with connection.cursor() as cursor:
+            cursor.execute(
+                "SELECT capture_evidence FROM collector_integration WHERE integration_key = %s",
+                [key],
+            )
+            evidence = cursor.fetchone()[0]
+            if isinstance(evidence, str):
+                evidence = json.loads(evidence)
+            evidence["samples"] = 4
+            cursor.execute(
+                "UPDATE collector_integration SET capture_evidence = %s::jsonb WHERE integration_key = %s",
+                [json.dumps(evidence), key],
+            )
 
     def _skipped(self, key):
         with connection.cursor() as cursor:
@@ -926,6 +945,81 @@ class CaptureSignalTests(TestCase):
         refresh_capture_stats(connection, kept)
         self.assertEqual(self._window("proxmox"), (2, 0, 0))
         self.assertEqual(self._compression("proxmox"), "1:1")
+
+    def test_a_refresh_windows_each_endpoint_when_one_ages_out(self):
+        """One endpoint ages out while another keeps an older row.
+
+        Websites prunes by endpoint. A failed read leaves that endpoint's current
+        settled row in place, and a full row kept only to rebuild a Ditto stays
+        after its interval. The refresh counts full writes, Dittos, and skip
+        credits from the endpoint that still has the facts they were measured
+        against. The anchor and the other endpoint's older row do not hold the
+        aged-out credit.
+        """
+        start = self.now
+        boundary = start + timedelta(seconds=300)
+        kept = start + timedelta(seconds=1000)
+        cutoff = start + timedelta(seconds=500)
+        ditto_at = start + timedelta(seconds=60)
+        # Proxmox has no partial-coverage retry, so the cadence skip is the same
+        # beat the other compression tests count. The rows use the websites rule:
+        # prune one endpoint by time, and leave the other endpoint's current row.
+        key = "proxmox"
+        set_capture_mode(
+            actor=self.world.olive, integration_key=key, mode="on", hold="pinned", reason="Test.",
+        )
+        self._stage_current(key, "up", start, dataset="http")
+        self._stage_current(key, "up", start, dataset="dns")
+        self._open_ditto_window(key)
+        self._stage_current(key, "up", ditto_at, dataset="http")
+        self._stage_current(key, "up", ditto_at, dataset="dns")
+        self._arm(
+            key, cadence=300, mode="auto", due=boundary,
+            last=start, anchor=start,
+        )
+        self._wake(start + timedelta(seconds=60))
+        with transaction.atomic(), connection.cursor() as cursor:
+            cursor.execute("""
+                UPDATE collector_integration
+                SET cadence_seconds = 900, aligned_beat_seconds = 300, cadence_mode = 'auto'
+                WHERE integration_key = %s
+            """, [key])
+            cursor.execute("""
+                UPDATE collector_state SET due_at = %s WHERE integration_key = %s
+            """, [start + timedelta(seconds=900), key])
+            record_live_schedule(cursor, [key], start + timedelta(seconds=200))
+        self._wake(start + timedelta(seconds=360))
+        self.assertEqual(self._skipped(key)[0], 2)
+
+        self._stage_current(
+            key, "up", kept, prune_before=cutoff, dataset="http", payload={"closed": False},
+        )
+        self._stage_current(key, "up", kept, prune_before=cutoff, dataset="dns", failed=True)
+        with connection.cursor() as cursor:
+            cursor.execute("""
+                SELECT endpoint.dataset, fact.marker, fact.retained_anchor, fact.observed_at
+                FROM facts_fact AS fact
+                JOIN facts_endpoint AS endpoint ON endpoint.id = fact.endpoint_id
+                WHERE endpoint.integration_key = %s AND fact.state = 'settled'
+                ORDER BY endpoint.dataset, fact.observed_at, fact.id
+            """, [key])
+            self.assertEqual(cursor.fetchall(), [
+                ("dns", "", False, start),
+                ("dns", "ditto", False, ditto_at),
+                ("http", "", True, start),
+                ("http", "", False, kept),
+            ])
+            cursor.execute("""
+                SELECT endpoint.dataset, credit.credits, credit.effective_at < %s
+                FROM collector_compression_credit AS credit
+                JOIN facts_endpoint AS endpoint ON endpoint.id = credit.endpoint_id
+                WHERE credit.integration_key = %s
+                ORDER BY endpoint.dataset
+            """, [cutoff, key])
+            self.assertEqual(cursor.fetchall(), [("dns", 1, True)])
+        refresh_capture_stats(connection, kept)
+        self.assertEqual(self._window(key), (2, 1, 1))
+        self.assertEqual(self._compression(key), "2:1")
 
     def test_a_pinned_server_wait_counts_the_blocked_beat(self):
         """A manual pin at one beat is not a skip. The same pin under a server wait is.

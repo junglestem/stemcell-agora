@@ -12,10 +12,14 @@ does not replace an earlier one, and a write after the window does not govern
 the boundary. A settlement revision is stamped when it is written under the
 row and clock locks, not when the poll returns.
 
-Each credited beat is its own row, stamped with that boundary. Compression
-counts those credits over the same window as the retained full writes and
-Dittos: a credit older than the oldest fact still retained is outside it.
-Retention deletes that credit with the facts.
+Each credited beat is its own row, one per endpoint, stamped with that
+boundary. The credit is the records that endpoint held. Compression counts
+full writes, stored Dittos, and those credits through one per-endpoint window:
+the oldest settled data fact retention kept on that endpoint on purpose.
+A credit survives only while that endpoint still holds the facts it was
+measured against. Another endpoint's row does not keep it, and neither does a
+full row retained only as a Ditto payload anchor. Retention deletes the credit
+with those facts.
 
 The first time a row is seen, the cursor starts at the last closed boundary
 and nothing is counted. A gap of more than one beat is time the worker was
@@ -179,7 +183,7 @@ def _account_one(connection, key, enabled, accounted, beat, closed):
         return
     mode, seconds, due, mark, partials, server_wait = revision
     if _skipped(beat, boundary, mode, seconds, due, partials, mark, server_wait):
-        _add_skips(connection, key, _record_count(connection, key), closed)
+        _add_skips(connection, key, closed)
     else:
         _set_accounted(connection, key, closed)
 
@@ -212,17 +216,6 @@ def _skipped(beat, boundary, mode, seconds, due, partials, last_mark, server_wai
     return blocked
 
 
-def _record_count(connection, key):
-    with connection.cursor() as cursor:
-        cursor.execute("""
-            SELECT count(*)
-            FROM public.facts_record_current AS current
-            JOIN public.facts_endpoint AS endpoint ON endpoint.id = current.endpoint_id
-            WHERE endpoint.integration_key = %s AND endpoint.dataset <> '_attempt'
-        """, (key,))
-        return int(cursor.fetchone()[0])
-
-
 def _set_accounted(connection, key, closed):
     with connection.cursor() as cursor:
         cursor.execute("""
@@ -232,67 +225,129 @@ def _set_accounted(connection, key, closed):
         """, (closed, key))
 
 
-def oldest_retained_fact_sql(integration_expr):
-    """Observed time of the oldest settled data fact still retained.
+def measurement_window_sql():
+    """Per-endpoint start of the facts retention kept on purpose.
 
-    Full writes, stored Dittos, and skip credits share this instant. ``_attempt``
-    rows, failures, and tombstones are not part of the measurement.
+    Prune deletes one endpoint at a time. The window opens at the oldest settled
+    data fact on that endpoint that is still there without an exemption: not the
+    current pointer, not the latest pointer, and not a Ditto payload anchor.
+    A pointer older than that fact survived only because prune refuses to drop
+    the row a read still points at. An anchor survived only to rebuild a later
+    Ditto. Neither timestamp opens the window, and neither counts as a measured
+    full write.
+
+    When every remaining measurement fact is a pointer, the window opens at the
+    oldest of those facts. That endpoint still has the rows it was measured
+    against. An endpoint with no such fact has no window, so its credits go.
+    ``_attempt`` rows, failures, and tombstones are not part of the measurement.
     """
-    return f"""
-        SELECT min(fact.observed_at)
-        FROM public.facts_fact AS fact
-        JOIN public.facts_endpoint AS endpoint ON endpoint.id = fact.endpoint_id
-        WHERE endpoint.integration_key = {integration_expr}
+    return """
+        SELECT endpoint.id AS endpoint_id,
+               endpoint.integration_key,
+               COALESCE(
+                   MIN(fact.observed_at) FILTER (WHERE NOT (
+                       fact.id IS NOT DISTINCT FROM endpoint.latest_settled_fact_id
+                       OR EXISTS (
+                           SELECT 1
+                           FROM public.facts_record_current AS current
+                           WHERE current.endpoint_id = fact.endpoint_id
+                             AND current.fact_id = fact.id
+                       )
+                   )),
+                   MIN(fact.observed_at)
+               ) AS opened_at
+        FROM public.facts_endpoint AS endpoint
+        JOIN public.facts_fact AS fact ON fact.endpoint_id = endpoint.id
+        WHERE endpoint.dataset <> '_attempt'
           AND fact.state = 'settled'
-          AND endpoint.dataset <> '_attempt'
           AND fact.marker IN ('', 'ditto')
+          AND NOT fact.retained_anchor
+        GROUP BY endpoint.id, endpoint.integration_key
+    """
+
+
+def windowed_writes_sql():
+    """Full writes and stored Dittos inside each endpoint's measurement window."""
+    opened = measurement_window_sql()
+    return f"""
+        SELECT opened.integration_key,
+               count(*) FILTER (WHERE fact.marker = '') AS full_writes,
+               count(*) FILTER (WHERE fact.marker = 'ditto') AS stored_dittos
+        FROM ({opened}) AS opened
+        JOIN public.facts_fact AS fact ON fact.endpoint_id = opened.endpoint_id
+        WHERE fact.state = 'settled'
+          AND NOT fact.retained_anchor
+          AND fact.marker IN ('', 'ditto')
+          AND fact.observed_at >= opened.opened_at
+        GROUP BY opened.integration_key
     """
 
 
 def windowed_skips_sql():
-    """Skip credits at or after the oldest retained fact, per integration."""
-    oldest = oldest_retained_fact_sql("credit.integration_key")
+    """Skip credits inside the same per-endpoint window as the writes."""
+    opened = measurement_window_sql()
     return f"""
-        SELECT credit.integration_key,
+        SELECT opened.integration_key,
                coalesce(sum(credit.credits), 0) AS skipped_full_writes
-        FROM public.collector_compression_credit AS credit
-        WHERE credit.effective_at >= coalesce(({oldest}), 'infinity'::timestamptz)
-        GROUP BY credit.integration_key
+        FROM ({opened}) AS opened
+        JOIN public.collector_compression_credit AS credit
+          ON credit.endpoint_id = opened.endpoint_id
+         AND credit.effective_at >= opened.opened_at
+        GROUP BY opened.integration_key
     """
 
 
 def retain_compression_window(cursor, key):
-    """Drop skip credits that are older than this integration's retained facts.
+    """Drop skip credits that fell outside an endpoint's retained facts.
 
-    Call after fact pruning. The expired interval's credits leave with its
-    facts. No retained data fact means there is no measurement window.
+    Call after fact pruning. Each endpoint keeps a credit only when that
+    credit is still inside its own window. No measurement fact on the endpoint
+    means the credit goes, even if another endpoint still holds an older row.
     """
     if not key:
         return
-    oldest = oldest_retained_fact_sql("credit.integration_key")
+    opened = measurement_window_sql()
     cursor.execute(
         f"""
         DELETE FROM public.collector_compression_credit AS credit
         WHERE credit.integration_key = %s
-          AND credit.effective_at < coalesce(({oldest}), 'infinity'::timestamptz)
+          AND NOT EXISTS (
+              SELECT 1
+              FROM ({opened}) AS opened
+              WHERE opened.endpoint_id = credit.endpoint_id
+                AND credit.effective_at >= opened.opened_at
+          )
         """,
         (key,),
     )
 
 
-def _add_skips(connection, key, records, closed):
-    """Credit ``closed``. That boundary is when the avoided writes took effect."""
+def _add_skips(connection, key, closed):
+    """Credit ``closed`` per endpoint, for the records that endpoint held then."""
     with connection.cursor() as cursor:
         cursor.execute("""
-            WITH credited AS (
-                UPDATE public.collector_state
-                SET skipped_full_writes = skipped_full_writes + %s,
+            WITH counted AS (
+                SELECT endpoint.integration_key, endpoint.id AS endpoint_id, count(*) AS credits
+                FROM public.facts_record_current AS current
+                JOIN public.facts_endpoint AS endpoint ON endpoint.id = current.endpoint_id
+                WHERE endpoint.integration_key = %s AND endpoint.dataset <> '_attempt'
+                GROUP BY endpoint.integration_key, endpoint.id
+            ),
+            total AS (
+                SELECT coalesce(sum(credits), 0) AS credits FROM counted
+            ),
+            credited AS (
+                UPDATE public.collector_state AS state
+                SET skipped_full_writes = state.skipped_full_writes + total.credits,
                     compression_accounted = %s
-                WHERE integration_key = %s
-                RETURNING integration_key
+                FROM total
+                WHERE state.integration_key = %s
+                RETURNING state.integration_key
             )
             INSERT INTO public.collector_compression_credit
-                (integration_key, effective_at, credits)
-            SELECT integration_key, %s, %s FROM credited
-            ON CONFLICT (integration_key, effective_at) DO NOTHING
-        """, (records, closed, key, closed, records))
+                (integration_key, endpoint_id, effective_at, credits)
+            SELECT counted.integration_key, counted.endpoint_id, %s, counted.credits
+            FROM counted
+            WHERE EXISTS (SELECT 1 FROM credited)
+            ON CONFLICT (endpoint_id, effective_at) DO NOTHING
+        """, (key, closed, key, closed))

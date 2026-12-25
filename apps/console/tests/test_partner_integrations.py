@@ -194,9 +194,9 @@ class PartnerIntegrationTests(TestCase):
                 UPDATE collector_state
                 SET last_fire_mark = %s, due_at = %s, last_success_at = %s,
                     consecutive_failures = 0, partial_retries = 0, throttle_streak = 0,
-                    waiting_for_reset = false
+                    paced_continuation = false, cadence_anchor = %s
                 WHERE integration_key = 'github'
-            """, (now, now + timedelta(seconds=900), now))
+            """, (now, now + timedelta(seconds=900), now, now))
         value, fragment = shown()
         self.assertEqual(value, "900s")
         html = fragment.content.decode()

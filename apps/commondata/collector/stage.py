@@ -193,6 +193,13 @@ def stage_records(cursor, integration, records, now, *, complete=True, complete_
             WHERE endpoint.id = %s
         """, (endpoint_id,))
         _prune(cursor, endpoint_id, record)
+    if any(record.keep or record.prune_before is not None for record in touched.values()):
+        # The same batch that dropped an endpoint's expired facts drops the skip
+        # credits measured against those facts. Another endpoint's remaining row
+        # does not keep them. Refresh counts writes, Dittos, and credits together.
+        from apps.commondata.collector.compression import retain_compression_window
+
+        retain_compression_window(cursor, integration.get("key") if isinstance(integration, dict) else None)
     if isinstance(integration, dict) and complete and (staged or retired) and (not capture or capture.complete):
         integration["ditto_capture"] = bool(
             capture and admitted_count and capture.dittos == admitted_count and not retired
@@ -302,6 +309,24 @@ def _insert_fact(cursor, endpoint_id, record, observed, secrets, source_record, 
         """, columns)
     inserted = cursor.fetchone()
     return inserted[0] if inserted else None
+
+
+def retained_observation_sql(fact="fact", endpoint="endpoint"):
+    """Observations ``_prune_where`` kept, and only those.
+
+    Prune deletes a settled data fact that fell outside the endpoint's keep or
+    age rule, unless an exemption holds the row. A full row held only so a
+    later Ditto can be rebuilt is marked ``retained_anchor`` and leaves this
+    set. A current pointer stays in it: being the row a read points at does
+    not mean the fact fell outside the rule. Tombstones, failures, and
+    poll-attempt endpoints are not observations.
+    """
+    return f"""
+        {endpoint}.dataset <> '_attempt'
+        AND {fact}.state = 'settled'
+        AND {fact}.marker IN ('', 'ditto')
+        AND NOT {fact}.retained_anchor
+    """
 
 
 def _prune(cursor, endpoint_id, record):

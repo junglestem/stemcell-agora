@@ -136,9 +136,23 @@ class HeartbeatLadderTests(SimpleTestCase):
             {"aligned_beat_seconds", "cadence_seconds"},
         )
 
-    def test_the_web_role_updates_only_the_deadline(self):
+    def test_the_web_role_updates_the_deadline_and_when_it_changed(self):
+        """The save moves due_at and appends the schedule interval. It does not rewrite the rest of the row."""
         self.assertEqual(relation_grants("collector_state")["agora_app"], {"SELECT"})
-        self.assertEqual(DEADLINE_UPDATES["agora_app"], ("due_at",))
+        self.assertEqual(set(DEADLINE_UPDATES["agora_app"]), {"due_at"})
+        self.assertEqual(
+            relation_grants("collector_schedule_revision")["agora_app"],
+            {"SELECT", "INSERT"},
+        )
+        self.assertEqual(
+            relation_grants("collector_schedule_revision")["agora_collector"],
+            {"SELECT", "INSERT"},
+        )
+        self.assertEqual(relation_grants("collector_compression_credit")["agora_app"], {"SELECT"})
+        self.assertEqual(
+            relation_grants("collector_compression_credit")["agora_collector"],
+            {"SELECT", "INSERT", "DELETE"},
+        )
         self.assertNotIn("agora_app", CADENCE_UPDATES)
 
 

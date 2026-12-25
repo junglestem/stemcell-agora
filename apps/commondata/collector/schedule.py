@@ -140,12 +140,38 @@ def _reload_clock(cursor, row):
     row["beat"] = read_beat(cursor)
 
 
-def rebase_ordinary_deadlines(cursor, *, only_key=None):
+def _record_schedule(cursor, keys, moment):
+    """Append the schedule now in effect. ``moment`` is when it takes effect."""
+    from apps.commondata.collector.compression import record_live_schedule
+
+    record_live_schedule(cursor, keys, moment)
+
+
+def _schedule_in_effect(now, wall, completed):
+    """When this schedule write lands. The row lock and the clock lock are already held.
+
+    ``now`` is the poll's start. The return is earlier than this read: the worker
+    can leave the poll, then wait on the shared gate and on these locks. A
+    revision stamped at the return would govern a boundary the new deadline had
+    not reached. The read is the moment the deadline takes effect.
+    """
+    if wall is not None:
+        moment = _as_utc(wall())
+    else:
+        moment = _recorded_at(now, completed)
+    started = _as_utc(now)
+    return moment if moment >= started else started
+
+
+def rebase_ordinary_deadlines(cursor, *, only_key=None, moment=None):
     """Move pending cadence deadlines onto the clock the owner just saved.
 
     A mark without a cadence anchor stays committed and can only snap forward.
     A partial retry that is already sooner than the new deadline stays too.
     ``only_key`` limits a cadence pin to one row. A beat change rebases all rows.
+    ``moment`` is when the save landed. That save appends the schedule that
+    takes effect then. A later save does not erase it, and a save after a
+    boundary's window does not govern that boundary.
 
     The clock lock is held until the caller's transaction commits. A poll that
     finishes in that window waits, then schedules from the saved clock instead of
@@ -153,6 +179,7 @@ def rebase_ordinary_deadlines(cursor, *, only_key=None):
     """
     _clock_lock(cursor)
     beat = read_beat(cursor)
+    moment = _as_utc(moment or datetime.now(timezone.utc))
     cursor.execute("""
         SELECT i.integration_key, i.cadence_mode, i.cadence_seconds, i.aligned_beat_seconds,
                s.due_at, COALESCE(s.partial_retries, 0), s.cadence_anchor
@@ -161,7 +188,8 @@ def rebase_ordinary_deadlines(cursor, *, only_key=None):
         WHERE s.due_at IS NOT NULL
           AND (%s::text IS NULL OR i.integration_key = %s)
     """, (only_key, only_key))
-    for key, mode, cadence, aligned, due_at, partials, anchor in cursor.fetchall():
+    rows = cursor.fetchall()
+    for key, mode, cadence, aligned, due_at, partials, anchor in rows:
         seconds = effective_cadence(mode or "auto", cadence, aligned, beat)
         manual = (mode or "auto") == "manual"
         due_at = _as_utc(due_at)
@@ -177,6 +205,7 @@ def rebase_ordinary_deadlines(cursor, *, only_key=None):
                 "UPDATE public.collector_state SET due_at = %s WHERE integration_key = %s",
                 (new_due, key),
             )
+    _record_schedule(cursor, [key for key, *_rest in rows], moment)
 
 
 def defer_missed_auto(connection, moment, only_keys=None):
@@ -246,19 +275,27 @@ def defer_missed_auto(connection, moment, only_keys=None):
                 if (moment - due).total_seconds() <= TOLERANCE or snap_down(due, beat) != due:
                     continue
                 cursor.execute(
-                    "UPDATE public.collector_state SET due_at = %s WHERE integration_key = %s",
+                    """
+                    UPDATE public.collector_state
+                    SET due_at = %s
+                    WHERE integration_key = %s
+                    """,
                     (nxt, key),
                 )
+                _record_schedule(cursor, [key], moment)
 
 
-def normalize_legacy_deadlines(connection):
+def normalize_legacy_deadlines(connection, moment=None):
     """Put deadlines written before the beat onto it.
 
     An ordinary automatic deadline moves to the nearest boundary. A tie moves
     forward. A committed mark without a cadence anchor can only snap forward.
     A genuine partial retry stays off the grid. A manual pin is left alone.
     Disabled automatic rows are included, so a later enable is already on the beat.
+    ``moment`` is the wake that noticed the old deadline. The moved deadline
+    takes effect then, so it does not reclassify a boundary that already closed.
     """
+    moment = _as_utc(moment or datetime.now(timezone.utc))
     with connection.cursor() as cursor:
         beat = read_beat(cursor)
         cursor.execute("""
@@ -298,9 +335,14 @@ def normalize_legacy_deadlines(connection):
                 if target is None or target == due:
                     continue
                 cursor.execute(
-                    "UPDATE public.collector_state SET due_at = %s WHERE integration_key = %s",
+                    """
+                    UPDATE public.collector_state
+                    SET due_at = %s
+                    WHERE integration_key = %s
+                    """,
                     (target, key),
                 )
+                _record_schedule(cursor, [key], moment)
 
 
 def _normalized_due(due, beat, anchor, partials):
@@ -774,19 +816,19 @@ def _open_prepared(connection, row, *, now, environ, registry, transport, sleep,
     finished = _closed(started, wall)
     if poller is None:
         _fail(connection, row, run_id, now, PollError("unknown_integration"), log, completed=completed,
-              finished=finished)
+              finished=finished, wall=wall)
         return None
     if cred_error is not None:
         kind, payload = cred_error
         if kind == "not_configured":
-            _finish(connection, row, run_id, now, completed=completed, finished=finished,
+            _finish(connection, row, run_id, now, completed=completed, finished=finished, wall=wall,
                     outcome="skipped", error_class=None,
                     failures=row["failures"], success_at=None, store_success=False, cursor_value=None,
                     store_cursor=False, store_error=False)
             if log:
                 log(f"collector {key} skipped")
             return None
-        _fail(connection, row, run_id, now, payload, log, completed=completed, finished=finished)
+        _fail(connection, row, run_id, now, payload, log, completed=completed, finished=finished, wall=wall)
         return None
     timeout = (min(5, row["timeout"]), row["timeout"])
     rate = row["rate_limit_per_minute"]
@@ -895,6 +937,9 @@ def _claim_entry(ctx, mark):
             run_id = _insert_run(connection, key, ctx["started"])
             _record_mark(connection, current.copy(), key, mark)
             moment = _as_utc(wall()) if wall is not None else _as_utc(ctx["started"])
+            # The mark takes effect at the fire, before settlement chooses the
+            # next deadline. A finish after the window cannot hide this fire.
+            _record_schedule(cursor, [key], moment)
             yes, _, current_mark = _consult(current, moment)
             within_window = abs((moment - _as_utc(mark)).total_seconds()) <= TOLERANCE
             if yes and current_mark == mark and within_window:
@@ -1016,9 +1061,10 @@ def _close_poll(ctx, outcome, exc, finished):
     now = ctx["now"]
     log = ctx["log"]
     completed = ctx["completed"]
+    wall = ctx.get("wall")
     run_id = ctx["run_id"]
     if isinstance(exc, NotConfigured):
-        _finish(connection, row, run_id, now, completed=completed, finished=finished,
+        _finish(connection, row, run_id, now, completed=completed, finished=finished, wall=wall,
                 outcome="skipped", error_class=None,
                 failures=row["failures"], success_at=None, store_success=False, cursor_value=None,
                 store_cursor=False, store_error=False)
@@ -1026,11 +1072,11 @@ def _close_poll(ctx, outcome, exc, finished):
             log(f"collector {key} skipped")
         return
     if isinstance(exc, PollError):
-        _fail(connection, row, run_id, now, exc, log, completed=completed, finished=finished)
+        _fail(connection, row, run_id, now, exc, log, completed=completed, finished=finished, wall=wall)
         return
     if exc is not None:
         _fail(connection, row, run_id, now, PollError(type(exc).__name__), log, completed=completed,
-              finished=finished)
+              finished=finished, wall=wall)
         return
     if not isinstance(outcome, Outcome):
         outcome = Outcome(outcome)
@@ -1069,12 +1115,13 @@ def _close_poll(ctx, outcome, exc, finished):
                     rate_limit=getattr(outcome, "rate_limit", None),
                     completed=completed,
                     finished=finished,
+                    wall=wall,
                 )
     except Exception as settle_exc:
         _finish(
-            connection, row, run_id, now, completed=completed, finished=finished, outcome="failed",
-            error_class=type(settle_exc).__name__, failures=row["failures"] + 1, success_at=None,
-            store_success=False, cursor_value=None, store_cursor=False, store_error=True,
+            connection, row, run_id, now, completed=completed, finished=finished, wall=wall,
+            outcome="failed", error_class=type(settle_exc).__name__, failures=row["failures"] + 1,
+            success_at=None, store_success=False, cursor_value=None, store_cursor=False, store_error=True,
         )
         if log:
             log(f"collector {key} failed {type(settle_exc).__name__}")
@@ -1083,7 +1130,7 @@ def _close_poll(ctx, outcome, exc, finished):
         log(f"collector {key} {'failed ' + error_class if failed and error_class else 'failed' if failed else 'settled'}")
 
 
-def _fail(connection, row, run_id, now, exc, log, *, completed=None, finished=None):
+def _fail(connection, row, run_id, now, exc, log, *, completed=None, finished=None, wall=None):
     record = Record("_attempt", "poll", state="failed", error_class=exc.error_class)
     with transaction.atomic(using=connection.alias):
         with connection.cursor() as cursor:
@@ -1094,16 +1141,18 @@ def _fail(connection, row, run_id, now, exc, log, *, completed=None, finished=No
                 cursor_value=None, store_cursor=False, store_error=True,
                 retry_after=throttle_after(exc.error_class, exc.retry_after),
                 rate_limit=getattr(exc, "rate_limit", None),
-                completed=completed, finished=finished,
+                completed=completed, finished=finished, wall=wall,
             )
     if log:
         log(f"collector {row['key']} failed {exc.error_class}")
 
 
-def _finish(connection, row, run_id, now, *, completed=None, finished=None, **fields):
+def _finish(connection, row, run_id, now, *, completed=None, finished=None, wall=None, **fields):
     with transaction.atomic(using=connection.alias):
         with connection.cursor() as cursor:
-            _finish_cursor(cursor, row, run_id, now, completed=completed, finished=finished, **fields)
+            _finish_cursor(
+                cursor, row, run_id, now, completed=completed, finished=finished, wall=wall, **fields,
+            )
 
 
 def _tune_cadence(cursor, row, *, settled):
@@ -1134,7 +1183,7 @@ def _tune_cadence(cursor, row, *, settled):
     return cadence, dittos
 
 
-def _finish_cursor(cursor, row, run_id, now, *, outcome, error_class, failures, success_at, store_success, cursor_value, store_cursor, store_error, staged_observations=None, retry_after=None, resume_after=None, rate_limit=None, completed=None, finished=None):
+def _finish_cursor(cursor, row, run_id, now, *, outcome, error_class, failures, success_at, store_success, cursor_value, store_cursor, store_error, staged_observations=None, retry_after=None, resume_after=None, rate_limit=None, completed=None, finished=None, wall=None):
     # Row lock first, then the clock lock: the sidecar holds the integration row
     # before it rebases. The reload replaces the clock this poll started with.
     _lock_row(cursor, row["key"])
@@ -1168,7 +1217,8 @@ def _finish_cursor(cursor, row, run_id, now, *, outcome, error_class, failures, 
     cursor.execute("""
         INSERT INTO public.collector_state
             (integration_key, due_at, cursor, last_success_at, consecutive_failures, last_error_class,
-             throttle_streak, resolved_credential_names, rate_limit, paced_continuation, consecutive_dittos, cadence_anchor)
+             throttle_streak, resolved_credential_names, rate_limit, paced_continuation, consecutive_dittos,
+             cadence_anchor)
         VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
         ON CONFLICT (integration_key) DO UPDATE SET
             due_at = EXCLUDED.due_at,
@@ -1188,6 +1238,9 @@ def _finish_cursor(cursor, row, run_id, now, *, outcome, error_class, failures, 
         int(retry_after is not None), row.get("resolved_credential_names"), Jsonb(stored_limit) if store_rate else None,
         paced_continuation, dittos, cadence_anchor, store_cursor, store_success, store_error, store_rate,
     ))
+    # The run's finished_at is the return. The schedule takes effect at this write,
+    # after the row lock and the clock lock, not at the return captured above.
+    _record_schedule(cursor, [row["key"]], _schedule_in_effect(now, wall, completed))
 
 
 def _manual_due(previous, anchor, cadence):

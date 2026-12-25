@@ -17,6 +17,7 @@ from django.core.exceptions import PermissionDenied
 from django.db import connections, transaction
 
 from apps.commondata.collector.capture import audit_mode
+from apps.commondata.collector.compression import standoff_credit_counts_sql, stored_observation_counts_sql
 from apps.commondata.collector.health import PARTIAL_RETRY_BOUND
 from apps.commondata.collector.heartbeat import beat_badge, effective_cadence, read_beat, wait_seconds
 from apps.commondata.integration_labels import connection_label
@@ -47,20 +48,28 @@ CAPTURE_TOTALS_NOTE = (
     "Staging nothing counts enabled integrations in that state. Consecutive failures are a sum. "
     "Last success is the latest time. Dedup counters stay not active until the capture engine is running. "
     "Partial retries counts integrations the collector is re-polling early after partial coverage. "
+    "Compression is N:1, snapshots stored to the every-beat baseline. "
+    "The baseline adds the Dittos retention kept and the beats cadence stood off. "
+    "Both observation counts are the rows retention kept. A current pointer inside that set counts. "
+    "A standoff beat counts while the endpoint still holds a snapshot from that beat or earlier. "
     "Nothing here changes capture."
 )
 _KEY = re.compile(r"[a-z][a-z0-9_]{0,63}")
 
-_REFRESH = """
+_REFRESH = f"""
     INSERT INTO public.collector_capture_stat AS stat (
-        integration_key, measured_at, captures, changes, records, history_rows, staged_observations
+        integration_key, measured_at, captures, changes, records, history_rows, staged_observations,
+        full_writes, stored_dittos, skipped_full_writes
     )
     SELECT i.integration_key, %s,
            COALESCE(runs.captures, 0),
            COALESCE(facts.changes, 0),
            COALESCE(pointers.records, 0),
            COALESCE(facts.history_rows, 0),
-           settled.staged_observations
+           settled.staged_observations,
+           COALESCE(writes.full_writes, 0),
+           COALESCE(writes.stored_dittos, 0),
+           COALESCE(skips.skipped_full_writes, 0)
     FROM public.collector_integration AS i
     LEFT JOIN (
         SELECT integration_key, count(*) AS captures
@@ -91,6 +100,14 @@ _REFRESH = """
         GROUP BY endpoint.integration_key
     ) AS facts ON facts.integration_key = i.integration_key
     LEFT JOIN (
+        -- Snapshots and Dittos are the observations retention kept. Standoff
+        -- credits count while one of those snapshots still reaches the beat.
+        {stored_observation_counts_sql()}
+    ) AS writes ON writes.integration_key = i.integration_key
+    LEFT JOIN (
+        {standoff_credit_counts_sql()}
+    ) AS skips ON skips.integration_key = i.integration_key
+    LEFT JOIN (
         SELECT endpoint.integration_key, count(*) AS records
         FROM public.facts_record_current AS current
         JOIN public.facts_endpoint AS endpoint ON endpoint.id = current.endpoint_id
@@ -103,7 +120,10 @@ _REFRESH = """
         changes = EXCLUDED.changes,
         records = EXCLUDED.records,
         history_rows = EXCLUDED.history_rows,
-        staged_observations = EXCLUDED.staged_observations
+        staged_observations = EXCLUDED.staged_observations,
+        full_writes = EXCLUDED.full_writes,
+        stored_dittos = EXCLUDED.stored_dittos,
+        skipped_full_writes = EXCLUDED.skipped_full_writes
 """
 
 
@@ -172,7 +192,8 @@ def list_capture_health():
                    COALESCE(state.partial_retries, 0),
                    state.rate_limit, i.settings,
                    i.cadence_seconds, i.cadence_mode, i.aligned_beat_seconds,
-                   COALESCE(state.throttle_streak > 0 OR state.paced_continuation, false), state.due_at
+                   COALESCE(state.throttle_streak > 0 OR state.paced_continuation, false), state.due_at,
+                   s.full_writes, s.stored_dittos, COALESCE(s.skipped_full_writes, 0)
             FROM public.collector_integration AS i
             LEFT JOIN public.collector_capture_stat AS s ON s.integration_key = i.integration_key
             LEFT JOIN public.collector_state AS state ON state.integration_key = i.integration_key
@@ -341,10 +362,13 @@ def capture_totals(rows):
     """The same figures, summed. Latency is the latest sample. Dedup stays not-active until any row is active."""
     staged = [row for row in rows if row["measured"]]
     measured = bool(staged)
-    records = sum(row["records_n"] or 0 for row in staged)
-    history = sum(row["history_n"] or 0 for row in staged)
     active = [row for row in rows if row["dedup_active"]]
     latest = _latest_latency(rows)
+    compression, _baseline, _actual = _compression_from_counts(
+        measured,
+        sum(row["compression_baseline"] for row in staged),
+        sum(row["compression_actual"] for row in staged),
+    )
     return {
         "integrations": len(rows),
         "staged": len(staged),
@@ -353,7 +377,7 @@ def capture_totals(rows):
             _figure("changes", "Full-append changes", _sum(staged, "changes_n") if measured else "Not staged", not measured),
             _figure("records", "Records", _sum(staged, "records_n") if measured else "Not staged", not measured),
             _figure("history", "History rows", _sum(staged, "history_n") if measured else "Not staged", not measured),
-            _figure("ratio", "History per record", _ratio(measured, records, history), not measured or not records),
+            _figure("ratio", "Compression", compression[0], compression[1]),
             _figure("latency", "Staged-read latency", latest[0], latest[1]),
             _figure("dittos", "Dittos", _dedup_total(active, "dittos_n"), not active),
             _figure("volatile", "Volatile fields", _dedup_total(active, "volatile_n"), not active),
@@ -440,10 +464,16 @@ def _present(row, names, coverage, beat, now):
      measured_at, captures, changes, records, history, staged_observations,
      latency_ms, latency_at, dedup_active, dittos, volatile,
      has_state, failures, last_success, error_class, partial_retries, rate_limit, document,
-     cadence_seconds, cadence_mode, aligned_beat, server_wait, due_at) = row
+     cadence_seconds, cadence_mode, aligned_beat, server_wait, due_at,
+     full_writes, stored_dittos, skipped_full_writes) = row
     measured = measured_at is not None
     dedup_active = bool(dedup_active)
     has_state = bool(has_state)
+    enabled = bool(enabled)
+    remaining = wait_seconds(due_at, now) if enabled and server_wait else 0
+    compression, baseline, actual = _compression(
+        measured, full_writes, stored_dittos, skipped_full_writes,
+    )
     staging = _staging(enabled, measured, captures, records, history, staged_observations)
     failure = _failures(has_state, failures, error_class)
     success = _success(has_state, last_success)
@@ -456,7 +486,7 @@ def _present(row, names, coverage, beat, now):
     return {
         "key": key,
         "name": connection_label(key, names.get(key, key), document),
-        "enabled": bool(enabled),
+        "enabled": enabled,
         "enabled_label": "Enabled" if enabled else "Disabled",
         "mode": mode,
         "hold": "pinned" if pinned else "automatic",
@@ -479,9 +509,11 @@ def _present(row, names, coverage, beat, now):
         "error_class": error_class or "",
         "last_success_at": last_success if has_state else None,
         "partial_retries": int(partial_retries or 0),
+        "compression_baseline": baseline,
+        "compression_actual": actual,
         "badges": _status_badges(
-            mode, badge, measured, records, history,
-            beat_badge(cadence_mode, seconds, remaining=wait_seconds(due_at, now) if enabled and server_wait else 0),
+            mode, badge, _compression_badge(compression),
+            beat_badge(cadence_mode, seconds, remaining=remaining),
         ),
         "dataset_issues": issues,
         "latest_capture_at": latest_capture_at,
@@ -490,7 +522,7 @@ def _present(row, names, coverage, beat, now):
             _figure("changes", "Full-append changes", _count(measured, changes), not measured),
             _figure("records", "Records", _count(measured, records), not measured),
             _figure("history", "History rows", _count(measured, history), not measured),
-            _figure("ratio", "History per record", _ratio(measured, records, history), not measured or not records),
+            _figure("ratio", "Compression", compression[0], compression[1]),
             _figure("latency", "Staged-read latency", _latency(latency_ms), latency_ms is None),
             _figure("dittos", "Dittos", _dedup(dedup_active, dittos), not dedup_active or dittos is None),
             _figure("volatile", "Volatile fields", _dedup(dedup_active, volatile), not dedup_active or volatile is None),
@@ -643,12 +675,38 @@ def _latency(value):
     return f"{int(value):,} ms"
 
 
-def _ratio(measured, records, history):
+def _n_to_1(baseline, actual):
+    """Baseline writes to one actual full write. A whole number drops the decimal."""
+    shown = f"{baseline / actual:.1f}"
+    if shown.endswith(".0"):
+        shown = shown[:-2]
+    return f"{shown}:1"
+
+
+def _compression_from_counts(measured, baseline, actual):
+    """The N:1 reading. No stored full write has no ratio."""
     if not measured:
-        return "Not staged"
-    if not records:
-        return "—"
-    return f"{(history or 0) / records:.1f}"
+        return ("Not staged", True), 0, 0
+    baseline = int(baseline or 0)
+    actual = int(actual or 0)
+    if actual <= 0:
+        return ("—", True), baseline, actual
+    return (_n_to_1(baseline, actual), False), baseline, actual
+
+
+def _compression(measured, full_writes, stored_dittos, skipped_full_writes):
+    """Snapshots stored against the every-beat baseline.
+
+    The baseline is those snapshots, plus the Dittos retention kept, plus the
+    beats cadence stood off while a stored snapshot still reaches them. A
+    stored Ditto is a marker kept instead of another full row. No savings
+    reads 1:1.
+    """
+    if not measured:
+        return _compression_from_counts(False, 0, 0)
+    actual = int(full_writes or 0)
+    avoided = int(stored_dittos or 0) + int(skipped_full_writes or 0)
+    return _compression_from_counts(True, actual + avoided, actual)
 
 
 # Owner pairs (E8c).
@@ -659,11 +717,11 @@ _MODE_BADGES = {
 }
 
 
-def _status_badges(mode, api, measured, records, history, clock):
+def _status_badges(mode, api, compression, clock):
     badges = [api] if api else []
     value, tone = _MODE_BADGES.get(mode, (mode, "neutral"))
     badges.append(_badge("mode", "Mode", value, tone))
-    badges.append(_compression_badge(measured, records, history))
+    badges.append(compression)
     badges.append(clock)
     return badges
 
@@ -672,16 +730,10 @@ def _badge(slug, label, value, tone):
     return {"slug": slug, "label": label, "value": value, "tone": tone}
 
 
-def _compression_badge(measured, records, history):
+def _compression_badge(compression):
     """The ratio figure, as the Compression value. A missing ratio stays neutral."""
-    if not measured:
-        return _badge("ratio", "Compression", "Not staged", "neutral")
-    if not records:
-        return _badge("ratio", "Compression", "—", "neutral")
-    shown = f"{(history or 0) / records:.1f}"
-    if shown.endswith(".0"):
-        shown = shown[:-2]
-    return _badge("ratio", "Compression", f"{shown}×", "info")
+    text, quiet = compression
+    return _badge("ratio", "Compression", text, "neutral" if quiet else "info")
 
 
 def _dedup(active, value):

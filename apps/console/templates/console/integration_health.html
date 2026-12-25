@@ -1,6 +1,8 @@
 {% extends "console/base.html" %}
+{% load static %}
 {% load core_tags %}
 {% block title %}Integration health · {{ tenant.name }}{% endblock %}
+{% block head %}<script src="{% static 'console/integration-health.js' %}" defer></script>{% endblock %}
 {% block content %}
 <h1>Integration health</h1>
 {% include "core/callout.html" with headline="Stored setting" body=note only %}

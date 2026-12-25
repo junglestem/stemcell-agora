@@ -13,6 +13,7 @@ from django.test import override_settings
 from django.urls import reverse
 
 from apps.commondata.capture_health import note_staged_read, refresh_capture_stats
+from apps.commondata.services import system_beat_seconds
 from apps.commondata.collector.pollers import github
 from apps.commondata.collector.stage import Record, stage_records
 from apps.commondata.collector.vault import KEY_ENV
@@ -333,6 +334,108 @@ class CaptureHealthBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
             page.reload()
             expect(page.locator("#system-beat-seconds")).to_have_value("90")
             browser.close()
+
+    def test_a_slow_save_keeps_the_next_edit(self):
+        """The first response swaps before the queued post is read. The second edit is what persists."""
+        from playwright.sync_api import expect, sync_playwright
+
+        world = World()
+        call_command("seed_collector_config", org_node_id=world.north.pk, verbosity=0)
+        self.client.force_login(world.olive)
+        session = self.client.cookies[settings.SESSION_COOKIE_NAME]
+
+        with sync_playwright() as playwright:
+            browser = playwright.chromium.launch(executable_path=which("google-chrome"), args=["--no-sandbox"])
+            page = browser.new_page()
+            errors = []
+            page.on("pageerror", lambda error: errors.append(str(error)))
+            page.context.add_cookies([{
+                "name": session.key, "value": session.value, "url": self.live_server_url,
+            }])
+            page.goto(f"{self.live_server_url}/health/integration-health/")
+            # HTMX posts with XHR. Holding send() leaves the first request queued
+            # inside htmx until the next edit is in, which is the slow response.
+            page.evaluate("""() => {
+              const origOpen = XMLHttpRequest.prototype.open;
+              const origSend = XMLHttpRequest.prototype.send;
+              window.__postBodies = [];
+              window.__completedPosts = 0;
+              window.__releasePosts = [];
+              window.__holdNextPost = true;
+              XMLHttpRequest.prototype.open = function (method, url) {
+                this.__agoraMethod = String(method || "GET").toUpperCase();
+                this.__agoraUrl = String(url || "");
+                return origOpen.apply(this, arguments);
+              };
+              XMLHttpRequest.prototype.send = function (body) {
+                const track = this.__agoraMethod === "POST" && this.__agoraUrl.indexOf("integration-health") !== -1;
+                if (track) {
+                  window.__postBodies.push(String(body == null ? "" : body));
+                  this.addEventListener("loadend", () => { window.__completedPosts += 1; });
+                }
+                if (track && window.__holdNextPost) {
+                  window.__holdNextPost = false;
+                  const xhr = this;
+                  window.__releasePosts.push(() => origSend.call(xhr, body));
+                  return;
+                }
+                return origSend.apply(this, arguments);
+              };
+            }""")
+
+            def choose(label):
+                page.locator("abos-dropdown:has(#capture-mode-github) .abos-dropdown-trigger").click()
+                page.locator(
+                    ".abos-dropdown-menu:not([hidden]) .abos-dropdown-option", has_text=label,
+                ).click()
+
+            def release_and_settle():
+                page.evaluate("() => window.__releasePosts.shift()()")
+                page.wait_for_function("() => window.__postBodies.length >= 2 && window.__completedPosts >= 2")
+
+            choose("Shadow")
+            page.wait_for_function("() => window.__releasePosts.length === 1")
+            choose("On")
+            self.assertEqual(page.evaluate("() => window.__postBodies.length"), 1)
+            release_and_settle()
+            bodies = page.evaluate("() => window.__postBodies.slice()")
+            self.assertIn("capture_mode=shadow", bodies[0])
+            self.assertIn("changed=capture_mode", bodies[0])
+            self.assertIn("capture_mode=on", bodies[1])
+            self.assertIn("changed=capture_mode", bodies[1])
+            expect(page.locator("#capture-mode-github")).to_have_value("on")
+            expect(page.locator("abos-dropdown:has(#capture-mode-github) .abos-dropdown-value")).to_have_text("On")
+            expect(page.locator("#capture-hold-github")).to_have_value("pinned")
+
+            page.evaluate("""() => {
+              window.__postBodies = [];
+              window.__completedPosts = 0;
+              window.__holdNextPost = true;
+            }""")
+            beat = page.locator("#system-beat-seconds")
+            expect(beat).to_have_value("300")
+            beat.fill("90")
+            beat.blur()
+            page.wait_for_function("() => window.__releasePosts.length === 1")
+            beat.fill("120")
+            beat.blur()
+            self.assertEqual(page.evaluate("() => window.__postBodies.length"), 1)
+            release_and_settle()
+            beat_bodies = page.evaluate("() => window.__postBodies.slice()")
+            self.assertIn("system_beat_seconds=90", beat_bodies[0])
+            self.assertIn("system_beat_seconds=120", beat_bodies[1])
+            expect(page.locator("#system-beat-seconds")).to_have_value("120")
+            expect(page.locator("#capture-mode-github")).to_have_value("on")
+            self.assertEqual(errors, [])
+            browser.close()
+
+        with connection.cursor() as cursor:
+            cursor.execute("""
+                SELECT capture_mode, capture_pinned
+                FROM collector_integration WHERE integration_key = 'github'
+            """)
+            self.assertEqual(cursor.fetchone(), ("on", True))
+        self.assertEqual(system_beat_seconds(), 120)
 
     def test_partner_card_layout_across_themes(self):
         from playwright.sync_api import expect, sync_playwright

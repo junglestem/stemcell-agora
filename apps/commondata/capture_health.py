@@ -17,7 +17,7 @@ from django.core.exceptions import PermissionDenied
 from django.db import connections, transaction
 
 from apps.commondata.collector.capture import audit_mode
-from apps.commondata.collector.compression import windowed_skips_sql, windowed_writes_sql
+from apps.commondata.collector.compression import standoff_credit_counts_sql, stored_observation_counts_sql
 from apps.commondata.collector.health import PARTIAL_RETRY_BOUND
 from apps.commondata.collector.heartbeat import beat_badge, effective_cadence, read_beat, wait_seconds
 from apps.commondata.integration_labels import connection_label
@@ -48,9 +48,10 @@ CAPTURE_TOTALS_NOTE = (
     "Staging nothing counts enabled integrations in that state. Consecutive failures are a sum. "
     "Last success is the latest time. Dedup counters stay not active until the capture engine is running. "
     "Partial retries counts integrations the collector is re-polling early after partial coverage. "
-    "Compression is N:1, baseline full writes to actual full writes. "
-    "Dittos and beats skipped by backoff or a server wait count as avoided full writes. "
-    "Those counts follow each endpoint's retained facts. A skipped beat counts while that endpoint still has the facts it was measured against. "
+    "Compression is N:1, snapshots stored to the every-beat baseline. "
+    "The baseline adds the Dittos retention kept and the beats cadence stood off. "
+    "Both observation counts are the rows retention kept. A current pointer inside that set counts. "
+    "A standoff beat counts while the endpoint still holds a snapshot from that beat or earlier. "
     "Nothing here changes capture."
 )
 _KEY = re.compile(r"[a-z][a-z0-9_]{0,63}")
@@ -99,13 +100,12 @@ _REFRESH = f"""
         GROUP BY endpoint.integration_key
     ) AS facts ON facts.integration_key = i.integration_key
     LEFT JOIN (
-        -- Full writes, stored Dittos, and skip credits share one per-endpoint window:
-        -- the facts retention kept on that endpoint. A protected current row on
-        -- another endpoint, or a Ditto payload anchor, does not widen it.
-        {windowed_writes_sql()}
+        -- Snapshots and Dittos are the observations retention kept. Standoff
+        -- credits count while one of those snapshots still reaches the beat.
+        {stored_observation_counts_sql()}
     ) AS writes ON writes.integration_key = i.integration_key
     LEFT JOIN (
-        {windowed_skips_sql()}
+        {standoff_credit_counts_sql()}
     ) AS skips ON skips.integration_key = i.integration_key
     LEFT JOIN (
         SELECT endpoint.integration_key, count(*) AS records
@@ -695,11 +695,12 @@ def _compression_from_counts(measured, baseline, actual):
 
 
 def _compression(measured, full_writes, stored_dittos, skipped_full_writes):
-    """Avoided full writes against the every-beat baseline.
+    """Snapshots stored against the every-beat baseline.
 
-    The three counts are one snapshot of each endpoint's retained window. A stored
-    Ditto is a marker kept instead of a full row. A skip credit counts when its
-    boundary is inside that same endpoint window. No savings reads 1:1.
+    The baseline is those snapshots, plus the Dittos retention kept, plus the
+    beats cadence stood off while a stored snapshot still reaches them. A
+    stored Ditto is a marker kept instead of another full row. No savings
+    reads 1:1.
     """
     if not measured:
         return _compression_from_counts(False, 0, 0)

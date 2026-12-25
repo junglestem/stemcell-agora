@@ -16,6 +16,7 @@ from apps.commondata.capture_health import (
     capture_totals,
     list_capture_health,
     note_staged_read,
+    _compression as ratio_from_counts,
     refresh_capture_stats,
     set_capture_mode,
 )
@@ -1020,6 +1021,59 @@ class CaptureSignalTests(TestCase):
         refresh_capture_stats(connection, kept)
         self.assertEqual(self._window(key), (2, 1, 1))
         self.assertEqual(self._compression(key), "2:1")
+
+    def test_a_mixed_age_endpoint_counts_every_retained_snapshot(self):
+        """A current full row older than another site's Ditto still counts.
+
+        Websites keeps one dataset endpoint for every site. Site B's full row
+        at T0 stays the current pointer when the next probe is a Ditto. Site
+        A's later full row is the newest fact on the endpoint. All three are
+        inside retention. The old edge opened at the Ditto, dropped B's
+        snapshot, and displayed 2:1 from one full write and one Ditto. The
+        retained rows are two snapshots and one Ditto, which is 1.5:1.
+        """
+        start = self.now
+        key = "websites"
+        cutoff = start - timedelta(days=1)
+        first = start + timedelta(days=1)
+        ditto_at = start + timedelta(days=2)
+        later = start + timedelta(days=3)
+        payload = {"state": "up", "detail": "ok"}
+        set_capture_mode(
+            actor=self.world.olive, integration_key=key, mode="on", hold="pinned", reason="Test.",
+        )
+        self._stage_current(key, "site-b", first, prune_before=cutoff, dataset="http", payload=payload)
+        self._open_ditto_window(key)
+        self._stage_current(key, "site-b", ditto_at, prune_before=cutoff, dataset="http", payload=payload)
+        self._stage_current(
+            key, "site-a", later, prune_before=cutoff, dataset="http", payload={"state": "up", "detail": "slow"},
+        )
+        with connection.cursor() as cursor:
+            cursor.execute("""
+                SELECT fact.marker, fact.retained_anchor, fact.observed_at,
+                       current.fact_id IS NOT NULL
+                FROM facts_fact AS fact
+                JOIN facts_endpoint AS endpoint ON endpoint.id = fact.endpoint_id
+                LEFT JOIN facts_record_current AS current
+                  ON current.endpoint_id = fact.endpoint_id AND current.fact_id = fact.id
+                WHERE endpoint.integration_key = %s AND endpoint.dataset = 'http'
+                  AND fact.state = 'settled'
+                ORDER BY fact.observed_at, fact.id
+            """, [key])
+            rows = cursor.fetchall()
+        self.assertEqual(rows, [
+            ("", False, first, True),
+            ("ditto", False, ditto_at, False),
+            ("", False, later, True),
+        ])
+        full_writes = sum(marker == "" and not anchor for marker, anchor, _at, _pointer in rows)
+        stored_dittos = sum(marker == "ditto" and not anchor for marker, anchor, _at, _pointer in rows)
+        self.assertEqual((full_writes, stored_dittos), (2, 1))
+        expected = ratio_from_counts(True, full_writes, stored_dittos, 0)
+        self.assertEqual(expected[0][0], "1.5:1")
+        refresh_capture_stats(connection, later)
+        self.assertEqual(self._window(key), (2, 1, 0))
+        self.assertEqual(self._compression(key), expected[0][0])
 
     def test_a_pinned_server_wait_counts_the_blocked_beat(self):
         """A manual pin at one beat is not a skip. The same pin under a server wait is.

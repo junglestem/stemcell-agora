@@ -311,6 +311,24 @@ def _insert_fact(cursor, endpoint_id, record, observed, secrets, source_record, 
     return inserted[0] if inserted else None
 
 
+def retained_observation_sql(fact="fact", endpoint="endpoint"):
+    """Observations ``_prune_where`` kept, and only those.
+
+    Prune deletes a settled data fact that fell outside the endpoint's keep or
+    age rule, unless an exemption holds the row. A full row held only so a
+    later Ditto can be rebuilt is marked ``retained_anchor`` and leaves this
+    set. A current pointer stays in it: being the row a read points at does
+    not mean the fact fell outside the rule. Tombstones, failures, and
+    poll-attempt endpoints are not observations.
+    """
+    return f"""
+        {endpoint}.dataset <> '_attempt'
+        AND {fact}.state = 'settled'
+        AND {fact}.marker IN ('', 'ditto')
+        AND NOT {fact}.retained_anchor
+    """
+
+
 def _prune(cursor, endpoint_id, record):
     if record.keep:
         _prune_where(cursor, endpoint_id, """

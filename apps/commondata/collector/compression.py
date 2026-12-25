@@ -13,13 +13,13 @@ the boundary. A settlement revision is stamped when it is written under the
 row and clock locks, not when the poll returns.
 
 Each credited beat is its own row, one per endpoint, stamped with that
-boundary. The credit is the records that endpoint held. Compression counts
-full writes, stored Dittos, and those credits through one per-endpoint window:
-the oldest settled data fact retention kept on that endpoint on purpose.
-A credit survives only while that endpoint still holds the facts it was
-measured against. Another endpoint's row does not keep it, and neither does a
-full row retained only as a Ditto payload anchor. Retention deletes the credit
-with those facts.
+boundary. The credit is the records that endpoint held. It is not an
+observation. Compression counts the snapshots and Dittos
+``retained_observation_sql`` keeps, plus a standoff credit while that
+endpoint still holds a snapshot observed at or before the beat. The credit
+comes from the cadence record at the close. A current pointer inside
+retention is a snapshot. A full row kept only as a Ditto payload anchor is
+not, and another endpoint's snapshot does not keep the credit.
 
 The first time a row is seen, the cursor starts at the last closed boundary
 and nothing is counted. A gap of more than one beat is time the worker was
@@ -225,67 +225,51 @@ def _set_accounted(connection, key, closed):
         """, (closed, key))
 
 
-def measurement_window_sql():
-    """Per-endpoint start of the facts retention kept on purpose.
+def _retained(fact="fact", endpoint="endpoint"):
+    from apps.commondata.collector.stage import retained_observation_sql
 
-    Prune deletes one endpoint at a time. The window opens at the oldest settled
-    data fact on that endpoint that is still there without an exemption: not the
-    current pointer, not the latest pointer, and not a Ditto payload anchor.
-    A pointer older than that fact survived only because prune refuses to drop
-    the row a read still points at. An anchor survived only to rebuild a later
-    Ditto. Neither timestamp opens the window, and neither counts as a measured
-    full write.
+    return retained_observation_sql(fact, endpoint)
 
-    When every remaining measurement fact is a pointer, the window opens at the
-    oldest of those facts. That endpoint still has the rows it was measured
-    against. An endpoint with no such fact has no window, so its credits go.
-    ``_attempt`` rows, failures, and tombstones are not part of the measurement.
+
+def snapshot_span_sql():
+    """Oldest retained snapshot on each endpoint.
+
+    Standoff credits are beats, not observations. A credit stays only when
+    this span still reaches it: the endpoint holds a snapshot from
+    ``retained_observation_sql`` observed at or before the beat. An endpoint
+    with no such snapshot has no span, so its credits go. The span is not a
+    filter on the observations themselves.
     """
-    return """
+    kept = _retained()
+    return f"""
         SELECT endpoint.id AS endpoint_id,
                endpoint.integration_key,
-               COALESCE(
-                   MIN(fact.observed_at) FILTER (WHERE NOT (
-                       fact.id IS NOT DISTINCT FROM endpoint.latest_settled_fact_id
-                       OR EXISTS (
-                           SELECT 1
-                           FROM public.facts_record_current AS current
-                           WHERE current.endpoint_id = fact.endpoint_id
-                             AND current.fact_id = fact.id
-                       )
-                   )),
-                   MIN(fact.observed_at)
-               ) AS opened_at
-        FROM public.facts_endpoint AS endpoint
-        JOIN public.facts_fact AS fact ON fact.endpoint_id = endpoint.id
-        WHERE endpoint.dataset <> '_attempt'
-          AND fact.state = 'settled'
-          AND fact.marker IN ('', 'ditto')
-          AND NOT fact.retained_anchor
+               MIN(fact.observed_at) FILTER (WHERE fact.marker = '') AS opened_at
+        FROM public.facts_fact AS fact
+        JOIN public.facts_endpoint AS endpoint ON endpoint.id = fact.endpoint_id
+        WHERE {kept}
         GROUP BY endpoint.id, endpoint.integration_key
+        HAVING MIN(fact.observed_at) FILTER (WHERE fact.marker = '') IS NOT NULL
     """
 
 
-def windowed_writes_sql():
-    """Full writes and stored Dittos inside each endpoint's measurement window."""
-    opened = measurement_window_sql()
+def stored_observation_counts_sql():
+    """Snapshots and Ditto markers retention kept. Every one of them counts."""
+    kept = _retained()
     return f"""
-        SELECT opened.integration_key,
+        SELECT endpoint.integration_key,
                count(*) FILTER (WHERE fact.marker = '') AS full_writes,
                count(*) FILTER (WHERE fact.marker = 'ditto') AS stored_dittos
-        FROM ({opened}) AS opened
-        JOIN public.facts_fact AS fact ON fact.endpoint_id = opened.endpoint_id
-        WHERE fact.state = 'settled'
-          AND NOT fact.retained_anchor
-          AND fact.marker IN ('', 'ditto')
-          AND fact.observed_at >= opened.opened_at
-        GROUP BY opened.integration_key
+        FROM public.facts_fact AS fact
+        JOIN public.facts_endpoint AS endpoint ON endpoint.id = fact.endpoint_id
+        WHERE {kept}
+        GROUP BY endpoint.integration_key
     """
 
 
-def windowed_skips_sql():
-    """Skip credits inside the same per-endpoint window as the writes."""
-    opened = measurement_window_sql()
+def standoff_credit_counts_sql():
+    """Standoff credits the retained snapshots still reach."""
+    opened = snapshot_span_sql()
     return f"""
         SELECT opened.integration_key,
                coalesce(sum(credit.credits), 0) AS skipped_full_writes
@@ -298,15 +282,16 @@ def windowed_skips_sql():
 
 
 def retain_compression_window(cursor, key):
-    """Drop skip credits that fell outside an endpoint's retained facts.
+    """Drop standoff credits a retained snapshot no longer reaches.
 
-    Call after fact pruning. Each endpoint keeps a credit only when that
-    credit is still inside its own window. No measurement fact on the endpoint
-    means the credit goes, even if another endpoint still holds an older row.
+    Call after fact pruning. The credit stays when its endpoint still holds
+    a snapshot from ``retained_observation_sql`` observed at or before the
+    beat. No such snapshot means the credit goes, even if another endpoint
+    still holds an older row.
     """
     if not key:
         return
-    opened = measurement_window_sql()
+    opened = snapshot_span_sql()
     cursor.execute(
         f"""
         DELETE FROM public.collector_compression_credit AS credit

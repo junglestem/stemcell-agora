@@ -1,8 +1,9 @@
-"""Capture-mode setting and the staged health snapshot the Health & Events pages read.
+"""Capture-mode setting and the staged health counts the Health & Events pages read.
 
-The collector writes the count snapshot the way the websites adapter stages its own
-health observations: ordinary queries, then a row the application reads. The pages do
-not count fact tables and do not use database-admin statistics.
+A beat poll reads these counts in the same request. The request recomputes them from
+staged facts first, so the page does not repeat a snapshot housekeeping failed to
+rewrite while the fleet was polling. The recompute covers every staged fact. Latency
+and dedup columns stay as their own writers left them.
 
 A manual mode choice pins the row. Automatic releases it to the collector's
 promotion worker. Both writers serialize changes on the integration row.
@@ -44,7 +45,7 @@ CAPTURE_MODE_NOTE = (
     "The rate limit line is the last poll's RateLimit-Limit, RateLimit-Remaining, and RateLimit-Reset."
 )
 CAPTURE_TOTALS_NOTE = (
-    "Totals of the collector's staged snapshot. Staged-read latency is the latest sample, not a sum. "
+    "Totals counted from staged facts when this page is read. Staged-read latency is the latest sample, not a sum. "
     "Staging nothing counts enabled integrations in that state. Consecutive failures are a sum. "
     "Last success is the latest time. Dedup counters stay not active until the capture engine is running. "
     "Partial retries counts integrations the collector is re-polling early after partial coverage. "
@@ -173,13 +174,19 @@ def note_staged_read(integration, latency_ms, when=None):
         logger.warning("capture stat latency was not recorded: %s", type(exc).__name__)
 
 
-def list_capture_health():
-    """One display row per integration, from the staged snapshot."""
+def list_capture_health(*, refresh=True):
+    """One display row per integration.
+
+    ``refresh`` recomputes the count snapshot from staged facts before the read.
+    Health pages leave it on. ``refresh=False`` reads the stored row as it sits.
+    """
     from apps.moab.services import INTEGRATION_NAMES
 
     alias = settings.AGORA_DB_ALIAS
     if alias not in connections:
         return []
+    if refresh:
+        refresh_capture_stats(connections[alias], utcnow())
     with connections[alias].cursor() as cursor:
         cursor.execute("""
             SELECT i.integration_key, i.enabled, i.capture_mode, i.capture_pinned,
@@ -204,6 +211,31 @@ def list_capture_health():
         now = utcnow()
         coverage = dataset_health(cursor, [row[0] for row in stored if row[1]], now=now)
     return [_present(row, INTEGRATION_NAMES, coverage.get(row[0]), beat, now) for row in stored]
+
+
+def staged_dataset_names():
+    """Datasets that have a stored fact, per integration.
+
+    ``_attempt`` is the poll marker, not a dataset. Every other stored fact counts,
+    including a failed record and a settled empty marker.
+    """
+    alias = settings.AGORA_DB_ALIAS
+    if alias not in connections:
+        return {}
+    with connections[alias].cursor() as cursor:
+        cursor.execute("""
+            SELECT endpoint.integration_key, endpoint.dataset
+            FROM public.facts_endpoint AS endpoint
+            WHERE endpoint.dataset <> '_attempt'
+              AND EXISTS (
+                  SELECT 1 FROM public.facts_fact AS fact
+                  WHERE fact.endpoint_id = endpoint.id
+              )
+        """)
+        found = {}
+        for key, dataset in cursor.fetchall():
+            found.setdefault(key, set()).add(dataset)
+    return found
 
 
 def dataset_health(cursor, keys, *, now=None):

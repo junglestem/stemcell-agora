@@ -4,7 +4,8 @@ Every dataset ``poll`` passes to ``Record`` is in exactly one bucket: an entity
 on the registered composer schema, or this exclusion registry with a reason.
 The declaration ``DATASETS`` has to name that same set. The check fails when
 a dataset is in neither bucket, in both, or when emission and the declaration
-disagree. The health badge counts the same staged and exposed sets.
+disagree. The health badge counts datasets that have stored facts against the
+registered schema. The contract keeps counting emission.
 """
 EXCLUSIONS = {
     ("analytics", "property"): (
@@ -73,16 +74,23 @@ def coverage_map():
     return {key: (len(names), len(names & exposed.get(key, set()))) for key, names in staged.items()}
 
 
-def dataset_badges():
-    """One E8c badge per integration: datasets staged N / exposed M."""
+def dataset_badges(staged_by_key):
+    """One E8c badge per integration: datasets staged N / exposed M.
+
+    ``staged_by_key`` maps an integration to the dataset names that have stored
+    facts. Exposed is the registered schema. A newly stored dataset changes N
+    whether or not the poller catalog names it.
+    """
+    exposed, _unmapped = _schema_exposure()
     badges = {}
-    for key, (staged, exposed) in coverage_map().items():
-        tone = "positive" if staged == exposed else "info"
+    for key in set(exposed) | set(staged_by_key):
+        have = set(staged_by_key.get(key) or ())
+        shown = set(exposed.get(key) or ())
         badges[key] = {
             "slug": "datasets",
             "label": "Datasets",
-            "value": f"staged {staged} / exposed {exposed}",
-            "tone": tone,
+            "value": f"staged {len(have)} / exposed {len(shown)}",
+            "tone": "positive" if have == shown else "info",
         }
     return badges
 

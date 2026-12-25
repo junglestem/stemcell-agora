@@ -4,12 +4,15 @@ import re
 import subprocess
 import tempfile
 from datetime import date, datetime, timedelta, timezone as dt_timezone
+from importlib.util import find_spec
 from pathlib import Path
 from shutil import which
+from unittest import skipUnless
 
 from django.apps import apps
 from django.conf import settings
 from django.template import Context, Template
+from django.template.loader import render_to_string
 from django.test import SimpleTestCase, TestCase, override_settings
 
 from apps.core import services
@@ -528,7 +531,7 @@ class SkeletonBootTests(TestCase):
         ):
             self.assertIsNotNone(finders.find(name), name)
 
-class TimeStandardTests(TestCase):
+class TimeStandardTests(SimpleTestCase):
     """UTC stored, viewer-local displayed."""
 
     def test_utc_time_tag_emits_utc_with_a_local_hook(self):
@@ -537,6 +540,11 @@ class TimeStandardTests(TestCase):
         value = datetime(2026, 12, 7, 14, 30, tzinfo=eastern)
         html = Template("{% load core_tags %}{% utc_time value %}").render(Context({"value": value}))
         self.assertEqual(html, '<time datetime="2026-12-07T19:30:00Z" data-local>Dec 7, 2026, 7:30 PM UTC</time>')
+
+    def test_utc_time_tag_preserves_machine_facing_option_attributes(self):
+        value = datetime(2026, 12, 25, 8, tzinfo=dt_timezone.utc)
+        html = Template("{% load core_tags %}{% utc_time value option=True %}").render(Context({"value": value}))
+        self.assertEqual(html, 'data-local="2026-12-25T08:00:00Z" data-local-fallback="Dec 25, 2026, 8:00 AM UTC"')
 
     def test_utc_time_tag_preserves_a_calendar_date(self):
         html = Template("{% load core_tags %}{% utc_time value %}").render(Context({"value": date(2027, 3, 7)}))
@@ -833,3 +841,38 @@ document.body.append(pre);
         self.assertAlmostEqual(measured["detail"], sum(measured["detailSegments"]), delta=1)
         self.assertLess(measured["detail"], measured["stack"] - 100)
         self.assertLess(measured["list"], measured["stack"] - 100)
+
+
+@skipUnless(find_spec("playwright") and which("google-chrome"), "Playwright and Chrome render viewer-local times")
+class ViewerLocalTimeBrowserTests(SimpleTestCase):
+    def test_health_poll_and_workflow_log_show_viewer_local_time(self):
+        from playwright.sync_api import expect, sync_playwright
+
+        instant = datetime(2026, 12, 25, 8, tzinfo=dt_timezone.utc)
+        row = {"key": "square", "figures": [{"slug": "last-success", "when": instant}]}
+        health = render_to_string("console/_health_figures_region.html", {"row": row})
+        logs = render_to_string("console/_logs_data.html", {"entries": [{"at": instant}]})
+        row["figures"][0]["when"] = instant + timedelta(minutes=1)
+        refresh = render_to_string("console/_health_figures_region.html", {"row": row, "poll": True})
+
+        scripts = Path(__file__).parent / "static" / "core"
+        with sync_playwright() as playwright:
+            browser = playwright.chromium.launch(executable_path=which("google-chrome"), args=["--no-sandbox"])
+            try:
+                page = browser.new_page(locale="en-US", timezone_id="America/New_York")
+                page.route("https://agora.test/health", lambda route: route.fulfill(body=refresh, content_type="text/html"))
+                page.route("https://agora.test/", lambda route: route.fulfill(
+                    body=f'<script>{(scripts / "vendor/htmx.min.js").read_text()}</script>'
+                         f'<script>{(scripts / "local-time.js").read_text()}</script>'
+                         f'<button hx-get="/health" hx-swap="none">Refresh</button>{health}{logs}',
+                    content_type="text/html",
+                ))
+                page.goto("https://agora.test/")
+                figure = page.locator("#capture-last-success-square time")
+                expect(figure).to_have_text("Dec 25, 2026, 3:00 AM")
+                expect(page.locator("table time")).to_have_text("Dec 25, 2026, 3:00 AM")
+                page.get_by_role("button", name="Refresh").click()
+                expect(figure).to_have_attribute("datetime", "2026-12-25T08:01:00Z")
+                expect(figure).to_have_text("Dec 25, 2026, 3:01 AM")
+            finally:
+                browser.close()

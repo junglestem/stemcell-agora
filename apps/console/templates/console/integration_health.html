@@ -25,8 +25,10 @@
     <h2>{{ row.name }}</h2>
     {% include "console/_health_badges_region.html" %}
     <p class="errorlist" id="capture-error-{{ row.key }}" role="alert"{% if not error or error_key != row.key %} hidden{% endif %}>{% if error_key == row.key %}{{ error }}{% endif %}</p>
-    {# Each control posts the field it changed. queue all keeps every field's request, in order.
-       A bare queue is htmx's "last" and would drop an earlier field while one request is in flight. #}
+    {% comment %}
+    Each control posts the field it changed. queue all keeps every field's request, in order.
+    A bare queue is htmx's "last" and would drop an earlier field while one request is in flight.
+    {% endcomment %}
     <form class="row" id="capture-controls-{{ row.key }}" method="post" action="{% url 'console:integration_health' %}#{{ row.key }}"
           hx-on:submit="event.preventDefault()">
       {% csrf_token %}

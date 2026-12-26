@@ -33,6 +33,7 @@ class CapturePageTests(ConsoleBase):
         self.assertTemplateUsed(page, "console/integration_health.html")
         self.assertNotContains(page, "Not built yet")
         body = page.content.decode()
+        self.assertNotIn("{#", body)
         self.assertIn("Capture mode for GitHub", body)
         self.assertIn("Stewardship for GitHub", body)
         self.assertIn("Automatic. No switch recorded yet.", body)

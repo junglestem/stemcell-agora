@@ -21,6 +21,7 @@ class ClientRecord(models.Model):
     organization_name = models.CharField(max_length=200, blank=True)
     contact_name = models.CharField(max_length=200, blank=True)
     contact_email = models.CharField(max_length=254, blank=True)
+    contact_phone = models.CharField(max_length=40, blank=True)
     source = models.CharField(max_length=16, choices=SOURCES)
     start_key = models.CharField(max_length=64, unique=True, null=True, blank=True)
     vapi_call_id = models.CharField(max_length=200, unique=True, null=True, blank=True)

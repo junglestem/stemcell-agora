@@ -5,5 +5,6 @@
     <label>Organization <input name="organization_name" value="{{ organization_name }}" maxlength="200" autocomplete="organization" hx-post="{% url 'intake:field' token %}" hx-trigger="blur" hx-target="#intake-status" hx-swap="innerHTML" hx-vals='js:{field: "organization_name"}'></label>
     <label>Your name <input name="contact_name" value="{{ contact_name }}" maxlength="200" autocomplete="name" hx-post="{% url 'intake:field' token %}" hx-trigger="blur" hx-target="#intake-status" hx-swap="innerHTML" hx-vals='js:{field: "contact_name"}'></label>
     <label>Email <input name="contact_email" type="email" value="{{ contact_email }}" maxlength="254" autocomplete="email" hx-post="{% url 'intake:field' token %}" hx-trigger="blur" hx-target="#intake-status" hx-swap="innerHTML" hx-vals='js:{field: "contact_email"}'></label>
+    <label>Phone <input name="contact_phone" value="{{ contact_phone }}" maxlength="40" autocomplete="tel" hx-post="{% url 'intake:field' token %}" hx-trigger="blur" hx-target="#intake-status" hx-swap="innerHTML" hx-vals='js:{field: "contact_phone"}'></label>
   </div>
 </fieldset>

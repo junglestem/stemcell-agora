@@ -35,6 +35,7 @@ _DEVICE = ("sensor", "device", "twin", "camera", "plc", "mqtt", "modbus", "home 
 ORG_MAX = 200
 NAME_MAX = 200
 EMAIL_MAX = 254
+PHONE_MAX = 40
 WRITE_IN_MAX = 80
 QUESTION_MAX = 500
 DESIRED_MAX = 4000
@@ -147,7 +148,7 @@ def create_owner() -> ClientRecord:
     raise IntakeError("Could not allocate a link.", 503)
 
 
-def create_julia(*, call_id: str, email: str, name: str = "", organization: str = "") -> tuple[ClientRecord, bool]:
+def create_julia(*, call_id: str, email: str, name: str = "", organization: str = "", phone: str = "") -> tuple[ClientRecord, bool]:
     call_id = _clean(call_id, 200)
     if not call_id:
         raise IntakeError("Enter the call id.", 400)
@@ -157,6 +158,7 @@ def create_julia(*, call_id: str, email: str, name: str = "", organization: str 
     _email(email)
     name = _clean(name, NAME_MAX)
     organization = _clean(organization, ORG_MAX)
+    phone = _clean(phone, PHONE_MAX)
     existing = ClientRecord.objects.filter(vapi_call_id=call_id).first()
     if existing is not None:
         return existing, False
@@ -166,6 +168,7 @@ def create_julia(*, call_id: str, email: str, name: str = "", organization: str 
             with transaction.atomic(using=settings.AGORA_DB_ALIAS):
                 record = ClientRecord.objects.create(
                     organization_name=organization, contact_name=name, contact_email=email,
+                    contact_phone=phone,
                     source=ClientRecord.JULIA, vapi_call_id=call_id, token=token,
                 )
                 # Same transaction as the insert: a rollback drops the message, and the
@@ -200,7 +203,7 @@ def save_field(record_id, data, revision, mutation_id) -> ClientRecord:
     field = data.get("field", "")
 
     def apply(record):
-        if field in {"organization_name", "contact_name", "contact_email"}:
+        if field in {"organization_name", "contact_name", "contact_email", "contact_phone"}:
             return _assign_contact_field(record, field, data.get(field, ""))
         if field in {"prompt", "desired_response"}:
             question = _own_question(record, data.get("question"))
@@ -339,6 +342,7 @@ def export_document(record: ClientRecord) -> dict:
         "organization_name": record.organization_name,
         "contact_name": record.contact_name,
         "contact_email": record.contact_email,
+        "contact_phone": record.contact_phone,
         "sections": {
             "analytics": {
                 "departments": [
@@ -354,7 +358,7 @@ def export_document(record: ClientRecord) -> dict:
 def progress_rows(record: ClientRecord) -> list[dict]:
     integrations = list(record.integrations.all())
     questions = any(row.questions.all() for row in integrations)
-    contact = bool(record.organization_name or record.contact_name or record.contact_email)
+    contact = bool(record.organization_name or record.contact_name or record.contact_email or record.contact_phone)
     rows = (
         ("contact", "Contact", contact),
         ("departments", "Departments", bool(list(record.departments.all()))),
@@ -379,7 +383,9 @@ def screen(record: ClientRecord, posted=None) -> dict:
     catalog_keys = {item["key"] for item in catalog}
     departments = list(record.departments.all())
     integrations = sorted(record.integrations.all(), key=lambda row: (row.position, str(row.id)))
-    organization_name, contact_name, contact_email = record.organization_name, record.contact_name, record.contact_email
+    organization_name, contact_name, contact_email, contact_phone = (
+        record.organization_name, record.contact_name, record.contact_email, record.contact_phone,
+    )
     write_in_name = department_name = ""
     checked_keys = {row.registry_key for row in integrations if row.registry_key}
     checked_codes = {row.code for row in departments if row.builtin}
@@ -392,6 +398,8 @@ def screen(record: ClientRecord, posted=None) -> dict:
             contact_name = posted.get("contact_name", "")
         if "contact_email" in posted:
             contact_email = posted.get("contact_email", "")
+        if "contact_phone" in posted:
+            contact_phone = posted.get("contact_phone", "")
         if "write_in_name" in posted:
             write_in_name = posted.get("write_in_name", "")
         if "department_name" in posted:
@@ -425,6 +433,7 @@ def screen(record: ClientRecord, posted=None) -> dict:
         "organization_name": organization_name,
         "contact_name": contact_name,
         "contact_email": contact_email,
+        "contact_phone": contact_phone,
         "resume_url": resume_url(record.token),
         "resume_path": resume_path(record.token),
         "contact_url": contact_url(),
@@ -520,7 +529,7 @@ def _mutate(record_id, revision, mutation_id, apply) -> ClientRecord:
         changed = bool(apply(record))
         if changed:
             record.revision += 1
-            record.save(update_fields=["organization_name", "contact_name", "contact_email", "revision", "updated_at"])
+            record.save(update_fields=["organization_name", "contact_name", "contact_email", "contact_phone", "revision", "updated_at"])
         if mutation_id:
             MutationReceipt.objects.create(record=record, key=mutation_id)
         return record
@@ -549,11 +558,16 @@ def _sync_contact(record, data) -> bool:
         changed = _assign_contact_field(record, "contact_name", data.get("contact_name", "")) or changed
     if "contact_email" in data:
         changed = _assign_contact_field(record, "contact_email", data.get("contact_email", "")) or changed
+    if "contact_phone" in data:
+        changed = _assign_contact_field(record, "contact_phone", data.get("contact_phone", "")) or changed
     return changed
 
 
 def _assign_contact_field(record, field, raw) -> bool:
-    limit = {"organization_name": ORG_MAX, "contact_name": NAME_MAX, "contact_email": EMAIL_MAX}[field]
+    limit = {
+        "organization_name": ORG_MAX, "contact_name": NAME_MAX,
+        "contact_email": EMAIL_MAX, "contact_phone": PHONE_MAX,
+    }[field]
     value = _clean(raw, limit)
     if field == "contact_email" and value:
         _email(value)

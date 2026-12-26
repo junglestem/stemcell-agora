@@ -273,6 +273,7 @@ def julia(request):
             email=payload.get("email") or payload.get("contact_email") or "",
             name=payload.get("name") or payload.get("contact_name") or "",
             organization=payload.get("organization") or payload.get("organization_name") or "",
+            phone=payload.get("phone") or payload.get("contact_phone") or "",
         )
     except services.IntakeError as exc:
         if exc.status == 429:

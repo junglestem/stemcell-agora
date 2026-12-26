@@ -125,6 +125,7 @@ class IntakeHttpTests(TestCase):
             "organization_name": record.organization_name,
             "contact_name": record.contact_name,
             "contact_email": record.contact_email,
+            "contact_phone": record.contact_phone,
             "registry": [row.registry_key for row in record.integrations.all() if row.registry_key],
             "department": [row.code for row in record.departments.all() if row.builtin],
         }
@@ -451,9 +452,101 @@ class IntakeHttpTests(TestCase):
         self.assertEqual(second.json(), {"ok": True, "emailed": True, "duplicate": True})
         self.assertEqual(ClientRecord.objects.filter(vapi_call_id="call-1").count(), 1)
         self.assertEqual(OutboxMessage.objects.filter(kind="intake").count(), 1)
+        record.refresh_from_db()
+        self.assertEqual(record.contact_phone, "")
         detail = self.owner.get(f"/console/client-intakes/{record.id}/")
         self.assertContains(detail, "Vapi call call-1")
         self.assertNotContains(detail, "start_key")
+
+    @override_settings(INTAKE_JULIA_SECRET="julia-test-secret")
+    def test_phone_follows_the_contact_field_on_every_door(self):
+        def post(body):
+            return self.client.post(
+                "/client-intake/julia/", json.dumps(body), content_type="application/json",
+                HTTP_AUTHORIZATION="Bearer julia-test-secret",
+            )
+
+        first = post({
+            "call_id": "call-phone", "email": "ada@example.com", "name": "Ada",
+            "organization": "Northwind", "phone": "+1 229 555 0100",
+        })
+        self.assertEqual(first.json(), {"ok": True, "emailed": True, "duplicate": False})
+        record = ClientRecord.objects.get(vapi_call_id="call-phone")
+        self.assertEqual(record.contact_phone, "+1 229 555 0100")
+        alias = post({
+            "call_id": "call-phone-alias", "contact_email": "bea@example.com",
+            "contact_name": "Bea", "organization_name": "Contoso", "contact_phone": "229-555-0199",
+        })
+        self.assertEqual(alias.json()["duplicate"], False)
+        alias_record = ClientRecord.objects.get(vapi_call_id="call-phone-alias")
+        self.assertEqual(alias_record.contact_phone, "229-555-0199")
+        preferred = post({
+            "call_id": "call-phone-preferred", "email": "cy@example.com",
+            "phone": "229-555-0101", "contact_phone": "404-555-0199",
+        })
+        self.assertEqual(preferred.json()["duplicate"], False)
+        preferred_record = ClientRecord.objects.get(vapi_call_id="call-phone-preferred")
+        self.assertEqual(preferred_record.contact_phone, "229-555-0101")
+        replay = post({
+            "call_id": "call-phone", "email": "ada@example.com", "phone": "+1 404 555 0199",
+        })
+        self.assertEqual(replay.json(), {"ok": True, "emailed": True, "duplicate": True})
+        record.refresh_from_db()
+        self.assertEqual(record.contact_phone, "+1 229 555 0100")
+        self.assertEqual(ClientRecord.objects.filter(vapi_call_id="call-phone").count(), 1)
+        self.assertEqual(OutboxMessage.objects.filter(kind="intake").count(), 3)
+        too_long = post({"call_id": "call-phone-long", "email": "ada@example.com", "phone": "1" * 41})
+        self.assertEqual(too_long.status_code, 400)
+        self.assertEqual(too_long.json(), {"ok": False, "error": "That is too long."})
+        self.assertFalse(ClientRecord.objects.filter(vapi_call_id="call-phone-long").exists())
+        detail = self.owner.get(f"/console/client-intakes/{record.id}/")
+        self.assertContains(detail, "Ada")
+        self.assertContains(detail, "ada@example.com")
+        self.assertContains(detail, "+1 229 555 0100")
+        packet = self.owner.get(f"/console/client-intakes/{record.id}/export/").json()
+        self.assertEqual(packet["contact_phone"], "+1 229 555 0100")
+        self.assertEqual(packet["contact_name"], "Ada")
+        self.assertEqual(packet["contact_email"], "ada@example.com")
+
+        started, _key = self.start()
+        form = self.client.get(f"/client-intake/r/{started.token}/")
+        self.assertContains(form, 'name="contact_phone"')
+        self.assertContains(form, 'autocomplete="tel"')
+        self.assertContains(form, 'maxlength="40"')
+        saved = self.hx(started, "field", {
+            "field": "contact_phone", "contact_phone": "229-555-0142", "revision": started.revision,
+        }, "intake-status")
+        self.assertContains(saved, "Saved.")
+        started.refresh_from_db()
+        self.assertEqual(started.contact_phone, "229-555-0142")
+        self.assertEqual(started.revision, 2)
+        confirm = self.hx(started, "save", self.snapshot(started, contact_phone="229-555-0148"), "intake-status")
+        self.assertContains(confirm, "We have your data. This form stays open.")
+        started.refresh_from_db()
+        self.assertEqual(started.contact_phone, "229-555-0148")
+        self_detail = self.owner.get(f"/console/client-intakes/{started.id}/")
+        self.assertContains(self_detail, "229-555-0148")
+        self.assertContains(self_detail, "Contact In progress")
+        self_packet = self.owner.get(f"/console/client-intakes/{started.id}/export/").json()
+        self.assertEqual(self_packet["contact_phone"], "229-555-0148")
+        self.assertEqual(self_packet["source"], "self_serve")
+
+        opened = self.owner.post("/console/client-intakes/start/", follow=False)
+        self.assertEqual(opened.status_code, 303)
+        owner_record = ClientRecord.objects.get(source=ClientRecord.OWNER)
+        owner_form = self.client.get(f"/client-intake/r/{owner_record.token}/")
+        self.assertContains(owner_form, 'name="contact_phone"')
+        owner_saved = self.hx(owner_record, "field", {
+            "field": "contact_phone", "contact_phone": "229-555-0177", "revision": owner_record.revision,
+        }, "intake-status")
+        self.assertContains(owner_saved, "Saved.")
+        owner_record.refresh_from_db()
+        self.assertEqual(owner_record.contact_phone, "229-555-0177")
+        owner_detail = self.owner.get(f"/console/client-intakes/{owner_record.id}/")
+        self.assertContains(owner_detail, "229-555-0177")
+        owner_packet = self.owner.get(f"/console/client-intakes/{owner_record.id}/export/").json()
+        self.assertEqual(owner_packet["contact_phone"], "229-555-0177")
+        self.assertEqual(owner_packet["source"], "owner")
 
     def test_admin_lists_partial_forms_and_archives_instead_of_deleting(self):
         record, key = self.start()
@@ -624,7 +717,7 @@ class IntakeRuntimeAliasTests(RealCommitTestCase):
                             "field": "registry", "registry_key": "github", "checked": "1",
                             "revision": str(record.revision), "intake_snapshot": "1",
                             "organization_name": record.organization_name,
-                            "contact_name": "", "contact_email": "",
+                            "contact_name": "", "contact_email": "", "contact_phone": "",
                         },
                         HTTP_HX_REQUEST="true", HTTP_HX_TARGET="intake-integrations",
                     )
@@ -637,7 +730,7 @@ class IntakeRuntimeAliasTests(RealCommitTestCase):
                             "kind": "question", "integration": str(integration.id),
                             "revision": str(record.revision), "mutation_id": "add-once",
                             "intake_snapshot": "1", "organization_name": record.organization_name,
-                            "contact_name": "", "contact_email": "", "registry": ["github"],
+                            "contact_name": "", "contact_email": "", "contact_phone": "", "registry": ["github"],
                         },
                         HTTP_HX_REQUEST="true", HTTP_HX_TARGET="intake-integrations",
                     )

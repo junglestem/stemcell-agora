@@ -20,7 +20,7 @@
 {% include "intake/_copy.html" with url=resume_url only %}
 <p>{% include "intake/_progress.html" %}</p>
 <h2>Contact</h2>
-<p>{{ contact_name }}{% if contact_email %} · {{ contact_email }}{% endif %}</p>
+<p>{{ contact_name }}{% if contact_email %} · {{ contact_email }}{% endif %}{% if contact_phone %} · {{ contact_phone }}{% endif %}</p>
 <h2>Departments</h2>
 {% if builtins or custom_departments %}
 <ul>

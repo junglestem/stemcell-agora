@@ -176,12 +176,10 @@ class LatestCycleIndexRecoveryTests(TransactionTestCase):
         migration = import_module("apps.commondata.migrations.0029_facts_fact_latest_cycle")
         self.assertIs(migration.Migration.atomic, False)
         self.assertIs(migration.Migration.operations[0].atomic, False)
-        built = " ".join(
-            item for item in migration.create_facts_fact_latest_cycle.__code__.co_consts
-            if isinstance(item, str)
-        )
-        self.assertIn("CREATE INDEX CONCURRENTLY", built)
-        self.assertIn("DROP INDEX CONCURRENTLY", built)
+        self.assertIn("CREATE INDEX CONCURRENTLY", migration._create_sql(True))
+        self.assertNotIn("CONCURRENTLY", migration._create_sql(False))
+        self.assertIn("DROP INDEX CONCURRENTLY", migration._drop_sql(True))
+        self.assertNotIn("CONCURRENTLY", migration._drop_sql(False))
 
         def index_row():
             with connection.cursor() as cursor:

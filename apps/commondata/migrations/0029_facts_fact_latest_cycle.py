@@ -21,11 +21,15 @@ from django.db.utils import NotSupportedError
 # make those writes wait.
 #
 # CONCURRENTLY cannot run inside a transaction, so this migration is non-atomic.
-# An interrupted build leaves the name behind as an invalid index, and Django
-# does not record the migration when the statement fails. The next migrate runs
-# this operation again: a valid index with this definition stays, and an invalid
-# one is dropped and built again. facts_fact is not a Django model, so this is
-# RunPython rather than AddIndexConcurrently.
+# migrate_agora calls migrate before the grant transaction, so the deploy build
+# takes ShareUpdateExclusiveLock. An interrupted build leaves the name behind
+# as an invalid index, and Django does not record the migration when the
+# statement fails. The next migrate runs this operation again: a valid index
+# with this definition stays, and an invalid one is dropped and built again.
+# A caller that already holds a transaction, including a TestCase that replays
+# this migration, gets plain CREATE INDEX and DROP INDEX. CONCURRENTLY is
+# illegal there, and that DDL rolls back with the caller. facts_fact is not a
+# Django model, so this is RunPython rather than AddIndexConcurrently.
 INDEX_NAME = "facts_fact_latest_cycle"
 # pg_get_indexdef form. CONCURRENTLY is how the index is built, not part of its definition.
 DEFINITION = (
@@ -34,13 +38,19 @@ DEFINITION = (
 )
 
 
-def _require_autocommit(schema_editor):
-    if schema_editor.connection.in_atomic_block:
+def _use_concurrently(schema_editor):
+    """Concurrent DDL only when this migration did not open a transaction.
+
+    atomic = False keeps the deploy build out of a transaction. An outer
+    transaction, such as Django TestCase replaying history, cannot run
+    CREATE INDEX CONCURRENTLY, so that caller gets plain index DDL.
+    """
+    if schema_editor.atomic_migration:
         raise NotSupportedError(
-            "facts_fact_latest_cycle is built with CREATE INDEX CONCURRENTLY, "
-            "which cannot run inside a transaction. Keep atomic = False on "
-            "this migration."
+            "facts_fact_latest_cycle is built with CREATE INDEX CONCURRENTLY. "
+            "Keep atomic = False on this migration."
         )
+    return not schema_editor.connection.in_atomic_block
 
 
 def _existing(schema_editor):
@@ -58,8 +68,26 @@ def _existing(schema_editor):
         return cursor.fetchone()
 
 
+def _drop_sql(concurrent):
+    if concurrent:
+        return f"DROP INDEX CONCURRENTLY IF EXISTS public.{INDEX_NAME}"
+    return f"DROP INDEX IF EXISTS public.{INDEX_NAME}"
+
+
+def _create_sql(concurrent):
+    if concurrent:
+        return (
+            "CREATE INDEX CONCURRENTLY facts_fact_latest_cycle "
+            "ON public.facts_fact (endpoint_id, staged_at DESC, state)"
+        )
+    return (
+        "CREATE INDEX facts_fact_latest_cycle "
+        "ON public.facts_fact (endpoint_id, staged_at DESC, state)"
+    )
+
+
 def create_facts_fact_latest_cycle(apps, schema_editor):
-    _require_autocommit(schema_editor)
+    concurrent = _use_concurrently(schema_editor)
     existing = _existing(schema_editor)
     if existing is not None:
         valid, definition = existing
@@ -69,23 +97,12 @@ def create_facts_fact_latest_cycle(apps, schema_editor):
             raise RuntimeError(
                 f"public.{INDEX_NAME} is already valid with definition {definition!r}."
             )
-        schema_editor.execute(
-            f"DROP INDEX CONCURRENTLY IF EXISTS public.{INDEX_NAME}",
-            params=None,
-        )
-    schema_editor.execute(
-        "CREATE INDEX CONCURRENTLY facts_fact_latest_cycle "
-        "ON public.facts_fact (endpoint_id, staged_at DESC, state)",
-        params=None,
-    )
+        schema_editor.execute(_drop_sql(concurrent), params=None)
+    schema_editor.execute(_create_sql(concurrent), params=None)
 
 
 def drop_facts_fact_latest_cycle(apps, schema_editor):
-    _require_autocommit(schema_editor)
-    schema_editor.execute(
-        f"DROP INDEX CONCURRENTLY IF EXISTS public.{INDEX_NAME}",
-        params=None,
-    )
+    schema_editor.execute(_drop_sql(_use_concurrently(schema_editor)), params=None)
 
 
 class Migration(migrations.Migration):

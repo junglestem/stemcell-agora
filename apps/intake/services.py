@@ -149,9 +149,7 @@ def create_owner() -> ClientRecord:
 
 
 def create_julia(*, call_id: str, email: str, name: str = "", organization: str = "", phone: str = "") -> tuple[ClientRecord, bool]:
-    call_id = _clean(call_id, 200)
-    if not call_id:
-        raise IntakeError("Enter the call id.", 400)
+    call_id = _clean(call_id, 200) or None
     email = _clean(email, EMAIL_MAX)
     if not email:
         raise IntakeError("Enter the contact's email address.", 400)
@@ -159,9 +157,10 @@ def create_julia(*, call_id: str, email: str, name: str = "", organization: str 
     name = _clean(name, NAME_MAX)
     organization = _clean(organization, ORG_MAX)
     phone = _clean(phone, PHONE_MAX)
-    existing = ClientRecord.objects.filter(vapi_call_id=call_id).first()
-    if existing is not None:
-        return existing, False
+    if call_id:
+        existing = ClientRecord.objects.filter(vapi_call_id=call_id).first()
+        if existing is not None:
+            return existing, False
     for _ in range(5):
         token = secrets.token_urlsafe(32)
         try:
@@ -176,9 +175,10 @@ def create_julia(*, call_id: str, email: str, name: str = "", organization: str 
                 enqueue(email, "Your client intake form", _julia_body(record), kind="intake")
                 return record, True
         except IntegrityError:
-            existing = ClientRecord.objects.filter(vapi_call_id=call_id).first()
-            if existing is not None:
-                return existing, False
+            if call_id:
+                existing = ClientRecord.objects.filter(vapi_call_id=call_id).first()
+                if existing is not None:
+                    return existing, False
             if ClientRecord.objects.filter(token=token).exists():
                 continue
             raise

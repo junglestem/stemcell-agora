@@ -319,8 +319,9 @@ class SchedulerTests(TestCase):
         }
         with patch.object(socket.socket, "connect", side_effect=AssertionError("unexpected dial-out")):
             cycle(connection, now=self.now, environ={}, registry=registry)
-        self.assertEqual([item[0] for item in seen], ["github", "plaid", "proxmox"])
-        self.assertEqual(set(seen[2][1]), {"PROXMOX_TOKEN_ID", "PROXMOX_TOKEN_SECRET"})
+        self.assertEqual(sorted(item[0] for item in seen), ["github", "plaid", "proxmox"])
+        proxmox = next(item for item in seen if item[0] == "proxmox")
+        self.assertEqual(set(proxmox[1]), {"PROXMOX_TOKEN_ID", "PROXMOX_TOKEN_SECRET"})
 
         with connection.cursor() as cursor:
             cursor.execute("""

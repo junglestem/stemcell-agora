@@ -459,6 +459,46 @@ class IntakeHttpTests(TestCase):
         self.assertNotContains(detail, "start_key")
 
     @override_settings(INTAKE_JULIA_SECRET="julia-test-secret")
+    def test_julia_uses_vapi_envelope_call_ids(self):
+        def post(envelope):
+            return self.client.post(
+                "/client-intake/julia/", json.dumps(envelope), content_type="application/json",
+                HTTP_AUTHORIZATION="Bearer julia-test-secret",
+            )
+
+        arguments = {"email": "ada@example.com"}
+        function = {"name": "start_client_intake", "arguments": arguments}
+        calls = [{"id": "tool-1", "function": function}]
+        nested = {"message": {"call": {"id": "call-1"}, "toolCallList": calls}}
+        top_level = {
+            "call": {"id": "call-2"},
+            "toolCalls": [{"id": "tool-2", "function": {
+                **function, "arguments": json.dumps({**arguments, "call_id": "call-1"}),
+            }}],
+        }
+        no_call = {"message": {"toolCallList": calls}}
+        success = {"ok": True, "emailed": True, "duplicate": False}
+        self.assertEqual(post(nested).json(), success)
+        retry = {"message": {**nested["message"], "toolCallList": [{**calls[0], "id": "tool-retry"}]}}
+        self.assertEqual(post(retry).json(), {**success, "duplicate": True})
+        self.assertEqual(ClientRecord.objects.count(), 1)
+        self.assertEqual(OutboxMessage.objects.filter(kind="intake").count(), 1)
+        self.assertEqual(post(top_level).json(), success)
+        self.assertEqual(post(no_call).json(), success)
+        self.assertEqual(post(no_call).json(), success)
+        self.assertEqual(ClientRecord.objects.filter(vapi_call_id__isnull=True).count(), 2)
+        self.assertEqual(ClientRecord.objects.filter(vapi_call_id="call-2").count(), 1)
+        messages = list(OutboxMessage.objects.filter(kind="intake").values_list("to_email", "body"))
+        self.assertEqual(len(messages), 4)
+        for record in ClientRecord.objects.all():
+            self.assertEqual(sum(email == arguments["email"] and record.token in body for email, body in messages), 1)
+
+        invalid = post({"message": {"toolCallList": [{"function": {**function, "arguments": {}}}]}})
+        self.assertEqual(invalid.status_code, 400)
+        self.assertEqual(invalid.json(), {"ok": False, "error": "Enter the contact's email address."})
+        self.assertEqual(ClientRecord.objects.count(), 4)
+
+    @override_settings(INTAKE_JULIA_SECRET="julia-test-secret")
     def test_phone_follows_the_contact_field_on_every_door(self):
         def post(body):
             return self.client.post(

@@ -24,7 +24,7 @@ from apps.commondata.collector.compression import record_live_schedule
 from apps.commondata.collector.dispatch import DISPATCH_INTERVAL, ElapsedClock, dispatch_due
 from apps.commondata.collector.errors import PollError
 from apps.commondata.collector.heartbeat import snap_down
-from apps.commondata.collector.pollers import github, square, unifi_home
+from apps.commondata.collector.pollers import github, quickbooks, square, unifi_home
 from apps.commondata.collector import schedule as collector_schedule
 from apps.commondata.collector.schedule import LOAD, cycle, rebase_ordinary_deadlines
 from apps.commondata.collector.stage import Outcome, Record, stage_records
@@ -1281,10 +1281,12 @@ class DatasetCoverageTests(TestCase):
         self.world = World()
         call_command("seed_collector_config", org_node_id=self.world.north.pk, verbosity=0)
 
-    def _stage(self, key, records, *, age=0, domain="operations"):
+    def _stage(self, key, records, *, age=0, domain="operations", target_scope=None):
         when = self.now - timedelta(seconds=age)
         integration = {"key": key, "org_node_id": self.world.north.pk, "rbac_domain": domain,
                        "public": False}
+        if target_scope is not None:
+            integration["target_scope"] = target_scope
         with connection.cursor() as cursor:
             cursor.execute("UPDATE collector_integration SET enabled = true WHERE integration_key = %s", [key])
             stage_records(cursor, integration, records, when)
@@ -1654,3 +1656,116 @@ class DatasetCoverageTests(TestCase):
             held = second_staged + timedelta(seconds=2 * cadence)
             expect(held, connected)
             expect(held + timedelta(seconds=1), broken, stale)
+
+
+QUICKBOOKS_SCOPE = {"account": "1234"}
+
+
+class QuickBooksShapeHealthTests(TestCase):
+    """A stored fault that says the realm has no such data is shape, not a failure.
+
+    Facts written before the empty marker can still be the latest row. Their
+    text is the evidence. A paging fault stays a failure. Square and UniFi
+    answered-empty rows are unchanged: those pollers do not report shape.
+    """
+
+    def setUp(self):
+        self.now = utcnow()
+        self.world = World()
+        call_command("seed_collector_config", org_node_id=self.world.north.pk, verbosity=0)
+
+    def _stage(self, key, records, *, age=0, domain="operations", target_scope=None):
+        DatasetCoverageTests._stage(
+            self, key, records, age=age, domain=domain, target_scope=target_scope,
+        )
+
+    def _quickbooks(self):
+        return next(row for row in list_capture_health() if row["key"] == "quickbooks")
+
+    def _stage_quickbooks(self, records, *, age=0):
+        self._stage(
+            "quickbooks", records, age=age, domain="finance", target_scope={"account": ["1234"]},
+        )
+
+    def _fresh_catalog(self, *, skip=()):
+        return [
+            Record(dataset, "one", {"ok": True}, scope=QUICKBOOKS_SCOPE)
+            for dataset in quickbooks.DATASETS if dataset not in skip
+        ]
+
+    def test_a_prefix_fault_is_shape_and_the_badge_stays_connected(self):
+        records = self._fresh_catalog(skip={"fixedasset", "changeorder"})
+        records.append(Record(
+            "fixedasset", "1234", state="failed", scope=QUICKBOOKS_SCOPE,
+            error_class="Invalid query; QueryValidationError: Metadata not found for Entity: FixedAsset; 4001",
+        ))
+        records.append(Record(
+            "changeorder", "1234", state="failed", scope=QUICKBOOKS_SCOPE,
+            error_class="Invalid query; available for Intuit Enterprise Suite and Advanced sku with Construction addon; 9347",
+        ))
+        self._stage_quickbooks(records)
+        row = self._quickbooks()
+        self.assertEqual(row["badges"][0]["value"], "Connected")
+        issues = row["dataset_issues"]
+        self.assertEqual(len(issues), 2)
+        self.assertTrue(any(
+            issue.startswith("fixedasset (shape:") and "metadata not found" in issue.lower()
+            for issue in issues
+        ))
+        self.assertTrue(any(
+            issue.startswith("changeorder (shape:") and "9347" in issue for issue in issues
+        ))
+        self.assertFalse(any("failed" in issue or "stale" in issue or "never staged" in issue for issue in issues))
+
+    def test_an_old_shape_fault_does_not_pin_the_badge(self):
+        records = self._fresh_catalog(skip={"fixedasset"})
+        self._stage_quickbooks(records)
+        self._stage_quickbooks([Record(
+            "fixedasset", "1234", state="failed", scope=QUICKBOOKS_SCOPE,
+            error_class="Metadata not found for Entity: FixedAsset",
+        )], age=100000)
+        row = self._quickbooks()
+        self.assertEqual(row["badges"][0]["value"], "Connected")
+        self.assertEqual(len(row["dataset_issues"]), 1)
+        self.assertTrue(row["dataset_issues"][0].startswith("fixedasset (shape:"))
+        self.assertNotIn("stale", row["dataset_issues"][0])
+        self.assertNotIn("failed", row["dataset_issues"][0])
+
+    def test_an_empty_shape_marker_is_shape_and_a_later_row_clears_it(self):
+        records = self._fresh_catalog(skip={"fixedasset"})
+        records.append(Record(
+            "fixedasset", "1234", {"shape": {"kind": "empty"}}, scope=QUICKBOOKS_SCOPE, empty=True,
+        ))
+        self._stage_quickbooks(records)
+        row = self._quickbooks()
+        self.assertEqual(row["badges"][0]["value"], "Connected")
+        self.assertEqual(row["dataset_issues"], ["fixedasset (shape)"])
+        self._stage_quickbooks([
+            Record("fixedasset", "fa-1", {"Id": "fa-1"}, scope=QUICKBOOKS_SCOPE),
+        ])
+        row = self._quickbooks()
+        self.assertEqual(row["dataset_issues"], [])
+        self.assertEqual(row["badges"][0]["value"], "Connected")
+
+    def test_a_read_failure_stays_failed_when_the_text_is_not_shape(self):
+        records = self._fresh_catalog(skip={"customer", "exchangerate", "class"})
+        records.extend([
+            Record("customer", "1234", state="failed", error_class="HTTP_500", scope=QUICKBOOKS_SCOPE),
+            Record(
+                "exchangerate", "1234", state="failed", scope=QUICKBOOKS_SCOPE,
+                error_class="QueryValidationError; pagination offset exceeds the maximum allowed limit; 4001; LIST-10418",
+            ),
+            Record(
+                "class", "1234", state="failed", scope=QUICKBOOKS_SCOPE,
+                error_class="QueryValidationError; Class is not available; 4001",
+            ),
+        ])
+        self._stage_quickbooks(records)
+        row = self._quickbooks()
+        self.assertEqual(row["badges"][0]["value"], "Partial")
+        # No settled row on these endpoints, so the label is the never-staged failure.
+        self.assertEqual(row["dataset_issues"], [
+            "class (failed, never staged: QueryValidationError; Class is not available; 4001)",
+            "customer (failed, never staged: HTTP_500)",
+            "exchangerate (failed, never staged: QueryValidationError; pagination offset exceeds the maximum allowed limit; 4001; LIST-10418)",
+        ])

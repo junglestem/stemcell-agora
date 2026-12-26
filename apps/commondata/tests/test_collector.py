@@ -252,7 +252,8 @@ class QuickBooksRotationTests(TestCase):
                   sleep=lambda seconds: None)
 
         self.assertEqual(refreshes, ["fixture-original-refresh", "fixture-rotated-refresh"])
-        reads = len(quickbooks.READS)
+        # This fixture returns an empty page for each ExchangeRate window.
+        reads = len(quickbooks.READS) - 1 + len(quickbooks.exchange_windows(start))
         self.assertEqual(
             presented,
             ["Bearer fixture-original-access"] * reads + ["Bearer fixture-rotated-access"] * (reads * 2),

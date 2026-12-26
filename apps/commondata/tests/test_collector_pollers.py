@@ -2,7 +2,7 @@ import json
 import logging
 import ssl
 import tempfile
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
 from io import StringIO
 from unittest.mock import Mock, patch
@@ -729,11 +729,62 @@ def qbo_query_entity(query):
     return query.split(" FROM ", 1)[1].split(" ", 1)[0]
 
 
+def qbo_rate_windows(now=NOW):
+    """Newest 364-day window first, down to the day after the epoch.
+
+    Pinned independently of ``quickbooks.exchange_windows``. The exclusive end
+    is the day after ``now``, so a rate dated today is inside the newest window.
+    The bound and the floor are Square's.
+    """
+    end = now.astimezone(timezone.utc).date() + timedelta(days=1)
+    floor = date(1970, 1, 2)
+    windows = []
+    while end > floor:
+        begin = max(floor, end - timedelta(days=364))
+        windows.append((begin, end))
+        if begin <= floor:
+            break
+        end = begin
+    return windows
+
+
+def qbo_expected_rate_query(begin, end, start=1):
+    """One ExchangeRate window, pinned independently of ``quickbooks.rate_statement``."""
+    return (
+        f"SELECT * FROM ExchangeRate WHERE AsOfDate >= '{begin.isoformat()}' "
+        f"AND AsOfDate < '{end.isoformat()}' "
+        f"STARTPOSITION {start} MAXRESULTS {quickbooks.PAGE_SIZE}"
+    )
+
+
+def qbo_rate_bounds(query):
+    begin = date.fromisoformat(query.split("AsOfDate >= '", 1)[1].split("'", 1)[0])
+    end = date.fromisoformat(query.split("AsOfDate < '", 1)[1].split("'", 1)[0])
+    start = int(query.split("STARTPOSITION ", 1)[1].split(" ", 1)[0])
+    return begin, end, start
+
+
+def qbo_full_sweep_names():
+    """Catalog order when every ExchangeRate window is one short page."""
+    windows = len(qbo_rate_windows())
+    names = []
+    for name in INTUIT_OBJECTS:
+        names.extend([name] * (windows if name == "ExchangeRate" else 1))
+    return names
+
+
+def qbo_full_sweep_pauses():
+    return [quickbooks.PACE_SECONDS] * (len(qbo_full_sweep_names()) - 1)
+
+
 def qbo_expected_query(entity, start=1):
-    """The poller's page, pinned independently of ``quickbooks._statement``."""
+    """The poller's page, pinned independently of ``quickbooks._statement``.
+
+    ExchangeRate is not this statement. Its pages are ``qbo_expected_rate_query``.
+    """
     if entity == "ExchangeRate":
-        clause = ""
-    elif entity == "Account":
+        raise AssertionError("ExchangeRate pages are date windows")
+    if entity == "Account":
         clause = " WHERE Active IN (true, false) ORDERBY Name"
     elif entity in {
         "Class", "CompanyCurrency", "Customer", "CustomerType", "Department",
@@ -818,18 +869,22 @@ class QuickBooksTests(SimpleTestCase):
 
     def _sandbox(self, rows_for):
         """One full sandbox cycle. ``rows_for`` replaces the default page of an entity."""
+        windows = iter(qbo_rate_windows())
 
         def handler(method, url, kwargs):
             query = kwargs["params"].get("query")
             if query:
                 entity = qbo_query_entity(query)
-                self.assertEqual(query, qbo_expected_query(entity))
-                if entity in rows_for:
-                    rows = rows_for[entity]
-                elif entity == "ExchangeRate":
-                    rows = [EXCHANGE_RATE_ROW]
+                if entity == "ExchangeRate":
+                    begin, end = next(windows)
+                    self.assertEqual(query, qbo_expected_rate_query(begin, end))
+                    rows = rows_for.get(entity, [EXCHANGE_RATE_ROW])
                 else:
-                    rows = [{"Id": entity, "Name": entity}]
+                    self.assertEqual(query, qbo_expected_query(entity))
+                    if entity in rows_for:
+                        rows = rows_for[entity]
+                    else:
+                        rows = [{"Id": entity, "Name": entity}]
                 return 200, {"QueryResponse": {entity: rows}}, None
             if url.endswith("/preferences"):
                 return 200, {"Preferences": {"Id": "pref-1"}}, None
@@ -876,6 +931,7 @@ class QuickBooksTests(SimpleTestCase):
 
     def test_queries_the_sandbox_and_does_not_refresh(self):
         requested = []
+        windows = iter(qbo_rate_windows())
 
         def handler(method, url, kwargs):
             self.assertEqual(method, "GET")
@@ -888,13 +944,17 @@ class QuickBooksTests(SimpleTestCase):
                 self.assertNotIn("MetaData", query)
                 entity = qbo_query_entity(query)
                 requested.append(entity)
-                self.assertEqual(query, qbo_expected_query(entity))
                 if entity == "ExchangeRate":
+                    begin, end = next(windows)
+                    self.assertEqual(query, qbo_expected_rate_query(begin, end))
                     self.assertNotIn("ORDERBY", query)
                     self.assertNotIn("Id", query)
+                    start = int(query.split("STARTPOSITION ", 1)[1].split(" ", 1)[0])
+                    self.assertLess(start, quickbooks.RATE_OFFSET_CAP)
                     return 200, {"QueryResponse": {
                         "ExchangeRate": [EXCHANGE_RATE_ROW], "startPosition": 1, "maxResults": 1,
                     }}, None
+                self.assertEqual(query, qbo_expected_query(entity))
                 if entity == "CompanyCurrency":
                     return 200, {"QueryResponse": {"CompanyCurrency": [
                         {"Id": "1", "Code": "USD", "Active": True},
@@ -910,8 +970,8 @@ class QuickBooksTests(SimpleTestCase):
             raise AssertionError(url)
 
         outcome, paused = self._poll(handler)
-        self.assertEqual(requested, list(INTUIT_OBJECTS))
-        self.assertEqual(paused, [quickbooks.PACE_SECONDS] * (len(INTUIT_OBJECTS) - 1))
+        self.assertEqual(requested, qbo_full_sweep_names())
+        self.assertEqual(paused, qbo_full_sweep_pauses())
         self.assertFalse(outcome.failed)
         self.assertFalse(outcome.partial)
         self.assertEqual(outcome.cursor, {"index": 0, "start": 1})
@@ -1005,12 +1065,17 @@ class QuickBooksTests(SimpleTestCase):
         self.assertGreater(len(catalog), quickbooks.PAGE_SIZE)
         rates = [{"Id": f"rate-{index}"} for index in range(quickbooks.PAGE_SIZE + 1)]
         asked = []
+        windows = iter(qbo_rate_windows())
 
         def handler(method, url, kwargs):
             query = kwargs["params"].get("query")
             if query:
                 entity = qbo_query_entity(query)
-                self.assertEqual(query, qbo_expected_query(entity))
+                if entity == "ExchangeRate":
+                    begin, end = next(windows)
+                    self.assertEqual(query, qbo_expected_rate_query(begin, end))
+                else:
+                    self.assertEqual(query, qbo_expected_query(entity))
                 if entity in ("TaxClassification", "TaxRate"):
                     start = int(query.split("STARTPOSITION ", 1)[1].split(" ", 1)[0])
                     asked.append((entity, start))
@@ -1030,7 +1095,7 @@ class QuickBooksTests(SimpleTestCase):
 
         outcome, paused = self._poll(handler)
         self.assertEqual(asked, [("TaxClassification", 1), ("TaxRate", 1)])
-        self.assertEqual(paused, [quickbooks.PACE_SECONDS] * (len(INTUIT_OBJECTS) - 1))
+        self.assertEqual(paused, qbo_full_sweep_pauses())
         self.assertFalse(outcome.failed)
         self.assertFalse(outcome.partial)
         self.assertEqual(outcome.cursor, {"index": 0, "start": 1})
@@ -1311,11 +1376,11 @@ class QuickBooksTests(SimpleTestCase):
         self.assertEqual(failed[0].error_class, "QueryParserError; unexpected token; 4000")
         self.assertIsNone(failed[0].payload)
         self.assertFalse(failed[0].empty)
-        self.assertEqual(requested, list(INTUIT_OBJECTS))
+        self.assertEqual(requested, qbo_full_sweep_names())
 
         phase["rows"] = True
         second, _paused = self._poll(handler)
-        self.assertEqual(requested, list(INTUIT_OBJECTS) * 2)
+        self.assertEqual(requested, qbo_full_sweep_names() * 2)
         self.assertFalse(any(record.empty or record.state == "failed" for record in second.records))
         staged = {
             record.dataset: record for record in second.records
@@ -1404,7 +1469,7 @@ class QuickBooksTests(SimpleTestCase):
         self.assertFalse(outcome.failed)
         self.assertFalse(outcome.partial)
         self.assertEqual(outcome.cursor, {"index": 0, "start": 1})
-        self.assertEqual(paused, [quickbooks.PACE_SECONDS] * (len(INTUIT_OBJECTS) - 1))
+        self.assertEqual(paused, qbo_full_sweep_pauses())
         self.assertEqual(
             outcome.complete_datasets,
             frozenset(name.lower() for name in quickbooks.ALL_STATUS_ENTITIES),
@@ -1483,10 +1548,14 @@ class QuickBooksTests(SimpleTestCase):
             "MetaData": {"LastUpdatedTime": "2021-12-16T12:01:08-08:00"},
         }
 
+        windows = iter(qbo_rate_windows())
+
         def handler(method, url, kwargs):
             query = kwargs["params"].get("query")
             if query and qbo_query_entity(query) == "ExchangeRate":
-                self.assertEqual(query, qbo_expected_query("ExchangeRate"))
+                begin, end = next(windows)
+                self.assertEqual(query, qbo_expected_rate_query(begin, end))
+                self.assertNotIn("ORDERBY", query)
                 return 200, {"QueryResponse": {
                     "ExchangeRate": [EXCHANGE_RATE_ROW, second], "startPosition": 1,
                 }}, None
@@ -1531,46 +1600,58 @@ class QuickBooksTests(SimpleTestCase):
         self.assertEqual(journal.state, "settled")
         self.assertEqual(journal.source_record, "JournalCode")
 
-    def test_unordered_exchange_rate_pages_stage_each_identity_once(self):
-        # Positional pages of an unordered query repeat rows across the boundary.
-        # A page that still has a new identity continues. A page of only rows
-        # already staged finishes ExchangeRate. The cycle then reads the rest.
-        rate_at = next(index for index, (name, _) in enumerate(quickbooks.READS) if name == "ExchangeRate")
-        page_size = 3
+    def test_exchange_windows_use_the_square_bound(self):
+        windows = quickbooks.exchange_windows(NOW)
+        self.assertEqual(windows, qbo_rate_windows())
+        self.assertEqual(quickbooks.RATE_WINDOW_DAYS, square.WINDOW_DAYS)
+        self.assertEqual(quickbooks.RATE_FLOOR, square.HISTORY_FLOOR.date())
+        self.assertEqual(windows[0][1], date(2026, 12, 17))
+        self.assertEqual(windows[0][0], date(2026, 12, 17) - timedelta(days=364))
+        self.assertEqual(windows[-1][0], date(1970, 1, 2))
+        self.assertTrue(all(begin < end for begin, end in windows))
+        self.assertLess(quickbooks.RATE_OFFSET_CAP, 100_000)
 
-        def rate(source, target, day):
+    def test_exchange_rate_windows_stage_each_identity_once(self):
+        """A full page splits the range. A repeated identity is the same row."""
+        rate_at = next(index for index, (name, _) in enumerate(quickbooks.READS) if name == "ExchangeRate")
+        page_size = 2
+        day = date(2026, 12, 16)
+        begin = day - timedelta(days=3)
+        end = day + timedelta(days=1)
+
+        def rate(source, target, on):
             return {
                 "SourceCurrencyCode": source,
                 "TargetCurrencyCode": target,
                 "Rate": 1,
-                "AsOfDate": day,
+                "AsOfDate": on,
                 "domain": "QBO",
                 "sparse": False,
             }
 
-        first = rate("EUR", "INR", "2015-07-07")
-        second = rate("USD", "CAD", "2021-12-16")
-        third = rate("GBP", "USD", "2024-01-01")
-        fourth = rate("USD", "EUR", "2024-06-01")
-        pages = {
-            1: [first, second, third],
-            4: [third, fourth, first],
-            7: [second, first, third],
-        }
-        starts = []
+        rows = [
+            rate("EUR", "INR", "2026-12-16"),
+            rate("USD", "CAD", "2026-12-16"),
+            rate("GBP", "USD", "2026-12-14"),
+            rate("USD", "EUR", "2026-12-14"),
+        ]
+        queries = []
 
         def handler(method, url, kwargs):
             query = kwargs["params"].get("query")
             if query and qbo_query_entity(query) == "ExchangeRate":
-                start = int(query.split("STARTPOSITION ", 1)[1].split(" ", 1)[0])
-                self.assertEqual(query, qbo_expected_query("ExchangeRate", start))
+                window_begin, window_end, start = qbo_rate_bounds(query)
+                self.assertEqual(query, qbo_expected_rate_query(window_begin, window_end, start))
                 self.assertNotIn("ORDERBY", query)
-                starts.append(start)
-                rows = pages.get(start)
-                if rows is None:
-                    self.fail(f"ExchangeRate page {start} was requested after the set repeated")
+                self.assertLess(start, quickbooks.RATE_OFFSET_CAP)
+                queries.append((window_begin, window_end, start))
+                matched = [
+                    row for row in rows
+                    if window_begin.isoformat() <= row["AsOfDate"] < window_end.isoformat()
+                ]
+                page = matched[start - 1:start - 1 + page_size]
                 return 200, {"QueryResponse": {
-                    "ExchangeRate": rows, "startPosition": start, "maxResults": len(rows),
+                    "ExchangeRate": page, "startPosition": start, "maxResults": len(page),
                 }}, None
             if query:
                 entity = qbo_query_entity(query)
@@ -1581,33 +1662,282 @@ class QuickBooksTests(SimpleTestCase):
                 return 200, {"CompanyInfo": {"Id": "info-1"}}, None
             raise AssertionError(url)
 
+        cursor = {
+            "index": rate_at, "start": 1, "sweep": {"customer": ["A"]},
+            "rates": [[begin.isoformat(), end.isoformat(), 1]],
+        }
         with patch.object(quickbooks, "PAGE_SIZE", page_size):
-            outcome, _paused = self._poll(handler, cursor={"index": rate_at, "start": 1})
-        self.assertEqual(starts, [1, 4, 7])
-        self.assertIn("ExchangeRate", quickbooks.SCHEMA_ENTITIES)
+            outcome, _paused = self._poll(handler, cursor=cursor)
+        self.assertEqual(queries[0], (begin, end, 1))
+        self.assertTrue(all(start < quickbooks.RATE_OFFSET_CAP for _, _, start in queries))
+        self.assertIn((day, day + timedelta(days=1), 1), queries)
+        self.assertIn((date(2026, 12, 14), date(2026, 12, 15), 1), queries)
+        self.assertTrue(all(
+            start == 1 or (window_end - window_begin).days == 1
+            for window_begin, window_end, start in queries
+        ))
         self.assertFalse(outcome.failed)
         self.assertFalse(outcome.partial)
         self.assertEqual(outcome.cursor, {"index": 0, "start": 1})
+        self.assertIn("customer", outcome.complete_datasets)
         rates = [record for record in outcome.records if record.dataset == "exchangerate"]
         self.assertEqual(
             [record.source_record for record in rates],
             [
-                "EUR:INR:2015-07-07",
-                "USD:CAD:2021-12-16",
-                "GBP:USD:2024-01-01",
-                "USD:EUR:2024-06-01",
+                "EUR:INR:2026-12-16",
+                "USD:CAD:2026-12-16",
+                "GBP:USD:2026-12-14",
+                "USD:EUR:2026-12-14",
             ],
         )
         self.assertEqual(len(rates), len({record.source_record for record in rates}))
-        self.assertEqual(rates[0].payload["SourceCurrencyCode"], "EUR")
-        self.assertEqual(rates[3].payload["AsOfDate"], "2024-06-01")
-        self.assertEqual(rates[3].payload["Rate"], Decimal("1"))
         self.assertTrue(all(
             record.state == "settled" and record.scope == {"account": "1234"} for record in rates
         ))
+        self.assertFalse(any(record.empty for record in rates))
+
+    def test_an_offset_cap_on_a_wide_window_splits_instead_of_failing(self):
+        rate_at = next(index for index, (name, _) in enumerate(quickbooks.READS) if name == "ExchangeRate")
+        day = date(2026, 12, 16)
+        begin = day - timedelta(days=3)
+        end = day + timedelta(days=1)
+        fault = {"Fault": {"Error": [{
+            "Message": "QueryValidationError",
+            "Detail": "Pagination offset exceeds the maximum allowed limit",
+            "code": "4001",
+        }], "type": "ValidationFault"}}
+
+        def handler(method, url, kwargs):
+            query = kwargs["params"].get("query")
+            if query and qbo_query_entity(query) == "ExchangeRate":
+                window_begin, window_end, start = qbo_rate_bounds(query)
+                self.assertEqual(start, 1)
+                self.assertLess(start, quickbooks.RATE_OFFSET_CAP)
+                if (window_end - window_begin).days > 1:
+                    return 400, fault, None
+                if window_begin == day:
+                    row = {
+                        "SourceCurrencyCode": "EUR", "TargetCurrencyCode": "INR",
+                        "Rate": 1, "AsOfDate": day.isoformat(),
+                    }
+                    return 200, {"QueryResponse": {"ExchangeRate": [row], "startPosition": 1}}, None
+                return 200, {"QueryResponse": {"ExchangeRate": [], "startPosition": 1}}, None
+            if query:
+                entity = qbo_query_entity(query)
+                return 200, {"QueryResponse": {entity: [{"Id": entity}]}}, None
+            if url.endswith("/preferences"):
+                return 200, {"Preferences": {"Id": "pref-1"}}, None
+            if "/companyinfo/" in url:
+                return 200, {"CompanyInfo": {"Id": "info-1"}}, None
+            raise AssertionError(url)
+
+        cursor = {
+            "index": rate_at, "start": 1, "sweep": {},
+            "rates": [[begin.isoformat(), end.isoformat(), 1]],
+        }
+        outcome, _paused = self._poll(handler, cursor=cursor)
+        self.assertFalse(outcome.failed)
+        self.assertFalse(any(
+            record.dataset == "exchangerate" and record.state == "failed" for record in outcome.records
+        ))
+        rates = [record for record in outcome.records if record.dataset == "exchangerate"]
+        self.assertEqual([record.source_record for record in rates], ["EUR:INR:2026-12-16"])
+        self.assertTrue(rates[0].snapshot)
+        self.assertFalse(rates[0].empty)
+
+    def test_a_full_day_stops_before_the_offset_cap(self):
+        rate_at = next(index for index, (name, _) in enumerate(quickbooks.READS) if name == "ExchangeRate")
+        day = date(2026, 12, 16)
+        rows = [
+            {
+                "SourceCurrencyCode": f"C{index}", "TargetCurrencyCode": "EUR",
+                "Rate": 1, "AsOfDate": day.isoformat(),
+            }
+            for index in range(6)
+        ]
+        starts = []
+
+        def handler(method, url, kwargs):
+            query = kwargs["params"].get("query")
+            if query and qbo_query_entity(query) == "ExchangeRate":
+                _begin, _end, start = qbo_rate_bounds(query)
+                self.assertLess(start, 4)
+                starts.append(start)
+                page = rows[start - 1:start - 1 + 2]
+                return 200, {"QueryResponse": {"ExchangeRate": page, "startPosition": start}}, None
+            if query:
+                entity = qbo_query_entity(query)
+                return 200, {"QueryResponse": {entity: [{"Id": entity}]}}, None
+            if url.endswith("/preferences"):
+                return 200, {"Preferences": {"Id": "pref-1"}}, None
+            if "/companyinfo/" in url:
+                return 200, {"CompanyInfo": {"Id": "info-1"}}, None
+            raise AssertionError(url)
+
+        cursor = {
+            "index": rate_at, "start": 1, "sweep": {},
+            "rates": [[day.isoformat(), (day + timedelta(days=1)).isoformat(), 1]],
+        }
+        with patch.object(quickbooks, "PAGE_SIZE", 2), patch.object(quickbooks, "RATE_OFFSET_CAP", 4):
+            outcome, _paused = self._poll(handler, cursor=cursor)
+        self.assertEqual(starts, [1, 3])
+        rates = [record for record in outcome.records if record.dataset == "exchangerate" and record.state == "settled"]
+        self.assertEqual(len(rates), 4)
+        refused = [record for record in outcome.records if record.dataset == "exchangerate" and record.state == "failed"]
+        self.assertEqual(len(refused), 1)
+        self.assertIn("LIST-10418", refused[0].error_class)
+        self.assertIn("pagination offset exceeds", refused[0].error_class)
+        self.assertFalse(refused[0].empty)
+        self.assertFalse(outcome.failed)
         journal = next(record for record in outcome.records if record.dataset == "journalcode")
         self.assertEqual(journal.state, "settled")
-        self.assertEqual(journal.source_record, "JournalCode")
+
+    def test_a_stopped_rate_walk_resumes_the_remaining_window(self):
+        rate_at = next(index for index, (name, _) in enumerate(quickbooks.READS) if name == "ExchangeRate")
+        day = date(2026, 12, 16)
+        older = day - timedelta(days=1)
+        windows = [
+            [day.isoformat(), (day + timedelta(days=1)).isoformat(), 1],
+            [older.isoformat(), day.isoformat(), 1],
+        ]
+        seen = []
+
+        def handler(method, url, kwargs):
+            query = kwargs["params"].get("query")
+            if query and qbo_query_entity(query) == "ExchangeRate":
+                begin, end, start = qbo_rate_bounds(query)
+                self.assertEqual(start, 1)
+                seen.append((begin, end))
+                row = {
+                    "SourceCurrencyCode": "EUR", "TargetCurrencyCode": "INR",
+                    "Rate": 1, "AsOfDate": begin.isoformat(),
+                }
+                return 200, {"QueryResponse": {"ExchangeRate": [row], "startPosition": 1}}, None
+            if query:
+                entity = qbo_query_entity(query)
+                return 200, {"QueryResponse": {entity: [{"Id": entity}]}}, None
+            if url.endswith("/preferences"):
+                return 200, {"Preferences": {"Id": "pref-1"}}, None
+            if "/companyinfo/" in url:
+                return 200, {"CompanyInfo": {"Id": "info-1"}}, None
+            raise AssertionError(url)
+
+        cursor = {
+            "index": rate_at, "start": 1, "sweep": {"customer": ["A"]}, "rates": windows,
+        }
+        with patch.object(quickbooks, "REQUEST_BUDGET", 1):
+            first, _paused = self._poll(handler, cursor=cursor)
+        self.assertTrue(first.partial)
+        self.assertEqual(seen, [(day, day + timedelta(days=1))])
+        self.assertEqual(first.cursor["start"], 1)
+        self.assertEqual(first.cursor["rates"], [windows[1]])
+        self.assertIs(first.cursor["rate_found"], True)
+        self.assertEqual(first.cursor["sweep"]["customer"], ["A"])
+        self.assertNotIn("untrusted", first.cursor)
+        second, _paused = self._poll(handler, cursor=first.cursor)
+        self.assertEqual(seen, [(day, day + timedelta(days=1)), (older, day)])
+        self.assertFalse(second.partial)
+        self.assertFalse(second.failed)
+        self.assertIn("customer", second.complete_datasets)
+        self.assertEqual(second.present_sources["customer"], frozenset({"A"}))
+        rates = [record for record in second.records if record.dataset == "exchangerate"]
+        self.assertEqual([record.source_record for record in rates], [f"EUR:INR:{older.isoformat()}"])
+        self.assertFalse(any(record.empty for record in rates))
+
+    def test_an_old_exchange_rate_offset_restarts_inside_the_cap(self):
+        rate_at = next(index for index, (name, _) in enumerate(quickbooks.READS) if name == "ExchangeRate")
+        starts = []
+
+        def handler(method, url, kwargs):
+            query = kwargs["params"].get("query")
+            if query and qbo_query_entity(query) == "ExchangeRate":
+                begin, end, start = qbo_rate_bounds(query)
+                self.assertEqual(query, qbo_expected_rate_query(begin, end, start))
+                self.assertLess(start, quickbooks.RATE_OFFSET_CAP)
+                starts.append(start)
+                return 200, {"QueryResponse": {"ExchangeRate": [], "startPosition": start}}, None
+            if query:
+                entity = qbo_query_entity(query)
+                return 200, {"QueryResponse": {entity: [{"Id": entity}]}}, None
+            if url.endswith("/preferences"):
+                return 200, {"Preferences": {"Id": "pref-1"}}, None
+            if "/companyinfo/" in url:
+                return 200, {"CompanyInfo": {"Id": "info-1"}}, None
+            raise AssertionError(url)
+
+        outcome, _paused = self._poll(handler, cursor={
+            "index": rate_at, "start": 379001, "sweep": {"customer": ["A"]},
+        })
+        self.assertEqual(starts[0], 1)
+        self.assertEqual(starts, [1] * len(qbo_rate_windows()))
+        self.assertFalse(outcome.failed)
+        self.assertFalse(outcome.partial)
+        self.assertNotIn("untrusted", outcome.cursor)
+        self.assertIn("customer", outcome.complete_datasets)
+        self.assertEqual(outcome.present_sources["customer"], frozenset({"A"}))
+        empty = [record for record in outcome.records if record.dataset == "exchangerate"]
+        self.assertEqual(len(empty), 1)
+        self.assertTrue(empty[0].empty)
+        self.assertEqual(empty[0].payload, {"shape": {"kind": "empty"}})
+        self.assertEqual(empty[0].state, "settled")
+
+    def test_a_rate_walk_that_already_found_rows_does_not_record_an_empty_tail(self):
+        rate_at = next(index for index, (name, _) in enumerate(quickbooks.READS) if name == "ExchangeRate")
+        day = date(2026, 12, 16)
+        outcome, _paused = self._poll(
+            lambda method, url, kwargs: (
+                (200, {"QueryResponse": {"ExchangeRate": [], "startPosition": 1}}, None)
+                if (kwargs["params"].get("query") or "").startswith("SELECT")
+                else (200, {"Preferences": {"Id": "pref-1"}}, None)
+                if url.endswith("/preferences")
+                else (200, {"CompanyInfo": {"Id": "info-1"}}, None)
+            ),
+            cursor={
+                "index": rate_at, "start": 1, "sweep": {},
+                "rate_found": True,
+                "rates": [[day.isoformat(), (day + timedelta(days=1)).isoformat(), 1]],
+            },
+        )
+        self.assertFalse(any(
+            record.dataset == "exchangerate" and (record.empty or record.state == "failed")
+            for record in outcome.records
+        ))
+
+    def test_shape_fault_text_follows_the_response(self):
+        self.assertFalse(quickbooks._shape_fault_text(
+            "pagination offset exceeds the maximum allowed limit; LIST-10418",
+        ))
+        self.assertFalse(quickbooks._shape_fault_text(
+            "QueryValidationError; pagination offset exceeds the maximum allowed limit; 4001",
+        ))
+        self.assertTrue(quickbooks._shape_fault_text(
+            "Invalid query; QueryValidationError: Metadata not found for Entity: FixedAsset; 4001",
+        ))
+        self.assertTrue(quickbooks._shape_fault_text(
+            "available for Intuit Enterprise Suite and Advanced sku with Construction addon; 9347",
+        ))
+        self.assertTrue(quickbooks._shape_fault_text("invalid context declaration: OtherName"))
+        self.assertTrue(quickbooks._shape_fault_text("not in this company"))
+        self.assertFalse(quickbooks._shape_fault_text("QueryValidationError; Class is not available; 4001"))
+        self.assertFalse(quickbooks._shape_fault_text("QueryParserError; unexpected token; 4000"))
+        self.assertFalse(quickbooks._shape_fault_text("HTTP_500"))
+        self.assertTrue(quickbooks._shape_fault_text("Object Not Found; Preferences is not available; 610"))
+        self.assertFalse(quickbooks._shape_fault_text("something 6100 not found"))
+        self.assertIsNone(quickbooks.shape_observation("HTTP_500", None, None))
+        self.assertIsNone(quickbooks.shape_observation(
+            "pagination offset exceeds the maximum allowed limit; LIST-10418", None, None,
+        ))
+        self.assertEqual(quickbooks.shape_observation(None, "empty", None), "empty")
+        self.assertEqual(
+            quickbooks.shape_observation(
+                "Metadata not found for Entity: FixedAsset", None, None,
+            ),
+            "Metadata not found for Entity: FixedAsset",
+        )
+        self.assertEqual(
+            quickbooks.shape_observation(None, "unsupported", "sku"),
+            "sku",
+        )
 
     def test_an_ordered_entity_fails_the_cycle_when_a_later_page_repeats_an_id(self):
         def handler(method, url, kwargs):

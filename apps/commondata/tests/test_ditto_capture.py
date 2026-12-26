@@ -1,4 +1,5 @@
 import json
+import time
 from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -7,7 +8,7 @@ from django.core.management import call_command
 from django.db import connection
 from django.test import TestCase
 
-from apps.commondata.capture_health import set_capture_mode
+from apps.commondata.capture_health import list_capture_health, set_capture_mode
 from apps.commondata.collector.capture import BURN_IN, SHADOW_CAPTURES
 from apps.commondata.collector.pollers import quickbooks
 from apps.commondata.collector.schedule import cycle
@@ -352,3 +353,177 @@ class QuickBooksDittoTests(TestCase):
         self.assertEqual(self.observed("customer", "B"), finished_at)
         self.assertEqual(self.current()[("class", "class-1")]["Name"], "Ops")
         self.assertTrue(all(marker != "tombstone" for marker, _payload in self.tail("invoice", "inv-1")))
+
+
+class QuickBooksShapeTests(TestCase):
+    """Unsupported entities are shape, and a large unchanged set is not staged again.
+
+    The second sweep still requests every entity. A type that was shape and then
+    returns rows is staged on that sweep. Rows past the elision threshold stay
+    in the store already written; one changed row still arrives.
+    """
+
+    RATE_COUNT = 1200
+
+    def setUp(self):
+        self.world = World()
+        self.now = datetime.now(timezone.utc).replace(microsecond=0)
+        call_command("seed_collector_config", org_node_id=self.world.north.pk, verbosity=0)
+        self.sql("""
+            UPDATE collector_integration
+            SET enabled = true, cadence_seconds = 300, cadence_mode = 'manual',
+                settings = %s::jsonb, target_scope = %s::jsonb
+            WHERE integration_key = 'quickbooks'
+        """, (
+            json.dumps({"QBO_REALM_ID": "1234", "QBO_ENVIRONMENT": "sandbox"}),
+            json.dumps({"account": ["1234"]}),
+        ))
+        self.rates = [
+            {
+                "SourceCurrencyCode": "USD", "TargetCurrencyCode": "EUR",
+                "Rate": 1, "AsOfDate": f"d{index:04d}",
+            }
+            for index in range(self.RATE_COUNT)
+        ]
+        self.othername = None
+        self.requested = []
+        self.durations = []
+
+    def sql(self, sql, params=()):
+        with connection.cursor() as cursor:
+            cursor.execute(sql, params)
+            return cursor.fetchall() if cursor.description else None
+
+    def handler(self, method, url, kwargs):
+        query = (kwargs.get("params") or {}).get("query")
+        if query:
+            entity = query.split(" FROM ", 1)[1].split(" ", 1)[0]
+            self.requested.append(entity)
+            start = int(query.split("STARTPOSITION ", 1)[1].split(" ", 1)[0])
+            if entity == "OtherName":
+                if self.othername is None:
+                    return 400, {"Fault": {"Error": [{
+                        "Message": "Invalid query",
+                        "Detail": "QueryValidationError: Metadata not found for Entity: OtherName",
+                        "code": "4001",
+                    }], "type": "ValidationFault"}}, None
+                page = [self.othername] if start == 1 else []
+                return 200, {"QueryResponse": {"OtherName": page, "startPosition": start}}, None
+            if entity == "ExchangeRate":
+                page = self.rates[start - 1:start - 1 + quickbooks.PAGE_SIZE]
+                return 200, {"QueryResponse": {"ExchangeRate": page, "startPosition": start}}, None
+            page = [{"Id": entity}] if start == 1 else []
+            return 200, {"QueryResponse": {entity: page, "startPosition": start}}, None
+        if url.endswith("/companyinfo/1234"):
+            self.requested.append("CompanyInfo")
+            return 200, {"CompanyInfo": {"Id": "info-1", "CompanyName": "Fixture"}}, None
+        if url.endswith("/preferences"):
+            self.requested.append("Preferences")
+            return 200, {"Preferences": {"Id": "pref-1"}}, None
+        raise AssertionError(url)
+
+    def sweep(self):
+        started = time.perf_counter()
+        with patch.object(quickbooks, "access_pair", return_value={
+            "access_token": "fixture-access", "refresh_token": "fixture-refresh",
+        }):
+            self.assertTrue(cycle(
+                connection, now=self.now, registry={"quickbooks": quickbooks},
+                environ={"QBO_CLIENT_ID": "fixture-client", "QBO_CLIENT_SECRET": "fixture-secret"},
+                transport=Transport(self.handler), sleep=lambda _seconds: None, completed=lambda: self.now,
+            ))
+        self.durations.append(time.perf_counter() - started)
+
+    def assert_catalog(self, sweep_index):
+        """One pass over the catalog. ExchangeRate takes a second page."""
+        width = len(quickbooks.SCHEMA_ENTITIES) + 1
+        got = self.requested[sweep_index * width:(sweep_index + 1) * width]
+        body = [name for name in got if name != "ExchangeRate"]
+        expected = [name for name in quickbooks.SCHEMA_ENTITIES if name != "ExchangeRate"]
+        self.assertEqual(body, expected)
+        self.assertEqual(got.count("ExchangeRate"), 2)
+
+    def counts(self):
+        return dict(self.sql("""
+            SELECT endpoint.dataset, count(*)
+            FROM facts_fact fact
+            JOIN facts_endpoint endpoint ON endpoint.id = fact.endpoint_id
+            WHERE endpoint.integration_key = 'quickbooks'
+              AND endpoint.dataset IN ('exchangerate', 'othername', '_empty.othername')
+            GROUP BY endpoint.dataset
+        """))
+
+    def staged_runs(self):
+        return [
+            count for count, in self.sql("""
+                SELECT staged_observations FROM collector_run
+                WHERE integration_key = 'quickbooks' ORDER BY started_at, id
+            """)
+        ]
+
+    def test_shape_recovers_and_a_repeat_sweep_keeps_the_large_set(self):
+        catalog = len(quickbooks.SCHEMA_ENTITIES)
+        self.sweep()
+        self.assert_catalog(0)
+        mode, recorded, reason = self.sql("""
+            SELECT capture_mode, capture_set_at IS NOT NULL, capture_reason
+            FROM collector_integration WHERE integration_key = 'quickbooks'
+        """)[0]
+        self.assertEqual(mode, "shadow")
+        self.assertTrue(recorded)
+        self.assertIn("shadow", reason.lower())
+        self.assertEqual(self.counts(), {"exchangerate": self.RATE_COUNT, "_empty.othername": 1})
+        self.assertEqual(self.staged_runs(), [catalog - 2 + self.RATE_COUNT])
+
+        self.now += timedelta(seconds=301)
+        self.othername = {"Id": "on-1", "DisplayName": "Pat"}
+        self.sweep()
+        second = self.now
+        self.assert_catalog(1)
+        self.assertEqual(self.counts(), {
+            "exchangerate": self.RATE_COUNT, "othername": 1, "_empty.othername": 1,
+        })
+        stored_name = self.sql("""
+            SELECT fact.payload->>'DisplayName'
+            FROM facts_fact fact
+            JOIN facts_endpoint endpoint ON endpoint.id = fact.endpoint_id
+            WHERE endpoint.integration_key = 'quickbooks' AND endpoint.dataset = 'othername'
+        """)
+        self.assertEqual(stored_name, [("Pat",)])
+        touched = self.sql("""
+            SELECT fact.staged_at
+            FROM facts_fact fact
+            JOIN facts_endpoint endpoint ON endpoint.latest_settled_fact_id = fact.id
+            WHERE endpoint.integration_key = 'quickbooks' AND endpoint.dataset = 'exchangerate'
+        """)[0][0]
+        # The keeper polls on the due mark, which can be a second before the ask.
+        self.assertGreaterEqual(touched, second - timedelta(seconds=2))
+        self.assertLessEqual(touched, second)
+        failures, success = self.sql("""
+            SELECT consecutive_failures, last_success_at
+            FROM collector_state WHERE integration_key = 'quickbooks'
+        """)[0]
+        self.assertEqual(failures, 0)
+        self.assertGreaterEqual(success, second - timedelta(seconds=2))
+        self.assertLessEqual(success, second)
+        self.assertEqual(self.staged_runs(), [catalog - 2 + self.RATE_COUNT, catalog - 1])
+        with patch("apps.commondata.capture_health.utcnow", return_value=second):
+            row = next(item for item in list_capture_health() if item["key"] == "quickbooks")
+        self.assertEqual(row["dataset_issues"], [])
+        self.assertEqual(row["badges"][0]["value"], "Connected")
+        self.assertNotIn("No switch recorded yet", row["provenance"])
+
+        self.rates[0]["Rate"] = 2
+        self.now += timedelta(seconds=301)
+        self.sweep()
+        self.assertEqual(self.counts()["exchangerate"], self.RATE_COUNT + 1)
+        self.assertEqual(self.staged_runs(), [catalog - 2 + self.RATE_COUNT, catalog - 1, catalog])
+        changed = self.sql("""
+            SELECT count(*) FROM facts_fact fact
+            JOIN facts_endpoint endpoint ON endpoint.id = fact.endpoint_id
+            WHERE endpoint.integration_key = 'quickbooks' AND endpoint.dataset = 'exchangerate'
+              AND fact.payload->>'Rate' = '2'
+        """)
+        self.assertEqual(changed, [(1,)])
+        self.assertEqual(len(self.durations), 3)
+        self.assertLess(max(self.durations), 30, self.durations)

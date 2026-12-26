@@ -1039,6 +1039,8 @@ def _bound_poll(ctx, poll_connection):
     }
     if row["key"] == "quickbooks":
         kwargs["connection"] = poll_connection
+        kwargs["org_node_id"] = row["org_node_id"]
+        kwargs["rbac_domain"] = row["rbac_domain"]
     if row["key"] == "analytics":
         kwargs["allow_legacy_path"] = False
     poll = ctx["poller"].poll
@@ -1098,6 +1100,21 @@ def _close_poll(ctx, outcome, exc, finished):
                     )
                 else:
                     staged = 0
+                # Rows left unchanged were not inserted. Freshness is any settled fact
+                # inside the cadence window, so the current fact of that dataset moves.
+                refreshed = getattr(outcome, "refreshed_datasets", ())
+                if not failed and refreshed:
+                    cursor.execute("""
+                        UPDATE public.facts_fact AS fact
+                        SET staged_at = %s
+                        FROM public.facts_endpoint AS endpoint
+                        WHERE fact.id = endpoint.latest_settled_fact_id
+                          AND endpoint.integration_key = %s
+                          AND endpoint.dataset = ANY(%s)
+                          AND endpoint.org_node_id = %s
+                          AND endpoint.rbac_domain = %s
+                          AND fact.state = 'settled'
+                    """, (now, key, list(refreshed), row["org_node_id"], row["rbac_domain"]))
                 _finish_cursor(
                     cursor, row, run_id, now,
                     outcome="failed" if failed else "settled",

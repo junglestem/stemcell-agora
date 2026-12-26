@@ -846,6 +846,10 @@ class QuickBooksTests(SimpleTestCase):
         self.assertEqual(quickbooks.SCHEMA_ENTITIES, INTUIT_OBJECTS)
         self.assertEqual(len(INTUIT_OBJECTS), 68)
         self.assertEqual(quickbooks.DATASETS, tuple(name.lower() for name in INTUIT_OBJECTS))
+        self.assertEqual(set(quickbooks.EMPTY_MARKERS), set(quickbooks.DATASETS))
+        self.assertTrue(all(
+            marker == f"_empty.{name}" for name, marker in quickbooks.EMPTY_MARKERS.items()
+        ))
         self.assertEqual(len(quickbooks.DATASETS), len(set(quickbooks.DATASETS)))
         self.assertTrue(all(name.isalpha() and name.islower() and len(name) <= 40 for name in quickbooks.DATASETS))
         self.assertEqual(tuple(name for name, _ in quickbooks.READS), INTUIT_OBJECTS)
@@ -1163,20 +1167,20 @@ class QuickBooksTests(SimpleTestCase):
         outcome, _paused = self._poll(handler)
         self.assertFalse(outcome.failed)
         self.assertIsNone(outcome.error_class)
-        refused = {
-            record.dataset: record for record in outcome.records if record.state == "failed"
-        }
-        self.assertEqual(set(refused), {"othername", "preferences"})
-        self.assertEqual(
-            refused["othername"].error_class,
-            "QueryValidationError; invalid context declaration: OtherName; 4001",
-        )
-        self.assertEqual(
-            refused["preferences"].error_class,
-            "Object Not Found; Preferences is not available; 610",
-        )
-        self.assertTrue(all(record.scope == {"account": "1234"} for record in refused.values()))
-        self.assertIsNone(refused["othername"].payload)
+        shaped = {record.dataset: record for record in outcome.records if record.empty}
+        self.assertEqual(set(shaped), {"othername", "preferences"})
+        self.assertEqual(shaped["othername"].state, "settled")
+        self.assertEqual(shaped["othername"].payload, {"shape": {
+            "kind": "unsupported",
+            "fault": "QueryValidationError; invalid context declaration: OtherName; 4001",
+        }})
+        self.assertEqual(shaped["preferences"].payload, {"shape": {
+            "kind": "unsupported",
+            "fault": "Object Not Found; Preferences is not available; 610",
+        }})
+        self.assertTrue(all(record.scope == {"account": "1234"} for record in shaped.values()))
+        self.assertTrue(all(not record.snapshot for record in shaped.values()))
+        self.assertFalse(any(record.state == "failed" for record in outcome.records))
         invoice = next(record for record in outcome.records if record.dataset == "invoice")
         self.assertEqual(invoice.state, "settled")
         self.assertEqual(invoice.payload["Id"], "Invoice")
@@ -1237,6 +1241,93 @@ class QuickBooksTests(SimpleTestCase):
         )
         self.assertTrue(all(record.snapshot for record in second.records if record.dataset == "invoice"))
         self.assertTrue(any(record.dataset == "class" and record.state == "failed" for record in second.records))
+
+    def test_unsupported_and_empty_are_shape_and_the_next_sweep_stages_rows(self):
+        """A realm without the data is shape. The next response that has rows is staged.
+
+        Fault 4001 that only says the entity is not available stays a failed read:
+        that phrase is not evidence the type is absent. A parser fault stays one too.
+        Both sweeps still request every catalog entity.
+        """
+        phase = {"rows": False}
+        requested = []
+
+        def fault(message, detail, code):
+            return 400, {"Fault": {"Error": [{
+                "Message": message, "Detail": detail, "code": code,
+            }], "type": "ValidationFault"}}, None
+
+        def handler(method, url, kwargs):
+            query = kwargs["params"].get("query")
+            if query:
+                entity = qbo_query_entity(query)
+                requested.append(entity)
+                if not phase["rows"] and entity == "ChangeOrder":
+                    return fault(
+                        "Invalid query",
+                        "available for Intuit Enterprise Suite and Advanced sku with Construction addon",
+                        "9347",
+                    )
+                if not phase["rows"] and entity == "FixedAsset":
+                    return fault(
+                        "Invalid query",
+                        "QueryValidationError: Metadata not found for Entity: FixedAsset",
+                        "4001",
+                    )
+                if not phase["rows"] and entity == "SalesRep":
+                    return fault("QueryValidationError", "not in this company", "4001")
+                if not phase["rows"] and entity == "SalesOrder":
+                    return 200, {"QueryResponse": {"SalesOrder": [], "startPosition": 1}}, None
+                if not phase["rows"] and entity == "Invoice":
+                    return fault("QueryParserError", "unexpected token", "4000")
+                if entity == "ExchangeRate":
+                    return 200, {"QueryResponse": {"ExchangeRate": [EXCHANGE_RATE_ROW]}}, None
+                row_id = {
+                    "ChangeOrder": "co-1", "FixedAsset": "fa-1", "SalesRep": "rep-1",
+                    "SalesOrder": "so-1", "Invoice": "inv-1",
+                }.get(entity, entity)
+                return 200, {"QueryResponse": {entity: [{"Id": row_id}]}}, None
+            if url.endswith("/preferences"):
+                requested.append("Preferences")
+                return 200, {"Preferences": {"Id": "pref-1"}}, None
+            if "/companyinfo/" in url:
+                requested.append("CompanyInfo")
+                return 200, {"CompanyInfo": {"Id": "info-1"}}, None
+            raise AssertionError(url)
+
+        first, _paused = self._poll(handler)
+        self.assertFalse(first.failed)
+        self.assertFalse(first.partial)
+        shaped = {record.dataset: record for record in first.records if record.empty}
+        self.assertEqual(set(shaped), {"changeorder", "fixedasset", "salesrep", "salesorder"})
+        self.assertEqual(shaped["changeorder"].payload["shape"]["kind"], "unsupported")
+        self.assertIn("9347", shaped["changeorder"].payload["shape"]["fault"])
+        self.assertIn("metadata not found", shaped["fixedasset"].payload["shape"]["fault"].lower())
+        self.assertIn("not in this company", shaped["salesrep"].payload["shape"]["fault"].lower())
+        self.assertEqual(shaped["salesorder"].payload, {"shape": {"kind": "empty"}})
+        self.assertTrue(all(record.state == "settled" and not record.snapshot for record in shaped.values()))
+        failed = [record for record in first.records if record.state == "failed"]
+        self.assertEqual([record.dataset for record in failed], ["invoice"])
+        self.assertEqual(failed[0].error_class, "QueryParserError; unexpected token; 4000")
+        self.assertIsNone(failed[0].payload)
+        self.assertFalse(failed[0].empty)
+        self.assertEqual(requested, list(INTUIT_OBJECTS))
+
+        phase["rows"] = True
+        second, _paused = self._poll(handler)
+        self.assertEqual(requested, list(INTUIT_OBJECTS) * 2)
+        self.assertFalse(any(record.empty or record.state == "failed" for record in second.records))
+        staged = {
+            record.dataset: record for record in second.records
+            if record.dataset in {"changeorder", "fixedasset", "salesrep", "salesorder", "invoice"}
+        }
+        self.assertEqual(staged["changeorder"].source_record, "co-1")
+        self.assertEqual(staged["fixedasset"].source_record, "fa-1")
+        self.assertEqual(staged["salesrep"].source_record, "rep-1")
+        self.assertEqual(staged["salesorder"].source_record, "so-1")
+        self.assertEqual(staged["invoice"].source_record, "inv-1")
+        self.assertTrue(all(record.snapshot and record.state == "settled" for record in staged.values()))
+        self.assertEqual(second.refreshed_datasets, frozenset())
 
     def test_authentication_and_throttle_fail_the_cycle(self):
         def denied(method, url, kwargs):

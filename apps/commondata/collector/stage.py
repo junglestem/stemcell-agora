@@ -60,10 +60,13 @@ class Outcome:
     ``complete_datasets`` explicitly names authoritative enumerations, including empty ones.
     ``present_sources`` holds ids enumerated on earlier polls of that same sweep, so the
     poll that finishes it does not treat those rows as absent.
+    ``refreshed_datasets`` names datasets whose unchanged rows were left in place. Settlement
+    touches their current fact so freshness advances without a new history row.
     """
 
     def __init__(self, records=None, cursor=None, failed=False, error_class=None, secrets=None,
-                 resume_after=None, rate_limit=None, complete_datasets=(), partial=False, present_sources=None):
+                 resume_after=None, rate_limit=None, complete_datasets=(), partial=False, present_sources=None,
+                 refreshed_datasets=()):
         self.records = list(records or [])
         self.cursor = cursor
         self.failed = failed
@@ -78,6 +81,7 @@ class Outcome:
             str(dataset): frozenset(str(source) for source in sources)
             for dataset, sources in (present_sources or {}).items()
         }
+        self.refreshed_datasets = frozenset(str(dataset) for dataset in (refreshed_datasets or ()))
 
 
 def stage_records(cursor, integration, records, now, *, complete=True, complete_datasets=(), present_sources=None):

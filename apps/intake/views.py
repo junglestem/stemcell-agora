@@ -280,7 +280,7 @@ def julia(request):
             response = JsonResponse({"ok": False}, status=429)
             response["Retry-After"] = str(exc.retry_after or settings.INTAKE_JULIA_WINDOW)
             return shield(response, noindex=True)
-        return shield(JsonResponse({"ok": False, "error": "intake_failed"}, status=exc.status), noindex=True)
+        return shield(JsonResponse({"ok": False, "error": exc.message}, status=exc.status), noindex=True)
     # The token stays in the email. This body is what Julia reads back on the call.
     return shield(JsonResponse({"ok": True, "emailed": True, "duplicate": not created}), noindex=True)
 

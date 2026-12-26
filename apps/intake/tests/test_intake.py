@@ -495,7 +495,8 @@ class IntakeHttpTests(TestCase):
 
         invalid = post({"message": {"toolCallList": [{"function": {**function, "arguments": {}}}]}})
         self.assertEqual(invalid.status_code, 400)
-        self.assertEqual(invalid.json(), {"ok": False, "error": "intake_failed"})
+        self.assertEqual(invalid.json(), {"ok": False, "error": "Enter the contact's email address."})
+        self.assertEqual(ClientRecord.objects.count(), 4)
 
     @override_settings(INTAKE_JULIA_SECRET="julia-test-secret")
     def test_phone_follows_the_contact_field_on_every_door(self):

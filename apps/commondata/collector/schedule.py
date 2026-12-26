@@ -1039,6 +1039,8 @@ def _bound_poll(ctx, poll_connection):
     }
     if row["key"] == "quickbooks":
         kwargs["connection"] = poll_connection
+        kwargs["org_node_id"] = row["org_node_id"]
+        kwargs["rbac_domain"] = row["rbac_domain"]
     if row["key"] == "analytics":
         kwargs["allow_legacy_path"] = False
     poll = ctx["poller"].poll
@@ -1098,6 +1100,45 @@ def _close_poll(ctx, outcome, exc, finished):
                     )
                 else:
                     staged = 0
+                # Rows left unchanged were not inserted. Health treats any settled
+                # fact inside the cadence window as fresh, so the latest fact's
+                # staged_at moves. Ask reads the current view, which prefers
+                # facts_record_current.last_staged_at, the column the ditto
+                # trigger writes when a row is re-verified. Elided rows never
+                # insert, so that column moves here, and only for rows compared
+                # and left in place. last_seen stays, so the observation and
+                # its payload are not rewritten.
+                refreshed = getattr(outcome, "refreshed_datasets", ())
+                if not failed and refreshed:
+                    cursor.execute("""
+                        UPDATE public.facts_fact AS fact
+                        SET staged_at = %s
+                        FROM public.facts_endpoint AS endpoint
+                        WHERE fact.id = endpoint.latest_settled_fact_id
+                          AND endpoint.integration_key = %s
+                          AND endpoint.dataset = ANY(%s)
+                          AND endpoint.org_node_id = %s
+                          AND endpoint.rbac_domain = %s
+                          AND fact.state = 'settled'
+                    """, (now, key, list(refreshed), row["org_node_id"], row["rbac_domain"]))
+                    for dataset, sources in getattr(outcome, "refreshed_sources", {}).items():
+                        if dataset not in refreshed or not sources:
+                            continue
+                        cursor.execute("""
+                            UPDATE public.facts_record_current AS current
+                            SET last_staged_at = %s
+                            FROM public.facts_endpoint AS endpoint
+                            WHERE current.endpoint_id = endpoint.id
+                              AND endpoint.integration_key = %s
+                              AND endpoint.dataset = %s
+                              AND endpoint.org_node_id = %s
+                              AND endpoint.rbac_domain = %s
+                              AND current.source_record = ANY(%s)
+                              AND (current.last_staged_at IS NULL OR current.last_staged_at < %s)
+                        """, (
+                            now, key, dataset, row["org_node_id"], row["rbac_domain"],
+                            list(sources), now,
+                        ))
                 _finish_cursor(
                     cursor, row, run_id, now,
                     outcome="failed" if failed else "settled",

@@ -7,14 +7,32 @@ inactive rows. ExchangeRate has no Id; a row is the currency pair and AsOfDate.
 A wrapper row also has no top-level Id. Its identity is the Id of the one nested
 object, namespaced by that object's key. CompanyInfo and Preferences are the
 singleton class and are read from their dedicated endpoints. A production host
-is refused before any request. A type the API rejects, and a row that yields no
-identity, are recorded as a failed row and the cycle continues. Authentication,
-throttle, and transport failures still fail the cycle, as do a duplicate id on an
-ordered type and a conflicting realm. ExchangeRate has no stable sort. A later page
-repeats rows already staged; that repeat is the same identity, and a page that adds
-none finishes the type. A response longer than the page is that type's catalog:
-every row is staged and the type is finished, because the next page would be
-the same rows. Every row is bound to the realm in the request URL.
+is refused before any request. Every type is attempted every sweep. There is no
+skip list: a later realm that returns rows for a type that was empty or
+unsupported stages those rows on that sweep.
+
+A type the realm does not contain is the shape of the stored data, not a failed
+read. The evidence is the response, recorded on the settled empty fact:
+an HTTP 200 with no rows; ValidationFault 4001 whose text says the entity
+metadata was not found, the context is invalid, or the entity is not in this
+company; fault 9347 (the SKU does not include the type); fault 610 or HTTP 404
+for a missing singleton. Any other rejection of a type that did answer — a
+parser or property fault, a row with no identity — is a failed row, and the
+cycle continues. Authentication, throttle, and transport failures still fail
+the cycle, as do a duplicate id on an ordered type and a conflicting realm.
+
+A large unchanged set is not copied again. The first pages are held, and once
+an entity has more unchanged rows than ``ELIDE_UNCHANGED_AFTER`` those rows stay
+in the store already written. Settlement then advances
+``facts_record_current.last_staged_at`` for those source records, the same
+column a ditto fact would have written, and the latest fact's ``staged_at`` so
+Health still sees a fact inside the cadence window. A smaller set still stages,
+so capture can ditto it. A changed row always stages.
+ExchangeRate has no stable sort. A later page repeats rows already staged; that
+repeat is the same identity, and a page that adds none finishes the type. A
+response longer than the page is that type's catalog: every row is staged and
+the type is finished, because the next page would be the same rows. Every row
+is bound to the realm in the request URL.
 
 ``ALL_STATUS_ENTITIES`` are the stable lists: one upstream id, including inactive
 rows. Those rows opt into capture. A transaction, an exchange-rate observation,
@@ -23,12 +41,14 @@ every page has been read. A request-budget stop keeps the ids already seen and
 does not retire anything; the poll that finishes the sweep does, and it still
 counts the ids from the earlier pages.
 """
+import json
 import re
 from decimal import Decimal
 
 from apps.commondata.collector.errors import NotConfigured, PollError
 from apps.commondata.collector.http import status_error
-from apps.commondata.collector.stage import Outcome, Record
+from apps.commondata.collector.project import guard
+from apps.commondata.collector.stage import Outcome, Record, empty_dataset
 
 from .common import setting
 from .qbo_auth import access_pair
@@ -120,6 +140,22 @@ READ_PATHS = {
 }
 READS = tuple((name, "read" if name in READ_PATHS else "query") for name in SCHEMA_ENTITIES)
 DATASETS = tuple(name.lower() for name in SCHEMA_ENTITIES)
+# Health reads the marker beside the dataset. A settled fact here is shape: the
+# query was answered and this realm has no rows, or the fault below says the
+# type is not part of this company. It is not a dataset failure.
+EMPTY_MARKERS = {name: empty_dataset(name) for name in DATASETS}
+# One page of unchanged rows still stages, so a modest catalog can ditto.
+# More than that, on one entity, is the production ExchangeRate case: copying
+# it again on every cadence is the settlement that fails the sweep. The rows
+# already stored stay. Their current-pointer freshness is what Ask reads.
+ELIDE_UNCHANGED_AFTER = 1000
+# 4001 texts that mean "this entity is not in this company", not "the query
+# against a served entity was malformed". Matched on the fault text each sweep.
+_SHAPE_4001 = (
+    "metadata not found",
+    "invalid context declaration",
+    "not in this company",
+)
 # Account.Name is sortable. Account.Id is filterable only, and #318 ordered Account by Name.
 # Ordering Account by Id is a query Intuit can reject, which would settle as a failed fact.
 SORT_FIELD = {"Account": "Name"}
@@ -166,14 +202,19 @@ _AUTH_FAULTS = {
 
 
 class _EntityRefused(Exception):
-    """This type is not readable. The cycle keeps the other types."""
+    """This type did not return rows. The cycle keeps the other types.
 
-    def __init__(self, error_class):
+    ``shape`` is a realm that has no such data. ``shape`` false is a failed read.
+    """
+
+    def __init__(self, error_class, *, shape=False):
         super().__init__(error_class)
         self.error_class = error_class
+        self.shape = shape
 
 
-def poll(credentials, settings, *, now, timeout, state_cursor, http, sleep=None, prober=None, connection=None):
+def poll(credentials, settings, *, now, timeout, state_cursor, http, sleep=None, prober=None, connection=None,
+         org_node_id=None, rbac_domain=None):
     realm = setting(settings, "QBO_REALM_ID")
     if not realm:
         raise NotConfigured()
@@ -194,6 +235,9 @@ def poll(credentials, settings, *, now, timeout, state_cursor, http, sleep=None,
     seen = set(open_ids)
     made = 0
     position = 0
+    elided = {}
+    refreshed = set()
+    refreshed_sources = {}
     pause = sleep or _pause
     for entity, kind in READS:
         if position < resume_index:
@@ -203,9 +247,20 @@ def poll(credentials, settings, *, now, timeout, state_cursor, http, sleep=None,
         if position != resume_index:
             seen = set()
             open_ids = []
+        pending_same = []
+        eliding = False
+        returned = 0
+        entity_start = page_start
         while True:
             if made >= REQUEST_BUDGET:
-                return _stopped(records, position, page_start, sweep, open_ids, secrets, trusted)
+                # Under the threshold these rows are still staged. Past it they were
+                # dropped on purpose, and their ids are already on the open list.
+                if not eliding:
+                    records.extend(pending_same)
+                return _stopped(
+                    records, position, page_start, sweep, open_ids, secrets, trusted,
+                    refreshed, refreshed_sources,
+                )
             if made:
                 pause(PACE_SECONDS)
             try:
@@ -216,17 +271,41 @@ def poll(credentials, settings, *, now, timeout, state_cursor, http, sleep=None,
                 page, page_start, done = _query_page(
                     http, host, headers, entity, realm, page_start, seen,
                 )
-                records.extend(page)
                 made += 1
+                returned += len(page)
                 if entity in ALL_STATUS_ENTITIES:
                     open_ids.extend(record.source_record for record in page)
+                changed, same = _split_known(
+                    connection, org_node_id, rbac_domain, entity, page, secrets,
+                )
+                records.extend(changed)
+                if eliding:
+                    _note_unchanged(elided, refreshed, refreshed_sources, entity, same)
+                else:
+                    pending_same.extend(same)
+                    if len(pending_same) > ELIDE_UNCHANGED_AFTER:
+                        eliding = True
+                        _note_unchanged(elided, refreshed, refreshed_sources, entity, pending_same)
+                        pending_same = []
                 if done:
+                    if not eliding:
+                        records.extend(pending_same)
+                    # A resumed page can add nothing because the earlier pages already
+                    # held the rows. That is the end of the list, not an empty catalog.
+                    carried = open_ids
                     if entity in ALL_STATUS_ENTITIES:
                         sweep[entity.lower()] = open_ids
                         open_ids = []
+                    if returned == 0 and not carried and entity_start == 1:
+                        records.append(_shape(entity, realm, {"kind": "empty"}))
                     break
             except _EntityRefused as refused:
-                records.append(_refused(entity, realm, refused.error_class))
+                if refused.shape:
+                    records.append(_shape(
+                        entity, realm, {"kind": "unsupported", "fault": refused.error_class},
+                    ))
+                else:
+                    records.append(_refused(entity, realm, refused.error_class))
                 made += 1
                 # A fault is not an enumeration. Drop the pages already seen.
                 open_ids = []
@@ -235,7 +314,8 @@ def poll(credentials, settings, *, now, timeout, state_cursor, http, sleep=None,
         position += 1
     return _finished(
         records, secrets, trusted=trusted, sweep=sweep, prior_sweep=prior_sweep,
-        prior_open=prior_open, resume_index=resume_index,
+        prior_open=prior_open, resume_index=resume_index, elided=elided,
+        refreshed=refreshed, refreshed_sources=refreshed_sources,
     )
 
 
@@ -290,7 +370,7 @@ def _sweep_ok(sweep):
     return all(key in allowed and _ids_ok(ids) for key, ids in sweep.items())
 
 
-def _stopped(records, index, start, sweep, open_ids, secrets, trusted):
+def _stopped(records, index, start, sweep, open_ids, secrets, trusted, refreshed, refreshed_sources):
     """The budget closed the sweep early. Nothing read so far may retire a pointer."""
     if not trusted:
         cursor = {"index": index, "start": start, "untrusted": True}
@@ -298,19 +378,35 @@ def _stopped(records, index, start, sweep, open_ids, secrets, trusted):
         cursor = {"index": index, "start": start, "sweep": {key: list(ids) for key, ids in sweep.items()}}
         if open_ids:
             cursor["open"] = list(open_ids)
-    return Outcome(records, cursor=cursor, secrets=secrets, partial=True)
+    return Outcome(
+        records, cursor=cursor, secrets=secrets, partial=True, refreshed_datasets=refreshed,
+        refreshed_sources=refreshed_sources,
+    )
 
 
-def _finished(records, secrets, *, trusted, sweep, prior_sweep, prior_open, resume_index):
-    """The sweep walked every type. Lists finished on an earlier poll still count as present."""
+def _finished(records, secrets, *, trusted, sweep, prior_sweep, prior_open, resume_index, elided, refreshed, refreshed_sources):
+    """The sweep walked every type. Lists finished on an earlier poll still count as present.
+
+    Rows left in the store because they were unchanged are not in ``records``.
+    Their ids stay on the finished list, so a later retirement still sees them.
+    """
     if not trusted:
-        return Outcome(records, cursor={"index": 0, "start": 1}, secrets=secrets, partial=True)
+        return Outcome(
+            records, cursor={"index": 0, "start": 1}, secrets=secrets, partial=True,
+            refreshed_datasets=refreshed, refreshed_sources=refreshed_sources,
+        )
     present = {key: list(ids) for key, ids in prior_sweep.items()}
     if prior_open:
         present[READS[resume_index][0].lower()] = list(prior_open)
+    for dataset in elided:
+        if dataset in sweep:
+            have = set(present.get(dataset, ()))
+            have.update(sweep[dataset])
+            present[dataset] = have
     return Outcome(
         records, cursor={"index": 0, "start": 1}, secrets=secrets,
-        complete_datasets=tuple(sweep), present_sources=present,
+        complete_datasets=tuple(sweep), present_sources=present, refreshed_datasets=refreshed,
+        refreshed_sources=refreshed_sources,
     )
 
 
@@ -453,11 +549,14 @@ def _read(http, host, headers, entity, realm):
 
 
 def _interpret(response, *, missing_is_refusal=False):
-    """A validation fault or a missing singleton is one type. Auth and server faults stop the cycle."""
+    """A validation fault or a missing singleton is one type. Auth and server faults stop the cycle.
+
+    Some of those per-type faults are the shape of this realm, not a failed read.
+    ``_refuse`` records which. The cycle still continues either way.
+    """
     status = response.status_code
     if status == 404 and missing_is_refusal:
-        fault = _fault(_maybe_json(response))
-        raise _EntityRefused(_fault_class(fault) if fault else "HTTP_404")
+        raise _refuse(_fault(_maybe_json(response)), missing=True)
     if status in (401, 403):
         fault = _fault(_maybe_json(response))
         if fault is not None and _is_auth(fault):
@@ -471,13 +570,13 @@ def _interpret(response, *, missing_is_refusal=False):
         if _is_auth(fault):
             raise PollError(_fault_class(fault))
         if _fault_type(fault).lower() == "validationfault":
-            raise _EntityRefused(_fault_class(fault))
+            raise _refuse(fault)
         raise PollError(_fault_class(fault))
     if status == 400:
         fault = _fault(_maybe_json(response))
         if fault is not None and _is_auth(fault):
             raise PollError(_fault_class(fault))
-        raise _EntityRefused(_fault_class(fault) if fault else "HTTP_400")
+        raise _refuse(fault)
     raise status_error(response)
 
 
@@ -535,6 +634,126 @@ def _refused(entity, realm, error_class):
         entity.lower(), str(realm), state="failed", error_class=error_class,
         scope={"account": str(realm)},
     )
+
+
+def _refuse(fault, *, missing=False):
+    """One type rejected. Shape when the fault says this realm has no such data."""
+    if fault is None:
+        error_class = "HTTP_404" if missing else "HTTP_400"
+    else:
+        error_class = _fault_class(fault)
+    return _EntityRefused(error_class, shape=_is_shape(fault, missing=missing))
+
+
+def _is_shape(fault, *, missing=False):
+    """True when this response is the stored shape, not a failed read.
+
+    Evidence, matched on the fault from this response:
+    a missing singleton with no fault body (HTTP 404);
+    fault 9347, the SKU does not include the type;
+    fault 610 whose text says the singleton was not found or is not available;
+    fault 4001 whose text says the entity metadata was not found, the context
+    declaration is invalid, or the entity is not in this company.
+    A 4001 that only says "not available", and any other parser or property
+    fault, stays a failed read.
+    """
+    if fault is None:
+        return missing
+    code = _fault_code(fault)
+    text = _fault_class(fault).lower()
+    if code == "9347":
+        return True
+    if code == "610" and ("not found" in text or "not available" in text):
+        return True
+    if code == "4001" and any(phrase in text for phrase in _SHAPE_4001):
+        return True
+    return False
+
+
+def _fault_code(fault):
+    errors = fault.get("Error", fault.get("error"))
+    if isinstance(errors, dict):
+        errors = [errors]
+    if not isinstance(errors, list):
+        return ""
+    for error in errors:
+        if not isinstance(error, dict):
+            continue
+        code = error.get("code")
+        if code not in (None, ""):
+            return str(code).strip()
+    return ""
+
+
+def _shape(entity, realm, evidence):
+    """Settled empty evidence. The next sweep that returns rows stages those rows."""
+    return Record(
+        entity.lower(), str(realm), {"shape": evidence},
+        scope={"account": str(realm)}, empty=True,
+    )
+
+
+def _note_unchanged(elided, refreshed, sources, entity, records):
+    """Rows compared and left in place. Their ids are the freshness write.
+
+    A status list also keeps the ids so the poll that finishes the sweep still
+    presents them. ExchangeRate is not one of those lists; its ids are not
+    stored on the cursor.
+    """
+    if not records:
+        return
+    dataset = entity.lower()
+    refreshed.add(dataset)
+    sources.setdefault(dataset, set()).update(record.source_record for record in records)
+    _remember_same(elided, entity, records)
+
+
+def _remember_same(elided, entity, records):
+    """Ids a finished list must still present, because those rows were not re-staged."""
+    if entity not in ALL_STATUS_ENTITIES:
+        return
+    elided.setdefault(entity.lower(), set()).update(record.source_record for record in records)
+
+
+def _split_known(connection, org_node_id, rbac_domain, entity, records, secrets):
+    """Rows whose guarded payload already matches the stored fact, and the rest.
+
+    No connection, no org, or an empty page: everything is new. The comparison
+    is this response against the fact already stored. It is not an entity list.
+    """
+    if connection is None or org_node_id is None or not records:
+        return list(records), []
+    dataset = entity.lower()
+    ids = [record.source_record for record in records]
+    with connection.cursor() as cursor:
+        cursor.execute("""
+            SELECT c.source_record, f.payload::text
+            FROM public.facts_record_current c
+            JOIN public.facts_fact f ON f.id = c.fact_id
+            JOIN public.facts_endpoint e ON e.id = c.endpoint_id
+            WHERE e.integration_key = 'quickbooks'
+              AND e.dataset = %s
+              AND e.org_node_id = %s
+              AND e.rbac_domain = %s
+              AND c.source_record = ANY(%s)
+        """, (dataset, org_node_id, rbac_domain, ids))
+        stored = {source: payload for source, payload in cursor.fetchall()}
+    changed, same = [], []
+    for record in records:
+        text = stored.get(record.source_record)
+        if text is not None and _same_payload(text, record.payload, secrets):
+            same.append(record)
+        else:
+            changed.append(record)
+    return changed, same
+
+
+def _same_payload(stored_text, fresh, secrets):
+    try:
+        stored = json.loads(stored_text)
+    except (TypeError, ValueError):
+        return False
+    return guard(fresh if fresh is not None else {}, secrets) == stored
 
 
 def _url(host, realm, path):

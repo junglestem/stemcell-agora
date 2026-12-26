@@ -378,15 +378,20 @@ class QuickBooksShapeTests(TestCase):
             json.dumps({"QBO_REALM_ID": "1234", "QBO_ENVIRONMENT": "sandbox"}),
             json.dumps({"account": ["1234"]}),
         ))
+        # One day inside the newest window. A full page of that day is what
+        # pages forward; every wider page splits instead of raising the offset.
+        self.rate_day = self.now.astimezone(timezone.utc).date().isoformat()
         self.rates = [
             {
-                "SourceCurrencyCode": "USD", "TargetCurrencyCode": "EUR",
-                "Rate": 1, "AsOfDate": f"d{index:04d}",
+                "SourceCurrencyCode": f"C{index:04d}", "TargetCurrencyCode": "EUR",
+                "Rate": 1, "AsOfDate": self.rate_day,
             }
             for index in range(self.RATE_COUNT)
         ]
         self.othername = None
         self.requested = []
+        self.spans = []
+        self.rate_starts = []
         self.durations = []
 
     def sql(self, sql, params=()):
@@ -410,7 +415,12 @@ class QuickBooksShapeTests(TestCase):
                 page = [self.othername] if start == 1 else []
                 return 200, {"QueryResponse": {"OtherName": page, "startPosition": start}}, None
             if entity == "ExchangeRate":
-                page = self.rates[start - 1:start - 1 + quickbooks.PAGE_SIZE]
+                begin = query.split("AsOfDate >= '", 1)[1].split("'", 1)[0]
+                end = query.split("AsOfDate < '", 1)[1].split("'", 1)[0]
+                self.assertLess(start, quickbooks.RATE_OFFSET_CAP)
+                self.rate_starts.append(start)
+                matched = [row for row in self.rates if begin <= row["AsOfDate"] < end]
+                page = matched[start - 1:start - 1 + quickbooks.PAGE_SIZE]
                 return 200, {"QueryResponse": {"ExchangeRate": page, "startPosition": start}}, None
             page = [{"Id": entity}] if start == 1 else []
             return 200, {"QueryResponse": {entity: page, "startPosition": start}}, None
@@ -424,6 +434,7 @@ class QuickBooksShapeTests(TestCase):
 
     def sweep(self):
         started = time.perf_counter()
+        before = len(self.requested)
         with patch.object(quickbooks, "access_pair", return_value={
             "access_token": "fixture-access", "refresh_token": "fixture-refresh",
         }):
@@ -432,16 +443,16 @@ class QuickBooksShapeTests(TestCase):
                 environ={"QBO_CLIENT_ID": "fixture-client", "QBO_CLIENT_SECRET": "fixture-secret"},
                 transport=Transport(self.handler), sleep=lambda _seconds: None, completed=lambda: self.now,
             ))
+        self.spans.append(self.requested[before:])
         self.durations.append(time.perf_counter() - started)
 
     def assert_catalog(self, sweep_index):
-        """One pass over the catalog. ExchangeRate takes a second page."""
-        width = len(quickbooks.SCHEMA_ENTITIES) + 1
-        got = self.requested[sweep_index * width:(sweep_index + 1) * width]
+        """One pass over the catalog. ExchangeRate is a window walk, not one offset."""
+        got = self.spans[sweep_index]
         body = [name for name in got if name != "ExchangeRate"]
         expected = [name for name in quickbooks.SCHEMA_ENTITIES if name != "ExchangeRate"]
         self.assertEqual(body, expected)
-        self.assertEqual(got.count("ExchangeRate"), 2)
+        self.assertGreaterEqual(got.count("ExchangeRate"), 2)
 
     def counts(self):
         return dict(self.sql("""
@@ -541,3 +552,6 @@ class QuickBooksShapeTests(TestCase):
         self.assertEqual(changed, [(1,)])
         self.assertEqual(len(self.durations), 3)
         self.assertLess(max(self.durations), 30, self.durations)
+        self.assertTrue(self.rate_starts)
+        self.assertTrue(any(start > 1 for start in self.rate_starts))
+        self.assertTrue(all(start < quickbooks.RATE_OFFSET_CAP for start in self.rate_starts))

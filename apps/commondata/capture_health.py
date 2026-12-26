@@ -327,10 +327,14 @@ def dataset_health(cursor, keys, *, now=None):
         LEFT JOIN public.facts_endpoint AS e ON e.integration_key = i.integration_key
             AND e.dataset = wanted.dataset AND e.org_node_id = i.org_node_id AND e.rbac_domain = i.rbac_domain
         LEFT JOIN LATERAL (
+            -- facts_fact_latest_cycle is (endpoint_id, staged_at DESC, state).
+            -- state ASC is the tie-break: failed sorts before settled when a poll
+            -- stamps one staged_at. LIMIT 1 has to follow that index. Sorting the
+            -- endpoint's history exceeds the web statement timeout (#474).
             SELECT staged_at, state, error_class
             FROM public.facts_fact
             WHERE e.id IS NOT NULL AND endpoint_id = e.id
-            ORDER BY staged_at DESC, state
+            ORDER BY staged_at DESC, state ASC
             LIMIT 1
         ) AS latest ON true
     """, (list(keys), list(datasets), list(cutoffs)))

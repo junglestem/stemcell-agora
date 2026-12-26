@@ -60,13 +60,16 @@ class Outcome:
     ``complete_datasets`` explicitly names authoritative enumerations, including empty ones.
     ``present_sources`` holds ids enumerated on earlier polls of that same sweep, so the
     poll that finishes it does not treat those rows as absent.
-    ``refreshed_datasets`` names datasets whose unchanged rows were left in place. Settlement
-    touches their current fact so freshness advances without a new history row.
+    ``refreshed_datasets`` names datasets whose unchanged rows were left in place.
+    ``refreshed_sources`` is those source records. Settlement moves the latest fact's
+    ``staged_at`` so Health, which reads ``facts_fact``, stays inside the cadence window,
+    and moves ``facts_record_current.last_staged_at`` for those records. That is the column
+    the ditto trigger writes, and the one the current view prefers. No history row is inserted.
     """
 
     def __init__(self, records=None, cursor=None, failed=False, error_class=None, secrets=None,
                  resume_after=None, rate_limit=None, complete_datasets=(), partial=False, present_sources=None,
-                 refreshed_datasets=()):
+                 refreshed_datasets=(), refreshed_sources=None):
         self.records = list(records or [])
         self.cursor = cursor
         self.failed = failed
@@ -82,6 +85,11 @@ class Outcome:
             for dataset, sources in (present_sources or {}).items()
         }
         self.refreshed_datasets = frozenset(str(dataset) for dataset in (refreshed_datasets or ()))
+        self.refreshed_sources = {
+            str(dataset): frozenset(str(source) for source in sources)
+            for dataset, sources in (refreshed_sources or {}).items()
+            if sources
+        }
 
 
 def stage_records(cursor, integration, records, now, *, complete=True, complete_datasets=(), present_sources=None):

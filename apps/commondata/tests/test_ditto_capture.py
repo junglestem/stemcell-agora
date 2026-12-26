@@ -461,6 +461,22 @@ class QuickBooksShapeTests(TestCase):
             """)
         ]
 
+    def verification(self, dataset):
+        """The timestamp Ask uses: max staged_at on the current facts view.
+
+        That column is ``COALESCE(facts_record_current.last_staged_at, facts_fact.staged_at)``.
+        Reading ``facts_fact`` directly is the proxy that stays fresh when the pointer does not.
+        """
+        self.sql(
+            "SELECT set_config('app.fact_grants', %s, true)",
+            (json.dumps({"finance": {"read": [str(self.world.north.pk)]}}),),
+        )
+        return self.sql("""
+            SELECT count(*), min(staged_at), max(staged_at), max(observed_at)
+            FROM v_shared_current_facts
+            WHERE integration_key = 'quickbooks' AND dataset = %s
+        """, (dataset,))[0]
+
     def test_shape_recovers_and_a_repeat_sweep_keeps_the_large_set(self):
         catalog = len(quickbooks.SCHEMA_ENTITIES)
         self.sweep()
@@ -474,6 +490,7 @@ class QuickBooksShapeTests(TestCase):
         self.assertIn("shadow", reason.lower())
         self.assertEqual(self.counts(), {"exchangerate": self.RATE_COUNT, "_empty.othername": 1})
         self.assertEqual(self.staged_runs(), [catalog - 2 + self.RATE_COUNT])
+        opened = self.now
 
         self.now += timedelta(seconds=301)
         self.othername = {"Id": "on-1", "DisplayName": "Pat"}
@@ -490,15 +507,12 @@ class QuickBooksShapeTests(TestCase):
             WHERE endpoint.integration_key = 'quickbooks' AND endpoint.dataset = 'othername'
         """)
         self.assertEqual(stored_name, [("Pat",)])
-        touched = self.sql("""
-            SELECT fact.staged_at
-            FROM facts_fact fact
-            JOIN facts_endpoint endpoint ON endpoint.latest_settled_fact_id = fact.id
-            WHERE endpoint.integration_key = 'quickbooks' AND endpoint.dataset = 'exchangerate'
-        """)[0][0]
+        rows, oldest, newest, observed = self.verification("exchangerate")
         # The keeper polls on the due mark, which can be a second before the ask.
-        self.assertGreaterEqual(touched, second - timedelta(seconds=2))
-        self.assertLessEqual(touched, second)
+        self.assertEqual(rows, self.RATE_COUNT)
+        self.assertGreaterEqual(oldest, second - timedelta(seconds=2))
+        self.assertLessEqual(newest, second)
+        self.assertLessEqual(observed, opened)
         failures, success = self.sql("""
             SELECT consecutive_failures, last_success_at
             FROM collector_state WHERE integration_key = 'quickbooks'

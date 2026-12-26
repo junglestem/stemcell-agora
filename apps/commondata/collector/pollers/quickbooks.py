@@ -23,8 +23,11 @@ the cycle, as do a duplicate id on an ordered type and a conflicting realm.
 
 A large unchanged set is not copied again. The first pages are held, and once
 an entity has more unchanged rows than ``ELIDE_UNCHANGED_AFTER`` those rows stay
-in the store already written. The dataset's freshness is touched instead. A
-smaller set still stages, so capture can ditto it. A changed row always stages.
+in the store already written. Settlement then advances
+``facts_record_current.last_staged_at`` for those source records, the same
+column a ditto fact would have written, and the latest fact's ``staged_at`` so
+Health still sees a fact inside the cadence window. A smaller set still stages,
+so capture can ditto it. A changed row always stages.
 ExchangeRate has no stable sort. A later page repeats rows already staged; that
 repeat is the same identity, and a page that adds none finishes the type. A
 response longer than the page is that type's catalog: every row is staged and
@@ -144,7 +147,7 @@ EMPTY_MARKERS = {name: empty_dataset(name) for name in DATASETS}
 # One page of unchanged rows still stages, so a modest catalog can ditto.
 # More than that, on one entity, is the production ExchangeRate case: copying
 # it again on every cadence is the settlement that fails the sweep. The rows
-# already stored stay, and the dataset is marked fresh.
+# already stored stay. Their current-pointer freshness is what Ask reads.
 ELIDE_UNCHANGED_AFTER = 1000
 # 4001 texts that mean "this entity is not in this company", not "the query
 # against a served entity was malformed". Matched on the fault text each sweep.
@@ -234,6 +237,7 @@ def poll(credentials, settings, *, now, timeout, state_cursor, http, sleep=None,
     position = 0
     elided = {}
     refreshed = set()
+    refreshed_sources = {}
     pause = sleep or _pause
     for entity, kind in READS:
         if position < resume_index:
@@ -254,7 +258,8 @@ def poll(credentials, settings, *, now, timeout, state_cursor, http, sleep=None,
                 if not eliding:
                     records.extend(pending_same)
                 return _stopped(
-                    records, position, page_start, sweep, open_ids, secrets, trusted, refreshed,
+                    records, position, page_start, sweep, open_ids, secrets, trusted,
+                    refreshed, refreshed_sources,
                 )
             if made:
                 pause(PACE_SECONDS)
@@ -275,15 +280,12 @@ def poll(credentials, settings, *, now, timeout, state_cursor, http, sleep=None,
                 )
                 records.extend(changed)
                 if eliding:
-                    _remember_same(elided, entity, same)
-                    if same:
-                        refreshed.add(entity.lower())
+                    _note_unchanged(elided, refreshed, refreshed_sources, entity, same)
                 else:
                     pending_same.extend(same)
                     if len(pending_same) > ELIDE_UNCHANGED_AFTER:
                         eliding = True
-                        _remember_same(elided, entity, pending_same)
-                        refreshed.add(entity.lower())
+                        _note_unchanged(elided, refreshed, refreshed_sources, entity, pending_same)
                         pending_same = []
                 if done:
                     if not eliding:
@@ -312,7 +314,8 @@ def poll(credentials, settings, *, now, timeout, state_cursor, http, sleep=None,
         position += 1
     return _finished(
         records, secrets, trusted=trusted, sweep=sweep, prior_sweep=prior_sweep,
-        prior_open=prior_open, resume_index=resume_index, elided=elided, refreshed=refreshed,
+        prior_open=prior_open, resume_index=resume_index, elided=elided,
+        refreshed=refreshed, refreshed_sources=refreshed_sources,
     )
 
 
@@ -367,7 +370,7 @@ def _sweep_ok(sweep):
     return all(key in allowed and _ids_ok(ids) for key, ids in sweep.items())
 
 
-def _stopped(records, index, start, sweep, open_ids, secrets, trusted, refreshed):
+def _stopped(records, index, start, sweep, open_ids, secrets, trusted, refreshed, refreshed_sources):
     """The budget closed the sweep early. Nothing read so far may retire a pointer."""
     if not trusted:
         cursor = {"index": index, "start": start, "untrusted": True}
@@ -377,10 +380,11 @@ def _stopped(records, index, start, sweep, open_ids, secrets, trusted, refreshed
             cursor["open"] = list(open_ids)
     return Outcome(
         records, cursor=cursor, secrets=secrets, partial=True, refreshed_datasets=refreshed,
+        refreshed_sources=refreshed_sources,
     )
 
 
-def _finished(records, secrets, *, trusted, sweep, prior_sweep, prior_open, resume_index, elided, refreshed):
+def _finished(records, secrets, *, trusted, sweep, prior_sweep, prior_open, resume_index, elided, refreshed, refreshed_sources):
     """The sweep walked every type. Lists finished on an earlier poll still count as present.
 
     Rows left in the store because they were unchanged are not in ``records``.
@@ -389,7 +393,7 @@ def _finished(records, secrets, *, trusted, sweep, prior_sweep, prior_open, resu
     if not trusted:
         return Outcome(
             records, cursor={"index": 0, "start": 1}, secrets=secrets, partial=True,
-            refreshed_datasets=refreshed,
+            refreshed_datasets=refreshed, refreshed_sources=refreshed_sources,
         )
     present = {key: list(ids) for key, ids in prior_sweep.items()}
     if prior_open:
@@ -402,6 +406,7 @@ def _finished(records, secrets, *, trusted, sweep, prior_sweep, prior_open, resu
     return Outcome(
         records, cursor={"index": 0, "start": 1}, secrets=secrets,
         complete_datasets=tuple(sweep), present_sources=present, refreshed_datasets=refreshed,
+        refreshed_sources=refreshed_sources,
     )
 
 
@@ -686,6 +691,21 @@ def _shape(entity, realm, evidence):
         entity.lower(), str(realm), {"shape": evidence},
         scope={"account": str(realm)}, empty=True,
     )
+
+
+def _note_unchanged(elided, refreshed, sources, entity, records):
+    """Rows compared and left in place. Their ids are the freshness write.
+
+    A status list also keeps the ids so the poll that finishes the sweep still
+    presents them. ExchangeRate is not one of those lists; its ids are not
+    stored on the cursor.
+    """
+    if not records:
+        return
+    dataset = entity.lower()
+    refreshed.add(dataset)
+    sources.setdefault(dataset, set()).update(record.source_record for record in records)
+    _remember_same(elided, entity, records)
 
 
 def _remember_same(elided, entity, records):

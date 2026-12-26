@@ -4,7 +4,7 @@ render.yaml runs Gunicorn with its default access log on stdout. That format rec
 request line, so every visit and every HTMX poll would otherwise write a working
 `/s/<token>/` or `/client-intake/r/<token>/` link. A failed request is logged the same way
 (the access line, and the error line when the worker raises). The token is the credential:
-the log must not keep it. `issued=<token>` on the first page is the same secret.
+the log must not keep it. A request that still carries `issued=<token>` is the same secret.
 """
 import logging
 import re

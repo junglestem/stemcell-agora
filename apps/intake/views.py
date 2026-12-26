@@ -24,6 +24,8 @@ from . import services
 
 PAGE_SIZE = 25
 SAVE_NOTICE = "We have your data. This form stays open."
+_ISSUED = "intake_issued"
+_LANDING = "/client-intake/"
 _FRAGMENTS = {
     "intake-status": "intake/_status.html",
     "intake-contact": "intake/_contact.html",
@@ -126,12 +128,19 @@ def _mutation(request, token, run):
     return _respond(request, record, notice=notice, focus=focus, redirect=True)
 
 
+def _issued_record(request):
+    """Record id for this browser only. The resume token stays off the address."""
+    record = services.open_issued(request.session.get(_ISSUED))
+    if record is None and _ISSUED in request.session:
+        request.session.pop(_ISSUED, None)
+    return record
+
+
 @require_http_methods(["GET"])
 def landing(request):
-    if "issued" in request.GET:
-        record = services.open_record(request.GET.get("issued", ""))
-        if record is None:
-            return unavailable(request)
+    # A query string is not a credential. Refresh of the issued page is this GET.
+    record = _issued_record(request)
+    if record is not None:
         response = render(request, "intake/landing.html", {
             "issued": services.resume_url(record.token),
             "resume_path": services.resume_path(record.token),
@@ -159,7 +168,8 @@ def start(request):
         if exc.retry_after:
             response["Retry-After"] = str(exc.retry_after)
         return shield(response, noindex=False)
-    return shield(SeeOther(f"/client-intake/?issued={record.token}"), noindex=True)
+    request.session[_ISSUED] = str(record.pk)
+    return shield(SeeOther(_LANDING), noindex=True)
 
 
 @require_GET

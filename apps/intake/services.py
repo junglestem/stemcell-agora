@@ -78,7 +78,9 @@ def enforce(scope: str, raw_key: str, maximum: int, window: int) -> None:
         settings.SECRET_KEY.encode(), f"intake:{scope}:{raw_key}".encode(), hashlib.sha256,
     ).hexdigest()
     now = timezone.now()
-    with transaction.atomic():
+    # The web process leaves `default` as a dummy engine. Bind the transaction to the
+    # write alias, as locations and the outbox drain do, or the router rejects the insert.
+    with transaction.atomic(using=settings.AGORA_DB_ALIAS):
         RateHit.objects.create(scope=scope, key_hash=digest, at=now)
         count = RateHit.objects.filter(
             scope=scope, key_hash=digest, at__gte=now - timedelta(seconds=window),
@@ -95,6 +97,16 @@ def open_record(token: str) -> ClientRecord | None:
     return ClientRecord.objects.filter(token=token, archived_at__isnull=True).first()
 
 
+def open_issued(record_id) -> ClientRecord | None:
+    """The browser that just started a form, by record id. Not a resume credential."""
+    if not record_id:
+        return None
+    try:
+        return ClientRecord.objects.filter(pk=record_id, archived_at__isnull=True).first()
+    except (ValidationError, ValueError, TypeError):
+        return None
+
+
 def get_record(record_id) -> ClientRecord | None:
     return ClientRecord.objects.filter(pk=record_id).first()
 
@@ -108,7 +120,7 @@ def create_self_serve(start_key: str) -> tuple[ClientRecord, bool]:
     for _ in range(5):
         token = secrets.token_urlsafe(32)
         try:
-            with transaction.atomic():
+            with transaction.atomic(using=settings.AGORA_DB_ALIAS):
                 return ClientRecord.objects.create(
                     source=ClientRecord.SELF_SERVE, start_key=start_key, token=token,
                 ), True
@@ -126,7 +138,7 @@ def create_owner() -> ClientRecord:
     for _ in range(5):
         token = secrets.token_urlsafe(32)
         try:
-            with transaction.atomic():
+            with transaction.atomic(using=settings.AGORA_DB_ALIAS):
                 return ClientRecord.objects.create(source=ClientRecord.OWNER, token=token)
         except IntegrityError:
             if ClientRecord.objects.filter(token=token).exists():
@@ -151,7 +163,7 @@ def create_julia(*, call_id: str, email: str, name: str = "", organization: str 
     for _ in range(5):
         token = secrets.token_urlsafe(32)
         try:
-            with transaction.atomic():
+            with transaction.atomic(using=settings.AGORA_DB_ALIAS):
                 record = ClientRecord.objects.create(
                     organization_name=organization, contact_name=name, contact_email=email,
                     source=ClientRecord.JULIA, vapi_call_id=call_id, token=token,
@@ -490,7 +502,7 @@ def _mutate(record_id, revision, mutation_id, apply) -> ClientRecord:
     mutation_id = (mutation_id or "").strip()
     if mutation_id and not _MUTATION_RE.fullmatch(mutation_id):
         raise IntakeError("That request is not valid.", 400)
-    with transaction.atomic():
+    with transaction.atomic(using=settings.AGORA_DB_ALIAS):
         try:
             record = ClientRecord.objects.select_for_update().get(pk=record_id)
         except (ClientRecord.DoesNotExist, ValidationError, ValueError):

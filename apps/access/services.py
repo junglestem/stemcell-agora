@@ -775,6 +775,16 @@ def restore_sole_tenant(*, slug: str = "", owner_email: str = "") -> RestoreRepo
 
 DEPARTMENT_TIERS = cat.DEPARTMENT_TIERS
 
+# The five departments seeded for every tenant by commondata migration 0013.
+# Client intake is pre-tenant, so it cannot read public.tenant_department.
+BUILTIN_DEPARTMENTS = (
+    ("finance", "Finance"),
+    ("operations", "Operations"),
+    ("customer_service", "Customer Service"),
+    ("human_resources", "Human Resources"),
+    ("sales_marketing", "Sales & Marketing"),
+)
+
 
 def departments(tenant):
     with connections[settings.AGORA_DB_ALIAS].cursor() as cursor:

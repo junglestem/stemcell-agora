@@ -1,0 +1,26 @@
+{% extends "core/base.html" %}
+{% load static %}
+{% block title %}Client intake{% endblock %}
+{% block head %}
+{% if noindex %}<meta name="robots" content="noindex, nofollow">{% endif %}
+{% if issued %}<script src="{% static 'intake/form.js' %}" defer></script>{% endif %}
+{% endblock %}
+{% block content %}
+<h1>Client intake</h1>
+<p>Tell jungleSTEM which systems you want in Analytics, which departments they belong to, and the questions you want each system to answer. You can leave and come back. The form stays open.</p>
+{% if issued %}
+<p>This save and resume link is the way back to the form. Copy it and keep it.</p>
+{% include "intake/_copy.html" with url=issued only %}
+<form method="get" action="{{ resume_path }}">
+  <button class="primary" type="submit">CONTINUE</button>
+</form>
+{% else %}
+<p>Start a form and you will get a private save and resume link. The link is the only way back.</p>
+{% if error %}{% include "core/callout.html" with tone="negative" body=error live="alert" only %}{% endif %}
+<form method="post" action="{% url 'intake:start' %}">
+  {% csrf_token %}
+  <input type="hidden" name="start_key" value="{{ start_key }}">
+  <button class="primary" type="submit">Start</button>
+</form>
+{% endif %}
+{% endblock %}

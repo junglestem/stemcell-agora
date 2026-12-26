@@ -1,0 +1,1 @@
+{% for item in progress %}<span class="badge {% if item.state == "in_progress" %}ok{% else %}off{% endif %}">{{ item.label }} {{ item.state_label }}</span> {% endfor %}

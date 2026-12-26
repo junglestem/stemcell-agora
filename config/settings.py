@@ -94,6 +94,9 @@ INSTALLED_APPS = [
     "apps.rules",
     "apps.notifications",
     "apps.console",
+    # Client intake is jungleSTEM's own deployment. Client stacks use config.client_settings,
+    # which drops this app. It is a literal entry here, not a flag (ARCH-12).
+    "apps.intake",
     # The engine tier (engines E2, #86): present only when listed. A kernel-only stack omits it and runs unchanged.
     "apps.workflow",
     # Canopy (Phase C): twin registry and control drafts.
@@ -275,6 +278,19 @@ OIDC_CLIENTS_FILE = os.environ.get("OIDC_CLIENTS_FILE", "")  # TOML declaring th
 # The feedback export (#362): the read-only machine endpoint the daily sweep pulls (`GET /feedback/export`).
 # Closed (401) unless this bearer token is set. A session does not authorize it. Env/vault only (`render.yaml` `sync: false` on agora-web).
 FEEDBACK_EXPORT_TOKEN = os.environ.get("FEEDBACK_EXPORT_TOKEN", "").strip()
+
+# Client intake (#482). The Julia bearer closes POST /client-intake/julia/ when unset.
+# The contact URL is an optional http(s) "Talk to us" href; empty omits the link.
+# Rates are read at request time. Env/vault only (`render.yaml` `sync: false` on agora-web).
+INTAKE_JULIA_SECRET = _secret("INTAKE_JULIA_SECRET").strip()
+INTAKE_CONTACT_URL = os.environ.get("INTAKE_CONTACT_URL", "").strip()
+INTAKE_CREATE_MAX = int(os.environ.get("INTAKE_CREATE_MAX", "30"))
+INTAKE_CREATE_WINDOW = int(os.environ.get("INTAKE_CREATE_WINDOW", "3600"))
+INTAKE_MUTATION_MAX = int(os.environ.get("INTAKE_MUTATION_MAX", "300"))
+INTAKE_MUTATION_WINDOW = int(os.environ.get("INTAKE_MUTATION_WINDOW", "600"))
+INTAKE_RECORD_MAX = int(os.environ.get("INTAKE_RECORD_MAX", "600"))
+INTAKE_JULIA_MAX = int(os.environ.get("INTAKE_JULIA_MAX", "60"))
+INTAKE_JULIA_WINDOW = int(os.environ.get("INTAKE_JULIA_WINDOW", "3600"))
 
 # DOT's swappable models, pinned to its own (not swapped): its migrations read these names.
 OAUTH2_PROVIDER_APPLICATION_MODEL = "oauth2_provider.Application"

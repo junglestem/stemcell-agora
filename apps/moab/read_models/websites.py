@@ -196,6 +196,6 @@ def _project(entity, scope, dataset):
 def register():
     integrations.register(integrations.Integration(
         key=KEY, display_name="Websites", domain="devops", schema=SCHEMA, read=read,
-        sample=SAMPLE, can_read=readable,
+        sample=SAMPLE, can_read=readable, self_serve=True,
         description="Whether each watched website is up, how fast it answers, and where in its stack a problem is.",
     ))

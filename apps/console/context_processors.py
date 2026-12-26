@@ -1,3 +1,4 @@
+from django.apps import apps as django_apps
 from django.conf import settings
 from django.urls import reverse
 
@@ -163,6 +164,8 @@ def shell(request):
     if tier == "tenant_owner":
         configure.append(link("Integrations", "console:partner_integrations"))
         configure.append(link("Models", "console:composer_models"))
+        if django_apps.is_installed("apps.intake"):
+            configure.append(link("Client intakes", "intake:admin_list"))
     if configure:
         primary.append(group("Configure", configure, "configure"))
 

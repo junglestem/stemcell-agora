@@ -1,0 +1,3 @@
+<div id="intake-status" role="status" hx-swap-oob="outerHTML">{% include "intake/_status_body.html" %}</div>
+<div id="intake-progress" hx-swap-oob="innerHTML">{% include "intake/_progress.html" %}</div>
+<input id="intake-revision" name="revision" type="hidden" value="{{ revision }}" hx-swap-oob="true">

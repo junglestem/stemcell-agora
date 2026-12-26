@@ -1,0 +1,18 @@
+<fieldset id="intake-departments">
+  <legend>Departments</legend>
+  {% if fragment %}{% include "intake/_oob.html" %}{% endif %}
+  <p class="muted">These departments tie each system to the way the company is organized.</p>
+  {% for item in builtins %}
+  <label class="shell-checkbox"> <input type="checkbox" name="department" value="{{ item.code }}"{% if item.checked %} checked{% endif %} hx-post="{% url 'intake:field' token %}" hx-trigger="change" hx-target="#intake-departments" hx-swap="outerHTML" hx-include="#intake-form" hx-vals='js:{field: "department", department_code: "{{ item.code }}", checked: this.checked ? "1" : "0"}'{% if focus == "department-"|add:item.code %} data-intake-focus{% endif %}> {{ item.name }}</label>
+  {% endfor %}
+  {% for row in custom_departments %}
+  <div class="row">
+    <span>{{ row.name }}</span>
+    <button type="button" data-mutate hx-post="{% url 'intake:remove' token %}" hx-target="#intake-departments" hx-swap="outerHTML" hx-include="#intake-form" hx-disabled-elt="this" hx-vals='{"kind": "department", "id": "{{ row.id }}"}' aria-label="REMOVE {{ row.name }}"{% if focus == "department-row-"|add:row.id %} data-intake-focus{% endif %}>REMOVE</button>
+  </div>
+  {% endfor %}
+  <div class="row">
+    <label>Department name <input name="department_name" value="{{ department_name }}" maxlength="80" autocomplete="off"></label>
+    <button type="button" data-mutate hx-post="{% url 'intake:add' token %}" hx-target="#intake-departments" hx-swap="outerHTML" hx-include="#intake-form" hx-disabled-elt="this" hx-vals='{"kind": "department"}'{% if focus == "add-department" %} data-intake-focus{% endif %}>Add Department</button>
+  </div>
+</fieldset>

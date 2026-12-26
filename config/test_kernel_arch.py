@@ -180,7 +180,8 @@ class PolicyPathTests(SimpleTestCase):
         Withdrawing an answer vote keeps the row, with an empty vote, so the export still has the trail.
         Audited dashboard template deletions remove either the entire template or a single revision after the original.
         The owner can remove the one generated logo theme and its saved logo file; those rows are not identity records.
-        A logo with no usable color drops that theme and keeps the file."""
+        A logo with no usable color drops that theme and keeps the file.
+        Intake removes expired rate-limit hits and withdrawn department, integration, and question selections."""
         sanctioned = {
             "apps/core/services.py": 3,
             "apps/core/throttle.py": 2,
@@ -190,6 +191,7 @@ class PolicyPathTests(SimpleTestCase):
             "apps/units/services.py": 1,
             "apps/tenancy/services.py": 1,
             "apps/canopy/services.py": 1,
+            "apps/intake/services.py": 8,
             "apps/moab/boards/services.py": 2,
             "apps/moab/documents/services.py": 1,
             "apps/moab/document_views.py": 1,

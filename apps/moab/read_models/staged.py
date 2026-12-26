@@ -188,6 +188,9 @@ def _surfaces():
 
 
 SURFACES = _surfaces()
+# Canopy and device connectors are not choices on the public intake form. Proxmox stays offered:
+# it is an analytics/infrastructure adapter, not a device connector.
+DEVICE_CONNECTORS = frozenset({"homeassistant", "unifi_home", "nodered"})
 DOMAINS = {"analytics": "sales_marketing", "plaid": "finance", "quickbooks": "finance", "square": "finance"}
 SCHEMA_NOTES = {
     "github": (
@@ -404,4 +407,5 @@ def register():
             key=key, display_name=name, domain=DOMAINS.get(key, "devops"),
             description=f"Staged {name} data", schema=schema,
             read=partial(_read, key), can_read=partial(_readable, key),
+            self_serve=key not in DEVICE_CONNECTORS,
         ))

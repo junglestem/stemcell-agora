@@ -1,0 +1,758 @@
+"""Client intake records.
+
+The integration list is `apps.moab.services.intake_catalog` (a projection of
+`apps.moab.integrations.catalog`). The five department choices are
+`apps.access.services.BUILTIN_DEPARTMENTS`. Nothing here enables a collector
+or stores a credential.
+"""
+from __future__ import annotations
+
+import hashlib
+import hmac
+import re
+import secrets
+from datetime import timedelta
+from urllib.parse import urlparse
+
+from django.conf import settings
+from django.core.exceptions import ValidationError
+from django.core.validators import validate_email
+from django.db import IntegrityError, transaction
+from django.utils import timezone
+
+from apps.access.services import BUILTIN_DEPARTMENTS
+from apps.moab.services import intake_catalog
+from apps.outbox.services import enqueue
+
+from .models import ClientRecord, DepartmentChoice, IntegrationChoice, MutationReceipt, Question, RateHit
+
+TOKEN_RE = re.compile(r"^[A-Za-z0-9_-]{43}$")
+_MUTATION_RE = re.compile(r"[A-Za-z0-9_-]{1,80}")
+_CODE_RE = re.compile(r"^[a-z0-9_]{1,32}$")
+_QKEY = re.compile(r"^q_([0-9a-f-]{36})_(prompt|desired)$")
+_DEVICE = ("sensor", "device", "twin", "camera", "plc", "mqtt", "modbus", "home assistant", "unifi")
+
+ORG_MAX = 200
+NAME_MAX = 200
+EMAIL_MAX = 254
+WRITE_IN_MAX = 80
+QUESTION_MAX = 500
+DESIRED_MAX = 4000
+DEPT_NAME_MAX = 80
+MAX_QUESTIONS = 10
+MAX_WRITE_INS = 25
+MAX_CUSTOM_DEPARTMENTS = 25
+SNAPSHOT = "intake_snapshot"
+PROVENANCE = {"authored_by": "client", "placement": None}
+_PROGRESS = {"not_started": "Not started", "in_progress": "In progress"}
+
+
+class IntakeError(Exception):
+    def __init__(self, message, status=400, retry_after=None):
+        super().__init__(message)
+        self.message = message
+        self.status = status
+        self.retry_after = retry_after
+
+
+def resume_url(token: str) -> str:
+    """Absolute link from the deployment origin. Not the request host."""
+    return f"{settings.AGORA_ISSUER.rstrip('/')}/client-intake/r/{token}/"
+
+
+def resume_path(token: str) -> str:
+    return f"/client-intake/r/{token}/"
+
+
+def contact_url() -> str:
+    raw = (getattr(settings, "INTAKE_CONTACT_URL", "") or "").strip()
+    parsed = urlparse(raw)
+    if parsed.scheme in {"http", "https"} and parsed.netloc:
+        return raw
+    return ""
+
+
+def enforce(scope: str, raw_key: str, maximum: int, window: int) -> None:
+    """Record the attempt, then reject when this window is already over the limit."""
+    digest = hmac.new(
+        settings.SECRET_KEY.encode(), f"intake:{scope}:{raw_key}".encode(), hashlib.sha256,
+    ).hexdigest()
+    now = timezone.now()
+    # The web process leaves `default` as a dummy engine. Bind the transaction to the
+    # write alias, as locations and the outbox drain do, or the router rejects the insert.
+    with transaction.atomic(using=settings.AGORA_DB_ALIAS):
+        RateHit.objects.create(scope=scope, key_hash=digest, at=now)
+        count = RateHit.objects.filter(
+            scope=scope, key_hash=digest, at__gte=now - timedelta(seconds=window),
+        ).count()
+        RateHit.objects.filter(at__lt=now - timedelta(seconds=window * 4)).delete()
+    if count > maximum:
+        raise IntakeError("Too many requests. Wait and try again.", 429, retry_after=window)
+
+
+def open_record(token: str) -> ClientRecord | None:
+    """Exact token lookup. Archived and unknown tokens are both missing."""
+    if not TOKEN_RE.fullmatch(token or ""):
+        return None
+    return ClientRecord.objects.filter(token=token, archived_at__isnull=True).first()
+
+
+def open_issued(record_id) -> ClientRecord | None:
+    """The browser that just started a form, by record id. Not a resume credential."""
+    if not record_id:
+        return None
+    try:
+        return ClientRecord.objects.filter(pk=record_id, archived_at__isnull=True).first()
+    except (ValidationError, ValueError, TypeError):
+        return None
+
+
+def get_record(record_id) -> ClientRecord | None:
+    return ClientRecord.objects.filter(pk=record_id).first()
+
+
+def create_self_serve(start_key: str) -> tuple[ClientRecord, bool]:
+    if not re.fullmatch(r"[A-Za-z0-9_-]{16,64}", start_key or ""):
+        raise IntakeError("Start the form again.", 400)
+    existing = ClientRecord.objects.filter(start_key=start_key).first()
+    if existing is not None:
+        return existing, False
+    for _ in range(5):
+        token = secrets.token_urlsafe(32)
+        try:
+            with transaction.atomic(using=settings.AGORA_DB_ALIAS):
+                return ClientRecord.objects.create(
+                    source=ClientRecord.SELF_SERVE, start_key=start_key, token=token,
+                ), True
+        except IntegrityError:
+            existing = ClientRecord.objects.filter(start_key=start_key).first()
+            if existing is not None:
+                return existing, False
+            if ClientRecord.objects.filter(token=token).exists():
+                continue
+            raise
+    raise IntakeError("Could not allocate a link.", 503)
+
+
+def create_owner() -> ClientRecord:
+    for _ in range(5):
+        token = secrets.token_urlsafe(32)
+        try:
+            with transaction.atomic(using=settings.AGORA_DB_ALIAS):
+                return ClientRecord.objects.create(source=ClientRecord.OWNER, token=token)
+        except IntegrityError:
+            if ClientRecord.objects.filter(token=token).exists():
+                continue
+            raise
+    raise IntakeError("Could not allocate a link.", 503)
+
+
+def create_julia(*, call_id: str, email: str, name: str = "", organization: str = "") -> tuple[ClientRecord, bool]:
+    call_id = _clean(call_id, 200)
+    if not call_id:
+        raise IntakeError("Enter the call id.", 400)
+    email = _clean(email, EMAIL_MAX)
+    if not email:
+        raise IntakeError("Enter the contact's email address.", 400)
+    _email(email)
+    name = _clean(name, NAME_MAX)
+    organization = _clean(organization, ORG_MAX)
+    existing = ClientRecord.objects.filter(vapi_call_id=call_id).first()
+    if existing is not None:
+        return existing, False
+    for _ in range(5):
+        token = secrets.token_urlsafe(32)
+        try:
+            with transaction.atomic(using=settings.AGORA_DB_ALIAS):
+                record = ClientRecord.objects.create(
+                    organization_name=organization, contact_name=name, contact_email=email,
+                    source=ClientRecord.JULIA, vapi_call_id=call_id, token=token,
+                )
+                # Same transaction as the insert: a rollback drops the message, and the
+                # loser of a call-id race does not enqueue a second one.
+                enqueue(email, "Your client intake form", _julia_body(record), kind="intake")
+                return record, True
+        except IntegrityError:
+            existing = ClientRecord.objects.filter(vapi_call_id=call_id).first()
+            if existing is not None:
+                return existing, False
+            if ClientRecord.objects.filter(token=token).exists():
+                continue
+            raise
+    raise IntakeError("Could not allocate a link.", 503)
+
+
+def archive(record: ClientRecord) -> ClientRecord:
+    if record.archived_at is None:
+        record.archived_at = timezone.now()
+        record.save(update_fields=["archived_at"])
+    return record
+
+
+def unarchive(record: ClientRecord) -> ClientRecord:
+    if record.archived_at is not None:
+        record.archived_at = None
+        record.save(update_fields=["archived_at"])
+    return record
+
+
+def save_field(record_id, data, revision, mutation_id) -> ClientRecord:
+    field = data.get("field", "")
+
+    def apply(record):
+        if field in {"organization_name", "contact_name", "contact_email"}:
+            return _assign_contact_field(record, field, data.get(field, ""))
+        if field in {"prompt", "desired_response"}:
+            question = _own_question(record, data.get("question"))
+            if field == "prompt":
+                value = _clean(data.get(f"q_{question.id}_prompt", ""), QUESTION_MAX)
+                if question.prompt == value:
+                    return False
+                question.prompt = value
+            else:
+                value = _clean(data.get(f"q_{question.id}_desired", ""), DESIRED_MAX, newlines=True)
+                if question.desired_response == value:
+                    return False
+                question.desired_response = value
+            question.save(update_fields=["prompt", "desired_response", "updated_at"])
+            return True
+        raise IntakeError("That field is not on this form.", 400)
+
+    return _mutate(record_id, revision, mutation_id, apply)
+
+
+def save_form(record_id, data, revision, mutation_id) -> ClientRecord:
+    def apply(record):
+        return _sync(record, data)
+
+    return _mutate(record_id, revision, mutation_id, apply)
+
+
+def toggle(record_id, data, revision, mutation_id) -> ClientRecord:
+    field = data.get("field", "")
+    if field == "registry":
+        override = ("registry", data.get("registry_key", ""), data.get("checked") == "1")
+    elif field == "department":
+        override = ("department", data.get("department_code", ""), data.get("checked") == "1")
+    else:
+        raise IntakeError("That field is not on this form.", 400)
+
+    def apply(record):
+        return _sync(record, data, override=override)
+
+    return _mutate(record_id, revision, mutation_id, apply)
+
+
+def add_item(record_id, data, revision, mutation_id) -> tuple[ClientRecord, str]:
+    created: dict[str, str] = {}
+    kind = data.get("kind", "")
+
+    def apply(record):
+        changed = _sync(record, data)
+        if kind == "question":
+            row = _own_integration(record, data.get("integration"))
+            locked = IntegrationChoice.objects.select_for_update().get(pk=row.pk)
+            if locked.questions.count() >= MAX_QUESTIONS:
+                raise IntakeError("Ten questions is the limit for this integration.", 400)
+            question = Question.objects.create(integration=locked, position=_next_question(locked))
+            created["focus"] = str(question.id)
+            return True
+        if kind == "department":
+            name = _collapse(_clean(data.get("department_name", ""), DEPT_NAME_MAX))
+            if not name:
+                raise IntakeError("Enter a department name.", 400)
+            code = _code(name)
+            if code in dict(BUILTIN_DEPARTMENTS) or record.departments.filter(code=code).exists():
+                raise IntakeError("That department is already on the form.", 400)
+            if record.departments.filter(builtin=False).count() >= MAX_CUSTOM_DEPARTMENTS:
+                raise IntakeError("That is too many departments.", 400)
+            row = DepartmentChoice.objects.create(
+                record=record, code=code, name=name, builtin=False, position=_next_department(record),
+            )
+            created["focus"] = f"department-row-{row.id}"
+            return True
+        if kind == "write_in":
+            name = _collapse(_clean(data.get("write_in_name", ""), WRITE_IN_MAX))
+            if not name:
+                raise IntakeError("Enter an integration name.", 400)
+            norm = name.casefold()
+            taken = {
+                _collapse(row.write_in_name).casefold()
+                for row in record.integrations.all() if row.write_in_name
+            }
+            if norm in taken:
+                raise IntakeError("That integration is already on the form.", 400)
+            if record.integrations.filter(registry_key="").count() >= MAX_WRITE_INS:
+                raise IntakeError("That is too many integrations to add by hand.", 400)
+            row = IntegrationChoice.objects.create(
+                record=record, registry_key="", write_in_name=name, label_snapshot=name,
+                position=_next_integration(record),
+            )
+            created["focus"] = f"integration-row-{row.id}"
+            return True
+        raise IntakeError("That action is not on this form.", 400)
+
+    record = _mutate(record_id, revision, mutation_id, apply)
+    return record, created.get("focus", "")
+
+
+def remove_item(record_id, data, revision, mutation_id) -> tuple[ClientRecord, str]:
+    kind = data.get("kind", "")
+    focus = ""
+
+    def apply(record):
+        nonlocal focus
+        changed = _sync(record, data)
+        if kind == "question":
+            question = _own_question(record, data.get("id"))
+            focus = f"add-question-{question.integration_id}"
+            question.delete()
+            return True
+        if kind == "department":
+            row = _own_department(record, data.get("id"))
+            if row.builtin:
+                raise IntakeError("That department is not on this form.", 400)
+            row.delete()
+            focus = "add-department"
+            return True
+        if kind == "integration":
+            row = _own_integration(record, data.get("id"))
+            row.delete()
+            focus = "write-in"
+            return True
+        raise IntakeError("That action is not on this form.", 400)
+
+    record = _mutate(record_id, revision, mutation_id, apply)
+    return record, focus
+
+
+def export_document(record: ClientRecord) -> dict:
+    """Current-state packet. Repeatable. No version: the tenant versions it on import."""
+    now = timezone.now()
+    record.last_exported_at = now
+    record.save(update_fields=["last_exported_at"])
+    catalog = {item["key"] for item in intake_catalog()}
+    return {
+        "record_id": str(record.id),
+        "source": record.source,
+        "exported_at": now.isoformat(),
+        "organization_name": record.organization_name,
+        "contact_name": record.contact_name,
+        "contact_email": record.contact_email,
+        "sections": {
+            "analytics": {
+                "departments": [
+                    {"code": row.code, "name": row.name, "builtin": row.builtin}
+                    for row in record.departments.order_by("position", "id")
+                ],
+                "integrations": [_export_integration(row, catalog) for row in record.integrations.order_by("position", "id")],
+            },
+        },
+    }
+
+
+def progress_rows(record: ClientRecord) -> list[dict]:
+    integrations = list(record.integrations.all())
+    questions = any(row.questions.all() for row in integrations)
+    contact = bool(record.organization_name or record.contact_name or record.contact_email)
+    rows = (
+        ("contact", "Contact", contact),
+        ("departments", "Departments", bool(list(record.departments.all()))),
+        ("integrations", "Integrations", bool(integrations)),
+        ("questions", "Questions", questions),
+    )
+    return [
+        {
+            "key": key,
+            "label": label,
+            "state": "in_progress" if on else "not_started",
+            "state_label": _PROGRESS["in_progress" if on else "not_started"],
+        }
+        for key, label, on in rows
+    ]
+
+
+def screen(record: ClientRecord, posted=None) -> dict:
+    """Template context. `posted` overlays the inputs after a rejected save."""
+    record = ClientRecord.objects.prefetch_related("departments", "integrations__questions").get(pk=record.pk)
+    catalog = intake_catalog()
+    catalog_keys = {item["key"] for item in catalog}
+    departments = list(record.departments.all())
+    integrations = sorted(record.integrations.all(), key=lambda row: (row.position, str(row.id)))
+    organization_name, contact_name, contact_email = record.organization_name, record.contact_name, record.contact_email
+    write_in_name = department_name = ""
+    checked_keys = {row.registry_key for row in integrations if row.registry_key}
+    checked_codes = {row.code for row in departments if row.builtin}
+    prompts: dict[str, str] = {}
+    desired: dict[str, str] = {}
+    if posted is not None:
+        if "organization_name" in posted:
+            organization_name = posted.get("organization_name", "")
+        if "contact_name" in posted:
+            contact_name = posted.get("contact_name", "")
+        if "contact_email" in posted:
+            contact_email = posted.get("contact_email", "")
+        if "write_in_name" in posted:
+            write_in_name = posted.get("write_in_name", "")
+        if "department_name" in posted:
+            department_name = posted.get("department_name", "")
+        if SNAPSHOT in posted or "registry" in posted:
+            checked_keys = set(posted.getlist("registry"))
+        if SNAPSHOT in posted or "department" in posted:
+            checked_codes = set(posted.getlist("department"))
+        if posted.get("field") == "registry":
+            key = posted.get("registry_key", "")
+            if posted.get("checked") == "1":
+                checked_keys.add(key)
+            else:
+                checked_keys.discard(key)
+        if posted.get("field") == "department":
+            code = posted.get("department_code", "")
+            if posted.get("checked") == "1":
+                checked_codes.add(code)
+            else:
+                checked_codes.discard(code)
+        for key in posted.keys():
+            match = _QKEY.match(key)
+            if not match:
+                continue
+            bucket = prompts if match.group(2) == "prompt" else desired
+            bucket[match.group(1)] = posted.get(key, "")
+    builtin_by_code = {row.code: row for row in departments if row.builtin}
+    return {
+        "token": record.token,
+        "revision": record.revision,
+        "organization_name": organization_name,
+        "contact_name": contact_name,
+        "contact_email": contact_email,
+        "resume_url": resume_url(record.token),
+        "resume_path": resume_path(record.token),
+        "contact_url": contact_url(),
+        "write_in_name": write_in_name,
+        "department_name": department_name,
+        "progress": progress_rows(record),
+        "catalog": [
+            {"key": item["key"], "display_name": item["display_name"], "checked": item["key"] in checked_keys}
+            for item in catalog
+        ],
+        "builtins": [
+            {"code": code, "name": name, "checked": code in checked_codes}
+            for code, name in BUILTIN_DEPARTMENTS
+        ],
+        "custom_departments": [
+            {"id": str(row.id), "name": row.name}
+            for row in sorted((row for row in departments if not row.builtin), key=lambda row: (row.position, str(row.id)))
+        ],
+        "integrations": [
+            _screen_integration(row, catalog_keys, prompts, desired)
+            for row in integrations
+        ],
+        "builtin_ids": {code: str(builtin_by_code[code].id) for code in builtin_by_code},
+    }
+
+
+def _screen_integration(row, catalog_keys, prompts, desired) -> dict:
+    questions = []
+    for question in sorted(row.questions.all(), key=lambda item: (item.position, str(item.id))):
+        qid = str(question.id)
+        questions.append({
+            "id": qid,
+            "prompt": prompts.get(qid, question.prompt),
+            "desired_response": desired.get(qid, question.desired_response),
+        })
+    return {
+        "id": str(row.id),
+        "label": row.label_snapshot,
+        "registry_key": row.registry_key,
+        "write_in": bool(row.write_in_name) and not row.registry_key,
+        "unresolved": bool(row.registry_key) and row.registry_key not in catalog_keys,
+        "questions": questions,
+    }
+
+
+def _export_integration(row, catalog) -> dict:
+    write_in = row.write_in_name
+    return {
+        "registry_key": row.registry_key or None,
+        "write_in_name": write_in or None,
+        "label": row.label_snapshot,
+        "unresolved": bool(row.registry_key) and row.registry_key not in catalog,
+        "auto_provision": False,
+        "device_consulting": _device(write_in) if write_in else False,
+        "questions": [
+            {
+                "prompt": question.prompt,
+                "desired_response": question.desired_response,
+                "provenance": dict(PROVENANCE),
+            }
+            for question in row.questions.order_by("position", "id")
+        ],
+    }
+
+
+def _julia_body(record: ClientRecord) -> str:
+    return (
+        "Your save and resume link is:\n"
+        f"{resume_url(record.token)}\n\n"
+        "The form stays open. You can leave and come back with this link.\n"
+    )
+
+
+def _mutate(record_id, revision, mutation_id, apply) -> ClientRecord:
+    mutation_id = (mutation_id or "").strip()
+    if mutation_id and not _MUTATION_RE.fullmatch(mutation_id):
+        raise IntakeError("That request is not valid.", 400)
+    with transaction.atomic(using=settings.AGORA_DB_ALIAS):
+        try:
+            record = ClientRecord.objects.select_for_update().get(pk=record_id)
+        except (ClientRecord.DoesNotExist, ValidationError, ValueError):
+            raise IntakeError("unavailable", 404)
+        if record.archived_at is not None:
+            raise IntakeError("unavailable", 404)
+        if mutation_id and MutationReceipt.objects.filter(record=record, key=mutation_id).exists():
+            return record
+        try:
+            posted = int(revision)
+        except (TypeError, ValueError):
+            raise IntakeError("This form changed somewhere else. Your edits are still here.", 409)
+        if posted != record.revision:
+            raise IntakeError("This form changed somewhere else. Your edits are still here.", 409)
+        changed = bool(apply(record))
+        if changed:
+            record.revision += 1
+            record.save(update_fields=["organization_name", "contact_name", "contact_email", "revision", "updated_at"])
+        if mutation_id:
+            MutationReceipt.objects.create(record=record, key=mutation_id)
+        return record
+
+
+def _sync(record, data, *, override=None) -> bool:
+    contact_changed = _sync_contact(record, data)
+    questions_changed = _sync_questions(record, data)
+    registry_changed = False
+    department_changed = False
+    full = SNAPSHOT in data
+    if full or (override and override[0] == "registry"):
+        keys = set(data.getlist("registry")) if full else None
+        registry_changed = _sync_registry(record, keys, override if override and override[0] == "registry" else None)
+    if full or (override and override[0] == "department"):
+        codes = set(data.getlist("department")) if full else None
+        department_changed = _sync_departments(record, codes, override if override and override[0] == "department" else None)
+    return contact_changed or questions_changed or registry_changed or department_changed
+
+
+def _sync_contact(record, data) -> bool:
+    changed = False
+    if "organization_name" in data:
+        changed = _assign_contact_field(record, "organization_name", data.get("organization_name", "")) or changed
+    if "contact_name" in data:
+        changed = _assign_contact_field(record, "contact_name", data.get("contact_name", "")) or changed
+    if "contact_email" in data:
+        changed = _assign_contact_field(record, "contact_email", data.get("contact_email", "")) or changed
+    return changed
+
+
+def _assign_contact_field(record, field, raw) -> bool:
+    limit = {"organization_name": ORG_MAX, "contact_name": NAME_MAX, "contact_email": EMAIL_MAX}[field]
+    value = _clean(raw, limit)
+    if field == "contact_email" and value:
+        _email(value)
+    if getattr(record, field) == value:
+        return False
+    setattr(record, field, value)
+    return True
+
+
+def _sync_questions(record, data) -> bool:
+    questions = list(Question.objects.filter(integration__record=record))
+    known = {str(question.id) for question in questions}
+    for key in data.keys():
+        match = _QKEY.match(key)
+        if match and match.group(1) not in known:
+            raise IntakeError("That question is not on this form.", 400)
+    changed = False
+    for question in questions:
+        prompt_key = f"q_{question.id}_prompt"
+        desired_key = f"q_{question.id}_desired"
+        prompt = _clean(data.get(prompt_key, question.prompt), QUESTION_MAX) if prompt_key in data else question.prompt
+        desired_value = (
+            _clean(data.get(desired_key, question.desired_response), DESIRED_MAX, newlines=True)
+            if desired_key in data else question.desired_response
+        )
+        if question.prompt != prompt or question.desired_response != desired_value:
+            question.prompt = prompt
+            question.desired_response = desired_value
+            question.save(update_fields=["prompt", "desired_response", "updated_at"])
+            changed = True
+    return changed
+
+
+def _sync_registry(record, keys, override) -> bool:
+    catalog = {item["key"]: item["display_name"] for item in intake_catalog()}
+    if keys is None:
+        if override is None:
+            return False
+        return _set_registry(record, override[1], override[2], catalog)
+    if override is not None:
+        if override[2]:
+            keys.add(override[1])
+        else:
+            keys.discard(override[1])
+    for key in keys:
+        if key not in catalog:
+            raise IntakeError("Choose an integration from the list.", 400)
+    existing = {row.registry_key: row for row in record.integrations.all() if row.registry_key}
+    changed = False
+    for key, row in existing.items():
+        if key in catalog and key not in keys:
+            row.delete()
+            changed = True
+    for key in keys:
+        if key not in existing:
+            IntegrationChoice.objects.create(
+                record=record, registry_key=key, write_in_name="", label_snapshot=catalog[key],
+                position=_next_integration(record),
+            )
+            changed = True
+    return changed
+
+
+def _set_registry(record, key, checked, catalog) -> bool:
+    if key not in catalog:
+        raise IntakeError("Choose an integration from the list.", 400)
+    existing = record.integrations.filter(registry_key=key).first()
+    if checked and existing is None:
+        IntegrationChoice.objects.create(
+            record=record, registry_key=key, write_in_name="", label_snapshot=catalog[key],
+            position=_next_integration(record),
+        )
+        return True
+    if not checked and existing is not None:
+        existing.delete()
+        return True
+    return False
+
+
+def _sync_departments(record, codes, override) -> bool:
+    builtins = dict(BUILTIN_DEPARTMENTS)
+    if codes is None:
+        if override is None:
+            return False
+        return _set_department(record, override[1], override[2], builtins)
+    if override is not None:
+        if override[2]:
+            codes.add(override[1])
+        else:
+            codes.discard(override[1])
+    for code in codes:
+        if code not in builtins:
+            raise IntakeError("Choose a department from the list.", 400)
+    existing = {row.code: row for row in record.departments.all() if row.builtin}
+    changed = False
+    for code, row in existing.items():
+        if code not in codes:
+            row.delete()
+            changed = True
+    for code in codes:
+        if code not in existing:
+            DepartmentChoice.objects.create(
+                record=record, code=code, name=builtins[code], builtin=True, position=_next_department(record),
+            )
+            changed = True
+    return changed
+
+
+def _set_department(record, code, checked, builtins) -> bool:
+    if code not in builtins:
+        raise IntakeError("Choose a department from the list.", 400)
+    existing = record.departments.filter(code=code).first()
+    if checked and existing is None:
+        DepartmentChoice.objects.create(
+            record=record, code=code, name=builtins[code], builtin=True, position=_next_department(record),
+        )
+        return True
+    if not checked and existing is not None and existing.builtin:
+        existing.delete()
+        return True
+    return False
+
+
+def _own_question(record, raw) -> Question:
+    try:
+        question = Question.objects.select_related("integration").get(pk=raw)
+    except (Question.DoesNotExist, ValidationError, ValueError, TypeError):
+        raise IntakeError("That question is not on this form.", 400)
+    if question.integration.record_id != record.id:
+        raise IntakeError("That question is not on this form.", 400)
+    return question
+
+
+def _own_integration(record, raw) -> IntegrationChoice:
+    try:
+        return IntegrationChoice.objects.get(pk=raw, record=record)
+    except (IntegrationChoice.DoesNotExist, ValidationError, ValueError, TypeError):
+        raise IntakeError("That integration is not on this form.", 400)
+
+
+def _own_department(record, raw) -> DepartmentChoice:
+    try:
+        return DepartmentChoice.objects.get(pk=raw, record=record)
+    except (DepartmentChoice.DoesNotExist, ValidationError, ValueError, TypeError):
+        raise IntakeError("That department is not on this form.", 400)
+
+
+def _next_integration(record) -> int:
+    current = record.integrations.order_by("-position").values_list("position", flat=True).first()
+    return 0 if current is None else current + 1
+
+
+def _next_department(record) -> int:
+    current = record.departments.order_by("-position").values_list("position", flat=True).first()
+    return 0 if current is None else current + 1
+
+
+def _next_question(integration) -> int:
+    current = integration.questions.order_by("-position").values_list("position", flat=True).first()
+    return 0 if current is None else current + 1
+
+
+def _clean(value, limit: int, *, newlines: bool = False) -> str:
+    if value is None:
+        value = ""
+    if not isinstance(value, str):
+        raise IntakeError("Enter text.", 400)
+    value = value.replace("\r\n", "\n").replace("\r", "\n")
+    chars = []
+    for ch in value:
+        if ch == "\n":
+            chars.append("\n" if newlines else " ")
+        elif ch.isprintable():
+            chars.append(ch)
+    text = "".join(chars).strip()
+    if len(text) > limit:
+        raise IntakeError("That is too long.", 400)
+    return text
+
+
+def _collapse(value: str) -> str:
+    return " ".join(value.split())
+
+
+def _code(name: str) -> str:
+    raw = "".join(ch.lower() if ch.isalnum() else "_" for ch in name)
+    code = "_".join(part for part in raw.split("_") if part)[:32]
+    if not _CODE_RE.fullmatch(code or ""):
+        raise IntakeError("Enter a department name that uses letters or numbers.", 400)
+    return code
+
+
+def _email(value: str) -> None:
+    try:
+        validate_email(value)
+    except ValidationError:
+        raise IntakeError("Enter a valid email address.", 400)
+
+
+def _device(name: str) -> bool:
+    folded = name.casefold()
+    return any(word in folded for word in _DEVICE)

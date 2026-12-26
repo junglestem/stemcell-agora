@@ -1,9 +1,10 @@
-"""Keep anonymous share tokens out of the deployment's request logs.
+"""Keep anonymous share tokens and client-intake resume tokens out of the deployment's request logs.
 
 render.yaml runs Gunicorn with its default access log on stdout. That format records the
 request line, so every visit and every HTMX poll would otherwise write a working
-`/s/<token>/` link. A failed request is logged the same way (the access line, and the
-error line when the worker raises). The token is the credential: the log must not keep it.
+`/s/<token>/` or `/client-intake/r/<token>/` link. A failed request is logged the same way
+(the access line, and the error line when the worker raises). The token is the credential:
+the log must not keep it. A request that still carries `issued=<token>` is the same secret.
 """
 import logging
 import re
@@ -11,13 +12,19 @@ import re
 # The share route is the first path segment (`/s/<token>/`), including inside a request line or an
 # absolute URL. A later segment such as `/api/s/<id>` is a different path and stays in the log.
 _SHARE = re.compile(r"(^|\s|\"|'|https?://[^/\s\"']+)(/s/)([^/?#\s\"'\\]+)", re.MULTILINE)
+# Intake resume tokens are at least 20 url-safe characters. Shorter path segments stay visible.
+_INTAKE = re.compile(r"(/client-intake/r/)([A-Za-z0-9_-]{20,})")
+_ISSUED = re.compile(r"(issued=)([A-Za-z0-9_-]{20,})")
 
 
 def redact_share_secret(value: str) -> str:
-    """Replace the token in an anonymous share link. Other paths are unchanged."""
-    if "/s/" not in value:
+    """Replace a share token or an intake resume token. Other paths are unchanged."""
+    if "/s/" not in value and "/client-intake/r/" not in value and "issued=" not in value:
         return value
-    return _SHARE.sub(lambda match: f"{match.group(1)}/s/[redacted]", value)
+    if "/s/" in value:
+        value = _SHARE.sub(lambda match: f"{match.group(1)}/s/[redacted]", value)
+    value = _INTAKE.sub(r"\1[redacted]", value)
+    return _ISSUED.sub(r"\1[redacted]", value)
 
 
 def _redact_call(msg, args):
@@ -55,7 +62,7 @@ except ImportError:  # a process that does not serve HTTP has no access log to r
     ShareLogger = None
 else:
     class ShareLogger(_GunicornLogger):
-        """Gunicorn logger that redacts `/s/<token>/` before the access or error line is written."""
+        """Gunicorn logger that redacts share and intake resume tokens before the line is written."""
 
         def atoms(self, resp, req, environ, request_time):
             raw = super().atoms(resp, req, environ, request_time)

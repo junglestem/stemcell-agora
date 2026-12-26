@@ -5,7 +5,7 @@ from django.db import connections
 
 AGORA_APPS = frozenset({
     "accounts", "access", "auth", "breakglass", "commondata", "console", "contenttypes",
-    "core", "locations", "logs", "notifications", "oauth2_provider", "oidc", "outbox",
+    "core", "intake", "locations", "logs", "notifications", "oauth2_provider", "oidc", "outbox",
     "rules", "sessions", "staticfiles", "tenancy", "units", "workflow",
 })
 

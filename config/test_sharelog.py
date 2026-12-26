@@ -111,3 +111,8 @@ class ShareLogTests(SimpleTestCase):
         self.assertEqual(redact_share_secret("/organizations/sites/"), "/organizations/sites/")
         self.assertEqual(redact_share_secret(f"/s/{TOKEN}/"), "/s/[redacted]/")
         self.assertEqual(redact_share_secret("/s/[redacted]/"), "/s/[redacted]/")
+        self.assertEqual(redact_share_secret(f"/client-intake/r/{TOKEN}/"), "/client-intake/r/[redacted]/")
+        self.assertEqual(redact_share_secret(f"/client-intake/?issued={TOKEN}"), "/client-intake/?issued=[redacted]")
+        self.assertEqual(redact_share_secret("/client-intake/"), "/client-intake/")
+        self.assertEqual(redact_share_secret("/client-intake/r/short/"), "/client-intake/r/short/")
+        self.assertNotIn(TOKEN, redact_share_secret(f"GET /client-intake/r/{TOKEN}/field/ HTTP/1.1"))

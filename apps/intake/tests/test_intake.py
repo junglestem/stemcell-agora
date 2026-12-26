@@ -1,0 +1,670 @@
+"""Client intake: public resume link, living form, Julia, and the owner console."""
+import json
+import re
+import secrets
+from pathlib import Path
+from unittest.mock import patch
+from urllib.parse import urlsplit
+
+from django.conf import settings
+from django.contrib.sessions.models import Session
+from django.core.exceptions import ImproperlyConfigured
+from django.db import connections, transaction
+from django.test import Client, SimpleTestCase, TestCase, override_settings
+
+from apps.access.services import BUILTIN_DEPARTMENTS
+from apps.commondata.dbroles import DML, relation_grants
+from apps.intake.models import ClientRecord, Question, RateHit
+from apps.moab.integrations import Entity, Field, Integration, Schema, register, unregister
+from apps.moab.services import intake_catalog
+from apps.outbox.models import OutboxMessage
+from config.testkit import RealCommitTestCase, World, member
+
+_TABLES = (
+    "intake_clientrecord", "intake_departmentchoice", "intake_integrationchoice",
+    "intake_question", "intake_mutationreceipt", "intake_ratehit",
+)
+
+
+def _stable(content):
+    """CSRF tokens are masked per render. The page around them is what must match."""
+    text = content.decode()
+    text = re.sub(r'name="csrfmiddlewaretoken" value="[^"]*"', 'name="csrfmiddlewaretoken" value="TOKEN"', text)
+    text = re.sub(r'X-CSRFToken&quot;: &quot;[^&]*&quot;', 'X-CSRFToken&quot;: &quot;TOKEN&quot;', text)
+    return re.sub(r'X-CSRFToken": "[^"]*"', 'X-CSRFToken": "TOKEN"', text)
+
+
+def _open_form(test, page):
+    html = page.content.decode()
+    test.assertContains(page, ">SAVE<")
+    test.assertNotRegex(html, r"<(button|textarea|input)\b[^>]*\sdisabled[\s>]")
+
+
+def _no_version(value):
+    if isinstance(value, dict):
+        assert "version" not in value
+        for item in value.values():
+            _no_version(item)
+    elif isinstance(value, list):
+        for item in value:
+            _no_version(item)
+
+
+class IntakeCompositionTests(SimpleTestCase):
+    def test_relation_grants_give_the_web_role_dml(self):
+        for table in _TABLES:
+            self.assertEqual(relation_grants(table)["agora_app"], set(DML), table)
+
+    def test_builtin_departments_match_the_seed_sql(self):
+        sql = Path("apps/commondata/migrations/0013_partner_integrations.py").read_text()
+        self.assertEqual(len(BUILTIN_DEPARTMENTS), 5)
+        for code, name in BUILTIN_DEPARTMENTS:
+            self.assertIn(f"'{code}', '{name}'", sql)
+
+    def test_the_record_has_no_version_and_no_section_model(self):
+        self.assertFalse(any(field.name == "version" for field in ClientRecord._meta.get_fields()))
+        from django.apps import apps
+        self.assertFalse(apps.is_installed("apps.intake") and any(
+            model.__name__ == "Section" for model in apps.get_app_config("intake").get_models()
+        ))
+
+
+class IntakeCatalogTests(SimpleTestCase):
+    def test_catalog_is_the_registry_projection(self):
+        rows = intake_catalog()
+        keys = [item["key"] for item in rows]
+        for key in ("github", "websites", "proxmox"):
+            self.assertIn(key, keys)
+        for key in ("homeassistant", "unifi_home", "nodered"):
+            self.assertNotIn(key, keys)
+        self.assertNotIn("digital_twins", keys)
+        for item in rows:
+            self.assertEqual(set(item), {"key", "display_name"})
+
+    def test_a_new_self_serve_registration_appears_without_a_template_change(self):
+        schema = Schema(entities=(Entity("book", "A book.", (Field("title", "string", "Its title."),)),))
+        register(Integration(
+            key="northwind", display_name="Northwind Books", domain="sales_marketing",
+            description="A catalog check.", schema=schema, read=lambda entity, scope: None, self_serve=True,
+        ))
+        try:
+            keys = [item["key"] for item in intake_catalog()]
+            self.assertIn("northwind", keys)
+        finally:
+            unregister("northwind")
+        self.assertNotIn("northwind", [item["key"] for item in intake_catalog()])
+
+
+class IntakeHttpTests(TestCase):
+    def setUp(self):
+        self.world = World()
+        self.client = Client()
+        self.owner = Client()
+        self.owner.force_login(self.world.olive)
+
+    def start(self):
+        key = secrets.token_urlsafe(16)
+        response = self.client.post("/client-intake/start/", {"start_key": key})
+        self.assertEqual(response.status_code, 303, response.content)
+        record = ClientRecord.objects.get(start_key=key)
+        location = response["Location"]
+        parts = urlsplit(location)
+        self.assertEqual(parts.path, "/client-intake/")
+        self.assertEqual(parts.query, "")
+        self.assertNotIn(record.token, location)
+        self.assertNotIn(record.token, response.content.decode())
+        for morsel in response.cookies.values():
+            self.assertNotIn(record.token, morsel.value)
+        return record, key
+
+    def snapshot(self, record, **extra):
+        record.refresh_from_db()
+        data = {
+            "intake_snapshot": "1",
+            "revision": str(record.revision),
+            "organization_name": record.organization_name,
+            "contact_name": record.contact_name,
+            "contact_email": record.contact_email,
+            "registry": [row.registry_key for row in record.integrations.all() if row.registry_key],
+            "department": [row.code for row in record.departments.all() if row.builtin],
+        }
+        for question in Question.objects.filter(integration__record=record):
+            data[f"q_{question.id}_prompt"] = question.prompt
+            data[f"q_{question.id}_desired"] = question.desired_response
+        data.update(extra)
+        return data
+
+    def hx(self, record, action, data, target):
+        return self.client.post(
+            f"/client-intake/r/{record.token}/{action}/", data,
+            HTTP_HX_REQUEST="true", HTTP_HX_TARGET=target,
+        )
+
+    def test_start_page_mints_one_resume_link_and_continue_opens_it(self):
+        before = ClientRecord.objects.count()
+        landing = self.client.get("/client-intake/")
+        self.assertEqual(ClientRecord.objects.count(), before)
+        self.assertContains(landing, ">Start<")
+        self.assertNotIn("X-Robots-Tag", landing)
+        self.assertEqual(landing["Referrer-Policy"], "same-origin")
+        self.assertIn("no-store", landing["Cache-Control"])
+        record, key = self.start()
+        self.assertEqual(OutboxMessage.objects.filter(kind="intake").count(), 0)
+        issued = self.client.get("/client-intake/")
+        again = self.client.get("/client-intake/")
+        self.assertEqual(ClientRecord.objects.count(), 1)
+        self.assertEqual(issued.request["PATH_INFO"], "/client-intake/")
+        self.assertEqual(issued.request.get("QUERY_STRING", ""), "")
+        self.assertNotIn(record.token, again.request.get("QUERY_STRING", ""))
+        self.assertContains(issued, ">CONTINUE<")
+        self.assertContains(issued, record.token)
+        self.assertContains(issued, settings.AGORA_ISSUER)
+        self.assertNotContains(issued, "testserver")
+        self.assertEqual(_stable(issued.content), _stable(again.content))
+        self.assertIn("noindex", issued["X-Robots-Tag"])
+        session_key = self.client.cookies[settings.SESSION_COOKIE_NAME].value
+        stored = Session.objects.get(session_key=session_key).get_decoded()
+        self.assertEqual(stored.get("intake_issued"), str(record.pk))
+        self.assertNotIn(record.token, str(stored))
+        replay = self.client.post("/client-intake/start/", {"start_key": key})
+        self.assertEqual(replay.status_code, 303)
+        self.assertEqual(urlsplit(replay["Location"]).path, "/client-intake/")
+        self.assertEqual(urlsplit(replay["Location"]).query, "")
+        self.assertNotIn(record.token, replay["Location"])
+        self.assertEqual(ClientRecord.objects.count(), 1)
+        form = self.client.get(f"/client-intake/r/{record.token}/")
+        self.assertContains(form, settings.AGORA_ISSUER + f"/client-intake/r/{record.token}/")
+        self.assertContains(form, ">SAVE<")
+        self.assertEqual(form.content.decode().count('id="intake-status"'), 1)
+        self.assertEqual(form.content.decode().count('id="intake-revision"'), 1)
+        self.assertEqual(form.content.decode().count('id="intake-progress"'), 1)
+        self.assertIn("no-store", form["Cache-Control"])
+        self.assertEqual(form["Referrer-Policy"], "same-origin")
+        self.assertIn("noindex", form["X-Robots-Tag"])
+        stranger = Client()
+        probed = stranger.get(f"/client-intake/?issued={record.token}")
+        blank = stranger.get("/client-intake/?issued=")
+        self.assertEqual(probed.status_code, 200)
+        self.assertContains(probed, ">Start<")
+        self.assertNotContains(probed, record.token)
+        self.assertNotContains(probed, ">CONTINUE<")
+        self.assertContains(blank, ">Start<")
+        self.assertNotContains(blank, ">CONTINUE<")
+        unknown = self.client.get("/client-intake/r/" + ("a" * 43) + "/")
+        short = self.client.get("/client-intake/r/short/")
+        self.assertEqual(_stable(short.content), _stable(unknown.content))
+        self.assertContains(unknown, "This form is unavailable.", status_code=404)
+        self.assertNotContains(unknown, "/client-intake/start/", status_code=404)
+
+    def test_token_collision_retries(self):
+        existing, _key = self.start()
+        seen = {"used": False}
+        real = secrets.token_urlsafe
+
+        def fake(nbytes):
+            if nbytes == 32 and not seen["used"]:
+                seen["used"] = True
+                return existing.token
+            return real(nbytes)
+
+        with patch("apps.intake.services.secrets.token_urlsafe", fake):
+            created, _key = self.start()
+        self.assertNotEqual(created.token, existing.token)
+        self.assertEqual(ClientRecord.objects.count(), 2)
+        self.assertTrue(seen["used"])
+
+    def test_field_autosave_and_save_keep_the_form_open(self):
+        record, _key = self.start()
+        saved = self.hx(record, "field", {
+            "field": "organization_name", "organization_name": "Northwind", "revision": record.revision,
+        }, "intake-status")
+        self.assertContains(saved, "Saved.")
+        record.refresh_from_db()
+        self.assertEqual(record.organization_name, "Northwind")
+        revision = record.revision
+        again = self.hx(record, "field", {
+            "field": "organization_name", "organization_name": "Northwind", "revision": revision,
+        }, "intake-status")
+        self.assertContains(again, "Saved.")
+        record.refresh_from_db()
+        self.assertEqual(record.revision, revision)
+        hostile = self.hx(record, "field", {
+            "field": "organization_name", "organization_name": "<script>alert(1)</script>",
+            "revision": record.revision,
+        }, "intake-contact")
+        self.assertNotContains(hostile, "<script>alert(1)</script>")
+        self.assertContains(hostile, "&lt;script&gt;alert(1)&lt;/script&gt;")
+        record.refresh_from_db()
+        confirm = self.hx(record, "save", self.snapshot(record), "intake-status")
+        self.assertContains(confirm, "We have your data. This form stays open.")
+        page = self.client.get(f"/client-intake/r/{record.token}/")
+        _open_form(self, page)
+        self.assertContains(page, "&lt;script&gt;alert(1)&lt;/script&gt;")
+        direct = self.client.post(f"/client-intake/r/{record.token}/save/", self.snapshot(record), follow=False)
+        self.assertEqual(direct.status_code, 303)
+        self.assertEqual(direct["Location"], f"/client-intake/r/{record.token}/")
+
+    def test_revision_conflict_keeps_the_posted_text_and_the_stored_row(self):
+        record, _key = self.start()
+        data = self.snapshot(record, organization_name="Typed Org", revision="0")
+        response = self.hx(record, "save", data, "intake-contact")
+        self.assertEqual(response.status_code, 409)
+        self.assertContains(response, "This form changed somewhere else. Your edits are still here.", status_code=409)
+        self.assertContains(response, "Typed Org", status_code=409)
+        self.assertContains(response, 'id="intake-revision"', status_code=409)
+        self.assertContains(response, f'value="{record.revision}"', status_code=409)
+        record.refresh_from_db()
+        self.assertEqual(record.organization_name, "")
+        self.assertEqual(record.revision, 1)
+
+    def test_questions_departments_and_write_ins(self):
+        record, _key = self.start()
+        picked = self.hx(record, "field", self.snapshot(record, field="registry", registry_key="github", checked="1"), "intake-integrations")
+        self.assertEqual(picked.status_code, 200)
+        record.refresh_from_db()
+        integration = record.integrations.get(registry_key="github")
+        added = self.hx(record, "add", self.snapshot(
+            record, kind="question", integration=str(integration.id), mutation_id="add-once",
+        ), "intake-integrations")
+        self.assertContains(added, "Question added.")
+        self.assertContains(added, "data-intake-focus")
+        question = Question.objects.get(integration=integration)
+        replay = self.hx(record, "add", self.snapshot(
+            record, kind="question", integration=str(integration.id), mutation_id="add-once",
+        ), "intake-integrations")
+        self.assertEqual(replay.status_code, 200)
+        self.assertEqual(integration.questions.count(), 1)
+        prompt = self.hx(record, "field", self.snapshot(record, **{
+            "field": "prompt", "question": str(question.id),
+            f"q_{question.id}_prompt": "Who bought books?",
+        }), "intake-status")
+        self.assertContains(prompt, "Saved.")
+        desired = self.hx(record, "field", self.snapshot(record, **{
+            "field": "desired_response", "question": str(question.id),
+            f"q_{question.id}_desired": "A short list\nof names.",
+        }), "intake-status")
+        self.assertContains(desired, "Saved.")
+        question.refresh_from_db()
+        self.assertEqual(question.prompt, "Who bought books?")
+        self.assertEqual(question.desired_response, "A short list\nof names.")
+        for _ in range(9):
+            record.refresh_from_db()
+            more = self.hx(record, "add", self.snapshot(record, kind="question", integration=str(integration.id)), "intake-integrations")
+            self.assertEqual(more.status_code, 200)
+        self.assertEqual(integration.questions.count(), 10)
+        capped = self.hx(record, "add", self.snapshot(record, kind="question", integration=str(integration.id)), "intake-integrations")
+        self.assertContains(capped, "Ten questions is the limit for this integration.", status_code=400)
+        self.assertEqual(integration.questions.count(), 10)
+        other, _key = self.start()
+        foreign = self.hx(other, "remove", self.snapshot(other, kind="question", id=str(question.id)), "intake-integrations")
+        self.assertContains(foreign, "That question is not on this form.", status_code=400)
+        self.assertTrue(Question.objects.filter(pk=question.id).exists())
+        removed = self.hx(record, "remove", self.snapshot(record, kind="question", id=str(question.id)), "intake-integrations")
+        self.assertContains(removed, "Question removed.")
+        self.assertFalse(Question.objects.filter(pk=question.id).exists())
+
+        dept = self.hx(record, "add", self.snapshot(record, kind="department", department_name="Warehouse"), "intake-departments")
+        self.assertContains(dept, "Department added.")
+        self.assertContains(dept, "Warehouse")
+        row = record.departments.get(builtin=False)
+        duplicate = self.hx(record, "add", self.snapshot(record, kind="department", department_name="Finance"), "intake-departments")
+        self.assertContains(duplicate, "That department is already on the form.", status_code=400)
+        gone = self.hx(record, "remove", self.snapshot(record, kind="department", id=str(row.id)), "intake-departments")
+        self.assertContains(gone, "Department removed.")
+        self.assertFalse(record.departments.filter(pk=row.id).exists())
+        finance = self.hx(record, "field", self.snapshot(
+            record, field="department", department_code="finance", checked="1",
+        ), "intake-departments")
+        self.assertEqual(finance.status_code, 200)
+        self.assertTrue(record.departments.filter(code="finance", builtin=True).exists())
+        cleared = self.hx(record, "field", self.snapshot(
+            record, field="department", department_code="finance", checked="0", department=[],
+        ), "intake-departments")
+        self.assertContains(cleared, "Department removed.")
+        self.assertFalse(record.departments.filter(code="finance").exists())
+
+        first = self.hx(record, "add", self.snapshot(record, kind="write_in", write_in_name="Acme  CRM"), "intake-integrations")
+        self.assertContains(first, "Integration added.")
+        self.assertContains(first, "Acme CRM")
+        second = self.hx(record, "add", self.snapshot(record, kind="write_in", write_in_name="acme crm"), "intake-integrations")
+        self.assertContains(second, "That integration is already on the form.", status_code=400)
+        camera = self.hx(record, "add", self.snapshot(record, kind="write_in", write_in_name="Lobby camera"), "intake-integrations")
+        self.assertEqual(camera.status_code, 200)
+        page = self.client.get(f"/client-intake/r/{record.token}/")
+        self.assertContains(page, "Digital Twins are not selected here.")
+        self.assertContains(page, 'aria-label="Add integration"')
+        self.assertNotContains(page, 'value="homeassistant"')
+        self.assertNotContains(page, 'value="unifi_home"')
+        self.assertNotContains(page, 'value="nodered"')
+        self.assertContains(page, 'value="github"')
+
+    def test_packet_is_a_repeatable_current_snapshot_and_the_form_stays_editable(self):
+        record, _key = self.start()
+        record.organization_name = "Northwind"
+        record.save(update_fields=["organization_name"])
+        self.hx(record, "field", self.snapshot(record, field="registry", registry_key="github", checked="1"), "intake-integrations")
+        record.refresh_from_db()
+        integration = record.integrations.get(registry_key="github")
+        self.hx(record, "add", self.snapshot(record, kind="question", integration=str(integration.id)), "intake-integrations")
+        question = Question.objects.get(integration=integration)
+        self.hx(record, "save", self.snapshot(record, **{
+            f"q_{question.id}_prompt": "Who bought books?",
+            f"q_{question.id}_desired": "Names.",
+        }), "intake-status")
+        self.hx(record, "add", self.snapshot(record, kind="write_in", write_in_name="Lobby camera"), "intake-integrations")
+        self.hx(record, "add", self.snapshot(record, kind="department", department_name="Warehouse"), "intake-departments")
+        record.refresh_from_db()
+        before_revision, before_updated = record.revision, record.updated_at
+        first = self.owner.get(f"/console/client-intakes/{record.id}/export/")
+        self.assertEqual(first.status_code, 200)
+        self.assertIn(f'filename="client-intake-{record.id}.json"', first["Content-Disposition"])
+        packet = first.json()
+        _no_version(packet)
+        self.assertEqual(list(packet["sections"]), ["analytics"])
+        self.assertEqual(packet["organization_name"], "Northwind")
+        self.assertEqual(packet["source"], "self_serve")
+        github = next(item for item in packet["sections"]["analytics"]["integrations"] if item["registry_key"] == "github")
+        self.assertFalse(github["auto_provision"])
+        self.assertFalse(github["device_consulting"])
+        self.assertEqual(github["questions"][0]["prompt"], "Who bought books?")
+        self.assertEqual(github["questions"][0]["desired_response"], "Names.")
+        self.assertEqual(github["questions"][0]["provenance"], {"authored_by": "client", "placement": None})
+        camera = next(item for item in packet["sections"]["analytics"]["integrations"] if item["write_in_name"] == "Lobby camera")
+        self.assertFalse(camera["auto_provision"])
+        self.assertTrue(camera["device_consulting"])
+        self.assertIn({"code": "warehouse", "name": "Warehouse", "builtin": False}, packet["sections"]["analytics"]["departments"])
+        record.refresh_from_db()
+        self.assertEqual(record.revision, before_revision)
+        self.assertEqual(record.updated_at, before_updated)
+        self.assertIsNotNone(record.last_exported_at)
+        page = self.client.get(f"/client-intake/r/{record.token}/")
+        _open_form(self, page)
+        self.assertContains(page, "Who bought books?")
+        edited = self.hx(record, "field", self.snapshot(
+            record, field="organization_name", organization_name="Northwind Books",
+        ), "intake-status")
+        self.assertContains(edited, "Saved.")
+        second = self.owner.get(f"/console/client-intakes/{record.id}/export/")
+        _no_version(second.json())
+        self.assertNotEqual(second.content, first.content)
+        self.assertEqual(second.json()["organization_name"], "Northwind Books")
+
+    def test_removed_registry_key_stays_visible_until_removed(self):
+        schema = Schema(entities=(Entity("book", "A book.", (Field("title", "string", "Its title."),)),))
+        register(Integration(
+            key="northwind", display_name="Northwind Books", domain="sales_marketing",
+            description="A catalog check.", schema=schema, read=lambda entity, scope: None, self_serve=True,
+        ))
+        try:
+            record, _key = self.start()
+            self.hx(record, "field", self.snapshot(record, field="registry", registry_key="northwind", checked="1"), "intake-integrations")
+        finally:
+            unregister("northwind")
+        page = self.client.get(f"/client-intake/r/{record.token}/")
+        self.assertContains(page, "Northwind Books")
+        self.assertContains(page, "Needs review")
+        self.assertNotContains(page, 'value="northwind"')
+        packet = self.owner.get(f"/console/client-intakes/{record.id}/export/").json()
+        row = packet["sections"]["analytics"]["integrations"][0]
+        self.assertTrue(row["unresolved"])
+        self.assertFalse(row["auto_provision"])
+
+    @override_settings(INTAKE_JULIA_SECRET="julia-test-secret")
+    def test_julia_is_authenticated_and_idempotent_per_call(self):
+        body = {"call_id": "call-1", "email": "ada@example.com", "name": "Ada", "organization": "Northwind"}
+        denied = self.client.post(
+            "/client-intake/julia/", json.dumps(body), content_type="application/json",
+            HTTP_AUTHORIZATION="Bearer wrong-secret",
+        )
+        self.assertEqual(denied.status_code, 401)
+        self.assertEqual(denied.json(), {"ok": False})
+        self.assertNotIn("error", denied.json())
+        mismatch = self.client.post(
+            "/client-intake/julia/", json.dumps(body), content_type="application/json",
+            HTTP_AUTHORIZATION="Bearer short",
+        )
+        self.assertEqual(mismatch.status_code, 401)
+        with override_settings(INTAKE_JULIA_SECRET=""):
+            closed = self.client.post(
+                "/client-intake/julia/", json.dumps(body), content_type="application/json",
+                HTTP_AUTHORIZATION="Bearer julia-test-secret",
+            )
+        self.assertEqual(closed.json(), {"ok": False})
+        huge = self.client.post("/client-intake/julia/", b"x" * 65537, content_type="application/json")
+        self.assertEqual(huge.status_code, 413)
+        self.assertEqual(huge.json(), {"ok": False})
+        first = self.client.post(
+            "/client-intake/julia/", json.dumps(body), content_type="application/json",
+            HTTP_AUTHORIZATION="Bearer julia-test-secret",
+        )
+        self.assertEqual(first.json(), {"ok": True, "emailed": True, "duplicate": False})
+        record = ClientRecord.objects.get(vapi_call_id="call-1")
+        self.assertNotIn(record.token, first.content.decode())
+        message = OutboxMessage.objects.get(kind="intake")
+        self.assertEqual(message.to_email, "ada@example.com")
+        self.assertIn(record.token, message.body)
+        self.assertIn("The form stays open.", message.body)
+        second = self.client.post(
+            "/client-intake/julia/", json.dumps(body), content_type="application/json",
+            HTTP_AUTHORIZATION="Bearer julia-test-secret",
+        )
+        self.assertEqual(second.json(), {"ok": True, "emailed": True, "duplicate": True})
+        self.assertEqual(ClientRecord.objects.filter(vapi_call_id="call-1").count(), 1)
+        self.assertEqual(OutboxMessage.objects.filter(kind="intake").count(), 1)
+        detail = self.owner.get(f"/console/client-intakes/{record.id}/")
+        self.assertContains(detail, "Vapi call call-1")
+        self.assertNotContains(detail, "start_key")
+
+    def test_admin_lists_partial_forms_and_archives_instead_of_deleting(self):
+        record, key = self.start()
+        record.organization_name = "Partial Co"
+        record.save(update_fields=["organization_name"])
+        listing = self.owner.get("/console/client-intakes/")
+        self.assertContains(listing, "Partial Co")
+        self.assertContains(listing, "Self-serve")
+        self.assertContains(listing, "Contact In progress")
+        self.assertContains(listing, "Departments Not started")
+        self.assertNotContains(listing, ">Delete<")
+        self.assertContains(listing, "Client intakes")
+        detail = self.owner.get(f"/console/client-intakes/{record.id}/")
+        self.assertContains(detail, "Partial Co")
+        self.assertContains(detail, ">Capture deployment packet<")
+        self.assertContains(detail, ">Archive<")
+        self.assertNotContains(detail, ">Delete<")
+        self.assertNotContains(detail, key)
+        started = self.owner.post("/console/client-intakes/start/", follow=False)
+        self.assertEqual(started.status_code, 303)
+        self.assertEqual(OutboxMessage.objects.filter(kind="intake").count(), 0)
+        self.assertEqual(ClientRecord.objects.filter(source="owner").count(), 1)
+        archived = self.owner.post(f"/console/client-intakes/{record.id}/archive/", follow=True)
+        self.assertContains(archived, "Archived")
+        self.assertContains(archived, "The resume link is unavailable while this form is archived.")
+        self.assertContains(archived, record.token)
+        hidden = self.client.get(f"/client-intake/r/{record.token}/")
+        unknown = self.client.get("/client-intake/r/" + ("b" * 43) + "/")
+        self.assertEqual(_stable(hidden.content), _stable(unknown.content))
+        stale = self.client.get("/client-intake/")
+        self.assertContains(stale, ">Start<")
+        self.assertNotContains(stale, record.token)
+        self.assertEqual(ClientRecord.objects.filter(start_key=key).count(), 1)
+        open_rows = self.owner.get("/console/client-intakes/")
+        self.assertNotContains(open_rows, "Partial Co")
+        filed = self.owner.get("/console/client-intakes/?tab=archived")
+        self.assertContains(filed, "Partial Co")
+        exported = self.owner.get(f"/console/client-intakes/{record.id}/export/")
+        self.assertEqual(exported.status_code, 200)
+        self.assertEqual(exported.json()["organization_name"], "Partial Co")
+        restored = self.owner.post(f"/console/client-intakes/{record.id}/unarchive/", follow=True)
+        self.assertContains(restored, ">Archive<")
+        self.assertEqual(self.client.get(f"/client-intake/r/{record.token}/").status_code, 200)
+
+    def test_admin_gate_and_pagination(self):
+        guest = Client()
+        self.assertRedirects(
+            guest.get("/console/client-intakes/"), "/login/?next=/console/client-intakes/",
+            fetch_redirect_response=False,
+        )
+        wes = member(
+            self.world.olive, self.world.acme, "wes@acme.example",
+            (self.world.acme_root, "agora.tenant_admin"),
+        )
+        staff = Client()
+        staff.force_login(wes)
+        self.assertEqual(staff.get("/console/client-intakes/").status_code, 404)
+        _globex, gina, _root = self.world.second_tenant()
+        other = Client()
+        other.force_login(gina)
+        self.assertEqual(other.get("/console/client-intakes/").status_code, 404)
+        home = self.owner.get("/")
+        self.assertContains(home, "Client intakes")
+        self.assertNotContains(staff.get("/"), "Client intakes")
+        for _ in range(26):
+            from apps.intake.services import create_owner
+            create_owner()
+        page = self.owner.get("/console/client-intakes/?page=2")
+        self.assertContains(page, 'class="stat-table-page" aria-current="page"')
+        self.assertContains(page, ">Previous<")
+        self.assertContains(page, ">Next<")
+
+    @override_settings(INTAKE_CREATE_MAX=2, INTAKE_CREATE_WINDOW=3600)
+    def test_create_is_rate_limited(self):
+        for _ in range(2):
+            _record, _key = self.start()
+        blocked = self.client.post("/client-intake/start/", {"start_key": secrets.token_urlsafe(16)})
+        self.assertEqual(blocked.status_code, 429)
+        self.assertEqual(blocked["Retry-After"], "3600")
+        self.assertContains(blocked, "Too many requests. Wait and try again.", status_code=429)
+        self.assertEqual(ClientRecord.objects.count(), 2)
+
+    def test_browser_mutations_require_csrf(self):
+        record, _key = self.start()
+        strict = Client(enforce_csrf_checks=True)
+        response = strict.post(f"/client-intake/r/{record.token}/save/", self.snapshot(record))
+        self.assertEqual(response.status_code, 403)
+
+    def test_a_new_catalog_entry_is_a_checkbox_on_the_form(self):
+        schema = Schema(entities=(Entity("book", "A book.", (Field("title", "string", "Its title."),)),))
+        register(Integration(
+            key="northwind", display_name="Northwind Books", domain="sales_marketing",
+            description="A catalog check.", schema=schema, read=lambda entity, scope: None, self_serve=True,
+        ))
+        try:
+            record, _key = self.start()
+            page = self.client.get(f"/client-intake/r/{record.token}/")
+            self.assertContains(page, "Northwind Books")
+            self.assertContains(page, 'value="northwind"')
+        finally:
+            unregister("northwind")
+
+    def test_contact_url_renders_only_for_an_http_link(self):
+        record, _key = self.start()
+        plain = self.client.get(f"/client-intake/r/{record.token}/")
+        self.assertContains(plain, "Talk to us")
+        self.assertNotContains(plain, 'href="javascript:')
+        with override_settings(INTAKE_CONTACT_URL="javascript:alert(1)"):
+            blocked = self.client.get(f"/client-intake/r/{record.token}/")
+        self.assertNotContains(blocked, "javascript:")
+        self.assertContains(blocked, "Talk to us")
+        with override_settings(INTAKE_CONTACT_URL="https://example.com/talk"):
+            linked = self.client.get(f"/client-intake/r/{record.token}/")
+        self.assertContains(linked, 'href="https://example.com/talk"')
+        self.assertContains(linked, 'rel="noreferrer"')
+
+
+class IntakeRuntimeAliasTests(RealCommitTestCase):
+    """jungleSTEM's web service sets AGORA_APP_DATABASE_URL.
+
+    That leaves `default` a dummy engine and routes intake writes to `agora_app`.
+    A bare transaction.atomic() opens `default` and raises ImproperlyConfigured.
+    The one-connection suite never takes that path: there AGORA_DB_ALIAS is `default`.
+    """
+
+    def test_intake_writes_commit_on_the_runtime_alias(self):
+        case = type(self)
+        case.databases = set(case.databases) | {"agora_app"}
+        real_settings = connections.databases["default"]
+        real_wrapper = connections["default"]
+        connections.databases["agora_app"] = {**real_settings}
+        try:
+            world = World()
+            owner = Client()
+            owner.force_login(world.olive)
+            public = Client()
+            with override_settings(AGORA_DB_ALIAS="agora_app", INTAKE_JULIA_SECRET="julia-test-secret"):
+                connections.databases["default"] = {**real_settings, "ENGINE": "django.db.backends.dummy"}
+                if hasattr(connections._connections, "default"):
+                    delattr(connections._connections, "default")
+                try:
+                    self.assertEqual(ClientRecord.objects.all().db, "agora_app")
+                    with self.assertRaises(ImproperlyConfigured):
+                        with transaction.atomic():
+                            RateHit.objects.create(scope="probe", key_hash="x" * 64)
+                    started = public.post("/client-intake/start/", {"start_key": secrets.token_urlsafe(16)})
+                    self.assertEqual(started.status_code, 303, started.content[:500])
+                    self.assertEqual(urlsplit(started["Location"]).path, "/client-intake/")
+                    self.assertEqual(urlsplit(started["Location"]).query, "")
+                    record = ClientRecord.objects.get(source=ClientRecord.SELF_SERVE)
+                    self.assertNotIn(record.token, started["Location"])
+                    issued = public.get("/client-intake/")
+                    self.assertContains(issued, ">CONTINUE<")
+                    self.assertEqual(issued.request.get("QUERY_STRING", ""), "")
+                    self.assertEqual(public.get("/client-intake/").status_code, 200)
+                    self.assertEqual(ClientRecord.objects.filter(source=ClientRecord.SELF_SERVE).count(), 1)
+                    saved = public.post(
+                        f"/client-intake/r/{record.token}/field/",
+                        {"field": "organization_name", "organization_name": "Northwind", "revision": record.revision},
+                        HTTP_HX_REQUEST="true", HTTP_HX_TARGET="intake-status",
+                    )
+                    self.assertContains(saved, "Saved.")
+                    record.refresh_from_db()
+                    self.assertEqual(record.organization_name, "Northwind")
+                    picked = public.post(
+                        f"/client-intake/r/{record.token}/field/",
+                        {
+                            "field": "registry", "registry_key": "github", "checked": "1",
+                            "revision": str(record.revision), "intake_snapshot": "1",
+                            "organization_name": record.organization_name,
+                            "contact_name": "", "contact_email": "",
+                        },
+                        HTTP_HX_REQUEST="true", HTTP_HX_TARGET="intake-integrations",
+                    )
+                    self.assertEqual(picked.status_code, 200, picked.content[:500])
+                    record.refresh_from_db()
+                    integration = record.integrations.get(registry_key="github")
+                    added = public.post(
+                        f"/client-intake/r/{record.token}/add/",
+                        {
+                            "kind": "question", "integration": str(integration.id),
+                            "revision": str(record.revision), "mutation_id": "add-once",
+                            "intake_snapshot": "1", "organization_name": record.organization_name,
+                            "contact_name": "", "contact_email": "", "registry": ["github"],
+                        },
+                        HTTP_HX_REQUEST="true", HTTP_HX_TARGET="intake-integrations",
+                    )
+                    self.assertContains(added, "Question added.")
+                    self.assertEqual(integration.questions.count(), 1)
+                    opened = owner.post("/console/client-intakes/start/")
+                    self.assertEqual(opened.status_code, 303, opened.content[:500])
+                    self.assertEqual(ClientRecord.objects.filter(source=ClientRecord.OWNER).count(), 1)
+                    body = {"call_id": "call-alias", "email": "ada@example.com", "name": "Ada", "organization": "Northwind"}
+                    julia = public.post(
+                        "/client-intake/julia/", json.dumps(body), content_type="application/json",
+                        HTTP_AUTHORIZATION="Bearer julia-test-secret",
+                    )
+                    self.assertEqual(julia.status_code, 200, julia.content)
+                    self.assertEqual(julia.json()["duplicate"], False)
+                    mailed = OutboxMessage.objects.get(kind="intake")
+                    julia_record = ClientRecord.objects.get(vapi_call_id="call-alias")
+                    self.assertIn(julia_record.token, mailed.body)
+                    self.assertNotIn(julia_record.token, julia.content.decode())
+                finally:
+                    connections.databases["default"] = real_settings
+                    if hasattr(connections._connections, "default"):
+                        delattr(connections._connections, "default")
+                    connections["default"] = real_wrapper
+        finally:
+            if hasattr(connections._connections, "agora_app"):
+                connections["agora_app"].close()
+                delattr(connections._connections, "agora_app")
+            connections.databases.pop("agora_app", None)
+            del case.databases

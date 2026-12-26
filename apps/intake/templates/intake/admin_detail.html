@@ -1,0 +1,50 @@
+{% extends "console/base.html" %}
+{% load static %}
+{% load core_tags %}
+{% block title %}Client intake{% endblock %}
+{% block head %}<script src="{% static 'intake/form.js' %}" defer></script>{% endblock %}
+{% block content %}
+<div class="list-heading">
+  <h1>{{ organization_name|default:"Client intake" }}</h1>
+  <p>
+    <span class="badge">{{ source_label }}</span>
+    {% if record.archived_at %}<span class="badge off">Archived</span>{% endif %}
+  </p>
+</div>
+<p>Created {% utc_time record.created_at %}. Updated {% utc_time record.updated_at %}.</p>
+{% if record.last_exported_at %}<p>Last packet {% utc_time record.last_exported_at %}.</p>{% endif %}
+{% if record.vapi_call_id %}<p>Vapi call {{ record.vapi_call_id }}</p>{% endif %}
+{% if record.archived_at %}
+<p>The resume link is unavailable while this form is archived.</p>
+{% endif %}
+{% include "intake/_copy.html" with url=resume_url only %}
+<p>{% include "intake/_progress.html" %}</p>
+<h2>Contact</h2>
+<p>{{ contact_name }}{% if contact_email %} · {{ contact_email }}{% endif %}</p>
+<h2>Departments</h2>
+{% if builtins or custom_departments %}
+<ul>
+  {% for item in builtins %}{% if item.checked %}<li>{{ item.name }}</li>{% endif %}{% endfor %}
+  {% for row in custom_departments %}<li>{{ row.name }}</li>{% endfor %}
+</ul>
+{% else %}<p class="muted">None yet.</p>{% endif %}
+<h2>Integrations</h2>
+{% for row in integrations %}
+<div class="panel">
+  <h3>{{ row.label }}{% if row.unresolved %} <span class="badge off">Needs review</span>{% endif %}</h3>
+  {% for q in row.questions %}
+  <p><strong>{{ q.prompt|default:"Question" }}</strong></p>
+  <p>{{ q.desired_response }}</p>
+  {% empty %}<p class="muted">No questions yet.</p>{% endfor %}
+</div>
+{% empty %}<p class="muted">None yet.</p>{% endfor %}
+<form method="get" action="{% url 'intake:admin_export' record.id %}">
+  <button class="primary" type="submit">Capture deployment packet</button>
+</form>
+{% if record.archived_at %}
+<form method="post" action="{% url 'intake:admin_unarchive' record.id %}">{% csrf_token %}<button type="submit">Unarchive</button></form>
+{% else %}
+<form method="post" action="{% url 'intake:admin_archive' record.id %}">{% csrf_token %}<button type="submit">Archive</button></form>
+{% endif %}
+<p><a href="{% url 'intake:admin_list' %}">Client intakes</a></p>
+{% endblock %}

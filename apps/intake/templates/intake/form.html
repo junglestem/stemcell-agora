@@ -1,0 +1,24 @@
+{% extends "core/base.html" %}
+{% load static %}
+{% block title %}Client intake{% endblock %}
+{% block head %}
+<meta name="robots" content="noindex, nofollow">
+<script src="{% static 'intake/form.js' %}" defer></script>
+{% endblock %}
+{% block content %}
+<h1>Client intake</h1>
+<p>Work through this at your own pace. Leave and come back with your save and resume link. Saving confirms we have your answers. It does not close the form.</p>
+{% include "intake/_copy.html" with url=resume_url only %}
+<div id="intake-progress">{% include "intake/_progress.html" %}</div>
+<form id="intake-form" method="post" action="{% url 'intake:save' token %}" hx-sync="#intake-form:queue">
+  {% csrf_token %}
+  <input type="hidden" name="revision" id="intake-revision" value="{{ revision }}">
+  <input type="hidden" name="mutation_id" id="mutation-id" value="">
+  <input type="hidden" name="intake_snapshot" value="1">
+  {% include "intake/_contact.html" %}
+  {% include "intake/_departments.html" %}
+  {% include "intake/_integrations.html" %}
+  <button class="primary" type="submit" data-mutate hx-post="{% url 'intake:save' token %}" hx-target="#intake-status" hx-swap="innerHTML" hx-disabled-elt="this">SAVE</button>
+  <div id="intake-status" role="status">{% include "intake/_status_body.html" %}</div>
+</form>
+{% endblock %}

@@ -1,0 +1,388 @@
+"""Public intake forms and the tenant-owner console for them.
+
+The Julia endpoint is csrf_exempt because the caller is a Vapi function tool
+authenticated with its own bearer secret, not a browser form.
+"""
+import json
+import secrets
+from functools import wraps
+
+from django.conf import settings
+from django.contrib.auth.decorators import login_required
+from django.core.paginator import Paginator
+from django.http import Http404, HttpResponseRedirect, JsonResponse
+from django.shortcuts import render
+from django.utils.cache import add_never_cache_headers
+from django.views.decorators.csrf import csrf_exempt
+from django.views.decorators.http import require_GET, require_http_methods, require_POST
+
+from apps.access import services as access
+from apps.core.throttle import client_ip
+from apps.tenancy import services as tenancy
+
+from . import services
+
+PAGE_SIZE = 25
+SAVE_NOTICE = "We have your data. This form stays open."
+_FRAGMENTS = {
+    "intake-status": "intake/_status.html",
+    "intake-contact": "intake/_contact.html",
+    "intake-departments": "intake/_departments.html",
+    "intake-integrations": "intake/_integrations.html",
+}
+
+
+class SeeOther(HttpResponseRedirect):
+    status_code = 303
+
+
+def shield(response, *, noindex: bool):
+    add_never_cache_headers(response)
+    # same-origin, not no-referrer. no-referrer makes the browser send Origin: null
+    # on the form POST, and Django's CSRF check then rejects every save. same-origin
+    # still withholds the token URL from every other site.
+    response["Referrer-Policy"] = "same-origin"
+    if noindex:
+        response["X-Robots-Tag"] = "noindex, nofollow"
+    return response
+
+
+def unavailable(request):
+    """Same body for an unknown, malformed, revoked, or archived token."""
+    response = render(request, "intake/unavailable.html", status=404)
+    return shield(response, noindex=True)
+
+
+def _owner_tenant(request):
+    """Same seat as Partner integrations: sign-in, then the deployment tenant's owner."""
+    tenant = tenancy.deployment_tenant()
+    if tenant is None or tenant.pk not in {item.pk for item in access.visible_tenants(request.user)}:
+        return None
+    if not access.is_owner(request.user, tenant):
+        return None
+    request.tenant = tenant
+    request.auth = access.authority(request.user)
+    request.perms_anywhere = access.permissions_anywhere(request.user, tenant)
+    request.root = tenancy.root_of(tenant)
+    request.root_perms = request.auth.permissions_at(request.root)
+    return tenant
+
+
+def owner_only(view):
+    @wraps(view)
+    @login_required
+    def wrapper(request, *args, **kwargs):
+        if _owner_tenant(request) is None:
+            raise Http404("Not found.")
+        return view(request, *args, **kwargs)
+
+    return wrapper
+
+
+def _respond(request, record, *, status=200, error="", notice="", focus="", posted=None, retry_after=None, redirect=False):
+    context = services.screen(record, posted)
+    if posted is None:
+        # A section swap redraws the draft lines. Keep text that was not just added.
+        if request.POST.get("kind") != "write_in":
+            context["write_in_name"] = request.POST.get("write_in_name", "")
+        if request.POST.get("kind") != "department":
+            context["department_name"] = request.POST.get("department_name", "")
+    context.update(error=error, notice=notice, focus=focus or "", noindex=True, fragment=False)
+    if request.headers.get("HX-Request") == "true":
+        # The full page already has one status, progress, and revision node. Only a
+        # fragment response emits the out-of-band copies that update them.
+        context["fragment"] = True
+        target = request.headers.get("HX-Target") or "intake-status"
+        template = _FRAGMENTS.get(target, "intake/_status.html")
+    elif redirect and status < 400:
+        return shield(SeeOther(services.resume_path(record.token)), noindex=True)
+    else:
+        template = "intake/form.html"
+    response = render(request, template, context, status=status)
+    if retry_after:
+        response["Retry-After"] = str(retry_after)
+    return shield(response, noindex=True)
+
+
+def _mutation(request, token, run):
+    record = services.open_record(token)
+    if record is None:
+        return unavailable(request)
+    notice, focus = "", ""
+    try:
+        services.enforce(
+            "mutation-ip", client_ip(request), settings.INTAKE_MUTATION_MAX, settings.INTAKE_MUTATION_WINDOW,
+        )
+        services.enforce(
+            "mutation-record", str(record.id), settings.INTAKE_RECORD_MAX, settings.INTAKE_MUTATION_WINDOW,
+        )
+        notice, focus = run(record)
+    except services.IntakeError as exc:
+        if exc.status == 404:
+            return unavailable(request)
+        return _respond(
+            request, record, status=exc.status, error=exc.message, posted=request.POST, retry_after=exc.retry_after,
+        )
+    return _respond(request, record, notice=notice, focus=focus, redirect=True)
+
+
+@require_http_methods(["GET"])
+def landing(request):
+    if "issued" in request.GET:
+        record = services.open_record(request.GET.get("issued", ""))
+        if record is None:
+            return unavailable(request)
+        response = render(request, "intake/landing.html", {
+            "issued": services.resume_url(record.token),
+            "resume_path": services.resume_path(record.token),
+            "noindex": True,
+        })
+        return shield(response, noindex=True)
+    response = render(request, "intake/landing.html", {
+        "start_key": secrets.token_urlsafe(16),
+        "noindex": False,
+    })
+    return shield(response, noindex=False)
+
+
+@require_POST
+def start(request):
+    try:
+        services.enforce("create", client_ip(request), settings.INTAKE_CREATE_MAX, settings.INTAKE_CREATE_WINDOW)
+        record, _created = services.create_self_serve(request.POST.get("start_key", ""))
+    except services.IntakeError as exc:
+        response = render(request, "intake/landing.html", {
+            "start_key": secrets.token_urlsafe(16),
+            "error": exc.message,
+            "noindex": False,
+        }, status=exc.status)
+        if exc.retry_after:
+            response["Retry-After"] = str(exc.retry_after)
+        return shield(response, noindex=False)
+    return shield(SeeOther(f"/client-intake/?issued={record.token}"), noindex=True)
+
+
+@require_GET
+def form(request, token):
+    record = services.open_record(token)
+    if record is None:
+        return unavailable(request)
+    return _respond(request, record)
+
+
+@require_POST
+def field(request, token):
+    def run(record):
+        kind = request.POST.get("field", "")
+        revision = request.POST.get("revision")
+        mutation = request.POST.get("mutation_id")
+        if kind in {"registry", "department"}:
+            services.toggle(record.id, request.POST, revision, mutation)
+            if kind == "registry":
+                key = request.POST.get("registry_key", "")
+                notice = "Integration removed." if request.POST.get("checked") != "1" else "Saved."
+                return notice, f"registry-{key}"
+            code = request.POST.get("department_code", "")
+            notice = "Department removed." if request.POST.get("checked") != "1" else "Saved."
+            return notice, f"department-{code}"
+        services.save_field(record.id, request.POST, revision, mutation)
+        return "Saved.", ""
+
+    return _mutation(request, token, run)
+
+
+@require_POST
+def save(request, token):
+    def run(record):
+        services.save_form(record.id, request.POST, request.POST.get("revision"), request.POST.get("mutation_id"))
+        return SAVE_NOTICE, ""
+
+    return _mutation(request, token, run)
+
+
+@require_POST
+def add(request, token):
+    def run(record):
+        _record, focus = services.add_item(
+            record.id, request.POST, request.POST.get("revision"), request.POST.get("mutation_id"),
+        )
+        kind = request.POST.get("kind", "")
+        notice = {"question": "Question added.", "department": "Department added.", "write_in": "Integration added."}.get(
+            kind, "Saved.",
+        )
+        return notice, focus
+
+    return _mutation(request, token, run)
+
+
+@require_POST
+def remove(request, token):
+    def run(record):
+        _record, focus = services.remove_item(
+            record.id, request.POST, request.POST.get("revision"), request.POST.get("mutation_id"),
+        )
+        kind = request.POST.get("kind", "")
+        notice = {
+            "question": "Question removed.", "department": "Department removed.", "integration": "Integration removed.",
+        }.get(kind, "Saved.")
+        return notice, focus
+
+    return _mutation(request, token, run)
+
+
+def _julia_denied():
+    response = JsonResponse({"ok": False}, status=401)
+    return shield(response, noindex=True)
+
+
+def _julia_authorized(request) -> bool:
+    secret = settings.INTAKE_JULIA_SECRET or ""
+    header = request.headers.get("Authorization", "")
+    presented = header[7:] if header.startswith("Bearer ") else ""
+    if not secret or not presented:
+        return False
+    left = presented.encode()
+    right = secret.encode()
+    if len(left) != len(right):
+        return False
+    return secrets.compare_digest(left, right)
+
+
+@csrf_exempt
+@require_POST
+def julia(request):
+    if len(request.body) > 65536:
+        return shield(JsonResponse({"ok": False}, status=413), noindex=True)
+    if not _julia_authorized(request):
+        return _julia_denied()
+    try:
+        services.enforce("julia", client_ip(request), settings.INTAKE_JULIA_MAX, settings.INTAKE_JULIA_WINDOW)
+        payload = _julia_payload(request)
+        record, created = services.create_julia(
+            call_id=payload.get("call_id", ""),
+            email=payload.get("email") or payload.get("contact_email") or "",
+            name=payload.get("name") or payload.get("contact_name") or "",
+            organization=payload.get("organization") or payload.get("organization_name") or "",
+        )
+    except services.IntakeError as exc:
+        if exc.status == 429:
+            response = JsonResponse({"ok": False}, status=429)
+            response["Retry-After"] = str(exc.retry_after or settings.INTAKE_JULIA_WINDOW)
+            return shield(response, noindex=True)
+        return shield(JsonResponse({"ok": False, "error": exc.message}, status=exc.status), noindex=True)
+    # The token stays in the email. This body is what Julia reads back on the call.
+    return shield(JsonResponse({"ok": True, "emailed": True, "duplicate": not created}), noindex=True)
+
+
+def _julia_payload(request):
+    ctype = (request.content_type or "").split(";", 1)[0].strip().lower()
+    if ctype != "application/json":
+        return request.POST
+    try:
+        data = json.loads(request.body.decode() or "{}")
+    except (UnicodeDecodeError, json.JSONDecodeError):
+        raise services.IntakeError("That request is not valid.", 400)
+    if not isinstance(data, dict):
+        raise services.IntakeError("That request is not valid.", 400)
+    return data
+
+
+def _admin_page(request, *, error="", status=200):
+    tab = "archived" if request.GET.get("tab") == "archived" else "open"
+    rows = services.ClientRecord.objects.prefetch_related("departments", "integrations__questions")
+    rows = rows.filter(archived_at__isnull=tab != "archived").order_by("-updated_at", "-created_at")
+    paginator = Paginator(rows, PAGE_SIZE)
+    page = paginator.get_page(request.GET.get("page") or 1)
+    listed = []
+    for record in page.object_list:
+        listed.append({
+            "id": record.id,
+            "name": record.organization_name or "(no name)",
+            "email": record.contact_email,
+            "source": record.get_source_display(),
+            "created_at": record.created_at,
+            "updated_at": record.updated_at,
+            "progress": services.progress_rows(record),
+            "archived": record.archived_at is not None,
+        })
+
+    def href(number):
+        return f"?tab={tab}&page={number}"
+
+    pagination = None
+    if paginator.num_pages > 1:
+        pagination = {
+            "previous": href(page.previous_page_number()) if page.has_previous() else "",
+            "next": href(page.next_page_number()) if page.has_next() else "",
+            "pages": [
+                {"n": number, "href": href(number), "current": number == page.number}
+                for number in paginator.page_range
+            ],
+        }
+    response = render(request, "intake/admin_list.html", {
+        "tab": tab, "rows": listed, "pagination": pagination, "error": error,
+    }, status=status)
+    return response
+
+
+@owner_only
+@require_GET
+def admin_list(request):
+    return _admin_page(request)
+
+
+@owner_only
+@require_POST
+def admin_start(request):
+    try:
+        services.enforce("create", client_ip(request), settings.INTAKE_CREATE_MAX, settings.INTAKE_CREATE_WINDOW)
+        record = services.create_owner()
+    except services.IntakeError as exc:
+        response = _admin_page(request, error=exc.message, status=exc.status)
+        if exc.retry_after:
+            response["Retry-After"] = str(exc.retry_after)
+        return response
+    return SeeOther(f"/console/client-intakes/{record.id}/")
+
+
+@owner_only
+@require_GET
+def admin_detail(request, record_id):
+    record = services.get_record(record_id)
+    if record is None:
+        raise Http404("Not found.")
+    context = services.screen(record)
+    context.update(record=record, source_label=record.get_source_display())
+    return render(request, "intake/admin_detail.html", context)
+
+
+@owner_only
+@require_POST
+def admin_archive(request, record_id):
+    record = services.get_record(record_id)
+    if record is None:
+        raise Http404("Not found.")
+    services.archive(record)
+    return SeeOther(f"/console/client-intakes/{record.id}/")
+
+
+@owner_only
+@require_POST
+def admin_unarchive(request, record_id):
+    record = services.get_record(record_id)
+    if record is None:
+        raise Http404("Not found.")
+    services.unarchive(record)
+    return SeeOther(f"/console/client-intakes/{record.id}/")
+
+
+@owner_only
+@require_GET
+def admin_export(request, record_id):
+    record = services.get_record(record_id)
+    if record is None:
+        raise Http404("Not found.")
+    payload = services.export_document(record)
+    response = JsonResponse(payload, json_dumps_params={"indent": 2})
+    response["Content-Disposition"] = f'attachment; filename="client-intake-{record.id}.json"'
+    return response

@@ -1,0 +1,79 @@
+/* Copy control and HTMX acknowledgement for the intake form.
+   The signed-in shell script returns before this page has a search frame, and the
+   pin copy handler is not global, so this ports that same clipboard result. */
+(function () {
+  function inForm(elt) {
+    return elt && elt.closest && elt.closest("#intake-form");
+  }
+
+  document.addEventListener("click", function (event) {
+    var button = event.target.closest("[data-copy-share]");
+    if (!button) return;
+    var scope = button.closest("#intake-issued, .row") || button.parentElement;
+    var input = scope.querySelector("input[readonly]");
+    var status = scope.querySelector("[role=status]");
+    var text = input ? input.value : "";
+    if (!text || !navigator.clipboard) {
+      if (status) status.textContent = "Could not copy the link.";
+      return;
+    }
+    navigator.clipboard.writeText(text).then(function () {
+      if (status) status.textContent = "Link copied.";
+    }, function () {
+      if (status) status.textContent = "Could not copy the link.";
+    });
+  });
+
+  document.body.addEventListener("htmx:configRequest", function (event) {
+    var elt = event.detail.elt;
+    if (!elt || !elt.hasAttribute || !elt.hasAttribute("data-mutate")) return;
+    var id = elt.getAttribute("data-pending");
+    if (!id) {
+      id = (window.crypto && crypto.randomUUID) ? crypto.randomUUID() : String(Date.now());
+      elt.setAttribute("data-pending", id);
+    }
+    var slot = document.getElementById("mutation-id");
+    if (slot) slot.value = id;
+    event.detail.parameters.mutation_id = id;
+  });
+
+  document.body.addEventListener("htmx:beforeRequest", function (event) {
+    if (!inForm(event.detail.elt)) return;
+    var status = document.getElementById("intake-status");
+    if (status) status.textContent = "Saving…";
+    var pending = Number(document.documentElement.getAttribute("data-intake-pending") || "0") + 1;
+    document.documentElement.setAttribute("data-intake-pending", String(pending));
+  });
+
+  document.body.addEventListener("htmx:beforeSwap", function (event) {
+    var status = event.detail.xhr && event.detail.xhr.status;
+    if (status === 400 || status === 409 || status === 429) event.detail.shouldSwap = true;
+  });
+
+  document.body.addEventListener("htmx:afterRequest", function (event) {
+    var elt = event.detail.elt;
+    if (!inForm(elt)) return;
+    var pending = Number(document.documentElement.getAttribute("data-intake-pending") || "0");
+    document.documentElement.setAttribute("data-intake-pending", String(Math.max(0, pending - 1)));
+    if (event.detail.successful) {
+      if (elt.hasAttribute("data-mutate")) elt.removeAttribute("data-pending");
+      if (elt.classList && elt.classList.contains("primary")) {
+        document.documentElement.removeAttribute("data-intake-failed");
+      }
+    } else {
+      document.documentElement.setAttribute("data-intake-failed", "1");
+    }
+    var target = event.detail.target;
+    if (target && target.id === "intake-status") return;
+    var focus = document.querySelector("[data-intake-focus]");
+    if (focus && focus.focus) focus.focus();
+  });
+
+  window.addEventListener("beforeunload", function (event) {
+    var pending = Number(document.documentElement.getAttribute("data-intake-pending") || "0");
+    if (pending > 0 || document.documentElement.hasAttribute("data-intake-failed")) {
+      event.preventDefault();
+      event.returnValue = "";
+    }
+  });
+})();

@@ -44,6 +44,7 @@ class Integration:
     kind: str = "integration"  # "integration" (a registered adapter) or "document" (a viewer's uploaded file, #321): what a label says the data is
     sample: Mapping[str, tuple[dict, ...]] = field(default_factory=dict)  # the canonical sample (#362, WS1): per entity, a few rows in exactly the shape the poller stages, kept beside the schema (the adapter's `sample.py`) and held to both by `contract` (CI); empty only for a per-user document source, whose shape is read from the file
     can_read: Callable[[Scope], bool] | None = None  # a per-user source decides readability itself (its owner); a registered integration leaves it None and the domain scope decides
+    self_serve: bool = False  # the client intake catalog offers it; device connectors and demos stay off, and a new adapter is off until its register() says otherwise
 
 
 INTEGRATION, DOCUMENT = "integration", "document"

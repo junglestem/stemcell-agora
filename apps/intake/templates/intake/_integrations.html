@@ -1,0 +1,28 @@
+<fieldset id="intake-integrations">
+  <legend>Integrations</legend>
+  {% if fragment %}{% include "intake/_oob.html" %}{% endif %}
+  <p>Digital Twins are not selected here. Devices and sensors are not turned on from this form. {% if contact_url %}<a href="{{ contact_url }}" rel="noreferrer">Talk to us</a>{% else %}Talk to us{% endif %} about that path.</p>
+  {% for item in catalog %}
+  <label class="shell-checkbox"> <input type="checkbox" name="registry" value="{{ item.key }}"{% if item.checked %} checked{% endif %} hx-post="{% url 'intake:field' token %}" hx-trigger="change" hx-target="#intake-integrations" hx-swap="outerHTML" hx-include="#intake-form" hx-vals='js:{field: "registry", registry_key: "{{ item.key }}", checked: this.checked ? "1" : "0"}'{% if focus == "registry-"|add:item.key %} data-intake-focus{% endif %}> {{ item.display_name }}</label>
+  {% endfor %}
+  {% for row in integrations %}
+  <div class="panel">
+    <h2>{{ row.label }}{% if row.unresolved %} <span class="badge off">Needs review</span>{% endif %}</h2>
+    {% if row.write_in or row.unresolved %}
+    <button type="button" data-mutate hx-post="{% url 'intake:remove' token %}" hx-target="#intake-integrations" hx-swap="outerHTML" hx-include="#intake-form" hx-disabled-elt="this" hx-vals='{"kind": "integration", "id": "{{ row.id }}"}' aria-label="REMOVE {{ row.label }}"{% if focus == "integration-row-"|add:row.id %} data-intake-focus{% endif %}>REMOVE</button>
+    {% endif %}
+    {% for q in row.questions %}
+    <div class="stack">
+      <label>Question <input name="q_{{ q.id }}_prompt" value="{{ q.prompt }}" maxlength="500" hx-post="{% url 'intake:field' token %}" hx-trigger="blur" hx-target="#intake-status" hx-swap="innerHTML" hx-vals='js:{field: "prompt", question: "{{ q.id }}"}'{% if focus == q.id %} data-intake-focus{% endif %}></label>
+      <label>Desired Response <textarea name="q_{{ q.id }}_desired" maxlength="4000" hx-post="{% url 'intake:field' token %}" hx-trigger="blur" hx-target="#intake-status" hx-swap="innerHTML" hx-vals='js:{field: "desired_response", question: "{{ q.id }}"}'>{{ q.desired_response }}</textarea></label>
+      <button type="button" data-mutate hx-post="{% url 'intake:remove' token %}" hx-target="#intake-integrations" hx-swap="outerHTML" hx-include="#intake-form" hx-disabled-elt="this" hx-vals='{"kind": "question", "id": "{{ q.id }}"}' aria-label="REMOVE question">REMOVE</button>
+    </div>
+    {% endfor %}
+    <button type="button" data-mutate hx-post="{% url 'intake:add' token %}" hx-target="#intake-integrations" hx-swap="outerHTML" hx-include="#intake-form" hx-disabled-elt="this" hx-vals='{"kind": "question", "integration": "{{ row.id }}"}'{% if focus == "add-question-"|add:row.id %} data-intake-focus{% endif %}>Add Question</button>
+  </div>
+  {% endfor %}
+  <div class="row">
+    <label>Integration name <input name="write_in_name" value="{{ write_in_name }}" maxlength="80" autocomplete="off"{% if focus == "write-in" %} data-intake-focus{% endif %}></label>
+    <button type="button" data-mutate hx-post="{% url 'intake:add' token %}" hx-target="#intake-integrations" hx-swap="outerHTML" hx-include="#intake-form" hx-disabled-elt="this" hx-vals='{"kind": "write_in"}' aria-label="Add integration">Add</button>
+  </div>
+</fieldset>

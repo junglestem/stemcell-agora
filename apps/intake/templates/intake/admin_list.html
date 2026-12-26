@@ -1,0 +1,57 @@
+{% extends "console/base.html" %}
+{% load core_tags %}
+{% block title %}Client intakes{% endblock %}
+{% block content %}
+<div class="list-heading">
+  <h1>Client intakes</h1>
+  <div class="list-actions">
+    <form method="post" action="{% url 'intake:admin_start' %}">{% csrf_token %}<button class="primary" type="submit">Start intake</button></form>
+  </div>
+</div>
+<nav class="list-tabs" aria-label="Client intakes">
+  <a href="{% url 'intake:admin_list' %}?tab=open"{% if tab != "archived" %} aria-current="page"{% endif %}>Open</a>
+  <a href="{% url 'intake:admin_list' %}?tab=archived"{% if tab == "archived" %} aria-current="page"{% endif %}>Archived</a>
+</nav>
+{% if error %}{% include "core/callout.html" with tone="negative" body=error live="alert" only %}{% endif %}
+{% if rows %}
+<div class="list-card">
+  <div class="list-table">
+    <table>
+      <thead>
+        <tr>
+          <th scope="col">Organization</th>
+          <th scope="col">Email</th>
+          <th scope="col">Source</th>
+          <th scope="col">Created</th>
+          <th scope="col">Updated</th>
+          <th scope="col">Progress</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for row in rows %}
+        <tr>
+          <td><a href="{% url 'intake:admin_detail' row.id %}">{{ row.name }}</a>{% if row.archived %} <span class="badge off">Archived</span>{% endif %}</td>
+          <td>{{ row.email }}</td>
+          <td><span class="badge">{{ row.source }}</span></td>
+          <td>{% utc_time row.created_at %}</td>
+          <td>{% utc_time row.updated_at %}</td>
+          <td>{% for item in row.progress %}<span class="badge {% if item.state == "in_progress" %}ok{% else %}off{% endif %}">{{ item.label }} {{ item.state_label }}</span> {% endfor %}</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% if pagination %}
+  <nav class="list-footer" aria-label="Pages">
+    {% if pagination.previous %}<a href="{{ pagination.previous }}">Previous</a>{% else %}<span class="muted">Previous</span>{% endif %}
+    {% for page in pagination.pages %}
+      {% if page.current %}<span class="stat-table-page" aria-current="page">{{ page.n }}</span>{% else %}<a href="{{ page.href }}">{{ page.n }}</a>{% endif %}
+    {% endfor %}
+    {% if pagination.next %}<a href="{{ pagination.next }}">Next</a>{% else %}<span class="muted">Next</span>{% endif %}
+  </nav>
+  {% endif %}
+</div>
+{% else %}
+{% include "core/empty_state.html" with icon="checklist" heading="No client intakes" body="Forms you start, and forms a client starts, are listed here whether or not they are filled in." only %}
+{% endif %}
+{% endblock %}

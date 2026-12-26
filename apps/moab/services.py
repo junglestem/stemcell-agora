@@ -32,6 +32,21 @@ ICON_NAMES = {"godaddy": "domains", "cpanel": "hosting", "porkbun": "registrar",
 ON_DARK_ICONS = {"prism", "square", "github", "render", "godaddy", "plaid", "proxmox"}
 
 
+def intake_catalog():
+    """The public client-intake projection of `apps.moab.integrations.catalog`.
+
+    Key and display name only. Registered integrations a client may ask to enable
+    (`kind` integration, not a demo, `self_serve`). No tenant scope, connection
+    labels, credentials, schemas, staged rows, or reader. The intake form renders
+    this list and validates submissions against the same list.
+    """
+    return [
+        {"key": item.key, "display_name": item.display_name}
+        for item in integrations.catalog(None, dynamic=False)
+        if item.kind == integrations.INTEGRATION and not item.demo and item.self_serve
+    ]
+
+
 def integration_names(keys, *, names=None):
     if names is None:
         names = INTEGRATION_NAMES

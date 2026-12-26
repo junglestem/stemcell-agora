@@ -1,0 +1,1 @@
+{% if error %}{% include "core/callout.html" with tone="negative" body=error only %}{% elif notice %}{% include "core/callout.html" with tone="positive" body=notice only %}{% endif %}

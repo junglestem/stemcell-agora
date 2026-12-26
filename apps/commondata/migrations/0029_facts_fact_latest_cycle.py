@@ -1,4 +1,5 @@
 from django.db import migrations
+from django.db.utils import NotSupportedError
 
 
 # dataset_health reads one latest fact per endpoint: ORDER BY staged_at DESC, state ASC
@@ -12,16 +13,88 @@ from django.db import migrations
 # the existing tie-break: a failed row sorts before a settled row that shares
 # staged_at. latest_settled_fact_id is not that row. It points at the latest
 # non-tombstone settled fact by observed_at.
-FORWARD = """
-CREATE INDEX facts_fact_latest_cycle
-    ON public.facts_fact (endpoint_id, staged_at DESC, state);
-"""
+#
+# Build it with CREATE INDEX CONCURRENTLY. A plain CREATE INDEX holds SHARE on
+# public.facts_fact until the migration commits, and collector INSERT, UPDATE,
+# and DELETE queue behind the scan. agora_migrate sets neither statement_timeout
+# nor lock_timeout. ShareUpdateExclusiveLock, which CONCURRENTLY takes, does not
+# make those writes wait.
+#
+# CONCURRENTLY cannot run inside a transaction, so this migration is non-atomic.
+# An interrupted build leaves the name behind as an invalid index, and Django
+# does not record the migration when the statement fails. The next migrate runs
+# this operation again: a valid index with this definition stays, and an invalid
+# one is dropped and built again. facts_fact is not a Django model, so this is
+# RunPython rather than AddIndexConcurrently.
+INDEX_NAME = "facts_fact_latest_cycle"
+# pg_get_indexdef form. CONCURRENTLY is how the index is built, not part of its definition.
+DEFINITION = (
+    "CREATE INDEX facts_fact_latest_cycle ON public.facts_fact "
+    "USING btree (endpoint_id, staged_at DESC, state)"
+)
 
-REVERSE = """
-DROP INDEX IF EXISTS public.facts_fact_latest_cycle;
-"""
+
+def _require_autocommit(schema_editor):
+    if schema_editor.connection.in_atomic_block:
+        raise NotSupportedError(
+            "facts_fact_latest_cycle is built with CREATE INDEX CONCURRENTLY, "
+            "which cannot run inside a transaction. Keep atomic = False on "
+            "this migration."
+        )
+
+
+def _existing(schema_editor):
+    with schema_editor.connection.cursor() as cursor:
+        cursor.execute("""
+            SELECT i.indisvalid, pg_get_indexdef(i.indexrelid)
+            FROM pg_catalog.pg_index AS i
+            JOIN pg_catalog.pg_class AS idx ON idx.oid = i.indexrelid
+            JOIN pg_catalog.pg_namespace AS nsp ON nsp.oid = idx.relnamespace
+            JOIN pg_catalog.pg_class AS tbl ON tbl.oid = i.indrelid
+            WHERE nsp.nspname = 'public'
+              AND idx.relname = %s
+              AND tbl.relname = 'facts_fact'
+        """, [INDEX_NAME])
+        return cursor.fetchone()
+
+
+def create_facts_fact_latest_cycle(apps, schema_editor):
+    _require_autocommit(schema_editor)
+    existing = _existing(schema_editor)
+    if existing is not None:
+        valid, definition = existing
+        if valid and definition == DEFINITION:
+            return
+        if valid:
+            raise RuntimeError(
+                f"public.{INDEX_NAME} is already valid with definition {definition!r}."
+            )
+        schema_editor.execute(
+            f"DROP INDEX CONCURRENTLY IF EXISTS public.{INDEX_NAME}",
+            params=None,
+        )
+    schema_editor.execute(
+        "CREATE INDEX CONCURRENTLY facts_fact_latest_cycle "
+        "ON public.facts_fact (endpoint_id, staged_at DESC, state)",
+        params=None,
+    )
+
+
+def drop_facts_fact_latest_cycle(apps, schema_editor):
+    _require_autocommit(schema_editor)
+    schema_editor.execute(
+        f"DROP INDEX CONCURRENTLY IF EXISTS public.{INDEX_NAME}",
+        params=None,
+    )
 
 
 class Migration(migrations.Migration):
+    atomic = False
     dependencies = [("commondata", "0028_compression_measurement_window")]
-    operations = [migrations.RunSQL(FORWARD, REVERSE)]
+    operations = [
+        migrations.RunPython(
+            create_facts_fact_latest_cycle,
+            drop_facts_fact_latest_cycle,
+            atomic=False,
+        ),
+    ]

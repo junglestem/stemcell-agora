@@ -14,9 +14,11 @@ other expected QuickBooks dataset still has to show as never staged.
 import json
 from time import monotonic
 
+from importlib import import_module
+
 from django.core.management import call_command
 from django.db import connection
-from django.test import TestCase
+from django.test import TestCase, TransactionTestCase
 
 from apps.commondata.capture_health import list_capture_health
 from apps.commondata.collector.pollers.quickbooks import DATASETS
@@ -160,3 +162,71 @@ class ExchangeRateHealthVolumeTests(TestCase):
         ]
         self.assertTrue(scans)
         self.assertTrue(any(node["Node Type"] == "Limit" for node in nodes))
+
+
+class LatestCycleIndexRecoveryTests(TransactionTestCase):
+    """An interrupted CREATE INDEX CONCURRENTLY must not wedge the next migrate."""
+
+    def _fixture_teardown(self):
+        # The index change is committed DDL. Flushing here would wipe rows other
+        # tests in this process have already committed.
+        return
+
+    def test_an_invalid_index_is_rebuilt_and_a_finished_index_stays(self):
+        migration = import_module("apps.commondata.migrations.0029_facts_fact_latest_cycle")
+        self.assertIs(migration.Migration.atomic, False)
+        self.assertIs(migration.Migration.operations[0].atomic, False)
+        built = " ".join(
+            item for item in migration.create_facts_fact_latest_cycle.__code__.co_consts
+            if isinstance(item, str)
+        )
+        self.assertIn("CREATE INDEX CONCURRENTLY", built)
+        self.assertIn("DROP INDEX CONCURRENTLY", built)
+
+        def index_row():
+            with connection.cursor() as cursor:
+                cursor.execute("""
+                    SELECT pg_index.indisvalid,
+                           pg_index.indisready,
+                           pg_get_indexdef(pg_index.indexrelid),
+                           pg_index.indexrelid
+                    FROM pg_index
+                    JOIN pg_class ON pg_class.oid = pg_index.indexrelid
+                    WHERE pg_class.relname = 'facts_fact_latest_cycle'
+                """)
+                return cursor.fetchone()
+
+        def rebuild():
+            with connection.schema_editor(atomic=False) as schema_editor:
+                migration.create_facts_fact_latest_cycle(None, schema_editor)
+
+        try:
+            with connection.cursor() as cursor:
+                cursor.execute("SELECT rolsuper FROM pg_roles WHERE rolname = current_user")
+                self.assertTrue(cursor.fetchone()[0])
+                cursor.execute("DROP INDEX CONCURRENTLY IF EXISTS public.facts_fact_latest_cycle")
+                cursor.execute(
+                    "CREATE INDEX facts_fact_latest_cycle ON public.facts_fact "
+                    "(endpoint_id, staged_at DESC, state)"
+                )
+                cursor.execute("""
+                    UPDATE pg_catalog.pg_index
+                    SET indisvalid = false, indisready = false
+                    WHERE indexrelid = 'public.facts_fact_latest_cycle'::regclass
+                """)
+            invalid = index_row()
+            self.assertEqual(invalid[0], False)
+            self.assertEqual(invalid[1], False)
+
+            rebuild()
+            rebuilt = index_row()
+            self.assertEqual(rebuilt[0], True)
+            self.assertEqual(rebuilt[1], True)
+            self.assertEqual(rebuilt[2], LATEST_CYCLE_INDEX)
+
+            rebuild()
+            again = index_row()
+            self.assertEqual(again[3], rebuilt[3])
+            self.assertEqual(again[2], LATEST_CYCLE_INDEX)
+        finally:
+            rebuild()

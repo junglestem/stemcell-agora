@@ -267,9 +267,9 @@ def julia(request):
         return _julia_denied()
     try:
         services.enforce("julia", client_ip(request), settings.INTAKE_JULIA_MAX, settings.INTAKE_JULIA_WINDOW)
-        payload = _julia_payload(request)
+        payload, envelope_call_id = _julia_payload(request)
         record, created = services.create_julia(
-            call_id=payload.get("call_id", ""),
+            call_id=envelope_call_id or payload.get("call_id", ""),
             email=payload.get("email") or payload.get("contact_email") or "",
             name=payload.get("name") or payload.get("contact_name") or "",
             organization=payload.get("organization") or payload.get("organization_name") or "",
@@ -280,7 +280,7 @@ def julia(request):
             response = JsonResponse({"ok": False}, status=429)
             response["Retry-After"] = str(exc.retry_after or settings.INTAKE_JULIA_WINDOW)
             return shield(response, noindex=True)
-        return shield(JsonResponse({"ok": False, "error": exc.message}, status=exc.status), noindex=True)
+        return shield(JsonResponse({"ok": False, "error": "intake_failed"}, status=exc.status), noindex=True)
     # The token stays in the email. This body is what Julia reads back on the call.
     return shield(JsonResponse({"ok": True, "emailed": True, "duplicate": not created}), noindex=True)
 
@@ -288,14 +288,39 @@ def julia(request):
 def _julia_payload(request):
     ctype = (request.content_type or "").split(";", 1)[0].strip().lower()
     if ctype != "application/json":
-        return request.POST
+        return request.POST, None
     try:
         data = json.loads(request.body.decode() or "{}")
     except (UnicodeDecodeError, json.JSONDecodeError):
         raise services.IntakeError("That request is not valid.", 400)
     if not isinstance(data, dict):
         raise services.IntakeError("That request is not valid.", 400)
-    return data
+    message = data.get("message")
+    envelope = message if isinstance(message, dict) else data
+    call_id = None
+    for container in (envelope, data):
+        call = container.get("call")
+        if isinstance(call, dict) and isinstance(call.get("id"), str) and call["id"].strip():
+            call_id = call["id"]
+            break
+
+    tool_calls = envelope.get("toolCallList", envelope.get("toolCalls"))
+    if tool_calls is None:
+        return envelope, call_id
+    if isinstance(tool_calls, list):
+        for tool_call in tool_calls:
+            function = tool_call.get("function") if isinstance(tool_call, dict) else None
+            if not isinstance(function, dict) or function.get("name") not in (None, "start_client_intake"):
+                continue
+            arguments = function.get("arguments")
+            if isinstance(arguments, str):
+                try:
+                    arguments = json.loads(arguments)
+                except json.JSONDecodeError:
+                    break
+            if isinstance(arguments, dict):
+                return arguments, call_id
+    raise services.IntakeError("That request is not valid.", 400)
 
 
 def _admin_page(request, *, error="", status=200):

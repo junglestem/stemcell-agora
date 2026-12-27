@@ -1,0 +1,23 @@
+<form id="intake-upload" method="post" enctype="multipart/form-data" action="{% url 'intake:upload_document' token %}">
+  {% csrf_token %}
+  <input type="hidden" name="wizard_step" value="workflows">
+  {% include "core/document_upload.html" with field_name="document" accept=document_accept only %}
+</form>
+{% if documents %}
+<div class="doc-grid intake-documents" aria-label="Attached documents">
+  {% for document in documents %}
+  <div class="src doc" title="{{ document.name }}">
+    {% include "shell/_document_icon.html" with icon="" hue=7 only %}
+    <span class="src-label">{{ document.name }}</span>
+    <span class="doc-meta">{{ document.size_bytes|filesizeformat }}</span>
+    <form method="post" action="{% url 'intake:delete_document' token document.pk %}">
+      {% csrf_token %}
+      <input type="hidden" name="wizard_step" value="workflows">
+      <button type="submit" class="doc-x" aria-label="Delete document: {{ document.name }}" title="Delete document">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6h18M9 6V3h6v3m4 0-1 15H6L5 6m5 4v7m4-7v7"/></svg>
+      </button>
+    </form>
+  </div>
+  {% endfor %}
+</div>
+{% endif %}

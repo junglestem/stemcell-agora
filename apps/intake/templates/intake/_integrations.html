@@ -9,15 +9,18 @@
       {{ item.display_name }}
     </label>
     {% else %}
-    <label class="shell-checkbox intake-option">
-      <input type="checkbox" checked data-mutate hx-post="{% url 'intake:remove' token %}" hx-trigger="change" hx-target="#intake-integrations" hx-swap="outerHTML" hx-include="#intake-form" hx-vals='{"kind": "integration", "id": "{{ item.id }}"}'{% if focus == "integration-row-"|add:item.id %} data-intake-focus{% endif %}>
-      <span>{{ item.display_name }}{% if item.unresolved %} <span class="badge off">Needs review</span>{% endif %}</span>
-    </label>
+      {% include "intake/_selected_integration.html" %}
     {% endif %}
   {% endfor %}
   </div>
-  <div class="row">
-    <label>Integration name <input name="write_in_name" value="{{ write_in_name }}" maxlength="80" autocomplete="off"{% if focus == "write-in" %} data-intake-focus{% endif %}></label>
+  {% if write_ins %}
+  <hr class="intake-write-in-divider">
+  <div class="intake-options intake-write-ins">
+    {% for item in write_ins %}{% include "intake/_selected_integration.html" %}{% endfor %}
+  </div>
+  {% endif %}
+  <div class="row intake-write-in-entry">
+    <label>Business Application to Integrate <input name="write_in_name" value="{{ write_in_name }}" maxlength="80" autocomplete="off"{% if focus == "write-in" %} data-intake-focus{% endif %}></label>
     <button type="button" data-mutate hx-post="{% url 'intake:add' token %}" hx-target="#intake-integrations" hx-swap="outerHTML" hx-include="#intake-form" hx-disabled-elt="this" hx-vals='{"kind": "write_in"}' aria-label="Add integration">Add</button>
   </div>
 </fieldset>

@@ -151,3 +151,66 @@
 @media (max-width: 40rem) {
   .intake-options { grid-template-columns: 1fr; }
 }
+
+.intake-page header #intake-issued label {
+  inline-size: min(48rem, calc(100% - 4rem));
+}
+
+.intake-page header #intake-issued input {
+  box-sizing: border-box;
+  inline-size: 100%;
+  font-size: 2em;
+}
+
+.intake-page header #intake-issued .shell-dismiss svg {
+  width: 36px;
+  height: 36px;
+}
+
+.intake-write-in-entry label {
+  inline-size: min(24rem, 100%);
+}
+
+.intake-write-in-entry input {
+  box-sizing: border-box;
+  inline-size: 100%;
+}
+
+.intake-options.intake-write-ins {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.intake-write-in-divider {
+  border: 0;
+  border-block-start: 1px solid var(--line);
+  margin-block: var(--space-16);
+}
+
+.intake-documents {
+  display: flex;
+  flex-wrap: wrap;
+  margin-block-start: var(--space-16);
+}
+
+.intake-documents.doc-grid .src.doc {
+  cursor: default;
+}
+
+.intake-page a.intake-consultation {
+  display: inline-block;
+  padding: 13px 26px;
+  border: 2px solid currentColor;
+  border-radius: 0;
+  background: #000;
+  color: #fff;
+  box-shadow: none;
+  text-decoration: none;
+  font-size: 13px;
+  font-weight: 700;
+  letter-spacing: .22em;
+}
+
+.intake-page a.intake-consultation:is(:hover, :focus-visible) {
+  background: #fff;
+  color: #000;
+}

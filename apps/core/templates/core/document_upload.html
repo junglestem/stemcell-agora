@@ -1,0 +1,4 @@
+<div id="upload-drop" class="upload-drop" tabindex="0" role="button" aria-label="Drop files here, or press Enter to choose files">
+  <strong>Drop files here</strong><span>or</span><button type="button" id="upload-choose" class="primary">Choose files</button>
+  <input type="file" id="upload-input" {% if multiple %}multiple{% endif %}{% if field_name %} name="{{ field_name }}"{% endif %} accept="{{ accept }}" hidden>
+</div>

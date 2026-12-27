@@ -25,6 +25,38 @@
     });
   });
 
+  const upload = document.getElementById("intake-upload");
+  if (upload) {
+    const drop = document.getElementById("upload-drop");
+    const choose = document.getElementById("upload-choose");
+    const input = document.getElementById("upload-input");
+    choose.addEventListener("click", () => input.click());
+    drop.addEventListener("keydown", (event) => {
+      if (event.target === drop && ["Enter", " "].includes(event.key)) {
+        event.preventDefault();
+        input.click();
+      }
+    });
+    input.addEventListener("change", () => {
+      if (input.files.length) upload.requestSubmit();
+    });
+    drop.addEventListener("dragover", (event) => {
+      event.preventDefault();
+      drop.classList.add("over");
+    });
+    drop.addEventListener("dragleave", () => drop.classList.remove("over"));
+    drop.addEventListener("drop", (event) => {
+      event.preventDefault();
+      drop.classList.remove("over");
+      const file = event.dataTransfer.files[0];
+      if (!file) return;
+      const selection = new DataTransfer();
+      selection.items.add(file);
+      input.files = selection.files;
+      upload.requestSubmit();
+    });
+  }
+
   document.body.addEventListener("htmx:configRequest", function (event) {
     var elt = event.detail.elt;
     if (!elt || !elt.hasAttribute || !elt.hasAttribute("data-mutate")) return;
@@ -58,9 +90,6 @@
     document.documentElement.setAttribute("data-intake-pending", String(Math.max(0, pending - 1)));
     if (event.detail.successful) {
       if (elt.hasAttribute("data-mutate")) elt.removeAttribute("data-pending");
-      if (elt.hasAttribute("data-intake-save")) {
-        document.documentElement.removeAttribute("data-intake-failed");
-      }
     } else {
       document.documentElement.setAttribute("data-intake-failed", "1");
     }

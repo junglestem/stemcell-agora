@@ -1,0 +1,4 @@
+    <label class="shell-checkbox intake-option">
+      <input type="checkbox" checked data-mutate hx-post="{% url 'intake:remove' token %}" hx-trigger="change" hx-target="#intake-integrations" hx-swap="outerHTML" hx-include="#intake-form" hx-vals='{"kind": "integration", "id": "{{ item.id }}"}'{% if focus == "integration-row-"|add:item.id %} data-intake-focus{% endif %}>
+      <span>{{ item.display_name }}{% if item.unresolved %} <span class="badge off">Needs review</span>{% endif %}</span>
+    </label>

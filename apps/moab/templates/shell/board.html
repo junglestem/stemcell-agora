@@ -114,10 +114,7 @@
         <button type="button" id="upload-close" class="shell-dismiss" aria-label="Close" title="Close (Esc)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg></button>
       </header>
       <div class="upload-body">
-        <div id="upload-drop" class="upload-drop" tabindex="0" role="button" aria-label="Drop files here, or press Enter to choose files">
-          <strong>Drop files here</strong><span>or</span><button type="button" id="upload-choose" class="primary">Choose files</button>
-          <input type="file" id="upload-input" multiple accept="{{ documents.accept }}" hidden>
-        </div>
+        {% include "core/document_upload.html" with accept=documents.accept multiple=True only %}
         <ul id="upload-results" class="upload-results" aria-live="polite"></ul>
       </div>
     </section>

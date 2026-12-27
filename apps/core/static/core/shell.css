@@ -162,8 +162,9 @@
   border-width: 0;
   min-height: 0;
 }
-.app-signed-in :is(.page, .shell-detail, .shell-search) button:where(
-  .primary, :not([class])
+.app-signed-in :is(.page, .shell-detail, .shell-search) :is(
+  button:where(.primary, :not([class])),
+  .logo-file-control
 ) {
   min-height: 32px;
   padding: var(--pad-compact-y) var(--pad-compact-x);
@@ -171,13 +172,15 @@
   line-height: var(--leading-14);
   font-weight: 600;
 }
-.app-signed-in :is(.page, .shell-detail, .shell-search) button:where(:not([class])) {
+.app-signed-in :is(.page, .shell-detail, .shell-search) button:where(:not([class])),
+.app-signed-in :is(.page, .shell-detail, .shell-search) .logo-file-control {
   border-radius: var(--radius-button);
   background: var(--panel);
   border-color: var(--field-line);
   box-shadow: var(--button-shadow);
 }
-.app-signed-in :is(.page, .shell-detail, .shell-search) button:where(:not([class])):hover:not(:disabled) {
+.app-signed-in :is(.page, .shell-detail, .shell-search) button:where(:not([class])):hover:not(:disabled),
+.app-signed-in :is(.page, .shell-detail, .shell-search) .logo-file-control:hover {
   background: var(--elevation-0, var(--bubble));
 }
 .app-signed-in :is(.page, .shell-detail, .shell-search) button:where(.primary, .shell-ghost, :not([class])):disabled {

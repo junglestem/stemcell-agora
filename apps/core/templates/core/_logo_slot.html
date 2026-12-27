@@ -6,7 +6,17 @@
         hx-encoding="multipart/form-data"
         hx-target="{{ target }}" hx-swap="{{ swap }}" hx-trigger="change"
         hx-sync="{{ sync }}" hx-disabled-elt="find input">{% csrf_token %}
-    <label>{{ slot.mode|title }}-mode logo <input type="file" name="file" accept="image/png,.png"></label>
+    {% if slot.url %}
+    {# A stored logo must not paint the native empty-file status. The input stays in the form so replace still posts on change. #}
+    <label>{{ slot.mode|title }}-mode logo
+      <span class="logo-file-control">Replace
+        <input type="file" name="file" accept="image/png,.png" class="logo-file-input" aria-label="Replace {{ slot.mode }}-mode logo">
+      </span>
+    </label>
+    {% else %}
+    {# The span keeps this input off the flex label, so its status text stays inside the one control. #}
+    <label>{{ slot.mode|title }}-mode logo <span><input type="file" name="file" accept="image/png,.png"></span></label>
+    {% endif %}
   </form>
   {% if slot.url %}
   <div class="company-logo-preview">

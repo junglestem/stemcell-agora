@@ -363,14 +363,37 @@ main.page.intake-page {
   cursor: default;
 }
 
-.intake-documents .doc-x {
+.intake-documents .doc-x,
+.intake-page .company-logo-preview .doc-x {
   width: 44px;
   height: 44px;
 }
 
-.intake-documents .doc-x svg {
+.intake-documents .doc-x svg,
+.intake-page .company-logo-preview .doc-x svg {
   width: 24px;
   height: 24px;
+}
+
+.intake-page .company-logo-preview .doc-x {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  box-shadow: none;
+  color: var(--text);
+}
+
+.intake-page .company-logo-preview .doc-x:is(:hover, :focus-visible, :active) {
+  color: var(--accent);
+}
+
+.intake-page .company-logo-preview .doc-x svg {
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.8;
 }
 
 .intake-page a.intake-consultation {

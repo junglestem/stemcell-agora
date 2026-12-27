@@ -18,10 +18,14 @@ from django.conf import settings
 from django.core.exceptions import ValidationError
 from django.core.validators import validate_email
 from django.db import IntegrityError, transaction
+from django.db.models import Sum
 from django.utils import timezone
 
 from apps.access.services import BUILTIN_DEPARTMENTS
-from apps.moab.services import intake_catalog
+from apps.moab.services import (
+    DOCUMENT_MAX_FILE_BYTES, DOCUMENT_MAX_TOTAL_BYTES, DocumentUploadError,
+    document_accept_attribute, intake_catalog, validate_document_upload,
+)
 from apps.outbox.services import enqueue
 
 from .models import ClientRecord, DepartmentChoice, IntegrationChoice, MutationReceipt, Question, RateHit
@@ -45,7 +49,6 @@ MAX_WRITE_INS = 25
 MAX_CUSTOM_DEPARTMENTS = 25
 SNAPSHOT = "intake_snapshot"
 PROVENANCE = {"authored_by": "client", "placement": None}
-_PROGRESS = {"not_started": "Not started", "in_progress": "In progress"}
 
 
 class IntakeError(Exception):
@@ -355,25 +358,54 @@ def export_document(record: ClientRecord) -> dict:
     }
 
 
-def progress_rows(record: ClientRecord) -> list[dict]:
-    integrations = list(record.integrations.all())
-    questions = any(row.questions.all() for row in integrations)
-    contact = bool(record.organization_name or record.contact_name or record.contact_email or record.contact_phone)
-    rows = (
-        ("contact", "Contact", contact),
-        ("departments", "Departments", bool(list(record.departments.all()))),
-        ("integrations", "Integrations", bool(integrations)),
-        ("questions", "Questions", questions),
-    )
-    return [
-        {
-            "key": key,
-            "label": label,
-            "state": "in_progress" if on else "not_started",
-            "state_label": _PROGRESS["in_progress" if on else "not_started"],
-        }
-        for key, label, on in rows
+def attach_workflow_document(record, incoming):
+    if incoming is None:
+        raise IntakeError("Choose a document to upload.")
+    if incoming.size > DOCUMENT_MAX_FILE_BYTES:
+        raise IntakeError("The limit is 10 MB per document.", 413)
+    content = incoming.read()
+    try:
+        name, _extension, _staged = validate_document_upload(incoming.name, content)
+    except DocumentUploadError as exc:
+        raise IntakeError(exc.message, exc.status) from exc
+    with transaction.atomic(using=settings.AGORA_DB_ALIAS):
+        locked = ClientRecord.objects.select_for_update().get(pk=record.pk)
+        if locked.archived_at is not None:
+            raise IntakeError("This intake is unavailable.", 404)
+        used = locked.workflow_documents.aggregate(total=Sum("size_bytes"))["total"] or 0
+        if used + len(content) > DOCUMENT_MAX_TOTAL_BYTES:
+            raise IntakeError("The intake has reached its document upload limit.", 413)
+        locked.workflow_documents.create(name=name, size_bytes=len(content), content=content)
+        locked.save(update_fields=["updated_at"])
+
+
+WIZARD_STEPS = ("contact", "departments", "integrations", "questions", "workflows", "consultation")
+
+
+def consultation_missing(record):
+    contact = [
+        label for field, label in (
+            ("contact_name", "name"), ("organization_name", "organization"),
+            ("contact_email", "email"), ("contact_phone", "phone"),
+        ) if not getattr(record, field).strip()
     ]
+    missing = []
+    if contact:
+        missing.append(("contact", "Enter your " + ", ".join(contact) + " in Contact."))
+    if not list(record.departments.all()):
+        missing.append(("departments", "Select at least one department in Departments."))
+    if not list(record.integrations.all()):
+        missing.append(("integrations", "Select at least one system in Integrations."))
+    return missing
+
+
+def wizard_progress(step):
+    return {"number": WIZARD_STEPS.index(step) + 1, "total": len(WIZARD_STEPS)}
+
+
+def saved_progress(record):
+    missing = consultation_missing(record)
+    return wizard_progress(missing[0][0] if missing else "consultation")
 
 
 def screen(record: ClientRecord, posted=None) -> dict:
@@ -404,9 +436,9 @@ def screen(record: ClientRecord, posted=None) -> dict:
             write_in_name = posted.get("write_in_name", "")
         if "department_name" in posted:
             department_name = posted.get("department_name", "")
-        if SNAPSHOT in posted or "registry" in posted:
+        if SNAPSHOT in posted or posted.get("wizard_step") == "integrations" or "registry" in posted:
             checked_keys = set(posted.getlist("registry"))
-        if SNAPSHOT in posted or "department" in posted:
+        if SNAPSHOT in posted or posted.get("wizard_step") == "departments" or "department" in posted:
             checked_codes = set(posted.getlist("department"))
         if posted.get("field") == "registry":
             key = posted.get("registry_key", "")
@@ -439,13 +471,18 @@ def screen(record: ClientRecord, posted=None) -> dict:
         "contact_url": contact_url(),
         "write_in_name": write_in_name,
         "department_name": department_name,
-        "progress": progress_rows(record),
+        "documents": record.workflow_documents.defer("content").order_by("pk"),
+        "document_accept": document_accept_attribute(),
         "catalog": [
             {"key": item["key"], "display_name": item["display_name"], "checked": item["key"] in checked_keys}
             for item in catalog
         ],
         "builtins": [
-            {"code": code, "name": name, "checked": code in checked_codes}
+            {
+                "code": code,
+                "name": "Client Service" if code == "customer_service" else name,
+                "checked": code in checked_codes,
+            }
             for code, name in BUILTIN_DEPARTMENTS
         ],
         "custom_departments": [
@@ -540,12 +577,14 @@ def _sync(record, data, *, override=None) -> bool:
     questions_changed = _sync_questions(record, data)
     registry_changed = False
     department_changed = False
-    full = SNAPSHOT in data
-    if full or (override and override[0] == "registry"):
-        keys = set(data.getlist("registry")) if full else None
+    full = SNAPSHOT in data and "wizard_step" not in data
+    registry_snapshot = full or data.get("wizard_step") == "integrations"
+    department_snapshot = full or data.get("wizard_step") == "departments"
+    if registry_snapshot or (override and override[0] == "registry"):
+        keys = set(data.getlist("registry")) if registry_snapshot else None
         registry_changed = _sync_registry(record, keys, override if override and override[0] == "registry" else None)
-    if full or (override and override[0] == "department"):
-        codes = set(data.getlist("department")) if full else None
+    if department_snapshot or (override and override[0] == "department"):
+        codes = set(data.getlist("department")) if department_snapshot else None
         department_changed = _sync_departments(record, codes, override if override and override[0] == "department" else None)
     return contact_changed or questions_changed or registry_changed or department_changed
 

@@ -58,7 +58,7 @@
     document.documentElement.setAttribute("data-intake-pending", String(Math.max(0, pending - 1)));
     if (event.detail.successful) {
       if (elt.hasAttribute("data-mutate")) elt.removeAttribute("data-pending");
-      if (elt.classList && elt.classList.contains("primary")) {
+      if (elt.hasAttribute("data-intake-save")) {
         document.documentElement.removeAttribute("data-intake-failed");
       }
     } else {
@@ -68,6 +68,14 @@
     if (target && target.id === "intake-status") return;
     var focus = document.querySelector("[data-intake-focus]");
     if (focus && focus.focus) focus.focus();
+  });
+
+  document.body.addEventListener("htmx:beforeOnLoad", function (event) {
+    if (inForm(event.detail.elt) && event.detail.xhr.getResponseHeader("HX-Redirect")) {
+      // Navigation saved the current page after the queued field requests.
+      document.documentElement.removeAttribute("data-intake-pending");
+      document.documentElement.removeAttribute("data-intake-failed");
+    }
   });
 
   window.addEventListener("beforeunload", function (event) {

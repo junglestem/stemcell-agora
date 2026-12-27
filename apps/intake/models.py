@@ -111,3 +111,10 @@ class RateHit(models.Model):
 
     class Meta:
         indexes = [models.Index(fields=["scope", "key_hash", "at"], name="intake_ratehit_window")]
+
+
+class WorkflowDocument(models.Model):
+    record = models.ForeignKey(ClientRecord, on_delete=models.CASCADE, related_name="workflow_documents")
+    name = models.CharField(max_length=200)
+    size_bytes = models.PositiveBigIntegerField()
+    content = models.BinaryField()

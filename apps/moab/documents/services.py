@@ -116,10 +116,8 @@ def _display_name(raw: str) -> str:
     return name[-MAX_NAME:]
 
 
-def upload(owner_sub: str, filename: str, data: bytes) -> Document:
-    """Stage and store one upload for its owner, or raise `UploadError`. The stored file is a copy; nothing is written to the person's original (there is no path to it here, only the bytes sent)."""
-    if not owner_sub:
-        raise UploadError("Sign in to upload documents.", 403)
+def validate_upload(filename: str, data: bytes):
+    """Validate uploaded bytes with the document type and size rules."""
     name = _display_name(filename)
     if not name:
         raise UploadError("That file has no name.")
@@ -136,6 +134,14 @@ def upload(owner_sub: str, filename: str, data: bytes) -> Document:
         staged = extract.extract(kind, data)
     except extract.Rejected as exc:
         raise UploadError(exc.message, 422) from None
+    return name, ext, staged
+
+
+def upload(owner_sub: str, filename: str, data: bytes) -> Document:
+    """Stage and store a copy of one upload for its owner."""
+    if not owner_sub:
+        raise UploadError("Sign in to upload documents.", 403)
+    name, ext, staged = validate_upload(filename, data)
     alias = router.db_for_write(Document)
     with transaction.atomic(using=alias):
         with connections[alias].cursor() as cursor:  # one upload per person at a time, so two at once cannot both squeeze under the cap

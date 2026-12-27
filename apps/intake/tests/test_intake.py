@@ -257,6 +257,62 @@ class IntakeHttpTests(TestCase):
             self.assertContains(self.owner.get(url), '<html lang="en" data-palette="signal"')
         self.assertContains(self.client.get("/login/"), '<html lang="en" data-palette="signal"')
 
+    def test_open_form_preview_matches_client_and_preserves_token_behavior(self):
+        set_tenant_theme(self.world.acme, "signal")
+        record, _key = self.start()
+        detail = self.owner.get(f"/console/client-intakes/{record.pk}/")
+        [link] = html.fromstring(detail.content).xpath('//a[contains(@class, "intake-open-form")]')
+        self.assertEqual(link.get("target"), "_blank")
+        preview_url = link.get("href")
+        path = urlsplit(preview_url).path
+        preview = self.owner.get(preview_url)
+        anonymous = self.client.get(path)
+        signed_in = self.owner.get(path)
+
+        for page in (preview, anonymous):
+            self.assertContains(page, '<html lang="en" data-palette="junglestem" data-theme-lock="default">')
+            self.assertContains(page, 'class="app-frame"')
+            self.assertNotContains(page, "core/shell.js")
+            self.assertNotContains(page, "BACK</a>")
+        preview_html = _stable(preview.content).replace("?preview=1&amp;step=", "?step=").replace("?preview=1", "")
+        self.assertEqual(preview_html, _stable(anonymous.content))
+        self.assertContains(signed_in, 'class="app-frame app-signed-in"')
+        self.assertContains(signed_in, 'data-theme-lock="default"')
+        self.assertEqual(_stable(self.client.get(preview_url).content), _stable(anonymous.content))
+
+        staff = Client()
+        staff.force_login(member(
+            self.world.olive, self.world.acme, "wes@acme.example",
+            (self.world.acme_root, "agora.tenant_admin"),
+        ))
+        self.assertEqual(_stable(staff.get(preview_url).content), _stable(staff.get(path).content))
+        self.assertContains(staff.get(preview_url), 'class="app-frame app-signed-in"')
+
+        [field] = html.fromstring(preview.content).xpath('//input[@name="contact_name"]')
+        saved = self.owner.post(field.get("hx-post"), {
+            "field": "contact_name", "contact_name": "Preview Client", "revision": record.revision,
+        }, HTTP_HX_REQUEST="true", HTTP_HX_TARGET="intake-status")
+        self.assertContains(saved, 'hx-swap-oob="true"')
+        record.refresh_from_db()
+        self.assertEqual(record.contact_name, "Preview Client")
+        self.assertContains(self.client.get(path), 'value="Preview Client"')
+
+        [form] = html.fromstring(preview.content).xpath('//form[@id="intake-form"]')
+        next_step = self.owner.post(form.get("action"), self.snapshot(record, navigate="integrations"),
+                                    HTTP_HX_REQUEST="true")
+        self.assertEqual(next_step["HX-Redirect"], f"{path}?preview=1&step=integrations")
+        self.assertNotContains(self.owner.get(next_step["HX-Redirect"]), "app-signed-in")
+
+        workflows = self.owner.get(preview_url + "&step=workflows")
+        [upload] = html.fromstring(workflows.content).xpath('//form[@id="intake-upload"]')
+        uploaded = self.owner.post(upload.get("action"), {
+            "wizard_step": "workflows",
+            "document": SimpleUploadedFile("runbook.txt", b"Workflow notes"),
+        }, follow=True)
+        self.assertContains(uploaded, "runbook.txt")
+        self.assertNotContains(uploaded, "app-signed-in")
+        self.assertEqual(uploaded.redirect_chain, [(f"{path}?preview=1&step=workflows", 303)])
+
     def test_start_page_mints_one_resume_link_and_continue_opens_it(self):
         before = ClientRecord.objects.count()
         landing = self.client.get("/client-intake/")
@@ -906,7 +962,7 @@ class IntakeHttpTests(TestCase):
         self.assertTrue(copy_button.xpath('ancestor::div[contains(@class, "intake-resume-link")][1]'))
         self.assertEqual(copy_value.text_content(), resume_url(record.token))
         self.assertTrue(copy_scope.xpath('.//*[@role="status"]'))
-        self.assertContains(detail, f'href="{resume_url(record.token)}" target="_blank"')
+        self.assertContains(detail, f'href="{resume_url(record.token)}?preview=1" target="_blank"')
         self.assertNotContains(detail, "<h2>Departments</h2>", html=True)
         self.assertContains(detail, ">Capture deployment packet<")
         self.assertContains(detail, ">Archive<")

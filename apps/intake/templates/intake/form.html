@@ -22,7 +22,7 @@
 {% if wizard_step == "workflows" %}
 {% include "intake/_documents.html" %}
 {% endif %}
-<form id="intake-form" method="post" action="{% url 'intake:save' token %}" hx-sync="#intake-form:queue">
+<form id="intake-form" method="post" action="{% url 'intake:save' token %}{{ preview_query }}" hx-sync="#intake-form:queue">
   {% csrf_token %}
   <input type="hidden" name="revision" id="intake-revision" value="{{ revision }}">
   <input type="hidden" name="mutation_id" id="mutation-id" value="">

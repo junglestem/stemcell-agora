@@ -90,6 +90,21 @@ def owner_only(view):
     return wrapper
 
 
+def _standalone_preview(request):
+    return (
+        request.GET.get("preview") == "1"
+        and request.user.is_authenticated
+        and _owner_tenant(request.user) is not None
+    )
+
+
+def _form_url(path, preview, step=None):
+    query = {"preview": "1"} if preview else {}
+    if step:
+        query["step"] = step
+    return f"{path}?{urlencode(query)}" if query else path
+
+
 def _respond(request, record, *, status=200, error="", notice="", focus="", posted=None, retry_after=None, redirect=False):
     # Autosave writes a locked copy. This instance still has the contact fields
     # from the start of the request, and the progress bar reads them.
@@ -100,17 +115,18 @@ def _respond(request, record, *, status=200, error="", notice="", focus="", post
         raise Http404
     index = steps.index(step)
     path = services.resume_path(record.token)
+    preview = _standalone_preview(request)
     destination = request.POST.get("navigate")
     # Any other step is reachable. The consultation gate limits the booking link, not movement.
     if redirect and status < 400 and destination in steps and destination != step:
-        url = f"{path}?step={destination}"
+        url = _form_url(path, preview, destination)
         response = SeeOther(url)
         if request.headers.get("HX-Request") == "true":
             response = HttpResponse(headers={"HX-Redirect": url})
         return shield(response, noindex=True)
     context = services.screen(record, posted)
     if step == "contact":
-        context["logo_slots"] = [_logo_slot(record, mode, pk) for mode, pk in services.logo_slots(record)]
+        context["logo_slots"] = [_logo_slot(record, mode, pk, preview) for mode, pk in services.logo_slots(record)]
     context.update(
         wizard_step=step, wizard_progress=services.wizard_progress(step, record),
         consultation_start_at=record.consultation_start_at,
@@ -143,6 +159,10 @@ def _respond(request, record, *, status=200, error="", notice="", focus="", post
         if request.POST.get("kind") != "department":
             context["department_name"] = request.POST.get("department_name", "")
     context.update(error=error, notice=notice, focus=focus or "", noindex=True, fragment=False)
+    if preview:
+        context.update(chrome_user=None, shell_current=None, preview_query="?preview=1", step_query="?preview=1&step=")
+    else:
+        context["step_query"] = "?step="
     if request.headers.get("HX-Request") == "true":
         # The full page already has one status, progress, and revision node. Only a
         # fragment response emits the out-of-band copies that update them.
@@ -150,9 +170,10 @@ def _respond(request, record, *, status=200, error="", notice="", focus="", post
         target = request.headers.get("HX-Target") or "intake-status"
         template = _FRAGMENTS.get(target, "intake/_status.html")
     elif redirect and status < 400:
-        return shield(SeeOther(f"{path}?step={step}" if step != "contact" else path), noindex=True)
+        return shield(SeeOther(_form_url(path, preview, step if step != "contact" else None)), noindex=True)
     else:
-        if index == 0 and _owner_tenant(request.user) is not None:
+        # Standalone OPEN FORM is the client view: step 1 has no admin BACK.
+        if index == 0 and not preview and _owner_tenant(request.user) is not None:
             context["admin_back_url"] = reverse("intake:admin_detail", args=[record.pk])
         template = "intake/form.html"
     response = render(request, template, context, status=status)
@@ -235,12 +256,12 @@ def form(request, token):
     return _respond(request, record)
 
 
-def _logo_slot(record, mode, pk):
+def _logo_slot(record, mode, pk, preview=False):
     return {
         "mode": mode,
         "url": reverse("intake:logo_preview", args=[record.token, pk]) if pk else "",
-        "upload_url": reverse("intake:logo_upload", args=[record.token, mode]),
-        "remove_url": reverse("intake:logo_remove", args=[record.token, mode]),
+        "upload_url": _form_url(reverse("intake:logo_upload", args=[record.token, mode]), preview),
+        "remove_url": _form_url(reverse("intake:logo_remove", args=[record.token, mode]), preview),
         "target": f"#logo-slot-{mode}",
     }
 
@@ -282,12 +303,12 @@ def _update_logo(request, token, mode, *, remove=False):
     if request.headers.get("HX-Request") == "true":
         pk = dict(services.logo_slots(record))[mode]
         response = render(request, "intake/_logo_slot.html", {
-            "slot": _logo_slot(record, mode, pk), "organization_name": record.organization_name, "logo_error": error,
+            "slot": _logo_slot(record, mode, pk, _standalone_preview(request)), "organization_name": record.organization_name, "logo_error": error,
         }, status=status)
     elif error:
         response = _respond(request, record, error=error, status=status)
     else:
-        response = SeeOther(services.resume_path(record.token))
+        response = SeeOther(_form_url(services.resume_path(record.token), _standalone_preview(request)))
     if retry_after:
         response["Retry-After"] = str(retry_after)
     return shield(response, noindex=True)
@@ -567,6 +588,7 @@ def admin_detail(request, record_id):
     return render(request, "intake/admin_detail.html", {
         "record": record,
         "resume_url": services.resume_url(record.token),
+        "preview_url": _form_url(services.resume_url(record.token), True),
         "wizard_progress": services.saved_progress(record),
         "consultation_start_at": record.consultation_start_at,
         "documents": record.workflow_documents.defer("content").order_by("pk"),

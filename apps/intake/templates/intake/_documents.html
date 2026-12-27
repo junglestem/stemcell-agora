@@ -1,4 +1,4 @@
-<form id="intake-upload" method="post" enctype="multipart/form-data" action="{% url 'intake:upload_document' token %}">
+<form id="intake-upload" method="post" enctype="multipart/form-data" action="{% url 'intake:upload_document' token %}{{ preview_query }}">
   {% csrf_token %}
   <input type="hidden" name="wizard_step" value="workflows">
   {% include "core/document_upload.html" with field_name="document" accept=document_accept only %}
@@ -10,7 +10,7 @@
     {% include "shell/_document_icon.html" with icon="" hue=7 only %}
     <span class="src-label">{{ document.name }}</span>
     <span class="doc-meta">{{ document.size_bytes|filesizeformat }}</span>
-    <form method="post" action="{% url 'intake:delete_document' token document.pk %}">
+    <form method="post" action="{% url 'intake:delete_document' token document.pk %}{{ preview_query }}">
       {% csrf_token %}
       <input type="hidden" name="wizard_step" value="workflows">
       <button type="submit" class="doc-x" aria-label="Delete document: {{ document.name }}" title="Delete document">

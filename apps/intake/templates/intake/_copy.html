@@ -1,5 +1,11 @@
+{% load static %}
 <div class="row" id="intake-issued">
-  <label>Save and resume link <input type="text" readonly value="{{ url }}" autocomplete="off"></label>
-  {% include "intake/_copy_glyph.html" %}
-  <span role="status"></span>
+  <label for="intake-resume-url"><span>Save and resume link</span>
+    <input id="intake-resume-url" type="text" readonly value="{{ url }}" autocomplete="off">
+  </label>
+  <div class="intake-resume-aside">
+    {% include "intake/_copy_glyph.html" %}
+    <span role="status"></span>
+  </div>
+  <a href="{% static 'intake/ABOS-Client-Intake-Wizard-Guide.pdf' %}" target="_blank" rel="noopener">Intake Guide (PDF)</a>
 </div>

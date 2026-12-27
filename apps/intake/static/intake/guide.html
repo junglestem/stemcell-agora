@@ -1,0 +1,204 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Guide: ABOS Client Intake Wizard</title>
+<style>
+  @page {
+    size: Letter;
+    margin: 0.7in 0.8in 0.85in 0.8in;
+    @bottom-left  { content: "jungleSTEM · Agora Business Operating System"; font-family: "Noto Sans"; font-size: 7.5pt; color: #8a8f87; }
+    @bottom-right { content: "Page " counter(page) " of " counter(pages); font-family: "Noto Sans"; font-size: 7.5pt; color: #8a8f87; }
+  }
+  @page cover { margin: 0; @bottom-left { content: none; } @bottom-right { content: none; } }
+
+  * { box-sizing: border-box; }
+  body { font-family: "Noto Sans", sans-serif; color: #23281f; font-size: 10.2pt; line-height: 1.42; margin: 0; }
+  h1, h2, h3 { font-family: "Noto Serif", serif; color: #1e3a29; margin: 0; }
+  h2 { font-size: 17pt; margin-bottom: 4pt; }
+  h3 { font-size: 12pt; margin-bottom: 2pt; }
+  p { margin: 0 0 9pt 0; }
+  .kicker { font-family: "Noto Sans"; font-size: 8pt; letter-spacing: 2.2pt; text-transform: uppercase; color: #b07d2b; font-weight: 700; margin-bottom: 6pt; }
+  .rule { border: none; border-top: 2.2pt solid #b07d2b; width: 46pt; margin: 8pt 0 14pt 0; }
+  .lede { font-size: 11.5pt; color: #3c4636; }
+  .muted { color: #5c6656; font-size: 9.5pt; }
+  section { page-break-inside: avoid; margin-bottom: 12pt; }
+  .pagebreak { page-break-before: always; }
+
+  /* Cover */
+  .cover { page: cover; height: 11in; background: #1e3a29; color: #f4f1e8; padding: 1.1in 0.9in; }
+  .cover .brand { font-family: "Noto Sans"; font-size: 11pt; letter-spacing: 3pt; text-transform: uppercase; color: #d9c58f; }
+  .cover h1 { color: #ffffff; font-size: 31pt; line-height: 1.18; margin-top: 1.55in; }
+  .cover .sub { font-size: 13pt; color: #cfd8c9; margin-top: 14pt; line-height: 1.5; max-width: 5.6in; }
+  .cover .gold { border-top: 2.2pt solid #b07d2b; width: 56pt; margin-top: 26pt; }
+  .cover .foot { margin-top: 2.2in; font-size: 9.5pt; color: #9db09f; line-height: 1.6; }
+
+  /* Journey steps */
+  .step { display: flex; gap: 12pt; margin-bottom: 11pt; page-break-inside: avoid; }
+  .num { flex: 0 0 26pt; width: 26pt; height: 26pt; border-radius: 50%; background: #1e3a29; color: #fff; font-family: "Noto Serif"; font-size: 12.5pt; text-align: center; line-height: 26pt; margin-top: 1pt; }
+  .step h3 { font-size: 11.5pt; }
+  .step p { margin: 0; }
+
+  /* Why-we-ask cards */
+  .card { background: #faf7f0; border-left: 3pt solid #b07d2b; padding: 7pt 12pt; margin-bottom: 7pt; page-break-inside: avoid; }
+  .card h3 { font-size: 11.5pt; margin-bottom: 3pt; }
+  .card p { margin: 0 0 5pt 0; }
+  .card p:last-child { margin-bottom: 0; }
+  .why { color: #5c6656; font-size: 9.8pt; }
+  .why strong { color: #1e3a29; }
+
+  /* Capability blocks */
+  .cap { margin-bottom: 10pt; page-break-inside: avoid; }
+  .cap h3 { font-size: 12.5pt; }
+  .cap .tag { font-family: "Noto Sans"; font-size: 8pt; letter-spacing: 1.6pt; text-transform: uppercase; color: #b07d2b; font-weight: 700; }
+
+  .callout { background: #1e3a29; color: #eef0e6; padding: 12pt 15pt; margin: 12pt 0; page-break-inside: avoid; }
+  .callout h3 { color: #ffffff; font-size: 12.5pt; margin-bottom: 4pt; }
+  .callout p { margin: 0; color: #cfd8c9; }
+  .callout a { color: #d9c58f; }
+
+  a { color: #1e3a29; }
+  ul { margin: 2pt 0 9pt 0; padding-left: 15pt; }
+  li { margin-bottom: 3.5pt; }
+  .sign { margin-top: 16pt; }
+  .sign .name { font-family: "Noto Serif"; font-size: 12pt; color: #1e3a29; }
+  .sign .logo { width: 1.55in; margin-top: 10pt; }
+</style>
+</head>
+<body>
+
+<!-- COVER -->
+<div class="cover">
+  <div class="brand">jungleSTEM</div>
+  <h1>Guide: ABOS Client<br>Intake Wizard</h1>
+  <div class="gold"></div>
+  <p class="sub">How a short, thoughtful questionnaire becomes the starting point for seeing your business clearly — and running it better — with the Agora Business Operating System.</p>
+  <p class="foot">Prepared by jungleSTEM<br>Agora Business Operating System (ABOS)<br>junglestem.com</p>
+</div>
+
+<!-- WELCOME -->
+<p class="kicker">Welcome</p>
+<h2>A consultation that starts before we ever get on the phone</h2>
+<hr class="rule">
+<p class="lede">Most first meetings between a business and a technology partner are spent on discovery — basic questions about your company, your team, and the software you already use. By the time the real conversation starts, the hour is nearly gone.</p>
+<p>We built the ABOS Client Intake Wizard so that never happens to you.</p>
+<p>The wizard is a short, guided questionnaire that gathers the essentials about your business ahead of time: who you are, how your team is organized, which systems you already rely on, and the questions you most want answered about your own operation. When we sit down together for your consultation, we skip the interrogation and go straight to the part that matters — what ABOS can do for your business, shown against your business, not a generic demo.</p>
+<p>Everything you share also has a second life. If we decide to work together, your answers become the seed of your ABOS setup. Nothing gets re-typed, re-asked, or lost between the first conversation and the first day of work. The intake is, quite literally, the first step of your onboarding.</p>
+<p>This guide walks you through the journey: what the wizard asks, why each piece of information matters, and how it all turns into ABOS Analytics, Workflows, and — where it fits — a Digital Twin of your operation.</p>
+<div class="sign">
+  <p style="margin-bottom:2pt;">Warmly,</p>
+  <p class="name" style="margin-bottom:0;">Charlie Waters</p>
+  <p class="muted" style="margin:0;">Chief Problem Solver, jungleSTEM</p>
+  <img class="logo" src="../../../core/static/core/img/junglestem-logo-light.png" alt="jungleSTEM">
+</div>
+
+<!-- JOURNEY -->
+<div class="pagebreak"></div>
+<p class="kicker">The Journey</p>
+<h2>From first click to a working plan</h2>
+<hr class="rule">
+<p>The whole path is designed to respect your time. There are no accounts to create and nothing to install — the wizard opens from a link in your invitation email, saves your work as you go, and lets you stop and resume whenever you like.</p>
+
+<div class="step"><div class="num">1</div><div>
+  <h3>Open your invitation</h3>
+  <p>After a brief introductory call or chat with Julia, our voice assistant, you'll receive an email with your personal link to the wizard. The link is unique to you — treat it the way you would a password, and use it any time to return to your answers.</p>
+</div></div>
+
+<div class="step"><div class="num">2</div><div>
+  <h3>Tell us about your business</h3>
+  <p>Five short steps: your contact details, your departments, the systems you use, the questions you'd like those systems to answer, and any documents that describe how your work gets done. Most people finish in one sitting; your progress saves automatically as you move between fields.</p>
+</div></div>
+
+<div class="step"><div class="num">3</div><div>
+  <h3>Book your consultation</h3>
+  <p>The final step offers a direct booking link for a 30-minute consultation. Choose a time that suits you — the meeting lands on both calendars automatically, and we come to it having already studied your intake.</p>
+</div></div>
+
+<div class="step"><div class="num">4</div><div>
+  <h3>Meet with a plan, not a pitch</h3>
+  <p>Your consultation is a working session. We'll walk through how ABOS Analytics would present your own systems' data, where Workflows could take repetitive work off your team's plate, and what a sensible first phase looks like for a business your size.</p>
+</div></div>
+
+<div class="step"><div class="num">5</div><div>
+  <h3>Say yes — and start ahead</h3>
+  <p>If we're a fit, onboarding doesn't start from a blank page. Your departments, systems, and questions are already on file, so setup begins from your answers and moves straight into connecting your first systems.</p>
+</div></div>
+
+<div class="callout">
+  <h3>Your information stays yours</h3>
+  <p>What you share in the wizard is used to prepare your consultation and — only if we work together — your ABOS setup. It isn't sold, shared, or used for anything else. Your personal save-and-resume link is the key to your answers, so keep it somewhere safe.</p>
+</div>
+
+<!-- WHAT WE ASK -->
+<div class="pagebreak"></div>
+<p class="kicker">Inside the Wizard</p>
+<h2>What we ask, and why</h2>
+<hr class="rule">
+<p>Every question in the wizard earns its place: if we ask for it, it changes what we can show you, recommend, or build.</p>
+
+<div class="card">
+  <h3>1 · Contact</h3>
+  <p>Your name, organization, email, and phone — the basics that let us prepare for the right business and reach the right person.</p>
+  <p class="why"><strong>Why:</strong> Your consultation is prepared in advance, for your company specifically — this is the minimum we need to do that well.</p>
+</div>
+
+<div class="card">
+  <h3>2 · Departments</h3>
+  <p>You'll see five standard departments — Finance, Operations, Customer Service, HR, and Sales &amp; Marketing — and you can add your own or remove ones that don't apply.</p>
+  <p class="why"><strong>Why:</strong> In ABOS, departments are more than labels. They define who can see what: each department maps to roles and permissions, so your financial data stays visible to the people who should see it — and only them. Tell us your structure now, and the access model we propose arrives already shaped like your business.</p>
+</div>
+
+<div class="card">
+  <h3>3 · Integrations</h3>
+  <p>A checklist of the systems businesses commonly run — accounting, banking, websites, communications, infrastructure, and more — plus a place to write in anything we didn't list.</p>
+  <p class="why"><strong>Why:</strong> ABOS doesn't ask you to replace the tools you already trust. It connects to them and brings their information together. Knowing your stack tells us what can be connected on day one.</p>
+</div>
+
+<div class="card">
+  <h3>4 · Questions</h3>
+  <p>For each system you select, you can pose up to ten questions you'd like answered — and describe the response you'd love to see: a graph, a chart, a table, a number you can glance at every morning.</p>
+  <p class="why"><strong>Why:</strong> This is the heart of the intake. Your questions become the first dashboards we design for you in ABOS Analytics. You're not filling out a form — you're placing the order for the view of your business you've always wanted.</p>
+</div>
+
+<div class="card">
+  <h3>5 · Workflow documents</h3>
+  <p>Optionally, upload the documents that describe how work flows through your business: standard operating procedures, runbooks, checklists, hand-off notes.</p>
+  <p class="why"><strong>Why:</strong> ABOS Workflows turn documented processes into reliable, repeatable automation. Your documents show us which processes are ready to automate and which ones deserve attention first. Nothing to upload? Skip it — we can map processes together later.</p>
+</div>
+
+<!-- HOW ABOS WORKS -->
+<div class="pagebreak"></div>
+<p class="kicker">What It Becomes</p>
+<h2>How ABOS puts your answers to work</h2>
+<hr class="rule">
+<p>The Agora Business Operating System is one product with three ways of working for you. Your intake answers feed all three.</p>
+
+<div class="cap">
+  <p class="tag">Observe · ABOS Analytics</p>
+  <h3>See your whole business, clearly</h3>
+  <p>Analytics connects to the systems you listed and brings their data together into dashboards built around the questions you asked. Instead of logging into six tools and stitching numbers together by hand, you open one board and see the answer. Dashboards can be used individually, shared with authenticated members of your team, or published as read-only public views when you want to show — not tell — how things are going.</p>
+</div>
+
+<div class="cap">
+  <p class="tag">Decide &amp; Act · ABOS Workflows</p>
+  <h3>Turn repeated work into reliable process</h3>
+  <p>Workflows take the procedures in your documents — approvals, notifications, hand-offs, closeouts — and run them the same way every time, with people deciding where judgment matters and the system handling everything else. The result is work that doesn't depend on anyone's memory, inbox, or availability.</p>
+</div>
+
+<div class="cap">
+  <p class="tag">Model · Digital Twins</p>
+  <h3>A living model of your operation, where it fits</h3>
+  <p>For businesses with physical infrastructure or complex operations, ABOS can maintain a Digital Twin: a continuously updated model of the real thing, fed by the same connected systems. It lets you see state, spot drift, and test understanding against reality — useful where the cost of not knowing is high. Not every business needs one, and we'll only recommend it where it genuinely earns its keep.</p>
+</div>
+
+<div class="callout">
+  <h3>One product, one price, use what you need</h3>
+  <p>Analytics, Workflows, and Digital Twins aren't separate purchases or tiers to negotiate. ABOS is one system — batteries included — and your departments and permissions decide who uses which parts. You start where the value is clearest and grow from there.</p>
+</div>
+
+<h3 style="margin-top:16pt;">Ready when you are</h3>
+<p>Open your invitation email, follow your personal link, and take the steps at your own pace — the wizard saves as you go, and your consultation booking is waiting on the final step. We're looking forward to meeting a business we already know something about.</p>
+<p class="muted">Questions before you start? Visit <a href="https://junglestem.com">junglestem.com</a> or book directly at <a href="https://calendly.com/charlie-junglestem/30min">calendly.com/charlie-junglestem/30min</a>.</p>
+
+</body>
+</html>

@@ -82,10 +82,12 @@
 }
 
 .intake-resume-link {
+  align-items: center;
   flex-wrap: nowrap;
 }
 
 .intake-resume-link .intake-destination {
+  margin: 0;
   min-inline-size: 0;
 }
 
@@ -156,22 +158,122 @@
   align-items: center;
   gap: var(--space-8);
   inline-size: 100%;
+  min-block-size: 2.25rem;
 }
 
 .intake-navigation button { margin-inline-start: auto; }
+
+/* Fixed to the viewport. The controls sit one step above the edge; the bar paints
+   through that margin so a long step does not show underneath them. */
+.intake-step-bar {
+  position: fixed;
+  z-index: 4;
+  bottom: 0;
+  left: 0;
+  width: min(100%, 1240px);
+  box-sizing: border-box;
+  padding-inline: clamp(var(--space-20), 4vw, var(--space-48));
+  padding-bottom: var(--space-24);
+  background: var(--bg);
+}
+
+main.page.intake-page {
+  padding-bottom: calc(var(--space-24) + 5.5rem);
+}
 
 @media (max-width: 40rem) {
   .intake-options { grid-template-columns: 1fr; }
 }
 
-.intake-page header #intake-issued label {
-  inline-size: min(48rem, calc(100% - 4rem));
+.intake-page header #intake-issued {
+  display: grid;
+  /* The field yields down to nothing. Each trailing track floors at its longest
+     word and wraps above that, so the guide and the copy feedback stay in view. */
+  grid-template-columns: minmax(0, 48rem) minmax(min-content, max-content) minmax(min-content, max-content);
+  grid-template-rows: auto auto;
+  column-gap: .6rem;
+  row-gap: .2rem;
+  align-items: center;
+  justify-content: start;
+}
+
+.intake-page header #intake-issued > label {
+  display: grid;
+  grid-template-rows: subgrid;
+  grid-column: 1;
+  grid-row: 1 / span 2;
+  inline-size: auto;
+  min-inline-size: 0;
+  align-self: stretch;
+  font-size: .8rem;
+  color: var(--muted);
+}
+
+.intake-resume-aside {
+  display: flex;
+  align-items: center;
+  gap: .6rem;
+  grid-column: 2;
+  grid-row: 2;
+  min-inline-size: 0;
+}
+
+.intake-resume-aside [role="status"]:empty {
+  display: none;
+}
+
+.intake-resume-aside [role="status"]:not(:empty) {
+  min-inline-size: 0;
+  overflow-wrap: break-word;
+}
+
+.intake-page header #intake-issued > a {
+  grid-column: 3;
+  grid-row: 2;
+  justify-self: start;
+  min-inline-size: 0;
+  overflow-wrap: break-word;
 }
 
 .intake-page header #intake-issued input {
   box-sizing: border-box;
   inline-size: 100%;
+  min-inline-size: 0;
+  align-self: center;
   font-size: 2em;
+}
+
+.intake-page header #intake-issued .shell-dismiss {
+  flex: none;
+}
+
+/* Once the feedback is showing, a phone cannot keep the field, the glyph, the
+   note, and the guide on one row. Drop the note and the guide under the field
+   so each can wrap, and leave the glyph on the field's row. */
+@media (max-width: 28rem) {
+  .intake-page header #intake-issued:has(.intake-resume-aside [role="status"]:not(:empty)) {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+
+  .intake-page header #intake-issued:has(.intake-resume-aside [role="status"]:not(:empty)) .intake-resume-aside {
+    display: contents;
+  }
+
+  .intake-page header #intake-issued:has(.intake-resume-aside [role="status"]:not(:empty)) .shell-dismiss {
+    grid-column: 2;
+    grid-row: 2;
+    align-self: center;
+  }
+
+  .intake-page header #intake-issued:has(.intake-resume-aside [role="status"]:not(:empty)) [role="status"]:not(:empty) {
+    grid-column: 1 / -1;
+    grid-row: 3;
+  }
+
+  .intake-page header #intake-issued:has(.intake-resume-aside [role="status"]:not(:empty)) > a {
+    grid-column: 1 / -1;
+    grid-row: 4;
+  }
 }
 
 .intake-page header #intake-issued .shell-dismiss svg {

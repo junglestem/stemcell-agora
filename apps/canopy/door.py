@@ -20,6 +20,7 @@ registry_routes = [
 ]
 
 shell_routes = [
+    path("monitor/telemetry/gateways/refresh/", registry.results, {"section": "gateways"}, name="admin_gateways_refresh"),
     path("monitor/telemetry/gateways/", registry.browse, {"section": "gateways"}, name="admin_gateways_view"),
     path("configure/telemetry/metrics/", views.home, {"panel": "metrics"}, name="canopy_metrics"),
     path("configure/telemetry/metrics/add/", views.create_metric, name="create_metric"),
@@ -29,6 +30,7 @@ shell_routes = [
     path("health/notifications/routing/", views.home, {"panel": "routing"}, name="canopy_routing"),
     path("configure/conduits/mqtt/", views.home, {"panel": "mqtt"}, name="canopy_mqtt"),
     path("configure/conduits/webhooks/", views.home, {"panel": "webhooks"}, name="canopy_webhooks"),
+    path("monitor/telemetry/<slug:section>/refresh/", registry.results, name="canopy_registry_refresh"),
     path("monitor/telemetry/<slug:section>/", registry.browse, name="canopy_registry"),
     path("monitor/telemetry/<slug:section>/<int:pk>/", registry.browse, name="canopy_registry_detail"),
 ]

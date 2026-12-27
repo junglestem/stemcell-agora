@@ -6,7 +6,6 @@ from django.shortcuts import render
 from django.template.loader import render_to_string
 from django.urls import reverse
 from django.views.decorators.cache import never_cache
-from django.views.decorators.vary import vary_on_headers
 from django.views.decorators.http import require_http_methods, require_safe
 
 from apps.accounts import services as accounts
@@ -71,21 +70,29 @@ def _public_context(token):
     kept = {key: data for key, data in payload["datasets"].items() if key.partition("|")[0] in aliases}
     canvas["lang"], canvas["datasets"] = present_board(canvas["lang"], kept)
     canvas["controls"] = {"params": payload.get("controls", {}).get("params", {})}
-    return {"title": pin.title, "canvas": canvas, "refresh_url": reverse("shell:shared_pin", args=[token])}
+    return {"title": pin.title, "canvas": canvas, "refresh_url": reverse("shell:shared_pin_data", args=[token])}
 
 
-@never_cache
-@vary_on_headers("HX-Request")
-@require_safe
-def public(request, token):
+def _present(token, template):
     try:
         context = _public_context(token)
     except Http404:
         response = HttpResponseNotFound("This shared view is unavailable.")
     else:
-        fragment = request.headers.get("HX-Request") == "true"
-        template = "shell/_shared_data.html" if fragment else "shell/shared_pin.html"
         response = HttpResponse(render_to_string(template, context))
     response.headers["Referrer-Policy"] = "no-referrer"
     response.headers["X-Robots-Tag"] = "noindex, nofollow"
     return response
+
+
+@never_cache
+@require_safe
+def public(request, token):
+    return _present(token, "shell/shared_pin.html")
+
+
+@never_cache
+@require_safe
+def public_data(request, token):
+    """The shared board's data. The page polls this; opening the link stays on public."""
+    return _present(token, "shell/_shared_data.html")

@@ -1,20 +1,26 @@
 """Periodic HTMX refresh of dynamic regions. The interval is the stored system beat, or 30s for event streams."""
 import os
+from concurrent.futures import ThreadPoolExecutor
 from importlib.util import find_spec
 from io import StringIO
 from pathlib import Path
 from shutil import which
 from unittest import skipUnless
+from urllib.parse import parse_qs, urlsplit
 
 from django.conf import settings
+from django.contrib.sessions.models import Session
 from django.contrib.staticfiles.testing import StaticLiveServerTestCase
 from django.core.management import call_command
-from django.test import override_settings
+from django.db import connections
+from django.test import Client, override_settings
+from django.utils import timezone
 
 from apps.commondata.services import system_beat_seconds
+from apps.logs import services as logs
 from apps.tenancy import services as tenancy
 from apps.tenancy.setting_seeds import SYSTEM_HEARTBEAT
-from config.testkit import RealCommitTestCase, World
+from config.testkit import PASSWORD, RealCommitTestCase, World
 
 from .test_console import ConsoleBase, HX
 
@@ -23,6 +29,26 @@ class LiveRefreshTests(ConsoleBase):
     def setUp(self):
         super().setUp()
         call_command("seed_collector_config", org_node_id=self.w.north.pk, verbosity=0)
+
+    def test_anonymous_polls_redirect_to_login(self):
+        for path in (
+            "/health/integration-health/",
+            "/monitor/analytics/",
+            "/monitor/logs/audit/",
+            "/configure/partner-integrations/github/?refresh=status",
+        ):
+            with self.subTest(path=path):
+                client = Client()
+                plain = client.get(path)
+                self.assertEqual(plain.status_code, 302)
+                login = urlsplit(plain["Location"])
+                self.assertEqual(login.path, "/login/")
+                self.assertEqual(parse_qs(login.query), {"next": [path]})
+
+                poll = client.get(path, **HX)
+                self.assertEqual(poll.status_code, 200)
+                self.assertEqual(poll["HX-Redirect"], plain["Location"])
+                self.assertEqual(poll.content, b"")
 
     def test_beat_surfaces_follow_the_stored_heartbeat(self):
         beat = system_beat_seconds()
@@ -50,7 +76,10 @@ class LiveRefreshTests(ConsoleBase):
         self.assertIn('name="system_beat_seconds"', health)
 
     def test_health_and_partner_polls_leave_the_forms(self):
-        health = self.olive_c.get("/health/integration-health/", **HX)
+        health_page = self.html(self.olive_c, "/health/integration-health/")
+        self.assertIn('hx-get="/health/integration-health/refresh/"', health_page)
+        self.assertNotIn('hx-get="/health/integration-health/"', health_page)
+        health = self.olive_c.get("/health/integration-health/refresh/", **HX)
         body = health.content.decode()
         self.assertIn('id="capture-badges-github"', body)
         self.assertIn('id="capture-totals-body"', body)
@@ -61,7 +90,10 @@ class LiveRefreshTests(ConsoleBase):
         self.assertIn('id="system-beat-seconds"', body)
         self.assertIn(f'value="{system_beat_seconds()}"', body)
         self.assertIn('hx-swap-oob="outerHTML"', body)
-        partner = self.olive_c.get("/configure/partner-integrations/github/?refresh=status", **HX)
+        detail = self.html(self.olive_c, "/configure/partner-integrations/github/")
+        self.assertIn('hx-get="/configure/partner-integrations/github/status/"', detail)
+        self.assertNotIn("refresh=status", detail)
+        partner = self.olive_c.get("/configure/partner-integrations/github/status/", **HX)
         live = partner.content.decode()
         self.assertIn('id="partner-live-badges"', live)
         self.assertIn('id="partner-live-tune"', live)
@@ -72,18 +104,28 @@ class LiveRefreshTests(ConsoleBase):
 
     def test_event_streams_refresh_the_table_and_keep_their_controls(self):
         quiet = "[!this.contains(document.activeElement)]"
-        for path in ("/monitor/logs/audit/", "/monitor/logs/application-logs/"):
+        streams = {
+            "/monitor/logs/audit/": "/monitor/logs/audit/refresh/",
+            "/monitor/logs/application-logs/": "/monitor/logs/application-logs/refresh/",
+        }
+        for path, refresh in streams.items():
             page = self.html(self.olive_c, path)
             self.assertIn(f"every 30s {quiet}", page, path)
-            fragment = self.olive_c.get(path, **HX).content.decode()
+            self.assertIn(f'hx-get="{refresh}"', page, path)
+            self.assertNotIn(f'hx-get="{path}"', page, path)
+            full = self.olive_c.get(path, **HX).content.decode()
+            self.assertIn(f'hx-get="{refresh}"', full, path)
+            fragment = self.olive_c.get(refresh, **HX).content.decode()
             self.assertNotIn("hx-trigger", fragment, path)
             self.assertNotIn("<form", fragment, path)
         events = self.html(self.olive_c, "/health/business-events/")
         self.assertIn(f"every 30s {quiet}", events)
+        self.assertIn('hx-get="/health/business-events/refresh/"', events)
+        self.assertNotIn('hx-get="/health/business-events/"', events)
         self.assertIn('id="event-range"', events)
         self.assertIn('id="stat-live-values"', events)
         self.assertNotIn("hx-swap-oob", events)
-        refreshed = self.olive_c.get("/health/business-events/?range=today", **HX).content.decode()
+        refreshed = self.olive_c.get("/health/business-events/refresh/?range=today", **HX).content.decode()
         self.assertIn('hx-swap-oob="outerHTML"', refreshed)
         self.assertIn('id="stat-live-values"', refreshed)
         self.assertNotIn('id="event-range"', refreshed)
@@ -99,15 +141,210 @@ class LiveRefreshTests(ConsoleBase):
         self.assertIn("event.detail.shouldSwap = false", shell)
         cards = self.html(self.olive_c, "/configure/partner-integrations/")
         self.assertIn("[!this.contains(document.activeElement)]", cards)
-        fragment = self.olive_c.get("/configure/partner-integrations/", **HX).content.decode()
+        self.assertIn('hx-get="/configure/partner-integrations/refresh/"', cards)
+        self.assertNotIn('hx-get="/configure/partner-integrations/"', cards)
+        self.assertIn('data-detail-refresh="/configure/partner-integrations/refresh/"', cards)
+        address = shell.split("function listAddress()", 1)[1].split("async function refreshList", 1)[0]
+        self.assertIn("const base = detail.dataset.detailRefresh || location.pathname;", address)
+        self.assertIn("return query ? `${base}?${query}` : base;", address)
+        self.assertNotIn("return detail.dataset.detailRefresh;", address)
+        self.assertNotIn("detail.dataset.detailList", address)
+        for field in ("q", "sort", "dir", "per_page", "page"):
+            self.assertIn(f'params.set("{field}"', address)
+        fragment = self.olive_c.get("/configure/partner-integrations/refresh/", **HX).content.decode()
         self.assertNotIn("hx-trigger", fragment)
         self.assertNotIn('id="shell-detail"', fragment)
+        self.assertNotIn("<html", fragment)
+
+    def test_anonymous_fragment_poll_redirects_to_the_login_screen(self):
+        """An expired poll navigates to login and comes back to the page, not the fragment URL."""
+        anonymous = Client()
+        pages = {
+            "/monitor/logs/audit/refresh/": "/monitor/logs/audit/",
+            "/monitor/logs/application-logs/refresh/": "/monitor/logs/application-logs/",
+            "/health/integration-health/refresh/": "/health/integration-health/",
+            "/configure/partner-integrations/refresh/": "/configure/partner-integrations/",
+            "/configure/partner-integrations/github/status/": "/configure/partner-integrations/github/",
+            "/configure/partner-integrations/github/tune/": "/configure/partner-integrations/github/",
+            "/monitor/analytics/scope/": "/monitor/analytics/",
+            "/health/business-events/refresh/": "/health/business-events/",
+            "/health/business-events/refresh/?range=today": "/health/business-events/?range=today",
+            "/monitor/telemetry/gateways/refresh/": "/monitor/telemetry/gateways/",
+        }
+        for path, page in pages.items():
+            with self.subTest(path=path):
+                response = anonymous.get(path, HTTP_HX_CURRENT_URL=f"http://testserver{page}", **HX)
+                login = urlsplit(response["HX-Redirect"])
+                self.assertEqual(response.status_code, 200, path)
+                self.assertEqual(login.path, "/login/")
+                self.assertEqual(parse_qs(login.query), {"next": [page]})
+                self.assertNotEqual(parse_qs(login.query)["next"], [path])
+                self.assertEqual(response.content, b"")
+
+        foreign = anonymous.get(
+            "/health/integration-health/refresh/",
+            HTTP_HX_CURRENT_URL="https://evil.example/phish",
+            **HX,
+        )
+        self.assertEqual(foreign.status_code, 200)
+        self.assertEqual(
+            parse_qs(urlsplit(foreign["HX-Redirect"]).query),
+            {"next": ["/health/integration-health/refresh/"]},
+        )
+        self.assertEqual(foreign.content, b"")
 
 
 @skipUnless(find_spec("playwright") and which("google-chrome"), "Playwright and Chrome exercise the in-flight poll")
 @override_settings(ALLOWED_HOSTS=["localhost"], SESSION_COOKIE_SECURE=False, CSRF_COOKIE_SECURE=False)
 class InFlightPollTests(StaticLiveServerTestCase, RealCommitTestCase):
-    """A poll response that started while focus was elsewhere does not take a control focused later."""
+    """Browser behavior while a live page polls."""
+
+    def test_refresh_pauses_across_beats_and_catches_up_inline_on_focus(self):
+        from playwright.sync_api import expect, sync_playwright
+
+        world = World()
+        tenancy.save_setting(world.acme, SYSTEM_HEARTBEAT, "3", actor_id=world.olive.pk)
+        self.client.force_login(world.olive)
+        session = self.client.cookies[settings.SESSION_COOKIE_NAME]
+        surfaces = [
+            ("/health/integration-health/", 3_000, None),
+            ("/monitor/logs/application-logs/", 30_000, "Recorded while away"),
+        ]
+
+        with sync_playwright() as playwright, playwright.chromium.launch(
+            executable_path=which("google-chrome"), args=["--no-sandbox", "--disable-gpu"],
+        ) as browser:
+            context = browser.new_context()
+            context.add_cookies([{"name": session.key, "value": session.value, "url": self.live_server_url}])
+            for path, beat, new_entry in surfaces:
+                with self.subTest(path=path):
+                    page = context.new_page()
+                    page.clock.install()
+                    # Headless Chrome keeps separate tabs focused. Drive the browser
+                    # states explicitly while observing real requests to Django.
+                    page.add_init_script("""(() => {
+                        window.refreshHidden = false;
+                        window.refreshFocused = true;
+                        Object.defineProperty(document, "hidden", {get: () => window.refreshHidden});
+                        document.hasFocus = () => window.refreshFocused;
+                    })()""")
+                    requests, navigations = [], []
+                    fragment = path + "refresh/"
+                    is_fragment = lambda item: urlsplit(item.url).path == fragment
+                    page.on("request", lambda request: requests.append(request) if is_fragment(request) else None)
+                    page.on("framenavigated", lambda frame: navigations.append(frame.url))
+                    self._open(page, path)
+                    with page.expect_response(is_fragment):
+                        page.clock.run_for(beat)
+                    self.assertEqual(len(requests), 1)
+
+                    page.evaluate("""() => {
+                        window.refreshFocused = false;
+                        window.dispatchEvent(new Event("blur"));
+                    }""")
+                    page.clock.run_for(3 * beat)
+                    self.assertEqual(len(requests), 1)
+                    if not new_entry:
+                        with page.expect_response(lambda response: response.request.method == "POST") as saved:
+                            page.locator("#system-beat-form").dispatch_event("submit")
+                        self.assertEqual(saved.value.status, 200)
+                    page.evaluate("""() => {
+                        window.refreshHidden = true;
+                        window.refreshFocused = true;
+                        document.dispatchEvent(new Event("visibilitychange"));
+                    }""")
+                    page.clock.run_for(3 * beat)
+                    self.assertEqual(len(requests), 1)
+
+                    if new_entry:
+                        def record():
+                            try:
+                                logs.record(world.acme, "system", new_entry)
+                            finally:
+                                connections.close_all()
+
+                        with ThreadPoolExecutor(max_workers=1) as pool:
+                            pool.submit(record).result()
+                        expect(page.get_by_text(new_entry)).to_have_count(0)
+
+                    with page.expect_response(is_fragment):
+                        page.evaluate("""() => {
+                            window.refreshHidden = false;
+                            window.refreshFocused = false;
+                            document.dispatchEvent(new Event("visibilitychange"));
+                            window.refreshFocused = true;
+                            window.dispatchEvent(new Event("focus"));
+                            document.dispatchEvent(new Event("visibilitychange"));
+                        }""")
+                    self.assertEqual(len(requests), 2)
+                    if new_entry:
+                        expect(page.get_by_text(new_entry)).to_be_visible()
+                    self.assertEqual(navigations, [self.live_server_url + path])
+
+                    with page.expect_response(is_fragment):
+                        page.clock.run_for(beat)
+                    self.assertEqual(len(requests), 3)
+
+                    if new_entry:
+                        page.evaluate("window.dispatchEvent(new Event('blur'))")
+                        with ThreadPoolExecutor(max_workers=1) as pool:
+                            self.assertEqual(pool.submit(self._expire_session, session.value).result(), 1)
+                        with page.expect_response(is_fragment) as expired:
+                            page.evaluate("window.dispatchEvent(new Event('focus'))")
+                        self.assertIn("hx-redirect", expired.value.headers)
+                        page.wait_for_url(lambda url: urlsplit(url).path == "/login/")
+                        self.assertEqual(page.locator('form.login input[name="next"]').input_value(), path)
+                        page.clock.run_for(3 * beat)
+                        self.assertEqual(len(requests), 4)
+                    page.close()
+
+    def test_expired_session_navigates_to_login_on_the_next_poll(self):
+        from playwright.sync_api import sync_playwright
+
+        world = World()
+        tenancy.save_setting(world.acme, SYSTEM_HEARTBEAT, "3", actor_id=world.olive.pk)
+        self.client.force_login(world.olive)
+        session = self.client.cookies[settings.SESSION_COOKIE_NAME]
+        path = "/health/integration-health/"
+        fragment = "/health/integration-health/refresh/"
+
+        with sync_playwright() as playwright:
+            browser = playwright.chromium.launch(
+                executable_path=which("google-chrome"), args=["--no-sandbox", "--disable-gpu"],
+            )
+            try:
+                context = browser.new_context()
+                context.add_cookies([{
+                    "name": session.key, "value": session.value, "url": self.live_server_url,
+                }])
+                page = context.new_page()
+                self._open(page, path)
+                refresh = page.locator("#health-refresh")
+                self.assertEqual(refresh.get_attribute("hx-trigger"), "every 3s, abos:refocus")
+                self.assertEqual(refresh.get_attribute("hx-get"), fragment)
+
+                with ThreadPoolExecutor(max_workers=1) as pool:
+                    self.assertEqual(pool.submit(self._expire_session, session.value).result(), 1)
+                page.wait_for_url(lambda url: urlsplit(url).path == "/login/", timeout=10_000)
+                self.assertEqual(page.locator('form.login input[name="next"]').input_value(), path)
+                self.assertNotEqual(page.locator('form.login input[name="next"]').input_value(), fragment)
+                self.assertEqual(page.locator("#shell-search-trigger").count(), 0)
+                page.locator('form.login input[name="email"]').fill(world.olive.email)
+                page.locator('form.login input[name="password"]').fill(PASSWORD)
+                page.locator('form.login button[type="submit"]').click()
+                page.wait_for_url(lambda url: urlsplit(url).path == path, timeout=10_000)
+                self.assertNotIn(fragment, page.url)
+                self.assertEqual(page.locator("#health-refresh").get_attribute("hx-get"), fragment)
+            finally:
+                browser.close()
+
+    @staticmethod
+    def _expire_session(session_key):
+        # Playwright runs an event loop on the browser test thread.
+        try:
+            return Session.objects.filter(session_key=session_key).update(expire_date=timezone.now())
+        finally:
+            connections.close_all()
 
     def test_a_delayed_poll_leaves_the_control_focused_during_the_response(self):
         from playwright.sync_api import sync_playwright

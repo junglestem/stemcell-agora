@@ -22,6 +22,7 @@ class ClientRecord(models.Model):
     contact_name = models.CharField(max_length=200, blank=True)
     contact_email = models.CharField(max_length=254, blank=True)
     contact_phone = models.CharField(max_length=40, blank=True)
+    company_website_url = models.URLField(max_length=2048, blank=True)
     source = models.CharField(max_length=16, choices=SOURCES)
     start_key = models.CharField(max_length=64, unique=True, null=True, blank=True)
     vapi_call_id = models.CharField(max_length=200, unique=True, null=True, blank=True)
@@ -30,6 +31,10 @@ class ClientRecord(models.Model):
     created_at = models.DateTimeField(default=timezone.now)
     updated_at = models.DateTimeField(auto_now=True)
     archived_at = models.DateTimeField(null=True, blank=True)
+    consultation_start_at = models.DateTimeField(null=True, blank=True)
+    calendly_event_uri = models.TextField(blank=True, default="")
+    calendly_invitee_uri = models.TextField(blank=True, default="")
+    consultation_join_url = models.URLField(max_length=2048, blank=True, default="")
     last_exported_at = models.DateTimeField(null=True, blank=True)
 
     class Meta:
@@ -118,3 +123,12 @@ class WorkflowDocument(models.Model):
     name = models.CharField(max_length=200)
     size_bytes = models.PositiveBigIntegerField()
     content = models.BinaryField()
+    logo_mode = models.CharField(max_length=5, choices=[("light", "Light"), ("dark", "Dark")], blank=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=["record", "logo_mode"], condition=~models.Q(logo_mode=""),
+                name="intake_one_logo_per_mode",
+            ),
+        ]

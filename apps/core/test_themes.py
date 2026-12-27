@@ -130,6 +130,15 @@ class ThemePackTests(SimpleTestCase):
         self.assertIn('"dark"', self.mode)
         self.assertIn("data-theme", self.mode)
 
+    def test_a_default_lock_skips_the_stored_mode(self):
+        """Public intake sets data-theme-lock="default". That path must not read or write agora-theme."""
+        lock = self.mode.index('getAttribute("data-theme-lock") === "default"')
+        read = self.mode.index("localStorage.getItem(KEY)")
+        write = self.mode.index("localStorage.setItem(KEY, choice)")
+        self.assertLess(lock, read)
+        self.assertIn("if (!locked)", self.mode[lock:read])
+        self.assertIn("if (locked || !CHOICES.includes(next)) return;", self.mode[:write])
+
     def test_pack_text_and_accent_clear_their_surfaces(self):
         for palette in PACKS:
             for dark in (False, True):

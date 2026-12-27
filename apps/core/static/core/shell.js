@@ -190,9 +190,10 @@
     }
 
     // The HTMX controls update #registry-results and leave the address bare, so the
-    // refresh has to read their search, sort, page size, and page.
+    // refresh reads their search, sort, page size, and page. A detail names its
+    // fragment; those controls are appended so a save does not reload the page.
+    // With no controls, the fragment stays bare.
     function listAddress() {
-      if (detail.dataset.detailList) return location.pathname;
       const params = new URLSearchParams();
       const search = document.getElementById("registry-search");
       const state = document.getElementById("registry-table-state");
@@ -209,7 +210,8 @@
       if (perPage && perPage.value) params.set("per_page", perPage.value);
       if (pageField && pageField.value) params.set("page", pageField.value);
       const query = params.toString();
-      return query ? `${location.pathname}?${query}` : location.pathname;
+      const base = detail.dataset.detailRefresh || location.pathname;
+      return query ? `${base}?${query}` : base;
     }
 
     // Phase B. One fragment GET from the live list controls, then htmx.process.

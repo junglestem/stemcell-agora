@@ -178,6 +178,39 @@ button.primary:hover { background:var(--accent-fill-hover); border-color:var(--a
 
 .company-logo-preview { display: flex; align-items: center; gap: .6rem; }
 .company-logo-preview img { display: block; min-width: 0; max-width: 227px; max-height: 56px; width: auto; height: auto; object-fit: contain; }
+/* Stored logos keep a real file input for replace, without the native "No file chosen" status. */
+.logo-file-control {
+  position: relative;
+  display: inline-flex;
+  align-self: flex-start;
+  align-items: center;
+  width: fit-content;
+  overflow: hidden;
+  margin: 0;
+  padding: .35rem .75rem;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-row);
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  font-size: 15px;
+  line-height: 1.5;
+  cursor: pointer;
+}
+.logo-file-control:hover { border-color: var(--accent); }
+.logo-file-control:focus-within { outline: 2px solid var(--accent); outline-offset: 2px; }
+.logo-file-control input[type=file] {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  opacity: 0;
+  font-size: 0;
+  cursor: pointer;
+}
 .logo-dark { display:none; }
 @media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) .logo-dark { display:inline; } :root:not([data-theme="light"]) .logo-light { display:none; } }
 :root[data-theme="dark"] .logo-dark { display:inline; }
@@ -194,7 +227,7 @@ form.inline { display:inline; }
 .stack { display:flex; flex-direction:column; gap:.7rem; max-width:26rem; }
 input:not([type]):not(:where(.interp-fix input, .ask input)),
 input[type=text]:not(:where(.src-edit, .interp-fix input, .ask input)),
-input[type=email], input[type=password], input[type=number], select,
+input[type=email], input[type=url], input[type=password], input[type=number], select,
 textarea:not(:where(.feedback-form textarea)) {
   font:inherit; color:var(--text); background:var(--panel); border:1px solid var(--field-line); border-radius:9px; padding:.6rem .75rem; min-width:0; min-height:48px; max-width:100%; }
 input:focus-visible, select:focus-visible, textarea:focus-visible { border-color:var(--focus-ring); outline:1px solid var(--focus-ring); outline-offset:0; }

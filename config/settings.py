@@ -134,6 +134,7 @@ MIDDLEWARE = [
     "django.middleware.csrf.CsrfViewMiddleware",
     "django.contrib.auth.middleware.AuthenticationMiddleware",
     "django.middleware.clickjacking.XFrameOptionsMiddleware",
+    "apps.accounts.middleware.HtmxLoginRedirectMiddleware",
 ]
 
 ROOT_URLCONF = "config.urls"
@@ -148,6 +149,7 @@ TEMPLATES = [
             "context_processors": [
                 "django.template.context_processors.request",
                 "apps.core.context_processors.chrome",
+                "apps.core.context_processors.theme_lock",  # public intake stays on the anonymous mode
                 "apps.core.context_processors.instance",  # the stack's own name (the login screen shows it)
                 "apps.core.context_processors.favicon",
                 "apps.console.context_processors.logo_theme",
@@ -282,6 +284,7 @@ FEEDBACK_EXPORT_TOKEN = os.environ.get("FEEDBACK_EXPORT_TOKEN", "").strip()
 # Client intake (#482). The Julia bearer closes POST /client-intake/julia/ when unset.
 # The contact URL is an optional http(s) "Talk to us" href; empty omits the link.
 # Rates are read at request time. Env/vault only (`render.yaml` `sync: false` on agora-web).
+CALENDLY_WEBHOOK_SIGNING_KEY = _secret("CALENDLY_WEBHOOK_SIGNING_KEY").strip()
 INTAKE_JULIA_SECRET = _secret("INTAKE_JULIA_SECRET").strip()
 INTAKE_CONTACT_URL = os.environ.get("INTAKE_CONTACT_URL", "").strip()
 INTAKE_CREATE_MAX = int(os.environ.get("INTAKE_CREATE_MAX", "30"))

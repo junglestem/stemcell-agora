@@ -10,6 +10,7 @@ from io import StringIO
 from shutil import which
 from unittest import skipUnless
 from unittest.mock import patch
+from urllib.parse import urlsplit
 
 from django.contrib.staticfiles.testing import StaticLiveServerTestCase
 from django.core.management import call_command
@@ -80,6 +81,16 @@ def _audits(command_id=None):
 
 def _query_has(url, key, value):
     return re.search(rf"(?:^|[?&]){re.escape(key)}={re.escape(value)}(?:&|$)", url) is not None
+
+
+def _fragment_refresh(request, refresh_path, **expected):
+    """The post-commit list read: the fragment, with the live controls, not the page."""
+    return (
+        request.method == "GET"
+        and request.headers.get("hx-request") == "true"
+        and urlsplit(request.url).path == refresh_path
+        and all(_query_has(request.url, key, value) for key, value in expected.items())
+    )
 
 
 def _registry_state(html):
@@ -1216,15 +1227,18 @@ class ParityEditorTests(TestCase):
         listed = self.client.get("/monitor/telemetry/gateways/", HTTP_HOST=HOST)
         page = listed.content.decode()
         self.assertIn('id="registry-refresh"', page)
+        self.assertIn('hx-get="/monitor/telemetry/gateways/refresh/"', page)
+        self.assertNotIn('hx-get="/monitor/telemetry/gateways/"', page.split('id="registry-refresh"', 1)[1].split("</div>", 1)[0])
         self.assertIn(
             "every 30s [document.activeElement!==document.getElementById('registry-search') "
             "&amp;&amp; !document.getElementById('registry-results').contains(document.activeElement)]",
             page,
         )
         self.assertIn('hx-include="#registry-search, #registry-results [name]:not([name=q])"', page)
-        self.assertIn('hx-sync="#registry-results:drop"', page)
+        self.assertIn('hx-sync="#registry-results:queue all"', page)
+        self.assertIn('data-detail-refresh="/monitor/telemetry/gateways/refresh/"', page)
         fragment = self.client.get(
-            "/monitor/telemetry/gateways/", HTTP_HOST=HOST, HTTP_HX_REQUEST="true",
+            "/monitor/telemetry/gateways/refresh/", HTTP_HOST=HOST, HTTP_HX_REQUEST="true",
         )
         self.assertContains(fragment, "registry-table-state")
         self.assertContains(fragment, 'id="registry-table-page"')
@@ -1232,6 +1246,8 @@ class ParityEditorTests(TestCase):
         others = self.client.get("/monitor/telemetry/device-types/", HTTP_HOST=HOST)
         self.assertNotContains(others, "registry-table-state")
         self.assertContains(others, 'id="registry-refresh"')
+        self.assertContains(others, 'hx-get="/monitor/telemetry/device-types/refresh/"')
+        self.assertContains(others, 'data-detail-refresh="/monitor/telemetry/device-types/refresh/"')
         self.assertContains(others, 'id="registry-table-page"')
         other_rows = self.client.get(
             "/monitor/telemetry/device-types/", HTTP_HOST=HOST, HTTP_HX_REQUEST="true",
@@ -1412,6 +1428,7 @@ class ObserveGatewaySlideOverTests(StaticLiveServerTestCase, RealCommitTestCase)
         edit_path = reverse("observe_gateway_edit", args=[gateway.pk])
         delete_path = reverse("observe_gateway_delete", args=[gateway.pk])
         list_path = reverse("admin_gateways_view")
+        refresh_path = reverse("admin_gateways_refresh")
         posts = []
 
         def kept(request, **expected):
@@ -1466,7 +1483,7 @@ class ObserveGatewaySlideOverTests(StaticLiveServerTestCase, RealCommitTestCase)
             self.assertNotIn(list_path, edit_action)
             content.locator('input[name="name"]').fill("Renamed")
             saved = dict(q="lab", sort="name", dir="desc", per_page="50", page="1")
-            with page.expect_response(lambda response: kept(response.request, **saved)):
+            with page.expect_response(lambda response: _fragment_refresh(response.request, refresh_path, **saved)):
                 content.get_by_role("button", name="Save gateway").click()
             expect(content).to_contain_text("Renamed")
             expect(search).to_have_value("lab")
@@ -1496,7 +1513,7 @@ class ObserveGatewaySlideOverTests(StaticLiveServerTestCase, RealCommitTestCase)
             self.assertTrue(delete_action.endswith(delete_path), delete_action)
             self.assertNotIn(list_path, delete_action)
             removed = dict(q="lab", sort="name", dir="asc", per_page="100", page="1")
-            with page.expect_response(lambda response: kept(response.request, **removed)):
+            with page.expect_response(lambda response: _fragment_refresh(response.request, refresh_path, **removed)):
                 content.get_by_role("button", name="Delete gateway").click()
             expect(detail).not_to_be_visible()
             expect(search).to_have_value("lab")
@@ -1535,6 +1552,7 @@ class ObserveGatewaySlideOverTests(StaticLiveServerTestCase, RealCommitTestCase)
         edit_path = reverse("observe_gateway_edit", args=[target.pk])
         delete_path = reverse("observe_gateway_delete", args=[target.pk])
         list_path = reverse("admin_gateways_view")
+        refresh_path = reverse("admin_gateways_refresh")
         posts = []
 
         def kept(request, **expected):
@@ -1575,7 +1593,7 @@ class ObserveGatewaySlideOverTests(StaticLiveServerTestCase, RealCommitTestCase)
             self.assertTrue(content.locator("form").evaluate("form => form.action").endswith(edit_path))
             content.locator('select[name="zone"]').select_option("Warehouse")
             on_page = dict(q="Batch", sort="name", dir="asc", per_page="25", page="2")
-            with page.expect_response(lambda response: kept(response.request, **on_page)):
+            with page.expect_response(lambda response: _fragment_refresh(response.request, refresh_path, **on_page)):
                 content.get_by_role("button", name="Save gateway").click()
             expect(search).to_have_value("Batch")
             expect(page.locator("#registry-results tbody tr")).to_have_count(1)
@@ -1586,7 +1604,7 @@ class ObserveGatewaySlideOverTests(StaticLiveServerTestCase, RealCommitTestCase)
             content.get_by_role("link", name="Delete gateway").click()
             expect(content.get_by_role("button", name="Delete gateway")).to_be_visible()
             self.assertTrue(content.locator("form").evaluate("form => form.action").endswith(delete_path))
-            with page.expect_response(lambda response: kept(response.request, **on_page)):
+            with page.expect_response(lambda response: _fragment_refresh(response.request, refresh_path, **on_page)):
                 content.get_by_role("button", name="Delete gateway").click()
             expect(detail).not_to_be_visible()
             expect(search).to_have_value("Batch")

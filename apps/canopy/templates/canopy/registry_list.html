@@ -44,16 +44,16 @@
       <button type="submit" form="registry-search-form" class="list-icon-button" aria-label="Search {{ title|lower }}">{% include "core/icon.html" with icon="search" only %}</button>
     </div>
   </div>
-  <div hidden id="registry-refresh" hx-get="{{ list_url }}"
-       hx-trigger="every 30s [document.activeElement!==document.getElementById('registry-search') &amp;&amp; !document.getElementById('registry-results').contains(document.activeElement)]"
+  <div hidden id="registry-refresh" hx-get="{{ results_url }}"
+       hx-trigger="every 30s [document.activeElement!==document.getElementById('registry-search') &amp;&amp; !document.getElementById('registry-results').contains(document.activeElement)], abos:refocus"
        hx-target="#registry-results"
        hx-include="#registry-search, #registry-results [name]:not([name=q])"
-       hx-sync="#registry-results:drop"></div>
+       hx-sync="#registry-results:queue all"></div>
   <div id="registry-results" aria-live="polite">
     {% include "canopy/registry_results.html" %}
   </div>
 </div>
-<dialog class="shell-detail" id="shell-detail" aria-label="{{ title }} details">
+<dialog class="shell-detail" id="shell-detail" aria-label="{{ title }} details" data-detail-refresh="{{ results_url }}">
   <header><form method="dialog"><button type="submit" class="shell-dismiss" aria-label="Close detail">×</button></form></header>
   <div class="shell-detail-content"></div>
 </dialog>

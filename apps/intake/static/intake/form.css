@@ -11,6 +11,10 @@
   margin-block-start: var(--gap-section);
 }
 
+.intake-logos {
+  margin-block: var(--gap-section);
+}
+
 #intake-form fieldset {
   box-sizing: border-box;
   inline-size: 100%;
@@ -118,14 +122,68 @@
 }
 
 .intake-progress {
+  position: relative;
   display: grid;
   gap: var(--space-8);
   color: var(--muted);
 }
 
 .intake-progress progress {
-  inline-size: 100%;
+  position: absolute;
+  inline-size: 1px;
+  block-size: 1px;
+  margin: -1px;
+  padding: 0;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+  border: 0;
   accent-color: var(--accent-fill);
+}
+
+/* The native bar is 1em: 15px on the public wizard, 14px in the signed-in echo. */
+.intake-progress-bar {
+  display: flex;
+  inline-size: 100%;
+  min-inline-size: 15em;
+  block-size: 4em;
+  gap: 1px;
+  background: var(--bg);
+  border: 1px solid var(--line);
+}
+
+.intake-progress-segment {
+  flex: 1 1 0;
+  min-inline-size: 0;
+  background: var(--bubble);
+}
+
+a.intake-progress-segment {
+  color: transparent;
+  text-decoration: none;
+}
+
+.intake-progress-segment.is-filled,
+.intake-progress-segment.is-current {
+  background: var(--accent-fill);
+}
+
+.intake-progress.is-booked .intake-progress-segment {
+  background: var(--accent);
+}
+
+.intake-progress-segment.is-current {
+  box-shadow: inset 0 0 0 4px var(--bg);
+}
+
+.intake-progress-segment.is-upcoming {
+  background: var(--bubble);
+}
+
+a.intake-progress-segment:hover,
+a.intake-progress-segment:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: -4px;
 }
 
 .intake-instructions p { color: var(--muted); }
@@ -308,6 +366,16 @@ main.page.intake-page {
 
 .intake-documents.doc-grid .src.doc {
   cursor: default;
+}
+
+.intake-documents .doc-x {
+  width: 44px;
+  height: 44px;
+}
+
+.intake-documents .doc-x svg {
+  width: 24px;
+  height: 24px;
 }
 
 .intake-page a.intake-consultation {

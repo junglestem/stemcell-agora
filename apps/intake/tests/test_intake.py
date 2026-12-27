@@ -1,11 +1,14 @@
 """Client intake: public resume link, living form, Julia, and the owner console."""
+import hmac
 import json
 import re
 import secrets
+from datetime import datetime, timezone
 from io import BytesIO
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import patch
-from urllib.parse import urlsplit
+from urllib.parse import parse_qs, urlsplit
 
 import segno
 from django.conf import settings
@@ -15,11 +18,12 @@ from django.core import mail
 from django.core.exceptions import ImproperlyConfigured
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.db import connections, transaction
-from django.test import Client, SimpleTestCase, TestCase, override_settings
+from django.test import Client, RequestFactory, SimpleTestCase, TestCase, override_settings
 from lxml import html
 
 from apps.access.services import BUILTIN_DEPARTMENTS
 from apps.commondata.dbroles import DML, relation_grants
+from apps.core.services import set_tenant_theme
 from apps.intake.models import ClientRecord, Question, RateHit
 from apps.intake.services import contact_url, resume_url
 from apps.moab.integrations import Entity, Field, Integration, Schema, register, unregister
@@ -129,6 +133,25 @@ class IntakeCatalogTests(SimpleTestCase):
         self.assertNotIn("northwind", [item["key"] for item in intake_catalog()])
 
 
+class IntakeThemeLockTests(SimpleTestCase):
+    """The public wizard, including a bad resume token, stays on the anonymous mode. The console does not."""
+
+    def lock(self, app_name, url_name):
+        from apps.core.context_processors import theme_lock
+
+        request = RequestFactory().get("/")
+        request.resolver_match = SimpleNamespace(app_name=app_name, url_name=url_name)
+        return theme_lock(request)["theme_locked_default"]
+
+    def test_public_intake_names_lock_and_admin_and_login_do_not(self):
+        for name in ("landing", "form", "save", "upload_document", "julia"):
+            self.assertTrue(self.lock("intake", name), name)
+        for name in ("admin_list", "admin_detail", "admin_document", "admin_export"):
+            self.assertFalse(self.lock("intake", name), name)
+        self.assertFalse(self.lock("accounts", "login"))
+        self.assertFalse(self.lock("", ""))
+
+
 class IntakeHttpTests(TestCase):
     def setUp(self):
         self.world = World()
@@ -174,6 +197,44 @@ class IntakeHttpTests(TestCase):
             f"/client-intake/r/{record.token}/{action}/", data,
             HTTP_HX_REQUEST="true", HTTP_HX_TARGET=target,
         )
+
+    def test_the_public_wizard_renders_the_default_theme_lock(self):
+        landing = self.client.get("/client-intake/")
+        self.assertContains(landing, 'data-theme-lock="default"')
+        self.assertEqual(landing.content.decode().count('data-theme-lock="default"'), 1)
+        record, _key = self.start()
+        form = self.client.get(f"/client-intake/r/{record.token}/")
+        self.assertContains(form, 'data-theme-lock="default"')
+        self.assertContains(form, "core/theme.js")
+        step = self.client.get(f"/client-intake/r/{record.token}/?step=departments")
+        self.assertContains(step, 'data-theme-lock="default"')
+        missing = self.client.get("/client-intake/r/" + ("a" * 43) + "/")
+        self.assertContains(missing, 'data-theme-lock="default"', status_code=404)
+        signed = self.owner.get(f"/client-intake/r/{record.token}/")
+        self.assertContains(signed, 'data-theme-lock="default"')
+        admin = self.owner.get("/console/client-intakes/")
+        self.assertNotContains(admin, "data-theme-lock")
+        detail = self.owner.get(f"/console/client-intakes/{record.id}/")
+        self.assertNotContains(detail, "data-theme-lock")
+        login = self.client.get("/login/")
+        self.assertNotContains(login, "data-theme-lock")
+
+    def test_public_intake_renders_default_palette_and_console_renders_tenant_palette(self):
+        set_tenant_theme(self.world.acme, "signal")
+        landing = self.client.get("/client-intake/")
+        record, _key = self.start()
+        form_url = f"/client-intake/r/{record.token}/"
+        form = self.client.get(form_url)
+        later_step = self.client.get(form_url + "?step=departments")
+
+        for response in (landing, form, later_step, self.owner.get(form_url)):
+            self.assertContains(response, '<html lang="en" data-palette="junglestem"')
+        self.assertContains(form, "core/img/junglestem-logo.png")
+        self.assertContains(form, "core/img/junglestem-logo-light.png")
+
+        for url in ("/console/client-intakes/", f"/console/client-intakes/{record.pk}/"):
+            self.assertContains(self.owner.get(url), '<html lang="en" data-palette="signal"')
+        self.assertContains(self.client.get("/login/"), '<html lang="en" data-palette="signal"')
 
     def test_start_page_mints_one_resume_link_and_continue_opens_it(self):
         before = ClientRecord.objects.count()
@@ -447,6 +508,130 @@ class IntakeHttpTests(TestCase):
         row = packet["sections"]["analytics"]["integrations"][0]
         self.assertTrue(row["unresolved"])
         self.assertFalse(row["auto_provision"])
+
+    def post_calendly(self, event, payload, *, signing_key=b"synthetic-calendly-test", signature=None):
+        body = json.dumps({"event": event, "payload": payload}).encode()
+        timestamp = b"1798400000"
+        digest = hmac.digest(signing_key, timestamp + b"." + body, "sha256").hex()
+        return Client(enforce_csrf_checks=True).post(
+            "/client-intake/calendly/", body, content_type="application/json",
+            HTTP_CALENDLY_WEBHOOK_SIGNATURE=signature or f"t={timestamp.decode()},v1={digest}",
+        )
+
+    @override_settings(CALENDLY_WEBHOOK_SIGNING_KEY="synthetic-calendly-test")
+    def test_calendly_booking_and_cancellation_render_progress_on_all_surfaces(self):
+        record, _key = self.start()
+        record.contact_email = "ada@example.com"
+        record.save(update_fields=["contact_email"])
+        archived = ClientRecord.objects.create(
+            source=ClientRecord.OWNER, contact_email=record.contact_email, token="archived",
+            archived_at=datetime(2026, 12, 25, tzinfo=timezone.utc),
+        )
+        pages = (
+            (self.owner, "/console/client-intakes/"),
+            (self.owner, f"/console/client-intakes/{record.id}/"),
+            *((self.client, f"/client-intake/r/{record.token}/?step={step}")
+              for step in ("contact", "departments", "integrations", "questions", "workflows", "consultation")),
+        )
+
+        def progress(content):
+            return re.search(rb'<div class="intake-progress[^"]*">.*?\n</div>', content, re.S)[0]
+
+        unbooked = [progress(client.get(path).content) for client, path in pages]
+        join_url = "https://teams.microsoft.com/l/meetup-join/synthetic"
+        payload = {
+            "email": "Ada@Example.com",
+            "event": "https://api.calendly.com/scheduled_events/example",
+            "uri": "https://api.calendly.com/scheduled_events/example/invitees/ada",
+            "scheduled_event": {
+                "start_time": "2026-12-26T18:56:00-05:00",
+                "location": {"type": "microsoft_teams_conference", "join_url": join_url},
+            },
+        }
+        response = self.post_calendly("invitee.created", payload)
+        self.assertEqual(response.status_code, 200)
+        record.refresh_from_db()
+        archived.refresh_from_db()
+        self.assertIsNone(archived.consultation_start_at)
+        self.assertEqual(record.consultation_start_at, datetime(2026, 12, 26, 23, 56, tzinfo=timezone.utc))
+        self.assertEqual(record.calendly_event_uri, payload["event"])
+        self.assertEqual(record.calendly_invitee_uri, payload["uri"])
+        self.assertEqual(record.consultation_join_url, join_url)
+
+        for index, (client, path) in enumerate(pages):
+            response = client.get(path)
+            rendered = progress(response.content)
+            self.assertIn(b'class="intake-progress is-booked"', rendered)
+            self.assertIn(b'value="6" max="6"', rendered)
+            self.assertIn(b'<time datetime="2026-12-26T23:56:00Z" data-local>Dec 26, 2026, 11:56 PM UTC</time>', rendered)
+            self.assertEqual(rendered.count(b'class="intake-progress-segment is-filled"'), 6)
+            if index == 1:
+                self.assertContains(response, f'href="{join_url}"')
+            else:
+                self.assertNotContains(response, join_url)
+        self.assertIn(
+            ".intake-progress.is-booked .intake-progress-segment {\n  background: var(--accent);",
+            Path(finders.find("intake/form.css")).read_text(),
+        )
+
+        with self.assertLogs("apps.intake.services", level="INFO"):
+            stale = self.post_calendly("invitee.canceled", {**payload, "uri": payload["uri"] + "-old"})
+        self.assertEqual(stale.status_code, 200)
+        record.refresh_from_db()
+        self.assertIsNotNone(record.consultation_start_at)
+
+        # Calendly can cancel using the invitee identifiers without a scheduled-event object.
+        del payload["scheduled_event"]
+        self.assertEqual(self.post_calendly("invitee.canceled", payload).status_code, 200)
+        record.refresh_from_db()
+        self.assertIsNone(record.consultation_start_at)
+        self.assertEqual((record.calendly_event_uri, record.calendly_invitee_uri, record.consultation_join_url),
+                         ("", "", ""))
+        for original, (client, path) in zip(unbooked, pages):
+            response = client.get(path)
+            self.assertEqual(progress(response.content), original)
+            self.assertNotContains(response, join_url)
+
+        payload["scheduled_event"] = {"start_time": "2026-12-26T23:56:00Z"}
+        self.assertEqual(self.post_calendly("invitee.created", payload).status_code, 200)
+        record.refresh_from_db()
+        self.assertIsNotNone(record.consultation_start_at)
+        self.assertEqual(record.consultation_join_url, "")
+        self.assertNotContains(self.owner.get(pages[1][1]), "Join meeting")
+
+    @override_settings(CALENDLY_WEBHOOK_SIGNING_KEY="synthetic-calendly-test")
+    def test_calendly_rejects_bad_signature_and_unset_key(self):
+        record, _key = self.start()
+        record.contact_email = "ada@example.com"
+        record.save(update_fields=["contact_email"])
+        payload = {
+            "email": record.contact_email, "event": "event-uri", "uri": "invitee-uri",
+            "scheduled_event": {"start_time": "2026-12-26T23:56:00Z"},
+        }
+        response = self.post_calendly("invitee.created", payload, signing_key=b"wrong")
+        self.assertEqual(response.status_code, 401)
+        with override_settings(CALENDLY_WEBHOOK_SIGNING_KEY=""):
+            response = self.post_calendly("invitee.created", payload)
+        self.assertEqual(response.status_code, 401)
+        record.refresh_from_db()
+        self.assertIsNone(record.consultation_start_at)
+
+    @override_settings(CALENDLY_WEBHOOK_SIGNING_KEY="synthetic-calendly-test")
+    def test_calendly_accepts_and_logs_unmatched_email_without_changing_state(self):
+        record, _key = self.start()
+        record.contact_email = "ada@example.com"
+        record.save(update_fields=["contact_email"])
+        payload = {
+            "email": "unknown@example.com", "event": "event-uri", "uri": "invitee-uri",
+            "scheduled_event": {"start_time": "2026-12-26T23:56:00Z"},
+        }
+        with self.assertLogs("apps.intake.services", level="INFO") as logs:
+            response = self.post_calendly("invitee.created", payload)
+        self.assertEqual(response.status_code, 200)
+        self.assertIn("matched no open intake booking", logs.output[0])
+        self.assertNotIn(payload["email"], logs.output[0])
+        record.refresh_from_db()
+        self.assertIsNone(record.consultation_start_at)
 
     @override_settings(INTAKE_JULIA_SECRET="julia-test-secret")
     def test_julia_is_authenticated_and_idempotent_per_call(self):
@@ -778,6 +963,67 @@ class IntakeHttpTests(TestCase):
         self.assertNotContains(locked, "<ul>")
         self.assertNotContains(locked, "<li>")
 
+    def test_segment_links_save_any_step_and_the_admin_echo_stays_plain(self):
+        record, _key = self.start()
+        path = f"/client-intake/r/{record.token}/"
+        form = self.client.get(path)
+        segments = html.fromstring(form.content).xpath('//nav[@class="intake-progress-bar"]/a')
+        self.assertEqual(
+            [(link.get("aria-label"), link.get("href"), link.get("class")) for link in segments],
+            [
+                ("Contact", "?step=contact", "intake-progress-segment is-current"),
+                ("Departments", "?step=departments", "intake-progress-segment is-upcoming"),
+                ("Integrations", "?step=integrations", "intake-progress-segment is-upcoming"),
+                ("Questions", "?step=questions", "intake-progress-segment is-upcoming"),
+                ("Workflows", "?step=workflows", "intake-progress-segment is-upcoming"),
+                ("Consultation", "?step=consultation", "intake-progress-segment is-upcoming"),
+            ],
+        )
+        self.assertEqual(segments[0].get("aria-current"), "step")
+        [meter] = html.fromstring(form.content).xpath('//progress[@aria-label="Wizard progress"]')
+        self.assertEqual((meter.get("value"), meter.get("max")), ("1", "6"))
+        self.assertContains(form, ">NEXT STEP<")
+        self.assertNotContains(form, ">BACK<")
+
+        response = self.hx(record, "save", {
+            "organization_name": "Northwind", "contact_name": "Ada",
+            "contact_email": "ada@example.com", "contact_phone": "229-555-0199",
+            "wizard_step": "contact", "navigate": "questions", "revision": record.revision,
+        }, "intake-status")
+        self.assertEqual(response.headers["HX-Redirect"], path + "?step=questions")
+        record.refresh_from_db()
+        self.assertEqual(record.contact_name, "Ada")
+        self.assertEqual(record.contact_phone, "229-555-0199")
+        questions = self.client.get(path + "?step=questions")
+        self.assertContains(questions, "STEP 4 OF 6")
+        self.assertContains(questions, 'class="intake-step-bar"')
+        self.assertContains(questions, ">NEXT STEP<")
+        self.assertContains(questions, '<span aria-hidden="true">‹</span> BACK')
+        self.assertContains(questions, 'aria-current="step"')
+        current = html.fromstring(questions.content).xpath('//a[@aria-current="step"]')
+        self.assertEqual([link.get("aria-label") for link in current], ["Questions"])
+        locked = self.client.get(path + "?step=consultation")
+        self.assertContains(locked, "STEP 6 OF 6")
+        self.assertNotContains(locked, "https://calendly.com/charlie-junglestem/30min")
+
+        listing = self.owner.get("/console/client-intakes/")
+        [progress] = html.fromstring(listing.content).xpath('//div[@class="intake-progress"]')
+        self.assertFalse(progress.xpath(".//a"))
+        self.assertEqual(
+            [node.get("class") for node in progress.xpath('.//*[contains(@class, "intake-progress-segment")]')],
+            [
+                "intake-progress-segment is-filled",
+                "intake-progress-segment is-current",
+                "intake-progress-segment is-upcoming",
+                "intake-progress-segment is-upcoming",
+                "intake-progress-segment is-upcoming",
+                "intake-progress-segment is-upcoming",
+            ],
+        )
+        detail = self.owner.get(f"/console/client-intakes/{record.id}/")
+        [detail_progress] = html.fromstring(detail.content).xpath('//div[@class="intake-progress"]')
+        self.assertFalse(detail_progress.xpath(".//a"))
+
     def test_wizard_navigation_and_consultation_use_saved_answers(self):
         record, _key = self.start()
         path = f"/client-intake/r/{record.token}/"
@@ -808,6 +1054,10 @@ class IntakeHttpTests(TestCase):
         self.assertTrue(record.departments.filter(code="finance").exists())
         ready = self.client.get(path + "?step=consultation")
         self.assertContains(ready, offer)
+        [booking_link] = html.fromstring(ready.content).xpath('//a[contains(@class, "intake-consultation")]/@href')
+        self.assertEqual(parse_qs(urlsplit(booking_link).query), {
+            "email": [record.contact_email], "name": [record.contact_name],
+        })
         self.assertNotContains(ready, "Select at least one department")
         self.assertNotContains(ready, 'class="callout callout--info"')
         ready_list = self.owner.get("/console/client-intakes/")
@@ -827,6 +1077,113 @@ class IntakeHttpTests(TestCase):
         _cell, label, value, maximum = _step_meter(cleared.content, _STATUS_CELL)
         self.assertEqual((label, value, maximum), ("STEP 3 OF 6", "3", "6"))
         self.assertTrue(record.departments.filter(code="finance").exists())
+
+    def test_company_website_autosaves_and_rejects_invalid_urls(self):
+        record, _key = self.start()
+        path = f"/client-intake/r/{record.token}/"
+        website = "https://northwind.example.com/about"
+        response = self.hx(record, "field", {
+            "field": "company_website_url", "company_website_url": website, "revision": record.revision,
+        }, "intake-status")
+        self.assertEqual(response.status_code, 200)
+        record.refresh_from_db()
+        response = self.hx(record, "field", {
+            "field": "company_website_url", "company_website_url": "not a URL", "revision": record.revision,
+        }, "intake-status")
+        self.assertContains(response, "Enter a valid company website URL.", status_code=400)
+        self.assertContains(Client().get(path), f'value="{website}"')
+        self.assertContains(self.owner.get(f"/console/client-intakes/{record.pk}/"), website)
+
+    def test_stored_logo_slots_do_not_render_an_empty_file_control(self):
+        """A stored logo hides the native empty-file status. An empty slot keeps one control.
+
+        The browser paints "No file chosen" on a visible file input that has no selection.
+        Populated slots use .logo-file-input, which the shared CSS does not paint. The contact
+        step has one file input per mode and no third input outside those slots.
+        """
+        record, _key = self.start()
+        path = f"/client-intake/r/{record.token}/"
+        content = Path(finders.find("core/img/junglestem-logo-light.png")).read_bytes()
+
+        def file_inputs(page):
+            root = html.fromstring(page)
+            return root.xpath('//input[@type="file"]')
+
+        def slot_inputs(page, mode):
+            root = html.fromstring(page)
+            return root.xpath(f'//*[@id="logo-slot-{mode}"]//input[@type="file"]')
+
+        def assert_one_control_per_slot(page, stored):
+            nodes = file_inputs(page)
+            self.assertEqual(len(nodes), 2)
+            outside = html.fromstring(page).xpath(
+                '//input[@type="file" and not(ancestor::*[starts-with(@id,"logo-slot-")])]'
+            )
+            self.assertEqual(outside, [])
+            for mode in ("light", "dark"):
+                [node] = slot_inputs(page, mode)
+                if mode in stored:
+                    self.assertEqual(node.get("class"), "logo-file-input")
+                    self.assertIn(f"Replace {mode}-mode logo", node.get("aria-label"))
+                else:
+                    self.assertIsNone(node.get("class"))
+                    self.assertEqual(node.getparent().tag, "span")
+                    self.assertIsNone(node.getparent().get("class"))
+
+        empty = self.client.get(path).content
+        assert_one_control_per_slot(empty, set())
+        self.assertNotIn(b"logo-file-input", empty)
+        self.assertNotIn(b"logo-file-control", empty)
+
+        light = self.hx(record, "logos/light/upload", {
+            "file": SimpleUploadedFile("northwind.png", content),
+        }, "logo-slot-light")
+        self.assertContains(light, 'class="logo-file-input"')
+        self.assertContains(light, 'aria-label="Replace light-mode logo"')
+        self.assertContains(light, 'class="logo-file-control"')
+        self.assertContains(light, "Remove light-mode logo")
+        [light_input] = file_inputs(light.content)
+        self.assertEqual(light_input.get("class"), "logo-file-input")
+
+        one = self.client.get(path).content
+        assert_one_control_per_slot(one, {"light"})
+        self.assertEqual(one.count(b'class="logo-file-control"'), 1)
+        self.assertEqual(one.count(b'class="logo-file-input"'), 1)
+
+        self.hx(record, "logos/dark/upload", {
+            "file": SimpleUploadedFile("northwind.png", content),
+        }, "logo-slot-dark")
+        both = self.client.get(path).content
+        assert_one_control_per_slot(both, {"light", "dark"})
+        self.assertEqual(both.count(b'class="logo-file-input"'), 2)
+        self.assertEqual(both.count(b'class="logo-file-control"'), 2)
+
+    def test_company_logos_resume_and_download_as_intake_attachments(self):
+        record, _key = self.start()
+        path = f"/client-intake/r/{record.token}/"
+        detail = f"/console/client-intakes/{record.pk}/"
+        for mode, asset in (("light", "junglestem-logo-light.png"), ("dark", "junglestem-logo.png")):
+            content = Path(finders.find(f"core/img/{asset}")).read_bytes()
+            response = self.hx(record, f"logos/{mode}/upload", {
+                "file": SimpleUploadedFile("northwind.png", content),
+            }, f"logo-slot-{mode}")
+            self.assertContains(response, f'Remove {mode}-mode logo')
+            attachment = record.workflow_documents.get(logo_mode=mode)
+            preview = f"{path}logos/{attachment.pk}/"
+            self.assertContains(Client().get(path), preview)
+            self.assertEqual(Client().get(preview).content, content)
+            self.assertContains(self.owner.get(detail), f"{mode.title()}-mode logo.png")
+            download = self.owner.get(f"{detail}documents/{attachment.pk}/")
+            self.assertEqual(b"".join(download.streaming_content), content)
+
+        refused = self.hx(record, "logos/light/upload", {
+            "file": SimpleUploadedFile("fake.png", b"not a PNG"),
+        }, "logo-slot-light")
+        self.assertContains(refused, "Upload failed", status_code=400)
+        self.assertEqual(record.workflow_documents.count(), 2)
+        self.assertNotContains(self.client.get(path + "?step=workflows"), "-mode logo.png")
+        self.assertEqual(self.client.post(path + "logos/light/remove/").status_code, 303)
+        self.assertEqual(list(record.workflow_documents.values_list("logo_mode", flat=True)), ["dark"])
 
     def test_workflow_document_is_available_to_the_owner(self):
         record, _key = self.start()

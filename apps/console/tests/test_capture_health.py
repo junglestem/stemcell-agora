@@ -280,7 +280,7 @@ class CapturePageTests(ConsoleBase):
         }, **HX)
         self.assertEqual(too_high.status_code, 200)
         self.assertEqual(system_beat_seconds(), stored)
-        live = self.olive_c.get("/health/integration-health/", **HX).content.decode()
+        live = self.olive_c.get("/health/integration-health/refresh/", **HX).content.decode()
         self.assertIn('id="system-beat-seconds"', live)
         self.assertIn(f'value="{stored}"', live)
         self.assertNotIn("<form", live)
@@ -295,7 +295,7 @@ class CapturePageTests(ConsoleBase):
         self.assertIn('value="90"', applied_body)
         self.assertIn('id="health-refresh"', applied_body)
         self.assertIn("every 90s", applied_body)
-        refreshed = self.olive_c.get("/health/integration-health/", **HX).content.decode()
+        refreshed = self.olive_c.get("/health/integration-health/refresh/", **HX).content.decode()
         self.assertIn('value="90"', refreshed)
 
     def test_a_reason_edit_does_not_restore_a_mode_the_collector_promoted(self):
@@ -405,7 +405,7 @@ class SlowCaptureRefreshTests(RealCommitTestCase):
                 blocker.close()
             self.assertEqual(refresh.result(timeout=5), (True, "500ms"))
 
-        fragment = self.client.get(path, HTTP_HX_REQUEST="true")
+        fragment = self.client.get(reverse("console:integration_health_refresh"), HTTP_HX_REQUEST="true")
         self.assertContains(fragment, 'id="capture-records-github">1<')
         self.assertContains(fragment, 'id="capture-history-github">1<')
         self.assertNotContains(fragment, 'name="capture_reason"')

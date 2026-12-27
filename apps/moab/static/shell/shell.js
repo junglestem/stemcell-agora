@@ -103,14 +103,16 @@
     let accept = null;
     let stopped = false;
     driver.setAttribute("hx-post", form.dataset.rerun);
-    driver.setAttribute("hx-trigger", `every ${poll.dataset.beat}s`);
+    driver.setAttribute("hx-trigger", `every ${poll.dataset.beat}s, abos:refocus`);
     driver.setAttribute("hx-swap", "none");
     const configure = (event) => {
       // An open control lives in this island. Replacing the board would close it.
       const island = driver.parentElement;
       const editing = Boolean(island && island.contains(document.activeElement));
-      const tick = document.hidden || boardWrites.size || clearing || stopped || editing ? null : refresh();
-      accept = tick?.accept || null;
+      const catchUp = event.detail.triggeringEvent?.type === "abos:refocus";
+      const busy = boardWrites.size || clearing || editing;
+      const tick = stopped || (busy && !catchUp) ? null : refresh(catchUp);
+      accept = tick ? (busy ? () => {} : tick.accept) : null;
       if (tick) {
         event.detail.parameters.payload = JSON.stringify({ ...binding, params: tick.params, timezone: localZone() });
         event.detail.headers["X-CSRFToken"] = csrf;
@@ -122,7 +124,7 @@
       accept = null;
       const { xhr, successful } = event.detail;
       if (xhr.status === 403) stopped = true;
-      if (!apply || boardWrites.size || clearing) return;
+      if (!apply || !xhr.status || boardWrites.size || clearing) return;
       let data;
       try { data = JSON.parse(xhr.responseText); } catch { data = null; }
       apply(successful ? data : null, xhr.status);
@@ -145,7 +147,10 @@
     "#pinned-views :is(:focus, :active, .renaming), #template-views :is(:focus, :active), #template-editor[open]"
   );
   scopePoll?.addEventListener("htmx:beforeRequest", (event) => {
-    if (document.hidden || scopeBusy()) { event.preventDefault(); return; }
+    if (event.detail.requestConfig.triggeringEvent?.type !== "abos:refocus" && scopeBusy()) {
+      event.preventDefault();
+      return;
+    }
     shelfRevisions = [window.MoabPins.revision(), window.MoabTemplates.revision()];
   });
   scopePoll?.addEventListener("htmx:afterRequest", (event) => {

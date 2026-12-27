@@ -73,13 +73,14 @@ function Canvas({ payload: first, onCheckNow, onRerun, onAdopt, poll }) {
     [params, onRerun],
   );
 
-  const refresh = () => {
-    if (pending || Object.values(busy).some(Boolean)) return null;
+  const refresh = (force) => {
+    const editing = pending || Object.values(busy).some(Boolean);
+    if (editing && !force) return null;
     const seen = latest.current;
     return {
       params,
       accept(fresh, status) {
-        if (seen !== latest.current || status === 403) return;
+        if (editing || seen !== latest.current || status === 403) return;
         if (!fresh || fresh.error) { setStale(true); return; }
         setPayload(fresh);
         setParams(fresh.controls?.params || {});
@@ -100,7 +101,7 @@ function Canvas({ payload: first, onCheckNow, onRerun, onAdopt, poll }) {
   }, [onAdopt]);
   const refreshRef = useRef(refresh);
   refreshRef.current = refresh;
-  useEffect(() => poll?.(pollDriver.current, () => refreshRef.current()), [poll]);
+  useEffect(() => poll?.(pollDriver.current, (force) => refreshRef.current(force)), [poll]);
   const controls = useMemo(() => ({ params, change: onRerun ? change : null, pending, options: payload.controls?.options || {} }), [params, change, onRerun, pending, payload.controls]);
 
   const checkNow = useCallback(

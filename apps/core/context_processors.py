@@ -1,5 +1,7 @@
 from django.conf import settings
 
+from apps.core.services import uses_default_theme
+
 
 def instance(request):
     return {"instance_name": settings.AGORA_INSTANCE_NAME}
@@ -21,6 +23,17 @@ def person_initials(name):
         token = parts[0].split("@", 1)[0]
         return (token[:1] or "?").upper()
     return (parts[0][:1] + parts[-1][:1]).upper()
+
+
+def theme_lock(request):
+    """Public intake keeps the anonymous mode. Console intake keeps the viewer's stored mode.
+
+    theme.js applies the mode from localStorage ("agora-theme") before first paint. No stored
+    value means system, which follows prefers-color-scheme. data-theme-lock="default" on <html>
+    is that same path: ignore a stored light or dark choice, and do not write one. Admin url
+    names start with admin_; the login page is a separate candidate.
+    """
+    return {"theme_locked_default": uses_default_theme(request)}
 
 
 def chrome(request):

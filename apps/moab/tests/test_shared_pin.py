@@ -84,7 +84,9 @@ class SharedPinTests(TestCase):
             self.assertEqual(page.context["canvas"]["lang"], signed_in["lang"])
             self.assertEqual(page.context["canvas"]["datasets"]["repos"]["rows"], signed_in["datasets"]["repos"]["rows"])
             self.assertContains(page, "board-stage-present")
-            self.assertContains(page, 'hx-trigger="every 30s"')
+            self.assertContains(page, 'hx-trigger="every 30s, abos:refocus"')
+            self.assertContains(page, f'hx-get="{path}data/"')
+            self.assertNotContains(page, f'hx-get="{path}"')
             self.assertNotContains(page, "Other account")
             self.assertNotContains(page, "unused description")
             self.assertNotContains(page, "<nav")
@@ -95,14 +97,14 @@ class SharedPinTests(TestCase):
             self.assertEqual(self.anonymous.post(path).status_code, 405)
 
             self._stage("Updated repository")
-            fragment = self.anonymous.get(path, HTTP_HX_REQUEST="true")
+            fragment = self.anonymous.get(f"{path}data/")
             self.assertContains(fragment, "Updated repository")
             self.assertNotContains(fragment, "<html")
             self.assertNotContains(fragment, "Current repository")
 
         self.owner_client.post(self.manage_url, {"action": "revoke"})
         self.assertEqual(self.anonymous.get(path).status_code, 404)
-        self.assertEqual(self.anonymous.get(path, HTTP_HX_REQUEST="true").status_code, 404)
+        self.assertEqual(self.anonymous.get(f"{path}data/").status_code, 404)
         entries = access.AuditEntry.objects.filter(action__startswith="pinned_view_share.", tenant=self.world.acme)
         self.assertEqual(list(entries.values_list("action", flat=True)), ["pinned_view_share.revoke", "pinned_view_share.enable"])
         for entry in entries:
@@ -180,7 +182,7 @@ class SharedPinTests(TestCase):
             patch("django.db.transaction.connections", {"default": connection, "moab_ro": connection}),
         ):
             page = self.anonymous.get(path)
-            fragment = self.anonymous.get(path, HTTP_HX_REQUEST="true")
+            fragment = self.anonymous.get(f"{path}data/")
         for response in (page, fragment):
             self.assertEqual(response.status_code, 200)
             for secret in (*names, *notes, "zz-other-secret-9f3c", "zz-other-note-9f3c"):
@@ -222,7 +224,7 @@ class SharedPinTests(TestCase):
         ):
             signed = self.owner_client.get(reverse("shell:pin", args=[self.pin.pk]))
             page = self.anonymous.get(path)
-            fragment = self.anonymous.get(path, HTTP_HX_REQUEST="true")
+            fragment = self.anonymous.get(f"{path}data/")
         self.assertEqual(signed.status_code, 200, signed.content)
         signed_rows = signed.json()["datasets"]["invoices"]["rows"]
         self.assertEqual(sorted(Decimal(str(row["balance"])) for row in signed_rows), sorted(balances))
@@ -270,7 +272,7 @@ class SharedPinTests(TestCase):
         ):
             signed = self.owner_client.get(reverse("shell:pin", args=[self.pin.pk]))
             page = self.anonymous.get(path)
-            fragment = self.anonymous.get(path, HTTP_HX_REQUEST="true")
+            fragment = self.anonymous.get(f"{path}data/")
         self.assertEqual(signed.status_code, 200, signed.content)
         signed_rows = signed.json()["datasets"]["invoices"]["rows"]
         self.assertEqual(sorted(Decimal(str(row["balance"])) for row in signed_rows), sorted(balances))
@@ -311,7 +313,7 @@ class SharedPinTests(TestCase):
         ):
             signed = self.owner_client.get(reverse("shell:pin", args=[self.pin.pk]))
             page = self.anonymous.get(path)
-            fragment = self.anonymous.get(path, HTTP_HX_REQUEST="true")
+            fragment = self.anonymous.get(f"{path}data/")
         self.assertEqual(signed.status_code, 200, signed.content)
         signed_rows = signed.json()["datasets"]["invoices"]["rows"]
         self.assertEqual(sorted(Decimal(str(row["balance"])) for row in signed_rows), sorted(balances))

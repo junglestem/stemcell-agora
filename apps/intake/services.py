@@ -9,21 +9,25 @@ from __future__ import annotations
 
 import hashlib
 import hmac
+import logging
 import re
 import secrets
-from datetime import timedelta
+from datetime import timedelta, timezone as dt_timezone
 from urllib.parse import urljoin, urlparse
 
 from django.conf import settings
 from django.core.exceptions import ValidationError
-from django.core.validators import validate_email
+from django.core.validators import URLValidator, validate_email
 from django.db import IntegrityError, transaction
 from django.db.models import Sum
 from django.template.loader import render_to_string
 from django.templatetags.static import static
 from django.utils import timezone
+from django.utils.dateparse import parse_datetime
 
 from apps.access.services import BUILTIN_DEPARTMENTS
+from apps.core.services import MAX_BYTES as LOGO_MAX_BYTES
+from apps.core.services import LogoImageError, analyze_plate
 from apps.moab.services import (
     DOCUMENT_MAX_FILE_BYTES, DOCUMENT_MAX_TOTAL_BYTES, DocumentUploadError,
     document_accept_attribute, intake_catalog, validate_document_upload,
@@ -42,6 +46,13 @@ ORG_MAX = 200
 NAME_MAX = 200
 EMAIL_MAX = 254
 PHONE_MAX = 40
+CONTACT_LIMITS = {
+    "organization_name": ORG_MAX, "contact_name": NAME_MAX,
+    "contact_email": EMAIL_MAX, "contact_phone": PHONE_MAX, "company_website_url": 2048,
+}
+LOGO_MODES = ("light", "dark")
+_website_validator = URLValidator(schemes=["http", "https"])
+
 WRITE_IN_MAX = 80
 QUESTION_MAX = 500
 DESIRED_MAX = 4000
@@ -208,7 +219,7 @@ def save_field(record_id, data, revision, mutation_id) -> ClientRecord:
     field = data.get("field", "")
 
     def apply(record):
-        if field in {"organization_name", "contact_name", "contact_email", "contact_phone"}:
+        if field in CONTACT_LIMITS:
             return _assign_contact_field(record, field, data.get(field, ""))
         if field in {"prompt", "desired_response"}:
             question = _own_question(record, data.get("question"))
@@ -394,7 +405,57 @@ def delete_workflow_document(record, document_id):
             locked.save(update_fields=["updated_at"])
 
 
+def logo_slots(record):
+    attached = dict(record.workflow_documents.exclude(logo_mode="").values_list("logo_mode", "pk"))
+    return [(mode, attached.get(mode)) for mode in LOGO_MODES]
+
+
+def logo_document(record, document_id):
+    return record.workflow_documents.exclude(logo_mode="").filter(pk=document_id).first()
+
+
+def update_logo(record, mode, *, incoming=None, remove=False):
+    if mode not in LOGO_MODES:
+        raise IntakeError("This logo slot is unavailable.", 404)
+    if not remove:
+        if incoming is None or incoming.size == 0:
+            raise IntakeError("Choose a PNG logo.")
+        if incoming.size > LOGO_MAX_BYTES:
+            raise IntakeError("That file is too large.", 413)
+        content = incoming.read(LOGO_MAX_BYTES + 1)
+        try:
+            analyze_plate(content)
+        except LogoImageError as exc:
+            raise IntakeError(str(exc)) from exc
+    with transaction.atomic(using=settings.AGORA_DB_ALIAS):
+        locked = ClientRecord.objects.select_for_update().filter(
+            pk=record.pk, token=record.token, archived_at__isnull=True,
+        ).first()
+        if locked is None:
+            raise IntakeError("This intake is unavailable.", 404)
+        if not remove:
+            used = locked.workflow_documents.exclude(logo_mode=mode).aggregate(total=Sum("size_bytes"))["total"] or 0
+            if used + len(content) > DOCUMENT_MAX_TOTAL_BYTES:
+                raise IntakeError("The intake has reached its document upload limit.", 413)
+
+        deleted, _ = locked.workflow_documents.filter(logo_mode=mode).delete()
+        if not remove:
+            locked.workflow_documents.create(
+                logo_mode=mode, name=f"{mode.title()}-mode logo.png", size_bytes=len(content), content=content,
+            )
+        if deleted or not remove:
+            locked.save(update_fields=["updated_at"])
+
+
 WIZARD_STEPS = ("contact", "departments", "integrations", "questions", "workflows", "consultation")
+WIZARD_STEP_LABELS = {
+    "contact": "Contact",
+    "departments": "Departments",
+    "integrations": "Integrations",
+    "questions": "Questions",
+    "workflows": "Workflows",
+    "consultation": "Consultation",
+}
 
 
 def consultation_missing(record):
@@ -415,7 +476,17 @@ def consultation_missing(record):
 
 
 def wizard_progress(step):
-    return {"number": WIZARD_STEPS.index(step) + 1, "total": len(WIZARD_STEPS)}
+    number = WIZARD_STEPS.index(step) + 1
+    steps = []
+    for index, key in enumerate(WIZARD_STEPS, start=1):
+        if index < number:
+            state = "filled"
+        elif index == number:
+            state = "current"
+        else:
+            state = "upcoming"
+        steps.append({"key": key, "label": WIZARD_STEP_LABELS[key], "state": state})
+    return {"number": number, "total": len(WIZARD_STEPS), "steps": steps}
 
 
 def saved_progress(record):
@@ -481,12 +552,13 @@ def screen(record: ClientRecord, posted=None) -> dict:
         "contact_name": contact_name,
         "contact_email": contact_email,
         "contact_phone": contact_phone,
+        "company_website_url": (posted or {}).get("company_website_url", record.company_website_url),
         "resume_url": resume_url(record.token),
         "resume_path": resume_path(record.token),
         "contact_url": contact_url(),
         "write_in_name": write_in_name,
         "department_name": department_name,
-        "documents": record.workflow_documents.defer("content").order_by("pk"),
+        "documents": record.workflow_documents.filter(logo_mode="").defer("content").order_by("pk"),
         "document_accept": document_accept_attribute(),
         "catalog": [
             {"key": item["key"], "display_name": item["display_name"], "checked": item["key"] in checked_keys}
@@ -590,7 +662,7 @@ def _mutate(record_id, revision, mutation_id, apply) -> ClientRecord:
         changed = bool(apply(record))
         if changed:
             record.revision += 1
-            record.save(update_fields=["organization_name", "contact_name", "contact_email", "contact_phone", "revision", "updated_at"])
+            record.save(update_fields=[*CONTACT_LIMITS, "revision", "updated_at"])
         if mutation_id:
             MutationReceipt.objects.create(record=record, key=mutation_id)
         return record
@@ -615,25 +687,21 @@ def _sync(record, data, *, override=None) -> bool:
 
 def _sync_contact(record, data) -> bool:
     changed = False
-    if "organization_name" in data:
-        changed = _assign_contact_field(record, "organization_name", data.get("organization_name", "")) or changed
-    if "contact_name" in data:
-        changed = _assign_contact_field(record, "contact_name", data.get("contact_name", "")) or changed
-    if "contact_email" in data:
-        changed = _assign_contact_field(record, "contact_email", data.get("contact_email", "")) or changed
-    if "contact_phone" in data:
-        changed = _assign_contact_field(record, "contact_phone", data.get("contact_phone", "")) or changed
+    for field in CONTACT_LIMITS:
+        if field in data:
+            changed = _assign_contact_field(record, field, data[field]) or changed
     return changed
 
 
 def _assign_contact_field(record, field, raw) -> bool:
-    limit = {
-        "organization_name": ORG_MAX, "contact_name": NAME_MAX,
-        "contact_email": EMAIL_MAX, "contact_phone": PHONE_MAX,
-    }[field]
-    value = _clean(raw, limit)
+    value = _clean(raw, CONTACT_LIMITS[field])
     if field == "contact_email" and value:
         _email(value)
+    if field == "company_website_url" and value:
+        try:
+            _website_validator(value)
+        except ValidationError as exc:
+            raise IntakeError("Enter a valid company website URL.", 400) from exc
     if getattr(record, field) == value:
         return False
     setattr(record, field, value)
@@ -833,3 +901,67 @@ def _email(value: str) -> None:
 def _device(name: str) -> bool:
     folded = name.casefold()
     return any(word in folded for word in _DEVICE)
+
+
+def _calendly_join_url(location):
+    if not isinstance(location, dict):
+        return ""
+    for url in (location.get("join_url"), location.get("location")):
+        if not isinstance(url, str):
+            continue
+        try:
+            _website_validator(url)
+        except ValidationError:
+            continue
+        return url
+    return ""
+
+
+def _calendly_book(records, event_uri, invitee_uri, payload):
+    scheduled = payload.get("scheduled_event")
+    start = scheduled.get("start_time") if isinstance(scheduled, dict) else None
+    starts_at = parse_datetime(start) if isinstance(start, str) else None
+    if starts_at is None or timezone.is_naive(starts_at):
+        raise ValueError("Calendly booking requires an offset-aware start time.")
+
+    starts_at = starts_at.astimezone(dt_timezone.utc)
+    return records.update(
+        consultation_start_at=starts_at,
+        calendly_event_uri=event_uri,
+        calendly_invitee_uri=invitee_uri,
+        consultation_join_url=_calendly_join_url(scheduled.get("location")),
+    )
+
+
+def _calendly_cancel(records, event_uri, invitee_uri, payload):
+    return records.filter(calendly_event_uri=event_uri, calendly_invitee_uri=invitee_uri).update(
+        consultation_start_at=None, calendly_event_uri="", calendly_invitee_uri="", consultation_join_url="",
+    )
+
+
+_CALENDLY_HANDLERS = {
+    "invitee.created": _calendly_book,
+    "invitee.canceled": _calendly_cancel,
+}
+
+
+def handle_calendly_event(envelope):
+    if not isinstance(envelope, dict) or not isinstance(envelope.get("event"), str):
+        raise ValueError("Calendly event type is required.")
+    event_type = envelope["event"]
+    handler = _CALENDLY_HANDLERS.get(event_type)
+    if handler is None:
+        return
+
+    payload = envelope.get("payload")
+    if not isinstance(payload, dict):
+        raise ValueError("Calendly payload is required.")
+    email, event_uri, invitee_uri = (payload.get(key) for key in ("email", "event", "uri"))
+    for value in (email, event_uri, invitee_uri):
+        if not isinstance(value, str) or not value.strip() or "\0" in value:
+            raise ValueError("Calendly invitee email and booking identifiers are required.")
+        value.encode("utf-8")
+
+    records = ClientRecord.objects.filter(contact_email__iexact=email, archived_at__isnull=True)
+    if not handler(records, event_uri, invitee_uri, payload):
+        logging.getLogger(__name__).info("Calendly %s matched no open intake booking", event_type)

@@ -31,13 +31,15 @@
 .scope-section > summary { list-style:none; }
 .scope-section > summary::-webkit-details-marker { display:none; }
 .scope-section > summary:hover { background:var(--bubble); }
-#scope-card .selector-grid { display:flex; flex-flow:column nowrap; align-items:stretch; gap:2px; padding:0 0 12px; }
-:is(#scope-card, #dashboard-inspector) .src { width:100%; max-width:none; flex-direction:row; justify-content:flex-start; align-items:center; gap:12px; min-height:44px; padding:8px 12px; border-radius:var(--radius-row); text-align:start; cursor:pointer; }
+#scope-card .selector-grid, .selector-grid.document-list { display:flex; flex-flow:column nowrap; align-items:stretch; gap:2px; padding:0 0 12px; }
+:is(#scope-card, #dashboard-inspector, .document-list) .src { width:100%; max-width:none; flex-direction:row; justify-content:flex-start; align-items:center; gap:12px; min-height:44px; padding:8px 12px; border-radius:var(--radius-row); text-align:start; }
+:is(#scope-card, #dashboard-inspector) .src { cursor:pointer; }
+.document-list .src.doc { cursor:default; }
 :root:not([data-theme="dark"]) #scope-card :is(#selector-integrations .src, .view-marks) img.on-dark { filter:var(--on-dark-ink); }
-:is(#scope-card, #dashboard-inspector) .src[aria-pressed] { border-color:var(--line); background:var(--panel); box-shadow:none; }
+:is(#scope-card, #dashboard-inspector) .src[aria-pressed], .document-list .src.doc { border-color:var(--line); background:var(--panel); box-shadow:none; }
 :is(#scope-card, #dashboard-inspector) .src[aria-pressed="true"] .src-label { color:var(--text); }
 :is(#scope-card, #dashboard-inspector) .src[aria-pressed="false"]:hover:not(.unavail) { background:var(--bubble); }
-#scope-card .src img, #scope-card .src .mono, #scope-card .src .doc-icon, #scope-card .view-marks > :is(img, .mono, .doc-icon) { width:24px; height:24px; }
+#scope-card .src img, #scope-card .src .mono, #scope-card .src .doc-icon, .document-list .src .doc-icon, #scope-card .view-marks > :is(img, .mono, .doc-icon) { width:24px; height:24px; }
 .ctx-tile { position:relative; flex:none; box-sizing:border-box; width:10rem; max-width:100%; min-height:2.75rem; margin:0; padding:.4rem 2rem; display:flex; align-items:center; justify-content:center; text-align:center; border:var(--context-border) solid transparent; border-radius:var(--context-radius); background:var(--ctx-fill); color:var(--ctx-ink); font-size:var(--type-14); line-height:var(--leading-14); }
 .ctx-tile[data-cat="suite"] { --ctx-fill:var(--success-surface); --ctx-ink:var(--ok); padding-inline:.65rem; }
 /* #271: integration tags use the Amber gold (editorial hue 95, #205). --warn stays the status color. */

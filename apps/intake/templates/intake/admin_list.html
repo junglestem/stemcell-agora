@@ -1,6 +1,8 @@
 {% extends "console/base.html" %}
-{% load core_tags %}
+{% load core_tags static %}
 {% block title %}Client intakes{% endblock %}
+{% block head %}<link rel="stylesheet" href="{% static 'intake/form.css' %}">{% endblock %}
+{% block pageclass %}intake-admin-list{% endblock %}
 {% block content %}
 <div class="list-heading">
   <h1>Client intakes</h1>
@@ -13,8 +15,8 @@
   <a href="{% url 'intake:admin_list' %}?tab=archived"{% if tab == "archived" %} aria-current="page"{% endif %}>Archived</a>
 </nav>
 {% if error %}{% include "core/callout.html" with tone="negative" body=error live="alert" only %}{% endif %}
-{% if rows %}
 <div class="list-card">
+  <div class="list-toolbar">{{ count }} intake{{ count|pluralize }}</div>
   <div class="list-table">
     <table>
       <thead>
@@ -24,19 +26,27 @@
           <th scope="col">Source</th>
           <th scope="col">Created</th>
           <th scope="col">Updated</th>
-          <th scope="col">Progress</th>
+          <th scope="col">Status</th>
         </tr>
       </thead>
       <tbody>
         {% for row in rows %}
         <tr>
-          <td><a href="{% url 'intake:admin_detail' row.id %}">{{ row.name }}</a>{% if row.archived %} <span class="badge off">Archived</span>{% endif %}</td>
-          <td>{{ row.email }}</td>
-          <td><span class="badge">{{ row.source }}</span></td>
+          <td><a href="{% url 'intake:admin_detail' row.id %}">{{ row.name }}</a></td>
+          <td>{{ row.email|default:"Not provided" }}</td>
+          <td>{{ row.source }}</td>
           <td>{% utc_time row.created_at %}</td>
           <td>{% utc_time row.updated_at %}</td>
-          <td>{% for item in row.progress %}<span class="badge {% if item.state == "in_progress" %}ok{% else %}off{% endif %}">{{ item.label }} {{ item.state_label }}</span> {% endfor %}</td>
+          <td>{% if row.archived %}Archived{% else %}Open{% endif %}</td>
         </tr>
+        {% empty %}
+        <tr><td colspan="6">
+          {% if tab == "archived" %}
+            {% include "core/empty_state.html" with icon="checklist" heading="No archived intakes" body="Archived intakes appear here." only %}
+          {% else %}
+            {% include "core/empty_state.html" with icon="checklist" heading="No open intakes" body="Start an intake to share a form with a client." only %}
+          {% endif %}
+        </td></tr>
         {% endfor %}
       </tbody>
     </table>
@@ -51,7 +61,4 @@
   </nav>
   {% endif %}
 </div>
-{% else %}
-{% include "core/empty_state.html" with icon="checklist" heading="No client intakes" body="Forms you start, and forms a client starts, are listed here whether or not they are filled in." only %}
-{% endif %}
 {% endblock %}

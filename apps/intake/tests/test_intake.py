@@ -78,7 +78,12 @@ class IntakeCompositionTests(SimpleTestCase):
         pdf = finders.find("intake/ABOS-Client-Intake-Wizard-Guide.pdf")
         source = finders.find("intake/guide.html")
         self.assertTrue(pdf and Path(pdf).read_bytes().startswith(b"%PDF"))
-        self.assertIn("Guide: ABOS Client Intake Wizard", Path(source).read_text())
+        html = Path(source).read_text()
+        self.assertIn("Guide: ABOS Client Intake Wizard", html)
+        logo = re.search(r'<img class="logo" src="([^"]+)"', html)
+        self.assertIsNotNone(logo)
+        resolved = (Path(source).parent / logo.group(1)).resolve()
+        self.assertEqual(resolved, (Path("apps/core/static/core/img") / "junglestem-logo-light.png").resolve())
 
     def test_builtin_departments_match_the_seed_sql(self):
         sql = Path("apps/commondata/migrations/0013_partner_integrations.py").read_text()

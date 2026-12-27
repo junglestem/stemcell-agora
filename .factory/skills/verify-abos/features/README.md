@@ -2,7 +2,7 @@
 
 Mapped against main `a99edec8` (merge of #497, which closed #494). #495 is open draft pull request #498 and is not in this commit. #496 is open.
 
-The five priority entries and both intake entries stay first. Entries 8–33 are the other owner-sidebar destinations on `a99edec8`, taken from `apps/console/context_processors.py::shell`. A tenant owner sees the Canopy leaves because `apps/canopy/services.py::reachable` is true for that tier, and sees Units & Measures because the tenant-owner role includes `units.view`. Component library and Dashboard examples are linked from the user guide. They are not sidebar leaves.
+The five priority entries and both intake entries stay first. Entries 8–32 are the other owner-sidebar destinations, taken from `apps/console/context_processors.py::shell`. A tenant owner sees the Canopy leaves because `apps/canopy/services.py::reachable` is true for that tier, and sees Units & Measures because the tenant-owner role includes `units.view`. Component library and Dashboard examples are linked from the user guide. They are not sidebar leaves. The All integrations rollup is the summary card on Integration health, not its own sidebar leaf.
 
 1. [Integration health](integration-health.md)
 2. [Partner integrations](partner-integrations.md)
@@ -22,29 +22,29 @@ The five priority entries and both intake entries stay first. Entries 8–33 are
 16. [Business events](business-events.md)
 17. [Notification targets](notification-targets.md)
 18. [Notification routing](notification-routing.md)
-19. [Collector state](collector-state.md)
-20. [Metrics](metrics.md)
-21. [MQTT](mqtt.md)
-22. [Webhooks](webhooks.md)
-23. [Units and measures](units.md)
-24. [Models](models.md)
-25. [Users](users.md)
-26. [Departments](departments.md)
-27. [Sites](sites.md)
-28. [Companies](companies.md)
-29. [User guide](user-guide.md)
-30. [Data dictionary](data-dictionary.md)
-31. [Runbooks](runbooks.md)
-32. [Account and security](account.md)
-33. [Placeholder pages](placeholders.md)
-34. [Component library](component-library.md)
-35. [Dashboard examples](dashboard-examples.md)
+19. [Metrics](metrics.md)
+20. [MQTT](mqtt.md)
+21. [Webhooks](webhooks.md)
+22. [Units and measures](units.md)
+23. [Models](models.md)
+24. [Users](users.md)
+25. [Departments](departments.md)
+26. [Sites](sites.md)
+27. [Companies](companies.md)
+28. [User guide](user-guide.md)
+29. [Data dictionary](data-dictionary.md)
+30. [Runbooks](runbooks.md)
+31. [Account and security](account.md)
+32. [Placeholder pages](placeholders.md)
+33. [Component library](component-library.md)
+34. [Dashboard examples](dashboard-examples.md)
 
 ## Routes that are not a separate drive
 
 These exist on `a99edec8` and are not their own feature file:
 
 - Search (`dialog#shell-search`) and Collapse (`#shell-collapse`) in `apps/core/templates/core/sidebar.html` are shell chrome. Search repeats the destinations above. Collapse only toggles the rail.
+- The All integrations rollup is `#capture-totals` on [Integration health](integration-health.md). `/health/collector-state/` is not a route and returns 404. The sidebar does not link it.
 - Log out is the cleanup step in [Sign-in](sign-in.md).
 - Partner detail `/configure/partner-integrations/<slug>/` is the detail sub-feature of [Partner integrations](partner-integrations.md).
 - Analytics query, clear, vote, pin, share, document, template, and smart-board routes under `/monitor/analytics/` and `/monitor/pinned-views/` belong to the two Analytics files. Do not submit them.

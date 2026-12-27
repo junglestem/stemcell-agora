@@ -13,7 +13,6 @@ from psycopg.types.json import Jsonb
 from apps.access import services as access
 from apps.commondata.capture_health import (
     CAPTURE_MODE_NOTE,
-    CAPTURE_TOTALS_NOTE,
     CaptureModeError,
     capture_totals,
     list_capture_health,

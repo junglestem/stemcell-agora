@@ -1,4 +1,4 @@
-"""Integration health and Collector state, the operator surfaces for capture mode."""
+"""Integration health, the operator surface for capture mode and the fleet rollup."""
 from concurrent.futures import ThreadPoolExecutor
 from datetime import timedelta
 from time import monotonic, sleep
@@ -53,12 +53,13 @@ class CapturePageTests(ConsoleBase):
             body,
         )
         self.assertEqual(page.context["shell_current"]["url"], reverse("console:integration_health"))
-        state = self.olive_c.get("/health/collector-state/")
-        self.assertEqual(state.status_code, 200)
-        self.assertTemplateUsed(state, "console/collector_state.html")
-        self.assertContains(state, "Not active")
-        self.assertContains(state, "Not staged")
-        self.assertNotContains(state, "Not built yet")
+        self.assertContains(page, 'id="capture-totals"')
+        self.assertContains(page, "<h2>All integrations</h2>")
+        self.assertLess(body.index('id="capture-totals"'), body.index('class="capture-grid"'))
+        self.assertNotIn("Collector state", body)
+        self.assertNotIn("/health/collector-state/", body)
+        self.assertNotIn("Totals from the latest staged snapshot.", body)
+        self.assertEqual(self.olive_c.get("/health/collector-state/").status_code, 404)
         self.assertEqual(self.sid_c.get("/health/integration-health/").status_code, 404)
         self.assertEqual(self.sid_c.post("/health/integration-health/", {
             "integration_key": "github", "capture_mode": "on", "capture_hold": "pinned",
@@ -95,24 +96,25 @@ class CapturePageTests(ConsoleBase):
         self.assertContains(refused, "off, shadow, or on", status_code=400)
         self.assertIn('<option value="shadow" selected>', self.html(self.olive_c, "/health/integration-health/"))
 
-    def test_collector_state_totals_the_staged_snapshot(self):
+    def test_the_summary_card_totals_the_staged_snapshot(self):
         refresh_capture_stats(connection, utcnow())
-        state = self.html(self.olive_c, "/health/collector-state/")
-        self.assertIn("Staged snapshot for 15 of 15 integrations.", state)
-        self.assertIn('id="capture-total-captures">0<', state)
-        self.assertIn('id="capture-total-dittos" class="capture-quiet">Not active<', state)
-        self.assertIn('id="capture-total-volatile" class="capture-quiet">Not active<', state)
-        self.assertIn('id="capture-total-staging" class="capture-quiet">0<', state)
-        self.assertIn('id="capture-total-failures" class="capture-quiet">Not staged<', state)
         health = self.html(self.olive_c, "/health/integration-health/")
+        card = health.split('id="capture-totals">', 1)[1].split("</article>", 1)[0]
+        self.assertIn("Staged snapshot for 15 of 15 integrations.", card)
+        self.assertIn('id="capture-total-captures">0<', card)
+        self.assertIn('id="capture-total-dittos" class="capture-quiet">Not active<', card)
+        self.assertIn('id="capture-total-volatile" class="capture-quiet">Not active<', card)
+        self.assertIn('id="capture-total-staging" class="capture-quiet">0<', card)
+        self.assertIn('id="capture-total-failures" class="capture-quiet">Not staged<', card)
+        self.assertIn(">Compression<", card)
+        self.assertNotIn("lv-badge", card)
+        self.assertIn('<article class="list-card capture-card" id="capture-totals">', health)
         self.assertIn('id="capture-staging-github" class="capture-quiet">Disabled<', health)
         self.assertIn('class="lv-badge lv-badge--neutral" aria-label="Mode | Off"', health)
         self.assertIn('aria-label="Compression | —"', health)
         self.assertNotIn('aria-label="Compression | Not staged"', health)
         self.assertNotIn("API | ", health)
         self.assertNotIn(">History per record<", health)
-        self.assertIn(">Compression<", state)
-        self.assertNotIn("lv-badge", state)
 
     def test_empty_settled_cycles_and_failures_render(self):
         now = utcnow()
@@ -153,9 +155,8 @@ class CapturePageTests(ConsoleBase):
             body,
         )
         self.assertIn('<span class="lv-badge-sizer" aria-hidden="true">Connected</span>', body)
-        state = self.html(self.olive_c, "/health/collector-state/")
-        self.assertIn('id="capture-total-staging" class="capture-warn">1<', state)
-        self.assertIn('id="capture-total-failures" class="capture-warn">797 · HTTP_429<', state)
+        self.assertIn('id="capture-total-staging" class="capture-warn">1<', body)
+        self.assertIn('id="capture-total-failures" class="capture-warn">797 · HTTP_429<', body)
 
     def test_api_mode_and_ratio_render_as_two_segment_badges(self):
         now = utcnow()

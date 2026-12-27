@@ -9,9 +9,10 @@ from __future__ import annotations
 
 import hashlib
 import hmac
+import logging
 import re
 import secrets
-from datetime import timedelta
+from datetime import timedelta, timezone as dt_timezone
 from urllib.parse import urljoin, urlparse
 
 from django.conf import settings
@@ -22,6 +23,7 @@ from django.db.models import Sum
 from django.template.loader import render_to_string
 from django.templatetags.static import static
 from django.utils import timezone
+from django.utils.dateparse import parse_datetime
 
 from apps.access.services import BUILTIN_DEPARTMENTS
 from apps.core.services import MAX_BYTES as LOGO_MAX_BYTES
@@ -898,3 +900,67 @@ def _email(value: str) -> None:
 def _device(name: str) -> bool:
     folded = name.casefold()
     return any(word in folded for word in _DEVICE)
+
+
+def _calendly_join_url(location):
+    if not isinstance(location, dict):
+        return ""
+    for url in (location.get("join_url"), location.get("location")):
+        if not isinstance(url, str):
+            continue
+        try:
+            _website_validator(url)
+        except ValidationError:
+            continue
+        return url
+    return ""
+
+
+def _calendly_book(records, event_uri, invitee_uri, payload):
+    scheduled = payload.get("scheduled_event")
+    start = scheduled.get("start_time") if isinstance(scheduled, dict) else None
+    starts_at = parse_datetime(start) if isinstance(start, str) else None
+    if starts_at is None or timezone.is_naive(starts_at):
+        raise ValueError("Calendly booking requires an offset-aware start time.")
+
+    starts_at = starts_at.astimezone(dt_timezone.utc)
+    return records.update(
+        consultation_start_at=starts_at,
+        calendly_event_uri=event_uri,
+        calendly_invitee_uri=invitee_uri,
+        consultation_join_url=_calendly_join_url(scheduled.get("location")),
+    )
+
+
+def _calendly_cancel(records, event_uri, invitee_uri, payload):
+    return records.filter(calendly_event_uri=event_uri, calendly_invitee_uri=invitee_uri).update(
+        consultation_start_at=None, calendly_event_uri="", calendly_invitee_uri="", consultation_join_url="",
+    )
+
+
+_CALENDLY_HANDLERS = {
+    "invitee.created": _calendly_book,
+    "invitee.canceled": _calendly_cancel,
+}
+
+
+def handle_calendly_event(envelope):
+    if not isinstance(envelope, dict) or not isinstance(envelope.get("event"), str):
+        raise ValueError("Calendly event type is required.")
+    event_type = envelope["event"]
+    handler = _CALENDLY_HANDLERS.get(event_type)
+    if handler is None:
+        return
+
+    payload = envelope.get("payload")
+    if not isinstance(payload, dict):
+        raise ValueError("Calendly payload is required.")
+    email, event_uri, invitee_uri = (payload.get(key) for key in ("email", "event", "uri"))
+    for value in (email, event_uri, invitee_uri):
+        if not isinstance(value, str) or not value.strip() or "\0" in value:
+            raise ValueError("Calendly invitee email and booking identifiers are required.")
+        value.encode("utf-8")
+
+    records = ClientRecord.objects.filter(contact_email__iexact=email, archived_at__isnull=True)
+    if not handler(records, event_uri, invitee_uri, payload):
+        logging.getLogger(__name__).info("Calendly %s matched no open intake booking", event_type)

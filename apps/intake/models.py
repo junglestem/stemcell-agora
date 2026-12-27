@@ -31,6 +31,10 @@ class ClientRecord(models.Model):
     created_at = models.DateTimeField(default=timezone.now)
     updated_at = models.DateTimeField(auto_now=True)
     archived_at = models.DateTimeField(null=True, blank=True)
+    consultation_start_at = models.DateTimeField(null=True, blank=True)
+    calendly_event_uri = models.TextField(blank=True, default="")
+    calendly_invitee_uri = models.TextField(blank=True, default="")
+    consultation_join_url = models.URLField(max_length=2048, blank=True, default="")
     last_exported_at = models.DateTimeField(null=True, blank=True)
 
     class Meta:

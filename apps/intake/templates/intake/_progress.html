@@ -1,16 +1,16 @@
-<div class="intake-progress">
-  <span>STEP {{ wizard_progress.number }} OF {{ wizard_progress.total }}</span>
-  <progress aria-label="Wizard progress" value="{{ wizard_progress.number }}" max="{{ wizard_progress.total }}"></progress>
+{% load core_tags %}<div class="intake-progress{% if consultation_start_at %} is-booked{% endif %}">
+  <span>{% if consultation_start_at %}{% utc_time consultation_start_at %}{% else %}STEP {{ wizard_progress.number }} OF {{ wizard_progress.total }}{% endif %}</span>
+  <progress aria-label="Wizard progress" value="{% if consultation_start_at %}{{ wizard_progress.total }}{% else %}{{ wizard_progress.number }}{% endif %}" max="{{ wizard_progress.total }}"></progress>
   {% if segment_links %}
   <nav class="intake-progress-bar" aria-label="Steps">
     {% for step in wizard_progress.steps %}
-    <a class="intake-progress-segment is-{{ step.state }}" href="?step={{ step.key }}" hx-post="{% url 'intake:save' token %}" hx-include="#intake-form" hx-sync="#intake-form:queue" hx-vals='{"navigate":"{{ step.key }}"}' hx-target="#intake-status" data-mutate aria-label="{{ step.label }}"{% if step.state == "current" %} aria-current="step"{% endif %}></a>
+    <a class="intake-progress-segment is-{% if consultation_start_at %}filled{% else %}{{ step.state }}{% endif %}" href="?step={{ step.key }}" hx-post="{% url 'intake:save' token %}" hx-include="#intake-form" hx-sync="#intake-form:queue" hx-vals='{"navigate":"{{ step.key }}"}' hx-target="#intake-status" data-mutate aria-label="{{ step.label }}"{% if step.state == "current" %} aria-current="step"{% endif %}></a>
     {% endfor %}
   </nav>
   {% else %}
   <div class="intake-progress-bar" aria-hidden="true">
     {% for step in wizard_progress.steps %}
-    <span class="intake-progress-segment is-{{ step.state }}"></span>
+    <span class="intake-progress-segment is-{% if consultation_start_at %}filled{% else %}{{ step.state }}{% endif %}"></span>
     {% endfor %}
   </div>
   {% endif %}

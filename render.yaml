@@ -95,6 +95,8 @@ services:
         sync: false
       - key: INTAKE_JULIA_SECRET      # bearer for POST /client-intake/julia/; unset closes the endpoint
         sync: false
+      - key: CALENDLY_WEBHOOK_SIGNING_KEY
+        sync: false
       - key: INTAKE_CONTACT_URL       # optional http(s) Talk to us href; empty omits the link
         sync: false
 

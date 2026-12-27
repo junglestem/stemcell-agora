@@ -39,7 +39,7 @@
           <td>{% utc_time row.updated_at %}</td>
           <td>
             {% if row.archived %}Archived{% else %}Open{% endif %}
-            {% include "intake/_progress.html" with wizard_progress=row.wizard_progress only %}
+            {% include "intake/_progress.html" with wizard_progress=row.wizard_progress consultation_start_at=row.consultation_start_at only %}
           </td>
         </tr>
         {% empty %}

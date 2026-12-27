@@ -7,6 +7,7 @@ app_name = "intake"
 urlpatterns = [
     path("client-intake/", views.landing, name="landing"),
     path("client-intake/start/", views.start, name="start"),
+    path("client-intake/calendly/", views.calendly, name="calendly"),
     path("client-intake/julia/", views.julia, name="julia"),
     path("client-intake/r/<str:token>/", views.form, name="form"),
     path("client-intake/r/<str:token>/logos/<str:mode>/upload/", views.logo_upload, name="logo_upload"),

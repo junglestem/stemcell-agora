@@ -1,11 +1,13 @@
 """Client intake: public resume link, living form, Julia, and the owner console."""
+import hmac
 import json
 import re
 import secrets
+from datetime import datetime, timezone
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
-from urllib.parse import urlsplit
+from urllib.parse import parse_qs, urlsplit
 
 from django.conf import settings
 from django.contrib.sessions.models import Session
@@ -503,6 +505,130 @@ class IntakeHttpTests(TestCase):
         self.assertTrue(row["unresolved"])
         self.assertFalse(row["auto_provision"])
 
+    def post_calendly(self, event, payload, *, signing_key=b"synthetic-calendly-test", signature=None):
+        body = json.dumps({"event": event, "payload": payload}).encode()
+        timestamp = b"1798400000"
+        digest = hmac.digest(signing_key, timestamp + b"." + body, "sha256").hex()
+        return Client(enforce_csrf_checks=True).post(
+            "/client-intake/calendly/", body, content_type="application/json",
+            HTTP_CALENDLY_WEBHOOK_SIGNATURE=signature or f"t={timestamp.decode()},v1={digest}",
+        )
+
+    @override_settings(CALENDLY_WEBHOOK_SIGNING_KEY="synthetic-calendly-test")
+    def test_calendly_booking_and_cancellation_render_progress_on_all_surfaces(self):
+        record, _key = self.start()
+        record.contact_email = "ada@example.com"
+        record.save(update_fields=["contact_email"])
+        archived = ClientRecord.objects.create(
+            source=ClientRecord.OWNER, contact_email=record.contact_email, token="archived",
+            archived_at=datetime(2026, 12, 25, tzinfo=timezone.utc),
+        )
+        pages = (
+            (self.owner, "/console/client-intakes/"),
+            (self.owner, f"/console/client-intakes/{record.id}/"),
+            *((self.client, f"/client-intake/r/{record.token}/?step={step}")
+              for step in ("contact", "departments", "integrations", "questions", "workflows", "consultation")),
+        )
+
+        def progress(content):
+            return re.search(rb'<div class="intake-progress[^"]*">.*?\n</div>', content, re.S)[0]
+
+        unbooked = [progress(client.get(path).content) for client, path in pages]
+        join_url = "https://teams.microsoft.com/l/meetup-join/synthetic"
+        payload = {
+            "email": "Ada@Example.com",
+            "event": "https://api.calendly.com/scheduled_events/example",
+            "uri": "https://api.calendly.com/scheduled_events/example/invitees/ada",
+            "scheduled_event": {
+                "start_time": "2026-12-26T18:56:00-05:00",
+                "location": {"type": "microsoft_teams_conference", "join_url": join_url},
+            },
+        }
+        response = self.post_calendly("invitee.created", payload)
+        self.assertEqual(response.status_code, 200)
+        record.refresh_from_db()
+        archived.refresh_from_db()
+        self.assertIsNone(archived.consultation_start_at)
+        self.assertEqual(record.consultation_start_at, datetime(2026, 12, 26, 23, 56, tzinfo=timezone.utc))
+        self.assertEqual(record.calendly_event_uri, payload["event"])
+        self.assertEqual(record.calendly_invitee_uri, payload["uri"])
+        self.assertEqual(record.consultation_join_url, join_url)
+
+        for index, (client, path) in enumerate(pages):
+            response = client.get(path)
+            rendered = progress(response.content)
+            self.assertIn(b'class="intake-progress is-booked"', rendered)
+            self.assertIn(b'value="6" max="6"', rendered)
+            self.assertIn(b'<time datetime="2026-12-26T23:56:00Z" data-local>Dec 26, 2026, 11:56 PM UTC</time>', rendered)
+            self.assertEqual(rendered.count(b'class="intake-progress-segment is-filled"'), 6)
+            if index == 1:
+                self.assertContains(response, f'href="{join_url}"')
+            else:
+                self.assertNotContains(response, join_url)
+        self.assertIn(
+            ".intake-progress.is-booked .intake-progress-segment {\n  background: var(--accent);",
+            Path(finders.find("intake/form.css")).read_text(),
+        )
+
+        with self.assertLogs("apps.intake.services", level="INFO"):
+            stale = self.post_calendly("invitee.canceled", {**payload, "uri": payload["uri"] + "-old"})
+        self.assertEqual(stale.status_code, 200)
+        record.refresh_from_db()
+        self.assertIsNotNone(record.consultation_start_at)
+
+        # Calendly can cancel using the invitee identifiers without a scheduled-event object.
+        del payload["scheduled_event"]
+        self.assertEqual(self.post_calendly("invitee.canceled", payload).status_code, 200)
+        record.refresh_from_db()
+        self.assertIsNone(record.consultation_start_at)
+        self.assertEqual((record.calendly_event_uri, record.calendly_invitee_uri, record.consultation_join_url),
+                         ("", "", ""))
+        for original, (client, path) in zip(unbooked, pages):
+            response = client.get(path)
+            self.assertEqual(progress(response.content), original)
+            self.assertNotContains(response, join_url)
+
+        payload["scheduled_event"] = {"start_time": "2026-12-26T23:56:00Z"}
+        self.assertEqual(self.post_calendly("invitee.created", payload).status_code, 200)
+        record.refresh_from_db()
+        self.assertIsNotNone(record.consultation_start_at)
+        self.assertEqual(record.consultation_join_url, "")
+        self.assertNotContains(self.owner.get(pages[1][1]), "Join meeting")
+
+    @override_settings(CALENDLY_WEBHOOK_SIGNING_KEY="synthetic-calendly-test")
+    def test_calendly_rejects_bad_signature_and_unset_key(self):
+        record, _key = self.start()
+        record.contact_email = "ada@example.com"
+        record.save(update_fields=["contact_email"])
+        payload = {
+            "email": record.contact_email, "event": "event-uri", "uri": "invitee-uri",
+            "scheduled_event": {"start_time": "2026-12-26T23:56:00Z"},
+        }
+        response = self.post_calendly("invitee.created", payload, signing_key=b"wrong")
+        self.assertEqual(response.status_code, 401)
+        with override_settings(CALENDLY_WEBHOOK_SIGNING_KEY=""):
+            response = self.post_calendly("invitee.created", payload)
+        self.assertEqual(response.status_code, 401)
+        record.refresh_from_db()
+        self.assertIsNone(record.consultation_start_at)
+
+    @override_settings(CALENDLY_WEBHOOK_SIGNING_KEY="synthetic-calendly-test")
+    def test_calendly_accepts_and_logs_unmatched_email_without_changing_state(self):
+        record, _key = self.start()
+        record.contact_email = "ada@example.com"
+        record.save(update_fields=["contact_email"])
+        payload = {
+            "email": "unknown@example.com", "event": "event-uri", "uri": "invitee-uri",
+            "scheduled_event": {"start_time": "2026-12-26T23:56:00Z"},
+        }
+        with self.assertLogs("apps.intake.services", level="INFO") as logs:
+            response = self.post_calendly("invitee.created", payload)
+        self.assertEqual(response.status_code, 200)
+        self.assertIn("matched no open intake booking", logs.output[0])
+        self.assertNotIn(payload["email"], logs.output[0])
+        record.refresh_from_db()
+        self.assertIsNone(record.consultation_start_at)
+
     @override_settings(INTAKE_JULIA_SECRET="julia-test-secret")
     def test_julia_is_authenticated_and_idempotent_per_call(self):
         body = {"call_id": "call-1", "email": "ada@example.com", "name": "Ada", "organization": "Northwind"}
@@ -902,6 +1028,10 @@ class IntakeHttpTests(TestCase):
         self.assertTrue(record.departments.filter(code="finance").exists())
         ready = self.client.get(path + "?step=consultation")
         self.assertContains(ready, offer)
+        [booking_link] = html.fromstring(ready.content).xpath('//a[contains(@class, "intake-consultation")]/@href')
+        self.assertEqual(parse_qs(urlsplit(booking_link).query), {
+            "email": [record.contact_email], "name": [record.contact_name],
+        })
         self.assertNotContains(ready, "Select at least one department")
         self.assertNotContains(ready, 'class="callout callout--info"')
         ready_list = self.owner.get("/console/client-intakes/")

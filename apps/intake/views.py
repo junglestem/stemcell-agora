@@ -3,13 +3,16 @@
 The Julia endpoint is csrf_exempt because the caller is a Vapi function tool
 authenticated with its own bearer secret, not a browser form.
 """
+import hmac
 import json
 import secrets
 from functools import wraps
 from io import BytesIO
+from urllib.parse import urlencode
 
 from django.conf import settings
 from django.contrib.auth.decorators import login_required
+from django.core.exceptions import RequestDataTooBig
 from django.core.paginator import Paginator
 from django.http import FileResponse, Http404, HttpResponse, HttpResponseRedirect, JsonResponse
 from django.shortcuts import render
@@ -104,6 +107,7 @@ def _respond(request, record, *, status=200, error="", notice="", focus="", post
         context["logo_slots"] = [_logo_slot(record, mode, pk) for mode, pk in services.logo_slots(record)]
     context.update(
         wizard_step=step, wizard_progress=services.wizard_progress(step),
+        consultation_start_at=record.consultation_start_at,
         next_step=steps[index + 1] if index + 1 < len(steps) else "",
         previous_step=steps[index - 1] if index else "",
         missing=services.consultation_missing(record) if step == "consultation" else [],
@@ -123,6 +127,9 @@ def _respond(request, record, *, status=200, error="", notice="", focus="", post
             key=lambda option: option["name"].casefold(),
         ),
     )
+    if step == "consultation" and not context["missing"]:
+        prefill = urlencode({"email": record.contact_email, "name": record.contact_name})
+        context["consultation_url"] = f"https://calendly.com/charlie-junglestem/30min?{prefill}"
     if posted is None:
         # A section swap redraws the draft lines. Keep text that was not just added.
         if request.POST.get("kind") != "write_in":
@@ -415,6 +422,37 @@ def julia(request):
     return shield(JsonResponse({"ok": True, "emailed": True, "duplicate": not created}), noindex=True)
 
 
+def _calendly_authorized(body, header):
+    key = settings.CALENDLY_WEBHOOK_SIGNING_KEY
+    if not key or not header.isascii():
+        return False
+    parts = dict(part.strip().split("=", 1) for part in header.split(",") if "=" in part)
+    timestamp = parts.get("t", "")
+    if not timestamp.isdecimal():
+        return False
+    digest = hmac.digest(key.encode(), timestamp.encode() + b"." + body, "sha256").hex()
+    return hmac.compare_digest(digest, parts.get("v1", ""))
+
+
+@csrf_exempt
+@require_POST
+def calendly(request):
+    try:
+        body = request.body
+        if len(body) > 65536:
+            raise RequestDataTooBig
+    except RequestDataTooBig:
+        return shield(JsonResponse({"ok": False}, status=413), noindex=True)
+    if not _calendly_authorized(body, request.headers.get("Calendly-Webhook-Signature", "")):
+        return shield(JsonResponse({"ok": False}, status=401), noindex=True)
+    try:
+        event = json.loads(body)
+        services.handle_calendly_event(event)
+    except (ValueError, OverflowError, RecursionError):
+        return shield(JsonResponse({"ok": False}, status=400), noindex=True)
+    return shield(JsonResponse({"ok": True}), noindex=True)
+
+
 def _julia_payload(request):
     ctype = (request.content_type or "").split(";", 1)[0].strip().lower()
     if ctype != "application/json":
@@ -469,6 +507,7 @@ def _admin_page(request, *, error="", status=200):
             "created_at": record.created_at,
             "updated_at": record.updated_at,
             "wizard_progress": services.saved_progress(record),
+            "consultation_start_at": record.consultation_start_at,
             "archived": record.archived_at is not None,
         })
 
@@ -521,6 +560,7 @@ def admin_detail(request, record_id):
         "record": record,
         "resume_url": services.resume_url(record.token),
         "wizard_progress": services.saved_progress(record),
+        "consultation_start_at": record.consultation_start_at,
         "documents": record.workflow_documents.defer("content").order_by("pk"),
     })
 

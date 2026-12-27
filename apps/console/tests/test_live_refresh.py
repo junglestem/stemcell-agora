@@ -158,8 +158,7 @@ class InFlightPollTests(StaticLiveServerTestCase, RealCommitTestCase):
 
                 with ThreadPoolExecutor(max_workers=1) as pool:
                     self.assertEqual(pool.submit(self._expire_session, session.value).result(), 1)
-                page.wait_for_url("**/login/?next=*", timeout=10_000)
-                self.assertEqual(urlsplit(page.url).path, "/login/")
+                page.wait_for_url(lambda url: urlsplit(url).path == "/login/", timeout=10_000)
                 self.assertEqual(page.locator('form.login input[name="next"]').input_value(), path)
                 self.assertEqual(page.locator("#shell-search-trigger").count(), 0)
             finally:

@@ -1235,7 +1235,7 @@ class ParityEditorTests(TestCase):
             page,
         )
         self.assertIn('hx-include="#registry-search, #registry-results [name]:not([name=q])"', page)
-        self.assertIn('hx-sync="#registry-results:drop"', page)
+        self.assertIn('hx-sync="#registry-results:queue all"', page)
         self.assertIn('data-detail-refresh="/monitor/telemetry/gateways/refresh/"', page)
         fragment = self.client.get(
             "/monitor/telemetry/gateways/refresh/", HTTP_HOST=HOST, HTTP_HX_REQUEST="true",

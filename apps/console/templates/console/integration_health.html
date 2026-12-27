@@ -18,7 +18,7 @@
   </label>
 </form>
 {% endif %}
-<div id="health-refresh" hidden hx-get="{% url 'console:integration_health_refresh' %}" hx-trigger="every {{ refresh_beat }}s" hx-swap="none"></div>
+<div id="health-refresh" hidden hx-get="{% url 'console:integration_health_refresh' %}" hx-trigger="every {{ refresh_beat }}s, abos:refocus" hx-swap="none"></div>
 {% if rows %}
 <div class="capture-grid">
   {% for row in rows %}

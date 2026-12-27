@@ -17,6 +17,7 @@ from django.test import Client, override_settings
 from django.utils import timezone
 
 from apps.commondata.services import system_beat_seconds
+from apps.logs import services as logs
 from apps.tenancy import services as tenancy
 from apps.tenancy.setting_seeds import SYSTEM_HEARTBEAT
 from config.testkit import PASSWORD, RealCommitTestCase, World
@@ -198,6 +199,105 @@ class LiveRefreshTests(ConsoleBase):
 class InFlightPollTests(StaticLiveServerTestCase, RealCommitTestCase):
     """Browser behavior while a live page polls."""
 
+    def test_refresh_pauses_across_beats_and_catches_up_inline_on_focus(self):
+        from playwright.sync_api import expect, sync_playwright
+
+        world = World()
+        tenancy.save_setting(world.acme, SYSTEM_HEARTBEAT, "3", actor_id=world.olive.pk)
+        self.client.force_login(world.olive)
+        session = self.client.cookies[settings.SESSION_COOKIE_NAME]
+        surfaces = [
+            ("/health/integration-health/", 3_000, None),
+            ("/monitor/logs/application-logs/", 30_000, "Recorded while away"),
+        ]
+
+        with sync_playwright() as playwright, playwright.chromium.launch(
+            executable_path=which("google-chrome"), args=["--no-sandbox", "--disable-gpu"],
+        ) as browser:
+            context = browser.new_context()
+            context.add_cookies([{"name": session.key, "value": session.value, "url": self.live_server_url}])
+            for path, beat, new_entry in surfaces:
+                with self.subTest(path=path):
+                    page = context.new_page()
+                    page.clock.install()
+                    # Headless Chrome keeps separate tabs focused. Drive the browser
+                    # states explicitly while observing real requests to Django.
+                    page.add_init_script("""(() => {
+                        window.refreshHidden = false;
+                        window.refreshFocused = true;
+                        Object.defineProperty(document, "hidden", {get: () => window.refreshHidden});
+                        document.hasFocus = () => window.refreshFocused;
+                    })()""")
+                    requests, navigations = [], []
+                    fragment = path + "refresh/"
+                    is_fragment = lambda item: urlsplit(item.url).path == fragment
+                    page.on("request", lambda request: requests.append(request) if is_fragment(request) else None)
+                    page.on("framenavigated", lambda frame: navigations.append(frame.url))
+                    self._open(page, path)
+                    with page.expect_response(is_fragment):
+                        page.clock.run_for(beat)
+                    self.assertEqual(len(requests), 1)
+
+                    page.evaluate("""() => {
+                        window.refreshFocused = false;
+                        window.dispatchEvent(new Event("blur"));
+                    }""")
+                    page.clock.run_for(3 * beat)
+                    self.assertEqual(len(requests), 1)
+                    if not new_entry:
+                        with page.expect_response(lambda response: response.request.method == "POST") as saved:
+                            page.locator("#system-beat-form").dispatch_event("submit")
+                        self.assertEqual(saved.value.status, 200)
+                    page.evaluate("""() => {
+                        window.refreshHidden = true;
+                        window.refreshFocused = true;
+                        document.dispatchEvent(new Event("visibilitychange"));
+                    }""")
+                    page.clock.run_for(3 * beat)
+                    self.assertEqual(len(requests), 1)
+
+                    if new_entry:
+                        def record():
+                            try:
+                                logs.record(world.acme, "system", new_entry)
+                            finally:
+                                connections.close_all()
+
+                        with ThreadPoolExecutor(max_workers=1) as pool:
+                            pool.submit(record).result()
+                        expect(page.get_by_text(new_entry)).to_have_count(0)
+
+                    with page.expect_response(is_fragment):
+                        page.evaluate("""() => {
+                            window.refreshHidden = false;
+                            window.refreshFocused = false;
+                            document.dispatchEvent(new Event("visibilitychange"));
+                            window.refreshFocused = true;
+                            window.dispatchEvent(new Event("focus"));
+                            document.dispatchEvent(new Event("visibilitychange"));
+                        }""")
+                    self.assertEqual(len(requests), 2)
+                    if new_entry:
+                        expect(page.get_by_text(new_entry)).to_be_visible()
+                    self.assertEqual(navigations, [self.live_server_url + path])
+
+                    with page.expect_response(is_fragment):
+                        page.clock.run_for(beat)
+                    self.assertEqual(len(requests), 3)
+
+                    if new_entry:
+                        page.evaluate("window.dispatchEvent(new Event('blur'))")
+                        with ThreadPoolExecutor(max_workers=1) as pool:
+                            self.assertEqual(pool.submit(self._expire_session, session.value).result(), 1)
+                        with page.expect_response(is_fragment) as expired:
+                            page.evaluate("window.dispatchEvent(new Event('focus'))")
+                        self.assertIn("hx-redirect", expired.value.headers)
+                        page.wait_for_url(lambda url: urlsplit(url).path == "/login/")
+                        self.assertEqual(page.locator('form.login input[name="next"]').input_value(), path)
+                        page.clock.run_for(3 * beat)
+                        self.assertEqual(len(requests), 4)
+                    page.close()
+
     def test_expired_session_navigates_to_login_on_the_next_poll(self):
         from playwright.sync_api import sync_playwright
 
@@ -220,7 +320,7 @@ class InFlightPollTests(StaticLiveServerTestCase, RealCommitTestCase):
                 page = context.new_page()
                 self._open(page, path)
                 refresh = page.locator("#health-refresh")
-                self.assertEqual(refresh.get_attribute("hx-trigger"), "every 3s")
+                self.assertEqual(refresh.get_attribute("hx-trigger"), "every 3s, abos:refocus")
                 self.assertEqual(refresh.get_attribute("hx-get"), fragment)
 
                 with ThreadPoolExecutor(max_workers=1) as pool:

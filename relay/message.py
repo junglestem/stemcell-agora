@@ -114,3 +114,26 @@ def build_graph_message(message: EmailMessage, recipients: Sequence[str]) -> Dic
     if attachments:
         graph["attachments"] = attachments
     return graph
+
+
+def build_mime_alternative(message: EmailMessage, graph: Dict[str, Any], sender: str) -> Optional[str]:
+    """Rebuild a plain/HTML submission using only the checked envelope recipients and approved headers."""
+    if message.get_content_type() != "multipart/alternative":
+        return None
+    parts = list(message.iter_parts())
+    if [part.get_content_type() for part in parts] != ["text/plain", "text/html"]:
+        return None
+
+    outbound = EmailMessage(policy=policy.SMTP)
+    outbound["From"] = sender
+    outbound["Subject"] = graph["subject"]
+    for header, key in (("To", "toRecipients"), ("Cc", "ccRecipients"), ("Bcc", "bccRecipients"),
+                        ("Reply-To", "replyTo")):
+        if key in graph:
+            outbound[header] = ", ".join(entry["emailAddress"]["address"] for entry in graph[key])
+    try:
+        outbound.set_content(parts[0].get_content(), cte="quoted-printable")
+        outbound.add_alternative(parts[1].get_content(), subtype="html", cte="quoted-printable")
+    except (LookupError, ValueError, UnicodeError) as exc:
+        raise Rejected("message body could not be decoded") from exc
+    return base64.b64encode(outbound.as_bytes()).decode("ascii")

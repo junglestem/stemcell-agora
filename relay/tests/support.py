@@ -50,7 +50,7 @@ class FakeGraph:
             if not self.token_ok:
                 return FakeResponse(401, {"error": "invalid_client", "error_description": "AADSTS7000215: Invalid client secret provided."})
             return FakeResponse(200, {"access_token": TOKEN, "expires_in": 3600, "token_type": "Bearer"})
-        self.sendmail_requests.append({"url": url, "headers": dict(headers or {}), "json": json, "timeout": timeout})
+        self.sendmail_requests.append({"url": url, "headers": dict(headers or {}), "json": json, "data": data, "timeout": timeout})
         return FakeResponse(self.sendmail_status, self.sendmail_body)
 
     def close(self) -> None:

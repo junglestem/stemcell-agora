@@ -444,7 +444,10 @@ class IntakeHttpTests(TestCase):
         message = OutboxMessage.objects.get(kind="intake")
         self.assertEqual(message.to_email, "ada@example.com")
         self.assertIn(record.token, message.body)
-        self.assertIn("The form stays open.", message.body)
+        self.assertIn("Hi Ada,", message.body)
+        self.assertIn("Once you’ve saved a first draft", message.body)
+        self.assertIn("ABOS Client Intake Wizard", message.html_body)
+        self.assertIn(record.token, message.html_body)
         second = self.client.post(
             "/client-intake/julia/", json.dumps(body), content_type="application/json",
             HTTP_AUTHORIZATION="Bearer julia-test-secret",

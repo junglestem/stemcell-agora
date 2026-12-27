@@ -12,12 +12,14 @@ import hmac
 import re
 import secrets
 from datetime import timedelta
-from urllib.parse import urlparse
+from urllib.parse import urljoin, urlparse
 
 from django.conf import settings
 from django.core.exceptions import ValidationError
 from django.core.validators import validate_email
 from django.db import IntegrityError, transaction
+from django.template.loader import render_to_string
+from django.templatetags.static import static
 from django.utils import timezone
 
 from apps.access.services import BUILTIN_DEPARTMENTS
@@ -172,7 +174,7 @@ def create_julia(*, call_id: str, email: str, name: str = "", organization: str 
                 )
                 # Same transaction as the insert: a rollback drops the message, and the
                 # loser of a call-id race does not enqueue a second one.
-                enqueue(email, "Your client intake form", _julia_body(record), kind="intake")
+                _enqueue_resume_email(record)
                 return record, True
         except IntegrityError:
             if call_id:
@@ -499,11 +501,19 @@ def _export_integration(row, catalog) -> dict:
     }
 
 
-def _julia_body(record: ClientRecord) -> str:
-    return (
-        "Your save and resume link is:\n"
-        f"{resume_url(record.token)}\n\n"
-        "The form stays open. You can leave and come back with this link.\n"
+def _enqueue_resume_email(record: ClientRecord) -> None:
+    context = {
+        "name": record.contact_name,
+        "resume_url": resume_url(record.token),
+        "contact_url": "https://junglestem.com/contact/",
+        "logo_url": urljoin(settings.AGORA_ISSUER, static("core/img/junglestem-logo.png")),
+    }
+    enqueue(
+        record.contact_email,
+        "Welcome to your jungleSTEM client intake",
+        render_to_string("intake/email/resume.txt", context).strip(),
+        kind="intake",
+        html_body=render_to_string("intake/email/resume.html", context),
     )
 
 

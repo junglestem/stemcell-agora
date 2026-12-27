@@ -33,6 +33,15 @@ class OutboxTests(TestCase):
         self.assertEqual(message.body, "")  # the token in it is spent
         self.assertEqual(services.drain(), {"sent": 0, "failed": 0})  # never sent twice
 
+    def test_drain_sends_both_alternatives_and_scrubs_both_bodies(self):
+        services.enqueue("a@example.com", "Welcome", "private link", html_body="<p>private link</p>")
+        self.assertEqual(services.drain(), {"sent": 1, "failed": 0})
+        mime = mail.outbox[0].message()
+        self.assertEqual(mime.get_content_type(), "multipart/alternative")
+        self.assertEqual([part.get_content_type() for part in mime.get_payload()], ["text/plain", "text/html"])
+        message = OutboxMessage.objects.get()
+        self.assertEqual((message.body, message.html_body), ("", ""))
+
     def test_a_failing_transport_backs_off_and_is_eventually_abandoned_with_evidence(self):
         services.enqueue("a@example.com", "Hi", "body")
         with mock.patch("apps.outbox.services.EmailMessage.send", side_effect=OSError("smtp down")):

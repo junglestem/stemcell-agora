@@ -1,6 +1,9 @@
 import json
 import logging
+import base64
 import smtplib
+from email import policy
+from email.parser import BytesParser
 import unittest
 from email.message import EmailMessage
 
@@ -198,3 +201,25 @@ class SmtpToGraphTests(unittest.TestCase):
         self.assertEqual(sent["toRecipients"], [{"emailAddress": {"address": "ops@example.com"}}])
         self.assertEqual(sent["body"]["content"].strip(), PRIVATE_BODY)
         self.assertNotIn("from", sent)
+
+
+    def test_alternatives_reach_graph_with_envelope_recipients(self):
+        graph = FakeGraph()
+        controller, config = start_relay(MailboxClient(GRAPH, http=graph))
+        self.addCleanup(controller.stop)
+        client = smtplib.SMTP(config.host, config.port, timeout=10, local_hostname="client.test")
+        self.addCleanup(client.close)
+        client.login("agora", CREDENTIALS["agora"])
+        submitted = message(to="ignored@example.com", body="Plain fallback")
+        submitted.add_alternative("<p>HTML welcome</p>", subtype="html")
+        client.send_message(submitted, to_addrs=["client@example.com"])
+
+        (request,) = graph.sendmail_requests
+        self.assertEqual(request["headers"]["Content-Type"], "text/plain")
+        delivered = BytesParser(policy=policy.default).parsebytes(base64.b64decode(request["data"]))
+        self.assertEqual(delivered["From"], GRAPH.user_id)
+        self.assertEqual(delivered["Bcc"], "client@example.com")
+        self.assertIsNone(delivered["To"])
+        self.assertEqual(delivered.get_content_type(), "multipart/alternative")
+        self.assertEqual(delivered.get_body(("plain",)).get_content().strip(), "Plain fallback")
+        self.assertEqual(delivered.get_body(("html",)).get_content().strip(), "<p>HTML welcome</p>")

@@ -431,20 +431,18 @@ def update_logo(record, mode, *, incoming=None, remove=False):
         ).first()
         if locked is None:
             raise IntakeError("This intake is unavailable.", 404)
-        slots = locked.workflow_documents.filter(logo_mode=mode)
-        if remove:
-            changed, _ = slots.delete()
-            if not changed:
-                return
-        else:
+        if not remove:
             used = locked.workflow_documents.exclude(logo_mode=mode).aggregate(total=Sum("size_bytes"))["total"] or 0
             if used + len(content) > DOCUMENT_MAX_TOTAL_BYTES:
                 raise IntakeError("The intake has reached its document upload limit.", 413)
-            slots.delete()
+
+        deleted, _ = locked.workflow_documents.filter(logo_mode=mode).delete()
+        if not remove:
             locked.workflow_documents.create(
                 logo_mode=mode, name=f"{mode.title()}-mode logo.png", size_bytes=len(content), content=content,
             )
-        locked.save(update_fields=["updated_at"])
+        if deleted or not remove:
+            locked.save(update_fields=["updated_at"])
 
 
 WIZARD_STEPS = ("contact", "departments", "integrations", "questions", "workflows", "consultation")

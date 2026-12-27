@@ -645,6 +645,7 @@ class PartnerIntegrationTests(TestCase):
         self.assertContains(polling, 'id="tune-state">Tuning')
         self.assertContains(polling, 'hx-get="')
         self.assertContains(polling, 'hx-trigger="every 45s')
+        self.assertContains(polling, 'hx-sync="this:queue all"')
         self.assertContains(polling, 'hx-swap-oob="outerHTML"')
         self.assertNotContains(polling, 'name="cadence_seconds"')
 

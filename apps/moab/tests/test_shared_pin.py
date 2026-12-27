@@ -84,7 +84,7 @@ class SharedPinTests(TestCase):
             self.assertEqual(page.context["canvas"]["lang"], signed_in["lang"])
             self.assertEqual(page.context["canvas"]["datasets"]["repos"]["rows"], signed_in["datasets"]["repos"]["rows"])
             self.assertContains(page, "board-stage-present")
-            self.assertContains(page, 'hx-trigger="every 30s"')
+            self.assertContains(page, 'hx-trigger="every 30s, abos:refocus"')
             self.assertContains(page, f'hx-get="{path}data/"')
             self.assertNotContains(page, f'hx-get="{path}"')
             self.assertNotContains(page, "Other account")

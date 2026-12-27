@@ -1,5 +1,5 @@
 {% include "console/_health_live.html" %}
 {% if beat_saved %}
-<div id="health-refresh" hidden hx-get="{% url 'console:integration_health_refresh' %}" hx-trigger="every {{ refresh_beat }}s" hx-swap="none" hx-swap-oob="outerHTML"></div>
+<div id="health-refresh" hidden hx-get="{% url 'console:integration_health_refresh' %}" hx-trigger="every {{ refresh_beat }}s, abos:refocus" hx-swap="none" hx-swap-oob="outerHTML"></div>
 {% endif %}
 <p class="errorlist" id="beat-error" role="alert" hx-swap-oob="outerHTML"{% if not beat_error %} hidden{% endif %}>{{ beat_error }}</p>

@@ -19,7 +19,7 @@
     {% endif %}
     {% include "core/_stat_values.html" %}
   </div>
-  {% if table.refresh_url %}<div hx-get="{{ table.refresh_url }}" hx-trigger="every 30s [!this.contains(document.activeElement)]" hx-swap="innerHTML">{% endif %}
+  {% if table.refresh_url %}<div hx-get="{{ table.refresh_url }}" hx-trigger="every 30s [!this.contains(document.activeElement)], abos:refocus" hx-swap="innerHTML">{% endif %}
   {% include "core/_stat_results.html" %}
   {% if table.refresh_url %}</div>{% endif %}
 </section>

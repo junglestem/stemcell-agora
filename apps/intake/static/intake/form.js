@@ -11,8 +11,9 @@
     if (!button) return;
     var scope = button.closest("#intake-issued, .row") || button.parentElement;
     var input = scope.querySelector("input[readonly]");
+    var destination = scope.querySelector("[data-copy-value]");
     var status = scope.querySelector("[role=status]");
-    var text = input ? input.value : "";
+    var text = destination ? destination.textContent : (input ? input.value : "");
     if (!text || !navigator.clipboard) {
       if (status) status.textContent = "Could not copy the link.";
       return;

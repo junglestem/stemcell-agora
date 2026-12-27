@@ -325,7 +325,7 @@ def _julia_payload(request):
 
 def _admin_page(request, *, error="", status=200):
     tab = "archived" if request.GET.get("tab") == "archived" else "open"
-    rows = services.ClientRecord.objects.prefetch_related("departments", "integrations__questions")
+    rows = services.ClientRecord.objects.all()
     rows = rows.filter(archived_at__isnull=tab != "archived").order_by("-updated_at", "-created_at")
     paginator = Paginator(rows, PAGE_SIZE)
     page = paginator.get_page(request.GET.get("page") or 1)
@@ -333,12 +333,11 @@ def _admin_page(request, *, error="", status=200):
     for record in page.object_list:
         listed.append({
             "id": record.id,
-            "name": record.organization_name or "(no name)",
+            "name": record.organization_name or "Client intake",
             "email": record.contact_email,
             "source": record.get_source_display(),
             "created_at": record.created_at,
             "updated_at": record.updated_at,
-            "progress": services.progress_rows(record),
             "archived": record.archived_at is not None,
         })
 
@@ -356,7 +355,7 @@ def _admin_page(request, *, error="", status=200):
             ],
         }
     response = render(request, "intake/admin_list.html", {
-        "tab": tab, "rows": listed, "pagination": pagination, "error": error,
+        "tab": tab, "rows": listed, "count": paginator.count, "pagination": pagination, "error": error,
     }, status=status)
     return response
 
@@ -387,9 +386,9 @@ def admin_detail(request, record_id):
     record = services.get_record(record_id)
     if record is None:
         raise Http404("Not found.")
-    context = services.screen(record)
-    context.update(record=record, source_label=record.get_source_display())
-    return render(request, "intake/admin_detail.html", context)
+    return render(request, "intake/admin_detail.html", {
+        "record": record, "resume_url": services.resume_url(record.token),
+    })
 
 
 @owner_only

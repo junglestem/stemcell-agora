@@ -15,7 +15,7 @@ from django.test import Client, SimpleTestCase, TestCase, override_settings
 from apps.access.services import BUILTIN_DEPARTMENTS
 from apps.commondata.dbroles import DML, relation_grants
 from apps.intake.models import ClientRecord, Question, RateHit
-from apps.intake.services import contact_url
+from apps.intake.services import contact_url, resume_url
 from apps.moab.integrations import Entity, Field, Integration, Schema, register, unregister
 from apps.moab.services import intake_catalog
 from apps.outbox.models import OutboxMessage
@@ -460,7 +460,7 @@ class IntakeHttpTests(TestCase):
         record.refresh_from_db()
         self.assertEqual(record.contact_phone, "")
         detail = self.owner.get(f"/console/client-intakes/{record.id}/")
-        self.assertContains(detail, "Vapi call call-1")
+        self.assertContains(detail, "<dt>Vapi call ID</dt><dd><code>call-1</code></dd>", html=True)
         self.assertNotContains(detail, "start_key")
 
     @override_settings(INTAKE_JULIA_SECRET="julia-test-secret")
@@ -571,7 +571,7 @@ class IntakeHttpTests(TestCase):
         self.assertEqual(started.contact_phone, "229-555-0148")
         self_detail = self.owner.get(f"/console/client-intakes/{started.id}/")
         self.assertContains(self_detail, "229-555-0148")
-        self.assertContains(self_detail, "Contact In progress")
+        self.assertNotContains(self_detail, "Contact In progress")
         self_packet = self.owner.get(f"/console/client-intakes/{started.id}/export/").json()
         self.assertEqual(self_packet["contact_phone"], "229-555-0148")
         self.assertEqual(self_packet["source"], "self_serve")
@@ -594,18 +594,29 @@ class IntakeHttpTests(TestCase):
         self.assertEqual(owner_packet["source"], "owner")
 
     def test_admin_lists_partial_forms_and_archives_instead_of_deleting(self):
+        empty_list = self.owner.get("/console/client-intakes/")
+        self.assertContains(empty_list, 'class="app-frame app-signed-in"')
+        self.assertContains(empty_list, "No open intakes")
+        self.assertContains(empty_list, '<th scope="col">Organization</th>', html=True)
+        empty_archive = self.owner.get("/console/client-intakes/?tab=archived")
+        self.assertContains(empty_archive, "No archived intakes")
         record, key = self.start()
         record.organization_name = "Partial Co"
         record.save(update_fields=["organization_name"])
         listing = self.owner.get("/console/client-intakes/")
         self.assertContains(listing, "Partial Co")
         self.assertContains(listing, "Self-serve")
-        self.assertContains(listing, "Contact In progress")
-        self.assertContains(listing, "Departments Not started")
+        self.assertContains(listing, "<td>Open</td>", html=True)
+        self.assertNotContains(listing, "Contact In progress")
+        self.assertNotContains(listing, "Departments Not started")
         self.assertNotContains(listing, ">Delete<")
         self.assertContains(listing, "Client intakes")
         detail = self.owner.get(f"/console/client-intakes/{record.id}/")
         self.assertContains(detail, "Partial Co")
+        self.assertContains(detail, 'class="app-frame app-signed-in"')
+        self.assertContains(detail, 'data-copy-value>' + resume_url(record.token) + '</code>')
+        self.assertContains(detail, f'href="{resume_url(record.token)}" target="_blank"')
+        self.assertNotContains(detail, "<h2>Departments</h2>", html=True)
         self.assertContains(detail, ">Capture deployment packet<")
         self.assertContains(detail, ">Archive<")
         self.assertNotContains(detail, ">Delete<")
@@ -614,10 +625,15 @@ class IntakeHttpTests(TestCase):
         self.assertEqual(started.status_code, 303)
         self.assertEqual(OutboxMessage.objects.filter(kind="intake").count(), 0)
         self.assertEqual(ClientRecord.objects.filter(source="owner").count(), 1)
+        empty_detail = self.owner.get(started["Location"])
+        self.assertContains(empty_detail, "Not provided", count=3)
+        self.assertContains(empty_detail, "Not captured")
+        self.assertContains(empty_detail, ">OPEN FORM<")
         archived = self.owner.post(f"/console/client-intakes/{record.id}/archive/", follow=True)
         self.assertContains(archived, "Archived")
         self.assertContains(archived, "The resume link is unavailable while this form is archived.")
         self.assertContains(archived, record.token)
+        self.assertNotContains(archived, ">OPEN FORM<")
         hidden = self.client.get(f"/client-intake/r/{record.token}/")
         unknown = self.client.get("/client-intake/r/" + ("b" * 43) + "/")
         self.assertEqual(_stable(hidden.content), _stable(unknown.content))

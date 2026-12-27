@@ -165,7 +165,10 @@ def shell(request):
         configure.append(link("Integrations", "console:partner_integrations"))
         configure.append(link("Models", "console:composer_models"))
         if django_apps.is_installed("apps.intake"):
-            configure.append(link("Client intakes", "intake:admin_list"))
+            configure.append(link(
+                "Client intakes", "intake:admin_list",
+                active=match.view_name in {"intake:admin_detail", "intake:admin_start"},
+            ))
     if configure:
         primary.append(group("Configure", configure, "configure"))
 

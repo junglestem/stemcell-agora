@@ -1,50 +1,64 @@
 {% extends "console/base.html" %}
-{% load static %}
-{% load core_tags %}
+{% load static core_tags %}
 {% block title %}Client intake{% endblock %}
-{% block head %}<script src="{% static 'intake/form.js' %}" defer></script>{% endblock %}
+{% block head %}
+<link rel="stylesheet" href="{% static 'intake/form.css' %}">
+<script src="{% static 'intake/form.js' %}" defer></script>
+{% endblock %}
 {% block content %}
-<div class="list-heading">
-  <h1>{{ organization_name|default:"Client intake" }}</h1>
-  <p>
-    <span class="badge">{{ source_label }}</span>
-    {% if record.archived_at %}<span class="badge off">Archived</span>{% endif %}
-  </p>
+<header class="list-heading">
+  <h1>{{ record.organization_name|default:"Client intake" }}</h1>
+  <a href="{% url 'intake:admin_list' %}{% if record.archived_at %}?tab=archived{% endif %}">Client intakes</a>
+</header>
+<div class="intake-management">
+  <section class="panel" aria-labelledby="intake-details">
+    <h2 id="intake-details">Intake details</h2>
+    <dl class="intake-metadata">
+      <div><dt>Contact name</dt><dd>{{ record.contact_name|default:"Not provided" }}</dd></div>
+      <div><dt>Contact email</dt><dd>{{ record.contact_email|default:"Not provided" }}</dd></div>
+      <div><dt>Contact phone</dt><dd>{{ record.contact_phone|default:"Not provided" }}</dd></div>
+      <div><dt>Status</dt><dd>{% if record.archived_at %}Archived{% else %}Open{% endif %}</dd></div>
+      <div><dt>Source</dt><dd>{{ record.get_source_display }}</dd></div>
+      {% if record.vapi_call_id %}
+      <div><dt>Vapi call ID</dt><dd><code>{{ record.vapi_call_id }}</code></dd></div>
+      {% endif %}
+      <div><dt>Created</dt><dd>{% utc_time record.created_at %}</dd></div>
+      <div><dt>Updated</dt><dd>{% utc_time record.updated_at %}</dd></div>
+      <div><dt>Last packet</dt><dd>{% if record.last_exported_at %}{% utc_time record.last_exported_at %}{% else %}Not captured{% endif %}</dd></div>
+    </dl>
+  </section>
+  <section class="panel" aria-labelledby="intake-resume">
+    <h2 id="intake-resume">Save and resume link</h2>
+    {% if record.archived_at %}
+      <p class="muted">The resume link is unavailable while this form is archived.</p>
+    {% endif %}
+    <div id="intake-issued">
+      <p class="intake-destination"><code data-copy-value>{{ resume_url }}</code></p>
+      <div class="row">
+        <button class="shell-ghost" type="button" data-copy-share aria-label="Copy save and resume link">Copy link</button>
+        {% if not record.archived_at %}
+          <a class="shell-ghost intake-open-form" href="{{ resume_url }}" target="_blank" rel="noopener noreferrer" aria-label="Open form (opens in a new tab)">OPEN FORM</a>
+        {% endif %}
+        <span role="status"></span>
+      </div>
+    </div>
+  </section>
+  <section class="panel" aria-labelledby="intake-actions">
+    <h2 id="intake-actions">Management actions</h2>
+    <div class="row">
+      <form method="get" action="{% url 'intake:admin_export' record.id %}">
+        <button class="primary" type="submit">Capture deployment packet</button>
+      </form>
+      {% if record.archived_at %}
+        <form method="post" action="{% url 'intake:admin_unarchive' record.id %}">
+          {% csrf_token %}<button class="shell-ghost" type="submit">Unarchive</button>
+        </form>
+      {% else %}
+        <form method="post" action="{% url 'intake:admin_archive' record.id %}">
+          {% csrf_token %}<button class="shell-ghost intake-archive" type="submit">Archive</button>
+        </form>
+      {% endif %}
+    </div>
+  </section>
 </div>
-<p>Created {% utc_time record.created_at %}. Updated {% utc_time record.updated_at %}.</p>
-{% if record.last_exported_at %}<p>Last packet {% utc_time record.last_exported_at %}.</p>{% endif %}
-{% if record.vapi_call_id %}<p>Vapi call {{ record.vapi_call_id }}</p>{% endif %}
-{% if record.archived_at %}
-<p>The resume link is unavailable while this form is archived.</p>
-{% endif %}
-{% include "intake/_copy.html" with url=resume_url only %}
-<p>{% include "intake/_progress.html" %}</p>
-<h2>Contact</h2>
-<p>{{ contact_name }}{% if contact_email %} · {{ contact_email }}{% endif %}{% if contact_phone %} · {{ contact_phone }}{% endif %}</p>
-<h2>Departments</h2>
-{% if builtins or custom_departments %}
-<ul>
-  {% for item in builtins %}{% if item.checked %}<li>{{ item.name }}</li>{% endif %}{% endfor %}
-  {% for row in custom_departments %}<li>{{ row.name }}</li>{% endfor %}
-</ul>
-{% else %}<p class="muted">None yet.</p>{% endif %}
-<h2>Integrations</h2>
-{% for row in integrations %}
-<div class="panel">
-  <h3>{{ row.label }}{% if row.unresolved %} <span class="badge off">Needs review</span>{% endif %}</h3>
-  {% for q in row.questions %}
-  <p><strong>{{ q.prompt|default:"Question" }}</strong></p>
-  <p>{{ q.desired_response }}</p>
-  {% empty %}<p class="muted">No questions yet.</p>{% endfor %}
-</div>
-{% empty %}<p class="muted">None yet.</p>{% endfor %}
-<form method="get" action="{% url 'intake:admin_export' record.id %}">
-  <button class="primary" type="submit">Capture deployment packet</button>
-</form>
-{% if record.archived_at %}
-<form method="post" action="{% url 'intake:admin_unarchive' record.id %}">{% csrf_token %}<button type="submit">Unarchive</button></form>
-{% else %}
-<form method="post" action="{% url 'intake:admin_archive' record.id %}">{% csrf_token %}<button type="submit">Archive</button></form>
-{% endif %}
-<p><a href="{% url 'intake:admin_list' %}">Client intakes</a></p>
 {% endblock %}

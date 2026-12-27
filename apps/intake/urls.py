@@ -24,6 +24,7 @@ urlpatterns = [
     path("console/client-intakes/<uuid:record_id>/", views.admin_detail, name="admin_detail"),
     path("console/client-intakes/<uuid:record_id>/archive/", views.admin_archive, name="admin_archive"),
     path("console/client-intakes/<uuid:record_id>/unarchive/", views.admin_unarchive, name="admin_unarchive"),
+    path("console/client-intakes/<uuid:record_id>/delete/", views.admin_delete, name="admin_delete"),
     path("console/client-intakes/<uuid:record_id>/documents/<int:document_id>/", views.admin_document, name="admin_document"),
     path("console/client-intakes/<uuid:record_id>/export/", views.admin_export, name="admin_export"),
 ]

@@ -857,7 +857,7 @@ class IntakeHttpTests(TestCase):
         self.assertEqual(owner_packet["contact_phone"], "229-555-0177")
         self.assertEqual(owner_packet["source"], "owner")
 
-    def test_admin_lists_partial_forms_and_archives_instead_of_deleting(self):
+    def test_admin_lists_partial_forms_and_archives_them(self):
         empty_list = self.owner.get("/console/client-intakes/")
         self.assertContains(empty_list, 'class="app-frame app-signed-in"')
         self.assertContains(empty_list, "No open intakes")
@@ -873,7 +873,7 @@ class IntakeHttpTests(TestCase):
         status_cell, label, value, maximum = _step_meter(listing.content, _STATUS_CELL)
         self.assertIn("Open", status_cell.text_content())
         self.assertEqual((label, value, maximum), ("STEP 1 OF 6", "0", "6"))
-        self.assertNotContains(listing, ">Delete<")
+        self.assertNotContains(listing, f"/console/client-intakes/{record.id}/delete/")
         self.assertContains(listing, "Client intakes")
         self.assertFalse(html.fromstring(listing.content).xpath('//*[@data-shell-back or @data-policy-back]'))
         self.assertEqual(
@@ -946,12 +946,54 @@ class IntakeHttpTests(TestCase):
         archived_cell, label, value, maximum = _step_meter(filed.content, _STATUS_CELL)
         self.assertIn("Archived", archived_cell.text_content())
         self.assertEqual((label, value, maximum), ("STEP 1 OF 6", "0", "6"))
+        [delete_button] = html.fromstring(filed.content).xpath(
+            '//tbody/tr/td[last()]/button[@class="doc-x intake-delete"]'
+        )
+        self.assertEqual(delete_button.get("hx-post"), f"/console/client-intakes/{record.id}/delete/")
+        self.assertEqual(delete_button.get("hx-confirm"), "Permanently delete the intake for Partial Co and all its data?")
+        self.assertInHTML(render_to_string("shell/_document_delete_icon.html"), html.tostring(delete_button).decode())
         exported = self.owner.get(f"/console/client-intakes/{record.id}/export/")
         self.assertEqual(exported.status_code, 200)
         self.assertEqual(exported.json()["organization_name"], "Partial Co")
         restored = self.owner.post(f"/console/client-intakes/{record.id}/unarchive/", follow=True)
         self.assertContains(restored, ">Archive<")
         self.assertEqual(self.client.get(f"/client-intake/r/{record.token}/").status_code, 200)
+
+    def test_admin_delete_refuses_open_intake(self):
+        record, _ = self.start()
+        response = self.owner.post(f"/console/client-intakes/{record.id}/delete/")
+        self.assertContains(response, "Archive this intake before deleting it.", status_code=409)
+        self.assertTrue(ClientRecord.objects.filter(pk=record.pk, archived_at__isnull=True).exists())
+
+    def test_admin_delete_removes_archived_intake_and_children(self):
+        record, _ = self.start()
+        record.consultation_start_at = datetime(2026, 12, 25, tzinfo=timezone.utc)
+        record.calendly_event_uri = "https://api.calendly.com/scheduled_events/example"
+        record.calendly_invitee_uri = record.calendly_event_uri + "/invitees/example"
+        record.save(update_fields=["consultation_start_at", "calendly_event_uri", "calendly_invitee_uri"])
+        department = record.departments.create(code="operations", name="Operations")
+        integration = record.integrations.create(write_in_name="Example", label_snapshot="Example")
+        question = integration.questions.create(prompt="What is the status?", desired_response="Ready")
+        document = record.workflow_documents.create(name="workflow.txt", size_bytes=4, content=b"test")
+        receipt = record.receipts.create(key="mutation")
+        path = f"/console/client-intakes/{record.id}/delete/"
+        self.assertEqual(self.owner.post(f"/console/client-intakes/{record.id}/archive/").status_code, 303)
+        staff = Client()
+        staff.force_login(member(
+            self.world.olive, self.world.acme, "staff@acme.example",
+            (self.world.acme_root, "agora.tenant_admin"),
+        ))
+        self.assertEqual(staff.post(path).status_code, 404)
+        self.assertEqual(self.owner.get(path).status_code, 405)
+
+        response = self.owner.post(path, headers={"HX-Request": "true"})
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response["HX-Redirect"], "/console/client-intakes/?tab=archived")
+        for deleted in (record, department, integration, question, document, receipt):
+            with self.subTest(model=type(deleted).__name__):
+                self.assertFalse(type(deleted).objects.filter(pk=deleted.pk).exists())
+        self.assertContains(self.owner.get(response["HX-Redirect"]), "No archived intakes")
+        self.assertEqual(self.owner.post(path).status_code, 404)
 
     def test_first_step_back_uses_the_intake_admin_gate(self):
         record, _ = self.start()

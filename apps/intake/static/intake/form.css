@@ -396,6 +396,36 @@ main.page.intake-page {
   stroke-width: 1.8;
 }
 
+.intake-admin-list .intake-delete-cell {
+  width: 1%;
+}
+
+.intake-admin-list button.intake-delete {
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  margin-inline-start: auto;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  box-shadow: none;
+}
+
+.intake-admin-list .intake-delete svg {
+  width: 24px;
+  height: 24px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.intake-admin-list button.intake-delete:is(:hover, :focus-visible) {
+  color: var(--accent);
+}
+
 .intake-page a.intake-consultation {
   display: inline-block;
   padding: 13px 26px;

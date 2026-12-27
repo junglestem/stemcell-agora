@@ -920,6 +920,70 @@ class IntakeHttpTests(TestCase):
         self.assertContains(Client().get(path), f'value="{website}"')
         self.assertContains(self.owner.get(f"/console/client-intakes/{record.pk}/"), website)
 
+    def test_stored_logo_slots_do_not_render_an_empty_file_control(self):
+        """A stored logo hides the native empty-file status. An empty slot keeps one control.
+
+        The browser paints "No file chosen" on a visible file input that has no selection.
+        Populated slots use .logo-file-input, which the shared CSS does not paint. The contact
+        step has one file input per mode and no third input outside those slots.
+        """
+        record, _key = self.start()
+        path = f"/client-intake/r/{record.token}/"
+        content = Path(finders.find("core/img/junglestem-logo-light.png")).read_bytes()
+
+        def file_inputs(page):
+            root = html.fromstring(page)
+            return root.xpath('//input[@type="file"]')
+
+        def slot_inputs(page, mode):
+            root = html.fromstring(page)
+            return root.xpath(f'//*[@id="logo-slot-{mode}"]//input[@type="file"]')
+
+        def assert_one_control_per_slot(page, stored):
+            nodes = file_inputs(page)
+            self.assertEqual(len(nodes), 2)
+            outside = html.fromstring(page).xpath(
+                '//input[@type="file" and not(ancestor::*[starts-with(@id,"logo-slot-")])]'
+            )
+            self.assertEqual(outside, [])
+            for mode in ("light", "dark"):
+                [node] = slot_inputs(page, mode)
+                if mode in stored:
+                    self.assertEqual(node.get("class"), "logo-file-input")
+                    self.assertIn(f"Replace {mode}-mode logo", node.get("aria-label"))
+                else:
+                    self.assertIsNone(node.get("class"))
+                    self.assertEqual(node.getparent().tag, "span")
+                    self.assertIsNone(node.getparent().get("class"))
+
+        empty = self.client.get(path).content
+        assert_one_control_per_slot(empty, set())
+        self.assertNotIn(b"logo-file-input", empty)
+        self.assertNotIn(b"logo-file-control", empty)
+
+        light = self.hx(record, "logos/light/upload", {
+            "file": SimpleUploadedFile("northwind.png", content),
+        }, "logo-slot-light")
+        self.assertContains(light, 'class="logo-file-input"')
+        self.assertContains(light, 'aria-label="Replace light-mode logo"')
+        self.assertContains(light, 'class="logo-file-control"')
+        self.assertContains(light, "Remove light-mode logo")
+        [light_input] = file_inputs(light.content)
+        self.assertEqual(light_input.get("class"), "logo-file-input")
+
+        one = self.client.get(path).content
+        assert_one_control_per_slot(one, {"light"})
+        self.assertEqual(one.count(b'class="logo-file-control"'), 1)
+        self.assertEqual(one.count(b'class="logo-file-input"'), 1)
+
+        self.hx(record, "logos/dark/upload", {
+            "file": SimpleUploadedFile("northwind.png", content),
+        }, "logo-slot-dark")
+        both = self.client.get(path).content
+        assert_one_control_per_slot(both, {"light", "dark"})
+        self.assertEqual(both.count(b'class="logo-file-input"'), 2)
+        self.assertEqual(both.count(b'class="logo-file-control"'), 2)
+
     def test_company_logos_resume_and_download_as_intake_attachments(self):
         record, _key = self.start()
         path = f"/client-intake/r/{record.token}/"

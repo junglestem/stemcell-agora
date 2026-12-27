@@ -2,13 +2,16 @@
 import json
 import re
 import secrets
+from io import BytesIO
 from pathlib import Path
 from unittest.mock import patch
 from urllib.parse import urlsplit
 
+import segno
 from django.conf import settings
 from django.contrib.sessions.models import Session
 from django.contrib.staticfiles import finders
+from django.core import mail
 from django.core.exceptions import ImproperlyConfigured
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.db import connections, transaction
@@ -22,6 +25,7 @@ from apps.intake.services import contact_url, resume_url
 from apps.moab.integrations import Entity, Field, Integration, Schema, register, unregister
 from apps.moab.services import intake_catalog
 from apps.outbox.models import OutboxMessage
+from apps.outbox.services import drain
 from config.testkit import RealCommitTestCase, World, member
 
 _TABLES = (
@@ -494,6 +498,28 @@ class IntakeHttpTests(TestCase):
         detail = self.owner.get(f"/console/client-intakes/{record.id}/")
         self.assertContains(detail, "<dt>Vapi call ID</dt><dd><code>call-1</code></dd>", html=True)
         self.assertNotContains(detail, "start_key")
+
+        with override_settings(EMAIL_BACKEND="django.core.mail.backends.locmem.EmailBackend"):
+            self.assertEqual(drain(), {"sent": 1, "failed": 0})
+        [sent] = mail.outbox
+        self.assertEqual(sent.to, ["ada@example.com"])
+        url = resume_url(record.token)
+        self.assertIn(url, sent.body)
+        self.assertNotIn("Scan to pick up", sent.body)
+        parts = list(sent.message().walk())
+        [html_part] = [part for part in parts if part.get_content_type() == "text/html"]
+        document = html.fromstring(html_part.get_payload(decode=True))
+        [image] = document.xpath('//img[starts-with(@src, "cid:")]')
+        self.assertIn(url, document.xpath("//a/@href"))
+        self.assertTrue(image.get("alt"))
+        [qr] = [part for part in parts if part.get_content_type() == "image/png"]
+        self.assertEqual(qr["Content-ID"], f'<{image.get("src").removeprefix("cid:")}>')
+        self.assertEqual(qr.get_content_disposition(), "inline")
+        expected = BytesIO()
+        segno.make_qr(url).save(expected, kind="png", scale=6)
+        self.assertEqual(qr.get_payload(decode=True), expected.getvalue())
+        message.refresh_from_db()
+        self.assertEqual(message.qr_url, "")
 
     @override_settings(INTAKE_JULIA_SECRET="julia-test-secret")
     def test_julia_uses_vapi_envelope_call_ids(self):

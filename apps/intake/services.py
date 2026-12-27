@@ -563,6 +563,7 @@ def _enqueue_resume_email(record: ClientRecord) -> None:
         "Welcome to your jungleSTEM client intake",
         render_to_string("intake/email/resume.txt", context).strip(),
         kind="intake",
+        qr_url=context["resume_url"],
         html_body=render_to_string("intake/email/resume.html", context),
     )
 

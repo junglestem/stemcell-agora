@@ -1,6 +1,10 @@
 """The seam: `enqueue` (inside the caller's transaction) and `drain` (the cron job). The only place in Agora that
 imports django.core.mail (a test enforces it)."""
 from datetime import timedelta
+from email.mime.image import MIMEImage
+from io import BytesIO
+
+import segno
 
 from django.conf import settings
 from django.core.mail import EmailMessage, EmailMultiAlternatives
@@ -13,9 +17,22 @@ MAX_ATTEMPTS = 6
 BACKOFF = timedelta(minutes=2)  # doubles per attempt
 
 
-def enqueue(to_email: str, subject: str, body: str, kind: str = "", *, html_body: str = "") -> None:
+def enqueue(
+    to_email: str, subject: str, body: str, kind: str = "", *, html_body: str = "", qr_url: str = "",
+) -> None:
     """Queue one message. Call inside the transaction that makes the message true."""
-    OutboxMessage.objects.create(kind=kind, to_email=to_email, subject=subject[:200], body=body, html_body=html_body)
+    OutboxMessage.objects.create(
+        kind=kind, to_email=to_email, subject=subject[:200], body=body, html_body=html_body, qr_url=qr_url,
+    )
+
+
+def _inline_qr(url: str) -> MIMEImage:
+    image = BytesIO()
+    segno.make_qr(url).save(image, kind="png", scale=6)
+    attachment = MIMEImage(image.getvalue(), _subtype="png")
+    attachment.add_header("Content-ID", "<resume-qr@agora>")
+    attachment.add_header("Content-Disposition", "inline", filename="resume-qr.png")
+    return attachment
 
 
 def drain(limit: int = 50) -> dict:
@@ -35,6 +52,8 @@ def drain(limit: int = 50) -> dict:
                 email = message_class(subject=msg.subject, body=msg.body, to=[msg.to_email])
                 if msg.html_body:
                     email.attach_alternative(msg.html_body, "text/html")
+                    if msg.qr_url:
+                        email.attach(_inline_qr(msg.qr_url))
                 email.send(fail_silently=False)
             except Exception as exc:  # the transport can raise anything; record why and retry later
                 msg.attempts += 1
@@ -49,8 +68,9 @@ def drain(limit: int = 50) -> dict:
                 msg.sent_at = now
                 msg.body = ""  # resume links can remain valid after delivery
                 msg.html_body = ""
+                msg.qr_url = ""
                 msg.last_error = ""
-                msg.save(update_fields=["sent_at", "body", "html_body", "last_error"])
+                msg.save(update_fields=["sent_at", "body", "html_body", "qr_url", "last_error"])
                 sent += 1
     return {"sent": sent, "failed": failed}
 

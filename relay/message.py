@@ -11,7 +11,7 @@ import base64
 import email
 import re
 from email import policy
-from email.message import EmailMessage
+from email.message import EmailMessage, MIMEPart
 from email.utils import getaddresses
 from typing import Any, Dict, Iterable, List, Optional, Sequence
 
@@ -116,12 +116,43 @@ def build_graph_message(message: EmailMessage, recipients: Sequence[str]) -> Dic
     return graph
 
 
-def build_mime_alternative(message: EmailMessage, graph: Dict[str, Any], sender: str) -> Optional[str]:
-    """Rebuild a plain/HTML submission using only the checked envelope recipients and approved headers."""
-    if message.get_content_type() != "multipart/alternative":
+def _text_alternative(part: EmailMessage) -> Optional[List[EmailMessage]]:
+    """The plain part then the HTML part, or None when `part` is not exactly that alternative."""
+    if part.get_content_type() != "multipart/alternative":
         return None
-    parts = list(message.iter_parts())
-    if [part.get_content_type() for part in parts] != ["text/plain", "text/html"]:
+    parts = list(part.iter_parts())
+    if [item.get_content_type() for item in parts] != ["text/plain", "text/html"]:
+        return None
+    return parts
+
+
+def _inline_image(part: EmailMessage) -> bool:
+    """An image a mail client shows via `cid:`, not a file the reader downloads."""
+    content_id = str(part.get("Content-ID") or "").strip("<> ")
+    return part.get_content_maintype() == "image" and part.get_content_disposition() == "inline" and bool(content_id)
+
+
+def build_mime_alternative(message: EmailMessage, graph: Dict[str, Any], sender: str) -> Optional[str]:
+    """Rebuild a plain/HTML submission using only the checked envelope recipients and approved headers.
+
+    A top-level multipart/alternative of exactly those two text parts is rebuilt as that alternative. A top-level
+    multipart/mixed or multipart/related whose first part is that alternative, and whose other parts are inline images
+    with Content-IDs, is rebuilt as multipart/related so the plain part and the images are submitted together. Graph's
+    JSON message has one body (HTML wins), so it cannot carry both. Every other shape, including ordinary file
+    attachments, stays on that JSON path.
+    """
+    images: List[EmailMessage] = []
+    if message.get_content_type() == "multipart/alternative":
+        texts = _text_alternative(message)
+    elif message.get_content_type() in {"multipart/mixed", "multipart/related"}:
+        parts = list(message.iter_parts())
+        texts = _text_alternative(parts[0]) if parts else None
+        images = parts[1:] if texts is not None else []
+        if texts is None or not images or any(not _inline_image(part) for part in images):
+            return None
+    else:
+        return None
+    if texts is None:
         return None
 
     outbound = EmailMessage(policy=policy.SMTP)
@@ -132,8 +163,26 @@ def build_mime_alternative(message: EmailMessage, graph: Dict[str, Any], sender:
         if key in graph:
             outbound[header] = ", ".join(entry["emailAddress"]["address"] for entry in graph[key])
     try:
-        outbound.set_content(parts[0].get_content(), cte="quoted-printable")
-        outbound.add_alternative(parts[1].get_content(), subtype="html", cte="quoted-printable")
+        plain, html = texts[0].get_content(), texts[1].get_content()
+        if images:
+            alternative = MIMEPart(policy=policy.SMTP)
+            alternative.set_content(plain, cte="quoted-printable")
+            alternative.add_alternative(html, subtype="html", cte="quoted-printable")
+            outbound.make_related()
+            outbound.attach(alternative)
+            for part in images:
+                payload = part.get_content()
+                if not isinstance(payload, (bytes, bytearray)):
+                    raise Rejected("message body could not be decoded")
+                outbound.add_related(
+                    bytes(payload), maintype="image", subtype=part.get_content_subtype(), cte="base64",
+                    disposition="inline", filename=part.get_filename(), cid=str(part["Content-ID"]),
+                )
+            if "MIME-Version" not in outbound:
+                outbound["MIME-Version"] = "1.0"
+        else:
+            outbound.set_content(plain, cte="quoted-printable")
+            outbound.add_alternative(html, subtype="html", cte="quoted-printable")
     except (LookupError, ValueError, UnicodeError) as exc:
         raise Rejected("message body could not be decoded") from exc
     return base64.b64encode(outbound.as_bytes()).decode("ascii")

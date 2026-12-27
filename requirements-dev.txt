@@ -77,6 +77,8 @@ requests==2.34.2
     #   msal
 rich==15.0.0
     # via import-linter
+segno==1.6.6
+    # via stemcell-agora (pyproject.toml)
 spiffworkflow==3.2.0
     # via stemcell-agora (pyproject.toml)
 sqlparse==0.6.1

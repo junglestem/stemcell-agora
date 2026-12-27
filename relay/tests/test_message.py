@@ -1,8 +1,10 @@
 import base64
 import unittest
+from email import policy
 from email.message import EmailMessage
+from email.parser import BytesParser
 
-from relay.message import Rejected, build_graph_message, check_recipients, clean_subject, parse
+from relay.message import Rejected, build_graph_message, build_mime_alternative, check_recipients, clean_subject, parse
 
 
 def raw(subject="Hi", to="a@example.com", cc=None, html=None, attach=None, extra=None):
@@ -52,6 +54,89 @@ class BuildTests(unittest.TestCase):
         self.assertEqual(build_graph_message(parse(raw(subject="=?utf-8?q?Caf=C3=A9?=")), ["a@example.com"])["subject"], "Café")
         self.assertEqual(clean_subject("a\r\nBcc: x@y.example"), "a  Bcc: x@y.example")
         self.assertEqual(len(clean_subject("x" * 1000)), 255)
+
+
+SENDER = "notifications@acme.jstem.io"
+GRAPH = {"subject": "Welcome", "toRecipients": [{"emailAddress": {"address": "a@example.com"}}]}
+
+
+def _alternative(plain="plain body", html="<p>hi</p>"):
+    message = EmailMessage()
+    message["From"] = "someone@elsewhere.example"
+    message["To"] = "a@example.com"
+    message["Subject"] = "Welcome"
+    message.set_content(plain)
+    message.add_alternative(html, subtype="html")
+    return message
+
+
+def _with_inline_images(message, images, *, related=False):
+    """The shape Django emits for an alternative plus inline images: mixed, alternative first, then each image."""
+    if related:
+        outer = EmailMessage()
+        outer["From"] = message["From"]
+        outer["To"] = message["To"]
+        outer["Subject"] = message["Subject"]
+        outer.make_related()
+        outer.attach(message)
+    else:
+        message.make_mixed()
+        outer = message
+    for payload, content_id, disposition in images:
+        image = EmailMessage()
+        kwargs = {"maintype": "image", "subtype": "png", "disposition": disposition, "filename": "resume-qr.png"}
+        if content_id:
+            kwargs["cid"] = content_id
+        image.set_content(payload, **kwargs)
+        outer.attach(image)
+    return outer
+
+
+class MimeAlternativeTests(unittest.TestCase):
+    def decoded(self, payload):
+        self.assertIsNotNone(payload)
+        return BytesParser(policy=policy.default).parsebytes(base64.b64decode(payload))
+
+    def test_a_plain_and_html_alternative_is_rebuilt_without_the_submitted_from(self):
+        delivered = self.decoded(build_mime_alternative(_alternative(), GRAPH, SENDER))
+        self.assertEqual(delivered.get_content_type(), "multipart/alternative")
+        self.assertEqual(delivered["From"], SENDER)
+        self.assertEqual(delivered.get_body(("plain",)).get_content().strip(), "plain body")
+        self.assertEqual(delivered.get_body(("html",)).get_content().strip(), "<p>hi</p>")
+
+    def test_inline_images_ride_with_both_text_parts_and_keep_their_content_ids(self):
+        url = "http://localhost:8000/client-intake/r/example-token-for-ada/"
+        plain = f"Open your client intake:\n{url}"
+        html = f'<p><a href="{url}">{url}</a></p><img src="cid:resume-qr@agora"><img src="cid:second@agora">'
+        message = _with_inline_images(_alternative(plain, html), [
+            (b"png-one", "<resume-qr@agora>", "inline"),
+            (b"png-two", "<second@agora>", "inline"),
+        ])
+        delivered = self.decoded(build_mime_alternative(message, GRAPH, SENDER))
+        self.assertEqual(delivered.get_content_type(), "multipart/related")
+        self.assertEqual(delivered["From"], SENDER)
+        self.assertEqual(delivered.get_body(("plain",)).get_content().replace("\r\n", "\n").strip(), plain)
+        self.assertIn('src="cid:resume-qr@agora"', delivered.get_body(("html",)).get_content())
+        images = [part for part in delivered.iter_attachments()]
+        self.assertEqual([str(part["Content-ID"]) for part in images], ["<resume-qr@agora>", "<second@agora>"])
+        self.assertEqual([part.get_content() for part in images], [b"png-one", b"png-two"])
+        self.assertTrue(all(part.get_content_disposition() == "inline" for part in images))
+
+    def test_a_related_wrapper_of_the_same_shape_is_rebuilt(self):
+        message = _with_inline_images(_alternative(), [(b"png", "<resume-qr@agora>", "inline")], related=True)
+        delivered = self.decoded(build_mime_alternative(message, GRAPH, SENDER))
+        self.assertEqual(delivered.get_content_type(), "multipart/related")
+        self.assertEqual(delivered.get_body(("plain",)).get_content().strip(), "plain body")
+
+    def test_anything_else_stays_on_the_json_path(self):
+        pdf = _alternative()
+        pdf.add_attachment(b"%PDF-1.4", maintype="application", subtype="pdf", filename="r.pdf")
+        no_cid = _with_inline_images(_alternative(), [(b"png", None, "inline")])
+        attached_image = _with_inline_images(_alternative(), [(b"png", "<resume-qr@agora>", "attachment")])
+        image_and_file = _with_inline_images(_alternative(), [(b"png", "<resume-qr@agora>", "inline")])
+        image_and_file.add_attachment(b"%PDF-1.4", maintype="application", subtype="pdf", filename="r.pdf")
+        for message in (pdf, no_cid, attached_image, image_and_file, parse(raw())):
+            self.assertIsNone(build_mime_alternative(message, GRAPH, SENDER))
 
 
 class RecipientTests(unittest.TestCase):

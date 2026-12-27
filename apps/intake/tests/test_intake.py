@@ -785,6 +785,28 @@ class IntakeHttpTests(TestCase):
         self.assertFalse(record.workflow_documents.filter(pk=document.pk).exists())
         self.assertEqual(self.owner.get(url).status_code, 404)
 
+    def test_admin_document_delete_returns_to_detail_and_requires_owner(self):
+        record, _key = self.start()
+        document = record.workflow_documents.create(name="runbook.txt", size_bytes=4, content=b"test")
+        detail = f"/console/client-intakes/{record.id}/"
+        delete_url = f"/client-intake/r/{record.token}/documents/{document.pk}/delete/"
+        owner = Client(enforce_csrf_checks=True)
+        owner.force_login(self.world.olive)
+        response = owner.get(detail)
+        self.assertContains(response, f'action="{delete_url}"')
+        self.assertContains(response, 'aria-label="Delete document: runbook.txt"')
+        self.assertEqual(self.client.post(delete_url, {"return_to_admin": "1"}).status_code, 404)
+        self.assertTrue(record.workflow_documents.filter(pk=document.pk).exists())
+        [csrf_field] = html.fromstring(response.content).xpath(
+            f'//form[@action="{delete_url}"]/input[@name="csrfmiddlewaretoken"]'
+        )
+        result = owner.post(delete_url, {
+            "return_to_admin": "1",
+            "csrfmiddlewaretoken": csrf_field.get("value"),
+        })
+        self.assertRedirects(result, detail, status_code=303)
+        self.assertFalse(record.workflow_documents.filter(pk=document.pk).exists())
+
     @override_settings(INTAKE_CREATE_MAX=2, INTAKE_CREATE_WINDOW=3600)
     def test_create_is_rate_limited(self):
         for _ in range(2):

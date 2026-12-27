@@ -81,6 +81,18 @@
   margin-block-end: 0;
 }
 
+.intake-resume-link {
+  flex-wrap: nowrap;
+}
+
+.intake-resume-link .intake-destination {
+  min-inline-size: 0;
+}
+
+.intake-management .document-list form {
+  margin-inline-start: auto;
+}
+
 .intake-open-form {
   display: inline-flex;
   align-items: center;

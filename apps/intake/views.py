@@ -61,18 +61,15 @@ def unavailable(request):
     return shield(response, noindex=True)
 
 
-def _owner_tenant(request):
+def _owner_tenant(user):
     """Same seat as Partner integrations: sign-in, then the deployment tenant's owner."""
+    if not user.is_authenticated:
+        return None
     tenant = tenancy.deployment_tenant()
-    if tenant is None or tenant.pk not in {item.pk for item in access.visible_tenants(request.user)}:
+    if tenant is None or tenant.pk not in {item.pk for item in access.visible_tenants(user)}:
         return None
-    if not access.is_owner(request.user, tenant):
+    if not access.is_owner(user, tenant):
         return None
-    request.tenant = tenant
-    request.auth = access.authority(request.user)
-    request.perms_anywhere = access.permissions_anywhere(request.user, tenant)
-    request.root = tenancy.root_of(tenant)
-    request.root_perms = request.auth.permissions_at(request.root)
     return tenant
 
 
@@ -80,8 +77,14 @@ def owner_only(view):
     @wraps(view)
     @login_required
     def wrapper(request, *args, **kwargs):
-        if _owner_tenant(request) is None:
+        tenant = _owner_tenant(request.user)
+        if tenant is None:
             raise Http404("Not found.")
+        request.tenant = tenant
+        request.auth = access.authority(request.user)
+        request.perms_anywhere = access.permissions_anywhere(request.user, tenant)
+        request.root = tenancy.root_of(tenant)
+        request.root_perms = request.auth.permissions_at(request.root)
         return view(request, *args, **kwargs)
 
     return wrapper
@@ -146,6 +149,8 @@ def _respond(request, record, *, status=200, error="", notice="", focus="", post
     elif redirect and status < 400:
         return shield(SeeOther(f"{path}?step={step}" if step != "contact" else path), noindex=True)
     else:
+        if index == 0 and _owner_tenant(request.user) is not None:
+            context["admin_back_url"] = reverse("intake:admin_detail", args=[record.pk])
         template = "intake/form.html"
     response = render(request, template, context, status=status)
     if retry_after:
@@ -297,7 +302,7 @@ def upload_document(request, token):
 @require_POST
 def delete_document(request, token, document_id):
     if request.POST.get("return_to_admin"):
-        if not request.user.is_authenticated or _owner_tenant(request) is None:
+        if _owner_tenant(request.user) is None:
             raise Http404
         record = services.open_record(token)
         if record is None:

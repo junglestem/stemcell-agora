@@ -284,6 +284,7 @@ FEEDBACK_EXPORT_TOKEN = os.environ.get("FEEDBACK_EXPORT_TOKEN", "").strip()
 # Client intake (#482). The Julia bearer closes POST /client-intake/julia/ when unset.
 # The contact URL is an optional http(s) "Talk to us" href; empty omits the link.
 # Rates are read at request time. Env/vault only (`render.yaml` `sync: false` on agora-web).
+CALENDLY_WEBHOOK_SIGNING_KEY = _secret("CALENDLY_WEBHOOK_SIGNING_KEY").strip()
 INTAKE_JULIA_SECRET = _secret("INTAKE_JULIA_SECRET").strip()
 INTAKE_CONTACT_URL = os.environ.get("INTAKE_CONTACT_URL", "").strip()
 INTAKE_CREATE_MAX = int(os.environ.get("INTAKE_CREATE_MAX", "30"))

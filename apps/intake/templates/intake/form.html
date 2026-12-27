@@ -35,7 +35,7 @@
     {% if missing %}
       {% include "intake/_consultation_gate.html" %}
     {% else %}
-      <a href="https://calendly.com/charlie-junglestem/30min" class="primary intake-consultation" target="_blank" rel="noopener noreferrer">BOOK CONSULTATION</a>
+      <a href="{{ consultation_url }}" class="primary intake-consultation" target="_blank" rel="noopener noreferrer">BOOK CONSULTATION</a>
     {% endif %}
   {% endif %}
   {% if wizard_step != "contact" %}{% include "intake/_step_bar.html" %}{% endif %}

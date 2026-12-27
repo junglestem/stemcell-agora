@@ -22,6 +22,7 @@
       <div><dt>Status</dt><dd>{% if record.archived_at %}Archived{% else %}Open{% endif %}
         {% include "intake/_progress.html" %}
       </dd></div>
+      {% if consultation_start_at and record.consultation_join_url %}<div><dt>Consultation</dt><dd><a href="{{ record.consultation_join_url }}" target="_blank" rel="noopener noreferrer">Join meeting</a></dd></div>{% endif %}
       <div><dt>Source</dt><dd>{{ record.get_source_display }}</dd></div>
       {% if record.vapi_call_id %}
       <div><dt>Vapi call ID</dt><dd><code>{{ record.vapi_call_id }}</code></dd></div>

@@ -60,6 +60,13 @@ def logo_theme_for(tenant):
     return {"primary": row.primary, "light": row.light, "dark": row.dark}
 
 
+def uses_default_theme(request):
+    """Public intake routes share the default palette and mode."""
+    match = getattr(request, "resolver_match", None)
+    name = getattr(match, "url_name", "") or ""
+    return getattr(match, "app_name", "") == "intake" and not name.startswith("admin")
+
+
 def resolve_tenant_theme(tenant):
     """The stored theme this tenant actually renders, after the registry and the logo fallback.
 

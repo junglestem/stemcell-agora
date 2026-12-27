@@ -4,6 +4,7 @@ from django.urls import reverse
 
 from apps.access import services as access
 from apps.canopy import services as canopy
+from apps.core import services as core
 from apps.moab import services as moab
 from apps.tenancy import services as tenancy
 
@@ -19,11 +20,11 @@ def logo_theme(request):
     """
     from django.db import connections
 
-    stock = {"logo_theme_css": "", "logo_theme_label": "", "tenant_palette": "junglestem", "tenant_logo_palette": False}
-    if type(connections["default"].cursor).__name__ == "_DatabaseFailure":
-        return stock
-    from apps.core import services as core
-    from apps.tenancy import services as tenancy
+    if core.uses_default_theme(request) or type(connections["default"].cursor).__name__ == "_DatabaseFailure":
+        return {
+            "logo_theme_css": "", "logo_theme_label": "",
+            "tenant_palette": core.resolve_tenant_theme(None), "tenant_logo_palette": False,
+        }
 
     tenant = tenancy.deployment_tenant()
     row = core.logo_theme_for(tenant)

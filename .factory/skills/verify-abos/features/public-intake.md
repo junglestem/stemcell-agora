@@ -10,7 +10,7 @@ Unsigned, open `/client-intake/`. That page is the landing, not the wizard. The 
 
 ## Driving it
 
-On the landing, the action is `main button.primary[type=submit]`. The text is Start, or CONTINUE when a resume link was just issued. Do not activate Start unless a disposable fixture and a cleanup path are confirmed. Start creates a client record and can send mail.
+On the landing, the action is `main button.primary[type=submit]`. The text is Start, or CONTINUE when a resume link was just issued. Do not activate Start unless a disposable fixture and a cleanup path are confirmed. On main `a99edec8`, Start (`apps/intake/views.py::start`) creates or reuses the intake, stores the issuance marker in the session, and redirects to the landing. It does not send mail.
 
 On `#intake-form` at main `a99edec8`, department choices are `input[type=checkbox][name=department]` inside `.shell-checkbox`, and registry choices are `input[type=checkbox][name=registry]` inside `.shell-checkbox`. That is E13. Save feedback is `#intake-status` (`role=status`), a callout. `#intake-progress` is not in the public form. The save control is `button.primary[type=submit]` labeled SAVE.
 

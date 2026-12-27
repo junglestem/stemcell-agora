@@ -9,7 +9,7 @@
 {% block content %}
 <header class="list-heading">
   <h1>{{ record.organization_name|default:"Client intake" }}</h1>
-  <a href="{% url 'intake:admin_list' %}{% if record.archived_at %}?tab=archived{% endif %}">Client intakes</a>
+  <a class="shell-dismiss" data-shell-back href="{% url 'intake:admin_list' %}{% if record.archived_at %}?tab=archived{% endif %}" aria-label="Back to Client intakes" title="Back to Client intakes">{% include "core/icon.html" with icon="back" only %}</a>
 </header>
 <div class="intake-management">
   <section class="panel" aria-labelledby="intake-details">

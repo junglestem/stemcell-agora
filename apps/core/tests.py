@@ -480,6 +480,7 @@ class SkeletonBootTests(TestCase):
         self.assertIn("box-shadow: none", bare)
         self.assertIn("background: transparent", bare)
         self.assertIn("appearance: none", bare)
+        self.assertIn("text-decoration: none", bare)
         glyphs = re.search(
             r"\.app-frame \.shell-dismiss:not\(\[data-policy-back\], \[data-shell-back\]\),\s*"
             r"\.app-signed-in \.abos-dropdown-close \{([^}]*)\}",

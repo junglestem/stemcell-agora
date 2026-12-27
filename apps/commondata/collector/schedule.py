@@ -5,9 +5,10 @@ row after credential resolution. Ordinary marks have a five-second window.
 The invocation guard also enforces any server floor. Manual pins and coverage
 retries use their own deadlines.
 
-Settled Ditto captures tune the ordinary cadence. Throttles and continuations
-schedule a separate wait measured from completion. Each poll records its real
-start and finish, and stages data only in its configured intake scope.
+A settled poll keeps its cadence. A 429 is recorded once and the next due is
+that cadence's next beat. A sweep continuation still waits out its resume hint
+on the beat. Each poll records its real start and finish, and stages data only
+in its configured intake scope.
 """
 import inspect
 import json
@@ -24,8 +25,8 @@ from apps.commondata.collector import vault
 from apps.commondata.collector.errors import NotConfigured, PollError
 from apps.commondata.collector.health import clear_settled_retry, reconcile_integration_health
 from apps.commondata.collector.heartbeat import (
-    MAX_WORKERS, TOLERANCE, ask, effective_cadence, floor_due, nearest_beat, next_auto_due, read_beat,
-    snap_down, snap_up, step_cadence,
+    DEFAULT_BEAT, MAX_WORKERS, TOLERANCE, ask, effective_cadence, floor_due, nearest_beat, next_auto_due,
+    read_beat, snap_down, snap_up,
 )
 from apps.commondata.collector.http import Http
 from apps.commondata.collector.pollers.qbo_auth import CLIENT_ENV, KEY_ENV
@@ -51,27 +52,6 @@ LOAD = """
     LEFT JOIN public.collector_state s ON s.integration_key = i.integration_key
 """
 LOAD_ONE = LOAD + " WHERE i.integration_key = %s"
-
-
-def throttle_after(error_class, retry_after):
-    """The wait a failure imposes, or ``None`` when the row should come back at its cadence."""
-    if retry_after is not None:
-        return retry_after
-    if error_class == "HTTP_429" or (isinstance(error_class, str) and error_class.endswith("_429")):
-        return 0
-    return None
-
-
-def backoff_seconds(cadence, streak, retry_after):
-    """The wait before the beat snap. A server hint is never shortened.
-
-    ``streak`` counts throttles the scheduler has already deferred. It does not multiply this
-    wait. The scheduler applies the server floor separately from automatic cadence. A pre-policy failure count is not an input.
-    """
-    del streak
-    if retry_after is None:
-        return int(cadence)
-    return max(int(cadence), int(math.ceil(retry_after)))
 
 
 def _as_utc(moment):
@@ -124,16 +104,13 @@ def _reload_clock(cursor, row):
     """
     cursor.execute(
         """
-        SELECT COALESCE(i.cadence_mode, 'auto'), i.cadence_seconds, i.aligned_beat_seconds,
-               COALESCE(s.consecutive_dittos, 0)
+        SELECT COALESCE(i.cadence_mode, 'auto'), i.cadence_seconds, i.aligned_beat_seconds
         FROM public.collector_integration i
-        LEFT JOIN public.collector_state s USING (integration_key)
         WHERE i.integration_key = %s
         """,
         (row["key"],),
     )
-    mode, cadence, aligned, dittos = cursor.fetchone()
-    row["consecutive_dittos"] = dittos
+    mode, cadence, aligned = cursor.fetchone()
     row["cadence_mode"] = mode
     row["cadence"] = int(cadence)
     row["aligned_beat"] = int(aligned)
@@ -541,7 +518,7 @@ def _integration(raw):
         "cursor": _json(raw[12]),
         "failures": raw[13] or 0,
         "cadence_mode": raw[14] or "auto",
-        "aligned_beat": raw[15] or 300,
+        "aligned_beat": raw[15] or DEFAULT_BEAT,
         "partial_retries": raw[16] or 0,
         "revision": raw[17],
         "last_fire_mark": raw[18],
@@ -565,7 +542,7 @@ def _on_auto_mark(row, mark):
 
 def _consult(row, moment):
     """The keeper's answer for this row. A stored due that was already spent is not a second yes."""
-    beat = int(row.get("beat") or 300)
+    beat = int(row["beat"])
     mode = row.get("cadence_mode") or "auto"
     seconds = effective_cadence(mode, row.get("cadence"), row.get("aligned_beat"), beat)
     due = None if row.get("due_at") is None else _as_utc(row["due_at"])
@@ -1002,7 +979,7 @@ def _arm_refused(connection, row, moment):
     mark = row.get("mark")
     if mark is None or not _on_auto_mark(row, mark):
         return
-    beat = int(row.get("beat") or 300)
+    beat = int(row.get("beat") or DEFAULT_BEAT)
     moment = _as_utc(moment)
     nxt = snap_up(moment, beat)
     if nxt <= _as_utc(mark).replace(microsecond=0):
@@ -1151,7 +1128,6 @@ def _close_poll(ctx, outcome, exc, finished):
                     store_error=True,
                     # Failed polls still append history. Only a settled run records what it staged.
                     staged_observations=staged if not failed and isinstance(staged, int) else None,
-                    retry_after=throttle_after(error_class, getattr(outcome, "retry_after", None)) if failed else None,
                     resume_after=None if failed else getattr(outcome, "resume_after", None),
                     rate_limit=getattr(outcome, "rate_limit", None),
                     completed=completed,
@@ -1181,7 +1157,6 @@ def _fail(connection, row, run_id, now, exc, log, *, completed=None, finished=No
                 cursor, row, run_id, now, outcome="failed", error_class=exc.error_class,
                 failures=row["failures"] + 1, success_at=None, store_success=False,
                 cursor_value=None, store_cursor=False, store_error=True,
-                retry_after=throttle_after(exc.error_class, exc.retry_after),
                 rate_limit=getattr(exc, "rate_limit", None),
                 completed=completed, finished=finished, wall=wall,
             )
@@ -1197,53 +1172,27 @@ def _finish(connection, row, run_id, now, *, completed=None, finished=None, wall
             )
 
 
-def _tune_cadence(cursor, row, *, settled):
-    """Apply the Ditto hold band to a complete capture."""
-    beat = row["beat"]
-    mode = row["cadence_mode"]
-    cadence = effective_cadence(mode, row["cadence"], row["aligned_beat"], beat)
-    dittos = row["consecutive_dittos"]
-    if mode != "auto" or not settled or "ditto_capture" not in row:
-        return cadence, dittos
-
-    if row["ditto_capture"]:
-        dittos = min(dittos + 1, 3)
-        direction = int(dittos >= 3)
-    else:
-        direction = -1 if dittos == 0 else 0
-        dittos = 0
-
-    if direction:
-        seconds, aligned = step_cadence(mode, row["cadence"], row["aligned_beat"], beat, direction)
-        if seconds != cadence:
-            cursor.execute("""
-                UPDATE public.collector_integration
-                SET cadence_seconds = %s, aligned_beat_seconds = %s
-                WHERE integration_key = %s
-            """, (seconds, aligned, row["key"]))
-            cadence = seconds
-    return cadence, dittos
-
-
-def _finish_cursor(cursor, row, run_id, now, *, outcome, error_class, failures, success_at, store_success, cursor_value, store_cursor, store_error, staged_observations=None, retry_after=None, resume_after=None, rate_limit=None, completed=None, finished=None, wall=None, log=None):
+def _finish_cursor(cursor, row, run_id, now, *, outcome, error_class, failures, success_at, store_success, cursor_value, store_cursor, store_error, staged_observations=None, resume_after=None, rate_limit=None, completed=None, finished=None, wall=None, log=None):
     # Row lock first, then the clock lock: the sidecar holds the integration row
     # before it rebases. The reload replaces the clock this poll started with.
     _lock_row(cursor, row["key"])
     _clock_lock(cursor)
     _reload_clock(cursor, row)
     secrets = row.get("secrets") or []
-    beat = int(row.get("beat") or 300)
+    beat = int(row["beat"])
     paced_continuation = resume_after is not None and resume_after > 0
-    server_hint = resume_after if paced_continuation else retry_after
-    cadence, dittos = _tune_cadence(cursor, row, settled=outcome == "settled" and server_hint is None)
+    cadence = effective_cadence(
+        row.get("cadence_mode") or "auto", row["cadence"], row.get("aligned_beat"), beat,
+    )
     manual = (row.get("cadence_mode") or "auto") == "manual"
-    if server_hint is not None:
-        due = floor_due(_recorded_at(now, completed), cadence, math.ceil(server_hint), beat)
-        # Store the beat itself as the next mark. Cadence resumes after the next poll.
+    if paced_continuation:
+        due = floor_due(_recorded_at(now, completed), cadence, math.ceil(resume_after), beat)
+        # The sweep resumes on the beat. The ordinary cadence resumes after that poll.
         cadence_anchor = None
     else:
         cadence_anchor = now
         # A late wake keeps a manual pin's phase. Counting from the wake would stretch a 90s pin.
+        # A 429 takes this same next beat. It does not start a second clock.
         due = _manual_due(row.get("due_at"), now, cadence) if manual else next_auto_due(now, cadence, beat)
     stored_limit, store_rate = _stored_rate_limit(rate_limit, secrets)
     if error_class:
@@ -1259,27 +1208,26 @@ def _finish_cursor(cursor, row, run_id, now, *, outcome, error_class, failures, 
     cursor.execute("""
         INSERT INTO public.collector_state
             (integration_key, due_at, cursor, last_success_at, consecutive_failures, last_error_class,
-             throttle_streak, resolved_credential_names, rate_limit, paced_continuation, consecutive_dittos,
+             throttle_streak, resolved_credential_names, rate_limit, paced_continuation,
              cadence_anchor)
-        VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+        VALUES (%s, %s, %s, %s, %s, %s, 0, %s, %s, %s, %s)
         ON CONFLICT (integration_key) DO UPDATE SET
             due_at = EXCLUDED.due_at,
             cursor = CASE WHEN %s THEN EXCLUDED.cursor ELSE collector_state.cursor END,
             last_success_at = CASE WHEN %s THEN EXCLUDED.last_success_at ELSE collector_state.last_success_at END,
             consecutive_failures = EXCLUDED.consecutive_failures,
             last_error_class = CASE WHEN %s THEN EXCLUDED.last_error_class ELSE collector_state.last_error_class END,
-            throttle_streak = CASE WHEN EXCLUDED.throttle_streak = 1 THEN collector_state.throttle_streak + 1 ELSE 0 END,
+            throttle_streak = 0,
             paced_continuation = EXCLUDED.paced_continuation,
             cadence_anchor = EXCLUDED.cadence_anchor,
             partial_retries = CASE WHEN EXCLUDED.cadence_anchor IS NULL THEN 0 ELSE collector_state.partial_retries END,
-            consecutive_dittos = EXCLUDED.consecutive_dittos,
             resolved_credential_names = COALESCE(EXCLUDED.resolved_credential_names, collector_state.resolved_credential_names),
             rate_limit = CASE WHEN %s THEN EXCLUDED.rate_limit ELSE collector_state.rate_limit END
         RETURNING partial_retries
     """, (
         row["key"], due, Jsonb(cursor_value) if cursor_value is not None else None, success_at, failures, error_class,
-        int(retry_after is not None), row.get("resolved_credential_names"), Jsonb(stored_limit) if store_rate else None,
-        paced_continuation, dittos, cadence_anchor, store_cursor, store_success, store_error, store_rate,
+        row.get("resolved_credential_names"), Jsonb(stored_limit) if store_rate else None,
+        paced_continuation, cadence_anchor, store_cursor, store_success, store_error, store_rate,
     ))
     retries = cursor.fetchone()[0]
     if outcome == "settled" and retries:

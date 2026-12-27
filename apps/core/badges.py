@@ -12,37 +12,41 @@ API_BROKEN = "Broken"
 API_UNKNOWN = "—"
 API_STATUS_VALUES = (API_CONNECTED, API_PARTIAL, API_BROKEN, API_UNKNOWN)
 
-# The beat tag (#349) prints ``{seconds}s``. A manual pin is 1..86400. Auto is
-# 1×, 2×, 3×, or 10× the deployment beat, and that beat is at most one day,
-# so the widest value is 10 × 86400 seconds.
-BEAT_MAX_SECONDS = 10 * 24 * 3600
+# The beat tag prints ``{seconds}s (auto|manual)``. Manual is 1..86400.
+# Auto is the live system heartbeat, whose editor caps at one hour, so the
+# widest value is a one-day manual cadence.
+CADENCE_VALUE_SIZER = "86400s (manual)"
 
 
 def beat_value(seconds):
-    """The beat tag's value text."""
+    """Seconds, as the beat tag prints them before the source."""
     return f"{int(seconds)}s"
+
+
+def cadence_value(seconds, mode="auto"):
+    """The cadence reading. ``auto`` rides the system heartbeat. ``manual`` is human-set."""
+    source = "manual" if mode == "manual" else "auto"
+    return f"{beat_value(seconds)} ({source})"
 
 
 # The list prints a cadence in this segment and the detail prints a status word.
 # Both reserve the same strings, so the segment has one width on every surface.
-VALUE_SEGMENT_SIZERS = (*API_STATUS_VALUES, beat_value(BEAT_MAX_SECONDS))
+VALUE_SEGMENT_SIZERS = (*API_STATUS_VALUES, CADENCE_VALUE_SIZER)
 
 
-def cadence_status_badge(status, seconds, mode="auto", *, remaining=0):
-    """The list status segment: the health tone, with the cadence as its text.
+def cadence_status_badge(status, seconds, mode="auto"):
+    """The list status segment: the health tone, with the cadence and its source.
 
     ``seconds`` is the integration's effective cadence. ``None`` means the
     integration has no cadence, and the segment keeps the em dash. A manual
-    pin changes the cadence ink only. A server wait shows the warning pair.
+    cadence changes the cadence ink only.
     """
     tone = status.get("tone") if isinstance(status, dict) else "neutral"
     label = (status.get("label") if isinstance(status, dict) else "") or "API"
     badge = {"slug": "cadence", "label": label, "value": API_UNKNOWN, "tone": tone or "neutral"}
-    if remaining:
-        return {**badge, "value": beat_value(remaining), "tone": "warning"}
     if seconds is None:
         return badge
-    badge["value"] = beat_value(seconds)
+    badge["value"] = cadence_value(seconds, mode)
     badge["cadence_mode"] = "manual" if mode == "manual" else "auto"
     return badge
 
@@ -58,7 +62,7 @@ def value_sizers(badge):
     slug = badge.get("slug") or ""
     label = badge.get("label") or ""
     if slug == "beat" or label == "Beat":
-        return (beat_value(BEAT_MAX_SECONDS),)
+        return (CADENCE_VALUE_SIZER,)
     if slug in {"api", "cadence"} or label == "API":
         return VALUE_SEGMENT_SIZERS
     return ()

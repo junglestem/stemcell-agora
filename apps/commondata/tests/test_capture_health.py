@@ -502,18 +502,15 @@ class CaptureSignalTests(TestCase):
         self.assertEqual(_figure({"figures": totals["figures"]}, "failures")["value"], "797 · HTTP_429")
         self.assertEqual(_figure({"figures": totals["figures"]}, "success")["lead"], "GitHub")
 
-    def test_beat_badge_shows_both_kinds_of_server_wait(self):
+    def test_beat_badge_names_the_cadence_source(self):
+        """A throttle streak or a paced continuation does not replace the cadence."""
         with connection.cursor() as cursor:
             cursor.execute("UPDATE collector_integration SET enabled = true WHERE integration_key = 'godaddy'")
             cursor.execute(
                 "INSERT INTO collector_state (integration_key, due_at) VALUES ('godaddy', %s)",
                 (self.now + timedelta(seconds=900),),
             )
-        for streak, reset, value, tone in (
-            (1, False, "900s", "warning"),
-            (0, True, "900s", "warning"),
-            (0, False, "300s", "info"),
-        ):
+        for streak, reset in ((1, False), (0, True), (0, False)):
             with self.subTest(streak=streak, reset=reset), connection.cursor() as cursor:
                 cursor.execute("""
                     UPDATE collector_state SET throttle_streak = %s, paced_continuation = %s
@@ -521,7 +518,16 @@ class CaptureSignalTests(TestCase):
                 """, (streak, reset))
                 with patch("apps.commondata.capture_health.utcnow", return_value=self.now):
                     row = next(item for item in list_capture_health() if item["key"] == "godaddy")
-                self.assertIn(_badge("beat", "Beat", value, tone), row["badges"])
+                self.assertIn(_badge("beat", "Beat", "300s (auto)", "info"), row["badges"])
+        with connection.cursor() as cursor:
+            cursor.execute("""
+                UPDATE collector_integration
+                SET cadence_mode = 'manual', cadence_seconds = 900
+                WHERE integration_key = 'godaddy'
+            """)
+        with patch("apps.commondata.capture_health.utcnow", return_value=self.now):
+            row = next(item for item in list_capture_health() if item["key"] == "godaddy")
+        self.assertIn(_badge("beat", "Beat", "900s (manual)", "warning"), row["badges"])
 
     def test_badges_present_api_mode_and_the_live_ratio(self):
         with connection.cursor() as cursor:
@@ -545,7 +551,7 @@ class CaptureSignalTests(TestCase):
         quickbooks = next(item for item in list_capture_health() if item["key"] == "quickbooks")
         godaddy = next(item for item in list_capture_health() if item["key"] == "godaddy")
         square = next(item for item in list_capture_health() if item["key"] == "square")
-        beat = _badge("beat", "Beat", "300s", "info")
+        beat = _badge("beat", "Beat", "300s (auto)", "info")
         self.assertEqual(github["badges"], [
             _badge("api", "API", "Broken", "negative"),
             _badge("mode", "Mode", "On", "positive"),
@@ -683,7 +689,7 @@ class CaptureSignalTests(TestCase):
         with transaction.atomic(), connection.cursor() as cursor:
             cursor.execute("""
                 UPDATE collector_integration
-                SET cadence_seconds = 900, aligned_beat_seconds = 300, cadence_mode = 'auto'
+                SET cadence_seconds = 900, aligned_beat_seconds = 300, cadence_mode = 'manual'
                 WHERE integration_key = 'proxmox'
             """)
             cursor.execute("""
@@ -744,7 +750,7 @@ class CaptureSignalTests(TestCase):
         with transaction.atomic(), connection.cursor() as cursor:
             cursor.execute("""
                 UPDATE collector_integration
-                SET cadence_seconds = 900, aligned_beat_seconds = 300, cadence_mode = 'auto'
+                SET cadence_seconds = 900, aligned_beat_seconds = 300, cadence_mode = 'manual'
                 WHERE integration_key = 'proxmox'
             """)
             rebase_ordinary_deadlines(cursor, only_key="proxmox", moment=start + timedelta(seconds=310))
@@ -792,7 +798,7 @@ class CaptureSignalTests(TestCase):
         with transaction.atomic(), connection.cursor() as cursor:
             cursor.execute("""
                 UPDATE collector_integration
-                SET cadence_seconds = 900, aligned_beat_seconds = 300, cadence_mode = 'auto'
+                SET cadence_seconds = 900, aligned_beat_seconds = 300, cadence_mode = 'manual'
                 WHERE integration_key = 'proxmox'
             """)
             rebase_ordinary_deadlines(cursor, only_key="proxmox", moment=start + timedelta(seconds=200))
@@ -815,11 +821,11 @@ class CaptureSignalTests(TestCase):
         self.assertEqual(self._skipped("proxmox")[0], 2)
 
     def test_a_settlement_after_the_close_does_not_govern_the_boundary(self):
-        """A Retry-After written when the poll finishes does not cover the boundary it started before.
+        """A 429 that settles after the close does not start a second clock.
 
-        The manual poll starts before B and settles after B+5. Its fire mark
-        is off the beat, so the mark does not suppress B. The wait takes effect
-        at settlement, and the next beat is the one it skips.
+        The manual poll starts before B and settles after B+5. The next due is
+        one pin later. Neither boundary is a skip, because the pin is shorter
+        than the beat.
         """
         start = self.now
         boundary = start + timedelta(seconds=300)
@@ -853,29 +859,28 @@ class CaptureSignalTests(TestCase):
             cursor.execute("""
                 SELECT effective_at, server_wait
                 FROM collector_schedule_revision
-                WHERE integration_key = 'square' AND server_wait
+                WHERE integration_key = 'square'
                 ORDER BY effective_at DESC, id DESC
                 LIMIT 1
             """)
             effective, waiting = cursor.fetchone()
-        self.assertEqual(streak, 1)
-        self.assertGreaterEqual(due, boundary + timedelta(seconds=300))
-        self.assertEqual(waiting, True)
+        self.assertEqual(streak, 0)
+        self.assertEqual(due, began + timedelta(seconds=60))
+        self.assertEqual(waiting, False)
         self.assertEqual(effective, settled)
         self.assertGreater(effective, boundary + timedelta(seconds=5))
 
         self._wake(start + timedelta(seconds=360))
         self.assertEqual(self._skipped("square"), (0, boundary))
         self._wake(start + timedelta(seconds=660))
-        self.assertEqual(self._skipped("square"), (2, boundary + timedelta(seconds=300)))
+        self.assertEqual(self._skipped("square"), (0, boundary + timedelta(seconds=300)))
 
     def test_a_wait_written_after_the_close_does_not_govern_the_boundary(self):
         """Poll return and the schedule write sit on opposite sides of the close.
 
-        The manual poll returns a Retry-After just before B+5. Settlement then
-        takes the clock lock, the same lock a configuration save holds, and the
-        wait is visible only once that lock is held. The revision is stamped at
-        the write. Boundary B gets no skip credit. The following beat does.
+        The manual poll returns a 429 just before B+5. Settlement then takes
+        the clock lock, and the revision is stamped at the write. The next due
+        is one pin later. A pin shorter than the beat skips neither boundary.
         """
         start = self.now
         boundary = start + timedelta(seconds=300)
@@ -931,14 +936,14 @@ class CaptureSignalTests(TestCase):
             cursor.execute("""
                 SELECT effective_at, server_wait
                 FROM collector_schedule_revision
-                WHERE integration_key = 'square' AND server_wait
+                WHERE integration_key = 'square'
                 ORDER BY effective_at DESC, id DESC
                 LIMIT 1
             """)
             effective, waiting = cursor.fetchone()
-        self.assertEqual(streak, 1)
-        self.assertGreaterEqual(due, boundary + timedelta(seconds=300))
-        self.assertEqual(waiting, True)
+        self.assertEqual(streak, 0)
+        self.assertEqual(due, began + timedelta(seconds=60))
+        self.assertEqual(waiting, False)
         self.assertEqual(finished_at, returned)
         self.assertLess(finished_at, boundary + timedelta(seconds=5))
         self.assertEqual(effective, settled)
@@ -947,7 +952,7 @@ class CaptureSignalTests(TestCase):
         self._wake(start + timedelta(seconds=360))
         self.assertEqual(self._skipped("square"), (0, boundary))
         self._wake(start + timedelta(seconds=660))
-        self.assertEqual(self._skipped("square"), (2, boundary + timedelta(seconds=300)))
+        self.assertEqual(self._skipped("square"), (0, boundary + timedelta(seconds=300)))
 
     def test_a_refresh_after_retention_drops_skip_credits_with_the_interval(self):
         """Retention drops an interval's facts and its skip credits together.
@@ -971,7 +976,7 @@ class CaptureSignalTests(TestCase):
         with transaction.atomic(), connection.cursor() as cursor:
             cursor.execute("""
                 UPDATE collector_integration
-                SET cadence_seconds = 900, aligned_beat_seconds = 300, cadence_mode = 'auto'
+                SET cadence_seconds = 900, aligned_beat_seconds = 300, cadence_mode = 'manual'
                 WHERE integration_key = 'proxmox'
             """)
             cursor.execute("""
@@ -1039,7 +1044,7 @@ class CaptureSignalTests(TestCase):
         with transaction.atomic(), connection.cursor() as cursor:
             cursor.execute("""
                 UPDATE collector_integration
-                SET cadence_seconds = 900, aligned_beat_seconds = 300, cadence_mode = 'auto'
+                SET cadence_seconds = 900, aligned_beat_seconds = 300, cadence_mode = 'manual'
                 WHERE integration_key = %s
             """, [key])
             cursor.execute("""
@@ -1132,13 +1137,11 @@ class CaptureSignalTests(TestCase):
         self.assertEqual(self._window(key), (2, 1, 0))
         self.assertEqual(self._compression(key), expected[0][0])
 
-    def test_a_pinned_server_wait_counts_the_blocked_beat(self):
-        """A manual pin at one beat is not a skip. The same pin under a server wait is.
+    def test_a_manual_cadence_longer_than_the_beat_is_the_skip(self):
+        """A manual pin at or under one beat is not a skip, with or without a server wait.
 
-        The deadline sits two beats past the boundary and the last poll is one
-        beat before it. Without a throttle streak or a paced continuation the
-        keeper still owes that poll. With either flag the wait blocked it.
-        A 90-second pin under a throttle streak is that same skip.
+        A manual cadence longer than the beat leaves the closed boundary unpolled.
+        A throttle streak or a paced continuation does not.
         """
         start = self.now
         boundary = start + timedelta(seconds=300)
@@ -1164,16 +1167,17 @@ class CaptureSignalTests(TestCase):
             return self._skipped("square")
 
         self.assertEqual(run(streak=0, paced=False), (0, boundary))
-        self.assertEqual(run(streak=1, paced=False), (2, boundary))
-        self.assertEqual(run(streak=0, paced=True), (2, boundary))
-        self.assertEqual(run(cadence=90, streak=1, paced=False), (2, boundary))
+        self.assertEqual(run(streak=1, paced=False), (0, boundary))
+        self.assertEqual(run(streak=0, paced=True), (0, boundary))
+        self.assertEqual(run(cadence=90, streak=1, paced=False), (0, boundary))
+        self.assertEqual(run(cadence=900, streak=0, paced=False), (2, boundary))
 
-    def test_a_server_wait_counts_beats_as_they_close_and_keeps_them(self):
+    def test_a_manual_cadence_counts_beats_as_they_close_and_keeps_them(self):
         start = self.now
         self._stage_current("godaddy", "a", start)
         self._stage_current("godaddy", "b", start)
         self._arm(
-            "godaddy", cadence=300, mode="auto", due=start + timedelta(seconds=900),
+            "godaddy", cadence=900, mode="manual", due=start + timedelta(seconds=900),
             last=start, anchor=None, streak=1,
         )
         refresh_capture_stats(connection, start)
@@ -1181,7 +1185,7 @@ class CaptureSignalTests(TestCase):
         with patch("apps.commondata.capture_health.utcnow", return_value=start + timedelta(seconds=60)):
             self.assertEqual(self._compression("godaddy"), "1:1")
             row = next(item for item in list_capture_health() if item["key"] == "godaddy")
-        self.assertIn(_badge("beat", "Beat", "840s", "warning"), row["badges"])
+        self.assertIn(_badge("beat", "Beat", "900s (manual)", "warning"), row["badges"])
         self.assertEqual(self._skipped("godaddy")[0], 0)
 
         self._wake(start + timedelta(seconds=360))
@@ -1525,7 +1529,11 @@ class DatasetCoverageTests(TestCase):
     def test_tuned_cadence_has_an_exact_two_interval_freshness_window(self):
         self._stage("github", self._records(github.DATASETS))
         with connection.cursor() as cursor:
-            cursor.execute("UPDATE collector_integration SET cadence_seconds = 1200 WHERE integration_key = 'github'")
+            cursor.execute("""
+                UPDATE collector_integration
+                SET cadence_mode = 'manual', cadence_seconds = 1200
+                WHERE integration_key = 'github'
+            """)
         with patch("apps.commondata.capture_health.utcnow", return_value=self.now + timedelta(seconds=2400)):
             self.assertEqual(_github()["badges"][0]["value"], "Connected")
         with patch("apps.commondata.capture_health.utcnow", return_value=self.now + timedelta(seconds=2401)):
@@ -1553,12 +1561,12 @@ class DatasetCoverageTests(TestCase):
             cursor.execute("SELECT due_at FROM collector_state WHERE integration_key = 'github'")
             self.assertEqual(cursor.fetchone()[0], following)
 
-        for elapsed in (306, 450, 599, 600, 661, 1260):
+        for elapsed in (306, 450, 599, 600, 660):
             with self.subTest(elapsed=elapsed), patch(
                 "apps.commondata.capture_health.utcnow", return_value=start + timedelta(seconds=elapsed),
             ):
                 self.assertEqual(_github()["badges"][0]["value"], "Connected")
-        with patch("apps.commondata.capture_health.utcnow", return_value=start + timedelta(seconds=1261)):
+        with patch("apps.commondata.capture_health.utcnow", return_value=start + timedelta(seconds=661)):
             self.assertEqual(_github()["badges"][0]["value"], "Broken")
 
     def test_a_healthy_poll_stays_connected_across_the_minute_wake_and_breaks_when_a_cycle_is_missed(self):

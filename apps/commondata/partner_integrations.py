@@ -13,7 +13,9 @@ from apps.access import services as access
 from apps.commondata.capture_health import dataset_health
 from apps.commondata.collector import vault
 from apps.commondata.collector.errors import PollError
-from apps.commondata.collector.heartbeat import MAX_AUTO_SECONDS, beat_badge, effective_cadence, read_beat, require_seconds, wait_seconds
+from apps.commondata.collector.heartbeat import (
+    MAX_AUTO_SECONDS, MAX_SECONDS, beat_badge, effective_cadence, read_beat, require_seconds,
+)
 from apps.commondata.collector.pollers.analytics import parse_service_account
 from apps.commondata.collector.pollers.cpanel import normalize_host
 from apps.commondata.collector.pollers.qbo_auth import expires_at, validate
@@ -59,7 +61,7 @@ def _rows(cursor, tenant):
         SELECT i.integration_key, i.enabled, i.department_code, i.credential_env, i.settings,
                i.target_scope, i.cadence_seconds, i.cadence_mode, i.aligned_beat_seconds,
                i.model_override, i.tuned_model, i.tune_state, i.tuned_at,
-               i.tune_due_at, i.bakeoff, COALESCE(s.throttle_streak > 0 OR s.paced_continuation, false), s.due_at
+               i.tune_due_at, i.bakeoff
         FROM public.collector_integration i
         JOIN public.tenancy_orgnode n ON n.id = i.org_node_id
         LEFT JOIN public.collector_state s ON s.integration_key = i.integration_key
@@ -109,40 +111,32 @@ def partner_catalog(*, actor, node, selected=None):
         departments = _departments(cursor, node.tenant)
         beat = read_beat(cursor)
         rows = []
-        now = timezone.now()
         for key, (credentials, fields, _) in CATALOG.items():
             (
                 enabled, department, declared, document, scope, cadence_seconds, cadence_mode, aligned_beat,
-                override, tuned, tune_state, tuned_at, _tune_due_at, bakeoff, server_wait, due_at,
+                override, tuned, tune_state, tuned_at, _tune_due_at, bakeoff,
             ) = current.get(key, (
-                False, None, credentials, settings_document(fields, {}), {}, 300, "auto", 300,
-                None, None, "never", None, None, None, False, None,
+                False, None, credentials, settings_document(fields, {}), {}, beat, "auto", beat,
+                None, None, "never", None, None, None,
             ))
             seconds = effective_cadence(cadence_mode, cadence_seconds, aligned_beat, beat)
             tune_state = tune_state or "never"
             resolved = resolve_model(override, tuned, default_model)
             bakeoff_document = _document(bakeoff) if bakeoff else None
-            # The keeper interval sizes freshness and the detail beat. The list
-            # prints the stored cadence. effective_cadence collapses to one beat
-            # when aligned_beat_seconds is at least that cadence, and a matching
-            # 900s keeper gap is then rejected as longer than one beat plus the
-            # beat. That is how a 900s/900s row still rendered 300s.
             if key in coverage:
-                api, _, _, keeper = coverage[key]
+                api, _, _, _keeper = coverage[key]
             else:
                 api = {"slug": "api", "label": "API", "value": API_UNKNOWN, "tone": "neutral"}
-                keeper = seconds
-            remaining = wait_seconds(due_at, now) if enabled and server_wait else 0
+            shown = seconds if key in current else None
             row = {
                 "key": key, "name": connection_label(key, NAMES.get(key, key.title()), document if key in current else None),
                 "enabled": enabled, "department": department,
                 "api": api,
                 "cadence_mode": cadence_mode, "cadence_seconds": int(cadence_seconds),
-                "beat": beat_badge(cadence_mode, keeper, remaining=remaining),
+                "cadence_note": _cadence_note(cadence_mode if key in current else "auto", seconds, beat),
+                "beat": beat_badge(cadence_mode if key in current else "auto", seconds),
                 "refresh_beat": beat,
-                "list_badge": cadence_status_badge(
-                    api, int(cadence_seconds) if key in current else None, cadence_mode, remaining=remaining,
-                ),
+                "list_badge": cadence_status_badge(api, shown, cadence_mode),
                 "model": selection_appearance(override, tuned, default_model, specs),
                 "model_id": resolved if resolved in known_models else "",
                 "tune_state": tune_state,
@@ -305,6 +299,20 @@ def set_system_beat(*, actor, tenant, seconds):
         if beat != read_beat(cursor):
             tenancy.save_setting(tenant, tenancy.SYSTEM_HEARTBEAT, str(beat), actor_id=actor.pk)
             rebase_ordinary_deadlines(cursor)
+
+
+def _cadence_note(mode, seconds, beat):
+    """What the editor says the staleness window becomes at this cadence."""
+    window = 2 * int(seconds)
+    ceiling_hours = (2 * MAX_SECONDS) // 3600
+    if mode == "manual":
+        lead = f"This cadence is manual ({int(seconds)} seconds)."
+    else:
+        lead = f"Empty follows the system heartbeat ({int(beat)} seconds)."
+    return (
+        f"{lead} Health marks the integration unhealthy after {window} seconds, twice that cadence. "
+        f"The ceiling is 24 hours, and that cadence is unhealthy after {ceiling_hours} hours."
+    )
 
 
 def _cadence_plan(data, beat, mode):

@@ -590,7 +590,7 @@ class BadgeWidthTests(SimpleTestCase):
         long = self.render(
             {"label": "API", "value": "Connected", "tone": "positive"}, neutral,
         )
-        for sample in ("Connected", "Partial", "Broken", "—", "864000s", *names):
+        for sample in ("Connected", "Partial", "Broken", "—", "86400s (manual)", *names):
             sizer = f'<span class="lv-badge-sizer" aria-hidden="true">{sample}</span>'
             self.assertIn(sizer, short)
             self.assertIn(sizer, long)
@@ -609,14 +609,14 @@ class BadgeWidthTests(SimpleTestCase):
         missing = cadence_status_badge(health, None, "manual")
         self.assertEqual(auto["tone"], "positive")
         self.assertEqual(manual["tone"], "positive")
-        self.assertEqual(auto["value"], "1800s")
-        self.assertEqual(manual["value"], "60s")
+        self.assertEqual(auto["value"], "1800s (auto)")
+        self.assertEqual(manual["value"], "60s (manual)")
         self.assertEqual(missing, {"slug": "cadence", "label": "API", "value": "—", "tone": "positive"})
-        widest = '<span class="lv-badge-sizer" aria-hidden="true">864000s</span>'
+        widest = '<span class="lv-badge-sizer" aria-hidden="true">86400s (manual)</span>'
         auto_html = self.render(auto)
         manual_html = self.render(manual)
         missing_html = self.render(missing)
-        self.assertIn('<span class="lv-badge-copy">1800s</span>', auto_html)
+        self.assertIn('<span class="lv-badge-copy">1800s (auto)</span>', auto_html)
         self.assertIn('data-cadence-mode="auto"', auto_html)
         self.assertIn('class="lv-badge lv-badge--positive"', auto_html)
         self.assertIn('data-cadence-mode="manual"', manual_html)
@@ -629,7 +629,7 @@ class BadgeWidthTests(SimpleTestCase):
             self.assertIn(reserved, manual_html)
             self.assertIn(reserved, missing_html)
         self.assertNotIn('<span class="lv-badge-copy">Connected</span>', auto_html)
-        self.assertIn('aria-label="API | 1800s"', auto_html)
+        self.assertIn('aria-label="API | 1800s (auto)"', auto_html)
         self.assertNotIn("data-cadence-mode", missing_html)
         self.assertNotIn("lv-badge-model", auto_html)
 
@@ -726,14 +726,13 @@ document.body.append(pre);
         self.assertEqual(measured["manual"]["label"], measured["ok"])
 
     def test_beat_segment_reserves_the_widest_seconds_text(self):
-        from apps.core.badges import BEAT_MAX_SECONDS, beat_value
+        from apps.core.badges import CADENCE_VALUE_SIZER
 
         html = self.render({"slug": "beat", "label": "Beat", "value": "300s", "tone": "info"})
         pinned = self.render({"label": "Beat", "value": "60s", "tone": "warning"})
-        widest = beat_value(BEAT_MAX_SECONDS)
+        widest = CADENCE_VALUE_SIZER
         sizer = f'<span class="lv-badge-sizer" aria-hidden="true">{widest}</span>'
-        self.assertEqual(widest, beat_value(10 * 24 * 3600))
-        self.assertEqual(widest, "864000s")
+        self.assertEqual(widest, "86400s (manual)")
         self.assertIn('<span class="lv-badge-copy">300s</span>', html)
         self.assertIn('<span class="lv-badge-copy">60s</span>', pinned)
         self.assertIn(sizer, html)
@@ -822,11 +821,11 @@ document.body.append(pre);
         self.assertGreater(start, 0, dump[-400:])
         payload = dump[start + len('<pre id="measure">'):dump.find("</pre>", start)]
         measured = json.loads(payload)
-        self.assertIn('<span class="lv-badge-copy">300s</span>', list_badge)
+        self.assertIn('<span class="lv-badge-copy">300s (auto)</span>', list_badge)
         self.assertIn('<span class="lv-badge-copy">Connected</span>', detail_badge)
         self.assertNotIn('<span class="lv-badge-copy">Connected</span>', list_badge)
         self.assertNotIn('<span class="lv-badge-copy">300s</span>', detail_badge)
-        self.assertIn('aria-label="API | 300s | Claude Sonnet 4.6"', list_badge)
+        self.assertIn('aria-label="API | 300s (auto) | Claude Sonnet 4.6"', list_badge)
         self.assertIn('aria-label="API | Connected | Claude Sonnet 4.6"', detail_badge)
         self.assertTrue(measured["detailInStack"])
         self.assertEqual(len(measured["listSegments"]), 3)

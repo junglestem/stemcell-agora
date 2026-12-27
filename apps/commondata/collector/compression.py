@@ -1,8 +1,8 @@
 """Skipped beats, counted when each boundary closes.
 
 The every-beat baseline is one full write per current record per beat. A beat
-the keeper did not poll, because cadence is above one beat or a server wait
-defers the poll, avoids that many full writes. The count is stored on the
+the keeper did not poll, because a manual cadence is longer than the beat,
+avoids that many full writes. The count is stored on the
 state row. A later cadence change or the end of the wait does not recompute it.
 
 The schedule that governs a boundary is the revision in effect when that
@@ -25,7 +25,7 @@ The first time a row is seen, the cursor starts at the last closed boundary
 and nothing is counted. A gap of more than one beat is time the worker was
 down: the cursor jumps, and those beats are not credited. A beat the keeper
 would have polled, including a late one-times poll, is not a skip. A manual
-pin at or under the beat is not a skip, unless a server wait blocks the poll.
+pin at or under the beat is not a skip. A server wait is not a skip.
 The record count is the current pointers at that close, so a later change
 does not rewrite it.
 """
@@ -189,12 +189,11 @@ def _account_one(connection, key, enabled, accounted, beat, closed):
 
 
 def _skipped(beat, boundary, mode, seconds, due, partials, last_mark, server_wait):
-    """A closed boundary the keeper left unpolled on purpose.
+    """A closed boundary left unpolled because a manual cadence is longer than the beat.
 
-    ``seconds`` is the effective cadence. ``server_wait`` is a throttle streak
-    or a paced continuation: the deadline is the server's, including on a
-    manual pin at or under one beat.
+    ``seconds`` is the effective cadence. A server wait does not create a standoff.
     """
+    del server_wait
     if partials:
         return False
     if last_mark is not None and abs((_aware(last_mark) - boundary).total_seconds()) <= TOLERANCE:
@@ -206,14 +205,7 @@ def _skipped(beat, boundary, mode, seconds, due, partials, last_mark, server_wai
     )
     if yes:
         return False
-    if seconds > beat:
-        return True
-    blocked = due_at is not None and due_at >= boundary + timedelta(seconds=beat)
-    if server_wait and blocked:
-        return True
-    if (mode or "auto") == "manual" or due_at is None:
-        return False
-    return blocked
+    return (mode or "auto") == "manual" and seconds > beat
 
 
 def _set_accounted(connection, key, closed):

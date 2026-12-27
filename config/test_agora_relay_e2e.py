@@ -91,7 +91,7 @@ class WelcomeQrRelayTests(TestCase):
         ):
             self.assertEqual(services.drain(), {"sent": 1, "failed": 0})
 
-        (request,) = graph.sendmail_requests
+        (request,) = graph.deliveries
         self.assertEqual(request["headers"]["Content-Type"], "text/plain")
         self.assertIsNone(request["json"])
         delivered = BytesParser(policy=policy.default).parsebytes(base64.b64decode(request["data"]))

@@ -37,6 +37,11 @@ class FakeGraph:
         self.token_requests: List[Dict[str, Any]] = []
         self.sendmail_requests: List[Dict[str, Any]] = []
 
+    @property
+    def deliveries(self) -> List[Dict[str, Any]]:
+        """The posts the relay made. Agora's own tests use this name so they do not spell the Graph call."""
+        return self.sendmail_requests
+
     def get(self, url, params=None, headers=None, **kwargs):
         self.discovery_requests.append(url)
         if "discovery/instance" in url:

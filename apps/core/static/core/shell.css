@@ -557,6 +557,12 @@ details[open] > summary > .shell-chevron svg { transform: rotate(180deg); }
   color: var(--text);
   font-size: var(--type-20);
   line-height: var(--leading-20);
+  text-decoration: none;
+}
+/* The page link hover is one element more specific than the shared glyph hover. A Back arrow used as a link keeps the glyph color. */
+.app-frame a.shell-dismiss:is(:hover, :active) {
+  color: var(--accent);
+  text-decoration: none;
 }
 .app-frame .shell-dismiss:not([data-policy-back], [data-shell-back]),
 .app-signed-in .abos-dropdown-close {

@@ -828,9 +828,26 @@ class IntakeHttpTests(TestCase):
         self.assertEqual((label, value, maximum), ("STEP 1 OF 6", "1", "6"))
         self.assertNotContains(listing, ">Delete<")
         self.assertContains(listing, "Client intakes")
+        self.assertFalse(html.fromstring(listing.content).xpath('//*[@data-shell-back or @data-policy-back]'))
+        self.assertEqual(
+            html.fromstring(listing.content).xpath('//*[contains(@class,"list-heading")]//a'),
+            [],
+        )
         detail = self.owner.get(f"/console/client-intakes/{record.id}/")
         self.assertContains(detail, "Partial Co")
         self.assertContains(detail, 'class="app-frame app-signed-in"')
+        [back] = html.fromstring(detail.content).xpath(
+            '//header[contains(@class,"list-heading")]/a[@data-shell-back]'
+        )
+        self.assertEqual(back.get("class"), "shell-dismiss")
+        self.assertEqual(back.get("aria-label"), "Back to Client intakes")
+        self.assertEqual(back.get("title"), "Back to Client intakes")
+        self.assertEqual(back.get("href"), "/console/client-intakes/")
+        self.assertEqual(
+            back.xpath("./svg/path/@d"),
+            ["m9 5-5 5 5 5M4 10h10a5 5 0 0 1 0 10h-2"],
+        )
+        self.assertEqual("".join(back.itertext()).strip(), "")
         status_row, label, value, maximum = _step_meter(detail.content, _STATUS_ROW)
         self.assertIn("Open", status_row.text_content())
         self.assertEqual((label, value, maximum), ("STEP 1 OF 6", "1", "6"))
@@ -858,6 +875,10 @@ class IntakeHttpTests(TestCase):
         self.assertContains(empty_detail, ">OPEN FORM<")
         archived = self.owner.post(f"/console/client-intakes/{record.id}/archive/", follow=True)
         self.assertContains(archived, "Archived")
+        [archived_back] = html.fromstring(archived.content).xpath(
+            '//header[contains(@class,"list-heading")]/a[@data-shell-back]'
+        )
+        self.assertEqual(archived_back.get("href"), "/console/client-intakes/?tab=archived")
         archived_row, label, value, maximum = _step_meter(archived.content, _STATUS_ROW)
         self.assertIn("Archived", archived_row.text_content())
         self.assertEqual((label, value, maximum), ("STEP 1 OF 6", "1", "6"))

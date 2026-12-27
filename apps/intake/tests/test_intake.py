@@ -1173,9 +1173,14 @@ class IntakeHttpTests(TestCase):
         )
         self.assertEqual(paint("contact")["integrations"], ("filled", False))
         question = Question.objects.create(integration=integration, position=0, prompt="", desired_response="")
-        self.assertEqual(paint("contact")["questions"], ("filled", False))
+        self.assertEqual(paint("contact")["questions"], ("upcoming", False))
+        question.prompt = "   "
+        question.desired_response = "A short list"
+        question.save(update_fields=["prompt", "desired_response"])
+        self.assertEqual(paint("contact")["questions"], ("upcoming", False))
         question.prompt = "Who bought books?"
         question.save(update_fields=["prompt"])
+        self.assertEqual(paint("contact")["questions"], ("filled", False))
         self.assertEqual(paint("contact")["workflows"][0], "upcoming")
         record.workflow_documents.create(name="runbook.txt", size_bytes=4, content=b"test", logo_mode="")
         self.assertEqual(paint("contact")["workflows"], ("filled", False))
@@ -1223,6 +1228,9 @@ class IntakeHttpTests(TestCase):
         _row, label, value, maximum = _step_meter(detail.content, _STATUS_ROW)
         self.assertEqual((label, value, maximum), ("STEP 2 OF 6", "4", "6"))
 
+        question.prompt = ""
+        question.save(update_fields=["prompt"])
+        self.assertEqual(paint("questions")["questions"], ("upcoming", True))
         question.delete()
         self.assertEqual(paint("questions")["questions"], ("upcoming", True))
         self.assertEqual(paint("questions")["integrations"][0], "filled")
@@ -1388,6 +1396,59 @@ class IntakeHttpTests(TestCase):
         self.assertEqual(classes[0], "intake-progress-segment is-filled is-current")
         [meter] = bar.xpath('.//progress[@aria-label="Wizard progress"]')
         self.assertEqual(meter.get("value"), "1")
+
+    def test_a_blank_question_does_not_fill_the_questions_segment(self):
+        record, _key = self.start()
+        picked = self.hx(record, "field", self.snapshot(
+            record, field="registry", registry_key="github", checked="1", wizard_step="integrations",
+        ), "intake-integrations")
+        self.assertEqual(picked.status_code, 200)
+        record.refresh_from_db()
+        integration = record.integrations.get(registry_key="github")
+
+        def questions_segment(content):
+            [bar] = _progress_bars(content)
+            self.assertEqual(bar.get("hx-swap-oob"), "outerHTML:.intake-progress")
+            nodes = bar.xpath('.//*[contains(@class, "intake-progress-segment")]')
+            [meter] = bar.xpath('.//progress[@aria-label="Wizard progress"]')
+            return nodes[3].get("class"), meter.get("value")
+
+        added = self.hx(record, "add", self.snapshot(
+            record, kind="question", integration=str(integration.id), wizard_step="questions",
+        ), "intake-questions")
+        self.assertEqual(added.status_code, 200)
+        self.assertNotIn("HX-Redirect", added.headers)
+        question = Question.objects.get(integration=integration)
+        self.assertEqual(question.prompt, "")
+        self.assertEqual(question.desired_response, "")
+        self.assertEqual(questions_segment(added.content), ("intake-progress-segment is-upcoming is-current", "1"))
+
+        record.refresh_from_db()
+        desired = self.hx(record, "field", self.snapshot(record, **{
+            "field": "desired_response", "question": str(question.id), "wizard_step": "questions",
+            f"q_{question.id}_desired": "A short list of names.",
+        }), "intake-status")
+        self.assertEqual(desired.status_code, 200)
+        self.assertEqual(questions_segment(desired.content), ("intake-progress-segment is-upcoming is-current", "1"))
+
+        record.refresh_from_db()
+        prompt = self.hx(record, "field", self.snapshot(record, **{
+            "field": "prompt", "question": str(question.id), "wizard_step": "questions",
+            f"q_{question.id}_prompt": "Who bought books?",
+        }), "intake-status")
+        self.assertEqual(prompt.status_code, 200)
+        self.assertEqual(questions_segment(prompt.content), ("intake-progress-segment is-filled is-current", "2"))
+
+        record.refresh_from_db()
+        cleared = self.hx(record, "field", self.snapshot(record, **{
+            "field": "prompt", "question": str(question.id), "wizard_step": "questions",
+            f"q_{question.id}_prompt": "   ",
+        }), "intake-status")
+        self.assertEqual(cleared.status_code, 200)
+        question.refresh_from_db()
+        self.assertEqual(question.prompt, "")
+        self.assertEqual(question.desired_response, "A short list of names.")
+        self.assertEqual(questions_segment(cleared.content), ("intake-progress-segment is-upcoming is-current", "1"))
 
     def test_wizard_navigation_and_consultation_use_saved_answers(self):
         record, _key = self.start()

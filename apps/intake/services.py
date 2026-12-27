@@ -484,10 +484,16 @@ def _step_done(record):
         "contact": all(getattr(record, field).strip() for field, _label in _CONTACT_FIELDS),
         "departments": record.departments.exists(),
         "integrations": record.integrations.exists(),
-        "questions": Question.objects.filter(integration__record_id=record.pk).exists(),
+        "questions": _question_prompt_saved(record),
         "workflows": record.workflow_documents.filter(logo_mode="").exists(),
         "consultation": record.consultation_start_at is not None,
     }
+
+
+def _question_prompt_saved(record) -> bool:
+    """Add Question inserts a blank row. Completion needs a nonblank prompt."""
+    prompts = Question.objects.filter(integration__record_id=record.pk).values_list("prompt", flat=True)
+    return any(prompt.strip() for prompt in prompts)
 
 
 def _progress(record, *, current):

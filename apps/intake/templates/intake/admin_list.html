@@ -40,7 +40,7 @@
           <td>{% if row.archived %}Archived{% else %}Open{% endif %}</td>
         </tr>
         {% empty %}
-        <tr><td colspan="6">
+        <tr><td class="empty-state-cell" colspan="6">
           {% if tab == "archived" %}
             {% include "core/empty_state.html" with icon="checklist" heading="No archived intakes" body="Archived intakes appear here." only %}
           {% else %}

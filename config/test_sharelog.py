@@ -61,15 +61,16 @@ class ShareLogTests(SimpleTestCase):
 
     def test_page_poll_and_failed_requests_omit_the_token(self):
         path = f"/s/{TOKEN}/"
-        # The poll is the same URL again (HTMX swaps the fragment every 30s). A miss is logged too.
+        # The page and its data poll are both logged. A miss is logged too.
         text = self._access(path)
-        text = self._access(path)
+        text = self._access(f"{path}data/")
         text = self._access(path, status="404")
         text = self._access(f"/s/{TOKEN}/?wait=1", status="500")
         text = self._access("/s/abc/", status="404")
         self.assertNotIn(TOKEN, text)
         self.assertNotIn("/s/abc/", text)
         self.assertIn('GET /s/[redacted]/ HTTP/1.1', text)
+        self.assertIn('GET /s/[redacted]/data/ HTTP/1.1', text)
         self.assertIn('GET /s/[redacted]/?wait=1 HTTP/1.1', text)
         health = self._access("/healthz")
         self.assertIn("GET /healthz HTTP/1.1", health)

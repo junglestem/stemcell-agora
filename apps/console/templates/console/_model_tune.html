@@ -2,7 +2,7 @@
   {% include "core/labeled_value_badge.html" with badge=row.api model=row.model badge_id="partner-api-badge" oob="outerHTML" only %}
 {% endif %}
 <section id="model-tune" class="stack"{% if row.tune_polling %}
-         hx-get="{% url 'console:partner_integration_detail' row.key %}"
+         hx-get="{% url 'console:partner_integration_tune' row.key %}"
          hx-trigger="every {{ row.refresh_beat }}s [!this.querySelector('abos-dropdown[open]') &amp;&amp; !(this.contains(document.activeElement) &amp;&amp; document.activeElement &amp;&amp; document.activeElement.closest('abos-dropdown')) &amp;&amp; (this.querySelector('option[selected]') ? this.querySelector('select').value === this.querySelector('option[selected]').value : true)]"
          hx-target="this"
          hx-swap="outerHTML"

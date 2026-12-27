@@ -3,6 +3,7 @@ from datetime import datetime, timedelta
 from django.contrib.auth.decorators import login_required
 from django.http import HttpResponse
 from django.shortcuts import redirect, render
+from django.urls import reverse
 from django.utils import timezone
 from django.views.decorators.cache import never_cache
 from django.views.decorators.http import require_POST, require_safe
@@ -105,10 +106,7 @@ def _event_table(request, panel, events):
     }, shown
 
 
-@never_cache
-@login_required
-@require_safe
-def events(request):
+def _events_context(request):
     tenant = tenancy.deployment_tenant()
     choice = request.GET.get("range") or "all"
     if choice not in {value for value, _label in RANGES}:
@@ -124,12 +122,27 @@ def events(request):
     for event, _, status in health_titles:
         event.title = f"{labels[event.subtitle]} is {status}"
     event_table, shown = _event_table(request, panel, panel.events)
-    event_table["refresh_url"] = request.get_full_path()
-    poll = request.headers.get("HX-Request") == "true"
-    return render(request, "notifications/_events_refresh.html" if poll else "notifications/events.html", {
-        "poll": poll,
+    query = request.GET.urlencode()
+    refresh = reverse("notifications:events_refresh")
+    event_table["refresh_url"] = f"{refresh}?{query}" if query else refresh
+    return {
         "permitted": panel.permitted, "subscribed": panel.subscribed, "events": shown, "event_table": event_table,
-    })
+    }
+
+
+@never_cache
+@login_required
+@require_safe
+def events(request):
+    return render(request, "notifications/events.html", {"poll": False, **_events_context(request)})
+
+
+@never_cache
+@login_required
+@require_safe
+def events_refresh(request):
+    """The event table and its counts. The page polls this; a navigation load stays on events."""
+    return render(request, "notifications/_events_refresh.html", {"poll": True, **_events_context(request)})
 
 
 @never_cache

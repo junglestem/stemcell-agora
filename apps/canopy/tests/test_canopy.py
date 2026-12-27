@@ -1216,6 +1216,8 @@ class ParityEditorTests(TestCase):
         listed = self.client.get("/monitor/telemetry/gateways/", HTTP_HOST=HOST)
         page = listed.content.decode()
         self.assertIn('id="registry-refresh"', page)
+        self.assertIn('hx-get="/monitor/telemetry/gateways/refresh/"', page)
+        self.assertNotIn('hx-get="/monitor/telemetry/gateways/"', page.split('id="registry-refresh"', 1)[1].split("</div>", 1)[0])
         self.assertIn(
             "every 30s [document.activeElement!==document.getElementById('registry-search') "
             "&amp;&amp; !document.getElementById('registry-results').contains(document.activeElement)]",
@@ -1224,7 +1226,7 @@ class ParityEditorTests(TestCase):
         self.assertIn('hx-include="#registry-search, #registry-results [name]:not([name=q])"', page)
         self.assertIn('hx-sync="#registry-results:drop"', page)
         fragment = self.client.get(
-            "/monitor/telemetry/gateways/", HTTP_HOST=HOST, HTTP_HX_REQUEST="true",
+            "/monitor/telemetry/gateways/refresh/", HTTP_HOST=HOST, HTTP_HX_REQUEST="true",
         )
         self.assertContains(fragment, "registry-table-state")
         self.assertContains(fragment, 'id="registry-table-page"')
@@ -1232,6 +1234,7 @@ class ParityEditorTests(TestCase):
         others = self.client.get("/monitor/telemetry/device-types/", HTTP_HOST=HOST)
         self.assertNotContains(others, "registry-table-state")
         self.assertContains(others, 'id="registry-refresh"')
+        self.assertContains(others, 'hx-get="/monitor/telemetry/device-types/refresh/"')
         self.assertContains(others, 'id="registry-table-page"')
         other_rows = self.client.get(
             "/monitor/telemetry/device-types/", HTTP_HOST=HOST, HTTP_HX_REQUEST="true",

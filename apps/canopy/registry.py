@@ -45,6 +45,12 @@ def list_url(section):
     return reverse("canopy_registry", args=[section])
 
 
+def results_url(section):
+    if section == "gateways":
+        return reverse("admin_gateways_refresh")
+    return reverse("canopy_registry_refresh", args=[section])
+
+
 def navigation():
     return [(title, list_url(section)) for section, (title, *_) in SECTIONS.items()]
 
@@ -130,7 +136,7 @@ def _query(request, **updates):
     return f"?{encoded}" if encoded else ""
 
 
-def page(request, section, pk=None, *, error=None):
+def page(request, section, pk=None, *, error=None, fragment=False):
     if not services.reachable(request.user, request):
         return render(request, "canopy/closed.html", status=403)
     if section not in SECTIONS:
@@ -139,7 +145,7 @@ def page(request, section, pk=None, *, error=None):
     records = load(request.user, request)
     context = {
         "canopy_navigation": True, "registry_navigation": navigation(),
-        "title": title, "list_url": list_url(section), "section": section,
+        "title": title, "list_url": list_url(section), "results_url": results_url(section), "section": section,
         "columns": [label for label, _ in columns], "error": error,
     }
     if pk is not None:
@@ -223,7 +229,7 @@ def page(request, section, pk=None, *, error=None):
         page_sizes=PAGE_SIZES if section == "gateways" else (),
         headers=headers, results=Paginator(rows, page_size).get_page(request.GET.get("page")),
     )
-    if request.headers.get("HX-Request") == "true" and error is None:
+    if fragment or (request.headers.get("HX-Request") == "true" and error is None):
         return render(request, "canopy/registry_results.html", context)
     context.update(add_template=f"canopy/add_{section}.html", **_choices(request, section))
     return render(request, "canopy/registry_list.html", context, status=400 if error else 200)
@@ -234,3 +240,10 @@ def page(request, section, pk=None, *, error=None):
 @vary_on_headers("HX-Request")
 def browse(request, section, pk=None):
     return page(request, section, pk)
+
+
+@login_required
+@require_safe
+def results(request, section):
+    """The registry rows. The list polls this; search and sort still address the list URL."""
+    return page(request, section, fragment=True)

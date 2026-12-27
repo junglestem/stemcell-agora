@@ -75,7 +75,10 @@ class LiveRefreshTests(ConsoleBase):
         self.assertIn('name="system_beat_seconds"', health)
 
     def test_health_and_partner_polls_leave_the_forms(self):
-        health = self.olive_c.get("/health/integration-health/", **HX)
+        health_page = self.html(self.olive_c, "/health/integration-health/")
+        self.assertIn('hx-get="/health/integration-health/refresh/"', health_page)
+        self.assertNotIn('hx-get="/health/integration-health/"', health_page)
+        health = self.olive_c.get("/health/integration-health/refresh/", **HX)
         body = health.content.decode()
         self.assertIn('id="capture-badges-github"', body)
         self.assertIn('id="capture-totals-body"', body)
@@ -86,7 +89,10 @@ class LiveRefreshTests(ConsoleBase):
         self.assertIn('id="system-beat-seconds"', body)
         self.assertIn(f'value="{system_beat_seconds()}"', body)
         self.assertIn('hx-swap-oob="outerHTML"', body)
-        partner = self.olive_c.get("/configure/partner-integrations/github/?refresh=status", **HX)
+        detail = self.html(self.olive_c, "/configure/partner-integrations/github/")
+        self.assertIn('hx-get="/configure/partner-integrations/github/status/"', detail)
+        self.assertNotIn("refresh=status", detail)
+        partner = self.olive_c.get("/configure/partner-integrations/github/status/", **HX)
         live = partner.content.decode()
         self.assertIn('id="partner-live-badges"', live)
         self.assertIn('id="partner-live-tune"', live)
@@ -97,18 +103,28 @@ class LiveRefreshTests(ConsoleBase):
 
     def test_event_streams_refresh_the_table_and_keep_their_controls(self):
         quiet = "[!this.contains(document.activeElement)]"
-        for path in ("/monitor/logs/audit/", "/monitor/logs/application-logs/"):
+        streams = {
+            "/monitor/logs/audit/": "/monitor/logs/audit/refresh/",
+            "/monitor/logs/application-logs/": "/monitor/logs/application-logs/refresh/",
+        }
+        for path, refresh in streams.items():
             page = self.html(self.olive_c, path)
             self.assertIn(f"every 30s {quiet}", page, path)
-            fragment = self.olive_c.get(path, **HX).content.decode()
+            self.assertIn(f'hx-get="{refresh}"', page, path)
+            self.assertNotIn(f'hx-get="{path}"', page, path)
+            full = self.olive_c.get(path, **HX).content.decode()
+            self.assertIn(f'hx-get="{refresh}"', full, path)
+            fragment = self.olive_c.get(refresh, **HX).content.decode()
             self.assertNotIn("hx-trigger", fragment, path)
             self.assertNotIn("<form", fragment, path)
         events = self.html(self.olive_c, "/health/business-events/")
         self.assertIn(f"every 30s {quiet}", events)
+        self.assertIn('hx-get="/health/business-events/refresh/"', events)
+        self.assertNotIn('hx-get="/health/business-events/"', events)
         self.assertIn('id="event-range"', events)
         self.assertIn('id="stat-live-values"', events)
         self.assertNotIn("hx-swap-oob", events)
-        refreshed = self.olive_c.get("/health/business-events/?range=today", **HX).content.decode()
+        refreshed = self.olive_c.get("/health/business-events/refresh/?range=today", **HX).content.decode()
         self.assertIn('hx-swap-oob="outerHTML"', refreshed)
         self.assertIn('id="stat-live-values"', refreshed)
         self.assertNotIn('id="event-range"', refreshed)
@@ -124,9 +140,33 @@ class LiveRefreshTests(ConsoleBase):
         self.assertIn("event.detail.shouldSwap = false", shell)
         cards = self.html(self.olive_c, "/configure/partner-integrations/")
         self.assertIn("[!this.contains(document.activeElement)]", cards)
-        fragment = self.olive_c.get("/configure/partner-integrations/", **HX).content.decode()
+        self.assertIn('hx-get="/configure/partner-integrations/refresh/"', cards)
+        self.assertNotIn('hx-get="/configure/partner-integrations/"', cards)
+        fragment = self.olive_c.get("/configure/partner-integrations/refresh/", **HX).content.decode()
         self.assertNotIn("hx-trigger", fragment)
         self.assertNotIn('id="shell-detail"', fragment)
+
+    def test_anonymous_fragment_poll_redirects_to_the_login_screen(self):
+        """#513's login layer covers these because they use the same sign-in gate as the page."""
+        from django.test import Client
+
+        anonymous = Client()
+        fragments = (
+            "/monitor/logs/audit/refresh/",
+            "/monitor/logs/application-logs/refresh/",
+            "/health/integration-health/refresh/",
+            "/configure/partner-integrations/refresh/",
+            "/configure/partner-integrations/github/status/",
+            "/configure/partner-integrations/github/tune/",
+            "/monitor/analytics/scope/",
+            "/health/business-events/refresh/",
+            "/monitor/telemetry/gateways/refresh/",
+        )
+        for path in fragments:
+            response = anonymous.get(path, **HX)
+            self.assertEqual(response.status_code, 302, path)
+            self.assertTrue(response["Location"].startswith("/login/"), response["Location"])
+            self.assertNotIn(b"Sign in", response.content)
 
 
 @skipUnless(find_spec("playwright") and which("google-chrome"), "Playwright and Chrome exercise the in-flight poll")

@@ -150,7 +150,7 @@ class PartnerIntegrationTests(TestCase):
         def shown():
             page = self.client.get(self.url)
             row = next(row for row in page.context["rows"] if row["key"] == "github")
-            fragment = self.client.get(self.url, HTTP_HX_REQUEST="true")
+            fragment = self.client.get(reverse("console:partner_integrations_refresh"), HTTP_HX_REQUEST="true")
             return row["list_badge"]["value"], fragment
 
         self.assertEqual(shown()[0], "300s")
@@ -640,7 +640,7 @@ class PartnerIntegrationTests(TestCase):
         self.assertNotContains(detail, "hx-swap-oob")
         self.assertNotContains(detail, "every 300s")
 
-        polling = self.client.get(self.detail("github"), HTTP_HX_REQUEST="true")
+        polling = self.client.get(reverse("console:partner_integration_tune", args=["github"]), HTTP_HX_REQUEST="true")
         self.assertEqual(polling.status_code, 200)
         self.assertContains(polling, 'id="tune-state">Tuning')
         self.assertContains(polling, 'hx-get="')
@@ -656,7 +656,7 @@ class PartnerIntegrationTests(TestCase):
             cursor.execute("""
                 UPDATE collector_integration SET bakeoff = %s WHERE integration_key = 'github'
             """, [Jsonb(pending)])
-        blocked = self.client.get(self.detail("github"), HTTP_HX_REQUEST="true")
+        blocked = self.client.get(reverse("console:partner_integration_tune", args=["github"]), HTTP_HX_REQUEST="true")
         self.assertContains(blocked, reason_text("composer_not_configured"))
         self.assertContains(blocked, 'id="tune-state">Tuning')
         self.assertContains(blocked, 'hx-trigger="every 45s')
@@ -670,7 +670,7 @@ class PartnerIntegrationTests(TestCase):
             cursor.execute("""
                 UPDATE collector_integration SET bakeoff = %s WHERE integration_key = 'github'
             """, [Jsonb(failed)])
-        crashed = self.client.get(self.detail("github"), HTTP_HX_REQUEST="true")
+        crashed = self.client.get(reverse("console:partner_integration_tune", args=["github"]), HTTP_HX_REQUEST="true")
         self.assertContains(crashed, reason_text("RuntimeError"))
         self.assertNotContains(crashed, "This tune has not run.")
         self.assertContains(crashed, 'id="tune-state">Tuning')
@@ -706,7 +706,7 @@ class PartnerIntegrationTests(TestCase):
                     tuned_at = %s, tune_due_at = NULL, bakeoff = %s
                 WHERE integration_key = 'github'
             """, ["anthropic/claude-sonnet-4.6", datetime(2026, 12, 24, 15, 4, tzinfo=timezone.utc), Jsonb(scored)])
-        settled = self.client.get(self.detail("github"), HTTP_HX_REQUEST="true")
+        settled = self.client.get(reverse("console:partner_integration_tune", args=["github"]), HTTP_HX_REQUEST="true")
         self.assertEqual(settled.status_code, 200)
         self.assertContains(settled, 'id="tune-state">Tuned')
         self.assertContains(settled, 'datetime="2026-12-24T15:04:00Z"')
@@ -724,7 +724,8 @@ class PartnerIntegrationTests(TestCase):
         self.assertContains(page, 'name="cadence_seconds"')
 
         self.client.force_login(self.operator)
-        self.assertEqual(self.client.get(self.detail("github"), HTTP_HX_REQUEST="true").status_code, 404)
+        self.assertEqual(self.client.get(reverse("console:partner_integration_tune", args=["github"]), HTTP_HX_REQUEST="true").status_code, 404)
+        self.assertEqual(self.client.get(reverse("console:partner_integration_status", args=["github"]), HTTP_HX_REQUEST="true").status_code, 404)
 
 
 @skipUnless(find_spec("playwright") and which("google-chrome"), "Playwright and Chrome render the tune line")

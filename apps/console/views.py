@@ -974,28 +974,52 @@ def pattern_delete(request):
 
 
 # --- logs -----------------------------------------------------------------------------------------------------------------------
+def _log_entries(request):
+    try:
+        return logs.recent(request.user, request.tenant)
+    except access.PolicyDenied:
+        raise Http404("Not found.")
+
+
 @tenant_scope
 @require_safe
 def logs_view(request):
     """The admin logs: read-only, the last 48 hours (the in-system log keeps 12 months, the view shows recent activity). No write
     route exists; a POST is a 405."""
-    try:
-        entries = logs.recent(request.user, request.tenant)
-    except access.PolicyDenied:
-        raise Http404("Not found.")
-    return render(request, "console/_logs_data.html" if request.headers.get("HX-Request") == "true" else "console/logs.html", base_context(request, entries=entries, hours=logs.VIEW_HOURS))
+    return render(request, "console/logs.html", base_context(request, entries=_log_entries(request), hours=logs.VIEW_HOURS))
+
+
+@tenant_scope
+@require_safe
+def logs_refresh(request):
+    """The workflow-event table. The page polls this; a navigation load stays on logs_view."""
+    return render(request, "console/_logs_data.html", base_context(request, entries=_log_entries(request), hours=logs.VIEW_HOURS))
 
 
 # --- audit ----------------------------------------------------------------------------------------------------------------------
-@tenant_scope
-def tenant_audit(request):
+def _audit_entries(request):
     try:
         entries = access.audit_entries(request.user, request.tenant)
         entries += logs.capture_audit_entries(request.user, request.tenant)
-        entries = sorted(entries, key=lambda entry: entry.at, reverse=True)[:100]
     except access.PolicyDenied:
         raise Http404("Not found.")
-    return render(request, "console/_audit_data.html" if request.headers.get("HX-Request") == "true" else "console/audit.html", base_context(request, entries=entries, scope_title=f"User events: {request.tenant.name}"))
+    return sorted(entries, key=lambda entry: entry.at, reverse=True)[:100]
+
+
+def _audit_context(request):
+    return base_context(request, entries=_audit_entries(request), scope_title=f"User events: {request.tenant.name}")
+
+
+@tenant_scope
+def tenant_audit(request):
+    return render(request, "console/audit.html", _audit_context(request))
+
+
+@tenant_scope
+@require_safe
+def tenant_audit_refresh(request):
+    """The user-event table. The page polls this; a navigation load stays on tenant_audit."""
+    return render(request, "console/_audit_data.html", _audit_context(request))
 
 
 # --- runbooks -------------------------------------------------------------------------------------------------------------------
@@ -1092,16 +1116,25 @@ def integration_health(request):
             })
     rows = _health_rows()
     totals = capture_totals(rows)
-    if request.method == "GET" and htmx:
-        return render(request, "console/_health_live.html", {
-            "rows": rows, "totals": totals, "poll": True, "can_set_beat": can_set_beat,
-            "beat_seconds": system_beat() if can_set_beat else None,
-        })
     return render(request, "console/integration_health.html", {
         "rows": rows, "totals": totals, "refresh_beat": system_beat_seconds(), "error": error, "error_key": error_key,
         "note": CAPTURE_MODE_NOTE, "can_set_beat": can_set_beat, "beat_error": beat_error,
         "beat_seconds": system_beat() if can_set_beat else None,
     }, status=status)
+
+
+@login_required
+@never_cache
+@require_safe
+def integration_health_refresh(request):
+    """Badges, figures, and the summary card. The page polls this; navigation stays on integration_health."""
+    _health_operator(request)
+    can_set_beat = _is_tenant_owner(request)
+    rows = _health_rows()
+    return render(request, "console/_health_live.html", {
+        "rows": rows, "totals": capture_totals(rows), "poll": True, "can_set_beat": can_set_beat,
+        "beat_seconds": system_beat() if can_set_beat else None,
+    })
 
 
 @login_required
@@ -1129,20 +1162,40 @@ def composer_models(request):
     return render(request, "console/composer_models.html", {**page, "error": error}, status=400 if error else 200)
 
 
+def _partner_owner(request):
+    if not open_tenant(request) or not access.is_owner(request.user, request.tenant):
+        raise Http404("Not found.")
+
+
+def _partner_rows(request):
+    rows, _departments = partner_catalog(actor=request.user, node=request.root)
+    rows = sorted(rows, key=lambda row: row["name"].casefold())
+    for row in rows:
+        row["mark"] = integration_mark(row["key"])
+    return rows
+
+
+def _partner_card_context(request):
+    rows = _partner_rows(request)
+    manual_pins = sum(row["cadence_mode"] == "manual" for row in rows)
+    return {"rows": rows, "manual_pins": manual_pins, "refresh_beat": system_beat_seconds()}
+
+
 @login_required
 @never_cache
 @require_safe
 def partner_integrations(request):
-    if not open_tenant(request) or not access.is_owner(request.user, request.tenant):
-        raise Http404("Not found.")
-    rows, _ = partner_catalog(actor=request.user, node=request.root)
-    rows = sorted(rows, key=lambda row: row["name"].casefold())
-    for row in rows:
-        row["mark"] = integration_mark(row["key"])
-    htmx = request.headers.get("HX-Request") == "true"
-    template = "console/partner_integration_cards.html" if htmx else "console/partner_integrations.html"
-    manual_pins = sum(row["cadence_mode"] == "manual" for row in rows)
-    return render(request, template, {"rows": rows, "manual_pins": manual_pins, "refresh_beat": system_beat_seconds()})
+    _partner_owner(request)
+    return render(request, "console/partner_integrations.html", _partner_card_context(request))
+
+
+@login_required
+@never_cache
+@require_safe
+def partner_integrations_refresh(request):
+    """The integration cards. The page polls this; a navigation load stays on partner_integrations."""
+    _partner_owner(request)
+    return render(request, "console/partner_integration_cards.html", _partner_card_context(request))
 
 
 @login_required
@@ -1152,8 +1205,7 @@ def partner_integrations(request):
 @sensitive_variables()
 @require_http_methods(["GET", "POST"])
 def partner_integration_detail(request, key):
-    if not open_tenant(request) or not access.is_owner(request.user, request.tenant):
-        raise Http404("Not found.")
+    _partner_owner(request)
     htmx = is_htmx(request)
     error = ""
     action = request.POST.get("action") if request.method == "POST" else ""
@@ -1175,19 +1227,8 @@ def partner_integration_detail(request, key):
                 return redirect("console:partner_integration_detail", key=key)
             else:
                 return redirect("console:partner_integrations")
-    status_poll = request.method == "GET" and request.GET.get("refresh") == "status" and htmx
-    tune_fragment = htmx and not status_poll and (request.method == "GET" or action == "auto_tune")
-    rows, departments = partner_catalog(
-        actor=request.user, node=request.root, selected=None if tune_fragment else key,
-    )
-    row = next((row for row in rows if row["key"] == key), None)
-    if row is None:
-        raise Http404("Not found.")
-    if status_poll:
-        return render(request, "console/_partner_live.html", {
-            "row": row, "departments": departments, "error": error,
-            "refresh_beat": system_beat_seconds(), "poll": True,
-        }, status=400 if error else 200)
+    tune_fragment = htmx and action == "auto_tune"
+    row, departments = _partner_detail(request, key, selected=None if tune_fragment else key)
     if tune_fragment:
         return render(request, "console/_model_tune.html", {
             "row": row, "tune_error": error, "oob_badge": True,
@@ -1195,6 +1236,37 @@ def partner_integration_detail(request, key):
     return render(request, "console/partner_integration_detail.html", {
         "row": row, "departments": departments, "error": error, "refresh_beat": system_beat_seconds(),
     }, status=400 if error else 200)
+
+
+def _partner_detail(request, key, *, selected):
+    rows, departments = partner_catalog(actor=request.user, node=request.root, selected=selected)
+    row = next((row for row in rows if row["key"] == key), None)
+    if row is None:
+        raise Http404("Not found.")
+    return row, departments
+
+
+@login_required
+@never_cache
+@require_safe
+def partner_integration_status(request, key):
+    """Live badges, tune state, and scores. The detail page polls this."""
+    _partner_owner(request)
+    row, departments = _partner_detail(request, key, selected=key)
+    return render(request, "console/_partner_live.html", {
+        "row": row, "departments": departments, "error": "",
+        "refresh_beat": system_beat_seconds(), "poll": True,
+    })
+
+
+@login_required
+@never_cache
+@require_safe
+def partner_integration_tune(request, key):
+    """The model-tune section while a tune is running. That section polls this."""
+    _partner_owner(request)
+    row, _departments = _partner_detail(request, key, selected=None)
+    return render(request, "console/_model_tune.html", {"row": row, "tune_error": "", "oob_badge": True})
 
 
 @login_required

@@ -5,7 +5,7 @@
 <h1>Workflow events</h1>
 {% blocktranslate asvar log_window %}Status changes, notifications, sign-offs and other system events, for troubleshooting and for auditing the business process. This view shows the last {{ hours }} hours, and the system keeps 12 months.{% endblocktranslate %}
 {% include "core/callout.html" with headline="Read-only" body=log_window only %}
-<div hx-get="{{ request.path }}" hx-trigger="every 30s [!this.contains(document.activeElement)]" hx-swap="innerHTML">
+<div hx-get="{% url 'console:logs_refresh' %}" hx-trigger="every 30s [!this.contains(document.activeElement)]" hx-swap="innerHTML">
   {% include "console/_logs_data.html" %}
 </div>
 {% endblock %}

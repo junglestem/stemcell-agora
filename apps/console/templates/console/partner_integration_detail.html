@@ -5,7 +5,7 @@
 {% block content %}
 <section id="partner-integration-detail" class="stack">
   <h1>{{ row.name }}</h1>
-  <div hidden hx-get="{{ request.path }}?refresh=status" hx-trigger="every {{ refresh_beat }}s" hx-swap="none"></div>
+  <div hidden hx-get="{% url 'console:partner_integration_status' row.key %}" hx-trigger="every {{ refresh_beat }}s" hx-swap="none"></div>
   {% include "console/_partner_badges_region.html" %}
   {% if error %}<p class="errorlist" role="alert">{{ error }}</p>{% endif %}
   {% if row.enabled %}

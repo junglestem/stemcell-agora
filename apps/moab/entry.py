@@ -134,10 +134,7 @@ def guide_viewer(request, *, overview=False):
     })
 
 
-@never_cache
-@require_entry
-@require_safe
-def index(request, panel="board", source=None):
+def _board(request, panel="board", source=None, *, refresh=False):
     scope = document_views.scope_for(request.user, enabled_integrations_only=True)
     offered = {item["key"]: item for item in integrations.available(scope)}
     if source is not None and (source not in INTEGRATION_NAMES or source not in scope.integration_keys):
@@ -183,12 +180,15 @@ def index(request, panel="board", source=None):
     if order:
         positions = {key: index for index, key in enumerate(order)}
         app_tiles.sort(key=lambda tile: positions.get(tile["key"], len(positions)))
-    if request.headers.get("HX-Request") == "true" and request.GET.get("refresh") == "scope":
-        return JsonResponse({
-            "pins": pins, "templates": dashboard_templates.library(request.user, scope),
+    # The poll stops before question history and the template audience. annotate writes
+    # rotation onto `library`; the previous poll returned a fresh, unannotated library.
+    if refresh:
+        return {
+            "pins": pins,
+            "templates": dashboard_templates.library(request.user, scope),
             "sources": {tile["key"]: {"state": tile["state"], "title": tile["title"]} for tile in app_tiles},
-        })
-    return render(request, "shell/board.html", {
+        }, None
+    page = {
         "refresh_beat": system_beat_seconds(),
         "board_title": names[source] if source else "Analytics",
         "board_panel": panel,
@@ -211,4 +211,22 @@ def index(request, panel="board", source=None):
         "history_limit": query_history.LIMIT,
         "selected_context": shown or [query_history.BASELINE],
         "composer": {"configured": composer_client.configured()},
-    })
+    }
+    return None, page
+
+
+@never_cache
+@require_entry
+@require_safe
+def index(request, panel="board", source=None):
+    _payload, page = _board(request, panel=panel, source=source)
+    return render(request, "shell/board.html", page)
+
+
+@never_cache
+@require_entry
+@require_safe
+def scope_refresh(request):
+    """Pins, templates, and source readiness. Every Analytics board polls this."""
+    payload, _page = _board(request, refresh=True)
+    return JsonResponse(payload)

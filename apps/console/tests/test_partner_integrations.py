@@ -150,7 +150,7 @@ class PartnerIntegrationTests(TestCase):
         def shown():
             page = self.client.get(self.url)
             row = next(row for row in page.context["rows"] if row["key"] == "github")
-            fragment = self.client.get(self.url, HTTP_HX_REQUEST="true")
+            fragment = self.client.get(reverse("console:partner_integrations_refresh"), HTTP_HX_REQUEST="true")
             return row["list_badge"]["value"], fragment
 
         self.assertEqual(shown()[0], "300s")
@@ -640,7 +640,7 @@ class PartnerIntegrationTests(TestCase):
         self.assertNotContains(detail, "hx-swap-oob")
         self.assertNotContains(detail, "every 300s")
 
-        polling = self.client.get(self.detail("github"), HTTP_HX_REQUEST="true")
+        polling = self.client.get(reverse("console:partner_integration_tune", args=["github"]), HTTP_HX_REQUEST="true")
         self.assertEqual(polling.status_code, 200)
         self.assertContains(polling, 'id="tune-state">Tuning')
         self.assertContains(polling, 'hx-get="')
@@ -656,7 +656,7 @@ class PartnerIntegrationTests(TestCase):
             cursor.execute("""
                 UPDATE collector_integration SET bakeoff = %s WHERE integration_key = 'github'
             """, [Jsonb(pending)])
-        blocked = self.client.get(self.detail("github"), HTTP_HX_REQUEST="true")
+        blocked = self.client.get(reverse("console:partner_integration_tune", args=["github"]), HTTP_HX_REQUEST="true")
         self.assertContains(blocked, reason_text("composer_not_configured"))
         self.assertContains(blocked, 'id="tune-state">Tuning')
         self.assertContains(blocked, 'hx-trigger="every 45s')
@@ -670,7 +670,7 @@ class PartnerIntegrationTests(TestCase):
             cursor.execute("""
                 UPDATE collector_integration SET bakeoff = %s WHERE integration_key = 'github'
             """, [Jsonb(failed)])
-        crashed = self.client.get(self.detail("github"), HTTP_HX_REQUEST="true")
+        crashed = self.client.get(reverse("console:partner_integration_tune", args=["github"]), HTTP_HX_REQUEST="true")
         self.assertContains(crashed, reason_text("RuntimeError"))
         self.assertNotContains(crashed, "This tune has not run.")
         self.assertContains(crashed, 'id="tune-state">Tuning')
@@ -706,7 +706,7 @@ class PartnerIntegrationTests(TestCase):
                     tuned_at = %s, tune_due_at = NULL, bakeoff = %s
                 WHERE integration_key = 'github'
             """, ["anthropic/claude-sonnet-4.6", datetime(2026, 12, 24, 15, 4, tzinfo=timezone.utc), Jsonb(scored)])
-        settled = self.client.get(self.detail("github"), HTTP_HX_REQUEST="true")
+        settled = self.client.get(reverse("console:partner_integration_tune", args=["github"]), HTTP_HX_REQUEST="true")
         self.assertEqual(settled.status_code, 200)
         self.assertContains(settled, 'id="tune-state">Tuned')
         self.assertContains(settled, 'datetime="2026-12-24T15:04:00Z"')
@@ -724,7 +724,8 @@ class PartnerIntegrationTests(TestCase):
         self.assertContains(page, 'name="cadence_seconds"')
 
         self.client.force_login(self.operator)
-        self.assertEqual(self.client.get(self.detail("github"), HTTP_HX_REQUEST="true").status_code, 404)
+        self.assertEqual(self.client.get(reverse("console:partner_integration_tune", args=["github"]), HTTP_HX_REQUEST="true").status_code, 404)
+        self.assertEqual(self.client.get(reverse("console:partner_integration_status", args=["github"]), HTTP_HX_REQUEST="true").status_code, 404)
 
 
 @skipUnless(find_spec("playwright") and which("google-chrome"), "Playwright and Chrome render the tune line")
@@ -993,5 +994,73 @@ class CadenceRefreshBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
                 self.assertGreaterEqual(page.evaluate("() => window.__cadenceSwaps"), 1)
                 expect(page.locator("#cadence-stay")).to_have_count(1)
                 expect(page.locator("#github .lv-badge")).to_have_attribute("aria-label", "API | 900s | —")
+            finally:
+                browser.close()
+
+
+@skipUnless(find_spec("playwright") and which("google-chrome"), "Playwright and Chrome render the slide-over refresh")
+@override_settings(ALLOWED_HOSTS=["localhost"], SESSION_COOKIE_SECURE=False, CSRF_COOKIE_SECURE=False)
+class SlideOverRefreshBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
+    """A saved sidecar refreshes the card grid from the fragment, not the page document."""
+
+    def test_saving_from_the_sidecar_refreshes_the_fragment(self):
+        import re
+        from urllib.parse import urlsplit
+
+        from playwright.sync_api import expect, sync_playwright
+
+        world = World()
+        call_command("seed_collector_config", org_node_id=world.acme_root.pk, stdout=StringIO(), verbosity=0)
+        with connection.cursor() as cursor:
+            cursor.execute("""
+                UPDATE collector_integration
+                SET enabled = true, department_tenant_id = %s, department_code = 'operations'
+                WHERE integration_key = 'github'
+            """, [world.acme.pk])
+        self.client.force_login(world.olive)
+        session = self.client.cookies[settings.SESSION_COOKIE_NAME]
+        page_path = reverse("console:partner_integrations")
+        refresh_path = reverse("console:partner_integrations_refresh")
+        hx_gets = []
+
+        with sync_playwright() as playwright:
+            browser = playwright.chromium.launch(
+                executable_path=which("google-chrome"), args=["--no-sandbox", "--disable-gpu"],
+            )
+            try:
+                context = browser.new_context()
+                context.add_cookies([{
+                    "name": session.key, "value": session.value, "url": self.live_server_url,
+                }])
+                page = context.new_page()
+                page.goto(self.live_server_url + page_path)
+                page.locator("#edit-github").click()
+                sidecar = page.locator("dialog.shell-detail")
+                expect(sidecar).to_be_visible()
+                expect(sidecar.locator('select[name="department"]')).to_have_value("operations")
+                page.on(
+                    "request",
+                    lambda request: hx_gets.append(urlsplit(request.url).path)
+                    if request.method == "GET" and request.headers.get("hx-request") == "true" else None,
+                )
+                sidecar.locator('input[name="cadence_seconds"]').fill("77")
+                with page.expect_response(lambda response: (
+                    response.request.method == "GET"
+                    and response.request.headers.get("hx-request") == "true"
+                    and urlsplit(response.request.url).path == refresh_path
+                )) as refreshed:
+                    sidecar.get_by_role("button", name="Save").click()
+                body = refreshed.value.text()
+                self.assertNotIn("<html", body.lower())
+                self.assertNotIn('id="shell-detail"', body)
+                self.assertIn('id="github"', body)
+                expect(sidecar).to_be_hidden()
+                grid = page.locator("#partner-integration-cards")
+                expect(grid.locator("#partner-integration-cards")).to_have_count(0)
+                expect(grid.locator("h1")).to_have_count(0)
+                expect(grid.locator("#shell-detail")).to_have_count(0)
+                expect(page.locator("#github .lv-badge")).to_have_attribute("aria-label", re.compile(r"77s"))
+                self.assertIn(refresh_path, hx_gets)
+                self.assertNotIn(page_path, hx_gets)
             finally:
                 browser.close()

@@ -6,8 +6,10 @@ from config.route_compat import legacy_path
 from . import document_views, entry, feedback_export, query_views, share_views, smart_board, template_views
 
 monitor_routes = [
+    path("s/<str:token>/data/", share_views.public_data, name="shared_pin_data"),
     path("s/<str:token>/", share_views.public, name="shared_pin"),
     path("monitor/pinned-views/pins/<int:pk>/share", entry.require_entry(share_views.manage), name="pin_share"),
+    path("monitor/analytics/scope/", entry.scope_refresh, name="scope_refresh"),
     path("monitor/analytics/", entry.index, name="index"),
     legacy_path("orient/boards/", "shell:index"),
     legacy_path("monitor/pinned-views/", "shell:index"),

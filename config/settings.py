@@ -148,6 +148,7 @@ TEMPLATES = [
             "context_processors": [
                 "django.template.context_processors.request",
                 "apps.core.context_processors.chrome",
+                "apps.core.context_processors.theme_lock",  # public intake stays on the anonymous mode
                 "apps.core.context_processors.instance",  # the stack's own name (the login screen shows it)
                 "apps.core.context_processors.favicon",
                 "apps.console.context_processors.logo_theme",

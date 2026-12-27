@@ -54,6 +54,21 @@ def _step_meter(content, xpath):
     return node, label, meter.get("value"), meter.get("max")
 
 
+def _progress_bars(content):
+    """Every shared progress root, including a multi-root HTMX fragment."""
+    text = content.decode() if isinstance(content, bytes) else content
+    found = []
+    for piece in html.fragments_fromstring(text):
+        if not isinstance(piece, html.HtmlElement):
+            continue
+        if "intake-progress" in (piece.get("class") or "").split():
+            found.append(piece)
+        found.extend(piece.xpath(
+            './/*[contains(concat(" ", normalize-space(@class), " "), " intake-progress ")]',
+        ))
+    return found
+
+
 _STATUS_CELL = "//table/tbody/tr[td[a]]/td[6]"
 _STATUS_ROW = (
     '//section[@aria-labelledby="intake-details"]'
@@ -1226,6 +1241,137 @@ class IntakeHttpTests(TestCase):
             self.assertEqual(rendered.count(b'class="intake-progress-segment is-filled"'), 6)
             self.assertNotIn(b"is-upcoming", rendered)
             self.assertNotIn(b"is-current", rendered)
+
+    def test_autosave_refreshes_the_progress_bar_without_navigation(self):
+        record, _key = self.start()
+        path = f"/client-intake/r/{record.token}/"
+        empty = (
+            "intake-progress-segment is-upcoming",
+            "intake-progress-segment is-upcoming is-current",
+            "intake-progress-segment is-upcoming",
+            "intake-progress-segment is-upcoming",
+            "intake-progress-segment is-upcoming",
+            "intake-progress-segment is-upcoming",
+        )
+        filled = (
+            "intake-progress-segment is-upcoming",
+            "intake-progress-segment is-filled is-current",
+            "intake-progress-segment is-upcoming",
+            "intake-progress-segment is-upcoming",
+            "intake-progress-segment is-upcoming",
+            "intake-progress-segment is-upcoming",
+        )
+
+        def bar_state(content):
+            [bar] = _progress_bars(content)
+            classes = tuple(
+                node.get("class") for node in bar.xpath('.//*[contains(@class, "intake-progress-segment")]')
+            )
+            [meter] = bar.xpath('.//progress[@aria-label="Wizard progress"]')
+            return bar, classes, meter.get("value"), meter.get("max")
+
+        untouched = self.client.get(path + "?step=departments")
+        bar, classes, value, maximum = bar_state(untouched.content)
+        self.assertIsNone(bar.get("hx-swap-oob"))
+        self.assertEqual(classes, empty)
+        self.assertEqual((value, maximum), ("0", "6"))
+        self.assertContains(untouched, "STEP 2 OF 6")
+        [box] = html.fromstring(untouched.content).xpath(
+            '(//fieldset[@id="intake-departments"]//input[@name="department"])[1]',
+        )
+        self.assertIsNone(box.get("checked"))
+        self.assertIn("Client Service", box.getparent().text_content())
+        code = box.get("value")
+
+        def toggle(checked):
+            record.refresh_from_db()
+            payload = {
+                "revision": record.revision,
+                "wizard_step": "departments",
+                "field": "department",
+                "department_code": code,
+                "checked": "1" if checked else "0",
+            }
+            if checked:
+                payload["department"] = [code]
+            return self.hx(record, "field", payload, "intake-status")
+
+        checked = toggle(True)
+        self.assertEqual(checked.status_code, 200)
+        self.assertNotIn("HX-Redirect", checked.headers)
+        bar, classes, value, maximum = bar_state(checked.content)
+        self.assertEqual(bar.get("hx-swap-oob"), "outerHTML:.intake-progress")
+        self.assertEqual(classes, filled)
+        self.assertEqual((value, maximum), ("1", "6"))
+        self.assertIn("STEP 2 OF 6", checked.content.decode())
+        record.refresh_from_db()
+        self.assertTrue(record.departments.filter(code=code).exists())
+
+        loaded = self.client.get(path + "?step=departments")
+        bar, classes, value, maximum = bar_state(loaded.content)
+        self.assertIsNone(bar.get("hx-swap-oob"))
+        self.assertEqual(classes, filled)
+        self.assertEqual((value, maximum), ("1", "6"))
+
+        cleared = toggle(False)
+        self.assertEqual(cleared.status_code, 200)
+        self.assertNotIn("HX-Redirect", cleared.headers)
+        bar, classes, value, maximum = bar_state(cleared.content)
+        self.assertEqual(bar.get("hx-swap-oob"), "outerHTML:.intake-progress")
+        self.assertEqual(classes, empty)
+        self.assertEqual((value, maximum), ("0", "6"))
+        self.assertIn("STEP 2 OF 6", cleared.content.decode())
+        record.refresh_from_db()
+        self.assertFalse(record.departments.filter(code=code).exists())
+
+        record.refresh_from_db()
+        added = self.hx(record, "add", {
+            "revision": record.revision,
+            "wizard_step": "departments",
+            "kind": "department",
+            "department_name": "Warehouse",
+        }, "intake-departments")
+        self.assertEqual(added.status_code, 200)
+        self.assertNotIn("HX-Redirect", added.headers)
+        bar, classes, value, maximum = bar_state(added.content)
+        self.assertEqual(bar.get("hx-swap-oob"), "outerHTML:.intake-progress")
+        self.assertEqual(classes, filled)
+        self.assertEqual((value, maximum), ("1", "6"))
+
+        listing = self.owner.get("/console/client-intakes/")
+        detail = self.owner.get(f"/console/client-intakes/{record.id}/")
+        for page in (listing, detail):
+            bars = _progress_bars(page.content)
+            self.assertTrue(bars)
+            for bar in bars:
+                self.assertIsNone(bar.get("hx-swap-oob"))
+                self.assertFalse(bar.xpath(".//a"))
+            self.assertNotContains(page, 'id="intake-progress"')
+
+    def test_contact_autosave_fills_its_segment_from_the_saved_row(self):
+        record, _key = self.start()
+        fields = (
+            ("organization_name", "Northwind"),
+            ("contact_name", "Ada"),
+            ("contact_email", "ada@example.com"),
+            ("contact_phone", "229-555-0148"),
+        )
+        response = None
+        for name, value in fields:
+            record.refresh_from_db()
+            response = self.hx(record, "field", {
+                "revision": record.revision, "wizard_step": "contact", "field": name, name: value,
+            }, "intake-status")
+            self.assertEqual(response.status_code, 200)
+            self.assertNotIn("HX-Redirect", response.headers)
+        [bar] = _progress_bars(response.content)
+        self.assertEqual(bar.get("hx-swap-oob"), "outerHTML:.intake-progress")
+        classes = [
+            node.get("class") for node in bar.xpath('.//*[contains(@class, "intake-progress-segment")]')
+        ]
+        self.assertEqual(classes[0], "intake-progress-segment is-filled is-current")
+        [meter] = bar.xpath('.//progress[@aria-label="Wizard progress"]')
+        self.assertEqual(meter.get("value"), "1")
 
     def test_wizard_navigation_and_consultation_use_saved_answers(self):
         record, _key = self.start()

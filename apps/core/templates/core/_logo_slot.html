@@ -1,0 +1,22 @@
+<div id="logo-slot-{{ slot.mode }}">
+  {% if error %}{% include "core/callout.html" with tone="negative" headline="Upload failed" body=error live="alert" only %}{% endif %}
+  <form method="post" class="stack" enctype="multipart/form-data"
+        action="{{ upload_url }}"
+        hx-post="{{ upload_url }}"
+        hx-encoding="multipart/form-data"
+        hx-target="{{ target }}" hx-swap="{{ swap }}" hx-trigger="change"
+        hx-sync="{{ sync }}" hx-disabled-elt="find input">{% csrf_token %}
+    <label>{{ slot.mode|title }}-mode logo <input type="file" name="file" accept="image/png,.png"></label>
+  </form>
+  {% if slot.url %}
+  <div class="company-logo-preview">
+    <img src="{{ slot.url }}" alt="{{ company_name }} {{ slot.mode }}-mode logo">
+    <form method="post" class="inline" action="{{ remove_url }}"
+          hx-post="{{ remove_url }}"
+          hx-target="{{ target }}" hx-swap="{{ swap }}"
+          hx-sync="{{ sync }}" hx-disabled-elt="find button">{% csrf_token %}
+      <button type="submit" aria-label="Remove {{ slot.mode }}-mode logo">Remove</button>
+    </form>
+  </div>
+  {% endif %}
+</div>

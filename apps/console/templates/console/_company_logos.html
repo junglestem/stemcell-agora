@@ -3,27 +3,9 @@
 {% if logo_advisory %}{% include "core/callout.html" with headline="Logo contrast" body=logo_advisory live="status" only %}{% endif %}
 <div class="stack">
   {% for slot in slots %}
-  <div id="logo-slot-{{ slot.mode }}">
-    <form method="post" class="stack" enctype="multipart/form-data"
-          action="{% url 'console:company_logo_slot' company.pk slot.mode %}"
-          hx-post="{% url 'console:company_logo_slot' company.pk slot.mode %}"
-          hx-encoding="multipart/form-data"
-          hx-target="#company-logos" hx-swap="innerHTML" hx-trigger="change"
-          hx-sync="#company-logos:queue all" hx-disabled-elt="find input">{% csrf_token %}
-      <label>{{ slot.mode|title }}-mode logo <input type="file" name="file" accept="image/png,.png"></label>
-    </form>
-    {% if slot.url %}
-    <div class="company-logo-preview">
-      <img src="{{ slot.url }}" alt="{{ company.name }} {{ slot.mode }}-mode logo">
-      <form method="post" class="inline" action="{% url 'console:company_logo_slot_remove' company.pk slot.mode %}"
-            hx-post="{% url 'console:company_logo_slot_remove' company.pk slot.mode %}"
-            hx-target="#company-logos" hx-swap="innerHTML"
-            hx-sync="#company-logos:queue all" hx-disabled-elt="find button">{% csrf_token %}
-        <button type="submit" aria-label="Remove {{ slot.mode }}-mode logo">Remove</button>
-      </form>
-    </div>
-    {% endif %}
-  </div>
+  {% url 'console:company_logo_slot' company.pk slot.mode as upload_url %}
+  {% url 'console:company_logo_slot_remove' company.pk slot.mode as remove_url %}
+  {% include "core/_logo_slot.html" with slot=slot upload_url=upload_url remove_url=remove_url company_name=company.name csrf_token=csrf_token target="#company-logos" swap="innerHTML" sync="#company-logos:queue all" only %}
   {% endfor %}
 </div>
 {% if refresh_theme %}<select id="tenant-theme" name="theme" hx-swap-oob="innerHTML:#tenant-theme">{% for choice in theme_choices %}<option value="{{ choice.id }}"{% if choice.selected %} selected{% endif %}>{{ choice.label }}</option>{% endfor %}</select>

@@ -99,6 +99,8 @@ def _respond(request, record, *, status=200, error="", notice="", focus="", post
             response = HttpResponse(headers={"HX-Redirect": url})
         return shield(response, noindex=True)
     context = services.screen(record, posted)
+    if step == "contact":
+        context["logo_slots"] = [_logo_slot(record, mode, pk) for mode, pk in services.logo_slots(record)]
     context.update(
         wizard_step=step, wizard_progress=services.wizard_progress(step),
         next_step=steps[index + 1] if index + 1 < len(steps) else "",
@@ -215,6 +217,64 @@ def form(request, token):
     if record is None:
         return unavailable(request)
     return _respond(request, record)
+
+
+def _logo_slot(record, mode, pk):
+    return {
+        "mode": mode,
+        "url": reverse("intake:logo_preview", args=[record.token, pk]) if pk else "",
+        "upload_url": reverse("intake:logo_upload", args=[record.token, mode]),
+        "remove_url": reverse("intake:logo_remove", args=[record.token, mode]),
+        "target": f"#logo-slot-{mode}",
+    }
+
+
+@require_GET
+def logo_preview(request, token, document_id):
+    record = services.open_record(token)
+    document = services.logo_document(record, document_id) if record else None
+    if document is None:
+        return unavailable(request)
+    response = HttpResponse(document.content, content_type="image/png")
+    response["X-Content-Type-Options"] = "nosniff"
+    return shield(response, noindex=True)
+
+
+@require_POST
+def logo_upload(request, token, mode):
+    return _update_logo(request, token, mode)
+
+
+@require_POST
+def logo_remove(request, token, mode):
+    return _update_logo(request, token, mode, remove=True)
+
+
+def _update_logo(request, token, mode, *, remove=False):
+    record = services.open_record(token)
+    if record is None or mode not in services.LOGO_MODES:
+        return unavailable(request)
+    error, status, retry_after = "", 200, None
+    try:
+        services.enforce("mutation-ip", client_ip(request), settings.INTAKE_MUTATION_MAX, settings.INTAKE_MUTATION_WINDOW)
+        services.enforce("mutation-record", str(record.pk), settings.INTAKE_RECORD_MAX, settings.INTAKE_MUTATION_WINDOW)
+        services.update_logo(record, mode, incoming=request.FILES.get("file"), remove=remove)
+    except services.IntakeError as exc:
+        if exc.status == 404:
+            return unavailable(request)
+        error, status, retry_after = exc.message, exc.status, exc.retry_after
+    if request.headers.get("HX-Request") == "true":
+        pk = dict(services.logo_slots(record))[mode]
+        response = render(request, "intake/_logo_slot.html", {
+            "slot": _logo_slot(record, mode, pk), "organization_name": record.organization_name, "logo_error": error,
+        }, status=status)
+    elif error:
+        response = _respond(request, record, error=error, status=status)
+    else:
+        response = SeeOther(services.resume_path(record.token))
+    if retry_after:
+        response["Retry-After"] = str(retry_after)
+    return shield(response, noindex=True)
 
 
 @require_POST

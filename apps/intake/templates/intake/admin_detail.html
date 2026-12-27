@@ -17,6 +17,7 @@
     <dl class="intake-metadata">
       <div><dt>Contact name</dt><dd>{{ record.contact_name|default:"Not provided" }}</dd></div>
       <div><dt>Contact email</dt><dd>{{ record.contact_email|default:"Not provided" }}</dd></div>
+      {% if record.company_website_url %}<div><dt>Company Website URL</dt><dd>{{ record.company_website_url }}</dd></div>{% endif %}
       <div><dt>Contact phone</dt><dd>{{ record.contact_phone|default:"Not provided" }}</dd></div>
       <div><dt>Status</dt><dd>{% if record.archived_at %}Archived{% else %}Open{% endif %}
         {% include "intake/_progress.html" %}

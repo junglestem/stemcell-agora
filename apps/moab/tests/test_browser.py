@@ -742,7 +742,7 @@ class ShellBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
             }"""))
             browser.close()
 
-    def test_dashboard_fits_the_pane_and_pages_instead_of_scrolling(self):
+    def test_chat_board_is_its_natural_height_and_fullscreen_still_pages(self):
         from playwright.sync_api import expect, sync_playwright
 
         from apps.moab.boards.models import Pin
@@ -756,7 +756,7 @@ class ShellBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
         )
         session = self.client.cookies[settings.SESSION_COOKIE_NAME]
 
-        def dashboard(rows):
+        def dashboard(rows, interpretation=False):
             names = ", ".join(f"row_{index}" for index in range(rows))
             lines = ["root = Dashboard([section])", f'section = Section("Sales", [{names}])']
             for index in range(rows):
@@ -766,7 +766,7 @@ class ShellBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
                     f'table_{index} = Table("sales", [name])',
                 ]
             lines.append('name = Column("name", "Name")')
-            return {
+            payload = {
                 "shape": "board",
                 "lang": "\n".join(lines),
                 "manifest": manifest_for(None, surface="integration"),
@@ -777,6 +777,15 @@ class ShellBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
                     "source": {"mode": "live", "state": "ok", "outcome": "matched"},
                 }},
             }
+            if interpretation:
+                payload["interpretation"] = {
+                    "integration": {"key": "websites", "display_name": "Websites"},
+                    "summary": "Website status, the slowest pages, and the detail table.",
+                    "queries": [{
+                        "entity": "sites", "select": ["name"], "where": [], "order_by": [],
+                    }],
+                }
+            return payload
 
         served = {"ask": {"board": {"title": "Earlier result"}}, "pin": dashboard(8)}
 
@@ -805,7 +814,7 @@ class ShellBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
             }""")
             self.assertEqual(page.locator(".board-stage").count(), 0)
 
-            # Smart Board on: one page fills a non-16:9 pane, and extra rows paginate.
+            # Smart Board on: a short chat board stays inside the results pane. It is not a 16:9 stage.
             page.locator("#clear-board").click()
             page.locator("#open-scope").click()
             page.locator("#smart-board").click()
@@ -824,37 +833,71 @@ class ShellBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
                 const boardBox = shown.getBoundingClientRect();
                 return {
                     scroll: region.scrollHeight - region.clientHeight,
+                    overflow: getComputedStyle(region).overflowY,
                     inside: boardBox.top >= regionBox.top - 1 && boardBox.bottom <= regionBox.bottom + 1,
                     wide: boardBox.width >= regionBox.width - 32,
                     aspect: boardBox.width / boardBox.height,
                 };
             }""")
             self.assertLessEqual(fit["scroll"], 1)
+            self.assertEqual(fit["overflow"], "auto")
             self.assertTrue(fit["inside"])
             self.assertTrue(fit["wide"])
             self.assertGreater(abs(fit["aspect"] - (16 / 9)), 0.25)
 
             page.locator("#clear-board").click()
-            served["ask"] = dashboard(8)
+            served["ask"] = dashboard(8, interpretation=True)
             question.fill("Many cards")
             question.press("Enter")
-            expect(board).to_have_attribute("data-pages", re.compile(r"^[2-9]"))
-            expect(page.get_by_role("navigation", name="Board pages")).to_be_visible()
+            expect(board).to_have_attribute("data-pages", "1")
+            expect(page.get_by_role("navigation", name="Board pages")).to_have_count(0)
             expect(page.get_by_role("heading", name="Card 0", exact=True)).to_be_visible()
-            expect(page.get_by_role("heading", name="Card 7", exact=True)).to_have_count(0)
-            self.assertLessEqual(page.evaluate("""() => {
+            correction = page.get_by_role("textbox", name="Correct this interpretation")
+            expect(correction).to_have_attribute("placeholder", "Not what you meant? Say what to change")
+            reached = page.evaluate("""() => {
                 const region = document.querySelector("#analytics-results");
-                return region.scrollHeight - region.clientHeight;
-            }"""), 1)
-            question.fill("draft")
-            question.press("ArrowRight")
-            expect(board).to_have_attribute("data-page", "1")
-            page.locator(".board-stage").focus()
-            page.keyboard.press("ArrowRight")
-            expect(board).to_have_attribute("data-page", "2")
-            question.focus()
-            page.get_by_role("button", name="Previous page").click()
-            expect(board).to_have_attribute("data-page", "1")
+                const card = [...document.querySelectorAll("h3")].find((node) => node.textContent === "Card 7")?.closest(".moab-b-card");
+                const fix = document.querySelector(".interp-fix");
+                if (!card || !fix) return { missing: true };
+                const clip = (node) => {
+                    for (let el = node.parentElement; el && el !== region; el = el.parentElement) {
+                        const style = getComputedStyle(el);
+                        if ((style.overflowY === "hidden" || style.overflowY === "clip") && el.scrollHeight > el.clientHeight + 1) return el.className || el.id;
+                    }
+                    return "";
+                };
+                region.scrollTop = 0;
+                const fixDelta = fix.getBoundingClientRect().top - region.getBoundingClientRect().top;
+                region.scrollTop += fixDelta;
+                const fixBox = fix.getBoundingClientRect();
+                const pane = region.getBoundingClientRect();
+                const fixSeen = fixBox.top >= pane.top - 1 && fixBox.bottom <= pane.bottom + 1;
+                card.scrollIntoView({ block: "center" });
+                const cardBox = card.getBoundingClientRect();
+                const after = region.getBoundingClientRect();
+                const cardInside = cardBox.height <= after.height + 1
+                    ? cardBox.top >= after.top - 1 && cardBox.bottom <= after.bottom + 1
+                    : cardBox.top < after.bottom && cardBox.bottom > after.top;
+                return {
+                    overflow: getComputedStyle(region).overflowY,
+                    taller: region.scrollHeight > region.clientHeight + 8,
+                    scrolled: region.scrollTop > 0,
+                    clip: clip(card),
+                    fixSeen,
+                    cardInside,
+                    cardTall: cardBox.height > 40,
+                };
+            }""")
+            self.assertFalse(reached.get("missing"), reached)
+            self.assertEqual(reached["overflow"], "auto")
+            self.assertTrue(reached["taller"], reached)
+            self.assertTrue(reached["scrolled"], reached)
+            self.assertEqual(reached["clip"], "", reached)
+            self.assertTrue(reached["fixSeen"], reached)
+            self.assertTrue(reached["cardInside"], reached)
+            self.assertTrue(reached["cardTall"], reached)
+            expect(page.get_by_role("heading", name="Card 7", exact=True)).to_be_visible()
+            expect(page.locator("#dock #question")).to_be_visible()
 
             page.get_by_role("button", name="Present full screen").click()
             page.wait_for_function("""() => {
@@ -867,8 +910,21 @@ class ShellBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
             }""")
             expect(page.get_by_role("cell", name="Ada", exact=True).first).to_be_in_viewport()
             expect(page.get_by_role("switch", name="Rotate pages")).to_have_count(0)
+            expect(board).to_have_attribute("data-pages", re.compile(r"^[2-9]"))
+            expect(page.get_by_role("navigation", name="Board pages")).to_be_visible()
+            expect(page.get_by_role("heading", name="Card 0", exact=True)).to_be_visible()
+            expect(page.get_by_role("heading", name="Card 7", exact=True)).to_have_count(0)
+            page.locator(".board-stage").focus()
+            page.keyboard.press("ArrowRight")
+            expect(board).to_have_attribute("data-page", "2")
+            expect(page.get_by_role("heading", name="Card 0", exact=True)).to_have_count(0)
+            page.get_by_role("button", name="Previous page").click()
+            expect(board).to_have_attribute("data-page", "1")
+            expect(page.get_by_role("heading", name="Card 0", exact=True)).to_be_visible()
             page.locator(".board-close").click()
             page.wait_for_function("() => !document.fullscreenElement && !document.querySelector('.board-stage-present')")
+            expect(board).to_have_attribute("data-pages", "1")
+            expect(page.get_by_role("heading", name="Card 7", exact=True)).to_be_attached()
             contained = page.evaluate("""() => {
                 const shown = document.querySelector(".moab-board");
                 const box = shown.getBoundingClientRect();
@@ -1007,6 +1063,14 @@ class ShellBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
             question.press("Enter")
             pages = page.locator(".moab-b-pages")
             expect(pages.get_by_role("heading", name="Alpha", exact=True)).to_be_visible()
+            expect(pages.get_by_role("heading", name="Beta", exact=True)).to_be_visible()
+            expect(board).to_have_attribute("data-pages", "1")
+            page.get_by_role("button", name="Present full screen").click()
+            page.wait_for_function("""() => {
+                const stage = document.fullscreenElement || document.querySelector(".board-stage.board-stage-present");
+                const board = stage && stage.querySelector(".moab-board");
+                return board && board.dataset.pages === "2" && board.dataset.rowsPerPage === "1";
+            }""")
             measured = page.evaluate("""() => {
                 const board = document.querySelector(".moab-board");
                 const heads = [...document.querySelectorAll(".moab-b-section-head")].map((node) => node.offsetHeight);
@@ -1038,6 +1102,8 @@ class ShellBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
             expect(board).to_have_attribute("data-pages", "2")
             expect(board).to_have_attribute("data-rows-per-page", "1")
             self.assertFalse(any("Maximum update depth" in item or "Too many re-renders" in item for item in page_errors), page_errors)
+            page.locator(".board-close").click()
+            page.wait_for_function("() => !document.fullscreenElement && !document.querySelector('.board-stage-present')")
             page.evaluate("() => document.documentElement.classList.remove('board-threshold')")
             browser.close()
 
@@ -1122,12 +1188,21 @@ class ShellBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
 
             dock = page.locator("#dock")
             dock_box = dock.bounding_box()
-            expect(canvas).to_have_css("overflow-y", "auto")
             last_row = table.get_by_role("cell", name="repo-09")
-            canvas.hover()
-            page.mouse.wheel(0, 2000)
+            last_row.scroll_into_view_if_needed()
             expect(last_row).to_be_in_viewport()
-            self.assertGreater(canvas.evaluate("el => el.scrollTop"), 0)
+            inline_scroll = page.evaluate("""() => {
+                const region = document.querySelector("#analytics-results");
+                const canvas = document.querySelector(".board-stage .canvas");
+                return {
+                    region: region.scrollTop > 0 && region.scrollHeight > region.clientHeight + 8,
+                    canvas: canvas.scrollTop,
+                    overflow: getComputedStyle(region).overflowY,
+                };
+            }""")
+            self.assertEqual(inline_scroll["overflow"], "auto")
+            self.assertTrue(inline_scroll["region"], inline_scroll)
+            self.assertEqual(inline_scroll["canvas"], 0)
             self.assertEqual(dock.bounding_box(), dock_box)
             table.get_by_role("button", name="Next", exact=True).click()
             table.get_by_role("cell", name="repo-16").scroll_into_view_if_needed()

@@ -27,7 +27,7 @@ Do not invent controls, fixtures, or status text. Do not edit product code from 
 
 ## Evidence
 
-Record the pass under `evidence/`. Include the UTC time, the viewport, that the URL came from `ABOS_VERIFY_URL` (not the URL itself), the action, the resulting path and visible state, and the standards measurements. Link redacted screenshots. Capture the tag, role, type, and computed bounds for the controls you checked. For a mutation, show that it survived a reload. For a read-only path, state that no setting or record changed. Name a missing fixture, an unavailable surface, or a product defect.
+Record the pass under `evidence/`. Include the UTC time, the viewport, that the URL came from `ABOS_VERIFY_URL` (not the URL itself), the action, the resulting route pattern and visible outcome, and the standards measurements. Omit tenant-specific identifiers, counts, configuration values, and per-record statuses from text and screenshots. Link redacted screenshots. Capture the tag, role, type, and computed bounds for the controls you checked. For a mutation, show that it survived a reload. For a read-only path, state that no setting or record changed. Name a missing fixture, an unavailable surface, or a product defect.
 
 The [initial deployment pass](evidence/initial-pass.md) is the handover proof. A later scheduled pass adds its own evidence file. Do not rewrite a failed or blocked result into a pass.
 

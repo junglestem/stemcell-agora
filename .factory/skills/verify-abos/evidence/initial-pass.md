@@ -15,17 +15,17 @@ An earlier seat the same day reported this sign-in journey as passing, including
 
 ## Integration health
 
-Read-only. `#system-beat-seconds` was a number input, 44px high. `#health-refresh` was `every 300s`. Fifteen cards rendered, and the first card had capture-mode and stewardship selects. The poll was not observed. Values were not edited.
+Read-only. `#system-beat-seconds` was a number input, 44px high. The `#health-refresh` poller had a periodic HTMX trigger. A capture card exposed capture-mode and stewardship selects. The poll was not observed. Values were not edited.
 
 ## Partner integrations
 
-The list rendered 15 name links. A hit-test click on the first `a[data-shell-detail]` failed with `Node is either not clickable or not an Element` and did not open the dialog. That attempt is not a pass. The earlier seat also timed out before a verified detail state. That timeout is not a pass.
+The list rendered integration name links. A hit-test click on an `a[data-shell-detail]` failed with `Node is either not clickable or not an Element` and did not open the dialog. That attempt is not a pass. The earlier seat also timed out before a verified detail state. That timeout is not a pass.
 
-A DOM activation of the cPanel name link then opened `dialog#shell-detail` on `#partner-integration-detail`. The mounted heading was an `h2`, cPanel. Enabled was a switch with `aria-checked=false`. Department was a select, 44px high. One password field was present and was not revealed or screenshotted. Back to integrations closed the dialog. The list still had 15 links. Enabled was not toggled.
+A DOM activation of the same name link then opened `dialog#shell-detail` on `#partner-integration-detail`. The mounted heading was an `h2` matching the selected link. Enabled rendered as a switch. Department was a select, 44px high. A password field was present and was not revealed or screenshotted. Back to integrations closed the dialog. The list showed the name links again. Enabled was not toggled.
 
 ## Analytics literal and Analytics assisted
 
-`/monitor/analytics/ask/` rendered `#open-scope`, `#question`, an empty `#thread`, and `form#ask`, whose submit button is Ask. Scope opened `dialog#scope-card` with 13 source buttons in `#selector-integrations` and was closed with Escape. The Smart Board switch was not clicked. No question was submitted. Literal execution and assisted execution are blocked: this pass had no approved fixture value, phrasing, or query provenance. The composer rendered. That is not an answer check.
+`/monitor/analytics/ask/` rendered `#open-scope`, `#question`, `#thread`, and `form#ask`, whose submit button is Ask. Scope opened `dialog#scope-card` with source buttons in `#selector-integrations` and was closed with Escape. The Smart Board switch was not clicked. No question was submitted. Literal execution and assisted execution are blocked: this pass had no approved fixture value, phrasing, or query provenance. The composer rendered. That is not an answer check.
 
 ## Public intake
 
@@ -33,4 +33,4 @@ Unsigned `/client-intake/` rendered the heading Client intake, no shell, no `#in
 
 ## Admin intake
 
-Signed-in `/console/client-intakes/` rendered inside the shell with Open and Archived tabs and two rows. Progress badges were visible for Contact, Departments, Integrations, and Questions, in the In progress and Not started states. One row was opened read-only. Detail stayed in the shell and showed those progress badges, a Vapi call line, a resume field, and the buttons Capture deployment packet and Archive. No start, archive, or export was submitted. The client name, email, phone, and resume URL were not recorded, and no list or detail screenshot was kept. #496 is open. The missing-shell part of that issue was not reproduced. The progress badges and the Vapi line were. Those rendered defects stand.
+Signed-in `/console/client-intakes/` rendered inside the shell with Open and Archived tabs. Progress badges were visible for Contact, Departments, Integrations, and Questions. One row was opened read-only. Detail stayed in the shell and showed those progress badges, a Vapi call line, a resume field, and the buttons Capture deployment packet and Archive. No start, archive, or export was submitted. The client name, email, phone, and resume URL were not recorded, and no list or detail screenshot was kept. #496 is open. The missing-shell part of that issue was not reproduced. The progress badges and the Vapi line were. Those rendered defects stand.

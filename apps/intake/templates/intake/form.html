@@ -17,7 +17,7 @@
   {% if wizard_step == "contact" %}{% include "intake/_copy.html" with url=resume_url only %}{% endif %}
 </header>
 <p>Work through this at your own pace. Leave and come back with your save and resume link. Your answers save automatically.</p>
-{% include "intake/_progress.html" %}
+{% include "intake/_progress.html" with segment_links=True %}
 {% include "intake/_instructions.html" %}
 {% if wizard_step == "workflows" %}
 {% include "intake/_documents.html" %}

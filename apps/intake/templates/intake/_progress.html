@@ -1,4 +1,17 @@
 <div class="intake-progress">
   <span>STEP {{ wizard_progress.number }} OF {{ wizard_progress.total }}</span>
   <progress aria-label="Wizard progress" value="{{ wizard_progress.number }}" max="{{ wizard_progress.total }}"></progress>
+  {% if segment_links %}
+  <nav class="intake-progress-bar" aria-label="Steps">
+    {% for step in wizard_progress.steps %}
+    <a class="intake-progress-segment is-{{ step.state }}" href="?step={{ step.key }}" hx-post="{% url 'intake:save' token %}" hx-include="#intake-form" hx-sync="#intake-form:queue" hx-vals='{"navigate":"{{ step.key }}"}' hx-target="#intake-status" data-mutate aria-label="{{ step.label }}"{% if step.state == "current" %} aria-current="step"{% endif %}></a>
+    {% endfor %}
+  </nav>
+  {% else %}
+  <div class="intake-progress-bar" aria-hidden="true">
+    {% for step in wizard_progress.steps %}
+    <span class="intake-progress-segment is-{{ step.state }}"></span>
+    {% endfor %}
+  </div>
+  {% endif %}
 </div>

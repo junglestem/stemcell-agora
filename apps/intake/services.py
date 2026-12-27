@@ -446,6 +446,14 @@ def update_logo(record, mode, *, incoming=None, remove=False):
 
 
 WIZARD_STEPS = ("contact", "departments", "integrations", "questions", "workflows", "consultation")
+WIZARD_STEP_LABELS = {
+    "contact": "Contact",
+    "departments": "Departments",
+    "integrations": "Integrations",
+    "questions": "Questions",
+    "workflows": "Workflows",
+    "consultation": "Consultation",
+}
 
 
 def consultation_missing(record):
@@ -466,7 +474,17 @@ def consultation_missing(record):
 
 
 def wizard_progress(step):
-    return {"number": WIZARD_STEPS.index(step) + 1, "total": len(WIZARD_STEPS)}
+    number = WIZARD_STEPS.index(step) + 1
+    steps = []
+    for index, key in enumerate(WIZARD_STEPS, start=1):
+        if index < number:
+            state = "filled"
+        elif index == number:
+            state = "current"
+        else:
+            state = "upcoming"
+        steps.append({"key": key, "label": WIZARD_STEP_LABELS[key], "state": state})
+    return {"number": number, "total": len(WIZARD_STEPS), "steps": steps}
 
 
 def saved_progress(record):

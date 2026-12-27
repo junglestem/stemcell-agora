@@ -3,6 +3,8 @@
     <nav class="intake-navigation" aria-label="Wizard steps">
       {% if previous_step %}
       <a href="?step={{ previous_step }}" hx-post="{% url 'intake:save' token %}" hx-vals='{"navigate":"{{ previous_step }}"}' hx-target="#intake-status" data-mutate><span aria-hidden="true">‹</span> BACK</a>
+      {% elif admin_back_url %}
+      <a href="{{ admin_back_url }}"><span aria-hidden="true">‹</span> BACK</a>
       {% endif %}
       {% if next_step %}
       <button class="primary" type="submit"{% if wizard_step == "contact" %} form="intake-form" hx-include="#intake-form" hx-sync="#intake-form:queue all"{% endif %} name="navigate" value="{{ next_step }}" hx-post="{% url 'intake:save' token %}" hx-target="#intake-status" hx-disabled-elt="this" data-mutate>NEXT STEP</button>

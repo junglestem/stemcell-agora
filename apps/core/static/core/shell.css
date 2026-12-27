@@ -205,7 +205,11 @@
 .app-signed-in .badge.off { background: var(--danger-surface); }
 
 .app-frame { min-height: 100dvh; }
-.app-signed-in { display: grid; grid-template-columns: 260px minmax(0, 1fr); }
+.app-signed-in {
+  --shell-sidebar-width: 260px;
+  display: grid;
+  grid-template-columns: var(--shell-sidebar-width) minmax(0, 1fr);
+}
 :is(.app-signed-in > .page, .intake-page) {
   width: 100%;
   max-width: 1240px;
@@ -439,6 +443,7 @@ details[open] > summary > .shell-chevron svg { transform: rotate(180deg); }
   object-fit: contain;
 }
 .app-frame[data-collapsed] { grid-template-columns: 76px minmax(0, 1fr); }
+.app-signed-in[data-collapsed] { --shell-sidebar-width: 76px; }
 /* Keep the header height constant when a rail group opens the full sidebar. */
 [data-collapsed] .shell-heading { margin-inline: 0; gap: 0; padding-inline: 4px; }
 [data-collapsed] .shell-account summary { padding-inline: 0; justify-content: center; }
@@ -508,7 +513,7 @@ details[open] > summary > .shell-chevron svg { transform: rotate(180deg); }
   color: var(--text); background: var(--panel); border-color: var(--focus-ring); box-shadow: var(--card-shadow);
 }
 @media (max-width: 640px) {
-  .app-signed-in:not([data-collapsed]) { grid-template-columns: min(220px, 55vw) minmax(0, 1fr); }
+  .app-signed-in:not([data-collapsed]) { --shell-sidebar-width: min(220px, 55vw); }
   :is(.app-signed-in > .page, .intake-page) { padding: var(--space-16); }
   .app-signed-in h1 { font-size: var(--type-24); line-height: var(--leading-24); }
 }

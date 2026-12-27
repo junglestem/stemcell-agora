@@ -227,8 +227,8 @@ a.intake-progress-segment:focus-visible {
   position: fixed;
   z-index: 4;
   bottom: 0;
-  left: 0;
-  width: min(100%, 1240px);
+  inset-inline-start: var(--shell-sidebar-width, 0px);
+  width: min(100% - var(--shell-sidebar-width, 0px), 1240px);
   box-sizing: border-box;
   padding-inline: clamp(var(--space-20), 4vw, var(--space-48));
   padding-bottom: var(--space-24);

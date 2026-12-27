@@ -932,6 +932,43 @@ class IntakeHttpTests(TestCase):
         self.assertContains(restored, ">Archive<")
         self.assertEqual(self.client.get(f"/client-intake/r/{record.token}/").status_code, 200)
 
+    def test_first_step_back_uses_the_intake_admin_gate(self):
+        record, _ = self.start()
+        path = f"/client-intake/r/{record.token}/"
+        detail = f"/console/client-intakes/{record.id}/"
+        nav_links = '//nav[@aria-label="Wizard steps"]/a'
+        staff = Client()
+        staff.force_login(member(
+            self.world.olive, self.world.acme, "staff@acme.example",
+            (self.world.acme_root, "agora.tenant_admin"),
+        ))
+
+        for viewer, client in (("anonymous", self.client), ("tenant admin", staff), ("owner", self.owner)):
+            with self.subTest(viewer=viewer):
+                first = client.get(path)
+                self.assertContains(first, "STEP 1 OF 6")
+                links = html.fromstring(first.content).xpath(nav_links)
+                if client is self.owner:
+                    [back] = links
+                    self.assertEqual(back.text_content().strip(), "‹ BACK")
+                    self.assertEqual(back.get("href"), detail)
+                    self.assertIsNone(back.get("hx-post"))
+                    self.assertTemplateUsed(client.get(back.get("href")), "intake/admin_detail.html")
+                else:
+                    self.assertEqual(links, [])
+
+                later = client.get(path + "?step=departments")
+                self.assertContains(later, "STEP 2 OF 6")
+                [back] = html.fromstring(later.content).xpath(nav_links)
+                self.assertEqual(back.get("href"), "?step=contact")
+                response = client.post(
+                    back.get("hx-post"),
+                    {"wizard_step": "departments", "revision": record.revision, **json.loads(back.get("hx-vals"))},
+                    HTTP_HX_REQUEST="true", HTTP_HX_TARGET="intake-status",
+                )
+                self.assertEqual(response["HX-Redirect"], path + "?step=contact")
+                record.refresh_from_db()
+
     def test_admin_gate_and_pagination(self):
         guest = Client()
         self.assertRedirects(

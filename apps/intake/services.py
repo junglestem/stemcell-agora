@@ -458,13 +458,16 @@ WIZARD_STEP_LABELS = {
 }
 
 
+_CONTACT_FIELDS = (
+    ("contact_name", "name"),
+    ("organization_name", "organization"),
+    ("contact_email", "email"),
+    ("contact_phone", "phone"),
+)
+
+
 def consultation_missing(record):
-    contact = [
-        label for field, label in (
-            ("contact_name", "name"), ("organization_name", "organization"),
-            ("contact_email", "email"), ("contact_phone", "phone"),
-        ) if not getattr(record, field).strip()
-    ]
+    contact = [label for field, label in _CONTACT_FIELDS if not getattr(record, field).strip()]
     missing = []
     if contact:
         missing.append(("contact", "Enter your " + ", ".join(contact) + " in Contact."))
@@ -475,23 +478,46 @@ def consultation_missing(record):
     return missing
 
 
-def wizard_progress(step):
-    number = WIZARD_STEPS.index(step) + 1
+def _step_done(record):
+    """Saved-data completion. Position in the wizard does not count."""
+    return {
+        "contact": all(getattr(record, field).strip() for field, _label in _CONTACT_FIELDS),
+        "departments": record.departments.exists(),
+        "integrations": record.integrations.exists(),
+        "questions": Question.objects.filter(integration__record_id=record.pk).exists(),
+        "workflows": record.workflow_documents.filter(logo_mode="").exists(),
+        "consultation": record.consultation_start_at is not None,
+    }
+
+
+def _progress(record, *, current):
+    done = _step_done(record)
     steps = []
+    completed = 0
+    first_open = None
     for index, key in enumerate(WIZARD_STEPS, start=1):
-        if index < number:
-            state = "filled"
-        elif index == number:
-            state = "current"
-        else:
-            state = "upcoming"
-        steps.append({"key": key, "label": WIZARD_STEP_LABELS[key], "state": state})
-    return {"number": number, "total": len(WIZARD_STEPS), "steps": steps}
+        filled = done[key]
+        if filled:
+            completed += 1
+        elif first_open is None:
+            first_open = index
+        steps.append({
+            "key": key,
+            "label": WIZARD_STEP_LABELS[key],
+            "state": "filled" if filled else "upcoming",
+            "current": key == current,
+        })
+    # The caption is the page the viewer is on, or the first step that still has no saved data.
+    number = WIZARD_STEPS.index(current) + 1 if current in WIZARD_STEPS else (first_open or len(WIZARD_STEPS))
+    return {"number": number, "completed": completed, "total": len(WIZARD_STEPS), "steps": steps}
+
+
+def wizard_progress(step, record):
+    return _progress(record, current=step)
 
 
 def saved_progress(record):
-    missing = consultation_missing(record)
-    return wizard_progress(missing[0][0] if missing else "consultation")
+    return _progress(record, current="")
 
 
 def screen(record: ClientRecord, posted=None) -> dict:

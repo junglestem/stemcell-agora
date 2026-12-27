@@ -19,7 +19,7 @@ from django.utils import timezone
 from apps.commondata.services import system_beat_seconds
 from apps.tenancy import services as tenancy
 from apps.tenancy.setting_seeds import SYSTEM_HEARTBEAT
-from config.testkit import RealCommitTestCase, World
+from config.testkit import PASSWORD, RealCommitTestCase, World
 
 from .test_console import ConsoleBase, HX
 
@@ -147,26 +147,41 @@ class LiveRefreshTests(ConsoleBase):
         self.assertNotIn('id="shell-detail"', fragment)
 
     def test_anonymous_fragment_poll_redirects_to_the_login_screen(self):
-        """#513's login layer covers these because they use the same sign-in gate as the page."""
-        from django.test import Client
-
+        """An expired poll navigates to login and comes back to the page, not the fragment URL."""
         anonymous = Client()
-        fragments = (
-            "/monitor/logs/audit/refresh/",
-            "/monitor/logs/application-logs/refresh/",
+        pages = {
+            "/monitor/logs/audit/refresh/": "/monitor/logs/audit/",
+            "/monitor/logs/application-logs/refresh/": "/monitor/logs/application-logs/",
+            "/health/integration-health/refresh/": "/health/integration-health/",
+            "/configure/partner-integrations/refresh/": "/configure/partner-integrations/",
+            "/configure/partner-integrations/github/status/": "/configure/partner-integrations/github/",
+            "/configure/partner-integrations/github/tune/": "/configure/partner-integrations/github/",
+            "/monitor/analytics/scope/": "/monitor/analytics/",
+            "/health/business-events/refresh/": "/health/business-events/",
+            "/health/business-events/refresh/?range=today": "/health/business-events/?range=today",
+            "/monitor/telemetry/gateways/refresh/": "/monitor/telemetry/gateways/",
+        }
+        for path, page in pages.items():
+            with self.subTest(path=path):
+                response = anonymous.get(path, HTTP_HX_CURRENT_URL=f"http://testserver{page}", **HX)
+                login = urlsplit(response["HX-Redirect"])
+                self.assertEqual(response.status_code, 200, path)
+                self.assertEqual(login.path, "/login/")
+                self.assertEqual(parse_qs(login.query), {"next": [page]})
+                self.assertNotEqual(parse_qs(login.query)["next"], [path])
+                self.assertEqual(response.content, b"")
+
+        foreign = anonymous.get(
             "/health/integration-health/refresh/",
-            "/configure/partner-integrations/refresh/",
-            "/configure/partner-integrations/github/status/",
-            "/configure/partner-integrations/github/tune/",
-            "/monitor/analytics/scope/",
-            "/health/business-events/refresh/",
-            "/monitor/telemetry/gateways/refresh/",
+            HTTP_HX_CURRENT_URL="https://evil.example/phish",
+            **HX,
         )
-        for path in fragments:
-            response = anonymous.get(path, **HX)
-            self.assertEqual(response.status_code, 302, path)
-            self.assertTrue(response["Location"].startswith("/login/"), response["Location"])
-            self.assertNotIn(b"Sign in", response.content)
+        self.assertEqual(foreign.status_code, 200)
+        self.assertEqual(
+            parse_qs(urlsplit(foreign["HX-Redirect"]).query),
+            {"next": ["/health/integration-health/refresh/"]},
+        )
+        self.assertEqual(foreign.content, b"")
 
 
 @skipUnless(find_spec("playwright") and which("google-chrome"), "Playwright and Chrome exercise the in-flight poll")
@@ -182,6 +197,7 @@ class InFlightPollTests(StaticLiveServerTestCase, RealCommitTestCase):
         self.client.force_login(world.olive)
         session = self.client.cookies[settings.SESSION_COOKIE_NAME]
         path = "/health/integration-health/"
+        fragment = "/health/integration-health/refresh/"
 
         with sync_playwright() as playwright:
             browser = playwright.chromium.launch(
@@ -194,13 +210,22 @@ class InFlightPollTests(StaticLiveServerTestCase, RealCommitTestCase):
                 }])
                 page = context.new_page()
                 self._open(page, path)
-                self.assertEqual(page.locator("#health-refresh").get_attribute("hx-trigger"), "every 3s")
+                refresh = page.locator("#health-refresh")
+                self.assertEqual(refresh.get_attribute("hx-trigger"), "every 3s")
+                self.assertEqual(refresh.get_attribute("hx-get"), fragment)
 
                 with ThreadPoolExecutor(max_workers=1) as pool:
                     self.assertEqual(pool.submit(self._expire_session, session.value).result(), 1)
                 page.wait_for_url(lambda url: urlsplit(url).path == "/login/", timeout=10_000)
                 self.assertEqual(page.locator('form.login input[name="next"]').input_value(), path)
+                self.assertNotEqual(page.locator('form.login input[name="next"]').input_value(), fragment)
                 self.assertEqual(page.locator("#shell-search-trigger").count(), 0)
+                page.locator('form.login input[name="email"]').fill(world.olive.email)
+                page.locator('form.login input[name="password"]').fill(PASSWORD)
+                page.locator('form.login button[type="submit"]').click()
+                page.wait_for_url(lambda url: urlsplit(url).path == path, timeout=10_000)
+                self.assertNotIn(fragment, page.url)
+                self.assertEqual(page.locator("#health-refresh").get_attribute("hx-get"), fragment)
             finally:
                 browser.close()
 

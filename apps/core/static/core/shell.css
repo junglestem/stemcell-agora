@@ -203,11 +203,11 @@
 
 .app-frame { min-height: 100dvh; }
 .app-signed-in { display: grid; grid-template-columns: 260px minmax(0, 1fr); }
-.app-signed-in > .page {
+:is(.app-signed-in > .page, .intake-page) {
   width: 100%;
   max-width: 1240px;
   min-width: 0;
-  padding: clamp(20px, 4vw, 48px);
+  padding: clamp(var(--space-20), 4vw, var(--space-48));
 }
 .shell-sidebar {
   position: sticky;
@@ -506,7 +506,7 @@ details[open] > summary > .shell-chevron svg { transform: rotate(180deg); }
 }
 @media (max-width: 640px) {
   .app-signed-in:not([data-collapsed]) { grid-template-columns: min(220px, 55vw) minmax(0, 1fr); }
-  .app-signed-in > .page { padding: 16px; }
+  :is(.app-signed-in > .page, .intake-page) { padding: var(--space-16); }
   .app-signed-in h1 { font-size: var(--type-24); line-height: var(--leading-24); }
 }
 .shell-detail {

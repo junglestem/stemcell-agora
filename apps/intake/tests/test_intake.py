@@ -15,6 +15,7 @@ from django.test import Client, SimpleTestCase, TestCase, override_settings
 from apps.access.services import BUILTIN_DEPARTMENTS
 from apps.commondata.dbroles import DML, relation_grants
 from apps.intake.models import ClientRecord, Question, RateHit
+from apps.intake.services import contact_url
 from apps.moab.integrations import Entity, Field, Integration, Schema, register, unregister
 from apps.moab.services import intake_catalog
 from apps.outbox.models import OutboxMessage
@@ -178,7 +179,10 @@ class IntakeHttpTests(TestCase):
         self.assertContains(form, ">SAVE<")
         self.assertEqual(form.content.decode().count('id="intake-status"'), 1)
         self.assertEqual(form.content.decode().count('id="intake-revision"'), 1)
-        self.assertEqual(form.content.decode().count('id="intake-progress"'), 1)
+        self.assertNotContains(form, 'id="intake-progress"')
+        self.assertContains(form, "<h1>ABOS Client Intake Wizard</h1>", html=True)
+        self.assertContains(form, "core/img/junglestem-logo-light.png")
+        self.assertContains(form, 'class="page intake-page"')
         self.assertIn("no-store", form["Cache-Control"])
         self.assertEqual(form["Referrer-Policy"], "same-origin")
         self.assertIn("noindex", form["X-Robots-Tag"])
@@ -332,7 +336,8 @@ class IntakeHttpTests(TestCase):
         camera = self.hx(record, "add", self.snapshot(record, kind="write_in", write_in_name="Lobby camera"), "intake-integrations")
         self.assertEqual(camera.status_code, 200)
         page = self.client.get(f"/client-intake/r/{record.token}/")
-        self.assertContains(page, "Digital Twins are not selected here.")
+        self.assertNotContains(page, "Digital Twins")
+        self.assertContains(page, 'class="shell-checkbox"> <input type="checkbox" name="registry"')
         self.assertContains(page, 'aria-label="Add integration"')
         self.assertNotContains(page, 'value="homeassistant"')
         self.assertNotContains(page, 'value="unifi_home"')
@@ -690,18 +695,25 @@ class IntakeHttpTests(TestCase):
             unregister("northwind")
 
     def test_contact_url_renders_only_for_an_http_link(self):
+        # #494 removed the Digital Twins sentence, the only Talk to us link.
+        # The form must not print that copy or a configured URL. contact_url()
+        # still allowlists http(s) for when that path returns.
         record, _key = self.start()
         plain = self.client.get(f"/client-intake/r/{record.token}/")
-        self.assertContains(plain, "Talk to us")
+        self.assertNotContains(plain, "Talk to us")
+        self.assertNotContains(plain, "Digital Twins")
         self.assertNotContains(plain, 'href="javascript:')
         with override_settings(INTAKE_CONTACT_URL="javascript:alert(1)"):
+            self.assertEqual(contact_url(), "")
             blocked = self.client.get(f"/client-intake/r/{record.token}/")
         self.assertNotContains(blocked, "javascript:")
-        self.assertContains(blocked, "Talk to us")
+        self.assertNotContains(blocked, "Talk to us")
         with override_settings(INTAKE_CONTACT_URL="https://example.com/talk"):
+            self.assertEqual(contact_url(), "https://example.com/talk")
             linked = self.client.get(f"/client-intake/r/{record.token}/")
-        self.assertContains(linked, 'href="https://example.com/talk"')
-        self.assertContains(linked, 'rel="noreferrer"')
+        self.assertNotContains(linked, "https://example.com/talk")
+        self.assertNotContains(linked, "Talk to us")
+        self.assertNotContains(linked, 'rel="noreferrer"')
 
 
 class IntakeRuntimeAliasTests(RealCommitTestCase):

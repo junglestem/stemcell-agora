@@ -8,6 +8,7 @@ from urllib.parse import urlsplit
 
 from django.conf import settings
 from django.contrib.sessions.models import Session
+from django.contrib.staticfiles import finders
 from django.core.exceptions import ImproperlyConfigured
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.db import connections, transaction
@@ -72,6 +73,12 @@ class IntakeCompositionTests(SimpleTestCase):
     def test_relation_grants_give_the_web_role_dml(self):
         for table in _TABLES:
             self.assertEqual(relation_grants(table)["agora_app"], set(DML), table)
+
+    def test_guide_pdf_and_source_are_intake_static_files(self):
+        pdf = finders.find("intake/ABOS-Client-Intake-Wizard-Guide.pdf")
+        source = finders.find("intake/guide.html")
+        self.assertTrue(pdf and Path(pdf).read_bytes().startswith(b"%PDF"))
+        self.assertIn("Guide: ABOS Client Intake Wizard", Path(source).read_text())
 
     def test_builtin_departments_match_the_seed_sql(self):
         sql = Path("apps/commondata/migrations/0013_partner_integrations.py").read_text()
@@ -641,6 +648,8 @@ class IntakeHttpTests(TestCase):
         # Match the clipboard handler's closest("#intake-issued") lookup.
         [copy_scope] = copy_button.xpath('ancestor-or-self::*[@id="intake-issued"][1]')
         [copy_value] = copy_scope.xpath(".//*[@data-copy-value]")
+        self.assertIn("shell-dismiss", copy_button.get("class", ""))
+        self.assertTrue(copy_button.xpath('ancestor::div[contains(@class, "intake-resume-link")][1]'))
         self.assertEqual(copy_value.text_content(), resume_url(record.token))
         self.assertTrue(copy_scope.xpath('.//*[@role="status"]'))
         self.assertContains(detail, f'href="{resume_url(record.token)}" target="_blank"')
@@ -714,6 +723,30 @@ class IntakeHttpTests(TestCase):
         self.assertContains(page, ">Previous<")
         self.assertContains(page, ">Next<")
 
+    def test_guide_link_is_on_the_first_page_and_the_gate_is_a_callout(self):
+        record, _key = self.start()
+        path = f"/client-intake/r/{record.token}/"
+        guide = (
+            'href="/static/intake/ABOS-Client-Intake-Wizard-Guide.pdf"'
+            ' target="_blank" rel="noopener"'
+        )
+        form = self.client.get(path)
+        self.assertContains(form, guide)
+        self.assertContains(form, ">Intake Guide (PDF)<")
+        self.assertContains(form, 'class="intake-step-bar"')
+        self.assertEqual(form.content.decode().count("Intake Guide (PDF)"), 1)
+        departments = self.client.get(path + "?step=departments")
+        self.assertNotContains(departments, "Intake Guide (PDF)")
+        self.assertContains(departments, 'class="intake-step-bar"')
+        self.assertContains(departments, ">NEXT STEP<")
+        locked = self.client.get(path + "?step=consultation")
+        self.assertContains(locked, 'class="callout callout--info"')
+        self.assertContains(locked, 'href="?step=departments"')
+        self.assertContains(locked, 'href="?step=integrations"')
+        self.assertContains(locked, "Select at least one department in Departments.")
+        self.assertNotContains(locked, "<ul>")
+        self.assertNotContains(locked, "<li>")
+
     def test_wizard_navigation_and_consultation_use_saved_answers(self):
         record, _key = self.start()
         path = f"/client-intake/r/{record.token}/"
@@ -742,7 +775,10 @@ class IntakeHttpTests(TestCase):
         record.refresh_from_db()
         self.assertEqual(record.contact_name, "Ada")
         self.assertTrue(record.departments.filter(code="finance").exists())
-        self.assertContains(self.client.get(path + "?step=consultation"), offer)
+        ready = self.client.get(path + "?step=consultation")
+        self.assertContains(ready, offer)
+        self.assertNotContains(ready, "Select at least one department")
+        self.assertNotContains(ready, 'class="callout callout--info"')
         ready_list = self.owner.get("/console/client-intakes/")
         _cell, label, value, maximum = _step_meter(ready_list.content, _STATUS_CELL)
         self.assertEqual((label, value, maximum), ("STEP 6 OF 6", "6", "6"))
@@ -751,7 +787,11 @@ class IntakeHttpTests(TestCase):
         self.assertEqual((label, value, maximum), ("STEP 6 OF 6", "6", "6"))
 
         self.hx(record, "save", {"revision": record.revision, "wizard_step": "integrations"}, "intake-status")
-        self.assertNotContains(self.client.get(path + "?step=consultation"), offer)
+        cleared_gate = self.client.get(path + "?step=consultation")
+        self.assertNotContains(cleared_gate, offer)
+        self.assertContains(cleared_gate, 'class="callout callout--info"')
+        self.assertContains(cleared_gate, 'href="?step=integrations"')
+        self.assertNotContains(cleared_gate, "<li>")
         cleared = self.owner.get("/console/client-intakes/")
         _cell, label, value, maximum = _step_meter(cleared.content, _STATUS_CELL)
         self.assertEqual((label, value, maximum), ("STEP 3 OF 6", "3", "6"))

@@ -33,19 +33,21 @@
   {% elif wizard_step == "questions" %}{% include "intake/_questions.html" %}
   {% elif wizard_step == "consultation" %}
     {% if missing %}
-      <ul>{% for step, instruction in missing %}<li><a href="?step={{ step }}">{{ instruction }}</a></li>{% endfor %}</ul>
+      {% include "intake/_consultation_gate.html" %}
     {% else %}
       <a href="https://calendly.com/charlie-junglestem/30min" class="primary intake-consultation" target="_blank" rel="noopener noreferrer">BOOK CONSULTATION</a>
     {% endif %}
   {% endif %}
-  <div id="intake-status" role="status">{% include "intake/_status_body.html" %}</div>
-  <nav class="intake-navigation" aria-label="Wizard steps">
-    {% if previous_step %}
-    <a href="?step={{ previous_step }}" hx-post="{% url 'intake:save' token %}" hx-vals='{"navigate":"{{ previous_step }}"}' hx-target="#intake-status" data-mutate><span aria-hidden="true">‹</span> BACK</a>
-    {% endif %}
-    {% if next_step %}
-    <button class="primary" type="submit" name="navigate" value="{{ next_step }}" hx-post="{% url 'intake:save' token %}" hx-target="#intake-status" hx-disabled-elt="this" data-mutate>NEXT STEP</button>
-    {% endif %}
-  </nav>
+  <div class="intake-step-bar">
+    <div id="intake-status" role="status">{% include "intake/_status_body.html" %}</div>
+    <nav class="intake-navigation" aria-label="Wizard steps">
+      {% if previous_step %}
+      <a href="?step={{ previous_step }}" hx-post="{% url 'intake:save' token %}" hx-vals='{"navigate":"{{ previous_step }}"}' hx-target="#intake-status" data-mutate><span aria-hidden="true">‹</span> BACK</a>
+      {% endif %}
+      {% if next_step %}
+      <button class="primary" type="submit" name="navigate" value="{{ next_step }}" hx-post="{% url 'intake:save' token %}" hx-target="#intake-status" hx-disabled-elt="this" data-mutate>NEXT STEP</button>
+      {% endif %}
+    </nav>
+  </div>
 </form>
 {% endblock %}

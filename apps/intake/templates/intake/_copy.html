@@ -1,9 +1,11 @@
+{% load static %}
 <div class="row" id="intake-issued">
-  <label>Save and resume link <input type="text" readonly value="{{ url }}" autocomplete="off"></label>
-  <button type="button" class="shell-dismiss" data-copy-share aria-label="Copy save and resume link" title="Copy save and resume link">
-    <svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8">
-      <rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2"/>
-    </svg>
-  </button>
-  <span role="status"></span>
+  <label for="intake-resume-url"><span>Save and resume link</span>
+    <input id="intake-resume-url" type="text" readonly value="{{ url }}" autocomplete="off">
+  </label>
+  <div class="intake-resume-aside">
+    {% include "intake/_copy_glyph.html" %}
+    <span role="status"></span>
+  </div>
+  <a href="{% static 'intake/ABOS-Client-Intake-Wizard-Guide.pdf' %}" target="_blank" rel="noopener">Intake Guide (PDF)</a>
 </div>

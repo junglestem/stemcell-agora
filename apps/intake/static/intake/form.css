@@ -144,16 +144,70 @@
   align-items: center;
   gap: var(--space-8);
   inline-size: 100%;
+  min-block-size: 2.25rem;
 }
 
 .intake-navigation button { margin-inline-start: auto; }
+
+/* Fixed to the viewport. The controls sit one step above the edge; the bar paints
+   through that margin so a long step does not show underneath them. */
+.intake-step-bar {
+  position: fixed;
+  z-index: 4;
+  bottom: 0;
+  left: 0;
+  width: min(100%, 1240px);
+  box-sizing: border-box;
+  padding-inline: clamp(var(--space-20), 4vw, var(--space-48));
+  padding-bottom: var(--space-24);
+  background: var(--bg);
+}
+
+main.page.intake-page {
+  padding-bottom: calc(var(--space-24) + 5.5rem);
+}
 
 @media (max-width: 40rem) {
   .intake-options { grid-template-columns: 1fr; }
 }
 
-.intake-page header #intake-issued label {
-  inline-size: min(48rem, calc(100% - 4rem));
+.intake-page header #intake-issued {
+  display: grid;
+  grid-template-columns: min(48rem, calc(100% - 4rem)) auto auto;
+  grid-template-rows: auto auto;
+  column-gap: .6rem;
+  row-gap: .2rem;
+  align-items: center;
+  justify-content: start;
+}
+
+.intake-page header #intake-issued > label {
+  display: grid;
+  grid-template-rows: subgrid;
+  grid-column: 1;
+  grid-row: 1 / span 2;
+  inline-size: auto;
+  align-self: stretch;
+  font-size: .8rem;
+  color: var(--muted);
+}
+
+.intake-resume-aside {
+  display: flex;
+  align-items: center;
+  gap: .6rem;
+  grid-column: 2;
+  grid-row: 2;
+}
+
+.intake-resume-aside [role="status"]:empty {
+  display: none;
+}
+
+.intake-page header #intake-issued > a {
+  grid-column: 3;
+  grid-row: 2;
+  justify-self: start;
 }
 
 .intake-page header #intake-issued input {
@@ -165,6 +219,16 @@
 .intake-page header #intake-issued .shell-dismiss svg {
   width: 36px;
   height: 36px;
+}
+
+.intake-resume-link {
+  align-items: center;
+  flex-wrap: nowrap;
+}
+
+.intake-resume-link .intake-destination {
+  margin: 0;
+  min-inline-size: 0;
 }
 
 .intake-write-in-entry label {

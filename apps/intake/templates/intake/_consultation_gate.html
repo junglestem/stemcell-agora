@@ -1,0 +1,6 @@
+{% extends "core/callout.html" %}
+{% block callout_body %}
+{% for step, instruction in missing %}
+<div><a href="?step={{ step }}">{{ instruction }}</a></div>
+{% endfor %}
+{% endblock %}

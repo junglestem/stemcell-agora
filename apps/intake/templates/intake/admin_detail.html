@@ -45,14 +45,16 @@
       <p class="muted">The resume link is unavailable while this form is archived.</p>
     {% endif %}
     <div id="intake-issued">
-      <p class="intake-destination"><code data-copy-value>{{ resume_url }}</code></p>
-      <div class="row">
-        <button class="shell-ghost" type="button" data-copy-share aria-label="Copy save and resume link">Copy link</button>
-        {% if not record.archived_at %}
-          <a class="shell-ghost intake-open-form" href="{{ resume_url }}" target="_blank" rel="noopener noreferrer" aria-label="Open form (opens in a new tab)">OPEN FORM</a>
-        {% endif %}
+      <div class="row intake-resume-link">
+        <p class="intake-destination"><code data-copy-value>{{ resume_url }}</code></p>
+        {% include "intake/_copy_glyph.html" %}
         <span role="status"></span>
       </div>
+      {% if not record.archived_at %}
+      <div class="row">
+        <a class="shell-ghost intake-open-form" href="{{ resume_url }}" target="_blank" rel="noopener noreferrer" aria-label="Open form (opens in a new tab)">OPEN FORM</a>
+      </div>
+      {% endif %}
     </div>
   </section>
   <section class="panel" aria-labelledby="intake-actions">

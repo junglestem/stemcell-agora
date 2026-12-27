@@ -107,7 +107,7 @@ def _respond(request, record, *, status=200, error="", notice="", focus="", post
         context["logo_slots"] = [_logo_slot(record, mode, pk) for mode, pk in services.logo_slots(record)]
     context.update(
         wizard_step=step, wizard_progress=services.wizard_progress(step),
-        consultation_start_at=record.consultation_start_at if step == "consultation" else None,
+        consultation_start_at=record.consultation_start_at,
         next_step=steps[index + 1] if index + 1 < len(steps) else "",
         previous_step=steps[index - 1] if index else "",
         missing=services.consultation_missing(record) if step == "consultation" else [],

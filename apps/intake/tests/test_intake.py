@@ -508,7 +508,8 @@ class IntakeHttpTests(TestCase):
         pages = (
             (self.owner, "/console/client-intakes/"),
             (self.owner, f"/console/client-intakes/{record.id}/"),
-            (self.client, f"/client-intake/r/{record.token}/?step=consultation"),
+            *((self.client, f"/client-intake/r/{record.token}/?step={step}")
+              for step in ("contact", "departments", "integrations", "questions", "workflows", "consultation")),
         )
 
         def progress(content):

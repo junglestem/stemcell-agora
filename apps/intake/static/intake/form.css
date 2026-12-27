@@ -245,9 +245,9 @@ main.page.intake-page {
 
 .intake-page header #intake-issued {
   display: grid;
-  /* The field yields down to nothing. Each trailing track floors at its longest
-     word and wraps above that, so the guide and the copy feedback stay in view. */
-  grid-template-columns: minmax(0, 48rem) minmax(min-content, max-content) minmax(min-content, max-content);
+  /* The field yields down to nothing. The trailing track floors at its longest
+     word and wraps above that, so the copy feedback stays in view. */
+  grid-template-columns: minmax(0, 48rem) minmax(min-content, max-content);
   grid-template-rows: auto auto;
   column-gap: .6rem;
   row-gap: .2rem;
@@ -285,12 +285,12 @@ main.page.intake-page {
   overflow-wrap: break-word;
 }
 
-.intake-page header #intake-issued > a {
-  grid-column: 3;
-  grid-row: 2;
-  justify-self: start;
-  min-inline-size: 0;
-  overflow-wrap: break-word;
+.intake-page header .intake-guide {
+  margin: var(--space-16) 0 0;
+}
+
+.intake-page header .intake-guide a {
+  color: var(--muted);
 }
 
 .intake-page header #intake-issued input {
@@ -305,9 +305,9 @@ main.page.intake-page {
   flex: none;
 }
 
-/* Once the feedback is showing, a phone cannot keep the field, the glyph, the
-   note, and the guide on one row. Drop the note and the guide under the field
-   so each can wrap, and leave the glyph on the field's row. */
+/* Once the feedback is showing, a phone cannot keep the field, the glyph, and
+   the note on one row. Drop the note under the field so it can wrap, and leave
+   the glyph on the field's row. */
 @media (max-width: 28rem) {
   .intake-page header #intake-issued:has(.intake-resume-aside [role="status"]:not(:empty)) {
     grid-template-columns: minmax(0, 1fr) auto;
@@ -326,11 +326,6 @@ main.page.intake-page {
   .intake-page header #intake-issued:has(.intake-resume-aside [role="status"]:not(:empty)) [role="status"]:not(:empty) {
     grid-column: 1 / -1;
     grid-row: 3;
-  }
-
-  .intake-page header #intake-issued:has(.intake-resume-aside [role="status"]:not(:empty)) > a {
-    grid-column: 1 / -1;
-    grid-row: 4;
   }
 }
 

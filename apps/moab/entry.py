@@ -134,7 +134,7 @@ def guide_viewer(request, *, overview=False):
     })
 
 
-def _board(request, panel="board", source=None):
+def _board(request, panel="board", source=None, *, refresh=False):
     scope = document_views.scope_for(request.user, enabled_integrations_only=True)
     offered = {item["key"]: item for item in integrations.available(scope)}
     if source is not None and (source not in INTEGRATION_NAMES or source not in scope.integration_keys):
@@ -180,10 +180,14 @@ def _board(request, panel="board", source=None):
     if order:
         positions = {key: index for index, key in enumerate(order)}
         app_tiles.sort(key=lambda tile: positions.get(tile["key"], len(positions)))
-    payload = {
-        "pins": pins, "templates": library,
-        "sources": {tile["key"]: {"state": tile["state"], "title": tile["title"]} for tile in app_tiles},
-    }
+    # The poll stops before question history and the template audience. annotate writes
+    # rotation onto `library`; the previous poll returned a fresh, unannotated library.
+    if refresh:
+        return {
+            "pins": pins,
+            "templates": dashboard_templates.library(request.user, scope),
+            "sources": {tile["key"]: {"state": tile["state"], "title": tile["title"]} for tile in app_tiles},
+        }, None
     page = {
         "refresh_beat": system_beat_seconds(),
         "board_title": names[source] if source else "Analytics",
@@ -208,7 +212,7 @@ def _board(request, panel="board", source=None):
         "selected_context": shown or [query_history.BASELINE],
         "composer": {"configured": composer_client.configured()},
     }
-    return payload, page
+    return None, page
 
 
 @never_cache
@@ -224,5 +228,5 @@ def index(request, panel="board", source=None):
 @require_safe
 def scope_refresh(request):
     """Pins, templates, and source readiness. Every Analytics board polls this."""
-    payload, _page = _board(request)
+    payload, _page = _board(request, refresh=True)
     return JsonResponse(payload)

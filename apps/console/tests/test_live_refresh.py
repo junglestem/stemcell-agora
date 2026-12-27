@@ -142,9 +142,17 @@ class LiveRefreshTests(ConsoleBase):
         self.assertIn("[!this.contains(document.activeElement)]", cards)
         self.assertIn('hx-get="/configure/partner-integrations/refresh/"', cards)
         self.assertNotIn('hx-get="/configure/partner-integrations/"', cards)
+        self.assertIn('data-detail-refresh="/configure/partner-integrations/refresh/"', cards)
+        address = shell.split("function listAddress()", 1)[1].split("async function refreshList", 1)[0]
+        self.assertIn("if (detail.dataset.detailRefresh) return detail.dataset.detailRefresh;", address)
+        registry = address.split("return detail.dataset.detailRefresh;", 1)[1]
+        self.assertNotIn("detail.dataset.detailList", address)
+        for field in ("q", "sort", "dir", "per_page", "page"):
+            self.assertIn(f'params.set("{field}"', registry)
         fragment = self.olive_c.get("/configure/partner-integrations/refresh/", **HX).content.decode()
         self.assertNotIn("hx-trigger", fragment)
         self.assertNotIn('id="shell-detail"', fragment)
+        self.assertNotIn("<html", fragment)
 
     def test_anonymous_fragment_poll_redirects_to_the_login_screen(self):
         """An expired poll navigates to login and comes back to the page, not the fragment URL."""

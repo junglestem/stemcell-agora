@@ -190,9 +190,10 @@
     }
 
     // The HTMX controls update #registry-results and leave the address bare, so the
-    // refresh has to read their search, sort, page size, and page.
+    // refresh has to read their search, sort, page size, and page. A detail list
+    // names its fragment: the page is a full document even when HX-Request is set.
     function listAddress() {
-      if (detail.dataset.detailList) return location.pathname;
+      if (detail.dataset.detailRefresh) return detail.dataset.detailRefresh;
       const params = new URLSearchParams();
       const search = document.getElementById("registry-search");
       const state = document.getElementById("registry-table-state");

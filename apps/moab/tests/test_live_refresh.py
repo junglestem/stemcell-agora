@@ -44,6 +44,34 @@ class AnalyticsRefreshTests(TestCase):
         payload = scope.json()
         self.assertEqual(set(payload), {"pins", "templates", "sources"})
 
+    def test_scope_refresh_skips_page_context_and_keeps_the_unannotated_library(self):
+        from apps.moab import dashboard_templates
+        from apps.moab.boards.models import Pin
+
+        Pin.objects.create(
+            owner_sub=str(self.world.olive.pk), kind=Pin.TEMPLATE, title="Ops board",
+            template_key="opsboard", version=1, spec_key="opsboard-v1", binding="exact", audience=[],
+        )
+        with (
+            patch("apps.moab.entry.query_history.read", side_effect=AssertionError("question history")),
+            patch("apps.moab.entry.dashboard_templates.audience_choices", side_effect=AssertionError("template audience")),
+        ):
+            scope = self.client.get("/monitor/analytics/scope/", HTTP_HX_REQUEST="true")
+        self.assertEqual(scope.status_code, 200, scope.content)
+        payload = scope.json()
+        self.assertEqual(payload["templates"], dashboard_templates.library(self.world.olive))
+        for row in payload["templates"]:
+            self.assertNotIn("rotation_kind", row)
+            self.assertNotIn("rotating", row)
+        system = next(pin for pin in payload["pins"] if pin.get("system"))
+        self.assertEqual(system["id"], "opsboard")
+        self.assertEqual(system["rotation_kind"], "template")
+        self.assertIn("rotating", system)
+        self.assertIn("marks", system)
+        page = self.client.get("/monitor/analytics/")
+        self.assertContains(page, 'data-rotation-kind="template" data-rotation-id="opsboard"', count=2)
+        self.assertContains(page, 'id="question"')
+
     def test_an_htmx_poll_does_not_save_board_state(self):
         result = Generation(integration=SimpleNamespace(key="github"), ok=True)
         rendered = (result, {"shape": "board"}, {"period": "today"})

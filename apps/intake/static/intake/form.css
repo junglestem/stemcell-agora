@@ -208,6 +208,16 @@
   cursor: default;
 }
 
+.intake-documents .doc-x {
+  width: 44px;
+  height: 44px;
+}
+
+.intake-documents .doc-x svg {
+  width: 24px;
+  height: 24px;
+}
+
 .intake-page a.intake-consultation {
   display: inline-block;
   padding: 13px 26px;

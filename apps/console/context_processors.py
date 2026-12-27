@@ -129,10 +129,7 @@ def shell(request):
             }),
         ], "bell"))
     if operator:
-        health.extend([
-            link("Integration health", "console:integration_health"),
-            link("Collector state", "console:collector_state"),
-        ])
+        health.append(link("Integration health", "console:integration_health"))
     if health:
         primary.append(group("Health & Events", health, "health"))
 

@@ -25,7 +25,6 @@ from apps.accounts import services as accounts
 from apps.canopy import services as canopy
 from apps.commondata.services import (
     CAPTURE_MODE_NOTE,
-    CAPTURE_TOTALS_NOTE,
     CaptureModeError,
     PartnerError,
     VaultError,
@@ -1064,8 +1063,9 @@ def integration_health(request):
         if htmx:
             # 200 so the swap runs: a refusal puts the stored beat back on this response
             # and on the page's next refresh. The non-HTMX post still answers 400.
+            beat_rows = _health_rows()
             return render(request, "console/_health_beat_apply.html", {
-                "rows": _health_rows(), "poll": True, "can_set_beat": True,
+                "rows": beat_rows, "totals": capture_totals(beat_rows), "poll": True, "can_set_beat": True,
                 "beat_error": beat_error, "beat_saved": not beat_error,
                 "beat_seconds": system_beat(), "refresh_beat": system_beat_seconds(),
             })
@@ -1088,30 +1088,20 @@ def integration_health(request):
             rows = _health_rows()
             row = next((item for item in rows if item["key"] == key), None)
             return render(request, "console/_health_capture_apply.html", {
-                "row": row, "poll": True, "error": error,
+                "row": row, "totals": capture_totals(rows), "poll": True, "error": error,
             })
     rows = _health_rows()
+    totals = capture_totals(rows)
     if request.method == "GET" and htmx:
         return render(request, "console/_health_live.html", {
-            "rows": rows, "poll": True, "can_set_beat": can_set_beat,
+            "rows": rows, "totals": totals, "poll": True, "can_set_beat": can_set_beat,
             "beat_seconds": system_beat() if can_set_beat else None,
         })
     return render(request, "console/integration_health.html", {
-        "rows": rows, "refresh_beat": system_beat_seconds(), "error": error, "error_key": error_key,
+        "rows": rows, "totals": totals, "refresh_beat": system_beat_seconds(), "error": error, "error_key": error_key,
         "note": CAPTURE_MODE_NOTE, "can_set_beat": can_set_beat, "beat_error": beat_error,
         "beat_seconds": system_beat() if can_set_beat else None,
     }, status=status)
-
-
-@login_required
-@never_cache
-@require_safe
-def collector_state(request):
-    _health_operator(request)
-    rows = list_capture_health()
-    return render(request, "console/_collector_state_data.html" if request.headers.get("HX-Request") == "true" else "console/collector_state.html", {
-        "refresh_beat": system_beat_seconds(), "totals": capture_totals(rows), "note": CAPTURE_TOTALS_NOTE,
-    })
 
 
 @login_required

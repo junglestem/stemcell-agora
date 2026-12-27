@@ -1,4 +1,4 @@
-"""Capture-mode setting and the staged health counts the Health & Events pages read.
+"""Capture-mode setting and the staged health counts Integration health reads.
 
 Health reads serve the last committed snapshot. Collector housekeeping and the
 web background loop refresh the counts from staged facts. Latency and dedup
@@ -45,6 +45,7 @@ CAPTURE_MODE_NOTE = (
     "datasets. It stops at its bound. A 429 wait is a different clock. "
     "The rate limit line is the last poll's RateLimit-Limit, RateLimit-Remaining, and RateLimit-Reset."
 )
+# The reading of capture_totals. Integration health does not render this banner.
 CAPTURE_TOTALS_NOTE = (
     "Totals from the latest staged snapshot. Staged-read latency is the latest sample, not a sum. "
     "Staging nothing counts enabled integrations in that state. Consecutive failures are a sum. "

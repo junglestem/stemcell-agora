@@ -30,7 +30,6 @@ class LiveRefreshTests(ConsoleBase):
         pages = {
             "/configure/partner-integrations/": "partner-integration-cards",
             "/health/integration-health/": 'hx-swap="none"',
-            "/health/collector-state/": "collector",
             "/monitor/analytics/": 'id="analytics-refresh"',
         }
         for path, marker in pages.items():
@@ -54,6 +53,8 @@ class LiveRefreshTests(ConsoleBase):
         health = self.olive_c.get("/health/integration-health/", **HX)
         body = health.content.decode()
         self.assertIn('id="capture-badges-github"', body)
+        self.assertIn('id="capture-totals-body"', body)
+        self.assertIn('id="capture-total-captures"', body)
         self.assertIn('hx-swap-oob="innerHTML"', body)
         self.assertNotIn('name="capture_reason"', body)
         self.assertNotIn("<form", body)

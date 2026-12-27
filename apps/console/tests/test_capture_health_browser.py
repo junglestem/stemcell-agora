@@ -1,4 +1,4 @@
-"""Rendered integration cards, health and Collector state."""
+"""Rendered integration cards and the All integrations summary on Integration health."""
 import os
 from importlib.util import find_spec
 from shutil import which
@@ -227,25 +227,29 @@ class CaptureHealthBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
             self.assertNotEqual(dark_ratio["valueBg"], ratio["valueBg"])
             expect(mode.locator(".abos-dropdown-trigger")).to_be_visible()
 
-            account.goto(f"{self.live_server_url}/health/collector-state/")
-            expect(account.locator("h1")).to_have_text("Collector state")
+            expect(account.locator("h1")).to_have_text("Integration health")
+            expect(account.locator("#capture-totals h2")).to_have_text("All integrations")
+            expect(account.locator(".capture-card").first).to_have_id("capture-totals")
+            expect(account.locator("#capture-totals .lv-badge")).to_have_count(0)
+            expect(account.locator("#capture-totals dt", has_text="Compression")).to_have_count(1)
+            expect(account.locator('a[title="Collector state"]')).to_have_count(0)
             expect(account.locator("#capture-total-dittos")).to_have_text("Not active")
             expect(account.locator("#capture-total-volatile")).to_have_text("Not active")
             expect(account.locator("#capture-total-captures")).to_have_text("1")
             expect(account.locator("#capture-total-latency")).to_contain_text("12 ms")
             expect(account.locator("#capture-total-staging")).to_have_text("1")
             expect(account.locator("#capture-total-failures")).to_have_text("797 · HTTP_429")
-            expect(account.locator(".lv-badge")).to_have_count(0)
-            expect(account.locator("dt", has_text="Compression")).to_have_count(1)
-            dark_state = ink("h1")
+            dark_state = ink("#capture-totals h2")
             self.assertEqual(dark_state["theme"], "dark")
             self.assertNotEqual(dark_state["color"], dark_state["card"])
             theme("light")
-            light_state = ink("h1")
+            light_state = ink("#capture-totals h2")
             self.assertEqual(light_state["theme"], "light")
             self.assertNotEqual(light_state["color"], light_state["card"])
             self.assertNotEqual(light_state["color"], dark_state["color"])
             expect(account.locator("#capture-total-dittos")).to_have_text("Not active")
+            missing = account.goto(f"{self.live_server_url}/health/collector-state/")
+            self.assertEqual(missing.status, 404)
             self.assertEqual(errors, [])
             browser.close()
 

@@ -78,7 +78,6 @@ urlpatterns = [
     path("monitor/reports/", views.placeholder, {"title": "Reports"}, name="reports"),
     path("monitor/telemetry/tags/", views.placeholder, {"title": "Tags", "visibility": "canopy"}, name="tags"),
     path("health/integration-health/", views.integration_health, name="integration_health"),
-    path("health/collector-state/", views.collector_state, name="collector_state"),
     path("configure/automations/workflows/", views.placeholder, {"title": "Workflows", "visibility": "operator"}, name="workflows"),
     path("configure/automations/rules/", views.placeholder, {"title": "Rules", "visibility": "operator"}, name="rules"),
     path("configure/models/", views.composer_models, name="composer_models"),

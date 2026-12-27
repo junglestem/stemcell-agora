@@ -37,7 +37,10 @@
           <td>{{ row.source }}</td>
           <td>{% utc_time row.created_at %}</td>
           <td>{% utc_time row.updated_at %}</td>
-          <td>{% if row.archived %}Archived{% else %}Open{% endif %}</td>
+          <td>
+            {% if row.archived %}Archived{% else %}Open{% endif %}
+            {% include "intake/_progress.html" with wizard_progress=row.wizard_progress only %}
+          </td>
         </tr>
         {% empty %}
         <tr><td class="empty-state-cell" colspan="6">

@@ -26,6 +26,17 @@
       <div><dt>Updated</dt><dd>{% utc_time record.updated_at %}</dd></div>
       <div><dt>Last packet</dt><dd>{% if record.last_exported_at %}{% utc_time record.last_exported_at %}{% else %}Not captured{% endif %}</dd></div>
     </dl>
+    {% include "intake/_progress.html" %}
+  </section>
+  <section class="panel" aria-labelledby="intake-documents">
+    <h2 id="intake-documents">Workflow documents</h2>
+    {% if documents %}
+    <ul>
+      {% for document in documents %}
+      <li><a href="{% url 'intake:admin_document' record.id document.id %}">{{ document.name }}</a></li>
+      {% endfor %}
+    </ul>
+    {% else %}<p class="muted">No documents uploaded.</p>{% endif %}
   </section>
   <section class="panel" aria-labelledby="intake-resume">
     <h2 id="intake-resume">Save and resume link</h2>

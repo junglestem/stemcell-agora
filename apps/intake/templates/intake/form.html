@@ -14,16 +14,45 @@
   <h1>ABOS Client Intake Wizard</h1>
 </header>
 <p>Work through this at your own pace. Leave and come back with your save and resume link. Saving confirms we have your answers. It does not close the form.</p>
-{% include "intake/_copy.html" with url=resume_url only %}
+{% include "intake/_progress.html" %}
+{% include "intake/_instructions.html" %}
+{% if wizard_step == "workflows" %}
+<form method="post" enctype="multipart/form-data" action="{% url 'intake:upload_document' token %}" class="stack">
+  {% csrf_token %}
+  <input type="hidden" name="wizard_step" value="workflows">
+  <label>Document <input type="file" name="document" accept="{{ document_accept }}" required></label>
+  <button type="submit">UPLOAD DOCUMENT</button>
+</form>
+{% if documents %}
+<ul>{% for document in documents %}<li>{{ document.name }}</li>{% endfor %}</ul>
+{% endif %}
+{% endif %}
 <form id="intake-form" method="post" action="{% url 'intake:save' token %}" hx-sync="#intake-form:queue">
   {% csrf_token %}
   <input type="hidden" name="revision" id="intake-revision" value="{{ revision }}">
   <input type="hidden" name="mutation_id" id="mutation-id" value="">
-  <input type="hidden" name="intake_snapshot" value="1">
-  {% include "intake/_contact.html" %}
-  {% include "intake/_departments.html" %}
-  {% include "intake/_integrations.html" %}
-  <button class="primary" type="submit" data-mutate hx-post="{% url 'intake:save' token %}" hx-target="#intake-status" hx-swap="innerHTML" hx-disabled-elt="this">SAVE</button>
+  <input type="hidden" name="wizard_step" value="{{ wizard_step }}">
+  {% if wizard_step == "contact" %}{% include "intake/_contact.html" %}
+  {% elif wizard_step == "departments" %}{% include "intake/_departments.html" %}
+  {% elif wizard_step == "integrations" %}{% include "intake/_integrations.html" %}
+  {% elif wizard_step == "questions" %}{% include "intake/_questions.html" %}
+  {% elif wizard_step == "consultation" %}
+    {% if missing %}
+      <ul>{% for step, instruction in missing %}<li><a href="?step={{ step }}">{{ instruction }}</a></li>{% endfor %}</ul>
+    {% else %}
+      <a href="https://calendly.com/charlie-junglestem/30min" target="_blank" rel="noopener noreferrer">Schedule an exploratory consultation</a>
+    {% endif %}
+  {% endif %}
+  <button class="shell-ghost" type="submit" data-mutate data-intake-save hx-post="{% url 'intake:save' token %}" hx-target="#intake-status" hx-swap="innerHTML" hx-disabled-elt="this">SAVE</button>
   <div id="intake-status" role="status">{% include "intake/_status_body.html" %}</div>
+  <nav class="intake-navigation" aria-label="Wizard steps">
+    {% if previous_step %}
+    <a href="?step={{ previous_step }}" hx-post="{% url 'intake:save' token %}" hx-vals='{"navigate":"{{ previous_step }}"}' hx-target="#intake-status" data-mutate><span aria-hidden="true">‹</span> BACK</a>
+    {% endif %}
+    {% if next_step %}
+    <button class="primary" type="submit" name="navigate" value="{{ next_step }}" hx-post="{% url 'intake:save' token %}" hx-target="#intake-status" hx-disabled-elt="this" data-mutate>NEXT STEP</button>
+    {% endif %}
+  </nav>
 </form>
+{% include "intake/_copy.html" with url=resume_url only %}
 {% endblock %}

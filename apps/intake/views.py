@@ -6,11 +6,12 @@ authenticated with its own bearer secret, not a browser form.
 import json
 import secrets
 from functools import wraps
+from io import BytesIO
 
 from django.conf import settings
 from django.contrib.auth.decorators import login_required
 from django.core.paginator import Paginator
-from django.http import Http404, HttpResponseRedirect, JsonResponse
+from django.http import FileResponse, Http404, HttpResponse, HttpResponseRedirect, JsonResponse
 from django.shortcuts import render
 from django.utils.cache import add_never_cache_headers
 from django.views.decorators.csrf import csrf_exempt
@@ -30,6 +31,7 @@ _FRAGMENTS = {
     "intake-status": "intake/_status.html",
     "intake-contact": "intake/_contact.html",
     "intake-departments": "intake/_departments.html",
+    "intake-questions": "intake/_questions.html",
     "intake-integrations": "intake/_integrations.html",
 }
 
@@ -82,7 +84,37 @@ def owner_only(view):
 
 
 def _respond(request, record, *, status=200, error="", notice="", focus="", posted=None, retry_after=None, redirect=False):
+    step = request.POST.get("wizard_step") or request.GET.get("step") or "contact"
+    steps = services.WIZARD_STEPS
+    if step not in steps:
+        raise Http404
+    index = steps.index(step)
+    path = services.resume_path(record.token)
+    destination = request.POST.get("navigate")
+    if redirect and status < 400 and destination in steps and abs(steps.index(destination) - index) == 1:
+        url = f"{path}?step={destination}"
+        response = SeeOther(url)
+        if request.headers.get("HX-Request") == "true":
+            response = HttpResponse(headers={"HX-Redirect": url})
+        return shield(response, noindex=True)
     context = services.screen(record, posted)
+    context.update(
+        wizard_step=step, wizard_progress=services.wizard_progress(step),
+        next_step=steps[index + 1] if index + 1 < len(steps) else "",
+        previous_step=steps[index - 1] if index else "",
+        missing=services.consultation_missing(record) if step == "consultation" else [],
+        integration_options=sorted(
+            context["catalog"] + [
+                {**row, "display_name": row["label"]}
+                for row in context["integrations"] if row["write_in"] or row["unresolved"]
+            ],
+            key=lambda option: option["display_name"].casefold(),
+        ),
+        department_options=sorted(
+            context["builtins"] + context["custom_departments"],
+            key=lambda option: option["name"].casefold(),
+        ),
+    )
     if posted is None:
         # A section swap redraws the draft lines. Keep text that was not just added.
         if request.POST.get("kind") != "write_in":
@@ -97,7 +129,7 @@ def _respond(request, record, *, status=200, error="", notice="", focus="", post
         target = request.headers.get("HX-Target") or "intake-status"
         template = _FRAGMENTS.get(target, "intake/_status.html")
     elif redirect and status < 400:
-        return shield(SeeOther(services.resume_path(record.token)), noindex=True)
+        return shield(SeeOther(f"{path}?step={step}" if step != "contact" else path), noindex=True)
     else:
         template = "intake/form.html"
     response = render(request, template, context, status=status)
@@ -178,6 +210,15 @@ def form(request, token):
     if record is None:
         return unavailable(request)
     return _respond(request, record)
+
+
+@require_POST
+def upload_document(request, token):
+    def run(record):
+        services.attach_workflow_document(record, request.FILES.get("document"))
+        return "Document uploaded.", ""
+
+    return _mutation(request, token, run)
 
 
 @require_POST
@@ -338,6 +379,7 @@ def _admin_page(request, *, error="", status=200):
             "source": record.get_source_display(),
             "created_at": record.created_at,
             "updated_at": record.updated_at,
+            "wizard_progress": services.saved_progress(record),
             "archived": record.archived_at is not None,
         })
 
@@ -387,7 +429,10 @@ def admin_detail(request, record_id):
     if record is None:
         raise Http404("Not found.")
     return render(request, "intake/admin_detail.html", {
-        "record": record, "resume_url": services.resume_url(record.token),
+        "record": record,
+        "resume_url": services.resume_url(record.token),
+        "wizard_progress": services.saved_progress(record),
+        "documents": record.workflow_documents.defer("content").order_by("pk"),
     })
 
 
@@ -409,6 +454,19 @@ def admin_unarchive(request, record_id):
         raise Http404("Not found.")
     services.unarchive(record)
     return SeeOther(f"/console/client-intakes/{record.id}/")
+
+
+@owner_only
+@require_GET
+def admin_document(request, record_id, document_id):
+    record = services.get_record(record_id)
+    document = record.workflow_documents.filter(pk=document_id).first() if record else None
+    if document is None:
+        raise Http404
+    return shield(FileResponse(
+        BytesIO(document.content), as_attachment=True, filename=document.name,
+        content_type="application/octet-stream",
+    ), noindex=True)
 
 
 @owner_only

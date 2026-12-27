@@ -35,7 +35,7 @@ KERNEL = """
     rules_decisiondefinition tenant_department tenancy_orgnode tenancy_tenant units_container units_pattern units_unit
     workflow_processdefinition workflow_processinstance
     intake_clientrecord intake_departmentchoice intake_integrationchoice
-    intake_question intake_mutationreceipt intake_ratehit
+    intake_question intake_mutationreceipt intake_ratehit intake_workflowdocument
 """.split()
 AUDIT = "access_auditentry breakglass_breakglassevent workflow_advancereceipt tenancy_tenantsettingversion".split()
 REGISTRY = """

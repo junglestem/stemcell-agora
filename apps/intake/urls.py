@@ -9,6 +9,7 @@ urlpatterns = [
     path("client-intake/start/", views.start, name="start"),
     path("client-intake/julia/", views.julia, name="julia"),
     path("client-intake/r/<str:token>/", views.form, name="form"),
+    path("client-intake/r/<str:token>/documents/", views.upload_document, name="upload_document"),
     path("client-intake/r/<str:token>/field/", views.field, name="field"),
     path("client-intake/r/<str:token>/save/", views.save, name="save"),
     path("client-intake/r/<str:token>/add/", views.add, name="add"),
@@ -18,5 +19,6 @@ urlpatterns = [
     path("console/client-intakes/<uuid:record_id>/", views.admin_detail, name="admin_detail"),
     path("console/client-intakes/<uuid:record_id>/archive/", views.admin_archive, name="admin_archive"),
     path("console/client-intakes/<uuid:record_id>/unarchive/", views.admin_unarchive, name="admin_unarchive"),
+    path("console/client-intakes/<uuid:record_id>/documents/<int:document_id>/", views.admin_document, name="admin_document"),
     path("console/client-intakes/<uuid:record_id>/export/", views.admin_export, name="admin_export"),
 ]

@@ -53,7 +53,7 @@
     {% include "canopy/registry_results.html" %}
   </div>
 </div>
-<dialog class="shell-detail" id="shell-detail" aria-label="{{ title }} details">
+<dialog class="shell-detail" id="shell-detail" aria-label="{{ title }} details" data-detail-refresh="{{ results_url }}">
   <header><form method="dialog"><button type="submit" class="shell-dismiss" aria-label="Close detail">×</button></form></header>
   <div class="shell-detail-content"></div>
 </dialog>

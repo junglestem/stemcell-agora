@@ -22,7 +22,7 @@ from aiosmtpd.smtp import AuthResult, LoginPassword
 
 from .config import ConfigError, RelayConfig
 from .mailbox import MailboxClient, MailboxError
-from .message import Rejected, build_graph_message, check_recipients, clean_subject, parse
+from .message import Rejected, build_graph_message, build_mime_alternative, check_recipients, clean_subject, parse
 
 # aiosmtpd's own AUTH path sets Session.login_data, which it deprecates; nothing here reads it.
 warnings.filterwarnings("ignore", message="Session.login_data is deprecated", category=DeprecationWarning)
@@ -85,11 +85,12 @@ class RelayHandler:
             subject = clean_subject(str(message.get("Subject", "")))
             checked = check_recipients(recipients, max_recipients=self.config.max_recipients, allowlist=self.config.allowlist)
             graph_message = build_graph_message(message, checked)
+            mime = build_mime_alternative(message, graph_message, self.config.graph.user_id)
         except Rejected as exc:
             log_submission(identity, recipients, subject, "rejected", exc.reason)
             return f"554 5.6.0 Message refused: {exc.reason}"
         try:
-            await asyncio.to_thread(self.mailbox.send_message, graph_message)
+            await asyncio.to_thread(self.mailbox.send_message, graph_message, mime=mime)
         except MailboxError as exc:
             log_submission(identity, checked, subject, "failed", str(exc))
             if exc.transient:

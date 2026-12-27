@@ -1,0 +1,13 @@
+{% autoescape off %}Hi{% if name %} {{ name }}{% else %} there{% endif %},
+
+Welcome to jungleSTEM! You’ve started your client intake for the Agora Business Operating System. Tell us a little about how your business works and what you’d like to improve.
+
+Open your client intake:
+{{ resume_url }}
+
+The form saves as you go and stays open, so you can come back any time with this link. Once you’ve saved a first draft, a jungleSTEM consultant will follow up with a call.
+
+See you soon,
+jungleSTEM
+{{ contact_url }}
+{% endautoescape %}

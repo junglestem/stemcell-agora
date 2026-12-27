@@ -12,6 +12,7 @@ class OutboxMessage(models.Model):
     to_email = models.EmailField()
     subject = models.CharField(max_length=200)
     body = models.TextField()  # scrubbed once sent: invite and reset bodies carry a live token
+    html_body = models.TextField(blank=True, default="")
     created_at = models.DateTimeField(auto_now_add=True)
     sent_at = models.DateTimeField(null=True, blank=True)
     failed_at = models.DateTimeField(null=True, blank=True)  # gave up after MAX_ATTEMPTS

@@ -73,20 +73,23 @@ class MailboxClient:
             self._token_expires_at = now + int(result.get("expires_in") or 300)
             return access_token
 
-    def send_message(self, message: Dict[str, Any], *, timeout: int = 30) -> None:
+    def send_message(self, message: Dict[str, Any], *, timeout: int = 30, mime: Optional[str] = None) -> None:
         """Dispatch one message in Graph's mail schema through sendMail, as the notifications mailbox."""
         if not any(message.get(key) for key in ("toRecipients", "ccRecipients", "bccRecipients")):
             raise MailboxError("Graph message requires at least one recipient")
         url = f"{GRAPH_BASE_URL}/users/{self._user_path}/sendMail"
-        payload = {"message": message, "saveToSentItems": self.config.save_to_sent}
+        if mime is None:
+            payload = {"json": {"message": message, "saveToSentItems": self.config.save_to_sent}}
+        else:
+            payload = {"data": mime}
         headers = {
             "Authorization": f"Bearer {self._access_token()}",
-            "Content-Type": "application/json",
+            "Content-Type": "application/json" if mime is None else "text/plain",
             "ConsistencyLevel": "eventual",
         }
         post = (self._http or requests).post
         try:
-            response = post(url, headers=headers, json=payload, timeout=timeout)
+            response = post(url, headers=headers, timeout=timeout, **payload)
         except requests.RequestException as exc:
             raise MailboxError(f"Graph sendMail request error: {type(exc).__name__}") from exc
         if response.status_code not in {200, 202}:

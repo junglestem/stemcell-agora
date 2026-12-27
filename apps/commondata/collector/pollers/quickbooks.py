@@ -1,9 +1,11 @@
 """Read-only QuickBooks Online poll for the sandbox company.
 
 Every Intuit object type is read. Queryable types use ``SELECT *`` with no date
-window and are paged. Account stays ordered by Name. Other Id-bearing types are
-ordered by Id. List entities that Intuit returns as active-only also ask for
-inactive rows. ExchangeRate has no Id; a row is the currency pair and AsOfDate.
+window and are paged, except ExchangeRate. Account stays ordered by Name. Other
+Id-bearing types are ordered by Id. List entities that Intuit returns as
+active-only also ask for inactive rows. ExchangeRate has no Id; a row is the
+currency pair and AsOfDate. Its pages are date windows, the same walk Square
+uses for payments, so the offset never grows into Intuit's cap.
 A wrapper row also has no top-level Id. Its identity is the Id of the one nested
 object, namespaced by that object's key. CompanyInfo and Preferences are the
 singleton class and are read from their dedicated endpoints. A production host
@@ -28,11 +30,13 @@ in the store already written. Settlement then advances
 column a ditto fact would have written, and the latest fact's ``staged_at`` so
 Health still sees a fact inside the cadence window. A smaller set still stages,
 so capture can ditto it. A changed row always stages.
-ExchangeRate has no stable sort. A later page repeats rows already staged; that
-repeat is the same identity, and a page that adds none finishes the type. A
-response longer than the page is that type's catalog: every row is staged and
-the type is finished, because the next page would be the same rows. Every row
-is bound to the realm in the request URL.
+ExchangeRate has no stable sort, and a single STARTPOSITION walk outgrows
+Intuit's offset cap (LIST-10418, about 380k rows). Each window is one page at
+the start of that range. A full page splits the range instead of raising the
+offset. A repeated identity inside a window is the same row. A response longer
+than the page is that type's catalog: every row is staged and the type is
+finished, because the next page would be the same rows. Every row is bound to
+the realm in the request URL.
 
 ``ALL_STATUS_ENTITIES`` are the stable lists: one upstream id, including inactive
 rows. Those rows opt into capture. A transaction, an exchange-rate observation,
@@ -43,6 +47,7 @@ counts the ids from the earlier pages.
 """
 import json
 import re
+from datetime import date, timedelta, timezone
 from decimal import Decimal
 
 from apps.commondata.collector.errors import NotConfigured, PollError
@@ -187,12 +192,18 @@ ALL_STATUS_ENTITIES = frozenset({
 # MAXRESULTS stays on the statement. Without it, a type that honors the clause
 # returns Intuit's default of 100.
 UNPAGED_ENTITIES = frozenset({"TaxClassification"})
-# ExchangeRate has no sortable field. STARTPOSITION over that query is not stable:
-# a later page repeats rows already staged. A repeated identity is the same row,
-# and a page that adds none finishes the entity. Every ordered type still fails
-# the cycle on a repeated id. Intuit returns at most 1,000 rows in one response,
-# so one MAXRESULTS cannot hold a set that already filled several pages.
+# ExchangeRate has no sortable field. A later page of one unordered query repeats
+# rows already staged, and the offset itself is refused once the set is about
+# 380k rows (LIST-10418). Windows replace that walk. A repeated identity is still
+# the same row. Every ordered type still fails the cycle on a repeated id.
 UNORDERED_ENTITIES = frozenset({"ExchangeRate"})
+# Same bound and floor as square.WINDOW_DAYS and square.HISTORY_FLOOR. Newest
+# window first, down to the day after the epoch. A full page splits the window.
+# STARTPOSITION stays at 1 unless a single day fills the page, and even then the
+# next offset stays under RATE_OFFSET_CAP, well below the cap Intuit refuses.
+RATE_WINDOW_DAYS = 364
+RATE_FLOOR = date(1970, 1, 2)
+RATE_OFFSET_CAP = 10_000
 _AUTH_FAULTS = {
     "authentication",
     "authenticationfault",
@@ -227,7 +238,12 @@ def poll(credentials, settings, *, now, timeout, state_cursor, http, sleep=None,
     pair = access_pair(connection, credentials, realm, now, http)
     headers = {"Authorization": f"Bearer {pair['access_token']}", "Accept": "application/json"}
     secrets = [pair["access_token"], pair["refresh_token"]]
-    resume_index, resume_start, sweep, open_ids, trusted = _resume(state_cursor)
+    resume_index, resume_start, sweep, open_ids, trusted, resume_rates = _resume(state_cursor)
+    resume_found = (
+        isinstance(state_cursor, dict)
+        and state_cursor.get("rate_found") is True
+        and READS[resume_index][0] == "ExchangeRate"
+    )
     # Ids from earlier polls of this sweep. This poll's rows are not copied in.
     prior_sweep = {key: list(ids) for key, ids in sweep.items()}
     prior_open = list(open_ids)
@@ -251,6 +267,15 @@ def poll(credentials, settings, *, now, timeout, state_cursor, http, sleep=None,
         eliding = False
         returned = 0
         entity_start = page_start
+        rate_walk = None
+        if entity == "ExchangeRate":
+            # A positional cursor from before windowing is an offset past the cap.
+            # The walk starts over. Rows already staged stay; this sweep rereads them.
+            bookmark = resume_rates if position == resume_index else None
+            # A discarded bookmark restarts the walk, so an earlier page's rows
+            # are read again. Carry ``found`` only with the queue that saw them.
+            found = bool(resume_found and bookmark) if position == resume_index else False
+            rate_walk = _RateWalk(now, bookmark, found)
         while True:
             if made >= REQUEST_BUDGET:
                 # Under the threshold these rows are still staged. Past it they were
@@ -259,7 +284,7 @@ def poll(credentials, settings, *, now, timeout, state_cursor, http, sleep=None,
                     records.extend(pending_same)
                 return _stopped(
                     records, position, page_start, sweep, open_ids, secrets, trusted,
-                    refreshed, refreshed_sources,
+                    refreshed, refreshed_sources, rate_walk,
                 )
             if made:
                 pause(PACE_SECONDS)
@@ -268,11 +293,20 @@ def poll(credentials, settings, *, now, timeout, state_cursor, http, sleep=None,
                     records.append(_read(http, host, headers, entity, realm))
                     made += 1
                     break
-                page, page_start, done = _query_page(
-                    http, host, headers, entity, realm, page_start, seen,
-                )
-                made += 1
-                returned += len(page)
+                if rate_walk is not None:
+                    page, raw_count = _query_rate_page(
+                        http, host, headers, realm, rate_walk.statement(), seen,
+                    )
+                    made += 1
+                    done, capped = rate_walk.accept(raw_count)
+                    if raw_count:
+                        returned += raw_count
+                else:
+                    page, page_start, done = _query_page(
+                        http, host, headers, entity, realm, page_start, seen,
+                    )
+                    made += 1
+                    returned += len(page)
                 if entity in ALL_STATUS_ENTITIES:
                     open_ids.extend(record.source_record for record in page)
                 changed, same = _split_known(
@@ -287,6 +321,16 @@ def poll(credentials, settings, *, now, timeout, state_cursor, http, sleep=None,
                         eliding = True
                         _note_unchanged(elided, refreshed, refreshed_sources, entity, pending_same)
                         pending_same = []
+                if rate_walk is not None and capped:
+                    # A single day filled every legal offset. Keep the rows already
+                    # read and record the cap. Do not send the next offset.
+                    if not eliding:
+                        records.extend(pending_same)
+                    records.append(_refused(
+                        entity, realm,
+                        "pagination offset exceeds the maximum allowed limit; LIST-10418",
+                    ))
+                    break
                 if done:
                     if not eliding:
                         records.extend(pending_same)
@@ -296,10 +340,22 @@ def poll(credentials, settings, *, now, timeout, state_cursor, http, sleep=None,
                     if entity in ALL_STATUS_ENTITIES:
                         sweep[entity.lower()] = open_ids
                         open_ids = []
-                    if returned == 0 and not carried and entity_start == 1:
+                    if rate_walk is not None:
+                        if not rate_walk.found:
+                            records.append(_shape(entity, realm, {"kind": "empty"}))
+                    elif returned == 0 and not carried and entity_start == 1:
                         records.append(_shape(entity, realm, {"kind": "empty"}))
                     break
             except _EntityRefused as refused:
+                if (
+                    rate_walk is not None
+                    and _offset_capped(refused.error_class)
+                    and rate_walk.split_current()
+                ):
+                    # The window was wider than the cap allows. The halves stay
+                    # inside it. This request was made; the next one is the half.
+                    made += 1
+                    continue
                 if refused.shape:
                     records.append(_shape(
                         entity, realm, {"kind": "unsupported", "fault": refused.error_class},
@@ -324,31 +380,38 @@ def _resume(state_cursor):
 
     A cursor from before this bookkeeping, or one that disagrees with itself, still
     resumes the page. It cannot retire: the ids from the pages it did not record are gone.
+    The last value is the ExchangeRate window queue, when this page is that entity.
     """
     if not isinstance(state_cursor, dict):
-        return 0, 1, {}, [], True
+        return 0, 1, {}, [], True, None
     index = state_cursor.get("index")
     start = state_cursor.get("start")
     if type(index) is not int or type(start) is not int or index < 0 or index >= len(READS) or start < 1:
-        return 0, 1, {}, [], True
+        return 0, 1, {}, [], True, None
     fresh = index == 0 and start == 1 and "sweep" not in state_cursor and "open" not in state_cursor
     if fresh and state_cursor.get("untrusted") is not True:
-        return 0, 1, {}, [], True
+        return 0, 1, {}, [], True, None
+    # A positional ExchangeRate cursor is an offset from before windowing.
+    # Restarting the walk keeps the list ids already recorded on the sweep.
+    rates = _rate_bookmark(state_cursor, index)
+    if READS[index][0] == "ExchangeRate" and rates is None:
+        start = 1
     if state_cursor.get("untrusted") is True or not _sweep_ok(state_cursor.get("sweep", {})):
-        return index, start, {}, [], False
+        return index, start, {}, [], False, rates
     if not _ids_ok(state_cursor.get("open", [])):
-        return index, start, {}, [], False
+        return index, start, {}, [], False, rates
     sweep = state_cursor.get("sweep", {})
     open_ids = state_cursor.get("open", [])
     if (start == 1 and open_ids) or (start > 1 and not open_ids):
-        return index, start, {}, [], False
+        return index, start, {}, [], False, rates
     if open_ids and not _list_entity(index):
-        return index, start, {}, [], False
+        return index, start, {}, [], False, rates
     return (
         index, start,
         {key: list(ids) for key, ids in sweep.items()},
         list(open_ids),
         True,
+        rates,
     )
 
 
@@ -370,7 +433,7 @@ def _sweep_ok(sweep):
     return all(key in allowed and _ids_ok(ids) for key, ids in sweep.items())
 
 
-def _stopped(records, index, start, sweep, open_ids, secrets, trusted, refreshed, refreshed_sources):
+def _stopped(records, index, start, sweep, open_ids, secrets, trusted, refreshed, refreshed_sources, rate_walk=None):
     """The budget closed the sweep early. Nothing read so far may retire a pointer."""
     if not trusted:
         cursor = {"index": index, "start": start, "untrusted": True}
@@ -378,6 +441,11 @@ def _stopped(records, index, start, sweep, open_ids, secrets, trusted, refreshed
         cursor = {"index": index, "start": start, "sweep": {key: list(ids) for key, ids in sweep.items()}}
         if open_ids:
             cursor["open"] = list(open_ids)
+    if rate_walk is not None and rate_walk.queue:
+        cursor["rates"] = rate_walk.pending()
+        cursor["start"] = 1
+        if rate_walk.found:
+            cursor["rate_found"] = True
     return Outcome(
         records, cursor=cursor, secrets=secrets, partial=True, refreshed_datasets=refreshed,
         refreshed_sources=refreshed_sources,
@@ -410,13 +478,136 @@ def _finished(records, secrets, *, trusted, sweep, prior_sweep, prior_open, resu
     )
 
 
+def exchange_windows(now):
+    """Newest ``RATE_WINDOW_DAYS`` first, down to the day after the epoch.
+
+    The same walk as ``square._windows``: a bounded range, then the next older
+    one, until the floor. The exclusive end is the day after ``now``, so a rate
+    dated today is inside the newest window.
+    """
+    end = now.astimezone(timezone.utc).date() + timedelta(days=1)
+    windows = []
+    while end > RATE_FLOOR:
+        begin = max(RATE_FLOOR, end - timedelta(days=RATE_WINDOW_DAYS))
+        windows.append((begin, end))
+        if begin <= RATE_FLOOR:
+            break
+        end = begin
+    return windows
+
+
+def rate_statement(begin, end, start=1):
+    """One ExchangeRate page. The offset stays under ``RATE_OFFSET_CAP``."""
+    return (
+        f"SELECT * FROM ExchangeRate WHERE AsOfDate >= '{begin.isoformat()}' "
+        f"AND AsOfDate < '{end.isoformat()}' "
+        f"STARTPOSITION {start} MAXRESULTS {PAGE_SIZE}"
+    )
+
+
+class _RateWalk:
+    """Date windows for ExchangeRate. A full page splits the range.
+
+    ``bookmark`` is the queue still to read. ``found`` is true once any earlier
+    poll of this sweep saw a row, so the poll that finishes an empty tail does
+    not record an empty catalog over rows already staged.
+    """
+
+    def __init__(self, now, bookmark, found):
+        self.found = bool(found)
+        if bookmark:
+            self.queue = [
+                (date.fromisoformat(begin), date.fromisoformat(end), start)
+                for begin, end, start in bookmark
+            ]
+        else:
+            self.queue = [(begin, end, 1) for begin, end in exchange_windows(now)]
+
+    def pending(self):
+        return [[begin.isoformat(), end.isoformat(), start] for begin, end, start in self.queue]
+
+    def statement(self):
+        begin, end, start = self.queue[0]
+        return rate_statement(begin, end, start)
+
+    def accept(self, raw_count):
+        """Record one page. Return ``(done, capped)``.
+
+        A short page finishes that window. A full page of a wider window splits
+        in half and both halves are read from the start, so the offset does not
+        grow. A full single day pages forward, and stops before the cap.
+        """
+        begin, end, start = self.queue.pop(0)
+        if raw_count:
+            self.found = True
+        if raw_count != PAGE_SIZE:
+            return not self.queue, False
+        if (end - begin).days > 1 and start == 1:
+            mid = begin + timedelta(days=(end - begin).days // 2)
+            if begin < mid < end:
+                self.queue.insert(0, (mid, end, 1))
+                self.queue.insert(1, (begin, mid, 1))
+                return False, False
+        nxt = start + raw_count
+        if nxt >= RATE_OFFSET_CAP:
+            return False, True
+        self.queue.insert(0, (begin, end, nxt))
+        return False, False
+
+    def split_current(self):
+        """The response was the offset cap. Split this window if it is wider than a day."""
+        begin, end, _start = self.queue[0]
+        if (end - begin).days <= 1:
+            return False
+        mid = begin + timedelta(days=(end - begin).days // 2)
+        if not begin < mid < end:
+            return False
+        self.queue.pop(0)
+        self.queue.insert(0, (mid, end, 1))
+        self.queue.insert(1, (begin, mid, 1))
+        return True
+
+
+def _rate_bookmark(state_cursor, index):
+    if READS[index][0] != "ExchangeRate":
+        return None
+    rates = state_cursor.get("rates")
+    if not _rates_ok(rates):
+        return None
+    return rates
+
+
+def _rates_ok(value):
+    if not isinstance(value, list) or not value:
+        return False
+    for item in value:
+        if not isinstance(item, list) or len(item) != 3:
+            return False
+        begin, end, start = item
+        if type(start) is not int or start < 1 or start >= RATE_OFFSET_CAP:
+            return False
+        try:
+            left = date.fromisoformat(begin)
+            right = date.fromisoformat(end)
+        except (TypeError, ValueError):
+            return False
+        if left >= right:
+            return False
+    return True
+
+
+def _offset_capped(error_class):
+    text = error_class.lower() if isinstance(error_class, str) else ""
+    return "list-10418" in text or "pagination offset exceeds" in text
+
+
 def _statement(entity, start):
     """One page. No date window. List entities ask for inactive rows.
 
-    ``UNORDERED_ENTITIES`` omit ORDERBY. ExchangeRate's documented row has no Id,
-    and QuickBooks has no other stable sort for it. ``UNPAGED_ENTITIES`` ignore
-    the page clauses. The clauses stay so a type that honors MAXRESULTS does not
-    fall through to the 100-row default.
+    ``UNORDERED_ENTITIES`` omit ORDERBY. ExchangeRate does not use this
+    statement; its pages are ``rate_statement`` windows. ``UNPAGED_ENTITIES``
+    ignore the page clauses. The clauses stay so a type that honors MAXRESULTS
+    does not fall through to the 100-row default.
     """
     where = " WHERE Active IN (true, false)" if entity in ALL_STATUS_ENTITIES else ""
     order = "" if entity in UNORDERED_ENTITIES else f" ORDERBY {SORT_FIELD.get(entity, 'Id')}"
@@ -468,6 +659,42 @@ def _query_page(http, host, headers, entity, realm, start, seen):
         or (entity in UNORDERED_ENTITIES and added == 0)
     )
     return records, 1 if done else start + len(rows), done
+
+
+def _query_rate_page(http, host, headers, realm, statement, seen):
+    """One ExchangeRate window. The raw row count includes identities already staged.
+
+    A full page splits even when every row was already seen. Dropping those
+    duplicates must not look like the end of the window.
+    """
+    start = int(statement.split("STARTPOSITION ", 1)[1].split(" ", 1)[0])
+    payload = _interpret(http.request(
+        "GET", _url(host, realm, "query"), headers=headers,
+        params={"query": statement, "minorversion": MINOR_VERSION},
+    ))
+    if not isinstance(payload, dict):
+        raise PollError("invalid_response")
+    page = payload.get("QueryResponse")
+    if not isinstance(page, dict) or "Fault" in page or "fault" in page:
+        raise PollError("invalid_response")
+    rows = [] if page.get("ExchangeRate") is None else page["ExchangeRate"]
+    if not isinstance(rows, list):
+        raise PollError("invalid_response")
+    if rows and page.get("startPosition", start) != start:
+        raise PollError("invalid_response")
+    records = []
+    for row in rows:
+        if not isinstance(row, dict):
+            raise _EntityRefused("invalid_response")
+        record_id = _record_id("ExchangeRate", row)
+        if record_id in seen:
+            _realm_scope(row, realm)
+            continue
+        seen.add(record_id)
+        records.append(Record(
+            "exchangerate", record_id, row, scope=_realm_scope(row, realm), snapshot=True,
+        ))
+    return records, len(rows)
 
 
 def _record_id(entity, row):
@@ -655,19 +882,53 @@ def _is_shape(fault, *, missing=False):
     fault 4001 whose text says the entity metadata was not found, the context
     declaration is invalid, or the entity is not in this company.
     A 4001 that only says "not available", and any other parser or property
-    fault, stays a failed read.
+    fault, stays a failed read. LIST-10418 is a paging failure, not shape.
     """
     if fault is None:
         return missing
-    code = _fault_code(fault)
-    text = _fault_class(fault).lower()
-    if code == "9347":
+    return _shape_fault_text(_fault_class(fault), code=_fault_code(fault))
+
+
+def shape_observation(error_class, shape_kind, shape_fault):
+    """Health's reading of one stored fact. None when the fact is not shape.
+
+    The empty marker carries ``shape.kind`` from the response that settled it.
+    A failed fact written before that marker still carries the fault text.
+    Neither path is an entity skip list: a later response with rows is a
+    later fact, and this function does not match it.
+    """
+    if shape_kind == "empty":
+        return "empty"
+    if shape_kind == "unsupported":
+        return shape_fault or "unsupported"
+    if _shape_fault_text(error_class):
+        return error_class
+    return None
+
+
+_CODE = re.compile(r"(?:^|\D)(\d+)(?:\D|$)")
+
+
+def _shape_fault_text(error_class, *, code=""):
+    """True when this stored fault text is the realm's shape, not a failed read.
+
+    Phrases match without a code so a fact stored before the code was kept
+    still classifies. LIST-10418 is excluded first: that text is the offset
+    cap, and it can share a 4001 code with a real validation fault.
+    """
+    if _offset_capped(error_class):
+        return False
+    text = error_class.lower() if isinstance(error_class, str) else ""
+    if not text and not code:
+        return False
+    codes = {str(code)} if code not in (None, "") else set()
+    if text:
+        codes.update(_CODE.findall(text))
+    if "9347" in codes or re.search(r"\bsku\b", text):
         return True
-    if code == "610" and ("not found" in text or "not available" in text):
+    if "610" in codes and ("not found" in text or "not available" in text):
         return True
-    if code == "4001" and any(phrase in text for phrase in _SHAPE_4001):
-        return True
-    return False
+    return any(phrase in text for phrase in _SHAPE_4001)
 
 
 def _fault_code(fault):

@@ -276,6 +276,7 @@ def dataset_health(cursor, keys, *, now=None):
     expected = {}
     failure_markers = {}
     empty_markers = {}
+    shape_readers = {}
     requested = []
     cadences = {}
     for key, document, declared, cadence, mode, aligned, stored, resolved, _, scheduled in configurations:
@@ -297,6 +298,7 @@ def dataset_health(cursor, keys, *, now=None):
             dataset: marker for dataset, marker in getattr(poller, "EMPTY_MARKERS", {}).items()
             if dataset in expected[key]
         }
+        shape_readers[key] = getattr(poller, "shape_observation", None)
         seconds = effective_cadence(mode, cadence, aligned, beat)
         # Allow an automatic poll to miss one beat. Repeated misses or a held
         # deadline cannot keep old facts fresh indefinitely.
@@ -320,7 +322,10 @@ def dataset_health(cursor, keys, *, now=None):
                    WHERE e.id IS NOT NULL AND f.endpoint_id = e.id
                      AND f.staged_at >= wanted.cutoff AND f.state = 'settled'
                    LIMIT 1
-               ), false)
+               ), false),
+               latest.payload #>> '{shape,kind}',
+               latest.payload #>> '{shape,fault}',
+               wanted.cutoff
         FROM unnest(%s::text[], %s::text[], %s::timestamptz[])
             AS wanted(integration_key, dataset, cutoff)
         JOIN public.collector_integration AS i ON i.integration_key = wanted.integration_key
@@ -331,56 +336,89 @@ def dataset_health(cursor, keys, *, now=None):
             -- state ASC is the tie-break: failed sorts before settled when a poll
             -- stamps one staged_at. LIMIT 1 has to follow that index. Sorting the
             -- endpoint's history exceeds the web statement timeout (#474).
-            SELECT staged_at, state, error_class
+            -- The shape keys are one row's payload, not a scan.
+            SELECT staged_at, state, error_class, payload
             FROM public.facts_fact
             WHERE e.id IS NOT NULL AND endpoint_id = e.id
             ORDER BY staged_at DESC, state ASC
             LIMIT 1
         ) AS latest ON true
     """, (list(keys), list(datasets), list(cutoffs)))
-    facts = {(key, dataset): (ever, latest, state, fresh, error_class)
-             for key, dataset, ever, latest, state, error_class, fresh in cursor.fetchall()}
+    facts = {
+        (key, dataset): (ever, latest, state, fresh, error_class, shape_kind, shape_fault, cutoff)
+        for key, dataset, ever, latest, state, error_class, fresh, shape_kind, shape_fault, cutoff
+        in cursor.fetchall()
+    }
     return {
         key: (*_dataset_status(
             key, expected[key], facts, failures, failure_markers[key], empty_markers[key],
+            shape_readers[key],
         ), cadences[key])
         for key, _, _, _, _, _, _, _, failures, _ in configurations
     }
 
 
-def _dataset_status(key, datasets, facts, failures, markers, empty_markers):
+def _dataset_status(key, datasets, facts, failures, markers, empty_markers, shape_reader):
     issues = []
+    # Shape notes are dataset_issues. They are not failures, so they do not
+    # choose Partial or Broken. A stored fault whose text is the API's "no
+    # such data" evidence is shape even when that fact is still the latest
+    # row, which is how a failure from before the empty marker can pin a badge.
+    problem = False
     fresh_count = 0
     latest_data = None
     for dataset in datasets:
-        ever, latest, state, fresh, error_class = facts[key, dataset]
+        ever, latest, state, fresh, error_class, shape_kind, shape_fault, cutoff = facts[key, dataset]
         if dataset in markers:
-            _, marked_at, marker_state, _, marker_error = facts[key, markers[dataset]]
+            (
+                _, marked_at, marker_state, _, marker_error, marker_kind, marker_fault, _,
+            ) = facts[key, markers[dataset]]
             if marker_state == "failed" and (latest is None or marked_at >= latest):
                 latest, state, error_class = marked_at, marker_state, marker_error
+                shape_kind, shape_fault = marker_kind, marker_fault
         if dataset in empty_markers:
-            empty_ever, empty_at, empty_state, empty_fresh, _empty_error = facts[key, empty_markers[dataset]]
+            (
+                empty_ever, empty_at, empty_state, empty_fresh, empty_error,
+                empty_kind, empty_fault, _,
+            ) = facts[key, empty_markers[dataset]]
             # History and freshness combine across the dataset and its empty
             # marker. Latest-state selection stays separate: a shared staging
             # timestamp, or a later failure, keeps the failure visible.
             ever = ever or empty_ever
             fresh = fresh or empty_fresh
             if empty_state == "settled" and (latest is None or empty_at > latest):
-                latest, state = empty_at, empty_state
+                latest, state, error_class = empty_at, empty_state, empty_error
+                shape_kind, shape_fault = empty_kind, empty_fault
+        evidence = None
+        if shape_reader is not None:
+            evidence = shape_reader(error_class, shape_kind, shape_fault)
+        if evidence is not None:
+            # A pre-fix failure is state=failed, so the settled freshness probe
+            # misses it. Its own staged_at is still the response's time.
+            recent = latest is not None and cutoff is not None and latest >= cutoff
+            if fresh or recent:
+                fresh_count += 1
+            if latest is not None and (latest_data is None or latest > latest_data):
+                latest_data = latest
+            issues.append(_shape_issue(dataset, evidence))
+            continue
         fresh_count += fresh
         if latest is not None and (latest_data is None or latest > latest_data):
             latest_data = latest
         if state == "failed":
             issues.append(_failed_issue(dataset, ever, error_class))
+            problem = True
         elif not ever:
             issues.append(f"{dataset} (never staged)")
+            problem = True
         elif not fresh:
             issues.append(f"{dataset} (stale)")
-    _, attempt, _, _, _ = facts[key, "_attempt"]
+            problem = True
+    _, attempt, _, _, _, _, _, _ = facts[key, "_attempt"]
     unreachable = failures > 0 and attempt is not None and (latest_data is None or attempt >= latest_data)
     if unreachable or not fresh_count:
         verdict = _badge("api", "API", API_BROKEN, "negative")
-    elif issues:
+    elif problem:
         verdict = _badge("api", "API", API_PARTIAL, "warning")
     else:
         verdict = _badge("api", "API", API_CONNECTED, "positive")
@@ -395,6 +433,17 @@ def _failed_issue(dataset, ever, error_class):
     if isinstance(error_class, str) and error_class:
         return f"{dataset} ({kind}: {error_class})"
     return f"{dataset} ({kind})"
+
+
+def _shape_issue(dataset, evidence):
+    """Health text for a dataset whose latest evidence is the stored shape.
+
+    An empty catalog and an unsupported entity are the same class. The fault
+    text is the API response. A kind with no fault text stays the bare label.
+    """
+    if not isinstance(evidence, str) or evidence in {"empty", "unsupported"}:
+        return f"{dataset} (shape)"
+    return f"{dataset} (shape: {evidence})"
 
 
 def capture_totals(rows):

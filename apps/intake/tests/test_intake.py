@@ -54,7 +54,7 @@ _STATUS_ROW = (
 
 def _open_form(test, page):
     html = page.content.decode()
-    test.assertContains(page, ">SAVE<")
+    test.assertNotContains(page, ">SAVE<")
     test.assertNotRegex(html, r"<(button|textarea|input)\b[^>]*\sdisabled[\s>]")
 
 
@@ -193,7 +193,7 @@ class IntakeHttpTests(TestCase):
         self.assertEqual(ClientRecord.objects.count(), 1)
         form = self.client.get(f"/client-intake/r/{record.token}/")
         self.assertContains(form, settings.AGORA_ISSUER + f"/client-intake/r/{record.token}/")
-        self.assertContains(form, ">SAVE<")
+        self.assertNotContains(form, ">SAVE<")
         self.assertEqual(form.content.decode().count('id="intake-status"'), 1)
         self.assertEqual(form.content.decode().count('id="intake-revision"'), 1)
         self.assertNotContains(form, 'id="intake-progress"')
@@ -240,14 +240,14 @@ class IntakeHttpTests(TestCase):
         saved = self.hx(record, "field", {
             "field": "organization_name", "organization_name": "Northwind", "revision": record.revision,
         }, "intake-status")
-        self.assertContains(saved, "Saved.")
+        self.assertNotContains(saved, "Saved.")
         record.refresh_from_db()
         self.assertEqual(record.organization_name, "Northwind")
         revision = record.revision
         again = self.hx(record, "field", {
             "field": "organization_name", "organization_name": "Northwind", "revision": revision,
         }, "intake-status")
-        self.assertContains(again, "Saved.")
+        self.assertNotContains(again, "Saved.")
         record.refresh_from_db()
         self.assertEqual(record.revision, revision)
         hostile = self.hx(record, "field", {
@@ -258,7 +258,7 @@ class IntakeHttpTests(TestCase):
         self.assertContains(hostile, "&lt;script&gt;alert(1)&lt;/script&gt;")
         record.refresh_from_db()
         confirm = self.hx(record, "save", self.snapshot(record), "intake-status")
-        self.assertContains(confirm, "We have your data. This form stays open.")
+        self.assertNotContains(confirm, "We have your data. This form stays open.")
         page = self.client.get(f"/client-intake/r/{record.token}/")
         _open_form(self, page)
         self.assertContains(page, "&lt;script&gt;alert(1)&lt;/script&gt;")
@@ -288,7 +288,7 @@ class IntakeHttpTests(TestCase):
         added = self.hx(record, "add", self.snapshot(
             record, kind="question", integration=str(integration.id), mutation_id="add-once",
         ), "intake-questions")
-        self.assertContains(added, "Question added.")
+        self.assertNotContains(added, "Question added.")
         self.assertContains(added, "data-intake-focus")
         question = Question.objects.get(integration=integration)
         replay = self.hx(record, "add", self.snapshot(
@@ -300,12 +300,12 @@ class IntakeHttpTests(TestCase):
             "field": "prompt", "question": str(question.id),
             f"q_{question.id}_prompt": "Who bought books?",
         }), "intake-status")
-        self.assertContains(prompt, "Saved.")
+        self.assertNotContains(prompt, "Saved.")
         desired = self.hx(record, "field", self.snapshot(record, **{
             "field": "desired_response", "question": str(question.id),
             f"q_{question.id}_desired": "A short list\nof names.",
         }), "intake-status")
-        self.assertContains(desired, "Saved.")
+        self.assertNotContains(desired, "Saved.")
         question.refresh_from_db()
         self.assertEqual(question.prompt, "Who bought books?")
         self.assertEqual(question.desired_response, "A short list\nof names.")
@@ -322,17 +322,17 @@ class IntakeHttpTests(TestCase):
         self.assertContains(foreign, "That question is not on this form.", status_code=400)
         self.assertTrue(Question.objects.filter(pk=question.id).exists())
         removed = self.hx(record, "remove", self.snapshot(record, kind="question", id=str(question.id)), "intake-questions")
-        self.assertContains(removed, "Question removed.")
+        self.assertNotContains(removed, "Question removed.")
         self.assertFalse(Question.objects.filter(pk=question.id).exists())
 
         dept = self.hx(record, "add", self.snapshot(record, kind="department", department_name="Warehouse"), "intake-departments")
-        self.assertContains(dept, "Department added.")
+        self.assertNotContains(dept, "Department added.")
         self.assertContains(dept, "Warehouse")
         row = record.departments.get(builtin=False)
         duplicate = self.hx(record, "add", self.snapshot(record, kind="department", department_name="Finance"), "intake-departments")
         self.assertContains(duplicate, "That department is already on the form.", status_code=400)
         gone = self.hx(record, "remove", self.snapshot(record, kind="department", id=str(row.id)), "intake-departments")
-        self.assertContains(gone, "Department removed.")
+        self.assertNotContains(gone, "Department removed.")
         self.assertFalse(record.departments.filter(pk=row.id).exists())
         finance = self.hx(record, "field", self.snapshot(
             record, field="department", department_code="finance", checked="1",
@@ -342,11 +342,11 @@ class IntakeHttpTests(TestCase):
         cleared = self.hx(record, "field", self.snapshot(
             record, field="department", department_code="finance", checked="0", department=[],
         ), "intake-departments")
-        self.assertContains(cleared, "Department removed.")
+        self.assertNotContains(cleared, "Department removed.")
         self.assertFalse(record.departments.filter(code="finance").exists())
 
         first = self.hx(record, "add", self.snapshot(record, kind="write_in", write_in_name="Acme  CRM"), "intake-integrations")
-        self.assertContains(first, "Integration added.")
+        self.assertNotContains(first, "Integration added.")
         self.assertContains(first, "Acme CRM")
         second = self.hx(record, "add", self.snapshot(record, kind="write_in", write_in_name="acme crm"), "intake-integrations")
         self.assertContains(second, "That integration is already on the form.", status_code=400)
@@ -406,7 +406,7 @@ class IntakeHttpTests(TestCase):
         edited = self.hx(record, "field", self.snapshot(
             record, field="organization_name", organization_name="Northwind Books",
         ), "intake-status")
-        self.assertContains(edited, "Saved.")
+        self.assertNotContains(edited, "Saved.")
         second = self.owner.get(f"/console/client-intakes/{record.id}/export/")
         _no_version(second.json())
         self.assertNotEqual(second.content, first.content)
@@ -581,12 +581,12 @@ class IntakeHttpTests(TestCase):
         saved = self.hx(started, "field", {
             "field": "contact_phone", "contact_phone": "229-555-0142", "revision": started.revision,
         }, "intake-status")
-        self.assertContains(saved, "Saved.")
+        self.assertNotContains(saved, "Saved.")
         started.refresh_from_db()
         self.assertEqual(started.contact_phone, "229-555-0142")
         self.assertEqual(started.revision, 2)
         confirm = self.hx(started, "save", self.snapshot(started, contact_phone="229-555-0148"), "intake-status")
-        self.assertContains(confirm, "We have your data. This form stays open.")
+        self.assertNotContains(confirm, "We have your data. This form stays open.")
         started.refresh_from_db()
         self.assertEqual(started.contact_phone, "229-555-0148")
         self_detail = self.owner.get(f"/console/client-intakes/{started.id}/")
@@ -604,7 +604,7 @@ class IntakeHttpTests(TestCase):
         owner_saved = self.hx(owner_record, "field", {
             "field": "contact_phone", "contact_phone": "229-555-0177", "revision": owner_record.revision,
         }, "intake-status")
-        self.assertContains(owner_saved, "Saved.")
+        self.assertNotContains(owner_saved, "Saved.")
         owner_record.refresh_from_db()
         self.assertEqual(owner_record.contact_phone, "229-555-0177")
         owner_detail = self.owner.get(f"/console/client-intakes/{owner_record.id}/")
@@ -775,6 +775,16 @@ class IntakeHttpTests(TestCase):
         self.assertEqual(b"".join(download.streaming_content), content)
         self.assertIn("attachment", download.headers["Content-Disposition"])
 
+        other, _key = self.start()
+        other_path = f"/client-intake/r/{other.token}/"
+        delete = f"documents/{document.pk}/delete/"
+        self.client.post(other_path + delete, {"wizard_step": "workflows"})
+        self.assertTrue(record.workflow_documents.filter(pk=document.pk).exists())
+        response = self.client.post(path + delete, {"wizard_step": "workflows"}, follow=True)
+        self.assertNotContains(response, "runbook.txt")
+        self.assertFalse(record.workflow_documents.filter(pk=document.pk).exists())
+        self.assertEqual(self.owner.get(url).status_code, 404)
+
     @override_settings(INTAKE_CREATE_MAX=2, INTAKE_CREATE_WINDOW=3600)
     def test_create_is_rate_limited(self):
         for _ in range(2):
@@ -871,7 +881,7 @@ class IntakeRuntimeAliasTests(RealCommitTestCase):
                         {"field": "organization_name", "organization_name": "Northwind", "revision": record.revision},
                         HTTP_HX_REQUEST="true", HTTP_HX_TARGET="intake-status",
                     )
-                    self.assertContains(saved, "Saved.")
+                    self.assertNotContains(saved, "Saved.")
                     record.refresh_from_db()
                     self.assertEqual(record.organization_name, "Northwind")
                     picked = public.post(
@@ -897,7 +907,7 @@ class IntakeRuntimeAliasTests(RealCommitTestCase):
                         },
                         HTTP_HX_REQUEST="true", HTTP_HX_TARGET="intake-integrations",
                     )
-                    self.assertContains(added, "Question added.")
+                    self.assertNotContains(added, "Question added.")
                     self.assertEqual(integration.questions.count(), 1)
                     opened = owner.post("/console/client-intakes/start/")
                     self.assertEqual(opened.status_code, 303, opened.content[:500])

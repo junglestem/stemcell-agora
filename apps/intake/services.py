@@ -381,6 +381,19 @@ def attach_workflow_document(record, incoming):
         locked.save(update_fields=["updated_at"])
 
 
+def delete_workflow_document(record, document_id):
+    with transaction.atomic(using=settings.AGORA_DB_ALIAS):
+        locked = ClientRecord.objects.select_for_update().filter(
+            pk=record.pk, token=record.token, archived_at__isnull=True,
+        ).first()
+        if locked is None:
+            raise IntakeError("This intake is unavailable.", 404)
+        # The uploaded bytes live in this row, so deleting it frees storage atomically.
+        deleted, _ = locked.workflow_documents.filter(pk=document_id).delete()
+        if deleted:
+            locked.save(update_fields=["updated_at"])
+
+
 WIZARD_STEPS = ("contact", "departments", "integrations", "questions", "workflows", "consultation")
 
 

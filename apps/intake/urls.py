@@ -10,6 +10,7 @@ urlpatterns = [
     path("client-intake/julia/", views.julia, name="julia"),
     path("client-intake/r/<str:token>/", views.form, name="form"),
     path("client-intake/r/<str:token>/documents/", views.upload_document, name="upload_document"),
+    path("client-intake/r/<str:token>/documents/<int:document_id>/delete/", views.delete_document, name="delete_document"),
     path("client-intake/r/<str:token>/field/", views.field, name="field"),
     path("client-intake/r/<str:token>/save/", views.save, name="save"),
     path("client-intake/r/<str:token>/add/", views.add, name="add"),

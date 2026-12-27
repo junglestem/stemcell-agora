@@ -5,6 +5,8 @@
 {% block head %}
 <meta name="robots" content="noindex, nofollow">
 <link rel="stylesheet" href="{% static 'intake/form.css' %}">
+{% if wizard_step == "workflows" %}<link rel="stylesheet" href="{% static 'shell/shell.css' %}">
+<link rel="stylesheet" href="{% static 'core/document-upload.css' %}">{% endif %}
 <script src="{% static 'intake/form.js' %}" defer></script>
 {% endblock %}
 {% block content %}
@@ -12,20 +14,13 @@
   <img class="intake-logo logo-dark" src="{% static 'core/img/junglestem-logo.png' %}" alt="jungleSTEM" width="1024" height="333">
   <img class="intake-logo logo-light" src="{% static 'core/img/junglestem-logo-light.png' %}" alt="jungleSTEM" width="1024" height="333">
   <h1>ABOS Client Intake Wizard</h1>
+  {% if wizard_step == "contact" %}{% include "intake/_copy.html" with url=resume_url only %}{% endif %}
 </header>
-<p>Work through this at your own pace. Leave and come back with your save and resume link. Saving confirms we have your answers. It does not close the form.</p>
+<p>Work through this at your own pace. Leave and come back with your save and resume link. Your answers save automatically.</p>
 {% include "intake/_progress.html" %}
 {% include "intake/_instructions.html" %}
 {% if wizard_step == "workflows" %}
-<form method="post" enctype="multipart/form-data" action="{% url 'intake:upload_document' token %}" class="stack">
-  {% csrf_token %}
-  <input type="hidden" name="wizard_step" value="workflows">
-  <label>Document <input type="file" name="document" accept="{{ document_accept }}" required></label>
-  <button type="submit">UPLOAD DOCUMENT</button>
-</form>
-{% if documents %}
-<ul>{% for document in documents %}<li>{{ document.name }}</li>{% endfor %}</ul>
-{% endif %}
+{% include "intake/_documents.html" %}
 {% endif %}
 <form id="intake-form" method="post" action="{% url 'intake:save' token %}" hx-sync="#intake-form:queue">
   {% csrf_token %}
@@ -40,10 +35,9 @@
     {% if missing %}
       <ul>{% for step, instruction in missing %}<li><a href="?step={{ step }}">{{ instruction }}</a></li>{% endfor %}</ul>
     {% else %}
-      <a href="https://calendly.com/charlie-junglestem/30min" target="_blank" rel="noopener noreferrer">Schedule an exploratory consultation</a>
+      <a href="https://calendly.com/charlie-junglestem/30min" class="primary intake-consultation" target="_blank" rel="noopener noreferrer">BOOK CONSULTATION</a>
     {% endif %}
   {% endif %}
-  <button class="shell-ghost" type="submit" data-mutate data-intake-save hx-post="{% url 'intake:save' token %}" hx-target="#intake-status" hx-swap="innerHTML" hx-disabled-elt="this">SAVE</button>
   <div id="intake-status" role="status">{% include "intake/_status_body.html" %}</div>
   <nav class="intake-navigation" aria-label="Wizard steps">
     {% if previous_step %}
@@ -54,5 +48,4 @@
     {% endif %}
   </nav>
 </form>
-{% include "intake/_copy.html" with url=resume_url only %}
 {% endblock %}

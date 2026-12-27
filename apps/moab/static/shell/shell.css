@@ -543,9 +543,6 @@ body.help-open { overflow:hidden; }
 /* the upload interface: the help viewer's dialog, narrower */
 .upload-panel { max-width:34rem; }
 .upload-body { padding:1rem 1.25rem 1.4rem; display:flex; flex-direction:column; gap:.9rem; overflow:auto; }
-.upload-drop { display:flex; flex-direction:column; align-items:center; gap:.5rem; padding:1.6rem 1rem; border:2px dashed var(--field-line); border-radius:var(--radius-card); text-align:center; color:var(--muted); }
-.upload-drop.over, .upload-drop:focus-visible { border-color:var(--accent); background:color-mix(in srgb, var(--accent) 8%, transparent); outline:none; }
-.upload-drop strong { color:var(--text); }
 .upload-gauge { display:flex; align-items:center; gap:.75rem; }  /* #384: free space as a Windows-drive-style capacity bar, drawn in the display theme's tokens only: the fill is the USED share, the accent normally and --dt-bad when free is under 10% (data-low) */
 .upload-stack { flex:1; min-width:0; display:flex; flex-direction:column; gap:.3rem; }
 /* the bar is 1.8rem tall: twice the .9rem it first shipped at (issue 395) */

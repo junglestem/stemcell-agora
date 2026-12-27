@@ -106,10 +106,14 @@ def _respond(request, record, *, status=200, error="", notice="", focus="", post
         integration_options=sorted(
             context["catalog"] + [
                 {**row, "display_name": row["label"]}
-                for row in context["integrations"] if row["write_in"] or row["unresolved"]
+                for row in context["integrations"] if row["unresolved"] and not row["write_in"]
             ],
             key=lambda option: option["display_name"].casefold(),
         ),
+        write_ins=[
+            {**row, "display_name": row["label"]}
+            for row in context["integrations"] if row["write_in"]
+        ],
         department_options=sorted(
             context["builtins"] + context["custom_departments"],
             key=lambda option: option["name"].casefold(),
@@ -217,6 +221,15 @@ def upload_document(request, token):
     def run(record):
         services.attach_workflow_document(record, request.FILES.get("document"))
         return "Document uploaded.", ""
+
+    return _mutation(request, token, run)
+
+
+@require_POST
+def delete_document(request, token, document_id):
+    def run(record):
+        services.delete_workflow_document(record, document_id)
+        return "", ""
 
     return _mutation(request, token, run)
 

@@ -1,5 +1,7 @@
 from django.conf import settings
 
+from apps.core.services import uses_default_theme
+
 
 def instance(request):
     return {"instance_name": settings.AGORA_INSTANCE_NAME}
@@ -31,10 +33,7 @@ def theme_lock(request):
     is that same path: ignore a stored light or dark choice, and do not write one. Admin url
     names start with admin_; the login page is a separate candidate.
     """
-    match = getattr(request, "resolver_match", None)
-    name = getattr(match, "url_name", "") or ""
-    locked = getattr(match, "app_name", "") == "intake" and not name.startswith("admin")
-    return {"theme_locked_default": locked}
+    return {"theme_locked_default": uses_default_theme(request)}
 
 
 def chrome(request):

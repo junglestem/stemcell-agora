@@ -18,6 +18,7 @@ from lxml import html
 
 from apps.access.services import BUILTIN_DEPARTMENTS
 from apps.commondata.dbroles import DML, relation_grants
+from apps.core.services import set_tenant_theme
 from apps.intake.models import ClientRecord, Question, RateHit
 from apps.intake.services import contact_url, resume_url
 from apps.moab.integrations import Entity, Field, Integration, Schema, register, unregister
@@ -211,6 +212,23 @@ class IntakeHttpTests(TestCase):
         self.assertNotContains(detail, "data-theme-lock")
         login = self.client.get("/login/")
         self.assertNotContains(login, "data-theme-lock")
+
+    def test_public_intake_renders_default_palette_and_console_renders_tenant_palette(self):
+        set_tenant_theme(self.world.acme, "signal")
+        landing = self.client.get("/client-intake/")
+        record, _key = self.start()
+        form_url = f"/client-intake/r/{record.token}/"
+        form = self.client.get(form_url)
+        later_step = self.client.get(form_url + "?step=departments")
+
+        for response in (landing, form, later_step, self.owner.get(form_url)):
+            self.assertContains(response, '<html lang="en" data-palette="junglestem"')
+        self.assertContains(form, "core/img/junglestem-logo.png")
+        self.assertContains(form, "core/img/junglestem-logo-light.png")
+
+        for url in ("/console/client-intakes/", f"/console/client-intakes/{record.pk}/"):
+            self.assertContains(self.owner.get(url), '<html lang="en" data-palette="signal"')
+        self.assertContains(self.client.get("/login/"), '<html lang="en" data-palette="signal"')
 
     def test_start_page_mints_one_resume_link_and_continue_opens_it(self):
         before = ClientRecord.objects.count()

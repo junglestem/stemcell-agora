@@ -4,7 +4,7 @@
   {% if segment_links %}
   <nav class="intake-progress-bar" aria-label="Steps">
     {% for step in wizard_progress.steps %}
-    <a class="intake-progress-segment{% if consultation_start_at %} is-filled{% else %} is-{{ step.state }}{% if step.current %} is-current{% endif %}{% endif %}" href="?step={{ step.key }}" hx-post="{% url 'intake:save' token %}" hx-include="#intake-form" hx-sync="#intake-form:queue" hx-vals='{"navigate":"{{ step.key }}"}' hx-target="#intake-status" data-mutate aria-label="{{ step.label }}"{% if step.current %} aria-current="step"{% endif %}></a>
+    <a id="intake-segment-{{ step.key }}" class="intake-progress-segment{% if consultation_start_at %} is-filled{% else %} is-{{ step.state }}{% if step.current %} is-current{% endif %}{% endif %}" href="?step={{ step.key }}" hx-post="{% url 'intake:save' token %}" hx-include="#intake-form" hx-sync="#intake-form:queue" hx-preserve="true" hx-vals='{"navigate":"{{ step.key }}"}' hx-target="#intake-status" data-mutate aria-label="{{ step.label }}"{% if step.current %} aria-current="step"{% endif %}></a>
     {% endfor %}
   </nav>
   {% else %}

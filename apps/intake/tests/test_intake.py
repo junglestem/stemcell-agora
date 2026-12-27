@@ -4,9 +4,12 @@ import json
 import re
 import secrets
 from datetime import datetime, timezone
+from importlib.util import find_spec
 from io import BytesIO
 from pathlib import Path
+from shutil import which
 from types import SimpleNamespace
+from unittest import skipUnless
 from unittest.mock import patch
 from urllib.parse import parse_qs, urlsplit
 
@@ -18,6 +21,7 @@ from django.core import mail
 from django.core.exceptions import ImproperlyConfigured
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.db import connections, transaction
+from django.template.loader import render_to_string
 from django.test import Client, RequestFactory, SimpleTestCase, TestCase, override_settings
 from lxml import html
 
@@ -25,7 +29,9 @@ from apps.access.services import BUILTIN_DEPARTMENTS
 from apps.commondata.dbroles import DML, relation_grants
 from apps.core.services import set_tenant_theme
 from apps.intake.models import ClientRecord, Question, RateHit
-from apps.intake.services import WIZARD_STEPS, contact_url, resume_url, saved_progress, wizard_progress
+from apps.intake.services import (
+    WIZARD_STEP_LABELS, WIZARD_STEPS, contact_url, resume_url, saved_progress, wizard_progress,
+)
 from apps.moab.integrations import Entity, Field, Integration, Schema, register, unregister
 from apps.moab.services import intake_catalog
 from apps.outbox.models import OutboxMessage
@@ -1273,6 +1279,11 @@ class IntakeHttpTests(TestCase):
         untouched = self.client.get(path + "?step=departments")
         bar, classes, value, maximum = bar_state(untouched.content)
         self.assertIsNone(bar.get("hx-swap-oob"))
+        self.assertEqual(
+            [link.get("id") for link in bar.xpath(".//a")],
+            [f"intake-segment-{key}" for key in WIZARD_STEPS],
+        )
+        self.assertEqual({link.get("hx-preserve") for link in bar.xpath(".//a")}, {"true"})
         self.assertEqual(classes, empty)
         self.assertEqual((value, maximum), ("0", "6"))
         self.assertContains(untouched, "STEP 2 OF 6")
@@ -1301,6 +1312,11 @@ class IntakeHttpTests(TestCase):
         self.assertNotIn("HX-Redirect", checked.headers)
         bar, classes, value, maximum = bar_state(checked.content)
         self.assertEqual(bar.get("hx-swap-oob"), "outerHTML:.intake-progress")
+        self.assertEqual(
+            [link.get("id") for link in bar.xpath(".//a")],
+            [f"intake-segment-{key}" for key in WIZARD_STEPS],
+        )
+        self.assertEqual({link.get("hx-preserve") for link in bar.xpath(".//a")}, {"true"})
         self.assertEqual(classes, filled)
         self.assertEqual((value, maximum), ("1", "6"))
         self.assertIn("STEP 2 OF 6", checked.content.decode())
@@ -1634,6 +1650,142 @@ class IntakeHttpTests(TestCase):
         self.assertNotContains(linked, "https://example.com/talk")
         self.assertNotContains(linked, "Talk to us")
         self.assertNotContains(linked, 'rel="noreferrer"')
+
+
+def _segment_progress(current, filled):
+    steps = []
+    completed = 0
+    for key in WIZARD_STEPS:
+        done = key in filled
+        if done:
+            completed += 1
+        steps.append({
+            "key": key,
+            "label": WIZARD_STEP_LABELS[key],
+            "state": "filled" if done else "upcoming",
+            "current": key == current,
+        })
+    number = WIZARD_STEPS.index(current) + 1 if current in WIZARD_STEPS else 1
+    return {"number": number, "completed": completed, "total": len(WIZARD_STEPS), "steps": steps}
+
+
+@skipUnless(find_spec("playwright") and which("google-chrome"), "Playwright and Chrome exercise the queued segment click")
+class IntakeProgressQueueBrowserTests(SimpleTestCase):
+    """A segment click queued behind autosave must survive the progress swap."""
+
+    def test_segment_click_queued_behind_autosave_survives_the_progress_swap(self):
+        from playwright.sync_api import expect, sync_playwright
+
+        token = "fixture"
+        field_url = f"/client-intake/r/{token}/field/"
+        save_url = f"/client-intake/r/{token}/save/"
+        page_url = f"https://agora.test/client-intake/r/{token}/?step=departments"
+        progress = {
+            "token": token,
+            "consultation_start_at": None,
+            "segment_links": True,
+            "wizard_progress": _segment_progress("departments", ()),
+        }
+        bar = render_to_string("intake/_progress.html", progress)
+        filled = render_to_string("intake/_status.html", {
+            **progress,
+            "revision": "2",
+            "error": "",
+            "wizard_progress": _segment_progress("departments", {"departments"}),
+        })
+        cleared = render_to_string("intake/_status.html", {
+            **progress,
+            "revision": "3",
+            "error": "",
+            "wizard_progress": _segment_progress("departments", ()),
+        })
+        self.assertIn('hx-swap-oob="outerHTML:.intake-progress"', filled)
+        self.assertIn('id="intake-segment-departments"', filled)
+        self.assertIn('hx-preserve="true"', filled)
+        scripts = (
+            Path("apps/core/static/core/vendor/htmx.min.js").read_text()
+            + "\n"
+            + Path("apps/intake/static/intake/form.js").read_text()
+        )
+        # The checkbox matches the departments field post. The bar is the rendered partial.
+        body = f"""<!doctype html>
+<html><body>
+<div id="intake-status" role="status"></div>
+{bar}
+<form id="intake-form" method="post" action="{save_url}" hx-sync="#intake-form:queue">
+  <input type="hidden" name="revision" id="intake-revision" value="1">
+  <input type="hidden" name="mutation_id" id="mutation-id" value="">
+  <input type="hidden" name="wizard_step" value="departments">
+  <label>Client Service <input type="checkbox" name="department" value="customer_service" hx-post="{field_url}" hx-trigger="change" hx-target="#intake-status" hx-swap="innerHTML" hx-include="#intake-form" hx-vals='js:{{field: "department", department_code: "customer_service", checked: this.checked ? "1" : "0"}}'></label>
+</form>
+<script>{scripts}</script>
+</body></html>"""
+        pending = []
+        saves = []
+
+        def hold_field(route):
+            if route.request.method != "POST":
+                route.fallback()
+                return
+            pending.append(route)
+
+        def record_save(route):
+            saves.append(route.request.post_data or "")
+            route.fulfill(status=204, body="")
+
+        def serve_page(route):
+            route.fulfill(status=200, body=body, content_type="text/html")
+
+        with sync_playwright() as playwright:
+            browser = playwright.chromium.launch(executable_path=which("google-chrome"), args=["--no-sandbox"])
+            try:
+                page = browser.new_page()
+                page.route("**/*", serve_page)
+                page.route("**/field/", hold_field)
+                page.route("**/save/", record_save)
+                page.goto(page_url)
+                departments = page.locator("#intake-segment-departments")
+                integrations = page.locator("#intake-segment-integrations")
+                departments.evaluate("el => { el.dataset.kept = '1' }")
+                integrations.evaluate("el => { el.dataset.kept = '1' }")
+                page.locator("input[name=department]").click()
+                waited = 0
+                while len(pending) < 1 and waited < 3000:
+                    page.wait_for_timeout(50)
+                    waited += 50
+                self.assertEqual(len(pending), 1)
+                integrations.dispatch_event("click")
+                page.wait_for_timeout(250)
+                self.assertEqual(saves, [])
+                pending[0].fulfill(status=200, body=filled, content_type="text/html")
+                waited = 0
+                while len(saves) < 1 and waited < 3000:
+                    page.wait_for_timeout(50)
+                    waited += 50
+                self.assertEqual(len(saves), 1, saves)
+                self.assertIn("navigate=integrations", saves[0])
+                expect(departments).to_have_attribute("data-kept", "1")
+                expect(integrations).to_have_attribute("data-kept", "1")
+                expect(departments).to_have_attribute("class", "intake-progress-segment is-filled is-current")
+                expect(page.locator("[aria-label='Wizard progress']")).to_have_attribute("value", "1")
+                self.assertEqual(page.url, page_url)
+
+                page.locator("input[name=department]").click()
+                waited = 0
+                while len(pending) < 2 and waited < 3000:
+                    page.wait_for_timeout(50)
+                    waited += 50
+                self.assertEqual(len(pending), 2)
+                self.assertEqual(len(saves), 1)
+                pending[1].fulfill(status=200, body=cleared, content_type="text/html")
+                expect(departments).to_have_attribute("class", "intake-progress-segment is-upcoming is-current")
+                expect(departments).to_have_attribute("data-kept", "1")
+                expect(integrations).to_have_attribute("data-kept", "1")
+                expect(page.locator("[aria-label='Wizard progress']")).to_have_attribute("value", "0")
+                self.assertEqual(len(saves), 1)
+                self.assertEqual(page.url, page_url)
+            finally:
+                browser.close()
 
 
 class IntakeRuntimeAliasTests(RealCommitTestCase):

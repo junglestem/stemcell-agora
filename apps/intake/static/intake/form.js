@@ -9,7 +9,7 @@
   document.addEventListener("click", function (event) {
     var button = event.target.closest("[data-copy-share]");
     if (!button) return;
-    var scope = button.closest("#intake-issued, .row") || button.parentElement;
+    var scope = button.closest("#intake-issued") || button.parentElement;
     var input = scope.querySelector("input[readonly]");
     var destination = scope.querySelector("[data-copy-value]");
     var status = scope.querySelector("[role=status]");

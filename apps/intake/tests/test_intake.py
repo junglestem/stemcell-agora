@@ -11,6 +11,7 @@ from django.contrib.sessions.models import Session
 from django.core.exceptions import ImproperlyConfigured
 from django.db import connections, transaction
 from django.test import Client, SimpleTestCase, TestCase, override_settings
+from lxml import html
 
 from apps.access.services import BUILTIN_DEPARTMENTS
 from apps.commondata.dbroles import DML, relation_grants
@@ -617,7 +618,12 @@ class IntakeHttpTests(TestCase):
         detail = self.owner.get(f"/console/client-intakes/{record.id}/")
         self.assertContains(detail, "Partial Co")
         self.assertContains(detail, 'class="app-frame app-signed-in"')
-        self.assertContains(detail, 'data-copy-value>' + resume_url(record.token) + '</code>')
+        [copy_button] = html.fromstring(detail.content).xpath("//*[@data-copy-share]")
+        # Match the clipboard handler's closest("#intake-issued") lookup.
+        [copy_scope] = copy_button.xpath('ancestor-or-self::*[@id="intake-issued"][1]')
+        [copy_value] = copy_scope.xpath(".//*[@data-copy-value]")
+        self.assertEqual(copy_value.text_content(), resume_url(record.token))
+        self.assertTrue(copy_scope.xpath('.//*[@role="status"]'))
         self.assertContains(detail, f'href="{resume_url(record.token)}" target="_blank"')
         self.assertNotContains(detail, "<h2>Departments</h2>", html=True)
         self.assertContains(detail, ">Capture deployment packet<")

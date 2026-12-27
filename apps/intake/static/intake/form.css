@@ -91,10 +91,6 @@
   color: var(--danger);
 }
 
-.intake-admin-list .list-tabs {
-  border-radius: var(--radius-button);
-}
-
 .intake-admin-list .list-card {
   margin-block: var(--gap-section);
 }

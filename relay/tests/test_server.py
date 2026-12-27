@@ -4,8 +4,11 @@ import base64
 import smtplib
 from email import policy
 from email.parser import BytesParser
+from io import BytesIO
 import unittest
 from email.message import EmailMessage
+
+import segno
 
 from relay.mailbox import MailboxClient, MailboxError
 from relay.server import configure_logging
@@ -223,3 +226,42 @@ class SmtpToGraphTests(unittest.TestCase):
         self.assertEqual(delivered.get_content_type(), "multipart/alternative")
         self.assertEqual(delivered.get_body(("plain",)).get_content().strip(), "Plain fallback")
         self.assertEqual(delivered.get_body(("html",)).get_content().strip(), "<p>HTML welcome</p>")
+
+    def test_an_inline_qr_reaches_graph_with_both_text_parts(self):
+        url = "http://localhost:8000/client-intake/r/example-token-for-ada/"
+        png = BytesIO()
+        segno.make_qr(url).save(png, kind="png", scale=6)
+        plain = f"Open your client intake:\n{url}"
+        html = f'<p><a href="{url}">{url}</a></p><img src="cid:resume-qr@agora" alt="QR code to open your client intake">'
+        submitted = message(subject="Welcome", to="ignored@example.com", body=plain)
+        submitted.add_alternative(html, subtype="html")
+        submitted.make_mixed()
+        image = EmailMessage()
+        image.set_content(
+            png.getvalue(), maintype="image", subtype="png", disposition="inline",
+            filename="resume-qr.png", cid="<resume-qr@agora>",
+        )
+        submitted.attach(image)
+
+        graph = FakeGraph()
+        controller, config = start_relay(MailboxClient(GRAPH, http=graph))
+        self.addCleanup(controller.stop)
+        client = smtplib.SMTP(config.host, config.port, timeout=10, local_hostname="client.test")
+        self.addCleanup(client.close)
+        client.login("agora", CREDENTIALS["agora"])
+        client.send_message(submitted, to_addrs=["ada@example.com"])
+
+        (request,) = graph.sendmail_requests
+        self.assertEqual(request["headers"]["Content-Type"], "text/plain")
+        self.assertIsNone(request["json"])
+        delivered = BytesParser(policy=policy.default).parsebytes(base64.b64decode(request["data"]))
+        self.assertEqual(delivered["From"], GRAPH.user_id)
+        self.assertEqual(delivered["Bcc"], "ada@example.com")
+        self.assertEqual(delivered.get_content_type(), "multipart/related")
+        self.assertEqual(delivered.get_body(("plain",)).get_content().replace("\r\n", "\n").strip(), plain)
+        self.assertIn(f'href="{url}"', delivered.get_body(("html",)).get_content())
+        self.assertIn('src="cid:resume-qr@agora"', delivered.get_body(("html",)).get_content())
+        [qr] = [part for part in delivered.walk() if part.get_content_type() == "image/png"]
+        self.assertEqual(str(qr["Content-ID"]), "<resume-qr@agora>")
+        self.assertEqual(qr.get_content_disposition(), "inline")
+        self.assertEqual(qr.get_content(), png.getvalue())

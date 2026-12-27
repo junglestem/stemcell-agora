@@ -1,4 +1,4 @@
-"""Probe the six public sites. A down or inconclusive verdict is retried once; only the final observation is staged.
+"""Probe the six public sites. A down or inconclusive verdict is retried once, after every site has been tried; only the final observation is staged.
 
 Pending and transient fact states are not used: ``facts_fact`` allows settled or failed. Latency stays
 on the http fact. The probe does not write the telemetry hypertable.
@@ -43,25 +43,42 @@ def poll(credentials, settings, *, now, timeout, state_cursor, http, sleep=None,
     failed = False
     error_class = None
     prune_before = now - timedelta(days=RETENTION_DAYS)
-    for slug, host, url in SITES:
-        try:
-            levels = _probe(probe, host, url)
-            verdict = _verdict(levels)
-            if verdict["state"] == "unknown" or any(
-                item["state"] == "down" for item in levels.values()
-            ):
-                pause(RETRY_DELAY_SECONDS)
-                levels = _probe(probe, host, url)
-                verdict = _verdict(levels)
-        except Exception as exc:
-            failed, error_class = True, type(exc).__name__
+    # One pass, then one retry of whatever is still unknown or down. An immediate
+    # retry sits inside the same stalled connect and is what gets staged: TLS and
+    # HTTP unknown at CONNECT_TIMEOUT. The later pass is the observation that counts.
+    attempts = [(slug, _read_site(probe, host, url)) for slug, host, url in SITES]
+    if any(_retry(item) for _slug, item in attempts):
+        pause(RETRY_DELAY_SECONDS)
+        attempts = [
+            (slug, _read_site(probe, host, url) if _retry(item) else item)
+            for (slug, item), (_slug, host, url) in zip(attempts, SITES)
+        ]
+    for slug, item in attempts:
+        if item["error"] is not None:
+            failed, error_class = True, item["error"]
             for level in DATASETS:
                 records.append(Record(level, slug, state="failed", error_class=error_class, prune_before=prune_before))
             continue
         for level in LEVELS:
-            records.append(Record(level, slug, levels[level], prune_before=prune_before, snapshot=True))
-        records.append(Record(VERDICT, slug, verdict, prune_before=prune_before, snapshot=True))
+            records.append(Record(level, slug, item["levels"][level], prune_before=prune_before, snapshot=True))
+        records.append(Record(VERDICT, slug, item["verdict"], prune_before=prune_before, snapshot=True))
     return Outcome(records, failed=failed, error_class=error_class)
+
+
+def _read_site(probe, host, url):
+    try:
+        levels = _probe(probe, host, url)
+    except Exception as exc:
+        return {"error": type(exc).__name__, "levels": None, "verdict": None}
+    return {"error": None, "levels": levels, "verdict": _verdict(levels)}
+
+
+def _retry(item):
+    if item["error"] is not None:
+        return False
+    return item["verdict"]["state"] == "unknown" or any(
+        level["state"] == "down" for level in item["levels"].values()
+    )
 
 
 def _probe(probe, host, url):

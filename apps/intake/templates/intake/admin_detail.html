@@ -17,7 +17,9 @@
       <div><dt>Contact name</dt><dd>{{ record.contact_name|default:"Not provided" }}</dd></div>
       <div><dt>Contact email</dt><dd>{{ record.contact_email|default:"Not provided" }}</dd></div>
       <div><dt>Contact phone</dt><dd>{{ record.contact_phone|default:"Not provided" }}</dd></div>
-      <div><dt>Status</dt><dd>{% if record.archived_at %}Archived{% else %}Open{% endif %}</dd></div>
+      <div><dt>Status</dt><dd>{% if record.archived_at %}Archived{% else %}Open{% endif %}
+        {% include "intake/_progress.html" %}
+      </dd></div>
       <div><dt>Source</dt><dd>{{ record.get_source_display }}</dd></div>
       {% if record.vapi_call_id %}
       <div><dt>Vapi call ID</dt><dd><code>{{ record.vapi_call_id }}</code></dd></div>
@@ -26,7 +28,6 @@
       <div><dt>Updated</dt><dd>{% utc_time record.updated_at %}</dd></div>
       <div><dt>Last packet</dt><dd>{% if record.last_exported_at %}{% utc_time record.last_exported_at %}{% else %}Not captured{% endif %}</dd></div>
     </dl>
-    {% include "intake/_progress.html" %}
   </section>
   <section class="panel" aria-labelledby="intake-documents">
     <h2 id="intake-documents">Workflow documents</h2>

@@ -37,6 +37,21 @@ def _stable(content):
     return re.sub(r'X-CSRFToken": "[^"]*"', 'X-CSRFToken": "TOKEN"', text)
 
 
+def _step_meter(content, xpath):
+    """The shared wizard meter inside one admin status place."""
+    [node] = html.fromstring(content).xpath(xpath)
+    label = node.xpath('normalize-space(.//div[@class="intake-progress"]/span)')
+    [meter] = node.xpath('.//progress[@aria-label="Wizard progress"]')
+    return node, label, meter.get("value"), meter.get("max")
+
+
+_STATUS_CELL = "//table/tbody/tr[td[a]]/td[6]"
+_STATUS_ROW = (
+    '//section[@aria-labelledby="intake-details"]'
+    '//dt[normalize-space()="Status"]/following-sibling::dd[1]'
+)
+
+
 def _open_form(test, page):
     html = page.content.decode()
     test.assertContains(page, ">SAVE<")
@@ -611,12 +626,17 @@ class IntakeHttpTests(TestCase):
         listing = self.owner.get("/console/client-intakes/")
         self.assertContains(listing, "Partial Co")
         self.assertContains(listing, "Self-serve")
-        self.assertContains(listing, "STEP 1 OF 6")
+        status_cell, label, value, maximum = _step_meter(listing.content, _STATUS_CELL)
+        self.assertIn("Open", status_cell.text_content())
+        self.assertEqual((label, value, maximum), ("STEP 1 OF 6", "1", "6"))
         self.assertNotContains(listing, ">Delete<")
         self.assertContains(listing, "Client intakes")
         detail = self.owner.get(f"/console/client-intakes/{record.id}/")
         self.assertContains(detail, "Partial Co")
         self.assertContains(detail, 'class="app-frame app-signed-in"')
+        status_row, label, value, maximum = _step_meter(detail.content, _STATUS_ROW)
+        self.assertIn("Open", status_row.text_content())
+        self.assertEqual((label, value, maximum), ("STEP 1 OF 6", "1", "6"))
         [copy_button] = html.fromstring(detail.content).xpath("//*[@data-copy-share]")
         # Match the clipboard handler's closest("#intake-issued") lookup.
         [copy_scope] = copy_button.xpath('ancestor-or-self::*[@id="intake-issued"][1]')
@@ -639,6 +659,9 @@ class IntakeHttpTests(TestCase):
         self.assertContains(empty_detail, ">OPEN FORM<")
         archived = self.owner.post(f"/console/client-intakes/{record.id}/archive/", follow=True)
         self.assertContains(archived, "Archived")
+        archived_row, label, value, maximum = _step_meter(archived.content, _STATUS_ROW)
+        self.assertIn("Archived", archived_row.text_content())
+        self.assertEqual((label, value, maximum), ("STEP 1 OF 6", "1", "6"))
         self.assertContains(archived, "The resume link is unavailable while this form is archived.")
         self.assertContains(archived, record.token)
         self.assertNotContains(archived, ">OPEN FORM<")
@@ -653,6 +676,9 @@ class IntakeHttpTests(TestCase):
         self.assertNotContains(open_rows, "Partial Co")
         filed = self.owner.get("/console/client-intakes/?tab=archived")
         self.assertContains(filed, "Partial Co")
+        archived_cell, label, value, maximum = _step_meter(filed.content, _STATUS_CELL)
+        self.assertIn("Archived", archived_cell.text_content())
+        self.assertEqual((label, value, maximum), ("STEP 1 OF 6", "1", "6"))
         exported = self.owner.get(f"/console/client-intakes/{record.id}/export/")
         self.assertEqual(exported.status_code, 200)
         self.assertEqual(exported.json()["organization_name"], "Partial Co")
@@ -717,10 +743,18 @@ class IntakeHttpTests(TestCase):
         self.assertEqual(record.contact_name, "Ada")
         self.assertTrue(record.departments.filter(code="finance").exists())
         self.assertContains(self.client.get(path + "?step=consultation"), offer)
-        self.assertContains(self.owner.get("/console/client-intakes/"), "STEP 6 OF 6")
+        ready_list = self.owner.get("/console/client-intakes/")
+        _cell, label, value, maximum = _step_meter(ready_list.content, _STATUS_CELL)
+        self.assertEqual((label, value, maximum), ("STEP 6 OF 6", "6", "6"))
+        ready_detail = self.owner.get(f"/console/client-intakes/{record.id}/")
+        _row, label, value, maximum = _step_meter(ready_detail.content, _STATUS_ROW)
+        self.assertEqual((label, value, maximum), ("STEP 6 OF 6", "6", "6"))
 
         self.hx(record, "save", {"revision": record.revision, "wizard_step": "integrations"}, "intake-status")
         self.assertNotContains(self.client.get(path + "?step=consultation"), offer)
+        cleared = self.owner.get("/console/client-intakes/")
+        _cell, label, value, maximum = _step_meter(cleared.content, _STATUS_CELL)
+        self.assertEqual((label, value, maximum), ("STEP 3 OF 6", "3", "6"))
         self.assertTrue(record.departments.filter(code="finance").exists())
 
     def test_workflow_document_is_available_to_the_owner(self):

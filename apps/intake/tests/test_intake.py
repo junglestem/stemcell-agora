@@ -925,6 +925,15 @@ class IntakeHttpTests(TestCase):
         self.assertContains(form, ">Intake Guide (PDF)<")
         self.assertContains(form, 'class="intake-step-bar"')
         self.assertEqual(form.content.decode().count("Intake Guide (PDF)"), 1)
+        [guide_link] = html.fromstring(form.content).xpath(
+            '//header//a[normalize-space()="Intake Guide (PDF)"]'
+        )
+        guide_line = guide_link.getparent()
+        self.assertEqual(guide_line.get("class"), "intake-guide")
+        [issued] = guide_line.xpath('preceding-sibling::*[@id="intake-issued"]')
+        self.assertIs(issued.getparent(), guide_line.getparent())
+        self.assertFalse(guide_link.xpath('ancestor::*[@id="intake-issued"]'))
+        self.assertFalse(guide_link.xpath(".//*"))
         departments = self.client.get(path + "?step=departments")
         self.assertNotContains(departments, "Intake Guide (PDF)")
         self.assertContains(departments, 'class="intake-step-bar"')

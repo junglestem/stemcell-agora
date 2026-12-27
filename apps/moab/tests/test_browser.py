@@ -2963,3 +2963,24 @@ class DismissGlyphContractTests(SimpleTestCase):
             self.assertIn("outline:none", block, selector)
             self.assertIn("box-shadow:none", block, selector)
             self.assertIn("background:transparent", block, selector)
+
+    def test_shared_document_delete_matches_the_wizard_tile(self):
+        from pathlib import Path
+
+        from django.conf import settings
+
+        shell = Path(settings.BASE_DIR, "apps/moab/static/shell/shell.css").read_text()
+        form = Path(settings.BASE_DIR, "apps/intake/static/intake/form.css").read_text()
+        hit = shell.split(".doc-x {", 1)[1].split("}", 1)[0]
+        glyph = shell.split(".doc-x svg {", 1)[1].split("}", 1)[0]
+        wizard_hit = form.split(".intake-documents .doc-x {", 1)[1].split("}", 1)[0]
+        wizard_glyph = form.split(".intake-documents .doc-x svg {", 1)[1].split("}", 1)[0]
+        self.assertIn("width:44px", hit)
+        self.assertIn("height:44px", hit)
+        self.assertIn("width: 24px", glyph)
+        self.assertIn("height: 24px", glyph)
+        self.assertIn("width: 44px", wizard_hit)
+        self.assertIn("height: 44px", wizard_hit)
+        self.assertIn("width: 24px", wizard_glyph)
+        self.assertIn("height: 24px", wizard_glyph)
+        self.assertIn(".view-x svg { width: 10px; height: 10px; }", shell)

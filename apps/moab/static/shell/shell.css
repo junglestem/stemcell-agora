@@ -538,7 +538,7 @@ body.help-open { overflow:hidden; }
 .doc-fold { fill:var(--bubble); stroke:var(--field-line); stroke-width:1; stroke-linejoin:round; }
 .doc-band { fill:var(--doc-hue); }
 .doc-type { fill:var(--panel); font:700 7.4px/1 var(--font-ui); letter-spacing:.03em; }
-.doc-x { flex:none; width:24px; height:24px; margin-inline-start:auto; padding:0; border:0; border-radius:0; box-shadow:none; outline:none; appearance:none; display:flex; align-items:center; justify-content:center; cursor:pointer; background:transparent; color:var(--text); }
+.doc-x { flex:none; width:44px; height:44px; margin-inline-start:auto; padding:0; border:0; border-radius:0; box-shadow:none; outline:none; appearance:none; display:flex; align-items:center; justify-content:center; cursor:pointer; background:transparent; color:var(--text); }  /* #544: the shared documents grid matches the wizard tiles (#524): 44px hit, 24px glyph below */
 .doc-x:is(:hover, :focus-visible, :active) { border:0; background:transparent; box-shadow:none; outline:none; color:var(--accent); }
 /* a pinned view's card marks a document source with its paper icon where an integration shows a logo */
 .interp-doc { margin-left:.35rem; padding:0 .4rem; border:1px solid var(--dt-edge, var(--line)); border-radius:var(--radius-chip); font-size:var(--type-12); line-height:var(--leading-12); color:var(--muted); }
@@ -641,7 +641,8 @@ body.help-open { overflow:hidden; }
 .ask .send svg, .upload-dialog button svg, .view-x svg, .doc-x svg, .pin-control svg {
   width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.8;
 }
-.view-x svg, .doc-x svg { width: 10px; height: 10px; }
+.view-x svg { width: 10px; height: 10px; }
+.doc-x svg { width: 24px; height: 24px; }
 .moab-seg { background: var(--bubble); border-radius: var(--radius-track); padding: 3px; }
 .moab-seg .moab-btn[aria-pressed="true"] {
   background: var(--panel); border-color: var(--focus-ring); color: var(--text);

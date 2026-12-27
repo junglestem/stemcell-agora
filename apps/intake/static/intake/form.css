@@ -11,6 +11,10 @@
   margin-block-start: var(--gap-section);
 }
 
+.intake-logos {
+  margin-block: var(--gap-section);
+}
+
 #intake-form fieldset {
   box-sizing: border-box;
   inline-size: 100%;

@@ -802,6 +802,49 @@ class IntakeHttpTests(TestCase):
         self.assertEqual((label, value, maximum), ("STEP 3 OF 6", "3", "6"))
         self.assertTrue(record.departments.filter(code="finance").exists())
 
+    def test_company_website_autosaves_and_rejects_invalid_urls(self):
+        record, _key = self.start()
+        path = f"/client-intake/r/{record.token}/"
+        website = "https://northwind.example.com/about"
+        response = self.hx(record, "field", {
+            "field": "company_website_url", "company_website_url": website, "revision": record.revision,
+        }, "intake-status")
+        self.assertEqual(response.status_code, 200)
+        record.refresh_from_db()
+        response = self.hx(record, "field", {
+            "field": "company_website_url", "company_website_url": "not a URL", "revision": record.revision,
+        }, "intake-status")
+        self.assertContains(response, "Enter a valid company website URL.", status_code=400)
+        self.assertContains(Client().get(path), f'value="{website}"')
+        self.assertContains(self.owner.get(f"/console/client-intakes/{record.pk}/"), website)
+
+    def test_company_logos_resume_and_download_as_intake_attachments(self):
+        record, _key = self.start()
+        path = f"/client-intake/r/{record.token}/"
+        detail = f"/console/client-intakes/{record.pk}/"
+        for mode, asset in (("light", "junglestem-logo-light.png"), ("dark", "junglestem-logo.png")):
+            content = Path(finders.find(f"core/img/{asset}")).read_bytes()
+            response = self.hx(record, f"logos/{mode}/upload", {
+                "file": SimpleUploadedFile("northwind.png", content),
+            }, f"logo-slot-{mode}")
+            self.assertContains(response, f'Remove {mode}-mode logo')
+            attachment = record.workflow_documents.get(logo_mode=mode)
+            preview = f"{path}logos/{attachment.pk}/"
+            self.assertContains(Client().get(path), preview)
+            self.assertEqual(Client().get(preview).content, content)
+            self.assertContains(self.owner.get(detail), f"{mode.title()}-mode logo.png")
+            download = self.owner.get(f"{detail}documents/{attachment.pk}/")
+            self.assertEqual(b"".join(download.streaming_content), content)
+
+        refused = self.hx(record, "logos/light/upload", {
+            "file": SimpleUploadedFile("fake.png", b"not a PNG"),
+        }, "logo-slot-light")
+        self.assertContains(refused, "Upload failed", status_code=400)
+        self.assertEqual(record.workflow_documents.count(), 2)
+        self.assertNotContains(self.client.get(path + "?step=workflows"), "-mode logo.png")
+        self.assertEqual(self.client.post(path + "logos/light/remove/").status_code, 303)
+        self.assertEqual(list(record.workflow_documents.values_list("logo_mode", flat=True)), ["dark"])
+
     def test_workflow_document_is_available_to_the_owner(self):
         record, _key = self.start()
         path = f"/client-intake/r/{record.token}/"

@@ -3,7 +3,7 @@
    pin copy handler is not global, so this ports that same clipboard result. */
 (function () {
   function inForm(elt) {
-    return elt && elt.closest && elt.closest("#intake-form");
+    return elt && elt.closest && (elt.closest("#intake-form") || elt.form?.id === "intake-form");
   }
 
   document.addEventListener("click", function (event) {
@@ -80,7 +80,7 @@
 
   document.body.addEventListener("htmx:beforeSwap", function (event) {
     var status = event.detail.xhr && event.detail.xhr.status;
-    if (status === 400 || status === 409 || status === 429) event.detail.shouldSwap = true;
+    if (status === 400 || status === 409 || status === 413 || status === 429) event.detail.shouldSwap = true;
   });
 
   document.body.addEventListener("htmx:afterRequest", function (event) {

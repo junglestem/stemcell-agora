@@ -3,6 +3,7 @@ import json
 import re
 import secrets
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import patch
 from urllib.parse import urlsplit
 
@@ -12,7 +13,7 @@ from django.contrib.staticfiles import finders
 from django.core.exceptions import ImproperlyConfigured
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.db import connections, transaction
-from django.test import Client, SimpleTestCase, TestCase, override_settings
+from django.test import Client, RequestFactory, SimpleTestCase, TestCase, override_settings
 from lxml import html
 
 from apps.access.services import BUILTIN_DEPARTMENTS
@@ -125,6 +126,25 @@ class IntakeCatalogTests(SimpleTestCase):
         self.assertNotIn("northwind", [item["key"] for item in intake_catalog()])
 
 
+class IntakeThemeLockTests(SimpleTestCase):
+    """The public wizard, including a bad resume token, stays on the anonymous mode. The console does not."""
+
+    def lock(self, app_name, url_name):
+        from apps.core.context_processors import theme_lock
+
+        request = RequestFactory().get("/")
+        request.resolver_match = SimpleNamespace(app_name=app_name, url_name=url_name)
+        return theme_lock(request)["theme_locked_default"]
+
+    def test_public_intake_names_lock_and_admin_and_login_do_not(self):
+        for name in ("landing", "form", "save", "upload_document", "julia"):
+            self.assertTrue(self.lock("intake", name), name)
+        for name in ("admin_list", "admin_detail", "admin_document", "admin_export"):
+            self.assertFalse(self.lock("intake", name), name)
+        self.assertFalse(self.lock("accounts", "login"))
+        self.assertFalse(self.lock("", ""))
+
+
 class IntakeHttpTests(TestCase):
     def setUp(self):
         self.world = World()
@@ -170,6 +190,27 @@ class IntakeHttpTests(TestCase):
             f"/client-intake/r/{record.token}/{action}/", data,
             HTTP_HX_REQUEST="true", HTTP_HX_TARGET=target,
         )
+
+    def test_the_public_wizard_renders_the_default_theme_lock(self):
+        landing = self.client.get("/client-intake/")
+        self.assertContains(landing, 'data-theme-lock="default"')
+        self.assertEqual(landing.content.decode().count('data-theme-lock="default"'), 1)
+        record, _key = self.start()
+        form = self.client.get(f"/client-intake/r/{record.token}/")
+        self.assertContains(form, 'data-theme-lock="default"')
+        self.assertContains(form, "core/theme.js")
+        step = self.client.get(f"/client-intake/r/{record.token}/?step=departments")
+        self.assertContains(step, 'data-theme-lock="default"')
+        missing = self.client.get("/client-intake/r/" + ("a" * 43) + "/")
+        self.assertContains(missing, 'data-theme-lock="default"', status_code=404)
+        signed = self.owner.get(f"/client-intake/r/{record.token}/")
+        self.assertContains(signed, 'data-theme-lock="default"')
+        admin = self.owner.get("/console/client-intakes/")
+        self.assertNotContains(admin, "data-theme-lock")
+        detail = self.owner.get(f"/console/client-intakes/{record.id}/")
+        self.assertNotContains(detail, "data-theme-lock")
+        login = self.client.get("/login/")
+        self.assertNotContains(login, "data-theme-lock")
 
     def test_start_page_mints_one_resume_link_and_continue_opens_it(self):
         before = ClientRecord.objects.count()

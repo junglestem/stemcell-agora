@@ -442,6 +442,7 @@ details[open] > summary > .shell-chevron svg { transform: rotate(180deg); }
   height: auto;
   object-fit: contain;
 }
+.app-frame[data-collapsed] { grid-template-columns: 76px minmax(0, 1fr); }
 .app-signed-in[data-collapsed] { --shell-sidebar-width: 76px; }
 /* Keep the header height constant when a rail group opens the full sidebar. */
 [data-collapsed] .shell-heading { margin-inline: 0; gap: 0; padding-inline: 4px; }

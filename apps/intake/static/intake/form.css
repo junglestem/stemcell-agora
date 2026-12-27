@@ -1,0 +1,39 @@
+.intake-logo {
+  inline-size: 9rem;
+  max-inline-size: 100%;
+  block-size: auto;
+}
+
+#intake-form {
+  display: grid;
+  justify-items: start;
+  gap: var(--gap-section);
+  margin-block-start: var(--gap-section);
+}
+
+#intake-form fieldset {
+  box-sizing: border-box;
+  inline-size: 100%;
+  min-inline-size: 0;
+  margin: 0;
+  padding: var(--pad-panel);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-card);
+}
+
+#intake-form legend {
+  padding-inline: var(--space-8);
+  font-weight: 600;
+}
+
+#intake-form .shell-checkbox {
+  display: flex;
+  inline-size: fit-content;
+  justify-content: flex-start;
+  gap: var(--space-8);
+  margin-block-end: var(--space-8);
+}
+
+#intake-form .shell-checkbox input {
+  flex: none;
+}

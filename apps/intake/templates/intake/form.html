@@ -1,15 +1,20 @@
 {% extends "core/base.html" %}
 {% load static %}
-{% block title %}Client intake{% endblock %}
+{% block title %}ABOS Client Intake Wizard{% endblock %}
+{% block pageclass %}intake-page{% endblock %}
 {% block head %}
 <meta name="robots" content="noindex, nofollow">
+<link rel="stylesheet" href="{% static 'intake/form.css' %}">
 <script src="{% static 'intake/form.js' %}" defer></script>
 {% endblock %}
 {% block content %}
-<h1>Client intake</h1>
+<header>
+  <img class="intake-logo logo-dark" src="{% static 'core/img/junglestem-logo.png' %}" alt="jungleSTEM" width="1024" height="333">
+  <img class="intake-logo logo-light" src="{% static 'core/img/junglestem-logo-light.png' %}" alt="jungleSTEM" width="1024" height="333">
+  <h1>ABOS Client Intake Wizard</h1>
+</header>
 <p>Work through this at your own pace. Leave and come back with your save and resume link. Saving confirms we have your answers. It does not close the form.</p>
 {% include "intake/_copy.html" with url=resume_url only %}
-<div id="intake-progress">{% include "intake/_progress.html" %}</div>
 <form id="intake-form" method="post" action="{% url 'intake:save' token %}" hx-sync="#intake-form:queue">
   {% csrf_token %}
   <input type="hidden" name="revision" id="intake-revision" value="{{ revision }}">

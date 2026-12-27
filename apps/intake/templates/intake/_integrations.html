@@ -1,7 +1,6 @@
 <fieldset id="intake-integrations">
   <legend>Integrations</legend>
   {% if fragment %}{% include "intake/_oob.html" %}{% endif %}
-  <p>Digital Twins are not selected here. Devices and sensors are not turned on from this form. {% if contact_url %}<a href="{{ contact_url }}" rel="noreferrer">Talk to us</a>{% else %}Talk to us{% endif %} about that path.</p>
   {% for item in catalog %}
   <label class="shell-checkbox"> <input type="checkbox" name="registry" value="{{ item.key }}"{% if item.checked %} checked{% endif %} hx-post="{% url 'intake:field' token %}" hx-trigger="change" hx-target="#intake-integrations" hx-swap="outerHTML" hx-include="#intake-form" hx-vals='js:{field: "registry", registry_key: "{{ item.key }}", checked: this.checked ? "1" : "0"}'{% if focus == "registry-"|add:item.key %} data-intake-focus{% endif %}> {{ item.display_name }}</label>
   {% endfor %}

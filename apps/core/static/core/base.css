@@ -86,7 +86,7 @@
   --elev-switch-on: inset 0 0 2px color-mix(in oklch, var(--accent) 80%, black);
   /* Spacing steps. The rem steps are the board and panel lengths already in use. */
   --space-2: 2px; --space-4: 4px; --space-6: 6px; --space-8: 8px; --space-10: 10px; --space-12: 12px;
-  --space-16: 16px; --space-20: 20px; --space-24: 24px; --space-32: 32px;
+  --space-16: 16px; --space-20: 20px; --space-24: 24px; --space-32: 32px; --space-48: 48px;
   --space-2rem: .2rem; --space-3rem: .3rem; --space-4rem: .4rem; --space-5rem: .5rem; --space-6rem: .6rem;
   --space-75rem: .75rem; --space-1rem: 1rem; --space-125rem: 1.25rem; --space-15rem: 1.5rem;
   /* Font steps. Inter is the self-hosted UI face. The other two are built-in families, not new files. */

@@ -1,15 +1,20 @@
 """Periodic HTMX refresh of dynamic regions. The interval is the stored system beat, or 30s for event streams."""
 import os
+from concurrent.futures import ThreadPoolExecutor
 from importlib.util import find_spec
 from io import StringIO
 from pathlib import Path
 from shutil import which
 from unittest import skipUnless
+from urllib.parse import parse_qs, urlsplit
 
 from django.conf import settings
+from django.contrib.sessions.models import Session
 from django.contrib.staticfiles.testing import StaticLiveServerTestCase
 from django.core.management import call_command
-from django.test import override_settings
+from django.db import connections
+from django.test import Client, override_settings
+from django.utils import timezone
 
 from apps.commondata.services import system_beat_seconds
 from apps.tenancy import services as tenancy
@@ -23,6 +28,26 @@ class LiveRefreshTests(ConsoleBase):
     def setUp(self):
         super().setUp()
         call_command("seed_collector_config", org_node_id=self.w.north.pk, verbosity=0)
+
+    def test_anonymous_polls_redirect_to_login(self):
+        for path in (
+            "/health/integration-health/",
+            "/monitor/analytics/",
+            "/monitor/logs/audit/",
+            "/configure/partner-integrations/github/?refresh=status",
+        ):
+            with self.subTest(path=path):
+                client = Client()
+                plain = client.get(path)
+                self.assertEqual(plain.status_code, 302)
+                login = urlsplit(plain["Location"])
+                self.assertEqual(login.path, "/login/")
+                self.assertEqual(parse_qs(login.query), {"next": [path]})
+
+                poll = client.get(path, **HX)
+                self.assertEqual(poll.status_code, 200)
+                self.assertEqual(poll["HX-Redirect"], plain["Location"])
+                self.assertEqual(poll.content, b"")
 
     def test_beat_surfaces_follow_the_stored_heartbeat(self):
         beat = system_beat_seconds()
@@ -107,7 +132,45 @@ class LiveRefreshTests(ConsoleBase):
 @skipUnless(find_spec("playwright") and which("google-chrome"), "Playwright and Chrome exercise the in-flight poll")
 @override_settings(ALLOWED_HOSTS=["localhost"], SESSION_COOKIE_SECURE=False, CSRF_COOKIE_SECURE=False)
 class InFlightPollTests(StaticLiveServerTestCase, RealCommitTestCase):
-    """A poll response that started while focus was elsewhere does not take a control focused later."""
+    """Browser behavior while a live page polls."""
+
+    def test_expired_session_navigates_to_login_on_the_next_poll(self):
+        from playwright.sync_api import sync_playwright
+
+        world = World()
+        tenancy.save_setting(world.acme, SYSTEM_HEARTBEAT, "3", actor_id=world.olive.pk)
+        self.client.force_login(world.olive)
+        session = self.client.cookies[settings.SESSION_COOKIE_NAME]
+        path = "/health/integration-health/"
+
+        with sync_playwright() as playwright:
+            browser = playwright.chromium.launch(
+                executable_path=which("google-chrome"), args=["--no-sandbox", "--disable-gpu"],
+            )
+            try:
+                context = browser.new_context()
+                context.add_cookies([{
+                    "name": session.key, "value": session.value, "url": self.live_server_url,
+                }])
+                page = context.new_page()
+                self._open(page, path)
+                self.assertEqual(page.locator("#health-refresh").get_attribute("hx-trigger"), "every 3s")
+
+                with ThreadPoolExecutor(max_workers=1) as pool:
+                    self.assertEqual(pool.submit(self._expire_session, session.value).result(), 1)
+                page.wait_for_url(lambda url: urlsplit(url).path == "/login/", timeout=10_000)
+                self.assertEqual(page.locator('form.login input[name="next"]').input_value(), path)
+                self.assertEqual(page.locator("#shell-search-trigger").count(), 0)
+            finally:
+                browser.close()
+
+    @staticmethod
+    def _expire_session(session_key):
+        # Playwright runs an event loop on the browser test thread.
+        try:
+            return Session.objects.filter(session_key=session_key).update(expire_date=timezone.now())
+        finally:
+            connections.close_all()
 
     def test_a_delayed_poll_leaves_the_control_focused_during_the_response(self):
         from playwright.sync_api import sync_playwright

@@ -3,7 +3,10 @@
    pin copy handler is not global, so this ports that same clipboard result. */
 (function () {
   function inForm(elt) {
-    return elt && elt.closest && (elt.closest("#intake-form") || elt.form?.id === "intake-form");
+    // Segment links sit above the form and save through the same mutation path.
+    return elt && elt.closest && (
+      elt.closest("#intake-form") || elt.form?.id === "intake-form" || elt.closest(".intake-progress")
+    );
   }
 
   document.addEventListener("click", function (event) {

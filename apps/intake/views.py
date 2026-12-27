@@ -92,7 +92,8 @@ def _respond(request, record, *, status=200, error="", notice="", focus="", post
     index = steps.index(step)
     path = services.resume_path(record.token)
     destination = request.POST.get("navigate")
-    if redirect and status < 400 and destination in steps and abs(steps.index(destination) - index) == 1:
+    # Any other step is reachable. The consultation gate limits the booking link, not movement.
+    if redirect and status < 400 and destination in steps and destination != step:
         url = f"{path}?step={destination}"
         response = SeeOther(url)
         if request.headers.get("HX-Request") == "true":

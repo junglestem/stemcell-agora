@@ -793,6 +793,67 @@ class IntakeHttpTests(TestCase):
         self.assertNotContains(locked, "<ul>")
         self.assertNotContains(locked, "<li>")
 
+    def test_segment_links_save_any_step_and_the_admin_echo_stays_plain(self):
+        record, _key = self.start()
+        path = f"/client-intake/r/{record.token}/"
+        form = self.client.get(path)
+        segments = html.fromstring(form.content).xpath('//nav[@class="intake-progress-bar"]/a')
+        self.assertEqual(
+            [(link.get("aria-label"), link.get("href"), link.get("class")) for link in segments],
+            [
+                ("Contact", "?step=contact", "intake-progress-segment is-current"),
+                ("Departments", "?step=departments", "intake-progress-segment is-upcoming"),
+                ("Integrations", "?step=integrations", "intake-progress-segment is-upcoming"),
+                ("Questions", "?step=questions", "intake-progress-segment is-upcoming"),
+                ("Workflows", "?step=workflows", "intake-progress-segment is-upcoming"),
+                ("Consultation", "?step=consultation", "intake-progress-segment is-upcoming"),
+            ],
+        )
+        self.assertEqual(segments[0].get("aria-current"), "step")
+        [meter] = html.fromstring(form.content).xpath('//progress[@aria-label="Wizard progress"]')
+        self.assertEqual((meter.get("value"), meter.get("max")), ("1", "6"))
+        self.assertContains(form, ">NEXT STEP<")
+        self.assertNotContains(form, ">BACK<")
+
+        response = self.hx(record, "save", {
+            "organization_name": "Northwind", "contact_name": "Ada",
+            "contact_email": "ada@example.com", "contact_phone": "229-555-0199",
+            "wizard_step": "contact", "navigate": "questions", "revision": record.revision,
+        }, "intake-status")
+        self.assertEqual(response.headers["HX-Redirect"], path + "?step=questions")
+        record.refresh_from_db()
+        self.assertEqual(record.contact_name, "Ada")
+        self.assertEqual(record.contact_phone, "229-555-0199")
+        questions = self.client.get(path + "?step=questions")
+        self.assertContains(questions, "STEP 4 OF 6")
+        self.assertContains(questions, 'class="intake-step-bar"')
+        self.assertContains(questions, ">NEXT STEP<")
+        self.assertContains(questions, '<span aria-hidden="true">‹</span> BACK')
+        self.assertContains(questions, 'aria-current="step"')
+        current = html.fromstring(questions.content).xpath('//a[@aria-current="step"]')
+        self.assertEqual([link.get("aria-label") for link in current], ["Questions"])
+        locked = self.client.get(path + "?step=consultation")
+        self.assertContains(locked, "STEP 6 OF 6")
+        self.assertNotContains(locked, "https://calendly.com/charlie-junglestem/30min")
+
+        listing = self.owner.get("/console/client-intakes/")
+        [progress] = html.fromstring(listing.content).xpath('//div[@class="intake-progress"]')
+        self.assertFalse(progress.xpath(".//a"))
+        self.assertEqual(
+            [node.get("class") for node in progress.xpath('.//*[contains(@class, "intake-progress-segment")]')],
+            [
+                "intake-progress-segment is-filled",
+                "intake-progress-segment is-current",
+                "intake-progress-segment is-upcoming",
+                "intake-progress-segment is-upcoming",
+                "intake-progress-segment is-upcoming",
+                "intake-progress-segment is-upcoming",
+            ],
+        )
+        detail = self.owner.get(f"/console/client-intakes/{record.id}/")
+        [detail_progress] = html.fromstring(detail.content).xpath('//div[@class="intake-progress"]')
+        self.assertFalse(detail_progress.xpath(".//a"))
+
     def test_wizard_navigation_and_consultation_use_saved_answers(self):
         record, _key = self.start()
         path = f"/client-intake/r/{record.token}/"

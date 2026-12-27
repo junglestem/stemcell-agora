@@ -5,6 +5,13 @@ from apps.tenancy import services as tenancy
 
 from . import integrations
 from .document_views import scope_for
+from .documents.services import (
+    MAX_FILE_BYTES as DOCUMENT_MAX_FILE_BYTES,
+    MAX_USER_BYTES as DOCUMENT_MAX_TOTAL_BYTES,
+    UploadError as DocumentUploadError,
+    accept_attribute as document_accept_attribute,
+    validate_upload as validate_document_upload,
+)
 from .model_registry import (
     CANDIDATES,
     TUNE_LABELS,

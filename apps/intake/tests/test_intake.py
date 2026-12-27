@@ -9,13 +9,15 @@ from urllib.parse import urlsplit
 from django.conf import settings
 from django.contrib.sessions.models import Session
 from django.core.exceptions import ImproperlyConfigured
+from django.core.files.uploadedfile import SimpleUploadedFile
 from django.db import connections, transaction
 from django.test import Client, SimpleTestCase, TestCase, override_settings
+from lxml import html
 
 from apps.access.services import BUILTIN_DEPARTMENTS
 from apps.commondata.dbroles import DML, relation_grants
 from apps.intake.models import ClientRecord, Question, RateHit
-from apps.intake.services import contact_url
+from apps.intake.services import contact_url, resume_url
 from apps.moab.integrations import Entity, Field, Integration, Schema, register, unregister
 from apps.moab.services import intake_catalog
 from apps.outbox.models import OutboxMessage
@@ -23,7 +25,7 @@ from config.testkit import RealCommitTestCase, World, member
 
 _TABLES = (
     "intake_clientrecord", "intake_departmentchoice", "intake_integrationchoice",
-    "intake_question", "intake_mutationreceipt", "intake_ratehit",
+    "intake_question", "intake_mutationreceipt", "intake_ratehit", "intake_workflowdocument",
 )
 
 
@@ -33,6 +35,21 @@ def _stable(content):
     text = re.sub(r'name="csrfmiddlewaretoken" value="[^"]*"', 'name="csrfmiddlewaretoken" value="TOKEN"', text)
     text = re.sub(r'X-CSRFToken&quot;: &quot;[^&]*&quot;', 'X-CSRFToken&quot;: &quot;TOKEN&quot;', text)
     return re.sub(r'X-CSRFToken": "[^"]*"', 'X-CSRFToken": "TOKEN"', text)
+
+
+def _step_meter(content, xpath):
+    """The shared wizard meter inside one admin status place."""
+    [node] = html.fromstring(content).xpath(xpath)
+    label = node.xpath('normalize-space(.//div[@class="intake-progress"]/span)')
+    [meter] = node.xpath('.//progress[@aria-label="Wizard progress"]')
+    return node, label, meter.get("value"), meter.get("max")
+
+
+_STATUS_CELL = "//table/tbody/tr[td[a]]/td[6]"
+_STATUS_ROW = (
+    '//section[@aria-labelledby="intake-details"]'
+    '//dt[normalize-space()="Status"]/following-sibling::dd[1]'
+)
 
 
 def _open_form(test, page):
@@ -270,13 +287,13 @@ class IntakeHttpTests(TestCase):
         integration = record.integrations.get(registry_key="github")
         added = self.hx(record, "add", self.snapshot(
             record, kind="question", integration=str(integration.id), mutation_id="add-once",
-        ), "intake-integrations")
+        ), "intake-questions")
         self.assertContains(added, "Question added.")
         self.assertContains(added, "data-intake-focus")
         question = Question.objects.get(integration=integration)
         replay = self.hx(record, "add", self.snapshot(
             record, kind="question", integration=str(integration.id), mutation_id="add-once",
-        ), "intake-integrations")
+        ), "intake-questions")
         self.assertEqual(replay.status_code, 200)
         self.assertEqual(integration.questions.count(), 1)
         prompt = self.hx(record, "field", self.snapshot(record, **{
@@ -294,17 +311,17 @@ class IntakeHttpTests(TestCase):
         self.assertEqual(question.desired_response, "A short list\nof names.")
         for _ in range(9):
             record.refresh_from_db()
-            more = self.hx(record, "add", self.snapshot(record, kind="question", integration=str(integration.id)), "intake-integrations")
+            more = self.hx(record, "add", self.snapshot(record, kind="question", integration=str(integration.id)), "intake-questions")
             self.assertEqual(more.status_code, 200)
         self.assertEqual(integration.questions.count(), 10)
-        capped = self.hx(record, "add", self.snapshot(record, kind="question", integration=str(integration.id)), "intake-integrations")
+        capped = self.hx(record, "add", self.snapshot(record, kind="question", integration=str(integration.id)), "intake-questions")
         self.assertContains(capped, "Ten questions is the limit for this integration.", status_code=400)
         self.assertEqual(integration.questions.count(), 10)
         other, _key = self.start()
-        foreign = self.hx(other, "remove", self.snapshot(other, kind="question", id=str(question.id)), "intake-integrations")
+        foreign = self.hx(other, "remove", self.snapshot(other, kind="question", id=str(question.id)), "intake-questions")
         self.assertContains(foreign, "That question is not on this form.", status_code=400)
         self.assertTrue(Question.objects.filter(pk=question.id).exists())
-        removed = self.hx(record, "remove", self.snapshot(record, kind="question", id=str(question.id)), "intake-integrations")
+        removed = self.hx(record, "remove", self.snapshot(record, kind="question", id=str(question.id)), "intake-questions")
         self.assertContains(removed, "Question removed.")
         self.assertFalse(Question.objects.filter(pk=question.id).exists())
 
@@ -335,9 +352,9 @@ class IntakeHttpTests(TestCase):
         self.assertContains(second, "That integration is already on the form.", status_code=400)
         camera = self.hx(record, "add", self.snapshot(record, kind="write_in", write_in_name="Lobby camera"), "intake-integrations")
         self.assertEqual(camera.status_code, 200)
-        page = self.client.get(f"/client-intake/r/{record.token}/")
+        page = self.client.get(f"/client-intake/r/{record.token}/?step=integrations")
         self.assertNotContains(page, "Digital Twins")
-        self.assertContains(page, 'class="shell-checkbox"> <input type="checkbox" name="registry"')
+        self.assertContains(page, 'type="checkbox" name="registry"')
         self.assertContains(page, 'aria-label="Add integration"')
         self.assertNotContains(page, 'value="homeassistant"')
         self.assertNotContains(page, 'value="unifi_home"')
@@ -383,7 +400,7 @@ class IntakeHttpTests(TestCase):
         self.assertEqual(record.revision, before_revision)
         self.assertEqual(record.updated_at, before_updated)
         self.assertIsNotNone(record.last_exported_at)
-        page = self.client.get(f"/client-intake/r/{record.token}/")
+        page = self.client.get(f"/client-intake/r/{record.token}/?step=questions")
         _open_form(self, page)
         self.assertContains(page, "Who bought books?")
         edited = self.hx(record, "field", self.snapshot(
@@ -406,7 +423,7 @@ class IntakeHttpTests(TestCase):
             self.hx(record, "field", self.snapshot(record, field="registry", registry_key="northwind", checked="1"), "intake-integrations")
         finally:
             unregister("northwind")
-        page = self.client.get(f"/client-intake/r/{record.token}/")
+        page = self.client.get(f"/client-intake/r/{record.token}/?step=integrations")
         self.assertContains(page, "Northwind Books")
         self.assertContains(page, "Needs review")
         self.assertNotContains(page, 'value="northwind"')
@@ -463,7 +480,7 @@ class IntakeHttpTests(TestCase):
         record.refresh_from_db()
         self.assertEqual(record.contact_phone, "")
         detail = self.owner.get(f"/console/client-intakes/{record.id}/")
-        self.assertContains(detail, "Vapi call call-1")
+        self.assertContains(detail, "<dt>Vapi call ID</dt><dd><code>call-1</code></dd>", html=True)
         self.assertNotContains(detail, "start_key")
 
     @override_settings(INTAKE_JULIA_SECRET="julia-test-secret")
@@ -574,7 +591,7 @@ class IntakeHttpTests(TestCase):
         self.assertEqual(started.contact_phone, "229-555-0148")
         self_detail = self.owner.get(f"/console/client-intakes/{started.id}/")
         self.assertContains(self_detail, "229-555-0148")
-        self.assertContains(self_detail, "Contact In progress")
+        self.assertContains(self_detail, "STEP 1 OF 6")
         self_packet = self.owner.get(f"/console/client-intakes/{started.id}/export/").json()
         self.assertEqual(self_packet["contact_phone"], "229-555-0148")
         self.assertEqual(self_packet["source"], "self_serve")
@@ -597,18 +614,37 @@ class IntakeHttpTests(TestCase):
         self.assertEqual(owner_packet["source"], "owner")
 
     def test_admin_lists_partial_forms_and_archives_instead_of_deleting(self):
+        empty_list = self.owner.get("/console/client-intakes/")
+        self.assertContains(empty_list, 'class="app-frame app-signed-in"')
+        self.assertContains(empty_list, "No open intakes")
+        self.assertContains(empty_list, '<th scope="col">Organization</th>', html=True)
+        empty_archive = self.owner.get("/console/client-intakes/?tab=archived")
+        self.assertContains(empty_archive, "No archived intakes")
         record, key = self.start()
         record.organization_name = "Partial Co"
         record.save(update_fields=["organization_name"])
         listing = self.owner.get("/console/client-intakes/")
         self.assertContains(listing, "Partial Co")
         self.assertContains(listing, "Self-serve")
-        self.assertContains(listing, "Contact In progress")
-        self.assertContains(listing, "Departments Not started")
+        status_cell, label, value, maximum = _step_meter(listing.content, _STATUS_CELL)
+        self.assertIn("Open", status_cell.text_content())
+        self.assertEqual((label, value, maximum), ("STEP 1 OF 6", "1", "6"))
         self.assertNotContains(listing, ">Delete<")
         self.assertContains(listing, "Client intakes")
         detail = self.owner.get(f"/console/client-intakes/{record.id}/")
         self.assertContains(detail, "Partial Co")
+        self.assertContains(detail, 'class="app-frame app-signed-in"')
+        status_row, label, value, maximum = _step_meter(detail.content, _STATUS_ROW)
+        self.assertIn("Open", status_row.text_content())
+        self.assertEqual((label, value, maximum), ("STEP 1 OF 6", "1", "6"))
+        [copy_button] = html.fromstring(detail.content).xpath("//*[@data-copy-share]")
+        # Match the clipboard handler's closest("#intake-issued") lookup.
+        [copy_scope] = copy_button.xpath('ancestor-or-self::*[@id="intake-issued"][1]')
+        [copy_value] = copy_scope.xpath(".//*[@data-copy-value]")
+        self.assertEqual(copy_value.text_content(), resume_url(record.token))
+        self.assertTrue(copy_scope.xpath('.//*[@role="status"]'))
+        self.assertContains(detail, f'href="{resume_url(record.token)}" target="_blank"')
+        self.assertNotContains(detail, "<h2>Departments</h2>", html=True)
         self.assertContains(detail, ">Capture deployment packet<")
         self.assertContains(detail, ">Archive<")
         self.assertNotContains(detail, ">Delete<")
@@ -617,10 +653,18 @@ class IntakeHttpTests(TestCase):
         self.assertEqual(started.status_code, 303)
         self.assertEqual(OutboxMessage.objects.filter(kind="intake").count(), 0)
         self.assertEqual(ClientRecord.objects.filter(source="owner").count(), 1)
+        empty_detail = self.owner.get(started["Location"])
+        self.assertContains(empty_detail, "Not provided", count=3)
+        self.assertContains(empty_detail, "Not captured")
+        self.assertContains(empty_detail, ">OPEN FORM<")
         archived = self.owner.post(f"/console/client-intakes/{record.id}/archive/", follow=True)
         self.assertContains(archived, "Archived")
+        archived_row, label, value, maximum = _step_meter(archived.content, _STATUS_ROW)
+        self.assertIn("Archived", archived_row.text_content())
+        self.assertEqual((label, value, maximum), ("STEP 1 OF 6", "1", "6"))
         self.assertContains(archived, "The resume link is unavailable while this form is archived.")
         self.assertContains(archived, record.token)
+        self.assertNotContains(archived, ">OPEN FORM<")
         hidden = self.client.get(f"/client-intake/r/{record.token}/")
         unknown = self.client.get("/client-intake/r/" + ("b" * 43) + "/")
         self.assertEqual(_stable(hidden.content), _stable(unknown.content))
@@ -632,6 +676,9 @@ class IntakeHttpTests(TestCase):
         self.assertNotContains(open_rows, "Partial Co")
         filed = self.owner.get("/console/client-intakes/?tab=archived")
         self.assertContains(filed, "Partial Co")
+        archived_cell, label, value, maximum = _step_meter(filed.content, _STATUS_CELL)
+        self.assertIn("Archived", archived_cell.text_content())
+        self.assertEqual((label, value, maximum), ("STEP 1 OF 6", "1", "6"))
         exported = self.owner.get(f"/console/client-intakes/{record.id}/export/")
         self.assertEqual(exported.status_code, 200)
         self.assertEqual(exported.json()["organization_name"], "Partial Co")
@@ -667,6 +714,67 @@ class IntakeHttpTests(TestCase):
         self.assertContains(page, ">Previous<")
         self.assertContains(page, ">Next<")
 
+    def test_wizard_navigation_and_consultation_use_saved_answers(self):
+        record, _key = self.start()
+        path = f"/client-intake/r/{record.token}/"
+        offer = "https://calendly.com/charlie-junglestem/30min"
+        locked = self.client.get(path + "?step=consultation")
+        self.assertContains(locked, "STEP 6 OF 6")
+        self.assertContains(locked, "Select at least one department")
+        self.assertNotContains(locked, offer)
+
+        contact = {
+            "organization_name": "Northwind", "contact_name": "Ada",
+            "contact_email": "ada@example.com", "contact_phone": "229-555-0148",
+        }
+        response = self.hx(record, "save", {
+            **contact, "wizard_step": "contact", "navigate": "departments", "revision": record.revision,
+        }, "intake-status")
+        self.assertEqual(response.headers["HX-Redirect"], path + "?step=departments")
+        record.refresh_from_db()
+        self.hx(record, "save", {
+            "revision": record.revision, "wizard_step": "departments", "department": ["finance"],
+        }, "intake-status")
+        record.refresh_from_db()
+        self.hx(record, "save", {
+            "revision": record.revision, "wizard_step": "integrations", "registry": ["github"],
+        }, "intake-status")
+        record.refresh_from_db()
+        self.assertEqual(record.contact_name, "Ada")
+        self.assertTrue(record.departments.filter(code="finance").exists())
+        self.assertContains(self.client.get(path + "?step=consultation"), offer)
+        ready_list = self.owner.get("/console/client-intakes/")
+        _cell, label, value, maximum = _step_meter(ready_list.content, _STATUS_CELL)
+        self.assertEqual((label, value, maximum), ("STEP 6 OF 6", "6", "6"))
+        ready_detail = self.owner.get(f"/console/client-intakes/{record.id}/")
+        _row, label, value, maximum = _step_meter(ready_detail.content, _STATUS_ROW)
+        self.assertEqual((label, value, maximum), ("STEP 6 OF 6", "6", "6"))
+
+        self.hx(record, "save", {"revision": record.revision, "wizard_step": "integrations"}, "intake-status")
+        self.assertNotContains(self.client.get(path + "?step=consultation"), offer)
+        cleared = self.owner.get("/console/client-intakes/")
+        _cell, label, value, maximum = _step_meter(cleared.content, _STATUS_CELL)
+        self.assertEqual((label, value, maximum), ("STEP 3 OF 6", "3", "6"))
+        self.assertTrue(record.departments.filter(code="finance").exists())
+
+    def test_workflow_document_is_available_to_the_owner(self):
+        record, _key = self.start()
+        path = f"/client-intake/r/{record.token}/"
+        content = b"Review the operations checklist before opening."
+        response = self.client.post(path + "documents/", {
+            "wizard_step": "workflows",
+            "document": SimpleUploadedFile("runbook.txt", content),
+        }, follow=True)
+        self.assertContains(response, "runbook.txt")
+        document = record.workflow_documents.get()
+        detail = f"/console/client-intakes/{record.id}/"
+        self.assertContains(self.owner.get(detail), "runbook.txt")
+        url = detail + f"documents/{document.pk}/"
+        self.assertEqual(self.client.get(url).status_code, 302)
+        download = self.owner.get(url)
+        self.assertEqual(b"".join(download.streaming_content), content)
+        self.assertIn("attachment", download.headers["Content-Disposition"])
+
     @override_settings(INTAKE_CREATE_MAX=2, INTAKE_CREATE_WINDOW=3600)
     def test_create_is_rate_limited(self):
         for _ in range(2):
@@ -691,7 +799,7 @@ class IntakeHttpTests(TestCase):
         ))
         try:
             record, _key = self.start()
-            page = self.client.get(f"/client-intake/r/{record.token}/")
+            page = self.client.get(f"/client-intake/r/{record.token}/?step=integrations")
             self.assertContains(page, "Northwind Books")
             self.assertContains(page, 'value="northwind"')
         finally:

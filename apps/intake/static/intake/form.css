@@ -37,3 +37,117 @@
 #intake-form .shell-checkbox input {
   flex: none;
 }
+
+.intake-management {
+  display: grid;
+  gap: var(--gap-section);
+  margin-block: var(--gap-section);
+}
+
+.intake-management .panel {
+  min-inline-size: 0;
+  margin: 0;
+}
+
+.intake-management h2 {
+  margin-block-start: 0;
+  font-size: var(--type-20);
+  line-height: var(--leading-20);
+}
+
+.intake-metadata {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 14rem), 1fr));
+  gap: var(--space-16);
+  margin: 0;
+}
+
+.intake-metadata dt {
+  color: var(--muted);
+  font-size: var(--type-14);
+}
+
+.intake-metadata dd {
+  margin: 0;
+}
+
+.intake-metadata dd,
+.intake-destination {
+  overflow-wrap: anywhere;
+}
+
+.intake-management .row {
+  align-items: center;
+  margin-block-end: 0;
+}
+
+.intake-open-form {
+  display: inline-flex;
+  align-items: center;
+  text-decoration: none;
+}
+
+.intake-archive {
+  color: var(--danger);
+}
+
+.intake-admin-list .list-card {
+  margin-block: var(--gap-section);
+}
+
+.intake-admin-list .list-footer {
+  justify-content: flex-end;
+}
+
+.intake-admin-list .stat-table-page {
+  border-radius: 0;
+}
+
+.intake-progress {
+  display: grid;
+  gap: var(--space-8);
+  color: var(--muted);
+}
+
+.intake-progress progress {
+  inline-size: 100%;
+  accent-color: var(--accent-fill);
+}
+
+.intake-instructions p { color: var(--muted); }
+
+.intake-options {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--space-8);
+  margin-block-end: var(--space-8);
+}
+
+#intake-form .intake-option {
+  box-sizing: border-box;
+  inline-size: 100%;
+  min-inline-size: 0;
+  margin: 0;
+  padding: var(--space-8);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-card);
+  overflow-wrap: anywhere;
+}
+
+#intake-form .intake-option:has(:checked) {
+  border-color: var(--accent);
+  background: var(--bubble);
+}
+
+.intake-navigation {
+  display: flex;
+  align-items: center;
+  gap: var(--space-8);
+  inline-size: 100%;
+}
+
+.intake-navigation button { margin-inline-start: auto; }
+
+@media (max-width: 40rem) {
+  .intake-options { grid-template-columns: 1fr; }
+}

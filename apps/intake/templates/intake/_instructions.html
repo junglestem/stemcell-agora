@@ -1,0 +1,23 @@
+<section class="intake-instructions panel">
+  {% if wizard_step == "contact" %}
+  <h2>Who should we contact?</h2>
+  <p>Share your name, organization, email, and phone so we know who to follow up with about your intake.</p>
+  {% elif wizard_step == "departments" %}
+  <h2>Which departments should we include?</h2>
+  <p>Select or add your departments. Departments organize your internal workflows and define roles and permissions, including who can see each external system’s integration analytics and dashboards.</p>
+  {% elif wizard_step == "integrations" %}
+  <h2>Which systems would you like to connect?</h2>
+  <p>Select or add each system you use. In Questions, add up to 10 questions per system and describe the responses you’d expect to see in a dashboard with graphs, charts, and tables.</p>
+  <p>You can use dashboards yourself, share them with signed-in team members, or publish randomized, read-only public views to share with clients.</p>
+  {% elif wizard_step == "questions" %}
+  <h2>What would you like your dashboards to answer?</h2>
+  <p>For each system, add up to 10 questions and tell us what you’d expect to see in the dashboard.</p>
+  {% elif wizard_step == "workflows" %}
+  <h2>How does your team work today?</h2>
+  <p>Share SOPs, runbooks, or other relevant documents to help us understand your workflows.</p>
+  {% else %}
+  <h2>Ready to talk through your intake?</h2>
+  {% if missing %}<p>Complete the items below to unlock scheduling.</p>
+  {% else %}<p>Schedule an exploratory call so we can review your intake together and get onboarding started.</p>{% endif %}
+  {% endif %}
+</section>

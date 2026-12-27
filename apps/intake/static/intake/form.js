@@ -9,10 +9,11 @@
   document.addEventListener("click", function (event) {
     var button = event.target.closest("[data-copy-share]");
     if (!button) return;
-    var scope = button.closest("#intake-issued, .row") || button.parentElement;
+    var scope = button.closest("#intake-issued") || button.parentElement;
     var input = scope.querySelector("input[readonly]");
+    var destination = scope.querySelector("[data-copy-value]");
     var status = scope.querySelector("[role=status]");
-    var text = input ? input.value : "";
+    var text = destination ? destination.textContent : (input ? input.value : "");
     if (!text || !navigator.clipboard) {
       if (status) status.textContent = "Could not copy the link.";
       return;
@@ -57,7 +58,7 @@
     document.documentElement.setAttribute("data-intake-pending", String(Math.max(0, pending - 1)));
     if (event.detail.successful) {
       if (elt.hasAttribute("data-mutate")) elt.removeAttribute("data-pending");
-      if (elt.classList && elt.classList.contains("primary")) {
+      if (elt.hasAttribute("data-intake-save")) {
         document.documentElement.removeAttribute("data-intake-failed");
       }
     } else {
@@ -67,6 +68,14 @@
     if (target && target.id === "intake-status") return;
     var focus = document.querySelector("[data-intake-focus]");
     if (focus && focus.focus) focus.focus();
+  });
+
+  document.body.addEventListener("htmx:beforeOnLoad", function (event) {
+    if (inForm(event.detail.elt) && event.detail.xhr.getResponseHeader("HX-Redirect")) {
+      // Navigation saved the current page after the queued field requests.
+      document.documentElement.removeAttribute("data-intake-pending");
+      document.documentElement.removeAttribute("data-intake-failed");
+    }
   });
 
   window.addEventListener("beforeunload", function (event) {

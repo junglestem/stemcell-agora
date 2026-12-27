@@ -2851,6 +2851,52 @@ class WebsitesTests(SimpleTestCase):
         self.assertEqual(verdict.payload["state"], "down")
         self.assertTrue(all(record.state == "settled" for record in outcome.records))
 
+    def test_a_connect_timeout_is_retried_after_the_other_sites_and_that_attempt_is_staged(self):
+        """The staged unknown at CONNECT_TIMEOUT is the immediate retry of the first names.
+
+        TLS and HTTP both unknown, with the connect budget as the latency, is the
+        branch that fires before a certificate is read. That attempt is not the
+        one that is staged when a later pass reaches the host.
+        """
+        order = []
+        timed_out = (
+            {"state": "unknown", "latency_ms": websites.CONNECT_TIMEOUT * 1000, "detail": "TLS probe timed out (TimeoutError)"},
+            {"state": "unknown", "latency_ms": websites.CONNECT_TIMEOUT * 1000, "detail": "HTTP probe timed out (TimeoutError)"},
+            {"state": "unknown", "latency_ms": None, "detail": "not reached"},
+        )
+        answered = (
+            {"state": "up", "latency_ms": 40, "detail": "certificate valid for 70 more days", "cert_days_left": 70},
+            {"state": "up", "latency_ms": 180, "detail": "status 200", "status_code": 200},
+            {"state": "up", "latency_ms": None, "detail": "HTML page returned", "content_length": 12},
+        )
+
+        class Prober:
+            def dns(self, host):
+                order.append(("dns", host))
+                return {"state": "up", "latency_ms": 4, "detail": "resolves to 1 address(es)"}
+
+            def observe(self, host, url):
+                order.append(("observe", host))
+                if host == "junglestem.com" and order.count(("observe", host)) == 1:
+                    return timed_out
+                return answered
+
+        outcome, _calls = run(websites.poll, {}, {}, lambda *args: None, prober=Prober())
+        hosts = [host for kind, host in order if kind == "observe"]
+        first_pass = hosts[:len(websites.SITES)]
+        self.assertEqual([host for _slug, host, _url in websites.SITES], first_pass)
+        self.assertEqual(hosts[len(websites.SITES):], ["junglestem.com"])
+        self.assertLess(hosts.index("prism.jstem.io"), hosts.index("junglestem.com", 1))
+        verdict = next(record for record in outcome.records if record.dataset == "verdict" and record.source_record == "junglestem-com")
+        http = next(record for record in outcome.records if record.dataset == "http" and record.source_record == "junglestem-com")
+        tls = next(record for record in outcome.records if record.dataset == "tls" and record.source_record == "junglestem-com")
+        self.assertEqual(verdict.payload["state"], "up")
+        self.assertEqual(http.payload["state"], "up")
+        self.assertEqual(http.payload["latency_ms"], 180)
+        self.assertEqual(http.payload["detail"], "status 200")
+        self.assertNotIn("timed out", tls.payload["detail"])
+        self.assertTrue(all(record.state == "settled" for record in outcome.records))
+
 
 class PrismTests(SimpleTestCase):
     def test_stages_grafana_when_influx_fails_and_keeps_the_sensor_window(self):

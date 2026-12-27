@@ -601,8 +601,11 @@ def _attempt(connection, row, *, now, environ, registry, transport, sleep, probe
 def _attempt_together(connection, rows, **kwargs):
     """Start every poll still on the cut and settle each as it finishes.
 
-    QuickBooks runs on the caller's thread. The network reads overlap. Each entry
-    checks the clock and spends its own mark before entering the poll.
+    QuickBooks runs on the caller's thread. The other network reads overlap.
+    Websites spends its mark with them, then waits until those reads have
+    returned before it opens a socket. The handshake budget is the connect
+    timeout. Inside the burst the names probed first come back unknown at
+    that timeout, while the same connect from a quiet process answers.
     """
     log = kwargs.get("log")
     wall = kwargs.get("wall")
@@ -623,21 +626,38 @@ def _attempt_together(connection, rows, **kwargs):
             prepared.append(ctx)
     parallel = MAX_WORKERS - int(any(ctx["row"]["key"] == "quickbooks" for ctx in prepared))
     threads = []
+    websites_thread = None
+    # Released after the other reads return, including when this mark has no websites row.
+    quiet = threading.Event()
     try:
         for ctx in prepared:
-            if ctx["row"]["key"] == "quickbooks":
-                _stash_read(ctx, results)
+            if ctx["row"]["key"] != "websites":
+                continue
+            ctx["after_burst"] = quiet
+            websites_thread = threading.Thread(
+                target=_stash_read, args=(ctx, results), name="collector-websites",
+            )
+            websites_thread.start()
+        for ctx in prepared:
+            key = ctx["row"]["key"]
+            if key in ("quickbooks", "websites"):
                 continue
             if len(threads) == parallel:
                 threads.pop(0).join()
             thread = threading.Thread(
-                target=_stash_read, args=(ctx, results), name=f"collector-{ctx['row']['key']}",
+                target=_stash_read, args=(ctx, results), name=f"collector-{key}",
             )
             thread.start()
             threads.append(thread)
+        for ctx in prepared:
+            if ctx["row"]["key"] == "quickbooks":
+                _stash_read(ctx, results)
     finally:
         for thread in threads:
             thread.join()
+        quiet.set()
+        if websites_thread is not None:
+            websites_thread.join()
     missed_keys.extend(key for key, result in results.items() if result == "missed")
     if missed_keys:
         defer_missed_auto(connection, wall() if wall is not None else now, only_keys=set(missed_keys))
@@ -667,6 +687,11 @@ def _finish_entry(ctx):
                 else:
                     read = None
             if read is None:
+                # The mark is already spent. Waiting here keeps the gate free
+                # for the polls whose reads this one is staying behind.
+                burst = ctx.get("after_burst")
+                if burst is not None:
+                    burst.wait()
                 read = _run_entry(ctx, invoke)
             with ctx["gate"]:
                 _close_poll(ctx, *read)

@@ -801,6 +801,52 @@ class HeartbeatSchedulerTests(TestCase):
             self.assertGreaterEqual(finished, started)
             self.assertEqual(self._due(key)[0], nxt)
 
+    def test_websites_opens_after_the_other_poll_on_the_mark_has_returned(self):
+        """The websites read waits out the shared-mark burst. Its mark is still that cut."""
+        wake = datetime(2026, 12, 21, 12, 4, 50, tzinfo=timezone.utc)
+        cut = datetime(2026, 12, 21, 12, 5, tzinfo=timezone.utc)
+        self._enable(("github", "websites"))
+        with connection.cursor() as cursor:
+            cursor.execute(
+                "INSERT INTO collector_state (integration_key, due_at) VALUES ('github', %s), ('websites', %s)",
+                (cut, cut),
+            )
+        clock = ElapsedClock(wake, source=lambda: 0.0)
+        order = []
+
+        def github_poll(credentials, settings, **kwargs):
+            order.append("github-enter")
+            time.sleep(0.3)
+            order.append("github-leave")
+            observed = kwargs["now"] + timedelta(microseconds=1)
+            scope = {"account": "junglestem"}
+            return Outcome([
+                Record(dataset, "item", {"name": "item"}, observed_at=observed, scope=scope)
+                for dataset in github.DATASETS
+            ])
+
+        def websites_poll(credentials, settings, **kwargs):
+            self.assertIn("github-leave", order)
+            order.append("websites-enter")
+            self.assertEqual(kwargs["now"], cut)
+            observed = kwargs["now"] + timedelta(microseconds=2)
+            return Outcome([
+                Record(dataset, "junglestem-com", {"state": "up", "latency_ms": 180, "detail": "status 200"}, observed_at=observed, snapshot=True)
+                for dataset in ("dns", "tls", "http", "app", "verdict")
+            ])
+
+        dispatch_due(
+            connection, now=wake, environ={}, wall=clock, pause=lambda seconds: None,
+            registry={
+                "github": SimpleNamespace(poll=github_poll),
+                "websites": SimpleNamespace(poll=websites_poll),
+            },
+        )
+        self.assertEqual(order, ["github-enter", "github-leave", "websites-enter"])
+        started, finished = self._run("websites")
+        self.assertLessEqual(abs((started - cut).total_seconds()), 5)
+        self.assertGreaterEqual(finished, started)
+
     def test_an_end_of_wake_boundary_survives_a_late_wakeup(self):
         """The beat on the wake's last instant is taken when sleep returns a little late.
 

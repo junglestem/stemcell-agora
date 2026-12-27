@@ -81,6 +81,20 @@
   margin-block-end: 0;
 }
 
+.intake-resume-link {
+  align-items: center;
+  flex-wrap: nowrap;
+}
+
+.intake-resume-link .intake-destination {
+  margin: 0;
+  min-inline-size: 0;
+}
+
+.intake-management .document-list form {
+  margin-inline-start: auto;
+}
+
 .intake-open-form {
   display: inline-flex;
   align-items: center;
@@ -219,16 +233,6 @@ main.page.intake-page {
 .intake-page header #intake-issued .shell-dismiss svg {
   width: 36px;
   height: 36px;
-}
-
-.intake-resume-link {
-  align-items: center;
-  flex-wrap: nowrap;
-}
-
-.intake-resume-link .intake-destination {
-  margin: 0;
-  min-inline-size: 0;
 }
 
 .intake-write-in-entry label {

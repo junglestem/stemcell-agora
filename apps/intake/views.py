@@ -13,6 +13,7 @@ from django.contrib.auth.decorators import login_required
 from django.core.paginator import Paginator
 from django.http import FileResponse, Http404, HttpResponse, HttpResponseRedirect, JsonResponse
 from django.shortcuts import render
+from django.urls import reverse
 from django.utils.cache import add_never_cache_headers
 from django.views.decorators.csrf import csrf_exempt
 from django.views.decorators.http import require_GET, require_http_methods, require_POST
@@ -227,6 +228,20 @@ def upload_document(request, token):
 
 @require_POST
 def delete_document(request, token, document_id):
+    if request.POST.get("return_to_admin"):
+        if not request.user.is_authenticated or _owner_tenant(request) is None:
+            raise Http404
+        record = services.open_record(token)
+        if record is None:
+            raise Http404
+        try:
+            services.delete_workflow_document(record, document_id)
+        except services.IntakeError as exc:
+            if exc.status == 404:
+                raise Http404 from exc
+            raise
+        return SeeOther(reverse("intake:admin_detail", args=[record.id]))
+
     def run(record):
         services.delete_workflow_document(record, document_id)
         return "", ""

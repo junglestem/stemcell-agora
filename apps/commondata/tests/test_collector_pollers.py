@@ -19,6 +19,7 @@ from apps.commondata.collector.scope import scope_allows
 from apps.commondata.collector.pollers import (
     analytics, cpanel, github, godaddy, homeassistant, nodered, plaid, porkbun, prism, proxmox, quickbooks, render, square, unifi_home, websites,
 )
+from apps.commondata.collector.website_sites import SiteError
 from apps.commondata.collector.redact import redact
 
 NOW = datetime(2026, 12, 16, 12, 0, tzinfo=timezone.utc)
@@ -2886,6 +2887,49 @@ class WebsitesTests(SimpleTestCase):
         self.assertEqual(http.payload["detail"], "status 200")
         self.assertNotIn("timed out", tls.payload["detail"])
         self.assertTrue(all(record.state == "settled" for record in outcome.records))
+
+    def test_a_stored_list_is_what_this_cycle_probes(self):
+        calls = []
+
+        class Prober:
+            def dns(self, host):
+                calls.append(host)
+                return {"state": "up", "latency_ms": 1, "detail": "resolves"}
+
+            def observe(self, host, url):
+                return (
+                    {"state": "up", "latency_ms": 4, "detail": "certificate valid", "cert_days_left": 70},
+                    {"state": "up", "latency_ms": 12, "detail": "status 200", "status_code": 200},
+                    {"state": "up", "latency_ms": None, "detail": "HTML page returned", "content_length": 8},
+                )
+
+        stored = {"sites": [{
+            "slug": "example-shop-test", "name": "Example Shop",
+            "host": "example-shop.test", "url": "https://example-shop.test/home",
+        }]}
+        with patch.object(websites, "SITES", (("should-not-run", "should-not.example", "https://should-not.example"),)):
+            outcome, _calls = run(websites.poll, {}, stored, lambda *args: None, prober=Prober())
+        self.assertEqual(calls, ["example-shop.test"])
+        http = next(record for record in outcome.records if record.dataset == "http")
+        self.assertEqual(http.source_record, "example-shop-test")
+        self.assertEqual({record.source_record for record in outcome.records}, {"example-shop-test"})
+        self.assertTrue(all(
+            record.prune_before == NOW - timedelta(days=websites.RETENTION_DAYS) for record in outcome.records
+        ))
+        self.assertFalse(outcome.failed)
+
+    def test_an_empty_stored_list_probes_nothing(self):
+        class Prober:
+            def dns(self, host):
+                raise AssertionError(host)
+
+        outcome, _calls = run(websites.poll, {}, {"sites": []}, lambda *args: None, prober=Prober())
+        self.assertEqual(outcome.records, [])
+        self.assertFalse(outcome.failed)
+
+    def test_a_stored_list_that_is_not_a_list_fails_the_cycle(self):
+        with self.assertRaises(SiteError):
+            run(websites.poll, {}, {"sites": "nope"}, lambda *args: None)
 
 
 class PrismTests(SimpleTestCase):

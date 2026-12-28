@@ -1,4 +1,4 @@
-"""Probe the six public sites. A down or inconclusive verdict is retried once, after every site has been tried; only the final observation is staged.
+"""Probe the configured public sites. A down or inconclusive verdict is retried once, after every site has been tried; only the final observation is staged.
 
 Pending and transient fact states are not used: ``facts_fact`` allows settled or failed. Latency stays
 on the http fact. The probe does not write the telemetry hypertable.
@@ -17,8 +17,10 @@ from datetime import timedelta
 from urllib.parse import urljoin, urlsplit
 
 from apps.commondata.collector.stage import Outcome, Record
+from apps.commondata.collector.website_sites import probe_targets, seed_targets
 
-from .hosts import WEBSITE_SITES as SITES
+# The seed, so a cycle with no stored list still probes the original six. Tests patch this.
+SITES = seed_targets()
 
 LEVELS = ("dns", "tls", "http", "app")
 VERDICT = "verdict"
@@ -43,15 +45,17 @@ def poll(credentials, settings, *, now, timeout, state_cursor, http, sleep=None,
     failed = False
     error_class = None
     prune_before = now - timedelta(days=RETENTION_DAYS)
+    # Read this cycle's list. A stored list replaces the seed, and an empty list probes nothing.
+    sites = probe_targets(settings) if isinstance(settings, dict) and "sites" in settings else SITES
     # One pass, then one retry of whatever is still unknown or down. An immediate
     # retry sits inside the same stalled connect and is what gets staged: TLS and
     # HTTP unknown at CONNECT_TIMEOUT. The later pass is the observation that counts.
-    attempts = [(slug, _read_site(probe, host, url)) for slug, host, url in SITES]
+    attempts = [(slug, _read_site(probe, host, url)) for slug, host, url in sites]
     if any(_retry(item) for _slug, item in attempts):
         pause(RETRY_DELAY_SECONDS)
         attempts = [
             (slug, _read_site(probe, host, url) if _retry(item) else item)
-            for (slug, item), (_slug, host, url) in zip(attempts, SITES)
+            for (slug, item), (_slug, host, url) in zip(attempts, sites)
         ]
     for slug, item in attempts:
         if item["error"] is not None:

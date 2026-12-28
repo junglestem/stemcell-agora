@@ -8,6 +8,7 @@ from django.db import connections, transaction
 from psycopg.types.json import Jsonb
 
 from apps.commondata.collector.scope import scope_values
+from apps.commondata.collector.website_sites import seed_rows
 from apps.commondata.dbroles import require
 # Integration key, credential environment names, non-secret setting names, RBAC domain.
 # Every row is inserted disabled. ON CONFLICT DO NOTHING leaves an existing row, including its enabled flag, alone.
@@ -156,6 +157,8 @@ class Command(BaseCommand):
         with transaction.atomic(using=alias), connections[alias].cursor() as cursor:
             for key, credentials, names, domain in INTEGRATIONS:
                 document = settings_document(names, values)
+                if key == "websites":
+                    document = {**document, "sites": seed_rows()}
                 cursor.execute("""
                     INSERT INTO public.collector_integration
                         (integration_key, enabled, cadence_seconds, org_node_id, rbac_domain, credential_env, settings,

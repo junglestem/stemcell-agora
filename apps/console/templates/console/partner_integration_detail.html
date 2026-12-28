@@ -85,6 +85,41 @@
   {% if row.credentials %}
     {% include "core/callout.html" with headline="Secure your keys" body="Keep credentials private. Reveal or copy a value only when you need it." only %}
   {% endif %}
+  {% if row.key == "websites" %}
+  <div class="list-heading"><h2>Watched sites</h2></div>
+  <div class="list-card"><div class="list-table">
+  <table>
+    <thead><tr><th scope="col">Name</th><th scope="col">Host</th><th scope="col">URL</th><th scope="col">Actions</th></tr></thead>
+    <tbody>
+      {% for site in row.sites %}
+      <tr>
+        <td>{{ site.name }}</td>
+        <td>{{ site.host }}</td>
+        <td>{{ site.url }}</td>
+        <td>
+          <form method="post" class="inline" action="{% url 'console:partner_integration_detail' row.key %}">
+            {% csrf_token %}
+            <input type="hidden" name="action" value="remove_site">
+            <input type="hidden" name="slug" value="{{ site.slug }}">
+            <button type="submit" aria-label="Remove {{ site.name }}">Remove</button>
+          </form>
+        </td>
+      </tr>
+      {% empty %}
+      <tr><td colspan="4">No watched sites.</td></tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  </div></div>
+  <form method="post" class="stack" action="{% url 'console:partner_integration_detail' row.key %}">
+    {% csrf_token %}
+    <input type="hidden" name="action" value="add_site">
+    <label>Name <input name="name" required></label>
+    <label>Host <input name="host" required></label>
+    <label>URL <input name="url" required></label>
+    <button class="primary" type="submit">Add site</button>
+  </form>
+  {% endif %}
   <button type="submit" form="configure-{{ row.key }}" class="primary">Save</button>
   {% include "console/_model_tune.html" %}
 </section>

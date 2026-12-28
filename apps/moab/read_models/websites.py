@@ -160,7 +160,8 @@ def _project(entity, scope, dataset):
         dataset=dataset, since=now - timedelta(days=HISTORY_DAYS),
         grants=scope.fact_grants,
     )
-    by_slug = {site.slug: site for site in site_table.SITES}
+    watched = site_table.watched_sites()
+    by_slug = {site.slug: site for site in watched}
     rows = []
     latest = {}
     for slug, observed, staged, payload in records:
@@ -175,7 +176,7 @@ def _project(entity, scope, dataset):
     if not latest:
         return empty_read("websites", dataset, "Websites")
     if entity != "http_latency_history":
-        for site in site_table.SITES:
+        for site in watched:
             if site.slug in latest:
                 data = dict(latest[site.slug][2])
                 if entity == "http_status":

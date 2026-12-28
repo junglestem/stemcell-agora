@@ -24,6 +24,7 @@ from apps.commondata.collector.dispatch import DISPATCH_INTERVAL, LOCK_KEY, Elap
 from apps.commondata.collector.errors import NotConfigured, PollError
 from apps.commondata.collector.http import Response
 from apps.commondata.collector.pollers import godaddy, proxmox, quickbooks, render, square
+from apps.commondata.collector.website_sites import seed_rows
 from apps.commondata.collector import schedule
 from apps.commondata.collector.schedule import cycle
 from apps.commondata.collector.stage import Outcome, Record
@@ -139,7 +140,7 @@ class SeedTests(TestCase):
                 ["PROXMOX_TOKEN_ID", "PROXMOX_TOKEN_SECRET"], {"PROXMOX_HOST": "proxmox.example.test"},
             ))
             self.assertEqual(json.loads(by_key["homeassistant"][4]), {"HOMEASSISTANT_URL": None})
-            self.assertEqual(json.loads(by_key["websites"][4]), {})
+            self.assertEqual(json.loads(by_key["websites"][4]), {"sites": seed_rows()})
             self.assertEqual(by_key["websites"][3], [])
             self.assertEqual(by_key["github"][3], ["GITHUB_TOKEN"])
             self.assertEqual(json.loads(by_key["prism"][4]), {
@@ -188,6 +189,57 @@ class SeedTests(TestCase):
         scope = json.loads(scope_raw) if isinstance(scope_raw, str) else scope_raw
         self.assertEqual(document, {"GRAFANA_URL": "https://junglestem.grafana.net/"})
         self.assertEqual(scope, {"project": list(PRISM_ALERT_GROUPS)})
+
+    def test_a_second_seed_keeps_an_edited_watched_list(self):
+        node_id = str(World().north.pk)
+        call_command("seed_collector_config", "--org-node-id", node_id, stdout=StringIO())
+        with connection.cursor() as cursor:
+            cursor.execute("""
+                UPDATE collector_integration SET settings = '{"sites": []}'::jsonb
+                WHERE integration_key = 'websites'
+            """)
+            call_command("seed_collector_config", "--org-node-id", node_id, stdout=StringIO())
+            cursor.execute("SELECT settings FROM collector_integration WHERE integration_key = 'websites'")
+            raw = cursor.fetchone()[0]
+        document = json.loads(raw) if isinstance(raw, str) else raw
+        self.assertEqual(document, {"sites": []})
+
+    def test_the_websites_backfill_fills_only_a_missing_list(self):
+        import importlib
+
+        node_id = str(World().north.pk)
+        backfill = importlib.import_module("apps.commondata.migrations.0030_websites_watched_sites")
+        with connection.cursor() as cursor:
+            cursor.execute("""
+                INSERT INTO collector_integration
+                    (integration_key, org_node_id, rbac_domain, credential_env, settings)
+                VALUES ('websites', %s, 'operations', '{}', '{}'::jsonb)
+            """, [node_id])
+            cursor.execute(backfill.FILL)
+            self.assertEqual(self._websites_settings(cursor)["sites"], seed_rows())
+            cursor.execute("""
+                UPDATE collector_integration SET settings = '{"sites": []}'::jsonb
+                WHERE integration_key = 'websites'
+            """)
+            cursor.execute(backfill.FILL)
+            self.assertEqual(self._websites_settings(cursor)["sites"], [])
+            cursor.execute(backfill.REVERT)
+            self.assertEqual(self._websites_settings(cursor)["sites"], [])
+            cursor.execute("""
+                UPDATE collector_integration
+                SET settings = jsonb_set(settings, '{sites}', %s::jsonb)
+                WHERE integration_key = 'websites'
+            """, [json.dumps(seed_rows())])
+            cursor.execute(backfill.REVERT)
+            cursor.execute("""
+                SELECT settings ? 'sites' FROM collector_integration WHERE integration_key = 'websites'
+            """)
+            self.assertFalse(cursor.fetchone()[0])
+
+    def _websites_settings(self, cursor):
+        cursor.execute("SELECT settings FROM collector_integration WHERE integration_key = 'websites'")
+        raw = cursor.fetchone()[0]
+        return json.loads(raw) if isinstance(raw, str) else raw
 
 
 class QuickBooksRotationTests(TestCase):

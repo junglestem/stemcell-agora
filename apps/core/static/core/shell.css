@@ -1283,7 +1283,6 @@ details.list-create > summary::-webkit-details-marker { display: none; }
 }
 .capture-card .capture-enabled { margin: 4px 0 0; color: var(--muted); }
 .capture-card .row { align-items: end; }
-.capture-provenance { margin: 8px 0 0; color: var(--muted); }
 .capture-figures {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(8.5rem, 1fr));

@@ -24,6 +24,7 @@ from apps.access import services as access
 from apps.accounts import services as accounts
 from apps.canopy import services as canopy
 from apps.commondata.services import (
+    CAPTURE_HEALTH_NOTE,
     PartnerError,
     VaultError,
     add_department,
@@ -999,7 +1000,6 @@ def logs_refresh(request):
 def _audit_entries(request):
     try:
         entries = access.audit_entries(request.user, request.tenant)
-        entries += logs.capture_audit_entries(request.user, request.tenant)
     except access.PolicyDenied:
         raise Http404("Not found.")
     return sorted(entries, key=lambda entry: entry.at, reverse=True)[:100]
@@ -1062,6 +1062,7 @@ def integration_health(request):
     rows = _health_rows()
     return render(request, "console/integration_health.html", {
         "rows": rows, "totals": capture_totals(rows), "refresh_beat": system_beat_seconds(),
+        "note": CAPTURE_HEALTH_NOTE,
     })
 
 

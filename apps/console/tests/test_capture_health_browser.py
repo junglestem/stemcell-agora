@@ -1,7 +1,6 @@
 """Rendered integration cards and the All integrations summary on Integration health."""
 import os
 import re
-from concurrent.futures import ThreadPoolExecutor
 from importlib.util import find_spec
 from shutil import which
 from unittest import skipUnless
@@ -10,16 +9,17 @@ from cryptography.fernet import Fernet
 from django.conf import settings
 from django.contrib.staticfiles.testing import StaticLiveServerTestCase
 from django.core.management import call_command
-from django.db import connection, connections
+from django.db import connection
 from django.test import override_settings
 from django.urls import reverse
 
-from apps.commondata.capture_health import note_staged_read, refresh_capture_stats, set_capture_mode
+from apps.commondata.capture_health import note_staged_read, refresh_capture_stats
+from apps.commondata.services import system_beat_seconds
 from apps.commondata.collector.pollers import github
 from apps.commondata.collector.stage import Record, stage_records
 from apps.commondata.collector.vault import KEY_ENV
 from apps.core.services import utcnow
-from config.testkit import PASSWORD, RealCommitTestCase, World
+from config.testkit import RealCommitTestCase, World
 
 SONNET = "anthropic/claude-sonnet-4.6"
 MUSE = "meta/muse-wonder"
@@ -48,7 +48,7 @@ def _store_tuned_model(*rows, enabled=()):
 @skipUnless(find_spec("playwright") and which("google-chrome"), "Playwright and Chrome render these surfaces")
 @override_settings(ALLOWED_HOSTS=["localhost"], SESSION_COOKIE_SECURE=False, CSRF_COOKIE_SECURE=False)
 class CaptureHealthBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
-    def test_mode_persists_across_reload_in_light_and_dark(self):
+    def test_health_figures_and_badges_in_light_and_dark(self):
         from playwright.sync_api import expect, sync_playwright
 
         world = World()
@@ -137,24 +137,17 @@ class CaptureHealthBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
                         dangerSurface: read("var(--danger-surface)"),
                         info: read("var(--info-text)"),
                         infoSurface: read("var(--info-surface)"),
-                        warn: read("var(--warn)"),
-                        warningSurface: read("var(--warning-surface)"),
-                        muted: read("var(--muted)"),
-                        bubble: read("var(--bubble)"),
                     };
                 }""")
 
             account.goto(f"{self.live_server_url}/health/integration-health/")
             theme("light")
             expect(account.locator("h1")).to_have_text("Integration health")
-            expect(account.locator("#capture-mode-github")).to_have_count(0)
-            expect(account.locator("#capture-dittos-github")).to_have_text("Not active")
-            expect(account.locator("#capture-volatile-github")).to_have_text("Not active")
+            expect(account.locator("#capture-dittos-github")).to_have_text("Not measured")
+            expect(account.locator("#capture-volatile-github")).to_have_text("Not measured")
             expect(account.locator("#capture-captures-github")).to_have_text("0")
             expect(account.locator("#capture-latency-github")).to_have_text("12 ms")
-            expect(account.locator("#capture-provenance-github")).to_contain_text("No switch recorded yet")
             expect(account.locator('#github [aria-label="API | Connected"]')).to_be_visible()
-            expect(account.locator('#github [aria-label="Mode | Off"]')).to_be_visible()
             expect(account.locator('#github [aria-label="Compression | 1:1"]')).to_be_visible()
             expect(account.locator("#github dt", has_text="History per record")).to_have_count(0)
             expect(account.locator('#godaddy [aria-label="API | Broken"]')).to_be_visible()
@@ -177,37 +170,16 @@ class CaptureHealthBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
             ratio = badge_paint('#github [aria-label="Compression | 1:1"]')
             self.assertEqual(ratio["valueColor"], ratio["info"])
             self.assertEqual(ratio["valueBg"], ratio["infoSurface"])
-            off = badge_paint('#github [aria-label="Mode | Off"]')
-            self.assertEqual(off["valueColor"], off["muted"])
-            self.assertEqual(off["valueBg"], off["bubble"])
             light = ink("h1")
             self.assertEqual(light["theme"], "light")
             self.assertNotEqual(light["color"], light["card"])
-
-            def record_mode():
-                try:
-                    set_capture_mode(actor=world.olive, integration_key="github", mode="shadow",
-                                     hold="automatic", reason="Checked the row.")
-                finally:
-                    connections.close_all()
-
-            with ThreadPoolExecutor(max_workers=1) as pool:
-                pool.submit(record_mode).result()
-            account.reload()
-            expect(account.locator("#capture-provenance-github")).to_contain_text("Checked the row.")
-            shadow = badge_paint('#github [aria-label="Mode | Shadow"]')
-            self.assertEqual(shadow["valueColor"], shadow["warn"])
-            self.assertEqual(shadow["valueBg"], shadow["warningSurface"])
-            account.reload()
-            expect(account.locator('#github [aria-label="Mode | Shadow"]')).to_be_visible()
-            expect(account.locator("#capture-provenance-github")).to_contain_text("Pinned by olive@acme.example.")
 
             theme("dark")
             dark = ink("h1")
             self.assertEqual(dark["theme"], "dark")
             self.assertNotEqual(dark["color"], dark["card"])
             self.assertNotEqual(dark["color"], light["color"])
-            expect(account.locator("#capture-dittos-github")).to_have_text("Not active")
+            expect(account.locator("#capture-dittos-github")).to_have_text("Not measured")
             dark_broken = badge_paint('#godaddy [aria-label="API | Broken"]')
             self.assertEqual(dark_broken["valueColor"], dark_broken["danger"])
             self.assertEqual(dark_broken["valueBg"], dark_broken["dangerSurface"])
@@ -223,8 +195,8 @@ class CaptureHealthBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
             expect(account.locator("#capture-totals .lv-badge")).to_have_count(0)
             expect(account.locator("#capture-totals dt", has_text="Compression")).to_have_count(1)
             expect(account.locator('a[title="Collector state"]')).to_have_count(0)
-            expect(account.locator("#capture-total-dittos")).to_have_text("Not active")
-            expect(account.locator("#capture-total-volatile")).to_have_text("Not active")
+            expect(account.locator("#capture-total-dittos")).to_have_text("Not measured")
+            expect(account.locator("#capture-total-volatile")).to_have_text("Not measured")
             expect(account.locator("#capture-total-captures")).to_have_text("1")
             expect(account.locator("#capture-total-latency")).to_contain_text("12 ms")
             expect(account.locator("#capture-total-staging")).to_have_text("1")
@@ -237,7 +209,7 @@ class CaptureHealthBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
             self.assertEqual(light_state["theme"], "light")
             self.assertNotEqual(light_state["color"], light_state["card"])
             self.assertNotEqual(light_state["color"], dark_state["color"])
-            expect(account.locator("#capture-total-dittos")).to_have_text("Not active")
+            expect(account.locator("#capture-total-dittos")).to_have_text("Not measured")
             missing = account.goto(f"{self.live_server_url}/health/collector-state/")
             self.assertEqual(missing.status, 404)
             self.assertEqual(errors, [])

@@ -10,7 +10,7 @@ from django.views.decorators.debug import sensitive_variables
 from psycopg.types.json import Jsonb
 
 from apps.access import services as access
-from apps.commondata.capture_health import dataset_health
+from apps.commondata.capture_health import compression_badge, dataset_health
 from apps.commondata.collector import vault
 from apps.commondata.collector.errors import PollError
 from apps.commondata.collector.heartbeat import (
@@ -64,10 +64,12 @@ def _rows(cursor, tenant):
         SELECT i.integration_key, i.enabled, i.department_code, i.credential_env, i.settings,
                i.target_scope, i.cadence_seconds, i.cadence_mode, i.aligned_beat_seconds,
                i.model_override, i.tuned_model, i.tune_state, i.tuned_at,
-               i.tune_due_at, i.bakeoff, i.run_order
+               i.tune_due_at, i.bakeoff, stat.measured_at, stat.full_writes,
+               stat.stored_dittos, stat.skipped_full_writes, i.run_order
         FROM public.collector_integration i
         JOIN public.tenancy_orgnode n ON n.id = i.org_node_id
         LEFT JOIN public.collector_state s ON s.integration_key = i.integration_key
+        LEFT JOIN public.collector_capture_stat stat ON stat.integration_key = i.integration_key
         WHERE n.tenant_id = %s AND n.is_active
     """, (tenant.pk,))
     return {row[0]: row[1:] for row in cursor.fetchall()}
@@ -117,10 +119,11 @@ def partner_catalog(*, actor, node, selected=None):
         for key, (credentials, fields, _) in CATALOG.items():
             (
                 enabled, department, declared, document, scope, cadence_seconds, cadence_mode, aligned_beat,
-                override, tuned, tune_state, tuned_at, _tune_due_at, bakeoff, run_order,
+                override, tuned, tune_state, tuned_at, _tune_due_at, bakeoff,
+                measured_at, full_writes, stored_dittos, skipped_full_writes, run_order,
             ) = current.get(key, (
                 False, None, credentials, settings_document(fields, {}), {}, beat, "auto", beat,
-                None, None, "never", None, None, None, None,
+                None, None, "never", None, None, None, None, None, None, None, None,
             ))
             seconds = effective_cadence(cadence_mode, cadence_seconds, aligned_beat, beat)
             tune_state = tune_state or "never"
@@ -135,6 +138,7 @@ def partner_catalog(*, actor, node, selected=None):
                 "key": key, "name": connection_label(key, NAMES.get(key, key.title()), document if key in current else None),
                 "enabled": enabled, "department": department, "run_order": run_order,
                 "api": api,
+                "compression": compression_badge(measured_at, full_writes, stored_dittos, skipped_full_writes),
                 "cadence_mode": cadence_mode, "cadence_seconds": int(cadence_seconds),
                 "cadence_note": _cadence_note(cadence_mode if key in current else "auto", seconds, beat),
                 "beat": beat_badge(cadence_mode if key in current else "auto", seconds),

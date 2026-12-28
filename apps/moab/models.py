@@ -74,7 +74,11 @@ class AnswerVote(models.Model):
 
 
 class QueryHistory(models.Model):
-    """The most recent submitted questions for one viewer and source, oldest first."""
+    """The most recent submitted questions for one viewer and source, oldest first.
+
+    An entry is the submitted text, or ``{"text", "hash", "snapshot"}`` for a compiled
+    ask. The snapshot is the structure only. ``query_history.read`` returns the text.
+    """
 
     owner_sub = models.CharField(max_length=64)
     source = models.CharField(max_length=64)

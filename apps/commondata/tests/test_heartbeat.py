@@ -395,13 +395,6 @@ class HeartbeatSchedulerTests(TestCase):
 
     def test_complete_ditto_captures_tune_and_changes_reset_the_run(self):
         self._only()
-        with connection.cursor() as cursor:
-            cursor.execute("""
-                UPDATE collector_integration
-                SET capture_mode = 'on', capture_pinned = true, capture_set_kind = 'manual',
-                    capture_set_by = 'owner', capture_reason = 'test pin', capture_set_at = now()
-                WHERE integration_key = 'proxmox'
-            """)
         payload = {"name": "pve", "status": "down"}
 
         def poll(credentials, settings, **kwargs):
@@ -411,13 +404,6 @@ class HeartbeatSchedulerTests(TestCase):
 
         registry = {"proxmox": SimpleNamespace(poll=poll)}
         cycle(connection, now=self.now, environ={}, registry=registry)
-        with connection.cursor() as cursor:
-            cursor.execute("""
-                UPDATE collector_integration
-                SET capture_mode = 'on', capture_pinned = true,
-                    capture_evidence = jsonb_set(capture_evidence, '{samples}', '100')
-                WHERE integration_key = 'proxmox'
-            """)
         for _ in range(4):
             cycle(connection, now=self._due()[0], environ={}, registry=registry)
             self.assertEqual(self._cadence()[1], 300)
@@ -448,13 +434,6 @@ class HeartbeatSchedulerTests(TestCase):
     def _assert_domain_poll_dittos(self, poller, credentials, handler):
         key = poller.__name__.rsplit(".", 1)[-1]
         self._only(key)
-        with connection.cursor() as cursor:
-            cursor.execute("""
-                UPDATE collector_integration
-                SET capture_mode = 'on', capture_pinned = true, capture_set_kind = 'manual',
-                    capture_set_by = 'owner', capture_reason = 'test pin', capture_set_at = now()
-                WHERE integration_key = %s
-            """, (key,))
 
         def poll(_credentials, settings, **kwargs):
             outcome, _ = run(poller.poll, credentials, settings, handler, cursor=kwargs["state_cursor"])
@@ -462,12 +441,6 @@ class HeartbeatSchedulerTests(TestCase):
 
         registry = {key: SimpleNamespace(poll=poll)}
         cycle(connection, now=self.now, environ={}, registry=registry)
-        with connection.cursor() as cursor:
-            cursor.execute("""
-                UPDATE collector_integration
-                SET capture_evidence = jsonb_set(capture_evidence, '{samples}', '100')
-                WHERE integration_key = %s
-            """, (key,))
 
         for _ in range(3):
             at = self._due(key)[0]

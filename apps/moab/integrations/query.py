@@ -7,9 +7,11 @@ reach beyond that either. A spec that is not exactly this shape is refused whole
 from __future__ import annotations
 
 import re
-from dataclasses import dataclass
-from datetime import date
+from dataclasses import dataclass, replace
+from datetime import date, timedelta
 from decimal import Decimal, InvalidOperation
+
+from apps.core.services import utcnow
 
 from .schema import NAME, NUMERIC, Entity, Schema
 
@@ -27,6 +29,23 @@ MULTI_QUERY_KEYS = QUERY_KEYS | {"integration"}  # a question over several selec
 CONDITION_KEYS = {"field", "op", "value"}
 ORDER_KEYS = {"field", "direction"}
 ISO_DATE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
+# A US numeric day the question may write: month, day, four-digit year (``12/25/2026``).
+_US_NUMERIC_DAY = re.compile(r"\b(0?[1-9]|1[0-2])/(0?[1-9]|[12]\d|3[01])/(\d{4})\b")
+MAX_RELATIVE_DAYS = 366  # a bound counted from today, near enough to be that window and not a named calendar day
+# English names a question may use for one fixed day. A short name may take a period (``Dec.``).
+_MONTH_NAMES = (
+    "january", "february", "march", "april", "may", "june",
+    "july", "august", "september", "october", "november", "december",
+)
+_MONTH_ABBRS = (
+    "jan", "feb", "mar", "apr", "may", "jun",
+    "jul", "aug", "sep", "oct", "nov", "dec",
+)
+# Words that make a date literal the composer wrote against "today" a window, not a day the question named.
+_RELATIVE_ASK = re.compile(
+    r"\b(?:today|yesterday|tomorrow|last|past|recent|ago|this\s+(?:week|month|year|quarter)|current\s+(?:week|month|year|quarter))\b",
+    re.IGNORECASE,
+)
 
 
 class QueryError(Exception):
@@ -35,6 +54,16 @@ class QueryError(Exception):
     def __init__(self, problems: list[str]):
         super().__init__("; ".join(problems))
         self.problems = problems
+
+
+@dataclass(frozen=True)
+class RelativeDay:
+    """A date bound counted from the day the query runs. ``0`` is that day; positive is earlier."""
+
+    days_before_today: int
+
+    def on(self, today: date) -> str:
+        return (today - timedelta(days=self.days_before_today)).isoformat()
 
 
 @dataclass(frozen=True)
@@ -55,19 +84,64 @@ class Query:
     integration: str = ""  # the integration it reads, set only when a question spans several (a single-integration question has one, implied)
 
     def describe(self) -> dict:
-        """The query as the person sees it (the interpretation): what was read and how it was narrowed, in the schema's own names."""
+        """The query as the person sees it (the interpretation): what was read and how it was narrowed, in the schema's own names.
+
+        A relative date is the day it resolves to on this run, so the bound on screen moves with the clock."""
+        return self._public(resolve=True)
+
+    def compiled(self) -> dict:
+        """The query as a snapshot stores it. A relative date stays a day count, so a later run moves the bound."""
+        return self._public(resolve=False)
+
+    def _public(self, *, resolve: bool) -> dict:
+        today = utcnow().date() if resolve and _clock_bound(self.where) else None
         return {
             "id": self.id, **({"integration": self.integration} if self.integration else {}), "entity": self.entity, "select": list(self.select),
-            "where": [{"field": c.field, "op": c.op, **({"value": _plain(c.value)} if c.op not in ("is_null", "not_null") else {})} for c in self.where],
+            "where": [_public_condition(c, today) for c in self.where],
             "order_by": [{"field": f, "direction": d} for f, d in self.order_by], "limit": self.limit,
         }
 
 
+def _public_condition(cond: Condition, today: date | None) -> dict:
+    shown = _resolve(cond.value, today) if today is not None else cond.value
+    return {"field": cond.field, "op": cond.op, **({"value": _plain(shown)} if cond.op not in ("is_null", "not_null") else {})}
+
+
 def _plain(value):
     """A condition value as JSON the person reads: a Decimal (how numbers are held for exact comparison) is a plain number, a list is its items'."""
+    if isinstance(value, RelativeDay):
+        return {"days_before_today": value.days_before_today}
     if isinstance(value, Decimal):
         return int(value) if value == value.to_integral_value() else float(value)
     return [_plain(v) for v in value] if isinstance(value, list) else value
+
+
+def _resolve(value, today: date):
+    """A relative date as the calendar day ``today`` makes it. Every other value is unchanged."""
+    if isinstance(value, RelativeDay):
+        return value.on(today)
+    if isinstance(value, list):
+        return [_resolve(item, today) for item in value]
+    return value
+
+
+def _clock_bound(conditions) -> bool:
+    return any(_needs_clock(cond.value) for cond in conditions)
+
+
+def _needs_clock(value) -> bool:
+    if isinstance(value, RelativeDay):
+        return True
+    return isinstance(value, list) and any(_needs_clock(item) for item in value)
+
+
+def _relative_day(item) -> RelativeDay | None:
+    if not isinstance(item, dict) or set(item) != {"days_before_today"}:
+        return None
+    count = item["days_before_today"]
+    if isinstance(count, bool) or not isinstance(count, int) or not -MAX_RELATIVE_DAYS <= count <= MAX_RELATIVE_DAYS:
+        return None
+    return RelativeDay(count)
 
 
 def _number(value) -> Decimal | None:
@@ -110,12 +184,16 @@ def _typed(entity: Entity, name: str, op: str, value, problems: list[str]):
                 return None
             out.append(number)
         elif spec.type == "date":
+            relative = _relative_day(item)
+            if relative is not None:
+                out.append(relative)
+                continue
             try:
-                if not (isinstance(item, str) and ISO_DATE.match(item)):
+                if isinstance(item, dict) or not (isinstance(item, str) and ISO_DATE.match(item)):
                     raise ValueError
                 date.fromisoformat(item)
             except ValueError:
-                problems.append(f"{where}: {item!r} is not an ISO date (YYYY-MM-DD)")
+                problems.append(f"{where}: {item!r} is not an ISO date (YYYY-MM-DD) or a days_before_today bound")
                 return None
             out.append(item)
         elif spec.type == "boolean":
@@ -244,9 +322,126 @@ def _matches(row: dict, entity: Entity, cond: Condition) -> bool:
     return {"gt": value > cond.value, "gte": value >= cond.value, "lt": value < cond.value, "lte": value <= cond.value}[cond.op]
 
 
+def relativize(queries: list[Query], target, today: date, question: str) -> list[Query]:
+    """Turn a relative ask's date literals into execution-time bounds.
+
+    The composer is told today's date and writes ``today`` minus N as a calendar day.
+    Stored that way, every replay keeps that same day. On a relative ask, a date
+    within a year of ``today`` is kept as days before today and resolved when the
+    query runs. A day the question itself writes stays that calendar day, whether
+    it is ISO (``2026-12-25``), a month-name spelling (``December 25, 2026``), or
+    a US numeric spelling (``12/25/2026``), so a mixed window keeps its fixed end
+    while the relative end still moves. When the composer has already encoded that
+    relative end as days before today, the literal end stays the calendar day it
+    wrote. An ask that names only calendar days, and a date more than a year from
+    the compile day, stays that calendar day.
+    """
+    if not isinstance(question, str) or _RELATIVE_ASK.search(question) is None or not isinstance(today, date):
+        return list(queries)
+    many = isinstance(target, list)
+    owners = {item.key: item for item in target} if many else {}
+    rewritten = []
+    for item in queries:
+        owner = owners.get(item.integration) if many else target
+        entity = owner.schema.entity(item.entity) if owner is not None else None
+        # The composer already chose which end moves. The other end on that field is fixed.
+        fixed = {cond.field for cond in item.where if _needs_clock(cond.value)}
+        where = tuple(
+            _as_relative(entity, cond, today, question, keep_literal=cond.field in fixed)
+            for cond in item.where
+        )
+        rewritten.append(replace(item, where=where))
+    return rewritten
+
+
+def _as_relative(entity: Entity | None, cond: Condition, today: date, question: str, *, keep_literal: bool = False) -> Condition:
+    field = entity.field(cond.field) if entity is not None else None
+    if field is None or field.type != "date":
+        return cond
+    value = _shift_date(cond.value, today, question, keep_literal=keep_literal)
+    return cond if value is cond.value else Condition(cond.field, cond.op, value)
+
+
+def _shift_date(value, today: date, question: str, *, keep_literal: bool = False):
+    if isinstance(value, str):
+        return _shifted_day(value, today, question, keep_literal=keep_literal)
+    if isinstance(value, list):
+        shifted = [_shift_date(item, today, question, keep_literal=keep_literal) for item in value]
+        return value if all(new is old for new, old in zip(shifted, value)) else shifted
+    return value
+
+
+def _question_names_day(question: str, day: str) -> bool:
+    """True when the ask writes this day, so the bound is a fixed endpoint.
+
+    The composer turns a named day into YYYY-MM-DD. The ask may have written that
+    ISO day, a month-name spelling (``December 25, 2026``), or a US numeric
+    spelling (``12/25/2026``). Either way the day is fixed and must not move
+    when the view is replayed.
+    """
+    if re.search(rf"\b{re.escape(day)}\b", question) is not None:
+        return True
+    try:
+        parsed = date.fromisoformat(day)
+    except ValueError:
+        return False
+    return _question_spells_day(question, parsed) or _question_writes_numeric_day(question, parsed)
+
+
+def _question_spells_day(question: str, day: date) -> bool:
+    """True when the ask writes this calendar day with a month name and its year."""
+    text = question.casefold()
+    month = _month_pattern(day.month)
+    number = rf"{day.day}(?:st|nd|rd|th)?(?!\d)"
+    year = str(day.year)
+    month_first = rf"\b{month}\s+{number},?\s*{year}\b"
+    day_first = rf"\b{number}(?:\s+of)?\s+{month},?\s*{year}\b"
+    return re.search(month_first, text) is not None or re.search(day_first, text) is not None
+
+
+def _question_writes_numeric_day(question: str, day: date) -> bool:
+    """True when the ask writes this calendar day as M/D/YYYY (``12/25/2026``)."""
+    for month, dom, year in _US_NUMERIC_DAY.findall(question):
+        try:
+            written = date(int(year), int(month), int(dom))
+        except ValueError:
+            continue
+        if written == day:
+            return True
+    return False
+
+
+def _month_pattern(month: int) -> str:
+    full = _MONTH_NAMES[month - 1]
+    short = _MONTH_ABBRS[month - 1]
+    names = [full]
+    if month == 9:
+        names.append("sept")  # the other ordinary abbreviation of September
+    if short != full:
+        names.append(short)
+    return "(?:" + "|".join(name if name == full else name + r"\.?" for name in names) + ")"
+
+
+def _shifted_day(value: str, today: date, question: str, *, keep_literal: bool = False):
+    # A literal beside a bound the composer already counted from today is the fixed end.
+    if keep_literal or not ISO_DATE.match(value) or _question_names_day(question, value):
+        return value
+    try:
+        parsed = date.fromisoformat(value)
+    except ValueError:
+        return value
+    delta = (today - parsed).days
+    if abs(delta) > MAX_RELATIVE_DAYS:
+        return value
+    return RelativeDay(delta)
+
+
 def run(query: Query, entity: Entity, rows: list[dict]) -> tuple[list[dict], int]:
     """The rows this query selects: filtered, ordered, cut to its limit and projected to its fields (nothing else leaves). Also the count before the cut.
-    Pure: it reads the rows it is given and writes nothing."""
+    Pure: it reads the rows it is given and writes nothing. A relative date is the day it is on this run."""
+    if _clock_bound(query.where):
+        today = utcnow().date()
+        query = replace(query, where=tuple(Condition(c.field, c.op, _resolve(c.value, today)) for c in query.where))
     kept = [r for r in rows if all(_matches(r, entity, c) for c in query.where)]
     for name, direction in reversed(query.order_by):  # stable sorts, last key first
         spec = entity.field(name)

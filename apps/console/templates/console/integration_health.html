@@ -3,6 +3,7 @@
 {% block content %}
 <h1>Integration health</h1>
 {% include "console/_health_totals.html" %}
+{% include "core/callout.html" with headline="Capture health" body=note only %}
 <div id="health-refresh" hidden hx-get="{% url 'console:integration_health_refresh' %}" hx-trigger="every {{ refresh_beat }}s, abos:refocus" hx-swap="none"></div>
 {% if rows %}
 <div class="capture-grid">

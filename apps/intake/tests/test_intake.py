@@ -32,7 +32,7 @@ from apps.intake.models import ClientRecord, Question, RateHit
 from apps.intake.services import (
     WIZARD_STEP_LABELS, WIZARD_STEPS, contact_url, resume_url, saved_progress, wizard_progress,
 )
-from apps.moab.integrations import Entity, Field, Integration, Schema, register, unregister
+from apps.moab.integrations import INTEGRATION, Entity, Field, Integration, Schema, catalog, register, unregister
 from apps.moab.services import intake_catalog
 from apps.outbox.models import OutboxMessage
 from apps.outbox.services import drain
@@ -131,15 +131,20 @@ class IntakeCompositionTests(SimpleTestCase):
         ))
 
 
+# Deliberate omissions from public intake belong here, with their reasons.
+INTAKE_CATALOG_EXCLUSIONS = frozenset()
+
+
 class IntakeCatalogTests(SimpleTestCase):
     def test_catalog_is_the_registry_projection(self):
         rows = intake_catalog()
-        keys = [item["key"] for item in rows]
-        for key in ("github", "websites", "proxmox"):
-            self.assertIn(key, keys)
-        for key in ("homeassistant", "unifi_home", "nodered"):
-            self.assertNotIn(key, keys)
-        self.assertNotIn("digital_twins", keys)
+        registered = {
+            item.key for item in catalog(None, dynamic=False)
+            if item.kind == INTEGRATION and not item.demo
+        }
+        labels = {item["key"]: item["display_name"] for item in rows}
+        self.assertSetEqual(set(labels), registered - INTAKE_CATALOG_EXCLUSIONS)
+        self.assertEqual(labels["analytics"], "Google Analytics")
         for item in rows:
             self.assertEqual(set(item), {"key", "display_name"})
 
@@ -434,6 +439,20 @@ class IntakeHttpTests(TestCase):
         self.assertEqual(record.organization_name, "")
         self.assertEqual(record.revision, 1)
 
+    def test_device_integrations_are_listed_and_saved(self):
+        record, _key = self.start()
+        page = self.client.get(f"/client-intake/r/{record.token}/?step=integrations")
+        self.assertContains(page, "Google Analytics")
+        for key, name in (("unifi_home", "UniFi"), ("homeassistant", "Home Assistant"), ("nodered", "Node-RED")):
+            with self.subTest(key=key):
+                self.assertContains(page, name)
+                self.assertContains(page, f'name="registry" value="{key}"', count=1)
+                response = self.hx(record, "field", self.snapshot(
+                    record, field="registry", registry_key=key, checked="1",
+                ), "intake-integrations")
+                self.assertEqual(response.status_code, 200)
+                self.assertTrue(record.integrations.filter(registry_key=key).exists())
+
     def test_questions_departments_and_write_ins(self):
         record, _key = self.start()
         picked = self.hx(record, "field", self.snapshot(record, field="registry", registry_key="github", checked="1"), "intake-integrations")
@@ -511,9 +530,6 @@ class IntakeHttpTests(TestCase):
         self.assertNotContains(page, "Digital Twins")
         self.assertContains(page, 'type="checkbox" name="registry"')
         self.assertContains(page, 'aria-label="Add integration"')
-        self.assertNotContains(page, 'value="homeassistant"')
-        self.assertNotContains(page, 'value="unifi_home"')
-        self.assertNotContains(page, 'value="nodered"')
         self.assertContains(page, 'value="github"')
 
     def test_packet_is_a_repeatable_current_snapshot_and_the_form_stays_editable(self):

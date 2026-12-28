@@ -28,7 +28,7 @@ from .model_registry import (
 
 
 INTEGRATION_NAMES = {
-    "analytics": "Analytics", "cpanel": "cPanel", "github": "GitHub", "godaddy": "GoDaddy",
+    "analytics": "Google Analytics", "cpanel": "cPanel", "github": "GitHub", "godaddy": "GoDaddy",
     "homeassistant": "Home Assistant", "nodered": "Node-RED", "plaid": "Plaid", "porkbun": "Porkbun",
     "prism": "PRISM", "proxmox": "Proxmox", "quickbooks": "QuickBooks", "render": "Render",
     "square": "Square", "unifi_home": "UniFi", "websites": "Websites",

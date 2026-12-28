@@ -1395,21 +1395,20 @@ class SlideOverRefreshBrowserTests(StaticLiveServerTestCase, RealCommitTestCase)
         rows = [*seed_rows(), added]
         first, second, *remaining = rows
 
-        def destructive(button):
-            return button.evaluate("""button => {
+        def expect_glyph(button, color_token):
+            expect(button.locator("svg")).to_be_visible()
+            expect(button).to_have_text("")
+            expected_color = button.evaluate("""(button, token) => {
                 const reference = document.createElement('span');
-                reference.style.backgroundColor = 'var(--danger-surface)';
-                reference.style.color = 'var(--danger)';
+                reference.style.color = `var(${token})`;
                 button.after(reference);
-                const style = getComputedStyle(button);
-                const expected = getComputedStyle(reference);
-                const matches = style.backgroundColor === expected.backgroundColor &&
-                    style.color === expected.color &&
-                    button.querySelector('svg') !== null &&
-                    button.textContent.trim() === '';
+                const color = getComputedStyle(reference).color;
                 reference.remove();
-                return matches;
-            }""")
+                return color;
+            }""", color_token)
+            expect(button).to_have_css("color", expected_color)
+            expect(button).to_have_css("background-color", "rgba(0, 0, 0, 0)")
+            expect(button).to_have_css("border-top-width", "0px")
 
         with sync_playwright() as playwright:
             browser = playwright.chromium.launch(
@@ -1433,7 +1432,7 @@ class SlideOverRefreshBrowserTests(StaticLiveServerTestCase, RealCommitTestCase)
                 remove = site_list.get_by_role("button", name=f"Remove {first['name']}", exact=True)
                 expect(remove).to_have_class("abos-delete")
                 expect(remove).to_have_attribute("title", f"Remove {first['name']}")
-                self.assertTrue(destructive(remove))
+                expect_glyph(remove, "--muted")
                 fit = sidecar.evaluate("""dialog => {
                     const list = dialog.querySelector('[data-sites-sidecar]');
                     const box = dialog.getBoundingClientRect();
@@ -1458,6 +1457,15 @@ class SlideOverRefreshBrowserTests(StaticLiveServerTestCase, RealCommitTestCase)
                     Path(evidence).mkdir(parents=True, exist_ok=True)
                     site_list.scroll_into_view_if_needed()
                     page.screenshot(path=str(Path(evidence) / "sidecar-websites.png"))
+                remove.hover()
+                expect_glyph(remove, "--danger")
+                page.mouse.move(0, 0)
+                expect_glyph(remove, "--muted")
+                page.keyboard.press("Tab")
+                remove.focus()
+                expect_glyph(remove, "--danger")
+                expect(remove).to_have_css("outline-style", "solid")
+                expect(remove).to_have_css("outline-width", "2px")
                 remove.click()
                 expect(sidecar).to_be_hidden()
                 expect(page).to_have_url(list_url)
@@ -1475,7 +1483,7 @@ class SlideOverRefreshBrowserTests(StaticLiveServerTestCase, RealCommitTestCase)
                 expect(detail_table.locator("th")).to_have_text(["Name", "Host", "URL", "Actions"])
                 remove = detail_table.get_by_role("button", name=f"Remove {second['name']}", exact=True)
                 expect(remove).to_have_class("abos-delete")
-                self.assertTrue(destructive(remove))
+                expect_glyph(remove, "--muted")
                 self.assertEqual(detail_table.locator(".abos-delete").count(), len(rows) - 1)
                 if evidence:
                     detail_table.scroll_into_view_if_needed()

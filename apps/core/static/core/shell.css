@@ -197,27 +197,23 @@
   color: var(--danger);
   border-color: currentColor;
 }
-/* Delete/remove of an object. Icon-only trashcan, E3 destructive treatment, on the page and in a sidecar. */
+/* Quiet trashcan with destructive color on hover or keyboard focus. */
 .app-signed-in .abos-delete {
   display: inline-grid;
   place-items: center;
-  width: 32px;
-  height: 32px;
-  min-height: 32px;
+  width: 28px;
+  height: 28px;
+  min-height: 28px;
   margin: 0;
   padding: 0;
-  border: 1px solid currentColor;
+  border: 0;
   border-radius: var(--radius-button);
-  background: var(--danger-surface);
-  color: var(--danger);
+  background: transparent;
+  color: var(--muted);
   box-shadow: none;
   line-height: 0;
 }
-.app-signed-in .abos-delete:is(:hover, :focus-visible, :active) {
-  background: var(--danger-surface);
-  color: var(--danger);
-  border-color: currentColor;
-}
+.app-signed-in .abos-delete:is(:hover, :focus-visible) { color: var(--danger); }
 .app-signed-in .abos-delete svg { width: 16px; height: 16px; }
 /* The detail page keeps the wide watched-sites table. The sidecar mounts that same section and shows the compact list. */
 .partner-detail {

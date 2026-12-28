@@ -17,10 +17,16 @@
   const selection = "select[data-section-selection][id]";
   let bytes = 0;
   let epoch = 0;
+  let behaviorToken = 0;
   let stopped = false;
   let expiryTimer;
   let deadline;
   let active = {key: history.state?.abosSection ?? crypto.randomUUID(), route: route(location)};
+
+  function staticUrls(value) {
+    return (value || "").split(/\s+/).filter(url =>
+      url.startsWith("/static/") && !url.includes("..") && !url.includes("\\") && !url.includes("//"));
+  }
 
   htmx.config.historyEnabled = false;
   history.scrollRestoration = "manual";
@@ -42,18 +48,48 @@
     snapshots.delete(key);
   }
 
+  // Copy live control values onto the clone, then drop draft values. outerHTML keeps
+  // attributes, not the properties a visitor just set. Drafts are shape without a value.
+  function syncControl(live, copy) {
+    if (!live || !copy || live.nodeType !== 1 || live.tagName !== copy.tagName) return;
+    if (live.matches("[data-section-draft]")) {
+      if ("value" in copy) copy.value = "";
+      copy.removeAttribute("value");
+      if (copy.matches("textarea")) copy.textContent = "";
+    } else if (live.matches("textarea")) {
+      copy.textContent = live.value;
+    } else if (live.matches("input") && live.type !== "file") {
+      if (live.type === "checkbox" || live.type === "radio") copy.toggleAttribute("checked", live.checked);
+      else copy.setAttribute("value", live.value);
+    } else if (live.matches("select")) {
+      const value = live.value;
+      for (const option of copy.options) option.toggleAttribute("selected", option.value === value);
+    }
+    const liveKids = [...live.children];
+    const copyKids = [...copy.children];
+    for (let i = 0; i < liveKids.length && i < copyKids.length; i++) syncControl(liveKids[i], copyKids[i]);
+  }
+
   function hold() {
     const current = section();
     if (!current?.hasAttribute("data-section-cache")) return;
     const clone = current.cloneNode(true);
-    // Only opted-in, read-only markup and marked selections are snapshot data.
-    // Private islands must be repopulated by an authorized refresh endpoint.
+    syncControl(current, clone);
+    // Only opted-in markup and marked selections are snapshot data.
+    // Private islands and mutating endpoints must be repopulated by an authorized refresh.
+    // JSON islands are data, not code: keep their text and drop the script so a restore cannot run it.
     clone.removeAttribute("data-section-ttl");
+    clone.querySelectorAll('script[type="application/json"]').forEach(node => {
+      const data = document.createElement("pre");
+      data.hidden = true;
+      if (node.id) data.id = node.id;
+      data.textContent = node.textContent;
+      node.replaceWith(data);
+    });
     clone.querySelectorAll(
-      "[data-section-private], script, template, form, input, textarea, button, iframe, [contenteditable], " +
+      "[data-section-private], script, iframe, [contenteditable], " +
       "[hx-post], [hx-put], [hx-patch], [hx-delete], [data-hx-post], [data-hx-put], [data-hx-patch], [data-hx-delete]",
     ).forEach(node => node.remove());
-    clone.querySelectorAll("select:not([data-section-selection][id])").forEach(node => node.remove());
     clone.querySelectorAll(".htmx-request, .htmx-added, .htmx-settling").forEach(node => {
       node.classList.remove("htmx-request", "htmx-added", "htmx-settling");
     });
@@ -94,9 +130,59 @@
     else location.assign(url);
   }
 
+  function applySectionClass(next) {
+    const token = next?.dataset.sectionClass || "";
+    const previous = outlet.dataset.appliedSectionClass || "";
+    if (previous) outlet.classList.remove(previous);
+    if (token) {
+      outlet.classList.add(token);
+      outlet.dataset.appliedSectionClass = token;
+    } else {
+      delete outlet.dataset.appliedSectionClass;
+    }
+  }
+
+  function ensureStyles(next) {
+    for (const href of staticUrls(next?.dataset.sectionStyles)) {
+      const absolute = new URL(href, location.origin).href;
+      if ([...document.querySelectorAll('link[rel="stylesheet"]')].some(link => link.href === absolute)) continue;
+      const link = document.createElement("link");
+      link.rel = "stylesheet";
+      link.href = href;
+      document.head.append(link);
+    }
+  }
+
+  function loadBehavior(node) {
+    const urls = staticUrls(node?.dataset.sectionScripts);
+    if (!urls.length || !node?.isConnected) return Promise.resolve();
+    const token = ++behaviorToken;
+    const inject = url => new Promise((resolve, reject) => {
+      const script = document.createElement("script");
+      script.src = url;
+      script.onload = () => { script.remove(); resolve(); };
+      script.onerror = () => { script.remove(); reject(new Error(url)); };
+      document.head.append(script);
+    });
+    return urls.reduce((chain, url) => chain.then(() => {
+      if (token !== behaviorToken || !node.isConnected) return;
+      if (url.endsWith("/canvas.js") && window.MoabCanvas) return;
+      if (url.endsWith("/section-bind.js") && window.MoabBind) return;
+      return inject(url);
+    }), Promise.resolve());
+  }
+
+  function release(node) {
+    if (!node?.hasAttribute("data-section-cache")) return;
+    behaviorToken += 1;
+    node.dispatchEvent(new Event("abos:section-release", {bubbles: true}));
+  }
+
   function mount(next, destination, key, restore) {
     if (!restore) setDeadline(next.dataset.sectionTtl);
+    const previous = section();
     hold();
+    release(previous);
     stopPollers();
     const target = route(destination);
     // Register the initial entry as part of the first shell navigation.
@@ -116,6 +202,8 @@
     if (restore) {
       next.querySelectorAll(pollers).forEach(source => source.setAttribute("data-section-wait", ""));
     }
+    ensureStyles(next);
+    applySectionClass(next);
     htmx.swap(outlet, next.outerHTML, {swapStyle: "innerHTML", settleDelay: 0});
     document.title = next.dataset.sectionTitle;
     for (const link of links) {
@@ -136,14 +224,18 @@
     outlet.scrollTop = 0;
     window.scrollTo(0, 0);
 
+    const mounted = section();
+    const behavior = loadBehavior(mounted);
     if (restore) {
-      const mounted = section();
-      // Give the restored shape a paint before starting the catch-up.
-      requestAnimationFrame(() => setTimeout(() => {
+      // Give the restored shape a paint before starting the catch-up. A section
+      // with behavior scripts rebinds first, so the catch-up lands on the new nodes.
+      const paint = () => requestAnimationFrame(() => setTimeout(() => {
         if (!stopped && mounted.isConnected) {
           mounted.dispatchEvent(new Event("abos:section-painted", {bubbles: true}));
         }
       }, 0));
+      if (staticUrls(mounted?.dataset.sectionScripts).length) behavior.then(paint, paint);
+      else paint();
     }
   }
 
@@ -223,6 +315,16 @@
       event.preventDefault();
       fullPage(redirect || location.href, true);
     }
+  });
+  document.addEventListener("abos:section-forget", event => {
+    const target = event.detail?.route || active.route;
+    for (const [key, value] of [...snapshots]) if (value.route === target) drop(key);
+  });
+  document.addEventListener("DOMContentLoaded", () => {
+    const current = section();
+    if (!current) return;
+    applySectionClass(current);
+    ensureStyles(current);
   });
   document.querySelector(".shell-account form")?.addEventListener("submit", stop);
   window.addEventListener("pagehide", () => {

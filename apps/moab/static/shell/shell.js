@@ -1,7 +1,29 @@
 // Analytics conversation and saved views.
 (function () {
   const $ = (id) => document.getElementById(id);
+  if (!$("ask") || !window.MoabBind) return;
+  const signal = window.MoabBind("shell");
   const csrf = document.querySelector('meta[name="csrf-token"]').content;
+
+  // The rendered board is rebuilt from this payload on the next visit. A poll merges
+  // into the payload already held so a refresh keeps the answer's identity.
+  function writeHeld(canvas, payload, merge) {
+    if (!canvas || !payload || !canvas.parentNode) return;
+    let slot = canvas.nextElementSibling;
+    if (!slot || !slot.matches("pre.board-held")) {
+      slot = document.createElement("pre");
+      slot.className = "board-held";
+      slot.hidden = true;
+      canvas.after(slot);
+    }
+    const previous = merge ? readHeld(canvas) : null;
+    try { slot.textContent = JSON.stringify(previous ? { ...previous, ...payload } : payload); } catch { slot.remove(); }
+  }
+  function readHeld(canvas) {
+    const slot = canvas?.nextElementSibling;
+    if (!slot || !slot.matches("pre.board-held")) return null;
+    try { return JSON.parse(slot.textContent); } catch { return null; }
+  }
   const form = $("ask"), input = $("question"), thread = $("thread"), status = $("status");
   const pinnedResult = $("pinned-result");
   const welcome = $("welcome");
@@ -128,6 +150,7 @@
       let data;
       try { data = JSON.parse(xhr.responseText); } catch { data = null; }
       apply(successful ? data : null, xhr.status);
+      if (successful && data && !data.error) writeHeld(driver.closest(".canvas, .board-view"), data, true);
     };
     driver.addEventListener("htmx:configRequest", configure);
     driver.addEventListener("htmx:beforeRequest", before);
@@ -292,15 +315,9 @@
     canvas.replaceWith(stage);
     frame.append(expand, close, canvas);
     stage.append(frame);
-    expand.addEventListener("click", () => presentStage(stage));
-    close.addEventListener("click", () => dismissStage(stage));
     if (kiosk) stage.classList.add("board-stage-active");
     else activateStage(stage);
-    stage.addEventListener("pointerdown", (event) => {
-      if (event.target.closest("input, textarea, select, button, a, abos-dropdown")) return;
-      stage.focus({ preventScroll: true });
-    });
-    if (!kiosk) return;
+    if (!kiosk) { bindStage(stage); return; }
     const rotate = el("div", "board-rotate shell-switch-row");
     rotate.hidden = true;
     const rotateSwitch = el("button", "shell-switch");
@@ -311,8 +328,32 @@
     rotateSwitch.append(el("span", "shell-switch-track"));
     rotate.append(el("span", "", "Rotate pages"), rotateSwitch);
     stage.append(rotate);
+    bindStage(stage);
+  }
+
+  const boundStages = new WeakSet();
+  function bindStage(stage) {
+    if (!stage || boundStages.has(stage)) return;
+    boundStages.add(stage);
+    stage.querySelector(".board-expand")?.addEventListener("click", () => presentStage(stage), {signal});
+    stage.querySelector(".board-close")?.addEventListener("click", () => dismissStage(stage), {signal});
+    stage.addEventListener("pointerdown", (event) => {
+      if (event.target.closest("input, textarea, select, button, a, abos-dropdown")) return;
+      stage.focus({ preventScroll: true });
+    }, {signal});
+    const rotateSwitch = stage.querySelector(".board-rotate .shell-switch");
+    if (!rotateSwitch) return;
+    const rotate = rotateSwitch.closest(".board-rotate");
     let timer = 0;
     const stopRotate = () => { if (timer) clearInterval(timer); timer = 0; };
+    const syncPager = () => {
+      rotate.hidden = Number(stage.querySelector(".moab-board")?.dataset.pages || 1) < 2;
+    };
+    const watch = new MutationObserver(syncPager);
+    watch.observe(stage, { subtree: true, childList: true, attributes: true, attributeFilter: ["data-pages"] });
+    const stop = () => { stopRotate(); watch.disconnect(); };
+    signal.addEventListener("abort", stop);
+    stage.addEventListener("board-unmount", stop, { once: true });
     rotateSwitch.addEventListener("click", () => {
       const on = rotateSwitch.getAttribute("aria-checked") !== "true";
       rotateSwitch.setAttribute("aria-checked", String(on));
@@ -322,13 +363,7 @@
         if (presentedStage() !== stage) return;
         stage.querySelector(".moab-board")?.dispatchEvent(new CustomEvent("board-page", { detail: { delta: 1, wrap: true } }));
       }, ROTATE_MS);
-    });
-    const syncPager = () => {
-      rotate.hidden = Number(stage.querySelector(".moab-board")?.dataset.pages || 1) < 2;
-    };
-    const watch = new MutationObserver(syncPager);
-    watch.observe(stage, { subtree: true, childList: true, attributes: true, attributeFilter: ["data-pages"] });
-    stage.addEventListener("board-unmount", () => { stopRotate(); watch.disconnect(); }, { once: true });
+    }, {signal});
   }
 
   const results = $("analytics-results");
@@ -342,11 +377,12 @@
   if (results) {
     results.addEventListener("scroll", () => {
       if (pinnedResult.hidden) following = atLatest();
-    });
+    }, {signal});
     // Mounted answers can grow after the pending slot has been replaced.
     const resize = new ResizeObserver(followLatest);
     resize.observe(thread);
     resize.observe(results);
+    signal.addEventListener("abort", () => resize.disconnect());
   }
 
   function updateThread(update) {
@@ -406,6 +442,7 @@
     const fix = el("form", "interp-fix");
     const input = el("input");
     input.type = "text"; input.maxLength = 500; input.placeholder = "Not what you meant? Say what to change"; input.setAttribute("aria-label", "Correct this interpretation");
+    input.setAttribute("data-section-draft", "");
     const send = el("button", "", "Correct");
     send.type = "submit";
     fix.append(input, send);
@@ -548,6 +585,7 @@
     updateThread(() => slot.replaceWith(note));
     if (status === "steered" && onBoard) {
       window.MoabCanvas.adopt(onBoard.canvas, data);
+      writeHeld(onBoard.canvas, data, true);
     }
   }
 
@@ -631,6 +669,7 @@
         poll: binding ? (driver, refresh) => pollAnswer(binding, driver, refresh) : null,
       });
     }
+    writeHeld(canvas, payload);
   }
 
   let pinEpoch = 0;
@@ -750,6 +789,10 @@
 
   // Erase clears the conversation and its board state while keeping the selected sources.
   function clear() {
+    // Drop every held copy of this route before the next leave snapshots the zero board.
+    document.dispatchEvent(new CustomEvent("abos:section-forget", {
+      detail: { route: location.pathname + location.search },
+    }));
     window.MoabRotation?.interrupt?.();
     const binding = onBoard?.binding;
     closePin();
@@ -964,19 +1007,19 @@
     const href = link.getAttribute("href");
     if (!href || href.charAt(0) === "#") return;
     holdContext(event, () => { window.location.assign(link.href); });
-  }, true);
+  }, {capture: true, signal});
   document.addEventListener("submit", (event) => {
     const formEl = event.target;
     if (!formEl || formEl === form || !formEl.getAttribute) return;
     const action = (formEl.getAttribute("action") || "").split("?")[0];
     if (!action.endsWith("/logout/")) return;
     holdContext(event, () => { formEl.submit(); });
-  }, true);
+  }, {capture: true, signal});
   window.addEventListener("pagehide", () => {
     // Uncontrolled leave cannot wait. The in-flight save was sent without keepalive, so send the
     // same selection again; unload does not cancel a keepalive request, and an equal seq is idempotent.
     if (uncommitted()) deliverLatest(true);
-  });
+  }, {signal});
   $("context-tiles")?.addEventListener("contextchange", () => {
     const context = contextKeys();
     if (context !== boardContext) {
@@ -999,7 +1042,7 @@
       if (stage) { dismissStage(stage); return; }
     }
     syncKiosk();
-  });
+  }, {signal});
   document.addEventListener("keydown", (event) => {
     if (event.key === "Escape") {
       const full = document.fullscreenElement;
@@ -1024,7 +1067,7 @@
     if (!stage) return;
     event.preventDefault();
     stage.querySelector(".moab-board")?.dispatchEvent(new CustomEvent("board-page", { detail: event.key === "ArrowRight" ? 1 : -1 }));
-  });
+  }, {signal});
   input.addEventListener("keydown", (e) => {
     if (e.isComposing || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
     if (e.key === "ArrowLeft" || e.key === "ArrowRight") {
@@ -1062,4 +1105,23 @@
   });
   $("clear-board").addEventListener("click", clear);
   document.querySelectorAll(".chip").forEach((c) => c.addEventListener("click", (e) => { e.preventDefault(); ask(c.dataset.q); }));
+
+  // A restored section is painted HTML. Mount the held payloads back into their canvases
+  // and rebind stages. The first visit has no held payload, so this does nothing.
+  let latest = null;
+  const heldNodes = [
+    ...thread.querySelectorAll(".canvas"),
+    ...pinnedResult.querySelectorAll(".board-view"),
+  ];
+  for (const canvas of heldNodes) {
+    if (canvas.classList.contains("board-view") && canvas.parentElement?.closest(".board-view, .canvas")) continue;
+    const payload = readHeld(canvas);
+    if (!payload) continue;
+    canvas.replaceChildren();
+    draw(canvas, payload);
+    const binding = payload.shape === "board" && !payload.board && thread.contains(canvas) ? bindingFor(payload) : null;
+    if (binding) latest = { canvas, binding };
+  }
+  onBoard = latest;
+  for (const stage of document.querySelectorAll("#analytics-results .board-stage")) bindStage(stage);
 })();

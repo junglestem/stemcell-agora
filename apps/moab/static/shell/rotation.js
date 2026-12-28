@@ -10,15 +10,28 @@
   const button = document.getElementById("rotation-toggle");
   const secondsInput = document.getElementById("rotation-seconds");
   const meta = document.querySelector('meta[name="csrf-token"]');
-  if (!player || !button || !meta) return;
+  if (!player || !button || !meta || !window.MoabBind) return;
+  const signal = window.MoabBind("rotation");
   const glyphPath = button.querySelector("path");
 
   const csrf = meta.content;
   const url = player.dataset.url;
   let stored = { seconds: 20, pins: [], templates: [] };
   try { stored = JSON.parse(document.getElementById("rotation-state")?.textContent || "{}"); } catch (e) { /* the field keeps its own default */ }
-  const pinSet = new Set((stored.pins || []).map(String));
-  const templateSet = new Set((stored.templates || []).map(String));
+  // A restored section already shows the playlist as it was. Checkboxes in the markup win
+  // over the JSON island, which still holds the membership from the first paint.
+  const renderedBoxes = [...document.querySelectorAll("[data-rotation-kind]")];
+  const pinSet = new Set();
+  const templateSet = new Set();
+  if (renderedBoxes.length) {
+    for (const box of renderedBoxes) {
+      if (!box.checked) continue;
+      (box.dataset.rotationKind === "template" ? templateSet : pinSet).add(String(box.dataset.rotationId));
+    }
+  } else {
+    for (const id of stored.pins || []) pinSet.add(String(id));
+    for (const id of stored.templates || []) templateSet.add(String(id));
+  }
 
   let phase = "stopped";  // stopped | playing | paused
   let index = 0;
@@ -168,6 +181,7 @@
     for (const view of root.querySelectorAll(".view")) ensure(view);
   }
 
+  const observers = [];
   function watch(root) {
     if (!root) return;
     const observer = new MutationObserver(() => {
@@ -175,6 +189,7 @@
       prune();
     });
     observer.observe(root, { childList: true });
+    observers.push(observer);
   }
 
   function prune() {
@@ -347,7 +362,14 @@
   templates?.addEventListener("change", onToggle);
   secondsInput?.addEventListener("change", saveSeconds);
   button.addEventListener("click", () => { if (phase === "playing") pause(); else play(); });
-  window.addEventListener("resize", syncChrome);
+  signal.addEventListener("abort", () => {
+    phase = "paused";
+    token += 1;
+    if (timer) clearTimeout(timer);
+    timer = 0;
+    for (const observer of observers) observer.disconnect();
+  });
+  window.addEventListener("resize", syncChrome, {signal});
   if (window.MoabPins && window.MoabPins.subscribe) window.MoabPins.subscribe(() => { decorate(pinned); prune(); });
   label("Play");
   syncPlayer();

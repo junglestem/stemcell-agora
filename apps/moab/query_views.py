@@ -11,6 +11,8 @@ from django.http import Http404, JsonResponse
 from django.utils import timezone
 from django.views.decorators.http import require_POST, require_safe
 
+from apps.console import services as console
+
 from . import feedback_export, integrations, model_registry, query_history, query_snapshot, smart_board
 from .boards import services as boards, sharing
 from .boards.models import Pin
@@ -168,7 +170,9 @@ def rerun(request):
         return JsonResponse({"error": result.refusal, "state": "refused"}, status=400)
     if payload.get("shape") == "board" and "params" in body and body.get("refresh") is not True:
         boards.save_board_state(scope.owner_sub, key, accepted, layout)
-    return JsonResponse(payload)
+    response = JsonResponse(payload)
+    response.headers["X-ABOS-Section-Scope"] = console.section_scope(request)
+    return response
 
 
 @require_POST

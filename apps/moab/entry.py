@@ -9,9 +9,12 @@ from django.http import Http404, JsonResponse
 from django.shortcuts import render
 from django.views.decorators.cache import never_cache
 from django.views.decorators.http import require_POST, require_http_methods, require_safe
+from django.views.decorators.vary import vary_on_headers
 
 from apps.access import services as access
+from apps.accounts import services as accounts
 from apps.commondata.services import system_beat_seconds
+from apps.console import services as console
 from apps.tenancy import services as tenancy
 
 from . import composer_client, dashboard_templates, document_views, feedback_export, integrations, query_history, query_views, rotation, selected_context, smart_board
@@ -218,8 +221,18 @@ def _board(request, panel="board", source=None, *, refresh=False):
 @never_cache
 @require_entry
 @require_safe
+@vary_on_headers("HX-Request", "X-ABOS-Section")
 def index(request, panel="board", source=None):
     _payload, page = _board(request, panel=panel, source=source)
+    fragment = request.headers.get("X-ABOS-Section") == "true"
+    page = {
+        **page,
+        "section_scope": console.section_scope(request),
+        "section_ttl": accounts.session_seconds_remaining(request),
+        "section_fragment": fragment,
+    }
+    if fragment:
+        return render(request, "shell/_analytics_section.html", page)
     return render(request, "shell/board.html", page)
 
 
@@ -229,4 +242,7 @@ def index(request, panel="board", source=None):
 def scope_refresh(request):
     """Pins, templates, and source readiness. Every Analytics board polls this."""
     payload, _page = _board(request, refresh=True)
-    return JsonResponse(payload)
+    response = JsonResponse(payload)
+    # The shell treats a section poll without this tag as a different login.
+    response.headers["X-ABOS-Section-Scope"] = console.section_scope(request)
+    return response

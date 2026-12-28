@@ -5,6 +5,8 @@
 //   - Escape closes the top of the stack, and only that: a second Escape closes the next. A key a control has already taken (a rename in progress stops it at the field; the monitor powering off stops it in the capture phase) never reaches this listener.
 // window.MoabDrawers.order() lists the open drawers, oldest first (for tests).
 (function () {
+  if (!window.MoabBind) return;
+  const signal = window.MoabBind("drawers");
   const stack = [];  // [{ id, close }], oldest first
   const drop = (id) => { const at = stack.findIndex((entry) => entry.id === id); if (at !== -1) stack.splice(at, 1); };
   function opened(id, close) {
@@ -27,7 +29,7 @@
   document.addEventListener("keydown", (event) => {
     if (event.key !== "Escape" || !stack.length) return;
     stack[stack.length - 1].close();
-  });
+  }, {signal});
   window.MoabPanelBar = { settle };  // side-panel scrollbar fit, separate from the Escape stack
   window.MoabDrawers = { opened, closed, order: () => stack.map((entry) => entry.id) };
 })();

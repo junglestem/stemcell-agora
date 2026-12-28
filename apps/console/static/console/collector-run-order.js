@@ -4,12 +4,12 @@ document.addEventListener("alpine:init", () => {
         target: null,
 
         start(event) {
-            if (event.currentTarget.closest("#health-scheduler").querySelector(".htmx-request")) {
+            if (document.querySelector("#partner-integration-poll.htmx-request, #collector-run-order-form.htmx-request")) {
                 event.preventDefault();
                 return;
             }
-            this.source = event.currentTarget;
-            event.dataTransfer.setData("text/plain", this.source.querySelector("input").value);
+            this.source = event.currentTarget.closest("[data-run-card]");
+            event.dataTransfer.setData("text/plain", this.source.querySelector('input[name="run_order"]').value);
             event.dataTransfer.effectAllowed = "move";
             this.source.classList.add("is-dragging");
         },
@@ -39,7 +39,7 @@ document.addEventListener("alpine:init", () => {
             if (source === target || (after ? target.nextElementSibling : target.previousElementSibling) === source) return;
             if (after) target.after(source);
             else target.before(source);
-            source.closest("form").requestSubmit();
+            source.querySelector('input[name="run_order"]').form.requestSubmit();
         },
 
         clear() {

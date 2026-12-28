@@ -1,5 +1,6 @@
 """Rendered integration cards and the All integrations summary on Integration health."""
 import os
+import re
 from importlib.util import find_spec
 from shutil import which
 from unittest import skipUnless
@@ -18,7 +19,7 @@ from apps.commondata.collector.pollers import github
 from apps.commondata.collector.stage import Record, stage_records
 from apps.commondata.collector.vault import KEY_ENV
 from apps.core.services import utcnow
-from config.testkit import PASSWORD, RealCommitTestCase, World
+from config.testkit import RealCommitTestCase, World
 
 SONNET = "anthropic/claude-sonnet-4.6"
 MUSE = "meta/muse-wonder"
@@ -219,6 +220,8 @@ class CaptureHealthBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
 
         world = World()
         call_command("seed_collector_config", org_node_id=world.north.pk, verbosity=0)
+        with connection.cursor() as cursor:
+            cursor.execute("UPDATE collector_integration SET enabled = true WHERE integration_key IN ('websites', 'analytics')")
         self.client.force_login(world.olive)
         session = self.client.cookies[settings.SESSION_COOKIE_NAME]
 
@@ -228,11 +231,11 @@ class CaptureHealthBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
             page.context.add_cookies([{
                 "name": session.key, "value": session.value, "url": self.live_server_url,
             }])
-            page.goto(f"{self.live_server_url}/health/integration-health/")
+            page.goto(self.live_server_url + reverse("console:partner_integrations"))
             field = page.get_by_label("Max threads")
-            order = page.locator(".collector-run-order li")
+            order = page.locator("[data-run-card]")
             expect(field).to_have_value("16")
-            expect(order.first).to_have_text("⠿ Websites")
+            expect(order.first).to_have_id("websites")
             field.fill("2")
             with page.expect_response(lambda response: response.request.method == "POST") as applied:
                 field.blur()
@@ -240,12 +243,12 @@ class CaptureHealthBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
             expect(field).to_be_enabled()
             expect(field).to_have_value("2")
             with page.expect_response(lambda response: response.request.method == "POST") as applied:
-                order.nth(1).drag_to(order.first, target_position={"x": 20, "y": 5})
+                order.nth(1).locator(".collector-run-handle").drag_to(order.first, target_position={"x": 20, "y": 5})
             self.assertEqual(applied.value.status, 200)
             page.reload()
             expect(field).to_have_value("2")
-            expect(order.first).to_have_text("⠿ Google Analytics")
-            expect(order.nth(1)).to_have_text("⠿ Websites")
+            expect(order.first).to_have_id("analytics")
+            expect(order.nth(1)).to_have_id("websites")
             browser.close()
 
     def test_the_system_beat_applies_when_the_field_changes(self):
@@ -262,7 +265,7 @@ class CaptureHealthBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
             page.context.add_cookies([{
                 "name": session.key, "value": session.value, "url": self.live_server_url,
             }])
-            page.goto(f"{self.live_server_url}/health/integration-health/")
+            page.goto(self.live_server_url + reverse("console:partner_integrations"))
             beat = page.locator("#system-beat-seconds")
             expect(beat).to_have_value("300")
             expect(page.get_by_role("button", name="Save system beat")).to_have_count(0)
@@ -271,19 +274,7 @@ class CaptureHealthBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
                 beat.blur()
             self.assertEqual(applied.value.status, 200)
             expect(beat).to_have_value("90")
-            # min/max stops the post. The field keeps the typed value until the page's refresh
-            # puts the stored beat back.
-            beat.fill("0")
-            beat.blur()
-            expect(beat).to_have_value("0")
-            with page.expect_response(lambda response: (
-                response.request.method == "GET" and response.request.headers.get("hx-request") == "true"
-            )):
-                page.evaluate("""() => {
-                  const node = document.getElementById("health-refresh");
-                  window.htmx.ajax("GET", node.getAttribute("hx-get"), {source: node, target: node});
-                }""")
-            expect(page.locator("#system-beat-seconds")).to_have_value("90")
+            expect(page.locator("#partner-integration-poll")).to_have_attribute("hx-trigger", re.compile("every 90s"))
             page.reload()
             expect(page.locator("#system-beat-seconds")).to_have_value("90")
             browser.close()
@@ -401,11 +392,13 @@ class CaptureHealthBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
             sidecar.get_by_role("button", name="Save").click()
             expect(sidecar).to_be_hidden()
             expect(toggle).to_have_attribute("aria-checked", "true")
+            expect(page.locator("[data-run-card]").last).to_have_id("websites")
             expect(websites.locator('[aria-label="API | 300s (auto) | Claude Sonnet 4.6"]')).to_be_visible()
             expect(page).to_have_url(url)
             self.assertTrue(page.evaluate("window.partnerListLoaded"))
             toggle.click()
             expect(toggle).to_have_attribute("aria-checked", "false")
+            expect(page.locator("hr + div #websites")).to_be_visible()
             expect(sidecar).to_be_hidden()
             browser.close()
 
@@ -436,6 +429,7 @@ class CaptureHealthBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
                 "name": session.key, "value": session.value, "url": self.live_server_url,
             }])
             url = self.live_server_url + reverse("console:partner_integrations")
+            refresh_url = self.live_server_url + reverse("console:partner_integrations_refresh")
             page.goto(url)
             page.evaluate("""() => {
               const orig = window.fetch.bind(window);
@@ -466,7 +460,7 @@ class CaptureHealthBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
             def release():
                 with page.expect_response(lambda response: (
                     response.request.method == "GET" and response.request.headers.get("hx-request") == "true"
-                    and response.url.split("?")[0] == url
+                    and response.url.split("?")[0] == refresh_url
                 )):
                     page.evaluate("() => window.__releaseMutations.splice(0).forEach(resume => resume())")
 
@@ -483,9 +477,9 @@ class CaptureHealthBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
             back.click()
             expect(sidecar).to_be_hidden()
             open_card("websites")
-            expect(sidecar.locator('select[name="department"]')).to_be_visible()
+            expect(sidecar.locator('abos-dropdown:has(select[name="department"])').get_by_role("combobox")).to_be_visible()
             release()
-            expect(sidecar.locator("h2")).to_have_text("Websites")
+            expect(sidecar.get_by_role("heading", name="Websites", exact=True)).to_be_visible()
             expect(sidecar.locator('[name="GITHUB_TOKEN"]')).to_have_count(0)
             expect(page).to_have_url(url)
 
@@ -539,6 +533,7 @@ class CaptureHealthBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
                 "name": session.key, "value": session.value, "url": self.live_server_url,
             }])
             url = self.live_server_url + reverse("console:partner_integrations")
+            refresh_url = self.live_server_url + reverse("console:partner_integrations_refresh")
             page.goto(url)
             page.evaluate("""() => {
               const orig = window.fetch.bind(window);
@@ -606,7 +601,7 @@ class CaptureHealthBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
             arm_gap_release()
             with page.expect_response(lambda response: (
                 response.request.method == "GET" and response.request.headers.get("hx-request") == "true"
-                and response.url.split("?")[0] == url
+                and response.url.split("?")[0] == refresh_url
             )):
                 back.click()
             assert_gap_stayed_closed()

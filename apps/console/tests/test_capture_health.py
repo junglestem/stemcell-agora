@@ -14,7 +14,6 @@ from apps.commondata.capture_health import refresh_capture_stats
 from apps.commondata.collector.heartbeat import read_beat
 from apps.commondata.collector.pollers import github
 from apps.commondata.collector.stage import Record, stage_records
-from apps.commondata.services import system_beat_seconds
 from apps.core.services import utcnow
 from apps.moab.read_models.exposure import _schema_exposure
 from config.testkit import RealCommitTestCase, World
@@ -56,9 +55,7 @@ class CapturePageTests(ConsoleBase):
         self.assertNotIn("Totals from the latest staged snapshot.", body)
         self.assertEqual(self.olive_c.get("/health/collector-state/").status_code, 404)
         self.assertEqual(self.sid_c.get("/health/integration-health/").status_code, 404)
-        self.assertEqual(self.sid_c.post("/health/integration-health/", {
-            "action": "set_system_beat",
-        }).status_code, 404)
+        self.assertEqual(self.olive_c.post("/health/integration-health/").status_code, 405)
         self.assertEqual(self.sid_c.get("/health/collector-state/").status_code, 404)
 
     def test_integration_card_displays_only_the_friendly_name(self):
@@ -176,44 +173,6 @@ class CapturePageTests(ConsoleBase):
         catalog = self.olive_c.get(reverse("console:partner_integrations"))
         self.assertNotContains(catalog, 'aria-label="Compression |')
 
-    def test_beat_applies_through_htmx_without_save_buttons(self):
-        page = self.html(self.olive_c, "/health/integration-health/")
-        self.assertIn('id="system-beat-form"', page)
-        self.assertIn('hx-trigger="change, submit"', page)
-        self.assertIn('hx-sync="this:queue"', page)
-        self.assertNotIn("Save system beat", page)
-
-        stored = system_beat_seconds()
-        refused = self.olive_c.post("/health/integration-health/", {
-            "action": "set_system_beat", "system_beat_seconds": "0",
-        }, **HX)
-        self.assertEqual(refused.status_code, 200)
-        refused_body = refused.content.decode()
-        self.assertIn("whole number of seconds from 1 to 3600", refused_body)
-        self.assertIn(f'value="{stored}"', refused_body)
-        self.assertNotIn('value="0"', refused_body)
-        self.assertEqual(system_beat_seconds(), stored)
-        too_high = self.olive_c.post("/health/integration-health/", {
-            "action": "set_system_beat", "system_beat_seconds": "3601",
-        }, **HX)
-        self.assertEqual(too_high.status_code, 200)
-        self.assertEqual(system_beat_seconds(), stored)
-        live = self.olive_c.get("/health/integration-health/refresh/", **HX).content.decode()
-        self.assertIn('id="system-beat-seconds"', live)
-        self.assertIn(f'value="{stored}"', live)
-        self.assertNotIn("<form", live)
-
-        applied = self.olive_c.post("/health/integration-health/", {
-            "action": "set_system_beat", "system_beat_seconds": "90",
-        }, **HX)
-        self.assertEqual(applied.status_code, 200)
-        self.assertEqual(system_beat_seconds(), 90)
-        applied_body = applied.content.decode()
-        self.assertIn('value="90"', applied_body)
-        self.assertIn('id="health-refresh"', applied_body)
-        self.assertIn("every 90s", applied_body)
-        refreshed = self.olive_c.get("/health/integration-health/refresh/", **HX).content.decode()
-        self.assertIn('value="90"', refreshed)
 
 class SlowCaptureRefreshTests(RealCommitTestCase):
     def test_page_and_poll_serve_the_snapshot_during_a_slow_refresh(self):

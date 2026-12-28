@@ -11,7 +11,7 @@ from django.apps import apps
 from django.conf import settings
 from django.contrib.auth.decorators import login_required
 from django.db import transaction
-from django.http import Http404, HttpResponse, HttpResponseBadRequest, HttpResponseRedirect, JsonResponse
+from django.http import Http404, HttpResponse, HttpResponseRedirect, JsonResponse
 from django.shortcuts import redirect, render
 from django.urls import reverse
 from django.utils.http import url_has_allowed_host_and_scheme
@@ -37,7 +37,6 @@ from apps.commondata.services import (
     set_max_threads,
     set_run_order,
     set_system_beat,
-    system_beat,
     system_beat_seconds,
 )
 from apps.locations import services as locations
@@ -1055,74 +1054,16 @@ def _health_rows():
     return rows
 
 
-def _htmx(request):
-    return request.headers.get("HX-Request") == "true"
-
-
 @login_required
 @never_cache
-@require_http_methods(["GET", "POST"])
+@require_safe
 def integration_health(request):
     _health_operator(request)
-    can_set_beat = _is_tenant_owner(request) and open_tenant(request)
-    beat_error = ""
-    status = 200
-    htmx = _htmx(request)
-    action = request.POST.get("action")
-    if request.method == "POST" and action in {"set_max_threads", "set_run_order"}:
-        if not can_set_beat:
-            raise Http404("Not found.")
-        scheduler_error = ""
-        try:
-            if action == "set_max_threads":
-                set_max_threads(actor=request.user, tenant=request.tenant, value=request.POST.get("max_threads"))
-            else:
-                set_run_order(actor=request.user, tenant=request.tenant, keys=request.POST.getlist("run_order"))
-        except PartnerError as exc:
-            scheduler_error = str(exc)
-        if htmx:
-            return render(request, "console/_health_scheduler.html", {
-                **scheduler_settings(request.tenant), "scheduler_error": scheduler_error,
-            })
-        if not scheduler_error:
-            return redirect("console:integration_health")
-        status = 400
-    else:
-        scheduler_error = ""
-    if request.method == "POST" and action == "set_system_beat":
-        if not can_set_beat:
-            raise Http404("Not found.")
-        try:
-            set_system_beat(
-                actor=request.user, tenant=request.tenant, seconds=request.POST.get("system_beat_seconds"),
-            )
-        except PartnerError as exc:
-            beat_error = str(exc)
-            if not htmx:
-                status = 400
-        else:
-            if not htmx:
-                return redirect("console:integration_health")
-        if htmx:
-            # 200 so the swap runs: a refusal puts the stored beat back on this response
-            # and on the page's next refresh. The non-HTMX post still answers 400.
-            beat_rows = _health_rows()
-            return render(request, "console/_health_beat_apply.html", {
-                "rows": beat_rows, "totals": capture_totals(beat_rows), "poll": True, "can_set_beat": True,
-                "beat_error": beat_error, "beat_saved": not beat_error,
-                "beat_seconds": system_beat(), "refresh_beat": system_beat_seconds(),
-            })
-    elif request.method == "POST" and action not in {"set_max_threads", "set_run_order"}:
-        return HttpResponseBadRequest("Unknown action.")
     rows = _health_rows()
-    totals = capture_totals(rows)
     return render(request, "console/integration_health.html", {
-        "rows": rows, "totals": totals, "refresh_beat": system_beat_seconds(),
-        "note": CAPTURE_HEALTH_NOTE, "can_set_beat": can_set_beat, "beat_error": beat_error,
-        "scheduler_error": scheduler_error,
-        **(scheduler_settings(request.tenant) if can_set_beat else {}),
-        "beat_seconds": system_beat() if can_set_beat else None,
-    }, status=status)
+        "rows": rows, "totals": capture_totals(rows), "refresh_beat": system_beat_seconds(),
+        "note": CAPTURE_HEALTH_NOTE,
+    })
 
 
 @login_required
@@ -1131,11 +1072,9 @@ def integration_health(request):
 def integration_health_refresh(request):
     """Badges, figures, and the summary card. The page polls this; navigation stays on integration_health."""
     _health_operator(request)
-    can_set_beat = _is_tenant_owner(request)
     rows = _health_rows()
     return render(request, "console/_health_live.html", {
-        "rows": rows, "totals": capture_totals(rows), "poll": True, "can_set_beat": can_set_beat,
-        "beat_seconds": system_beat() if can_set_beat else None,
+        "rows": rows, "totals": capture_totals(rows), "poll": True,
     })
 
 
@@ -1171,7 +1110,6 @@ def _partner_owner(request):
 
 def _partner_rows(request):
     rows, _departments = partner_catalog(actor=request.user, node=request.root)
-    rows = sorted(rows, key=lambda row: row["name"].casefold())
     for row in rows:
         row["mark"] = integration_mark(row["key"])
     return rows
@@ -1179,16 +1117,53 @@ def _partner_rows(request):
 
 def _partner_card_context(request):
     rows = _partner_rows(request)
-    manual_pins = sum(row["cadence_mode"] == "manual" for row in rows)
-    return {"rows": rows, "manual_pins": manual_pins, "refresh_beat": system_beat_seconds()}
+    return {
+        "enabled_rows": [row for row in rows if row["enabled"]],
+        "disabled_rows": sorted(
+            (row for row in rows if not row["enabled"]), key=lambda row: row["name"].casefold(),
+        ),
+        "manual_pins": sum(row["cadence_mode"] == "manual" for row in rows),
+    }
 
 
 @login_required
 @never_cache
-@require_safe
+@vary_on_headers("HX-Request")
+@require_http_methods(["GET", "HEAD", "POST"])
 def partner_integrations(request):
     _partner_owner(request)
-    return render(request, "console/partner_integrations.html", _partner_card_context(request))
+    action = request.POST.get("action")
+    error = ""
+    if request.method == "POST":
+        try:
+            if action == "set_system_beat":
+                set_system_beat(
+                    actor=request.user, tenant=request.tenant, seconds=request.POST.get("system_beat_seconds"),
+                )
+            elif action == "set_max_threads":
+                set_max_threads(actor=request.user, tenant=request.tenant, value=request.POST.get("max_threads"))
+            elif action == "set_run_order":
+                set_run_order(actor=request.user, tenant=request.tenant, keys=request.POST.getlist("run_order"))
+            else:
+                raise Http404("Not found.")
+        except PartnerError as exc:
+            error = str(exc)
+        if is_htmx(request):
+            if action == "set_run_order":
+                return render(request, "console/partner_integration_cards.html", {
+                    **_partner_card_context(request), "order_error": error,
+                })
+            return render(request, "console/_collector_setting_result.html", {
+                "setting": action, "error": error, **scheduler_settings(),
+            })
+        if not error:
+            return redirect("console:partner_integrations")
+    return render(request, "console/partner_integrations.html", {
+        **_partner_card_context(request), **scheduler_settings(),
+        "beat_error": error if action == "set_system_beat" else "",
+        "threads_error": error if action == "set_max_threads" else "",
+        "order_error": error if action == "set_run_order" else "",
+    }, status=400 if error else 200)
 
 
 @login_required

@@ -73,7 +73,7 @@ class LiveRefreshTests(ConsoleBase):
         self.assertNotIn('name="system_beat_seconds"', detail)
         health = self.html(self.olive_c, "/health/integration-health/")
         self.assertIn("every 90s", health)
-        self.assertIn('name="system_beat_seconds"', health)
+        self.assertNotIn('name="system_beat_seconds"', health)
 
     def test_health_and_partner_polls_leave_the_forms(self):
         health_page = self.html(self.olive_c, "/health/integration-health/")
@@ -87,9 +87,7 @@ class LiveRefreshTests(ConsoleBase):
         self.assertIn('hx-swap-oob="innerHTML"', body)
         self.assertNotIn('name="capture_reason"', body)
         self.assertNotIn("<form", body)
-        self.assertIn('id="system-beat-seconds"', body)
-        self.assertIn(f'value="{system_beat_seconds()}"', body)
-        self.assertIn('hx-swap-oob="outerHTML"', body)
+        self.assertNotIn('id="system-beat-seconds"', body)
         detail = self.html(self.olive_c, "/configure/partner-integrations/github/")
         self.assertIn('hx-get="/configure/partner-integrations/github/status/"', detail)
         self.assertNotIn("refresh=status", detail)
@@ -140,7 +138,8 @@ class LiveRefreshTests(ConsoleBase):
         self.assertIn('document.addEventListener("htmx:oobAfterSwap"', shell)
         self.assertIn("event.detail.shouldSwap = false", shell)
         cards = self.html(self.olive_c, "/configure/partner-integrations/")
-        self.assertIn("[!this.contains(document.activeElement)]", cards)
+        self.assertIn("#partner-integration-cards :focus", cards)
+        self.assertIn("#partner-integration-cards .is-dragging", cards)
         self.assertIn('hx-get="/configure/partner-integrations/refresh/"', cards)
         self.assertNotIn('hx-get="/configure/partner-integrations/"', cards)
         self.assertIn('data-detail-refresh="/configure/partner-integrations/refresh/"', cards)
@@ -208,6 +207,7 @@ class InFlightPollTests(StaticLiveServerTestCase, RealCommitTestCase):
         session = self.client.cookies[settings.SESSION_COOKIE_NAME]
         surfaces = [
             ("/health/integration-health/", 3_000, None),
+            ("/configure/partner-integrations/", 3_000, None),
             ("/monitor/logs/application-logs/", 30_000, "Recorded while away"),
         ]
 
@@ -244,9 +244,9 @@ class InFlightPollTests(StaticLiveServerTestCase, RealCommitTestCase):
                     }""")
                     page.clock.run_for(3 * beat)
                     self.assertEqual(len(requests), 1)
-                    if not new_entry:
+                    if path == "/configure/partner-integrations/":
                         with page.expect_response(lambda response: response.request.method == "POST") as saved:
-                            page.locator("#system-beat-form").dispatch_event("submit")
+                            page.locator("form:has(#system-beat-seconds)").dispatch_event("submit")
                         self.assertEqual(saved.value.status, 200)
                     page.evaluate("""() => {
                         window.refreshHidden = true;
@@ -381,7 +381,7 @@ class InFlightPollTests(StaticLiveServerTestCase, RealCommitTestCase):
                 )
                 page.wait_for_function("() => !window.__pollFocus.isConnected")
                 self._open(page, "/configure/partner-integrations/")
-                cards = self._hold_poll(page, "/configure/partner-integrations", "#partner-integration-cards", "#enable-github")
+                cards = self._hold_poll(page, "/configure/partner-integrations", "#partner-integration-poll", "#enable-github")
                 self.assertFalse(cards["idless"])
                 self.assertFalse(cards["swapped"])
                 self.assertTrue(cards["connected"])

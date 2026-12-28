@@ -1,0 +1,26 @@
+{% load static %}
+  <article class="list-card capture-card partner-integration-card" id="{{ row.key }}"{% if row.enabled %} data-run-card @dragover="over" @drop="drop"{% endif %}>
+    {% if row.enabled %}
+    <input type="hidden" name="run_order" value="{{ row.key }}" form="collector-run-order-form">
+    {% endif %}
+    <header class="list-heading">
+      <h2>
+        {% if row.enabled %}
+        <span class="collector-run-handle" draggable="true" @dragstart="start" @dragend="clear" title="Drag to reorder" aria-label="Drag to reorder {{ row.name }}">⠿</span>
+        {% endif %}
+        <a href="{% url 'console:partner_integration_detail' row.key %}" id="edit-{{ row.key }}" data-shell-detail>
+          <img src="{% static row.mark.icon %}" alt="" width="24" height="24"{% if row.mark.on_dark %} class="on-dark"{% endif %}>
+          {{ row.name }}
+        </a>
+      </h2>
+      <div class="capture-card-actions">
+        {% include "core/labeled_value_badge.html" with badge=row.list_badge model=row.model only %}
+        <form method="{% if row.enabled %}post{% else %}get{% endif %}" action="{% url 'console:partner_integration_detail' row.key %}"{% if not row.enabled %} data-shell-detail{% endif %}>
+          {% if row.enabled %}{% csrf_token %}<input type="hidden" name="action" value="disable">{% endif %}
+          {% with switch_id="enable-"|add:row.key %}
+            {% include "core/switch.html" with id=switch_id label="Enabled" checked=row.enabled type="submit" only %}
+          {% endwith %}
+        </form>
+      </div>
+    </header>
+  </article>

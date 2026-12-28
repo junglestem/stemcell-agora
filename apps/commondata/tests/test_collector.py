@@ -422,9 +422,9 @@ class SchedulerTests(TestCase):
 
         registry = {"github": SimpleNamespace(poll=poll("github")), "proxmox": SimpleNamespace(poll=poll("proxmox"))}
         dispatch_due(connection, now=self.now, environ={}, registry=registry)
-        # Proxmox has no deadline, so this wake stores the beat and runs that cut
-        # before the manual pin. Each row then keeps its own cadence.
-        self.assertEqual(seen, ["proxmox", "github"])
+        # The manual pin and Proxmox's first automatic read share this mark.
+        # They launch in run order and keep their own cadence afterward.
+        self.assertEqual(seen, ["github", "proxmox"])
         seen.clear()
         dispatch_due(connection, now=self.now + timedelta(seconds=60), environ={}, registry=registry)
         self.assertEqual(seen, ["github"])

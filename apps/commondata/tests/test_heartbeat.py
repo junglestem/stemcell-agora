@@ -820,6 +820,7 @@ class HeartbeatSchedulerTests(TestCase):
         self.assertEqual(checks, [True, True, True])
         start, finish = self._run("websites")
         self.assertEqual(start, cut)
+        self.assertEqual(self._staged("websites"), 5)
         self.assertGreaterEqual(self._run("proxmox")[0], cut + timedelta(seconds=301))
         self.assertLessEqual(finish, self._run("github")[1])
 

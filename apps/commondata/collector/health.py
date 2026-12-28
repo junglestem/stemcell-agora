@@ -11,7 +11,7 @@ Partial and Broken are written to the business-events panel through
 ``apps.notifications.services``. The row is cleared, not deleted, when coverage
 earns Connected again or the integration is disabled. Committed marks keep their scheduled ``due_at``.
 """
-from datetime import timedelta
+from datetime import datetime, timedelta, timezone
 
 # Not the beat. Partial coverage is retried after one minute, or sooner when the
 # row's own cadence is shorter. That early due is not snapped onto the beat.
@@ -33,16 +33,21 @@ def reconcile_integration_health(connection, now, *, running=()):
             SELECT i.integration_key, i.enabled, i.org_node_id::text, n.tenant_id::text,
                    i.cadence_seconds, (s.integration_key IS NOT NULL),
                    s.due_at, COALESCE(s.partial_retries, 0), s.cadence_anchor,
-                   COALESCE(s.last_error_class, '')
+                   COALESCE(s.last_error_class, ''), s.backoff_until
             FROM public.collector_integration AS i
             JOIN public.tenancy_orgnode AS n ON n.id = i.org_node_id
             LEFT JOIN public.collector_state AS s ON s.integration_key = i.integration_key
         """)
         stored = cursor.fetchall()
-        for key, is_enabled, node_id, tenant_id, cadence, has_state, due_at, retries, anchor, error_class in stored:
+        for key, is_enabled, node_id, tenant_id, cadence, has_state, due_at, retries, anchor, error_class, backoff_until in stored:
             retries = int(retries or 0)
             if not is_enabled:
                 status, detail = None, []
+                new_retries, new_due = retries, None
+            elif _backoff_pending(backoff_until, now):
+                # Waiting out our own backoff is not another failure, and it is not
+                # pulled forward by the partial-coverage retry.
+                status, detail = "Backing off", ["Backing off until the next attempt"]
                 new_retries, new_due = retries, None
             elif key not in coverage:
                 continue
@@ -72,6 +77,18 @@ def clear_settled_retry(cursor, key, now):
         cursor.execute("""
             UPDATE public.collector_state SET partial_retries = 0 WHERE integration_key = %s
         """, (key,))
+
+
+def _backoff_pending(moment, now):
+    if moment is None:
+        return False
+    if not isinstance(moment, datetime):
+        return False
+    if moment.tzinfo is None:
+        moment = moment.replace(tzinfo=timezone.utc)
+    if now.tzinfo is None:
+        now = now.replace(tzinfo=timezone.utc)
+    return moment > now
 
 
 def _retry_update(status, retries, due_at, cadence_managed, cadence, now):

@@ -5,10 +5,12 @@ row after credential resolution. Ordinary marks have a five-second window.
 The invocation guard also enforces any server floor. Manual pins and coverage
 retries use their own deadlines.
 
-A settled poll keeps its cadence. A 429 is recorded once and the next due is
-that cadence's next beat. A sweep continuation still waits out its resume hint
-on the beat. Each poll records its real start and finish, and stages data only
-in its configured intake scope.
+A settled poll keeps its cadence. With failure backoff on, a failure waits
+cadence, then twice that, up to one day, and a Retry-After is the floor.
+Backoff off keeps the next beat. A sweep continuation still waits out its
+resume hint on the beat. Each poll records its real start and finish, and
+stages data only in its configured intake scope. A spent request budget stages
+what was already read and is not a failure.
 """
 import inspect
 import json
@@ -24,10 +26,11 @@ from django.db import OperationalError, connections, transaction
 from psycopg.types.json import Jsonb
 
 from apps.commondata.collector import vault
-from apps.commondata.collector.errors import NotConfigured, PollError
+from apps.commondata.collector.budget import collecting_records, get_gate
+from apps.commondata.collector.errors import BudgetExhausted, NotConfigured, PollError
 from apps.commondata.collector.health import clear_settled_retry, reconcile_integration_health
 from apps.commondata.collector.heartbeat import (
-    DEFAULT_BEAT, TOLERANCE, ask, effective_cadence, floor_due, nearest_beat, next_auto_due,
+    DEFAULT_BEAT, MAX_SECONDS, TOLERANCE, ask, effective_cadence, floor_due, nearest_beat, next_auto_due,
     read_beat, read_max_threads, snap_down, snap_up,
 )
 from apps.commondata.collector.http import Http
@@ -53,7 +56,8 @@ LOAD = """
            s.due_at, s.cursor, s.consecutive_failures,
            i.cadence_mode, i.aligned_beat_seconds,
            coalesce(s.partial_retries, 0), i.xmin::text,
-           s.last_fire_mark, s.integration_key IS NOT NULL
+           s.last_fire_mark, s.integration_key IS NOT NULL,
+           i.request_budget, i.failure_backoff
     FROM public.collector_integration i
     LEFT JOIN public.collector_state s ON s.integration_key = i.integration_key
 """
@@ -130,16 +134,18 @@ def _reload_clock(cursor, row):
     """
     cursor.execute(
         """
-        SELECT COALESCE(i.cadence_mode, 'auto'), i.cadence_seconds, i.aligned_beat_seconds
+        SELECT COALESCE(i.cadence_mode, 'auto'), i.cadence_seconds, i.aligned_beat_seconds,
+               i.failure_backoff
         FROM public.collector_integration i
         WHERE i.integration_key = %s
         """,
         (row["key"],),
     )
-    mode, cadence, aligned = cursor.fetchone()
+    mode, cadence, aligned, failure_backoff = cursor.fetchone()
     row["cadence_mode"] = mode
     row["cadence"] = int(cadence)
     row["aligned_beat"] = int(aligned)
+    row["failure_backoff"] = bool(failure_backoff)
     row["beat"] = read_beat(cursor)
 
 
@@ -189,6 +195,7 @@ def rebase_ordinary_deadlines(cursor, *, only_key=None, moment=None):
         FROM public.collector_integration i
         JOIN public.collector_state s ON s.integration_key = i.integration_key
         WHERE s.due_at IS NOT NULL
+          AND s.backoff_until IS NULL
           AND (%s::text IS NULL OR i.integration_key = %s)
     """, (only_key, only_key))
     rows = cursor.fetchall()
@@ -239,6 +246,7 @@ def defer_missed_auto(connection, moment, only_keys=None):
               AND coalesce(i.cadence_mode, 'auto') <> 'manual'
               AND s.due_at IS NOT NULL
               AND s.due_at < %s
+              AND s.backoff_until IS NULL
               AND coalesce(s.partial_retries, 0) = 0
         """, (moment,))
         deadlines = cursor.fetchall()
@@ -265,7 +273,7 @@ def defer_missed_auto(connection, moment, only_keys=None):
                 nxt = snap_up(moment, beat)
                 cursor.execute("""
                     SELECT coalesce(i.cadence_mode, 'auto'), i.enabled, s.due_at,
-                           coalesce(s.partial_retries, 0)
+                           coalesce(s.partial_retries, 0), s.backoff_until
                     FROM public.collector_integration i
                     JOIN public.collector_state s ON s.integration_key = i.integration_key
                     WHERE i.integration_key = %s
@@ -273,8 +281,8 @@ def defer_missed_auto(connection, moment, only_keys=None):
                 row = cursor.fetchone()
                 if row is None:
                     continue
-                mode, enabled, due, partials = row
-                if not enabled or mode == "manual" or partials or due is None:
+                mode, enabled, due, partials, backoff_until = row
+                if not enabled or mode == "manual" or partials or due is None or backoff_until is not None:
                     continue
                 due = _as_utc(due).replace(microsecond=0)
                 if (moment - due).total_seconds() <= TOLERANCE or snap_down(due, beat) != due:
@@ -305,14 +313,15 @@ def normalize_legacy_deadlines(connection, moment=None):
         beat = read_beat(cursor)
         cursor.execute("""
             SELECT i.integration_key, coalesce(i.cadence_mode, 'auto'),
-                   s.due_at, s.cadence_anchor, coalesce(s.partial_retries, 0)
+                   s.due_at, s.cadence_anchor, coalesce(s.partial_retries, 0),
+                   s.backoff_until
             FROM public.collector_integration i
             JOIN public.collector_state s ON s.integration_key = i.integration_key
             WHERE s.due_at IS NOT NULL
         """)
         pending = cursor.fetchall()
-    for key, mode, due, anchor, partials in pending:
-        if mode == "manual" or due is None:
+    for key, mode, due, anchor, partials, backoff_until in pending:
+        if mode == "manual" or due is None or backoff_until is not None:
             continue
         target = _normalized_due(_as_utc(due), beat, anchor, partials)
         if target is None or target == _as_utc(due):
@@ -324,7 +333,8 @@ def normalize_legacy_deadlines(connection, moment=None):
                 beat = read_beat(cursor)
                 cursor.execute("""
                     SELECT coalesce(i.cadence_mode, 'auto'), s.due_at,
-                           s.cadence_anchor, coalesce(s.partial_retries, 0)
+                           s.cadence_anchor, coalesce(s.partial_retries, 0),
+                           s.backoff_until
                     FROM public.collector_integration i
                     JOIN public.collector_state s ON s.integration_key = i.integration_key
                     WHERE i.integration_key = %s
@@ -332,8 +342,8 @@ def normalize_legacy_deadlines(connection, moment=None):
                 row = cursor.fetchone()
                 if row is None:
                     continue
-                mode, due, anchor, partials = row
-                if mode == "manual" or due is None:
+                mode, due, anchor, partials, backoff_until = row
+                if mode == "manual" or due is None or backoff_until is not None:
                     continue
                 due = _as_utc(due)
                 target = _normalized_due(due, beat, anchor, partials)
@@ -528,6 +538,8 @@ def _integration(raw):
         "revision": raw[17],
         "last_fire_mark": raw[18],
         "has_state": raw[19],
+        "request_budget": int(raw[20] or 60),
+        "failure_backoff": bool(raw[21]),
         "secrets": [],
     }
 
@@ -953,6 +965,15 @@ def _claim_entry(ctx, mark):
                 ctx["started"] = moment
                 if row["due_at"] is None and _on_auto_mark(row, mark):
                     row["due_at"] = mark
+                if (current.get("cadence_mode") or "auto") == "manual":
+                    # A manual poll drops the stretched wait. Settlement writes the next due.
+                    cursor.execute(
+                        """
+                        UPDATE public.collector_state SET backoff_until = NULL
+                        WHERE integration_key = %s AND backoff_until IS NOT NULL
+                        """,
+                        (key,),
+                    )
                 return "ran"
             transaction.set_rollback(True, using=connection.alias)
     except OperationalError as exc:
@@ -966,11 +987,21 @@ def _claim_entry(ctx, mark):
 
 
 def _run_entry(ctx, invoke):
+    row = ctx["row"]
+    gate = get_gate()
+    token = gate.bind(row["key"], row.get("request_budget"))
     try:
-        outcome = invoke()
-    except Exception as exc:
-        return None, exc, _closed(ctx["started"], ctx["wall"])
-    return outcome, None, _closed(ctx["started"], ctx["wall"])
+        with collecting_records() as built:
+            try:
+                outcome = invoke()
+            except BudgetExhausted:
+                outcome = Outcome(list(built), budget_limited=True)
+                return outcome, None, _closed(ctx["started"], ctx["wall"])
+            except Exception as exc:
+                return None, exc, _closed(ctx["started"], ctx["wall"])
+        return outcome, None, _closed(ctx["started"], ctx["wall"])
+    finally:
+        gate.unbind(token)
 
 
 @contextmanager
@@ -1084,6 +1115,9 @@ def _close_poll(ctx, outcome, exc, finished):
     if isinstance(exc, PollError):
         _fail(connection, row, run_id, now, exc, log, completed=completed, finished=finished, wall=wall)
         return
+    if isinstance(exc, BudgetExhausted):
+        exc = None
+        outcome = Outcome(budget_limited=True)
     if exc is not None:
         _fail(connection, row, run_id, now, PollError(type(exc).__name__), log, completed=completed,
               finished=finished, wall=wall)
@@ -1092,7 +1126,8 @@ def _close_poll(ctx, outcome, exc, finished):
         outcome = Outcome(outcome)
     # Configured credentials and tokens issued during the poll share one guard.
     row["secrets"] = _secrets(ctx["credentials"], outcome.secrets)
-    failed = bool(outcome.failed)
+    budget_limited = bool(getattr(outcome, "budget_limited", False))
+    failed = bool(outcome.failed) and not budget_limited
     error_class = outcome.error_class if failed else None
     try:
         with transaction.atomic(using=connection.alias):
@@ -1102,10 +1137,11 @@ def _close_poll(ctx, outcome, exc, finished):
                 prune_datasets = getattr(outcome, "prune_datasets", ())
                 # An empty enumeration still carries a cutoff. Staging has to run
                 # so sources that were not probed can age out of their endpoints.
+                # A budget stop keeps what it read and does not retire the rest.
                 if outcome.records or complete_datasets or (prune_before is not None and prune_datasets):
                     staged = stage_records(
                         cursor, row, outcome.records, now,
-                        complete=(not failed and not getattr(outcome, "partial", False)
+                        complete=(not failed and not budget_limited and not getattr(outcome, "partial", False)
                                   and getattr(outcome, "resume_after", None) is None),
                         complete_datasets=complete_datasets,
                         present_sources=getattr(outcome, "present_sources", None),
@@ -1165,8 +1201,9 @@ def _close_poll(ctx, outcome, exc, finished):
                     store_error=True,
                     # Failed polls still append history. Only a settled run records what it staged.
                     staged_observations=staged if not failed and isinstance(staged, int) else None,
-                    resume_after=None if failed else getattr(outcome, "resume_after", None),
+                    resume_after=None if failed or budget_limited else getattr(outcome, "resume_after", None),
                     rate_limit=getattr(outcome, "rate_limit", None),
+                    budget_limited=budget_limited,
                     completed=completed,
                     finished=finished,
                     wall=wall,
@@ -1201,6 +1238,7 @@ def _fail(connection, row, run_id, now, exc, log, *, completed=None, finished=No
                 failures=row["failures"] + 1, success_at=None, store_success=False,
                 cursor_value=None, store_cursor=False, store_error=True,
                 rate_limit=getattr(exc, "rate_limit", None),
+                retry_after=getattr(exc, "retry_after", None),
                 completed=completed, finished=finished, wall=wall,
             )
     if log:
@@ -1215,7 +1253,7 @@ def _finish(connection, row, run_id, now, *, completed=None, finished=None, wall
             )
 
 
-def _finish_cursor(cursor, row, run_id, now, *, outcome, error_class, failures, success_at, store_success, cursor_value, store_cursor, store_error, staged_observations=None, resume_after=None, rate_limit=None, completed=None, finished=None, wall=None, log=None):
+def _finish_cursor(cursor, row, run_id, now, *, outcome, error_class, failures, success_at, store_success, cursor_value, store_cursor, store_error, staged_observations=None, resume_after=None, rate_limit=None, budget_limited=False, retry_after=None, completed=None, finished=None, wall=None, log=None):
     # Row lock first, then the clock lock: the sidecar holds the integration row
     # before it rebases. The reload replaces the clock this poll started with.
     _lock_row(cursor, row["key"])
@@ -1228,15 +1266,32 @@ def _finish_cursor(cursor, row, run_id, now, *, outcome, error_class, failures, 
         row.get("cadence_mode") or "auto", row["cadence"], row.get("aligned_beat"), beat,
     )
     manual = (row.get("cadence_mode") or "auto") == "manual"
-    if paced_continuation:
+    ordinary = _manual_due(row.get("due_at"), now, cadence) if manual else next_auto_due(now, cadence, beat)
+    backoff_until = None
+    if budget_limited:
+        # Our own cap. The next cycle is the ordinary cadence, not an early retry
+        # and not a failure streak.
+        due = ordinary
+        cadence_anchor = None
+    elif paced_continuation:
         due = floor_due(_recorded_at(now, completed), cadence, math.ceil(resume_after), beat)
         # The sweep resumes on the beat. The ordinary cadence resumes after that poll.
         cadence_anchor = None
+    elif failures and row.get("failure_backoff"):
+        anchor = _backoff_anchor(now, completed)
+        policy = anchor + timedelta(seconds=_backoff_seconds(cadence, failures, retry_after))
+        cadence_anchor = now
+        # A wait that is only the next cadence stays on that cadence. A longer
+        # wait, including a Retry-After floor, is backoff and is left off the grid.
+        if policy > ordinary:
+            due = policy
+            backoff_until = policy
+        else:
+            due = ordinary
     else:
         cadence_anchor = now
         # A late wake keeps a manual pin's phase. Counting from the wake would stretch a 90s pin.
-        # A 429 takes this same next beat. It does not start a second clock.
-        due = _manual_due(row.get("due_at"), now, cadence) if manual else next_auto_due(now, cadence, beat)
+        due = ordinary
     stored_limit, store_rate = _stored_rate_limit(rate_limit, secrets)
     if error_class:
         error_class = guard_text(error_class, secrets) or "redacted"
@@ -1252,8 +1307,8 @@ def _finish_cursor(cursor, row, run_id, now, *, outcome, error_class, failures, 
         INSERT INTO public.collector_state
             (integration_key, due_at, cursor, last_success_at, consecutive_failures, last_error_class,
              throttle_streak, resolved_credential_names, rate_limit, paced_continuation,
-             cadence_anchor)
-        VALUES (%s, %s, %s, %s, %s, %s, 0, %s, %s, %s, %s)
+             cadence_anchor, backoff_until)
+        VALUES (%s, %s, %s, %s, %s, %s, 0, %s, %s, %s, %s, %s)
         ON CONFLICT (integration_key) DO UPDATE SET
             due_at = EXCLUDED.due_at,
             cursor = CASE WHEN %s THEN EXCLUDED.cursor ELSE collector_state.cursor END,
@@ -1263,6 +1318,7 @@ def _finish_cursor(cursor, row, run_id, now, *, outcome, error_class, failures, 
             throttle_streak = 0,
             paced_continuation = EXCLUDED.paced_continuation,
             cadence_anchor = EXCLUDED.cadence_anchor,
+            backoff_until = EXCLUDED.backoff_until,
             partial_retries = CASE WHEN EXCLUDED.cadence_anchor IS NULL THEN 0 ELSE collector_state.partial_retries END,
             resolved_credential_names = COALESCE(EXCLUDED.resolved_credential_names, collector_state.resolved_credential_names),
             rate_limit = CASE WHEN %s THEN EXCLUDED.rate_limit ELSE collector_state.rate_limit END
@@ -1270,7 +1326,8 @@ def _finish_cursor(cursor, row, run_id, now, *, outcome, error_class, failures, 
     """, (
         row["key"], due, Jsonb(cursor_value) if cursor_value is not None else None, success_at, failures, error_class,
         row.get("resolved_credential_names"), Jsonb(stored_limit) if store_rate else None,
-        paced_continuation, cadence_anchor, store_cursor, store_success, store_error, store_rate,
+        paced_continuation, cadence_anchor, backoff_until,
+        store_cursor, store_success, store_error, store_rate,
     ))
     retries = cursor.fetchone()[0]
     if outcome == "settled" and retries:
@@ -1284,6 +1341,66 @@ def _finish_cursor(cursor, row, run_id, now, *, outcome, error_class, failures, 
     # The run's finished_at is the return. The schedule takes effect at this write,
     # after the row lock and the clock lock, not at the return captured above.
     _record_schedule(cursor, [row["key"]], _schedule_in_effect(now, wall, completed))
+
+
+def clear_active_backoff(cursor, key, *, moment=None):
+    """Drop a stretched wait. The failure count stays. The next due is ordinary cadence."""
+    moment = _as_utc(moment or datetime.now(timezone.utc))
+    cursor.execute("""
+        SELECT s.backoff_until, coalesce(i.cadence_mode, 'auto'), i.cadence_seconds, i.aligned_beat_seconds
+        FROM public.collector_integration i
+        LEFT JOIN public.collector_state s ON s.integration_key = i.integration_key
+        WHERE i.integration_key = %s
+    """, (key,))
+    found = cursor.fetchone()
+    if found is None or found[0] is None:
+        return
+    _mode, cadence, aligned = found[1], found[2], found[3]
+    beat = read_beat(cursor)
+    seconds = effective_cadence(_mode, cadence, aligned, beat)
+    if _mode == "manual":
+        due = moment + timedelta(seconds=int(seconds))
+    else:
+        due = next_auto_due(moment, seconds, beat)
+    cursor.execute("""
+        UPDATE public.collector_state
+        SET backoff_until = NULL, due_at = %s
+        WHERE integration_key = %s AND backoff_until IS NOT NULL
+    """, (due, key))
+
+
+def _backoff_anchor(now, completed):
+    """When the backoff wait starts. A missing finish clock stays on the poll's ``now``."""
+    if completed is None:
+        return _as_utc(now)
+    moment = completed()
+    if not isinstance(moment, datetime):
+        return _as_utc(now)
+    if moment.tzinfo is None:
+        moment = moment.replace(tzinfo=timezone.utc)
+    else:
+        moment = moment.astimezone(timezone.utc)
+    started = _as_utc(now)
+    return moment if moment >= started else started
+
+
+def _backoff_seconds(cadence, failures, retry_after):
+    """The wait after this failure. Doubling stops at one day. Retry-After is a floor."""
+    interval = max(int(cadence), 1)
+    for _step in range(max(int(failures) - 1, 0)):
+        if interval >= MAX_SECONDS:
+            interval = MAX_SECONDS
+            break
+        interval = min(interval * 2, MAX_SECONDS)
+    floor = 0
+    if retry_after is not None and not isinstance(retry_after, bool):
+        try:
+            hint = float(retry_after)
+        except (TypeError, ValueError):
+            hint = 0
+        if math.isfinite(hint) and hint > 0:
+            floor = math.ceil(hint)
+    return max(interval, floor)
 
 
 def _manual_due(previous, anchor, cadence):

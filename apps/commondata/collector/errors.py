@@ -18,7 +18,17 @@ class PollError(Exception):
         self.rate_limit = rate_limit
 
 
+class BudgetExhausted(Exception):
+    """The integration spent its own request budget. This is not an upstream failure."""
+
+    def __init__(self, integration):
+        super().__init__(integration)
+        self.integration = integration
+
+
 def propagate_throttle(exc):
     """A credential-wide throttle has to reach the scheduler. Per-record isolation must not swallow it."""
+    if isinstance(exc, BudgetExhausted):
+        raise exc
     if getattr(exc, "retry_after", None) is not None:
         raise exc

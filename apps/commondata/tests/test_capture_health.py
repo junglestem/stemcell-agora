@@ -656,6 +656,10 @@ class CaptureSignalTests(TestCase):
         self._wake(start + timedelta(seconds=60))
         self.assertEqual(self._skipped("square"), (0, start))
 
+        with connection.cursor() as cursor:
+            cursor.execute(
+                "UPDATE collector_integration SET failure_backoff = false WHERE integration_key = 'square'",
+            )
         clock = ElapsedClock(began, source=lambda: 0.0)
 
         def poll(credentials, settings, **kwargs):
@@ -712,6 +716,10 @@ class CaptureSignalTests(TestCase):
         self._wake(start + timedelta(seconds=60))
         self.assertEqual(self._skipped("square"), (0, start))
 
+        with connection.cursor() as cursor:
+            cursor.execute(
+                "UPDATE collector_integration SET failure_backoff = false WHERE integration_key = 'square'",
+            )
         clock = ElapsedClock(began, source=lambda: 0.0)
         state = {"settle": False}
         real_lock = collector_schedule._clock_lock

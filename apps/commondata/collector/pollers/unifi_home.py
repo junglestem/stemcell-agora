@@ -19,7 +19,7 @@ for the deployment's view-only login. A failure of one dataset does not drop the
 reads from that cycle. Session cookies are kept for the persistence guard and are not
 staged.
 """
-from apps.commondata.collector.errors import NotConfigured, PollError, propagate_throttle
+from apps.commondata.collector.errors import BudgetExhausted, NotConfigured, PollError, propagate_throttle
 from apps.commondata.collector.http import status_error
 from apps.commondata.collector.scope import scope_allows
 from apps.commondata.collector.stage import Outcome, Record, empty_dataset
@@ -256,7 +256,7 @@ def _classic(http, root, username, password, verify):
     finally:
         try:
             http.request("POST", root + LOGOUT_PATH, cookies=cookies, verify=verify, timeout=(5, 10))
-        except PollError:
+        except (PollError, BudgetExhausted):
             pass
 
 

@@ -40,6 +40,8 @@
       <label>{{ label }} <input name="{{ name }}" placeholder="YYYY-MM-DDThh:mm:ssZ" required></label>
     {% endfor %}
   </form>
+  {% include "console/_request_budget_form.html" %}
+  {% include "console/_failure_backoff_form.html" with error="" %}
   {% for name, label in row.qbo_tokens %}
     <section class="list-card">
       <h3><span class="list-sort">{% include "core/icon.html" with icon="lock" only %}</span> {{ label }}</h3>

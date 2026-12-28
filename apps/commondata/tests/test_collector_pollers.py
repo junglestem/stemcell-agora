@@ -1199,6 +1199,38 @@ class QuickBooksTests(SimpleTestCase):
             },
         })
 
+    def test_the_integration_window_stops_the_sweep_and_the_next_poll_continues(self):
+        """The per-integration budget is the same yield as this poller's own cap."""
+        from apps.commondata.collector.budget import RequestBudget
+
+        def handler(method, url, kwargs):
+            query = kwargs["params"].get("query")
+            entity = qbo_query_entity(query)
+            return 200, {"QueryResponse": {entity: [{"Id": entity}]}}, None
+
+        def limited(cursor=None):
+            gate = RequestBudget(host_interval=0, resolver=lambda host: ["192.0.2.10"])
+            token = gate.bind("quickbooks", 2)
+            try:
+                return self._poll(handler, cursor=cursor)
+            finally:
+                gate.unbind(token)
+
+        first, _paused = limited()
+        self.assertFalse(first.failed)
+        self.assertTrue(first.partial)
+        self.assertEqual(
+            [record.dataset for record in first.records],
+            ["recurringtransaction", "customer"],
+        )
+        self.assertEqual(first.cursor, {"index": 2, "start": 1, "sweep": {"customer": ["Customer"]}})
+        second, _paused = limited(first.cursor)
+        self.assertEqual(
+            [record.dataset for record in second.records],
+            ["customertype", "employee"],
+        )
+        self.assertEqual(second.cursor["index"], 4)
+
     def test_the_wall_clock_budget_yields_and_the_next_poll_continues(self):
         calls = []
 

@@ -343,7 +343,8 @@ class QuickBooksRotationTests(TestCase):
                      "--integration-settings", '{"QBO_REALM_ID":"1234"}', stdout=StringIO())
         with connection.cursor() as cursor:
             cursor.execute("""
-                UPDATE collector_integration SET enabled = true, credential_env = ARRAY['QBO_ACCESS_TOKEN']
+                UPDATE collector_integration
+                SET enabled = true, credential_env = ARRAY['QBO_ACCESS_TOKEN'], request_budget = 1000000
                 WHERE integration_key = 'quickbooks'
             """)
         start = datetime(2026, 12, 16, 12, 0, tzinfo=timezone.utc)
@@ -595,6 +596,10 @@ class SchedulerTests(TestCase):
         call_command("seed_collector_config", "--org-node-id", str(World().north.pk))
         self.now = datetime(2026, 12, 16, 12, 0, tzinfo=timezone.utc)
         with connection.cursor() as cursor:
+            # A full Square, UniFi, or QuickBooks sweep is more than the default
+            # 60 requests. These tests stage a finished capture. The cap itself
+            # is test_rate_controls.
+            cursor.execute("UPDATE collector_integration SET request_budget = 1000000")
             cursor.execute("""
                 UPDATE collector_integration SET enabled = true
                 WHERE integration_key IN ('proxmox', 'plaid', 'square', 'github')
@@ -788,7 +793,7 @@ class SchedulerTests(TestCase):
             self.assertEqual(error, "HTTP_429")
             self.assertEqual(failures, 1)
             self.assertIsNone(success)
-            self.assertEqual(due, self.now + timedelta(seconds=300))
+            self.assertEqual(due, self.now + timedelta(seconds=900))
             cycle(
                 connection, now=due - timedelta(seconds=6), environ={}, registry=registry,
                 transport=transport, completed=lambda: self.now,
@@ -799,7 +804,7 @@ class SchedulerTests(TestCase):
                 self.assertEqual(cursor.fetchone()[0], 1)
 
     def test_a_429_with_rate_limit_reset_waits_until_that_reset(self):
-        """The reset is stored. The next due time is the next beat."""
+        """The reset is stored. The next due is that reset, and it is not snapped onto a later beat."""
         self._only("godaddy")
 
         def transport(method, url, **kwargs):
@@ -818,7 +823,7 @@ class SchedulerTests(TestCase):
             self.assertEqual(error, "HTTP_429")
             self.assertEqual(failures, 1)
             self.assertIsNone(success)
-            self.assertEqual(due, self.now + timedelta(seconds=300))
+            self.assertEqual(due, self.now + timedelta(seconds=1399))
             cycle(
                 connection, now=due - timedelta(seconds=6),
                 environ={"GODADDY_API_KEY": "key", "GODADDY_API_SECRET": "secret"},
@@ -889,13 +894,58 @@ class SchedulerTests(TestCase):
             ))
             self.assertEqual(self._state("proxmox")[0], due)
 
-    def test_an_existing_failure_count_does_not_stretch_the_first_throttle(self):
-        """The jungleSTEM GoDaddy row already has 797 cadence retries of HTTP 429.
-
-        A 429 waits one beat. The old failure count stays and does not stretch the wait.
-        """
+    def test_an_existing_failure_count_caps_the_backoff_at_one_day(self):
+        """A long failure streak stretches to the 24 hour cap and does not poll again while it waits."""
         self._only("proxmox")
         with connection.cursor() as cursor:
+            cursor.execute("""
+                INSERT INTO collector_state
+                    (integration_key, due_at, consecutive_failures, last_error_class)
+                VALUES ('proxmox', %s, 797, 'HTTP_429')
+            """, (self.now - timedelta(seconds=300),))
+
+        def poll(credentials, settings, **kwargs):
+            kwargs["http"].request("GET", "https://api.example.test/v1/domains")
+
+        def transport(method, url, **kwargs):
+            return Response(429, b"", {"Retry-After": "1399"})
+
+        registry = {"proxmox": SimpleNamespace(poll=poll)}
+        moment = self.now
+        with patch.object(socket.socket, "connect", side_effect=AssertionError("unexpected dial-out")):
+            cycle(connection, now=moment, environ={}, registry=registry, transport=transport, completed=lambda: moment)
+            due, failures, _, error = self._state("proxmox")
+            self.assertEqual(error, "HTTP_429")
+            self.assertEqual(failures, 798)
+            self.assertEqual(due, moment + timedelta(seconds=86400))
+            with connection.cursor() as cursor:
+                cursor.execute("SELECT backoff_until FROM collector_state WHERE integration_key = 'proxmox'")
+                self.assertEqual(cursor.fetchone()[0], due)
+            cycle(
+                connection, now=due - timedelta(seconds=6), environ={}, registry=registry,
+                transport=transport, completed=lambda: moment,
+            )
+            self.assertEqual(self._state("proxmox")[:2], (due, 798))
+            with connection.cursor() as cursor:
+                cursor.execute("SELECT count(*) FROM collector_run WHERE integration_key = 'proxmox'")
+                self.assertEqual(cursor.fetchone()[0], 1)
+            cycle(connection, now=due, environ={}, registry=registry, transport=transport, completed=lambda: due)
+            later, failures, _, _ = self._state("proxmox")
+        self.assertEqual(failures, 799)
+        self.assertEqual(later, due + timedelta(seconds=86400))
+        with connection.cursor() as cursor:
+            cursor.execute(
+                "SELECT cadence_seconds, throttle_streak FROM collector_integration i "
+                "JOIN collector_state s ON s.integration_key = i.integration_key "
+                "WHERE i.integration_key = 'proxmox'"
+            )
+            self.assertEqual(cursor.fetchone(), (300, 0))
+
+    def test_backoff_off_keeps_a_long_failure_streak_on_the_cadence(self):
+        """Backoff off retries a 429 at the cadence. The old failure count does not stretch the wait."""
+        self._only("proxmox")
+        with connection.cursor() as cursor:
+            cursor.execute("UPDATE collector_integration SET failure_backoff = false WHERE integration_key = 'proxmox'")
             cursor.execute("""
                 INSERT INTO collector_state
                     (integration_key, due_at, consecutive_failures, last_error_class)
@@ -932,17 +982,12 @@ class SchedulerTests(TestCase):
                 waits.append(int((due - moment).total_seconds()))
         self.assertEqual(waits, [300, 300])
         self.assertEqual(failures, 800)
-        with connection.cursor() as cursor:
-            cursor.execute(
-                "SELECT cadence_seconds, throttle_streak FROM collector_integration i "
-                "JOIN collector_state s ON s.integration_key = i.integration_key "
-                "WHERE i.integration_key = 'proxmox'"
-            )
-            self.assertEqual(cursor.fetchone(), (300, 0))
 
     def test_repeated_429s_replace_the_ordinary_next_mark(self):
-        """A 429 is due on the next beat. The Retry-After does not move that mark."""
+        """Backoff off keeps a 429 on the next beat. The Retry-After does not move that mark."""
         self._only("proxmox")
+        with connection.cursor() as cursor:
+            cursor.execute("UPDATE collector_integration SET failure_backoff = false WHERE integration_key = 'proxmox'")
 
         def poll(credentials, settings, **kwargs):
             calls.append(kwargs["now"])
@@ -1009,7 +1054,7 @@ class SchedulerTests(TestCase):
         self.assertIsNone(error)
 
     def test_a_429_after_elapsed_polling_waits_from_the_response(self):
-        """A 429 that arrives after the tick started is due on the next beat."""
+        """A 429 that arrives after the tick started waits from the response. Retry-After is the floor."""
         self._only("proxmox")
         recorded = {"at": self.now}
 
@@ -1033,7 +1078,7 @@ class SchedulerTests(TestCase):
             self.assertEqual(error, "HTTP_429")
             self.assertEqual(failures, 1)
             self.assertIsNone(success)
-            self.assertEqual(due, self.now + timedelta(seconds=300))
+            self.assertEqual(due, self.now + timedelta(seconds=720))
             for tick in (self.now + timedelta(seconds=120), due - DISPATCH_INTERVAL - timedelta(seconds=1)):
                 dispatch_due(
                     connection, now=tick, environ={}, registry=registry, transport=transport,
@@ -1886,6 +1931,8 @@ class SchedulerTests(TestCase):
 
     def test_a_diagnostic_change_keeps_the_open_row_and_recovery_clears_it(self):
         self._only("render")
+        with connection.cursor() as cursor:
+            cursor.execute("UPDATE collector_integration SET failure_backoff = false WHERE integration_key = 'render'")
         errors = iter(("HTTP_429", "HTTP_401"))
 
         def poll(credentials, settings, **kwargs):

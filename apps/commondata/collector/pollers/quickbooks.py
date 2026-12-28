@@ -51,7 +51,7 @@ from datetime import date, timedelta, timezone
 from decimal import Decimal
 from time import monotonic
 
-from apps.commondata.collector.errors import NotConfigured, PollError
+from apps.commondata.collector.errors import BudgetExhausted, NotConfigured, PollError
 from apps.commondata.collector.http import status_error
 from apps.commondata.collector.project import guard
 from apps.commondata.collector.stage import Outcome, Record, empty_dataset
@@ -242,10 +242,14 @@ def poll(credentials, settings, *, now, timeout, state_cursor, http, sleep=None,
     host = HOSTS.get(environment)
     if host is None:
         raise PollError("refused_environment")
-    pair = access_pair(connection, credentials, realm, now, http)
+    resume_index, resume_start, sweep, open_ids, trusted, resume_rates = _resume(state_cursor)
+    try:
+        pair = access_pair(connection, credentials, realm, now, http)
+    except BudgetExhausted:
+        # The window was already spent. Keep the page this sweep still owes.
+        return _stopped([], resume_index, resume_start, sweep, open_ids, [], trusted, set(), {}, None)
     headers = {"Authorization": f"Bearer {pair['access_token']}", "Accept": "application/json"}
     secrets = [pair["access_token"], pair["refresh_token"]]
-    resume_index, resume_start, sweep, open_ids, trusted, resume_rates = _resume(state_cursor)
     resume_found = (
         isinstance(state_cursor, dict)
         and state_cursor.get("rate_found") is True
@@ -356,6 +360,16 @@ def poll(credentials, settings, *, now, timeout, state_cursor, http, sleep=None,
                     elif returned == 0 and not carried and entity_start == 1:
                         records.append(_shape(entity, realm, {"kind": "empty"}))
                     break
+            except BudgetExhausted:
+                # The integration window closed on this call. Same yield as the
+                # minute cap above: stage what this sweep already read and name
+                # the page it still owes. The next cycle continues there.
+                if not eliding:
+                    records.extend(pending_same)
+                return _stopped(
+                    records, position, page_start, sweep, open_ids, secrets, trusted,
+                    refreshed, refreshed_sources, rate_walk,
+                )
             except _EntityRefused as refused:
                 if (
                     rate_walk is not None

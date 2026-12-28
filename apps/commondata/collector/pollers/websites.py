@@ -16,6 +16,8 @@ import zlib
 from datetime import timedelta
 from urllib.parse import urljoin, urlsplit
 
+from apps.commondata.collector.budget import outbound
+from apps.commondata.collector.errors import BudgetExhausted
 from apps.commondata.collector.stage import Outcome, Record
 from apps.commondata.collector.website_sites import probe_targets, seed_targets
 
@@ -41,22 +43,33 @@ _REDIRECTS = (301, 302, 303, 307, 308)
 def poll(credentials, settings, *, now, timeout, state_cursor, http, sleep=None, prober=None):
     pause = sleep or time.sleep
     probe = prober or RealProber()
-    records = []
-    failed = False
-    error_class = None
     prune_before = now - timedelta(days=RETENTION_DAYS)
     # Read this cycle's list. A stored list replaces the seed, and an empty list probes nothing.
     sites = probe_targets(settings) if isinstance(settings, dict) and "sites" in settings else SITES
     # One pass, then one retry of whatever is still unknown or down. An immediate
     # retry sits inside the same stalled connect and is what gets staged: TLS and
     # HTTP unknown at CONNECT_TIMEOUT. The later pass is the observation that counts.
-    attempts = [(slug, _read_site(probe, host, url)) for slug, host, url in sites]
-    if any(_retry(item) for _slug, item in attempts):
-        pause(RETRY_DELAY_SECONDS)
-        attempts = [
-            (slug, _read_site(probe, host, url) if _retry(item) else item)
-            for (slug, item), (_slug, host, url) in zip(attempts, sites)
-        ]
+    attempts = []
+    try:
+        for slug, host, url in sites:
+            attempts.append((slug, _read_site(probe, host, url)))
+        if any(_retry(item) for _slug, item in attempts):
+            pause(RETRY_DELAY_SECONDS)
+            updated = []
+            for (slug, item), (_slug, host, url) in zip(attempts, sites):
+                if _retry(item):
+                    item = _read_site(probe, host, url)
+                updated.append((slug, item))
+            attempts = updated
+    except BudgetExhausted:
+        return _from_attempts(attempts, prune_before, budget_limited=True)
+    return _from_attempts(attempts, prune_before)
+
+
+def _from_attempts(attempts, prune_before, *, budget_limited=False):
+    records = []
+    failed = False
+    error_class = None
     for slug, item in attempts:
         if item["error"] is not None:
             failed, error_class = True, item["error"]
@@ -69,6 +82,9 @@ def poll(credentials, settings, *, now, timeout, state_cursor, http, sleep=None,
     # The stored list is the whole set for this cycle, including when it names
     # nothing. Retention has to cover a site that was not probed, or removing
     # the last site leaves its current facts with no endpoint to age them.
+    # A budget stop keeps the sites already read and does not age out the rest.
+    if budget_limited:
+        return Outcome(records, budget_limited=True, prune_before=prune_before)
     return Outcome(
         records, failed=failed, error_class=error_class,
         prune_before=prune_before, prune_datasets=DATASETS,
@@ -78,6 +94,8 @@ def poll(credentials, settings, *, now, timeout, state_cursor, http, sleep=None,
 def _read_site(probe, host, url):
     try:
         levels = _probe(probe, host, url)
+    except BudgetExhausted:
+        raise
     except Exception as exc:
         return {"error": type(exc).__name__, "levels": None, "verdict": None}
     return {"error": None, "levels": levels, "verdict": _verdict(levels)}
@@ -191,11 +209,16 @@ class RealProber:
 
 
 def _open(host):
-    """A new stdlib connection. Closed by the caller, including when the handshake fails."""
+    """A new stdlib connection. Closed by the caller, including when the handshake fails.
+
+    The connection attempt claims the shared budget and the destination host.
+    A redirect to another host claims that host on the next hop.
+    """
     context = ssl.create_default_context()
     conn = http.client.HTTPSConnection(host, 443, timeout=CONNECT_TIMEOUT, context=context)
     try:
-        conn.connect()
+        with outbound(f"https://{host}/"):
+            conn.connect()
     except Exception:
         conn.close()
         raise

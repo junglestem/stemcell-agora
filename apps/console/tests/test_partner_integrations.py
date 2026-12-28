@@ -481,6 +481,74 @@ class PartnerIntegrationTests(TestCase):
                 WHERE integration_key = %s
             """, [self.world.acme.pk, key])
 
+    def test_request_budget_and_failure_backoff_apply_on_change(self):
+        rows, _departments = shared.partner_catalog(
+            actor=self.world.olive, node=self.world.acme_root, selected=None,
+        )
+        github = next(row for row in rows if row["key"] == "github")
+        self.assertEqual(github["request_budget"], 60)
+        self.assertTrue(github["failure_backoff"])
+        self.assertFalse(github["backing_off"])
+        self._seed()
+        self._assign("github")
+        detail = self.client.get(self.detail("github"))
+        self.assertContains(detail, 'name="request_budget"')
+        self.assertContains(detail, 'id="request-budget-github"')
+        self.assertContains(detail, 'value="60"')
+        self.assertContains(detail, 'hx-trigger="change, submit"')
+        self.assertContains(detail, 'id="failure-backoff-github"')
+        self.assertContains(detail, 'class="shell-switch"')
+        self.assertContains(detail, 'aria-checked="true"')
+        status = self.client.get(reverse("console:partner_integration_status", args=["github"]))
+        self.assertNotContains(status, 'name="request_budget"')
+        self.assertNotContains(status, 'name="failure_backoff"')
+
+        saved = self.client.post(self.detail("github"), {
+            "action": "set_request_budget", "request_budget": "12",
+        }, HTTP_HX_REQUEST="true")
+        self.assertEqual(saved.status_code, 200)
+        self.assertContains(saved, 'value="12"')
+        self.assertNotContains(saved, "Save")
+        rejected = self.client.post(self.detail("github"), {
+            "action": "set_request_budget", "request_budget": "0",
+        }, HTTP_HX_REQUEST="true")
+        self.assertEqual(rejected.status_code, 400)
+        self.assertContains(
+            rejected, "Enter the request budget as a whole number of requests from 1 to 1000000.", status_code=400,
+        )
+        self.assertContains(rejected, 'value="12"', status_code=400)
+        self.assertRedirects(self.client.post(self.detail("github"), {
+            "action": "set_request_budget", "request_budget": "15",
+        }), self.detail("github"))
+
+        far = utcnow() + timedelta(hours=20)
+        with connection.cursor() as cursor:
+            cursor.execute("""
+                INSERT INTO collector_state (integration_key, due_at, consecutive_failures, backoff_until)
+                VALUES ('github', %s, 4, %s)
+                ON CONFLICT (integration_key) DO UPDATE
+                SET due_at = EXCLUDED.due_at, consecutive_failures = EXCLUDED.consecutive_failures,
+                    backoff_until = EXCLUDED.backoff_until
+            """, [far, far])
+        turned_off = self.client.post(self.detail("github"), {
+            "action": "set_failure_backoff", "failure_backoff": "false",
+        }, HTTP_HX_REQUEST="true")
+        self.assertEqual(turned_off.status_code, 200)
+        self.assertContains(turned_off, 'aria-checked="false"')
+        self.assertContains(turned_off, 'class="shell-switch"')
+        self.assertContains(turned_off, 'name="failure_backoff" value="true"')
+        self.assertNotContains(turned_off, "primary")
+        with connection.cursor() as cursor:
+            cursor.execute("""
+                SELECT request_budget, failure_backoff, consecutive_failures, backoff_until, due_at
+                FROM collector_integration i
+                JOIN collector_state s ON s.integration_key = i.integration_key
+                WHERE i.integration_key = 'github'
+            """)
+            budget, backoff, failures, waiting, due = cursor.fetchone()
+        self.assertEqual((budget, backoff, failures, waiting), (15, False, 4, None))
+        self.assertLess(due, far)
+
     def test_system_beat_has_one_owner_only_editor_and_updates_auto_sidecars(self):
         from apps.tenancy import services as tenancy
 

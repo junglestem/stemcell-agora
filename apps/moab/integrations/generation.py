@@ -363,6 +363,7 @@ def _generate(question: str, key, scope: Scope, *, correction: str = "", previou
         else:
             queries, lang, problems = _check(reply, selected if many else integration, scope, allow_trailing_evidence=assisted)
             if not problems:
+                queries = query.relativize(queries, selected if many else integration, utcnow().date(), question)
                 try:
                     datasets = _execute(queries, selected if many else integration, scope)
                 except contract.ShapeDrift as exc:

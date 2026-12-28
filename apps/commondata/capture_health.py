@@ -12,9 +12,9 @@ from datetime import timedelta
 from django.conf import settings
 from django.db import connections, transaction
 
-from apps.commondata.collector.compression import standoff_credit_counts_sql, stored_observation_counts_sql
 from apps.commondata.collector.health import PARTIAL_RETRY_BOUND
 from apps.commondata.collector.heartbeat import beat_badge, effective_cadence, read_beat
+from apps.commondata.collector.stage import retained_observation_sql
 from apps.commondata.integration_labels import connection_label
 from apps.core.badges import API_BROKEN, API_CONNECTED, API_PARTIAL
 from apps.core.services import utcnow
@@ -45,11 +45,38 @@ CAPTURE_TOTALS_NOTE = (
     "Nothing here changes capture."
 )
 _KEY = re.compile(r"[a-z][a-z0-9_]{0,63}")
+REFRESH_LOCK = 0x4361707475726553
 
+_KEPT = retained_observation_sql()
+
+# Keep the fact scan on the narrow covering index and reuse its result for
+# history, compression counts, and the snapshot span used by credits.
 _REFRESH = f"""
     INSERT INTO public.collector_capture_stat AS stat (
         integration_key, measured_at, captures, changes, records, history_rows, staged_observations,
         full_writes, stored_dittos, skipped_full_writes
+    )
+    WITH endpoint_counts AS MATERIALIZED (
+        SELECT endpoint.id AS endpoint_id, endpoint.integration_key, counts.*
+        FROM public.facts_endpoint AS endpoint
+        CROSS JOIN LATERAL (
+            SELECT count(*) AS history_rows,
+                   count(*) FILTER (
+                       WHERE fact.state = 'settled' AND fact.is_change AND fact.marker <> 'ditto'
+                   ) AS changes,
+                   count(*) FILTER (WHERE {_KEPT} AND fact.marker = '') AS full_writes,
+                   count(*) FILTER (WHERE {_KEPT} AND fact.marker = 'ditto') AS stored_dittos,
+                   min(fact.observed_at) FILTER (WHERE {_KEPT} AND fact.marker = '') AS opened_at
+            FROM public.facts_fact AS fact
+            WHERE fact.endpoint_id = endpoint.id
+        ) AS counts
+        WHERE endpoint.dataset <> '_attempt'
+    ),
+    fact_counts AS (
+        SELECT integration_key, sum(history_rows) AS history_rows, sum(changes) AS changes,
+               sum(full_writes) AS full_writes, sum(stored_dittos) AS stored_dittos
+        FROM endpoint_counts
+        GROUP BY integration_key
     )
     SELECT i.integration_key, %s,
            COALESCE(runs.captures, 0),
@@ -57,8 +84,8 @@ _REFRESH = f"""
            COALESCE(pointers.records, 0),
            COALESCE(facts.history_rows, 0),
            settled.staged_observations,
-           COALESCE(writes.full_writes, 0),
-           COALESCE(writes.stored_dittos, 0),
+           COALESCE(facts.full_writes, 0),
+           COALESCE(facts.stored_dittos, 0),
            COALESCE(skips.skipped_full_writes, 0)
     FROM public.collector_integration AS i
     LEFT JOIN (
@@ -77,25 +104,14 @@ _REFRESH = f"""
         ORDER BY finished_at DESC NULLS LAST, id DESC
         LIMIT 1
     ) AS settled ON true
+    LEFT JOIN fact_counts AS facts ON facts.integration_key = i.integration_key
     LEFT JOIN (
-        -- ``_attempt`` is a poll marker, not a data observation. Counting it as history
-        -- made QuickBooks look staged when the fleet audit found only those rows.
-        SELECT endpoint.integration_key,
-               count(*) FILTER (
-                   WHERE fact.state = 'settled' AND fact.is_change AND fact.marker <> 'ditto' AND endpoint.dataset <> '_attempt'
-               ) AS changes,
-               count(*) FILTER (WHERE endpoint.dataset <> '_attempt') AS history_rows
-        FROM public.facts_fact AS fact
-        JOIN public.facts_endpoint AS endpoint ON endpoint.id = fact.endpoint_id
-        GROUP BY endpoint.integration_key
-    ) AS facts ON facts.integration_key = i.integration_key
-    LEFT JOIN (
-        -- Snapshots and Dittos are the observations retention kept. Standoff
-        -- credits count while one of those snapshots still reaches the beat.
-        {stored_observation_counts_sql()}
-    ) AS writes ON writes.integration_key = i.integration_key
-    LEFT JOIN (
-        {standoff_credit_counts_sql()}
+        SELECT counts.integration_key, sum(credit.credits) AS skipped_full_writes
+        FROM endpoint_counts AS counts
+        JOIN public.collector_compression_credit AS credit
+          ON credit.endpoint_id = counts.endpoint_id
+         AND credit.effective_at >= counts.opened_at
+        GROUP BY counts.integration_key
     ) AS skips ON skips.integration_key = i.integration_key
     LEFT JOIN (
         SELECT endpoint.integration_key, count(*) AS records
@@ -120,10 +136,14 @@ _REFRESH = f"""
 
 
 def refresh_capture_stats(connection, now):
-    """Upsert count snapshots. Leaves latency and dedup columns alone."""
+    """Upsert counts unless another worker is refreshing the shared snapshot."""
     with transaction.atomic(using=connection.alias):
         with connection.cursor() as cursor:
+            cursor.execute("SELECT pg_try_advisory_xact_lock(%s)", (REFRESH_LOCK,))
+            if not cursor.fetchone()[0]:
+                return False
             cursor.execute(_REFRESH, (now,))
+    return True
 
 
 def note_staged_read(integration, latency_ms, when=None):

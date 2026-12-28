@@ -1,6 +1,7 @@
 """Rendered integration cards and the All integrations summary on Integration health."""
 import os
 import re
+from concurrent.futures import ThreadPoolExecutor
 from importlib.util import find_spec
 from shutil import which
 from unittest import skipUnless
@@ -9,7 +10,7 @@ from cryptography.fernet import Fernet
 from django.conf import settings
 from django.contrib.staticfiles.testing import StaticLiveServerTestCase
 from django.core.management import call_command
-from django.db import connection
+from django.db import connection, connections
 from django.test import override_settings
 from django.urls import reverse
 
@@ -183,8 +184,15 @@ class CaptureHealthBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
             self.assertEqual(light["theme"], "light")
             self.assertNotEqual(light["color"], light["card"])
 
-            set_capture_mode(actor=world.olive, integration_key="github", mode="shadow",
-                             hold="automatic", reason="Checked the row.")
+            def record_mode():
+                try:
+                    set_capture_mode(actor=world.olive, integration_key="github", mode="shadow",
+                                     hold="automatic", reason="Checked the row.")
+                finally:
+                    connections.close_all()
+
+            with ThreadPoolExecutor(max_workers=1) as pool:
+                pool.submit(record_mode).result()
             account.reload()
             expect(account.locator("#capture-provenance-github")).to_contain_text("Checked the row.")
             shadow = badge_paint('#github [aria-label="Mode | Shadow"]')
@@ -412,11 +420,13 @@ class CaptureHealthBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
             sidecar.get_by_role("button", name="Save").click()
             expect(sidecar).to_be_hidden()
             expect(toggle).to_have_attribute("aria-checked", "true")
+            expect(page.locator("[data-run-card]").last).to_have_id("websites")
             expect(websites.locator('[aria-label="API | 300s (auto) | Claude Sonnet 4.6"]')).to_be_visible()
             expect(page).to_have_url(url)
             self.assertTrue(page.evaluate("window.partnerListLoaded"))
             toggle.click()
             expect(toggle).to_have_attribute("aria-checked", "false")
+            expect(page.locator("hr + div #websites")).to_be_visible()
             expect(sidecar).to_be_hidden()
             browser.close()
 
@@ -447,6 +457,7 @@ class CaptureHealthBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
                 "name": session.key, "value": session.value, "url": self.live_server_url,
             }])
             url = self.live_server_url + reverse("console:partner_integrations")
+            refresh_url = self.live_server_url + reverse("console:partner_integrations_refresh")
             page.goto(url)
             page.evaluate("""() => {
               const orig = window.fetch.bind(window);
@@ -477,7 +488,7 @@ class CaptureHealthBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
             def release():
                 with page.expect_response(lambda response: (
                     response.request.method == "GET" and response.request.headers.get("hx-request") == "true"
-                    and response.url.split("?")[0] == url
+                    and response.url.split("?")[0] == refresh_url
                 )):
                     page.evaluate("() => window.__releaseMutations.splice(0).forEach(resume => resume())")
 
@@ -494,9 +505,9 @@ class CaptureHealthBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
             back.click()
             expect(sidecar).to_be_hidden()
             open_card("websites")
-            expect(sidecar.locator('select[name="department"]')).to_be_visible()
+            expect(sidecar.locator('abos-dropdown:has(select[name="department"])').get_by_role("combobox")).to_be_visible()
             release()
-            expect(sidecar.locator("h2")).to_have_text("Websites")
+            expect(sidecar.get_by_role("heading", name="Websites", exact=True)).to_be_visible()
             expect(sidecar.locator('[name="GITHUB_TOKEN"]')).to_have_count(0)
             expect(page).to_have_url(url)
 
@@ -550,6 +561,7 @@ class CaptureHealthBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
                 "name": session.key, "value": session.value, "url": self.live_server_url,
             }])
             url = self.live_server_url + reverse("console:partner_integrations")
+            refresh_url = self.live_server_url + reverse("console:partner_integrations_refresh")
             page.goto(url)
             page.evaluate("""() => {
               const orig = window.fetch.bind(window);
@@ -617,7 +629,7 @@ class CaptureHealthBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
             arm_gap_release()
             with page.expect_response(lambda response: (
                 response.request.method == "GET" and response.request.headers.get("hx-request") == "true"
-                and response.url.split("?")[0] == url
+                and response.url.split("?")[0] == refresh_url
             )):
                 back.click()
             assert_gap_stayed_closed()

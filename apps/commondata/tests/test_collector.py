@@ -208,7 +208,7 @@ class SeedTests(TestCase):
         import importlib
 
         node_id = str(World().north.pk)
-        backfill = importlib.import_module("apps.commondata.migrations.0030_websites_watched_sites")
+        backfill = importlib.import_module("apps.commondata.migrations.0031_websites_watched_sites")
         with connection.cursor() as cursor:
             cursor.execute("""
                 INSERT INTO collector_integration

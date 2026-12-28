@@ -73,7 +73,8 @@ class SmartBoardTests(TestCase):
     def test_original_is_disabled_and_refuses_deletion(self):
         self.client.force_login(self.world.olive)
         response = self.client.get(f"{POLICY}?version=1")
-        self.assertContains(response, '<button type="button" disabled>Delete</button>', html=True)
+        self.assertContains(response, 'data-delete-name="Smart Board policy version 1" data-delete-kind="policy version"')
+        self.assertNotContains(response, f'hx-post="{POLICY}/1/delete"')
         self.assertEqual(self.client.post(f"{POLICY}/1/delete", {"selected": 2}).status_code, 403)
         versions = tenancy.setting_versions(self.world.acme, tenancy.SMART_BOARD_POLICY)
         with self.assertRaises(IntegrityError), transaction.atomic():
@@ -86,7 +87,7 @@ class SmartBoardTests(TestCase):
         self.client.post(POLICY, {"text": "Second policy.", "department": "operations"})
         self.client.post(POLICY, {"text": "Third policy.", "department": "operations"})
         response = self.client.post(f"{POLICY}/3/delete", {"selected": 3})
-        self.assertContains(response, "Deleted version 3.")
+        self.assertContains(response, "Deleted Smart Board policy version 3.")
         self.assertContains(response, "Second policy.")
         self.assertEqual(response.context["selected"], 2)
         self.assertContains(response, 'value="2" selected')

@@ -350,7 +350,7 @@ def remove_model(*, actor, node, model_id):
         # count and delete commit, or it can select a model that just left.
         cursor.execute("LOCK TABLE public.collector_integration IN EXCLUSIVE MODE")
         cursor.execute("""
-            SELECT label FROM public.composer_model WHERE model_id = %s FOR UPDATE
+            SELECT label, light_fill, light_ink, dark_fill, dark_ink FROM public.composer_model WHERE model_id = %s FOR UPDATE
         """, (model_id,))
         row = cursor.fetchone()
         if row is None:
@@ -363,6 +363,35 @@ def remove_model(*, actor, node, model_id):
         access.record_audit(
             "composer_model.remove", actor=actor, tenant=node.tenant, node=node,
             before={"model": model_id, "label": row[0]},
+        )
+    return [model_id, *row]
+
+
+def restore_model(*, actor, node, registration):
+    from django.conf import settings
+    from django.db import connections, transaction
+
+    from apps.access import services as access
+
+    _owner(actor, node)
+    model_id, label, *pair = registration
+    alias = settings.AGORA_DB_ALIAS
+    with transaction.atomic(using=alias), connections[alias].cursor() as cursor:
+        cursor.execute("LOCK TABLE public.composer_model IN SHARE ROW EXCLUSIVE MODE")
+        cursor.execute("SELECT light_fill, light_ink, dark_fill, dark_ink FROM public.composer_model")
+        if tuple(pair) in cursor.fetchall():
+            raise ModelRegistryError("The removed model’s badge color is now in use.")
+        cursor.execute("""
+            INSERT INTO public.composer_model
+                (model_id, label, light_fill, light_ink, dark_fill, dark_ink)
+            VALUES (%s, %s, %s, %s, %s, %s)
+            ON CONFLICT (model_id) DO NOTHING
+        """, registration)
+        if cursor.rowcount != 1:
+            raise ModelRegistryError("That model is already registered.")
+        access.record_audit(
+            "composer_model.restore", actor=actor, tenant=node.tenant, node=node,
+            after={"model": model_id, "label": label},
         )
 
 

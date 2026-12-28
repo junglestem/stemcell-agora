@@ -267,7 +267,7 @@ def save_form(record_id, data, revision, mutation_id) -> ClientRecord:
     return _mutate(record_id, revision, mutation_id, apply)
 
 
-def toggle(record_id, data, revision, mutation_id) -> ClientRecord:
+def toggle(record_id, data, revision, mutation_id, *, removal=None) -> ClientRecord:
     field = data.get("field", "")
     if field == "registry":
         override = ("registry", data.get("registry_key", ""), data.get("checked") == "1")
@@ -277,6 +277,15 @@ def toggle(record_id, data, revision, mutation_id) -> ClientRecord:
         raise IntakeError("That field is not on this form.", 400)
 
     def apply(record):
+        kind, key, checked = override
+        row = None
+        if not checked and removal is not None:
+            row = (
+                record.integrations.filter(registry_key=key).first() if kind == "registry"
+                else record.departments.filter(code=key, builtin=True).first()
+            )
+            if row:
+                removal.update(_selection_snapshot(row, "integration" if kind == "registry" else kind))
         return _sync(record, data, override=override)
 
     return _mutate(record_id, revision, mutation_id, apply)
@@ -335,34 +344,77 @@ def add_item(record_id, data, revision, mutation_id) -> tuple[ClientRecord, str]
     return record, created.get("focus", "")
 
 
-def remove_item(record_id, data, revision, mutation_id) -> tuple[ClientRecord, str]:
+def _item_fields(row, *fields):
+    return {"pk": str(row.pk), **{field: getattr(row, field) for field in fields}}
+
+
+def _question_fields(question):
+    return _item_fields(question, "position", "prompt", "desired_response")
+
+
+def _selection_snapshot(row, kind):
+    if kind == "department":
+        fields = _item_fields(row, "code", "name", "builtin", "position")
+    else:
+        fields = _item_fields(row, "registry_key", "write_in_name", "label_snapshot", "position")
+        fields["questions"] = [_question_fields(question) for question in row.questions.all()]
+    return {"kind": kind, "fields": fields}
+
+
+def remove_item(record_id, data, revision, mutation_id, *, removal=None) -> tuple[ClientRecord, str]:
     kind = data.get("kind", "")
     focus = ""
 
     def apply(record):
         nonlocal focus
-        changed = _sync(record, data)
+        _sync(record, data)
         if kind == "question":
-            question = _own_question(record, data.get("id"))
-            focus = f"add-question-{question.integration_id}"
-            question.delete()
-            return True
-        if kind == "department":
+            row = _own_question(record, data.get("id"))
+            focus = f"add-question-{row.integration_id}"
+            saved = {"kind": kind, "fields": {**_question_fields(row), "integration_id": str(row.integration_id)}}
+        elif kind == "department":
             row = _own_department(record, data.get("id"))
             if row.builtin:
                 raise IntakeError("That department is not on this form.", 400)
-            row.delete()
+            saved = _selection_snapshot(row, kind)
             focus = "add-department"
-            return True
-        if kind == "integration":
+        elif kind == "integration":
             row = _own_integration(record, data.get("id"))
-            row.delete()
+            saved = _selection_snapshot(row, kind)
             focus = "write-in"
-            return True
-        raise IntakeError("That action is not on this form.", 400)
+        else:
+            raise IntakeError("That action is not on this form.", 400)
+        row.delete()
+        if removal is not None:
+            removal.update(saved)
+        return True
 
     record = _mutate(record_id, revision, mutation_id, apply)
     return record, focus
+
+
+def restore_item(record_id, data, revision, mutation_id, removal):
+    def apply(record):
+        fields = dict(removal["fields"])
+        kind = removal["kind"]
+        _sync(record, data)
+        try:
+            with transaction.atomic(using=settings.AGORA_DB_ALIAS):
+                if kind == "question":
+                    integration = _own_integration(record, fields.pop("integration_id"))
+                    integration.questions.create(**fields)
+                elif kind == "department":
+                    record.departments.create(**fields)
+                else:
+                    questions = fields.pop("questions")
+                    integration = record.integrations.create(**fields)
+                    for question in questions:
+                        integration.questions.create(**question)
+        except IntegrityError as exc:
+            raise IntakeError("This removal can no longer be undone.", 409) from exc
+        return True
+
+    _mutate(record_id, revision, mutation_id, apply)
 
 
 def export_document(record: ClientRecord) -> dict:

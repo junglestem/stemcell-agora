@@ -85,6 +85,8 @@
   <div id="pinned-views" class="selector-views" role="group" aria-labelledby="pinned-views-label">
     {% for v in pins %}{% include "shell/_view_card.html" with v=v rotation_kind=v.rotation_kind %}{% endfor %}
     {% include "core/empty_state.html" with id="views-empty" hidden=pins icon="dashboard" heading="No saved views" body="Pin a view from an Analytics board to find it here." only %}
+    <template id="context-remove-control">{% include "core/remove_button.html" with small=True extra_class="ctx-x" button_type="button" only %}</template>
+    <template id="pin-remove-control">{% include "core/remove_button.html" with object_name="pin" button_type="button" only %}</template>
     <template id="pin-card-template">{% include "shell/_view_card.html" with v=None only %}</template>
   </div>
 </details>
@@ -93,6 +95,7 @@
   {% if can_author_templates %}
   {% include "shell/_template_save.html" with nodes=template_nodes only %}
   {% endif %}
+  <template id="template-delete-control">{% include "core/delete_button.html" with kind="template" small=True extra_class="view-x" button_type="button" only %}</template>
   <div id="template-views" class="selector-views" role="group" aria-labelledby="templates-label">
     {% for v in templates %}{% include "shell/_view_card.html" with v=v rotation_kind=v.rotation_kind only %}{% endfor %}
     {% if can_author_templates %}

@@ -159,7 +159,8 @@ def _respond(request, record, *, status=200, error="", notice="", focus="", post
             context["write_in_name"] = request.POST.get("write_in_name", "")
         if request.POST.get("kind") != "department":
             context["department_name"] = request.POST.get("department_name", "")
-    context.update(error=error, notice=notice, focus=focus or "", noindex=True, fragment=False)
+    context.update(error=error, notice=notice, focus=focus or "", noindex=True, fragment=False,
+                   intake_undo=getattr(request, "intake_undo", None))
     if preview:
         context.update(chrome_user=None, shell_current=None, preview_query="?preview=1", step_query="?preview=1&step=")
     else:
@@ -305,6 +306,7 @@ def _update_logo(request, token, mode, *, remove=False):
         pk = dict(services.logo_slots(record))[mode]
         response = render(request, "intake/_logo_slot.html", {
             "slot": _logo_slot(record, mode, pk, _standalone_preview(request)), "organization_name": record.organization_name, "logo_error": error,
+            "logo_error_headline": "Delete failed" if remove else "Upload failed",
         }, status=status)
     elif error:
         response = _respond(request, record, error=error, status=status)
@@ -347,6 +349,14 @@ def delete_document(request, token, document_id):
     return _mutation(request, token, run)
 
 
+def _offer_removal_undo(request, record, removal):
+    kind = removal["kind"]
+    statement = {"question": "Removed question.", "department": "Removed department.", "integration": "Removed integration."}[kind]
+    key = secrets.token_urlsafe(16)
+    request.session["intake_removal"] = {"record": str(record.pk), "key": key, "removal": removal}
+    request.intake_undo = {"key": key, "statement": statement}
+
+
 @require_POST
 def field(request, token):
     def run(record):
@@ -354,7 +364,10 @@ def field(request, token):
         revision = request.POST.get("revision")
         mutation = request.POST.get("mutation_id")
         if kind in {"registry", "department"}:
-            services.toggle(record.id, request.POST, revision, mutation)
+            removal = {}
+            services.toggle(record.id, request.POST, revision, mutation, removal=removal)
+            if removal:
+                _offer_removal_undo(request, record, removal)
             if kind == "registry":
                 key = request.POST.get("registry_key", "")
                 notice = "Integration removed." if request.POST.get("checked") != "1" else "Saved."
@@ -395,15 +408,24 @@ def add(request, token):
 @require_POST
 def remove(request, token):
     def run(record):
-        _record, focus = services.remove_item(
-            record.id, request.POST, request.POST.get("revision"), request.POST.get("mutation_id"),
-        )
+        revision, mutation_id = request.POST.get("revision"), request.POST.get("mutation_id")
+        saved = request.session.get("intake_removal")
+        if request.POST.get("undo"):
+            if not saved or saved["record"] != str(record.pk) or saved["key"] != request.POST["undo"]:
+                raise services.IntakeError("This removal can no longer be undone.", 409)
+            services.restore_item(record.pk, request.POST, revision, mutation_id, saved["removal"])
+            request.session.pop("intake_removal", None)
+            return "Removal undone.", ""
+
+        removal = {}
+        _record, focus = services.remove_item(record.pk, request.POST, revision, mutation_id, removal=removal)
         kind = request.POST.get("kind", "")
         notice = {
-            "question": "Question removed.", "department": "Department removed.", "integration": "Integration removed.",
+            "question": "Removed question.", "department": "Removed department.", "integration": "Removed integration.",
         }.get(kind, "Saved.")
+        if removal:
+            _offer_removal_undo(request, record, removal)
         return notice, focus
-
     return _mutation(request, token, run)
 
 

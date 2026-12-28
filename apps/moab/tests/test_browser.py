@@ -100,7 +100,7 @@ class ShellBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
             page.get_by_role("button", name="Scope", exact=True).click()
             scope = page.get_by_role("dialog", name="Scope")
             scope.locator('#selector-integrations [data-key="websites"]').click()
-            scope.get_by_role("button", name="Back to Analytics").click()
+            scope.get_by_role("button", name="Close scope").click()
             page.get_by_role("textbox", name="Question").fill(question)
             page.get_by_role("button", name="Ask", exact=True).click()
             expect(page.locator("#thread .moab-board").get_by_role("heading", name=title, level=2)).to_be_visible()
@@ -225,7 +225,7 @@ class ShellBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
                 page.wait_for_timeout(200)
                 expect(labels).to_have_text(latest)
                 page.evaluate("() => { window.__appsDocument = 1 }")
-                page.locator("#scope-card button[aria-label='Back to Analytics']").click()
+                page.locator("#scope-card button[aria-label='Close scope']").click()
                 page.locator("a.shell-link[title='Analytics']").click(no_wait_after=True)
                 waited = 0
                 while len(pending) < 2 and waited < 3000:
@@ -342,7 +342,7 @@ class ShellBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
                     self.assertEqual(json.loads(order_pending[0].request.post_data)["values"]["apps_order"], ["godaddy", "github"])
                     expect(labels).to_have_text(["ABOS", "GoDaddy", "GitHub"])
                     page.evaluate("() => { window.__boardDocument = 1 }")
-                    page.locator("#scope-card button[aria-label='Back to Analytics']").click()
+                    page.locator("#scope-card button[aria-label='Close scope']").click()
                     page.locator("a.shell-link[title='Analytics']").click(no_wait_after=True)
                     page.wait_for_timeout(400)
                     self.assertEqual(len(context_pending), 1)
@@ -581,7 +581,7 @@ class ShellBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
                     if not enabled:
                         page.locator("#open-scope").click()
                         toggle.click()
-                        page.locator("#scope-card").get_by_role("button", name="Back to Analytics").click()
+                        page.locator("#scope-card").get_by_role("button", name="Close scope").click()
                     expect(toggle).to_have_attribute("aria-checked", str(enabled).lower())
                     def submit(title):
                         page.route(
@@ -800,7 +800,7 @@ class ShellBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
             # Smart Board off: a non-dashboard answer still scrolls inside the results pane.
             page.locator("#open-scope").click()
             page.locator("#smart-board").click()
-            page.locator("#scope-card").get_by_role("button", name="Back to Analytics").click()
+            page.locator("#scope-card").get_by_role("button", name="Close scope").click()
             expect(page.locator("#smart-board")).to_have_attribute("aria-checked", "false")
             question = page.locator("#question")
             question.fill("Earlier result")
@@ -818,7 +818,7 @@ class ShellBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
             page.locator("#clear-board").click()
             page.locator("#open-scope").click()
             page.locator("#smart-board").click()
-            page.locator("#scope-card").get_by_role("button", name="Back to Analytics").click()
+            page.locator("#scope-card").get_by_role("button", name="Close scope").click()
             expect(page.locator("#smart-board")).to_have_attribute("aria-checked", "true")
             served["ask"] = dashboard(1)
             question.fill("One card")
@@ -1157,7 +1157,7 @@ class ShellBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
             page.locator("#open-scope").click()
             scope = page.locator("#scope-card")
             scope.locator('#selector-integrations [data-key="github"]').click()
-            scope.get_by_role("button", name="Back to Analytics").click()
+            scope.get_by_role("button", name="Close scope").click()
             question = page.get_by_role("textbox", name="Question")
             question.fill("Show repos")
             with page.expect_request("**/ask/query") as request:
@@ -1215,9 +1215,7 @@ class ShellBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
                     if width == 390:
                         stage.evaluate("el => { el.requestFullscreen = undefined; }")
                     stage.get_by_role("button", name="Present full screen").click()
-                    back = stage.get_by_role("button", name="Back to Analytics")
-                    expect(back).to_have_attribute("data-shell-back", "")
-                    expect(back.locator("svg")).to_be_visible()
+                    expect(stage.locator(".board-close")).to_be_visible()
                     frame = stage.locator(".board-stage-frame")
                     self.assertEqual(frame.bounding_box(), {"x": 0, "y": 0, "width": width, "height": height})
                     last_repo = table.get_by_role("cell", name="repo-16")
@@ -1239,8 +1237,8 @@ class ShellBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
                     else:
                         expect(stage).to_have_class(re.compile(r"\bboard-stage-present\b"))
                         select_branch("main", {"filters": {"repos": {"branch": "main"}}})
-                    back.click()
-                    expect(back).to_be_hidden()
+                    stage.locator(".board-close").click()
+                    expect(stage.locator(".board-close")).to_be_hidden()
             browser.close()
 
     def test_smart_board_editor_back_and_shared_version_dropdown(self):
@@ -1321,7 +1319,7 @@ class ShellBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
             policy = editor.get_by_role("textbox", name="Generation policy")
             expect(policy).to_have_value("Current saved policy.")
             expect(edit).to_be_hidden()
-            expect(scope.get_by_role("button", name="Back to Analytics")).to_be_visible()
+            expect(scope.get_by_role("button", name="Close scope")).to_be_visible()
             trigger = editor.locator("abos-dropdown:has(#smart-board-version) .abos-dropdown-trigger")
             textarea_x = policy.bounding_box()["x"]
             textarea_width = policy.bounding_box()["width"]
@@ -1706,9 +1704,8 @@ class ShellBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
             expect(detail).to_be_visible()
             expect(detail).to_contain_text("shell-gateway")
             expect(account.locator(".registry-table")).to_be_visible()
-            close_detail = detail.get_by_role("button", name="Back to Gateways")
-            expect(close_detail).to_have_attribute("data-shell-back", "")
-            expect(close_detail.locator("svg")).to_be_visible()
+            close_detail = detail.get_by_role("button", name="Close detail")
+            plain_glyph(close_detail)
             close_detail.click()
             expect(detail).not_to_be_visible()
             account.keyboard.press("Control+k")
@@ -1808,9 +1805,8 @@ class ShellBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
             account.goto(f"{self.live_server_url}/monitor/analytics/")
             account.locator("#open-scope").click()
             expect(integrations.locator('[data-key="github"] img')).to_have_css("filter", "none")
-            close_scope = scope.get_by_role("button", name="Back to Analytics")
-            expect(close_scope).to_have_attribute("data-shell-back", "")
-            expect(close_scope.locator("svg")).to_be_visible()
+            close_scope = scope.get_by_role("button", name="Close scope")
+            plain_glyph(close_scope)
             close_scope.click()
             expect(scope).not_to_be_visible()
             account.locator("#open-scope").click()
@@ -1837,9 +1833,8 @@ class ShellBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
                 )
             uploaded = upload.value
             self.assertEqual(uploaded.status, 201)
-            close_upload = upload_dialog.get_by_role("button", name="Back to Analytics", exact=True)
-            expect(close_upload).to_have_attribute("data-shell-back", "")
-            expect(close_upload.locator("svg")).to_be_visible()
+            close_upload = upload_dialog.get_by_role("button", name="Close", exact=True)
+            plain_glyph(close_upload)
             close_upload.click()
             account.locator("#open-scope").click()
             docs_group = scope.locator("#scope-documents")
@@ -1886,7 +1881,6 @@ class ShellBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
             account.keyboard.press("Escape")
             expect(scope).not_to_be_visible()
             remove_doc = tags.get_by_role("button", name="Remove private.csv from the selection")
-            plain_glyph(remove_doc)
             remove_doc.click()
             expect(tags.locator('[data-cat="doc"]')).to_have_count(0)
             tags.locator('[data-cat="app"] button').click()
@@ -1923,7 +1917,7 @@ class ShellBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
                 question.fill("Show revenue by region.")
                 question.press("Enter")
                 account.get_by_role("button", name="Pin this view", exact=True).click()
-                expect(account.get_by_role("button", name="Unpin this view", exact=True)).to_be_enabled()
+                expect(account.get_by_role("button", name="Remove pin", exact=True)).to_be_enabled()
                 account.locator("#open-scope").click()
                 scope.locator("#scope-pins summary").click()
                 expect(shelf.get_by_role("button", name="Show revenue by region.", exact=True)).to_be_visible()
@@ -1946,7 +1940,6 @@ class ShellBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
                         pin_removals.append(request.url)
 
                 account.on("request", note_pin_removal)
-                plain_glyph(remove_pin)
                 account.wait_for_timeout(500)
                 self.assertEqual(pin_removals, [])
                 account.remove_listener("request", note_pin_removal)
@@ -1958,17 +1951,24 @@ class ShellBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
 
             account.goto(f"{self.live_server_url}/monitor/analytics/")
             account.locator("#open-scope").click()
-            if scope.locator("#scope-documents").get_attribute("open") is None:
-                scope.locator("#scope-documents summary").click()
+            documents_section = scope.locator("#scope-documents")
+            if not documents_section.evaluate("(section) => section.open"):
+                documents_section.locator("summary").click()
+            remove = documents_section.get_by_role("button", name="Delete document: private.csv", exact=True)
+            remove.click(timeout=5000)
+            dialog = account.get_by_role("dialog", name="Delete private.csv?")
+            expect(dialog).to_contain_text("This cannot be undone.")
+            dialog.get_by_role("button", name="Cancel", exact=True).click()
+            expect(remove).to_be_visible()
+            remove.click()
             with account.expect_response(lambda response: response.url.endswith("/remove")) as removal:
-                remove = scope.get_by_role("button", name="Delete private.csv", exact=True)
                 expect(remove).to_have_class("abos-delete abos-delete-small")
-                expect(remove).to_have_attribute("title", "Delete private.csv")
+                expect(remove).to_have_attribute("title", "Delete document: private.csv")
                 remove_box = remove.bounding_box()
                 self.assertEqual((round(remove_box["width"]), round(remove_box["height"])), (44, 44))
                 glyph_box = remove.locator("svg").bounding_box()
                 self.assertEqual((round(glyph_box["width"]), round(glyph_box["height"])), (12, 12))
-                remove.click()
+                dialog.get_by_role("button", name="Delete document", exact=True).click()
             self.assertEqual(removal.value.status, 200)
             expect(scope.get_by_text("private.csv")).to_have_count(0)
 
@@ -2434,7 +2434,6 @@ class ShellBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
             filter_menu = account.locator(".abos-dropdown-menu[data-variant='filter']:not([hidden])")
             expect(filter_menu.locator(".abos-dropdown-title")).to_have_text("Status")
             close = filter_menu.locator(".abos-dropdown-close")
-            expect(close).to_have_text("Close")
             close_style = styles(close)
             self.assertEqual(close_style["borderTopWidth"], "0px")
             self.assertEqual(close_style["background"], "rgba(0, 0, 0, 0)")
@@ -2674,7 +2673,7 @@ class ShellBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
             expect(page.locator("#pinned-result")).to_be_hidden()
             scope.locator("#rotation-seconds").fill("2")
             scope.locator("#rotation-seconds").blur()
-            scope.get_by_role("button", name="Back to Analytics").click()
+            scope.get_by_role("button", name="Close scope").click()
 
             toggle = page.locator("#rotation-toggle")
             expect(toggle).to_be_visible()
@@ -2886,7 +2885,7 @@ class ShellBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
                 pins.locator("summary").click()
             scope.get_by_role("checkbox", name="Include Alpha in the rotation").uncheck()
             expect(page.locator("#rotation-player")).to_be_hidden()
-            scope.get_by_role("button", name="Back to Analytics").click()
+            scope.get_by_role("button", name="Close scope").click()
             page.locator("#clear-board").click()
             expect(toggle).to_be_visible()
             assert_same_box(toggle.bounding_box(), chat_box, "chat-with-beta-only")
@@ -2980,7 +2979,7 @@ class ShellBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
                 scope.get_by_role("checkbox", name="Include Beta in the rotation").check()
                 scope.locator("#rotation-seconds").fill("1")
                 scope.locator("#rotation-seconds").blur()
-                scope.get_by_role("button", name="Back to Analytics").click()
+                scope.get_by_role("button", name="Close scope").click()
 
                 page.get_by_role("button", name="Play", exact=True).click()
                 expect(page.locator("#pinned-result > h2")).to_have_text("Alpha")
@@ -3054,12 +3053,46 @@ class DismissGlyphContractTests(SimpleTestCase):
         hover = shared.split(".abos-delete:is(:hover, :focus-visible, :active),", 1)[1].split("}", 1)[0]
         self.assertIn("color: var(--muted)", control)
         self.assertIn("background: var(--bubble)", hover)
+        self.assertIn(".abos-remove:is(:hover, :focus-visible, :active),", hover)
         self.assertNotIn("--danger", control)
         self.assertNotIn("--danger", hover)
         self.assertIn(".view-x svg { width: 10px; height: 10px; }", css)
         self.assertIn(".abos-delete svg { width: 16px; height: 16px; }", shared)
+        self.assertIn(".abos-remove svg { width: 16px; height: 16px; }", shared)
         self.assertIn(".abos-delete.abos-delete-small svg { width: 12px; height: 12px; }", shared)
+        self.assertIn(".abos-action-small svg { width: 12px; height: 12px; }", shared)
+        self.assertIn(":is(.abos-delete, .abos-remove):focus-visible { outline: 2px solid currentColor; outline-offset: 2px; }", shared)
         self.assertIn("width: 44px;\n  height: 44px;", css)
         self.assertIn(".intake-page .company-logo-preview .abos-delete", form)
+        self.assertIn(".intake-documents .abos-delete", form)
         self.assertIn(".intake-admin-list .intake-delete-cell .abos-delete", form)
         self.assertIn("width: 44px;", form)
+
+    def test_shared_action_glyphs_are_neutral_and_have_two_sizes(self):
+        from pathlib import Path
+
+        from django.conf import settings
+
+        shared = Path(settings.BASE_DIR, "apps/core/static/core/shell.css").read_text()
+        states = shared.split(".abos-delete:is(:hover, :focus-visible, :active),", 1)[1].split("}", 1)[0]
+        self.assertIn(".abos-remove:is(:hover, :focus-visible, :active),", states)
+        self.assertIn("color: var(--muted)", states)
+        self.assertIn("background: var(--bubble)", states)
+        self.assertNotIn("--danger", states)
+        self.assertIn("svg { width: 16px; height: 16px; }", shared)
+        self.assertIn(".abos-action-small svg { width: 12px; height: 12px; }", shared)
+
+    def test_document_tiles_keep_the_shared_hit_area(self):
+        from pathlib import Path
+
+        from django.conf import settings
+
+        for path, selector in (
+            ("apps/moab/static/shell/shell.css", ".src.doc > .abos-delete"),
+            ("apps/intake/static/intake/form.css", ".intake-documents .abos-delete"),
+        ):
+            css = Path(settings.BASE_DIR, path).read_text()
+            hit = css.split(selector, 1)[1].split("}", 1)[0]
+            self.assertIn("width: 44px", hit)
+            self.assertIn("height: 44px", hit)
+            self.assertNotIn(".doc-x svg", css)

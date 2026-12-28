@@ -1,5 +1,5 @@
 <div id="logo-slot-{{ slot.mode }}">
-  {% if error %}{% include "core/callout.html" with tone="negative" headline="Upload failed" body=error live="alert" only %}{% endif %}
+  {% if error %}{% include "core/callout.html" with tone="negative" headline=error_headline|default:"Upload failed" body=error live="alert" only %}{% endif %}
   <form method="post" class="stack" enctype="multipart/form-data"
         action="{{ upload_url }}"
         hx-post="{{ upload_url }}"
@@ -25,7 +25,9 @@
           hx-post="{{ remove_url }}"
           hx-target="{{ target }}" hx-swap="{{ swap }}"
           hx-sync="{{ sync }}" hx-disabled-elt="find button">{% csrf_token %}
-      {% include "core/delete_button.html" with object_name=slot.mode|add:"-mode logo" small=True only %}
+      {% with logo_name=slot.mode|add:"-mode logo" %}
+      {% include "core/delete_button.html" with object_name=logo_name kind="logo" consequence="This deletes the stored "|add:logo_name|add:" file. This cannot be undone." small=True only %}
+      {% endwith %}
     </form>
   </div>
   {% endif %}

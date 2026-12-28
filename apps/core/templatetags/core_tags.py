@@ -39,3 +39,10 @@ def calendar_fallback(value):
         value = value.astimezone(dt_timezone.utc)
         return dateformat.format(value, "M j, Y, g:i A") + " UTC"
     return dateformat.format(value, "M j, Y")
+
+
+
+@register.simple_tag(takes_context=True)
+def take_removal_undo(context):
+    session = getattr(context.get("request"), "session", None)
+    return session.pop("removal_undo", None) if session is not None else None

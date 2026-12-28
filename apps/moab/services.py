@@ -22,6 +22,7 @@ from .model_registry import (
     model_surface,
     registered_specs,
     remove_model,
+    restore_model,
     resolve_model,
     selection_appearance,
 )

@@ -8,7 +8,7 @@
 <div id="grants-panel">{% include "console/_grants_panel.html" %}</div>
 {% if can_remove %}
 <h2>Membership</h2>
-<form method="post" action="{% url 'console:member_remove' person.pk %}">{% csrf_token %}<button type="submit">Remove from {{ tenant.name }}</button></form>
+<form method="post" action="{% url 'console:member_remove' person.pk %}">{% csrf_token %}{% include "core/remove_button.html" with object_name=person.name only %}</form>
 <p class="muted">Removing them also removes their access here. Their account is not deleted.</p>
 {% endif %}
 {% if can_deactivate %}

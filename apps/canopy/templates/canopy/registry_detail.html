@@ -24,10 +24,13 @@
 </dl>
 
 {% if gateway_edit_url or gateway_delete_url %}
-<p>
+<div class="row">
   {% if gateway_edit_url %}<a href="{{ gateway_edit_url }}" data-shell-detail>Edit gateway</a>{% endif %}
-  {% if gateway_delete_url %}<a href="{{ gateway_delete_url }}" data-shell-detail>Delete gateway</a>{% endif %}
-</p>
+  {% if gateway_delete_url %}<form method="post" class="inline" action="{{ gateway_delete_url }}">
+    {% csrf_token %}
+    {% include "core/delete_button.html" with object_name=record.name|default:record.identifier kind="gateway" only %}
+  </form>{% endif %}
+</div>
 {% endif %}
 
 {% if section == "device-types" %}

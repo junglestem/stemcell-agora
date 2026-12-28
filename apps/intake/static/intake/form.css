@@ -368,6 +368,7 @@ main.page.intake-page {
 
 /* These targets stay 44px whether the glyph is Standard or Small. */
 .intake-page .company-logo-preview .abos-delete,
+.intake-documents .abos-delete,
 .intake-admin-list .intake-delete-cell .abos-delete {
   width: 44px;
   height: 44px;
@@ -378,7 +379,6 @@ main.page.intake-page {
 .intake-admin-list .intake-delete-cell .abos-delete {
   margin-inline-start: auto;
 }
-
 .intake-page a.intake-consultation {
   display: inline-block;
   padding: 13px 26px;

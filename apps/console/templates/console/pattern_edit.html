@@ -8,7 +8,7 @@
 {% if pattern %}
 <form method="post" action="{% url 'console:pattern_delete' %}">{% csrf_token %}
   <input type="hidden" name="context" value="{{ pattern.context }}"><input type="hidden" name="unit" value="{{ pattern.unit.code }}"><input type="hidden" name="container" value="{{ pattern.container.code }}">
-  <button type="submit">Delete pattern</button> <span class="muted">A unit's default pattern cannot be deleted.</span>
+  {% include "core/delete_button.html" with object_name=pattern.context kind="pattern"  only %} <span class="muted">A unit's default pattern cannot be deleted.</span>
 </form>
 {% endif %}
 {% elif pattern %}

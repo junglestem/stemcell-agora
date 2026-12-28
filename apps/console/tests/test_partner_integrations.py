@@ -888,8 +888,8 @@ class PartnerIntegrationTests(TestCase):
         self.assertContains(page, "Add site")
         html = page.content.decode()
         watched = html[html.index("Watched sites"):html.index("Add site")]
-        self.assertIn('class="abos-delete"', watched)
-        self.assertIn("M3 6h18", watched)
+        self.assertIn('class="abos-remove"', watched)
+        self.assertIn("M6 6l12 12M18 6 6 18", watched)
         self.assertIn("data-sites-page", watched)
         self.assertIn("data-sites-sidecar", watched)
         self.assertIn(">Host<", watched)
@@ -929,7 +929,7 @@ class PartnerIntegrationTests(TestCase):
 
         removed = self.client.post(detail, {"action": "remove_site", "slug": "junglestem-com"})
         self.assertEqual(removed.status_code, 302)
-        self.assertNotContains(self.client.get(detail), "junglestem.com")
+        self.assertContains(self.client.get(detail), "Removed junglestem.com from watched sites.")
         document, enabled = self._websites_row()
         self.assertFalse(any(row["slug"] == "junglestem-com" for row in document["sites"]))
         self.assertFalse(enabled)
@@ -950,6 +950,12 @@ class PartnerIntegrationTests(TestCase):
         document, _enabled = self._websites_row()
         self.assertFalse(any(row["slug"] == "junglestem-com" for row in document["sites"]))
         self.assertTrue(any(row["slug"] == "example-shop-test" for row in document["sites"]))
+        undo = self.client.session["watched_site_undo"]["token"]
+        restored = self.client.post(detail, {"action": "restore_site", "undo": undo})
+        self.assertEqual(restored.status_code, 302)
+        document, _enabled = self._websites_row()
+        self.assertEqual(document["sites"][:-1], seed_rows())
+
 
     def test_a_watched_site_change_is_owner_only_and_rejects_a_bad_url(self):
         call_command("seed_collector_config", org_node_id=self.world.acme_root.pk, stdout=StringIO())
@@ -1441,13 +1447,13 @@ class SlideOverRefreshBrowserTests(StaticLiveServerTestCase, RealCommitTestCase)
                 expect(site_list.locator(".watched-site-name")).to_have_text([row["name"] for row in rows])
                 expect(site_list.locator("th")).to_have_count(0)
                 remove = site_list.get_by_role("button", name=f"Remove {first['name']}", exact=True)
-                expect(remove).to_have_class("abos-delete")
+                expect(remove).to_have_class("abos-remove")
                 expect(remove).to_have_attribute("title", f"Remove {first['name']}")
                 expect_glyph(remove, "--muted")
                 fit = sidecar.evaluate("""dialog => {
                     const list = dialog.querySelector('[data-sites-sidecar]');
                     const box = dialog.getBoundingClientRect();
-                    const buttons = [...list.querySelectorAll('.abos-delete')];
+                    const buttons = [...list.querySelectorAll('.abos-remove')];
                     return {
                         dialogOverflow: dialog.scrollWidth - dialog.clientWidth,
                         listOverflow: list.scrollWidth - list.clientWidth,
@@ -1501,9 +1507,9 @@ class SlideOverRefreshBrowserTests(StaticLiveServerTestCase, RealCommitTestCase)
                 expect(detail_table).to_be_visible()
                 expect(detail_table.locator("th")).to_have_text(["Name", "Host", "URL", "Actions"])
                 remove = detail_table.get_by_role("button", name=f"Remove {second['name']}", exact=True)
-                expect(remove).to_have_class("abos-delete")
+                expect(remove).to_have_class("abos-remove")
                 expect_glyph(remove, "--muted")
-                self.assertEqual(detail_table.locator(".abos-delete").count(), len(rows) - 1)
+                self.assertEqual(detail_table.locator(".abos-remove").count(), len(rows) - 1)
                 if evidence:
                     detail_table.scroll_into_view_if_needed()
                     page.screenshot(path=str(Path(evidence) / "detail-watched-sites.png"))

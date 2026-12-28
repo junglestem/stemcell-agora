@@ -197,8 +197,11 @@
   color: var(--danger);
   border-color: currentColor;
 }
-/* Trashcan delete. Neutral at rest, and the same bubble hover as the other icon buttons. No red on the glyph. */
+/* Trashcan delete and cross remove. Neutral at rest, bubble hover, no red on the glyph. */
 .abos-delete {
+  color: var(--muted);
+}
+:is(.abos-delete, .abos-remove) {
   display: inline-grid;
   place-items: center;
   width: 28px;
@@ -216,6 +219,7 @@
   cursor: pointer;
 }
 .abos-delete:is(:hover, :focus-visible, :active),
+.abos-remove:is(:hover, :focus-visible, :active),
 .app-signed-in :is(.page, .shell-detail) a.abos-delete:is(:hover, :focus-visible, :active) {
   border: 0;
   background: var(--bubble);
@@ -223,10 +227,36 @@
   box-shadow: none;
   text-decoration: none;
 }
-.abos-delete:disabled { opacity: .55; cursor: not-allowed; }
+:is(.abos-delete, .abos-remove):focus-visible { outline: 2px solid currentColor; outline-offset: 2px; }
+:is(.abos-delete, .abos-remove):disabled { opacity: .55; cursor: not-allowed; }
 /* Standard is the list glyph. Small is one step down for compact tiles and logo slots. Hit area is set by the surface. */
 .abos-delete svg { width: 16px; height: 16px; }
+.abos-remove svg { width: 16px; height: 16px; }
 .abos-delete.abos-delete-small svg { width: 12px; height: 12px; }
+:is(.abos-delete, .abos-remove).abos-action-small svg { width: 12px; height: 12px; }
+.abos-delete-dialog {
+  max-width: min(30rem, calc(100% - 2rem));
+  padding: 1.25rem;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-button);
+  background: var(--panel);
+  color: var(--text);
+  box-shadow: var(--shadow-dialog);
+}
+.abos-delete-dialog form { display: flex; justify-content: end; gap: .5rem; }
+.abos-delete-dialog::backdrop { background: rgb(0 0 0 / .45); }
+.abos-undo-toast {
+  position: fixed;
+  inset: auto 1rem 1rem auto;
+  z-index: 100;
+  display: flex;
+  align-items: center;
+  gap: .75rem;
+  padding: .75rem;
+  background: var(--panel);
+  color: var(--text);
+  box-shadow: var(--shadow-dialog);
+}
 /* The detail page keeps the wide watched-sites table. The sidecar mounts that same section and shows the compact list. */
 .partner-detail {
   display: flex;

@@ -7,6 +7,7 @@ re-check everything, so an absent control is a courtesy, never the protection. A
 import json
 from datetime import datetime, timezone
 from functools import wraps
+from secrets import token_urlsafe
 
 from django.apps import apps
 from django.conf import settings
@@ -54,6 +55,7 @@ from apps.moab.services import (
     integration_mark,
     model_surface,
     remove_model,
+    restore_model,
 )
 from apps.tenancy import services as tenancy
 from apps.units import services as units
@@ -641,7 +643,7 @@ def tenant_logo_file(request):
 def company_logo_remove(request, node_id):
     _tenant_company(request, node_id)
     logo_theme.remove(request.tenant)
-    return JsonResponse({"removed": True, "message": "Removed."})
+    return JsonResponse({"removed": True, "message": "Deleted logo."})
 
 
 @tenant_scope
@@ -844,26 +846,49 @@ def grant_add(request, user_id):
         error = "Choose a node."
     else:
         try:
-            access.grant_role(request.user, user, node, request.POST.get("role", ""))
+            role = request.POST.get("role", "")
+            undo = request.POST.get("undo")
+            if undo:
+                access.undo_grant_revoke(request.user, user, node, role, undo)
+            else:
+                access.grant_role(request.user, user, node, role)
         except access.PolicyDenied as exc:
             error = policy_message(exc)
-    return render_htmx_or_redirect(request, "console/_grants_panel.html", _grants_ctx(request, user, membership, error=error), reverse("console:person", args=[user.pk]))
+    ctx = _grants_ctx(request, user, membership, error=error)
+    if error and request.POST.get("undo") and not is_htmx(request):
+        return render(request, "console/person.html", ctx, status=400)
+    return render_htmx_or_redirect(request, "console/_grants_panel.html", ctx, reverse("console:person", args=[user.pk]))
+
+
+def _removal_undo(statement, url, **fields):
+    return {"statement": statement, "url": url, "fields": fields}
 
 
 @tenant_scope
 @require_POST
 def grant_revoke(request, user_id):
     user, membership = _person(request, user_id)
-    error = ""
+    error, undo_action = "", None
     node = tenancy.get_node(request.POST.get("node", "")) if _valid_uuid(request.POST.get("node", "")) else None
     if node is None or node.tenant_id != request.tenant.pk:
         error = "Unknown grant."
     else:
+        role = request.POST.get("role", "")
         try:
-            access.revoke_role(request.user, user, node, request.POST.get("role", ""))
+            audit = access.revoke_role(request.user, user, node, role, return_audit=True)
+            if audit:
+                undo_action = _removal_undo(
+                    f"Removed access for {user.name} at {node.name}.",
+                    reverse("console:grant_add", args=[user.pk]), node=str(node.pk), role=role, undo=str(audit.pk),
+                )
         except access.PolicyDenied as exc:
             error = policy_message(exc)
-    return render_htmx_or_redirect(request, "console/_grants_panel.html", _grants_ctx(request, user, membership, error=error), reverse("console:person", args=[user.pk]))
+    ctx = _grants_ctx(request, user, membership, error=error)
+    if is_htmx(request):
+        ctx["grant_undo"] = undo_action
+    elif undo_action:
+        request.session["removal_undo"] = undo_action
+    return render_htmx_or_redirect(request, "console/_grants_panel.html", ctx, reverse("console:person", args=[user.pk]))
 
 
 @tenant_scope
@@ -871,7 +896,16 @@ def grant_revoke(request, user_id):
 def member_remove(request, user_id):
     user, membership = _person(request, user_id)
     try:
-        access.end_membership(request.user, request.tenant, user)
+        undo_id = request.POST.get("undo")
+        if undo_id:
+            access.undo_membership_end(request.user, request.tenant, user, undo_id)
+            return redirect("console:person", user_id=user.pk)
+        audit = access.end_membership(request.user, request.tenant, user, return_audit=True)
+        if audit:
+            request.session["removal_undo"] = _removal_undo(
+                f"Removed {user.name} from {request.tenant.name}.",
+                reverse("console:member_remove", args=[user.pk]), undo=str(audit.pk),
+            )
     except access.PolicyDenied as exc:
         ctx = _grants_ctx(request, user, membership, error=policy_message(exc))
         ctx.update(can_remove=True, can_deactivate=False, rename_form=RenameForm(initial={"name": user.name}))
@@ -1220,7 +1254,21 @@ def composer_models(request):
             if action == "add":
                 add_model(actor=request.user, node=request.root, model_id=request.POST.get("model", ""))
             elif action == "remove":
-                remove_model(actor=request.user, node=request.root, model_id=request.POST.get("model", ""))
+                registration = remove_model(actor=request.user, node=request.root, model_id=request.POST.get("model", ""))
+                token = token_urlsafe(16)
+                request.session["composer_model_undo"] = {
+                    "tenant": str(request.tenant.pk), "registration": registration, "token": token,
+                }
+                request.session["removal_undo"] = _removal_undo(
+                    f"Removed {registration[1]}.", reverse("console:composer_models"),
+                    action="undo_remove", undo=token,
+                )
+            elif action == "undo_remove":
+                saved = request.session.get("composer_model_undo")
+                if not saved or saved["tenant"] != str(request.tenant.pk) or saved["token"] != request.POST.get("undo"):
+                    raise ModelRegistryError("This model removal can no longer be undone.")
+                restore_model(actor=request.user, node=request.root, registration=saved["registration"])
+                request.session.pop("composer_model_undo", None)
             else:
                 raise Http404("Not found.")
         except ModelRegistryError as exc:
@@ -1325,9 +1373,13 @@ def partner_integration_detail(request, key):
     action = request.POST.get("action") if request.method == "POST" else ""
     if request.method == "POST":
         try:
-            value = change_partner(
-                actor=request.user, node=request.root, key=key, action=action, data=request.POST,
-            )
+            data = request.POST
+            if action == "restore_site":
+                saved = request.session.get("watched_site_undo")
+                if not saved or saved["tenant"] != str(request.tenant.pk) or saved["token"] != request.POST.get("undo"):
+                    raise PartnerError("This watched site removal can no longer be undone.")
+                data = saved["removed"]
+            value = change_partner(actor=request.user, node=request.root, key=key, action=action, data=data)
         except (PartnerError, VaultError) as exc:
             if action == "reveal":
                 return JsonResponse({"error": str(exc)}, status=400)
@@ -1335,14 +1387,26 @@ def partner_integration_detail(request, key):
         else:
             if action == "reveal":
                 return JsonResponse({"value": value})
+            if action == "restore_site":
+                request.session.pop("watched_site_undo", None)
+            if action == "remove_site" and value:
+                token = token_urlsafe(16)
+                request.session["watched_site_undo"] = {
+                    "tenant": str(request.tenant.pk), "token": token, "removed": value,
+                }
+                request.session["removal_undo"] = _removal_undo(
+                    f"Removed {value['site']['name']} from watched sites.",
+                    reverse("console:partner_integration_detail", args=[key]),
+                    action="restore_site", undo=token, return_to=request.POST.get("return_to", ""),
+                )
             if action == "auto_tune" and htmx:
                 pass
-            elif action == "remove_site" and request.POST.get("return_to") == "integration_list":
+            elif action in {"remove_site", "restore_site"} and request.POST.get("return_to") == "integration_list":
                 return redirect("console:partner_integrations")
             elif action in {"set_request_budget", "set_failure_backoff"}:
                 if not htmx:
                     return redirect("console:partner_integration_detail", key=key)
-            elif action in {"rotate", "auto_tune", "set_model", "add_site", "remove_site"}:
+            elif action in {"rotate", "auto_tune", "set_model", "add_site", "remove_site", "restore_site"}:
                 return redirect("console:partner_integration_detail", key=key)
             else:
                 return redirect("console:partner_integrations")

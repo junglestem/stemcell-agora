@@ -1,4 +1,12 @@
-{# Permanent erasure: one neutral trashcan. Standard is the 16px glyph. small selects the 12px glyph. verb overrides the accessible name and tooltip. #}
-<button type="{% if button_type %}{{ button_type }}{% else %}submit{% endif %}" class="abos-delete{% if small %} abos-delete-small{% endif %}" aria-label="{% firstof verb 'Delete' %} {{ object_name }}" title="{% firstof verb 'Delete' %} {{ object_name }}"{% if submit_name %} name="{{ submit_name }}" value="{{ submit_value }}"{% endif %}{% if hx_post %} hx-post="{{ hx_post }}"{% endif %}{% if confirm_lead %} hx-confirm="{{ confirm_lead }}{{ object_name }}{{ confirm_tail }}"{% endif %}{% if hx_disabled %} hx-disabled-elt="{{ hx_disabled }}"{% endif %}>
+{# Permanent erasure: one neutral trashcan. Standard is the 16px glyph. small selects the 12px glyph. The named dialog confirms. #}
+<button type="{{ button_type|default:'submit' }}" class="abos-delete{% if small %} abos-delete-small{% endif %}{% if extra_class %} {{ extra_class }}{% endif %}"
+        aria-label="{% firstof verb 'Delete' %} {% if label_prefix %}{{ label_prefix }} {% endif %}{{ object_name }}"
+        title="{% firstof verb 'Delete' %} {% if label_prefix %}{{ label_prefix }} {% endif %}{{ object_name }}"
+        aria-haspopup="dialog" data-delete-name="{{ dialog_name|default:object_name }}" data-delete-kind="{{ kind|default:'item' }}"{% if consequence %} data-delete-consequence="{{ consequence }}"{% endif %}
+        {% if submit_name %}name="{{ submit_name }}" value="{{ submit_value }}"{% endif %}
+        {% if hx_post %}hx-post="{{ hx_post }}"{% elif post_url %}hx-post="{{ post_url }}"{% endif %}
+        {% if confirm_lead %} hx-confirm="{{ confirm_lead }}{{ object_name }}{{ confirm_tail }}"{% endif %}
+        {% if hx_disabled %} hx-disabled-elt="{{ hx_disabled }}"{% elif hx_post or post_url %} hx-disabled-elt="this"{% endif %}
+        {% if disabled %} disabled{% endif %}>
   {% include "core/icon.html" with icon="trash" only %}
 </button>

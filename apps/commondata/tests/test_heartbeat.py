@@ -19,7 +19,7 @@ from apps.commondata.collector.heartbeat import (
     DEFAULT_BEAT, MAX_SECONDS, effective_cadence, migrated_cadence, nearest_beat, next_auto_due,
     require_seconds, snap_up,
 )
-from apps.commondata.collector.pollers import DEFAULT_RUN_ORDER, github, godaddy, porkbun, proxmox
+from apps.commondata.collector.pollers import github, godaddy, porkbun, proxmox
 from apps.commondata.collector.schedule import cycle
 from apps.commondata.collector.stage import Outcome, Record
 from apps.commondata.dbroles import (
@@ -927,8 +927,7 @@ class HeartbeatSchedulerTests(TestCase):
         self._enable(("github", "websites", "proxmox"))
         set_max_threads(actor=self.world.olive, tenant=self.world.acme, value="1")
         order = ["proxmox", "github", "websites"]
-        remaining = [key for key in DEFAULT_RUN_ORDER if key not in order]
-        set_run_order(actor=self.world.olive, tenant=self.world.acme, keys=order + remaining)
+        set_run_order(actor=self.world.olive, tenant=self.world.acme, keys=order)
         clock = ElapsedClock(cut, source=lambda: 0.0)
         calls = []
 

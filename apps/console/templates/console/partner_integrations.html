@@ -1,10 +1,35 @@
 {% extends "console/base.html" %}
 {% load static %}
 {% block title %}Integrations · {{ tenant.name }}{% endblock %}
-{% block head %}<script src="{% static 'console/partner-integrations.js' %}" defer></script>{% endblock %}
+{% block head %}<script src="{% static 'console/partner-integrations.js' %}" defer></script>
+<script src="{% static 'console/collector-settings.js' %}" defer></script>
+<script src="{% static 'console/collector-run-order.js' %}" defer></script>
+<script src="{% static 'core/vendor/alpinejs.min.js' %}" defer></script>
+{% endblock %}
 {% block content %}
 <h1>Integrations</h1>
-<div class="capture-grid" id="partner-integration-cards" hx-get="{% url 'console:partner_integrations_refresh' %}" hx-trigger="every {{ refresh_beat }}s [!this.contains(document.activeElement)], abos:refocus" hx-swap="innerHTML">
+<section aria-label="Collector scheduler" class="collector-scheduler-settings">
+  <form class="row" method="post" action="{% url 'console:partner_integrations' %}"
+        hx-post="{% url 'console:partner_integrations' %}" hx-trigger="change, submit" hx-swap="none" hx-sync="this:queue last">
+    {% csrf_token %}
+    <input type="hidden" name="action" value="set_system_beat">
+    <label>System beat (seconds)
+      <input id="system-beat-seconds" type="number" name="system_beat_seconds" min="1" max="3600" step="1" required value="{{ beat_seconds }}">
+    </label>
+    <p class="errorlist" id="beat-error" role="alert"{% if not beat_error %} hidden{% endif %}>{{ beat_error }}</p>
+  </form>
+  <form class="row" method="post" action="{% url 'console:partner_integrations' %}"
+        hx-post="{% url 'console:partner_integrations' %}" hx-trigger="change, submit" hx-swap="none" hx-sync="this:queue last">
+    {% csrf_token %}
+    <input type="hidden" name="action" value="set_max_threads">
+    <label>Max threads
+      <input id="collector-max-threads" type="number" name="max_threads" min="1" max="2147483647" step="1" required value="{{ max_threads }}">
+    </label>
+    <p class="errorlist" id="threads-error" role="alert"{% if not threads_error %} hidden{% endif %}>{{ threads_error }}</p>
+  </form>
+</section>
+{% include "console/_partner_integration_poll.html" %}
+<div id="partner-integration-cards">
   {% include "console/partner_integration_cards.html" %}
 </div>
 <dialog class="shell-detail" id="shell-detail" aria-label="Partner integration details"

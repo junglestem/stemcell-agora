@@ -64,7 +64,7 @@ def _rows(cursor, tenant):
         SELECT i.integration_key, i.enabled, i.department_code, i.credential_env, i.settings,
                i.target_scope, i.cadence_seconds, i.cadence_mode, i.aligned_beat_seconds,
                i.model_override, i.tuned_model, i.tune_state, i.tuned_at,
-               i.tune_due_at, i.bakeoff
+               i.tune_due_at, i.bakeoff, i.run_order
         FROM public.collector_integration i
         JOIN public.tenancy_orgnode n ON n.id = i.org_node_id
         LEFT JOIN public.collector_state s ON s.integration_key = i.integration_key
@@ -117,10 +117,10 @@ def partner_catalog(*, actor, node, selected=None):
         for key, (credentials, fields, _) in CATALOG.items():
             (
                 enabled, department, declared, document, scope, cadence_seconds, cadence_mode, aligned_beat,
-                override, tuned, tune_state, tuned_at, _tune_due_at, bakeoff,
+                override, tuned, tune_state, tuned_at, _tune_due_at, bakeoff, run_order,
             ) = current.get(key, (
                 False, None, credentials, settings_document(fields, {}), {}, beat, "auto", beat,
-                None, None, "never", None, None, None,
+                None, None, "never", None, None, None, None,
             ))
             seconds = effective_cadence(cadence_mode, cadence_seconds, aligned_beat, beat)
             tune_state = tune_state or "never"
@@ -133,7 +133,7 @@ def partner_catalog(*, actor, node, selected=None):
             shown = seconds if key in current else None
             row = {
                 "key": key, "name": connection_label(key, NAMES.get(key, key.title()), document if key in current else None),
-                "enabled": enabled, "department": department,
+                "enabled": enabled, "department": department, "run_order": run_order,
                 "api": api,
                 "cadence_mode": cadence_mode, "cadence_seconds": int(cadence_seconds),
                 "cadence_note": _cadence_note(cadence_mode if key in current else "auto", seconds, beat),
@@ -170,6 +170,8 @@ def partner_catalog(*, actor, node, selected=None):
             if key == "websites":
                 row["sites"] = rows_from_document(_document(document) if key in current else {})
             rows.append(row)
+    fallback = {key: index for index, key in enumerate(DEFAULT_RUN_ORDER)}
+    rows.sort(key=lambda row: (row["run_order"] or 0, fallback.get(row["key"], len(fallback)), row["key"]))
     return rows, departments
 
 
@@ -189,6 +191,9 @@ def change_partner(*, actor, node, key, action, data):
                 if exc.code != "unknown_department":
                     raise
                 raise PartnerError("Select a department.") from exc
+        if action in {"save", "disable"}:
+            # Enablement changes the set accepted by the run-order editor.
+            tenancy.lock_tenant(node.tenant_id)
         if action in {"save", "auto_tune", "set_model", "add_site", "remove_site"}:
             cursor.execute("""
                 INSERT INTO public.collector_integration
@@ -270,6 +275,8 @@ def change_partner(*, actor, node, key, action, data):
             if key == "quickbooks":
                 _seed_qbo(cursor, document, current, data)
         _write_credentials(cursor, key, {name: value for name, value in values.items() if value})
+        if not enabled:
+            _store_run_order(cursor, [*_run_order(cursor, node.tenant), key])
         cursor.execute("""
             UPDATE public.collector_integration SET enabled = true, department_tenant_id = %s,
                 department_code = %s, settings = %s, target_scope = %s,
@@ -345,21 +352,15 @@ def _run_order(cursor, tenant):
     cursor.execute("""
         SELECT i.integration_key FROM public.collector_integration i
         JOIN public.tenancy_orgnode n ON n.id = i.org_node_id
-        WHERE n.tenant_id = %s
+        WHERE n.tenant_id = %s AND n.is_active AND i.enabled
         ORDER BY i.run_order, array_position(%s::text[], i.integration_key), i.integration_key
     """, (tenant.pk, list(DEFAULT_RUN_ORDER)))
     return [key for key, in cursor.fetchall()]
 
 
-def scheduler_settings(tenant):
+def scheduler_settings():
     with connections[settings.AGORA_DB_ALIAS].cursor() as cursor:
-        return {
-            "max_threads": read_max_threads(cursor),
-            "run_order": [
-                {"key": key, "name": NAMES.get(key, key.title())}
-                for key in _run_order(cursor, tenant)
-            ],
-        }
+        return {"beat_seconds": read_beat(cursor), "max_threads": read_max_threads(cursor)}
 
 
 def set_max_threads(*, actor, tenant, value):
@@ -383,11 +384,15 @@ def set_run_order(*, actor, tenant, keys):
         if len(keys) != len(current) or set(keys) != set(current):
             raise PartnerError("The integration list changed. Try reordering again.")
         if keys != current:
-            cursor.execute("""
-                UPDATE public.collector_integration i SET run_order = ordered.position
-                FROM unnest(%s::text[]) WITH ORDINALITY AS ordered(key, position)
-                WHERE i.integration_key = ordered.key AND i.run_order IS DISTINCT FROM ordered.position
-            """, (keys,))
+            _store_run_order(cursor, keys)
+
+
+def _store_run_order(cursor, keys):
+    cursor.execute("""
+        UPDATE public.collector_integration i SET run_order = ordered.position
+        FROM unnest(%s::text[]) WITH ORDINALITY AS ordered(key, position)
+        WHERE i.integration_key = ordered.key AND i.run_order IS DISTINCT FROM ordered.position
+    """, (keys,))
 
 
 def _cadence_plan(data, beat, mode):

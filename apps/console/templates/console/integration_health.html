@@ -1,31 +1,8 @@
 {% extends "console/base.html" %}
-{% load static %}
-{% load core_tags %}
 {% block title %}Integration health · {{ tenant.name }}{% endblock %}
-{% block head %}<script src="{% static 'console/integration-health.js' %}" defer></script>
-{% if can_set_beat %}
-<script src="{% static 'console/collector-run-order.js' %}" defer></script>
-<script src="{% static 'core/vendor/alpinejs.min.js' %}" defer></script>
-{% endif %}
-{% endblock %}
 {% block content %}
 <h1>Integration health</h1>
 {% include "console/_health_totals.html" %}
-{% include "core/callout.html" with headline="Stored setting" body=note only %}
-{% if can_set_beat %}
-<section aria-label="Collector scheduler" class="health-scheduler-settings">
-<p class="errorlist" id="beat-error" role="alert"{% if not beat_error %} hidden{% endif %}>{{ beat_error }}</p>
-<form class="row" id="system-beat-form" method="post" action="{% url 'console:integration_health' %}"
-      hx-post="{% url 'console:integration_health' %}" hx-trigger="change, submit" hx-swap="none" hx-sync="this:queue">
-  {% csrf_token %}
-  <input type="hidden" name="action" value="set_system_beat">
-  <label>System beat (seconds)
-    <input id="system-beat-seconds" type="number" name="system_beat_seconds" min="1" max="3600" step="1" required value="{{ beat_seconds }}">
-  </label>
-</form>
-{% include "console/_health_scheduler.html" %}
-</section>
-{% endif %}
 <div id="health-refresh" hidden hx-get="{% url 'console:integration_health_refresh' %}" hx-trigger="every {{ refresh_beat }}s, abos:refocus" hx-swap="none"></div>
 {% if rows %}
 <div class="capture-grid">
@@ -33,37 +10,6 @@
   <article class="list-card capture-card" id="{{ row.key }}">
     <h2>{{ row.name }}</h2>
     {% include "console/_health_badges_region.html" %}
-    <p class="errorlist" id="capture-error-{{ row.key }}" role="alert"{% if not error or error_key != row.key %} hidden{% endif %}>{% if error_key == row.key %}{{ error }}{% endif %}</p>
-    {% comment %}
-    Each control posts the field it changed. queue all keeps every field's request, in order.
-    A bare queue is htmx's "last" and would drop an earlier field while one request is in flight.
-    {% endcomment %}
-    <form class="row" id="capture-controls-{{ row.key }}" method="post" action="{% url 'console:integration_health' %}#{{ row.key }}"
-          hx-on:submit="event.preventDefault()">
-      {% csrf_token %}
-      <input type="hidden" name="integration_key" value="{{ row.key }}">
-      <label>Capture mode
-        <select id="capture-mode-{{ row.key }}" name="capture_mode" aria-label="Capture mode for {{ row.name }}"
-                hx-post="{% url 'console:integration_health' %}" hx-trigger="change" hx-swap="none"
-                hx-sync="#capture-controls-{{ row.key }}:queue all" hx-vals='{"changed": "capture_mode"}'>
-          {% include "console/_capture_mode_options.html" %}
-        </select>
-      </label>
-      <label>Stewardship
-        <select id="capture-hold-{{ row.key }}" name="capture_hold" aria-label="Stewardship for {{ row.name }}"
-                hx-post="{% url 'console:integration_health' %}" hx-trigger="change" hx-swap="none"
-                hx-sync="#capture-controls-{{ row.key }}:queue all" hx-vals='{"changed": "capture_hold"}'>
-          {% include "console/_capture_hold_options.html" %}
-        </select>
-      </label>
-      <label class="capture-reason-field">Reason
-        <input id="capture-reason-{{ row.key }}" type="text" name="capture_reason" value="{{ row.reason }}" maxlength="200"
-               aria-label="Reason for {{ row.name }}" hx-post="{% url 'console:integration_health' %}"
-               hx-trigger="blur changed" hx-swap="none" hx-sync="#capture-controls-{{ row.key }}:queue all"
-               hx-vals='{"changed": "capture_reason"}'
-               hx-on:keydown="if (event.key === 'Enter') { event.preventDefault(); this.blur(); }">
-      </label>
-    </form>
     {% include "console/_health_figures_region.html" %}
   </article>
   {% endfor %}

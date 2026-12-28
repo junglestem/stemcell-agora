@@ -1,23 +1,23 @@
-{% load static %}
 {% if manual_pins >= 2 %}
 {% include "core/callout.html" with tone="warning" headline="Manual cadence pins" body="Auto follows the system heartbeat. Manual is a cadence a person set." only %}
 {% endif %}
-{% for row in rows %}
-  <article class="list-card capture-card" id="{{ row.key }}">
-    <header class="list-heading">
-      <h2><a href="{% url 'console:partner_integration_detail' row.key %}" id="edit-{{ row.key }}" data-shell-detail>
-        <img src="{% static row.mark.icon %}" alt="" width="24" height="24"{% if row.mark.on_dark %} class="on-dark"{% endif %}>
-        {{ row.name }}
-      </a></h2>
-      <div class="capture-card-actions">
-        {% include "core/labeled_value_badge.html" with badge=row.list_badge model=row.model only %}
-        <form method="{% if row.enabled %}post{% else %}get{% endif %}" action="{% url 'console:partner_integration_detail' row.key %}"{% if not row.enabled %} data-shell-detail{% endif %}>
-          {% if row.enabled %}{% csrf_token %}<input type="hidden" name="action" value="disable">{% endif %}
-          {% with switch_id="enable-"|add:row.key %}
-            {% include "core/switch.html" with id=switch_id label="Enabled" checked=row.enabled type="submit" only %}
-          {% endwith %}
-        </form>
-      </div>
-    </header>
-  </article>
-{% endfor %}
+{% if order_error %}<p class="errorlist" role="alert">{{ order_error }}</p>{% endif %}
+<div class="capture-grid" aria-label="Enabled integrations in run order" x-data="collectorRunOrder">
+  <form id="collector-run-order-form" method="post" action="{% url 'console:partner_integrations' %}"
+        hx-post="{% url 'console:partner_integrations' %}" hx-target="#partner-integration-cards"
+        hx-sync="#partner-integration-cards:drop" hidden>
+    {% csrf_token %}
+    <input type="hidden" name="action" value="set_run_order">
+  </form>
+  {% for row in enabled_rows %}
+    {% include "console/_partner_integration_card.html" %}
+  {% endfor %}
+</div>
+{% if disabled_rows %}
+<hr class="collector-integration-divider">
+<div class="capture-grid" aria-label="Unused integrations">
+  {% for row in disabled_rows %}
+    {% include "console/_partner_integration_card.html" %}
+  {% endfor %}
+</div>
+{% endif %}

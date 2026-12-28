@@ -69,7 +69,8 @@ class PartnerIntegrationTests(TestCase):
             "cpanel": ("Token",),
         }
         call_command("seed_collector_config", org_node_id=self.world.acme_root.pk, stdout=StringIO())
-        self.assertEqual({row["key"] for row in self.client.get(self.url).context["rows"]}, expected.keys())
+        page = self.client.get(self.url)
+        self.assertEqual({row["key"] for row in page.context["disabled_rows"]}, expected.keys())
         for key, labels in expected.items():
             with self.subTest(integration=key):
                 response = self.client.get(self.detail(key))
@@ -89,7 +90,7 @@ class PartnerIntegrationTests(TestCase):
         self.assertNotIn('id="model-legend"', html)
         self.assertIn('aria-label="API | — | —"', html)
         self.assertNotIn('aria-label="API | 300s', html)
-        self.assertIn(f"every {system_beat_seconds()}s [!this.contains(document.activeElement)]", html)
+        self.assertIn(f"every {system_beat_seconds()}s", html)
         self.assertIn('title="Integrations" aria-current="page"><span>Integrations</span>', html)
         self.assertIn('aria-label="Breadcrumb">/ Configure / Integrations</nav>', html)
         self.assertIn("Integrations <small>Configure / Integrations</small>", html)
@@ -123,7 +124,7 @@ class PartnerIntegrationTests(TestCase):
             """, (fire,))
 
         page = self.client.get(self.url)
-        row = next(row for row in page.context["rows"] if row["key"] == "github")
+        row = next(row for row in page.context["enabled_rows"] if row["key"] == "github")
         self.assertEqual(row["cadence_seconds"], 300)
         self.assertEqual(row["api"]["value"], "Connected")
         self.assertEqual(row["list_badge"]["value"], "300s (auto)")
@@ -151,7 +152,7 @@ class PartnerIntegrationTests(TestCase):
 
         def shown():
             page = self.client.get(self.url)
-            row = next(row for row in page.context["rows"] if row["key"] == "github")
+            row = next(row for row in page.context["enabled_rows"] if row["key"] == "github")
             fragment = self.client.get(reverse("console:partner_integrations_refresh"), HTTP_HX_REQUEST="true")
             return row["list_badge"]["value"], fragment
 
@@ -222,7 +223,7 @@ class PartnerIntegrationTests(TestCase):
             cursor.execute("UPDATE collector_integration SET cadence_seconds = 3600 WHERE integration_key = 'unifi_home'")
 
         page = self.client.get(self.url)
-        rows = {row["key"]: row for row in page.context["rows"]}
+        rows = {row["key"]: row for row in page.context["enabled_rows"] + page.context["disabled_rows"]}
         self.assertEqual(rows["unifi_home"]["api"]["value"], "Partial")
         self.assertEqual(rows["github"]["api"]["value"], "Connected")
         self.assertEqual(rows["github"]["list_badge"]["value"], "300s (auto)")
@@ -486,7 +487,8 @@ class PartnerIntegrationTests(TestCase):
         beat_data = {"action": "set_system_beat", "system_beat_seconds": "600"}
         versions = tenancy.setting_versions(self.world.acme, tenancy.SYSTEM_HEARTBEAT)
 
-        self.assertContains(self.client.get(health_url), 'name="system_beat_seconds"', count=1)
+        self.assertNotContains(self.client.get(health_url), 'name="system_beat_seconds"')
+        self.assertContains(self.client.get(self.url), 'name="system_beat_seconds"', count=1)
         detail = self.client.get(self.detail("github"))
         self.assertContains(detail, 'aria-label="Beat | 300s (auto)"')
         self.assertContains(detail, 'max="86400"')
@@ -504,7 +506,7 @@ class PartnerIntegrationTests(TestCase):
             "system_beat_seconds": "600", "cadence_seconds": "60",
         }), self.url)
         self.assertEqual(versions.count(), 1)
-        self.assertRedirects(self.client.post(health_url, beat_data), health_url)
+        self.assertRedirects(self.client.post(self.url, beat_data), self.url)
         github = self.client.get(self.detail("github"))
         self.assertContains(github, 'aria-label="Beat | 60s (manual)"')
         self.assertContains(github, "This cadence is manual (60 seconds).")
@@ -515,9 +517,9 @@ class PartnerIntegrationTests(TestCase):
         self.assertContains(proxmox, "Empty follows the system heartbeat (600 seconds).")
         self.assertContains(proxmox, "unhealthy after 1200 seconds, twice that cadence")
         self.assertContains(proxmox, 'data-heartbeat="600"')
-        self.assertRedirects(self.client.post(health_url, beat_data), health_url)
+        self.assertRedirects(self.client.post(self.url, beat_data), self.url)
         self.assertEqual(versions.count(), 2)
-        self.assertContains(self.client.post(health_url, {**beat_data, "system_beat_seconds": "0"}),
+        self.assertContains(self.client.post(self.url, {**beat_data, "system_beat_seconds": "0"}),
                             "Enter the system beat as a whole number of seconds from 1 to 3600.",
                             status_code=400)
 
@@ -525,7 +527,7 @@ class PartnerIntegrationTests(TestCase):
                        (self.world.acme_root, "agora.tenant_admin"))
         self.client.force_login(admin)
         self.assertNotContains(self.client.get(health_url), 'name="system_beat_seconds"')
-        self.assertEqual(self.client.post(health_url, {**beat_data, "system_beat_seconds": "900"}).status_code, 404)
+        self.assertEqual(self.client.post(self.url, {**beat_data, "system_beat_seconds": "900"}).status_code, 404)
         self.assertEqual(versions.count(), 2)
 
     def test_the_cadence_note_is_twice_the_entered_value_or_the_live_beat(self):
@@ -543,27 +545,43 @@ class PartnerIntegrationTests(TestCase):
 
     def test_scheduler_controls_and_posts_are_owner_only(self):
         self._seed()
-        health_url = reverse("console:integration_health")
-        self.assertContains(self.client.get(health_url), 'name="max_threads"')
-        self.assertContains(self.client.get(health_url), 'draggable="true"')
-        self.assertContains(self.client.post(health_url, {
+        self._assign("github")
+        self._assign("websites")
+        page = self.client.get(self.url)
+        self.assertContains(page, 'name="max_threads"')
+        self.assertContains(page, 'draggable="true"', count=2)
+        self.assertEqual([row["key"] for row in page.context["enabled_rows"]], ["websites", "github"])
+        self.assertContains(self.client.post(self.url, {
             "action": "set_max_threads", "max_threads": "0",
         }), "Enter max threads as a positive whole number", status_code=400)
-        self.assertContains(self.client.post(health_url, {
-            "action": "set_run_order", "run_order": ["websites", "websites"],
+        self.assertContains(self.client.post(self.url, {
+            "action": "set_run_order", "run_order": ["websites", "analytics"],
         }), "The integration list changed", status_code=400)
+
+        self.assertRedirects(self.client.post(self.detail("websites"), {"action": "disable"}), self.url)
+        page = self.client.get(self.url)
+        disabled = page.context["disabled_rows"]
+        self.assertIn("websites", [row["key"] for row in disabled])
+        self.assertEqual([row["name"] for row in disabled], sorted((row["name"] for row in disabled), key=str.casefold))
+        self.assertContains(page, 'draggable="true"', count=1)
+        self.assertRedirects(self.client.post(self.detail("websites"), {
+            "action": "save", "department": "operations",
+        }), self.url)
+        page = self.client.get(self.url)
+        self.assertEqual([row["key"] for row in page.context["enabled_rows"]], ["github", "websites"])
 
         admin = member(self.world.olive, self.world.acme, "admin@acme.example",
                        (self.world.acme_root, "agora.tenant_admin"))
         self.client.force_login(admin)
-        health = self.client.get(health_url)
+        health = self.client.get(reverse("console:integration_health"))
         self.assertNotContains(health, 'name="max_threads"')
         self.assertNotContains(health, 'draggable="true"')
-        self.assertEqual(self.client.post(health_url, {
+        self.assertEqual(self.client.get(self.url).status_code, 404)
+        self.assertEqual(self.client.post(self.url, {
             "action": "set_max_threads", "max_threads": "4",
         }).status_code, 404)
-        self.assertEqual(self.client.post(health_url, {
-            "action": "set_run_order", "run_order": ["github"],
+        self.assertEqual(self.client.post(self.url, {
+            "action": "set_run_order", "run_order": ["github", "websites"],
         }).status_code, 404)
 
     def test_a_blank_cadence_returns_a_pin_and_leaves_an_auto_back_off(self):

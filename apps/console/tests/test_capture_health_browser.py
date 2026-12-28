@@ -1,6 +1,7 @@
-"""Rendered integration cards and the Enabled integrations summary on Integration health."""
+"""Rendered cards and the summary on Integration Health."""
 import os
 import re
+from concurrent.futures import ThreadPoolExecutor
 from importlib.util import find_spec
 from shutil import which
 from unittest import skipUnless
@@ -210,8 +211,16 @@ class CaptureHealthBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
             self.assertNotEqual(light_state["color"], light_state["card"])
             self.assertNotEqual(light_state["color"], dark_state["color"])
             expect(account.locator("#capture-total-dittos")).to_have_text("Not measured")
-            with connection.cursor() as cursor:
-                cursor.execute("UPDATE collector_integration SET enabled = false WHERE integration_key = 'godaddy'")
+
+            def disable_godaddy():
+                try:
+                    with connection.cursor() as cursor:
+                        cursor.execute("UPDATE collector_integration SET enabled = false WHERE integration_key = 'godaddy'")
+                finally:
+                    connection.close()
+
+            with ThreadPoolExecutor(max_workers=1) as pool:
+                pool.submit(disable_godaddy).result()
             account.locator("#health-refresh").dispatch_event("abos:refocus")
             expect(account.locator("#godaddy")).to_have_count(0)
             expect(account.locator("#capture-total-failures")).not_to_contain_text("797")

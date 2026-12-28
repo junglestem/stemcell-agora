@@ -24,10 +24,11 @@ from apps.commondata.collector import vault
 from apps.commondata.collector.errors import NotConfigured, PollError
 from apps.commondata.collector.health import clear_settled_retry, reconcile_integration_health
 from apps.commondata.collector.heartbeat import (
-    MAX_WORKERS, TOLERANCE, ask, effective_cadence, floor_due, nearest_beat, next_auto_due, read_beat,
+    DEFAULT_BEAT, MAX_WORKERS, TOLERANCE, ask, effective_cadence, floor_due, nearest_beat, next_auto_due, read_beat,
     snap_down, snap_up, step_cadence,
 )
 from apps.commondata.collector.http import Http
+from apps.commondata.collector.pollers import websites
 from apps.commondata.collector.pollers.qbo_auth import CLIENT_ENV, KEY_ENV
 from apps.commondata.collector.project import guard, guard_text, secret_values
 from apps.commondata.collector.stage import Outcome, Record, stage_records
@@ -39,6 +40,14 @@ DISPATCH_LOCK = 118102
 CLOCK_LOCK = 118103
 POLL_LOCK_NAMESPACE = 118104
 HOUSEKEEP_LOCK = 118105
+
+# Reserve two full probe passes and the retry pause in the five-minute cycle.
+# Leave another 20 seconds for dispatch, DNS and settlement overhead.
+WEBSITES_QUIET_WAIT_SECONDS = max(
+    0,
+    DEFAULT_BEAT - 20 - websites.RETRY_DELAY_SECONDS
+    - 2 * len(websites.SITES) * (websites.CONNECT_TIMEOUT + websites.READ_TIMEOUT),
+)
 
 LOAD = """
     SELECT i.integration_key, i.enabled, i.cadence_seconds, i.timeout_seconds, i.credential_env, i.settings,
@@ -602,8 +611,8 @@ def _attempt_together(connection, rows, **kwargs):
     """Start every poll still on the cut and settle each as it finishes.
 
     QuickBooks runs on the caller's thread. The other network reads overlap.
-    Websites spends its mark with them, then waits until those reads have
-    returned before it opens a socket. The handshake budget is the connect
+    Websites spends its mark with them, then waits for those reads to return
+    or for its quiet-window timeout before it opens a socket. The handshake budget is the connect
     timeout. Inside the burst the names probed first come back unknown at
     that timeout, while the same connect from a quiet process answers.
     """
@@ -691,7 +700,7 @@ def _finish_entry(ctx):
                 # for the polls whose reads this one is staying behind.
                 burst = ctx.get("after_burst")
                 if burst is not None:
-                    burst.wait()
+                    burst.wait(timeout=WEBSITES_QUIET_WAIT_SECONDS)
                 read = _run_entry(ctx, invoke)
             with ctx["gate"]:
                 _close_poll(ctx, *read)

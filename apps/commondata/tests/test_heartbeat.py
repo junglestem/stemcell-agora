@@ -19,7 +19,7 @@ from apps.commondata.collector.heartbeat import (
     DEFAULT_BEAT, effective_cadence, floor_due, migrated_cadence, nearest_beat, next_auto_due,
     require_seconds, snap_up, step_cadence,
 )
-from apps.commondata.collector.pollers import github, godaddy, porkbun, proxmox
+from apps.commondata.collector.pollers import github, godaddy, porkbun, proxmox, websites
 from apps.commondata.collector.schedule import cycle
 from apps.commondata.collector.stage import Outcome, Record
 from apps.commondata.dbroles import (
@@ -846,6 +846,56 @@ class HeartbeatSchedulerTests(TestCase):
         started, finished = self._run("websites")
         self.assertLessEqual(abs((started - cut).total_seconds()), 5)
         self.assertGreaterEqual(finished, started)
+
+    def test_websites_probes_and_settles_when_the_quiet_wait_expires(self):
+        wake = datetime(2026, 12, 21, 12, 4, 50, tzinfo=timezone.utc)
+        cut = wake + timedelta(seconds=10)
+        self._enable(("github", "websites"))
+        with connection.cursor() as cursor:
+            cursor.execute(
+                "INSERT INTO collector_state (integration_key, due_at) VALUES ('github', %s), ('websites', %s)",
+                (cut, cut),
+            )
+
+        clock = ElapsedClock(wake, source=time.monotonic)
+        github_entered = threading.Event()
+        websites_settled = threading.Event()
+        settled_during_github = []
+        real_close = collector_schedule._close_poll
+
+        def github_poll(credentials, settings, **kwargs):
+            github_entered.set()
+            # A finite escape keeps a regression from hanging the test.
+            settled_during_github.append(websites_settled.wait(timeout=3))
+            return Outcome([])
+
+        def close(ctx, *read):
+            real_close(ctx, *read)
+            if ctx["row"]["key"] == "websites":
+                websites_settled.set()
+
+        def dns(host):
+            if not github_entered.wait(timeout=1):
+                raise RuntimeError("GitHub poll did not enter")
+            return {"state": "down", "detail": "DNS unavailable", "latency_ms": None}
+
+        prober = SimpleNamespace(dns=Mock(side_effect=dns))
+        with (
+            patch.object(collector_schedule, "WEBSITES_QUIET_WAIT_SECONDS", 0.05),
+            patch.object(collector_schedule, "_close_poll", side_effect=close),
+        ):
+            dispatch_due(
+                connection, now=wake, environ={}, wall=clock, pause=lambda _: None,
+                sleep=lambda _: None, prober=prober,
+                registry={"github": SimpleNamespace(poll=github_poll), "websites": websites},
+            )
+
+        self.assertEqual(settled_during_github, [True])
+        self.assertEqual(prober.dns.call_count, 2 * len(websites.SITES))
+        self.assertGreater(self._staged("websites"), 0)
+        started, finished = self._run("websites")
+        self.assertLessEqual(abs((started - cut).total_seconds()), 5)
+        self.assertLess(finished, cut + timedelta(seconds=DEFAULT_BEAT))
 
     def test_an_end_of_wake_boundary_survives_a_late_wakeup(self):
         """The beat on the wake's last instant is taken when sleep returns a little late.

@@ -8,12 +8,12 @@
         <form method="post" action="{% url 'intake:delete_document' intake_record.token document.id %}">
           {% csrf_token %}
           <input type="hidden" name="return_to_admin" value="1">
-          {% include "core/delete_button.html" with object_name=document.name only %}
+          {% include "core/delete_button.html" with object_name=document.name small=True only %}
         </form>
       {% endif %}
     </div>
   {% endfor %}
 {% else %}
 {# The Documents drawer's file tiles (#321), the ONE renderer: the page draws them with it and every upload and delete hands the page this fragment again, so a tile built by script can never differ from one the server drew. A tile is a toggle like a data source's (aria-pressed: on means the question is asked of it), carries its own trashcan (delete: the stored file and its staged data, for good) (no public/private switch, #395). #}
-{% for d in documents.documents %}<div class="src doc" role="button" tabindex="0" draggable="true" data-key="{{ d.key }}" data-doc="{{ d.id }}" data-state="ready" data-hue="{{ d.hue }}" data-type="{{ d.icon }}" aria-pressed="{{ d.selected|yesno:'true,false' }}" title="{{ d.name }} · {{ d.type }} · {{ d.size_text }}" data-local-title="{{ d.uploaded_at }}" data-local-title-label="uploaded">{% include "shell/_document_icon.html" with icon=d.icon hue=d.hue %}<span class="src-label">{{ d.name }}</span><span class="doc-meta">{{ d.icon }} · {{ d.size_text }}</span>{% if d.editable %}{% include "core/delete_button.html" with object_name=d.name button_type="button" only %}{% endif %}</div>{% endfor %}
+{% for d in documents.documents %}<div class="src doc" role="button" tabindex="0" draggable="true" data-key="{{ d.key }}" data-doc="{{ d.id }}" data-state="ready" data-hue="{{ d.hue }}" data-type="{{ d.icon }}" aria-pressed="{{ d.selected|yesno:'true,false' }}" title="{{ d.name }} · {{ d.type }} · {{ d.size_text }}" data-local-title="{{ d.uploaded_at }}" data-local-title-label="uploaded">{% include "shell/_document_icon.html" with icon=d.icon hue=d.hue %}<span class="src-label">{{ d.name }}</span><span class="doc-meta">{{ d.icon }} · {{ d.size_text }}</span>{% if d.editable %}{% include "core/delete_button.html" with object_name=d.name button_type="button" small=True only %}{% endif %}</div>{% endfor %}
 {% endif %}

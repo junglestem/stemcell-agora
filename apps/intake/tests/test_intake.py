@@ -1026,8 +1026,8 @@ class IntakeHttpTests(TestCase):
         )
         self.assertEqual(delete_button.get("hx-post"), f"/console/client-intakes/{record.id}/delete/")
         self.assertEqual(delete_button.get("hx-confirm"), "Permanently delete the intake for Partial Co and all its data?")
-        self.assertEqual(delete_button.get("aria-label"), "Remove Partial Co")
-        self.assertEqual(delete_button.get("title"), "Remove Partial Co")
+        self.assertEqual(delete_button.get("aria-label"), "Delete Partial Co")
+        self.assertEqual(delete_button.get("title"), "Delete Partial Co")
         self.assertIn("M3 6h18", html.tostring(delete_button).decode())
         exported = self.owner.get(f"/console/client-intakes/{record.id}/export/")
         self.assertEqual(exported.status_code, 200)
@@ -1797,7 +1797,7 @@ class IntakeHttpTests(TestCase):
         self.assertContains(light, 'class="logo-file-input"')
         self.assertContains(light, 'aria-label="Replace light-mode logo"')
         self.assertContains(light, 'class="logo-file-control"')
-        self.assertContains(light, "Remove light-mode logo")
+        self.assertContains(light, "Delete light-mode logo")
         [light_input] = file_inputs(light.content)
         self.assertEqual(light_input.get("class"), "logo-file-input")
 
@@ -1823,7 +1823,7 @@ class IntakeHttpTests(TestCase):
             response = self.hx(record, f"logos/{mode}/upload", {
                 "file": SimpleUploadedFile("northwind.png", content),
             }, f"logo-slot-{mode}")
-            self.assertContains(response, f'Remove {mode}-mode logo')
+            self.assertContains(response, f'Delete {mode}-mode logo')
             attachment = record.workflow_documents.get(logo_mode=mode)
             preview = f"{path}logos/{attachment.pk}/"
             self.assertContains(Client().get(path), preview)
@@ -1878,9 +1878,9 @@ class IntakeHttpTests(TestCase):
         owner.force_login(self.world.olive)
         response = owner.get(detail)
         self.assertContains(response, f'action="{delete_url}"')
-        self.assertContains(response, 'class="abos-delete"')
-        self.assertContains(response, 'aria-label="Remove runbook.txt"')
-        self.assertContains(response, 'title="Remove runbook.txt"')
+        self.assertContains(response, 'class="abos-delete abos-delete-small"')
+        self.assertContains(response, 'aria-label="Delete runbook.txt"')
+        self.assertContains(response, 'title="Delete runbook.txt"')
         self.assertEqual(self.client.post(delete_url, {"return_to_admin": "1"}).status_code, 404)
         self.assertTrue(record.workflow_documents.filter(pk=document.pk).exists())
         [csrf_field] = html.fromstring(response.content).xpath(
@@ -1979,6 +1979,15 @@ class IntakeDeleteBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
             token=secrets.token_urlsafe(32),
             archived_at=datetime.now(timezone.utc),
         )
+        open_record = ClientRecord.objects.create(
+            organization_name="Open Co",
+            source=ClientRecord.OWNER,
+            token=secrets.token_urlsafe(32),
+        )
+        open_record.workflow_documents.create(name="runbook.txt", size_bytes=4, content=b"test")
+        open_record.workflow_documents.create(
+            name="Light-mode logo.png", size_bytes=8, content=b"\x89PNG\r\n", logo_mode="light",
+        )
         prompts = []
 
         def accept(dialog):
@@ -1995,11 +2004,37 @@ class IntakeDeleteBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
                     "name": session.key, "value": session.value, "url": self.live_server_url,
                 }])
                 page.on("dialog", accept)
+
+                def box_size(locator):
+                    box = locator.bounding_box()
+                    return round(box["width"]), round(box["height"])
+
+                page.goto(self.live_server_url + f"/client-intake/r/{open_record.token}/")
+                logo = page.get_by_role("button", name="Delete light-mode logo", exact=True)
+                expect(logo).to_have_class("abos-delete abos-delete-small")
+                expect(logo).to_have_attribute("title", "Delete light-mode logo")
+                self.assertEqual(box_size(logo), (44, 44))
+                self.assertEqual(box_size(logo.locator("svg")), (12, 12))
+
+                page.goto(self.live_server_url + f"/client-intake/r/{open_record.token}/?step=workflows")
+                wizard = page.get_by_role("button", name="Delete runbook.txt", exact=True)
+                expect(wizard).to_have_class("abos-delete abos-delete-small")
+                expect(wizard).to_have_attribute("title", "Delete runbook.txt")
+                self.assertEqual(box_size(wizard), (44, 44))
+                self.assertEqual(box_size(wizard.locator("svg")), (12, 12))
+
+                page.goto(self.live_server_url + f"/console/client-intakes/{open_record.id}/")
+                admin = page.get_by_role("button", name="Delete runbook.txt", exact=True)
+                expect(admin).to_have_class("abos-delete abos-delete-small")
+                expect(admin).to_have_attribute("title", "Delete runbook.txt")
+                self.assertEqual(box_size(admin), (44, 44))
+                self.assertEqual(box_size(admin.locator("svg")), (12, 12))
+
                 page.goto(self.live_server_url + "/console/client-intakes/?tab=archived")
-                remove = page.get_by_role("button", name="Remove Partial Co", exact=True)
+                remove = page.get_by_role("button", name="Delete Partial Co", exact=True)
                 expect(remove).to_have_class("abos-delete")
                 expect(remove).to_have_attribute(
-                    "title", "Remove Partial Co",
+                    "title", "Delete Partial Co",
                 )
                 expect(remove).to_have_attribute(
                     "hx-confirm", "Permanently delete the intake for Partial Co and all its data?",
@@ -2022,8 +2057,8 @@ class IntakeDeleteBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
                 expect(remove).to_have_css("background-color", "rgba(0, 0, 0, 0)")
                 expect(remove).to_have_css("border-top-width", "0px")
                 box = remove.bounding_box()
-                self.assertEqual(round(box["width"]), 28)
-                self.assertEqual(round(box["height"]), 28)
+                self.assertEqual(round(box["width"]), 44)
+                self.assertEqual(round(box["height"]), 44)
                 glyph = remove.locator("svg").bounding_box()
                 self.assertEqual(round(glyph["width"]), 16)
                 self.assertEqual(round(glyph["height"]), 16)
@@ -2050,7 +2085,7 @@ class IntakeDeleteBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
                 if evidence:
                     page.screenshot(path=str(Path(evidence) / "intake-delete-focus.png"))
                 remove.click()
-                expect(page.get_by_role("button", name="Remove Partial Co")).to_have_count(0)
+                expect(page.get_by_role("button", name="Delete Partial Co")).to_have_count(0)
                 expect(page.get_by_text("Partial Co")).to_have_count(0)
                 if evidence:
                     page.screenshot(path=str(Path(evidence) / "intake-delete-after.png"))

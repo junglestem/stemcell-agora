@@ -224,7 +224,9 @@
   text-decoration: none;
 }
 .abos-delete:disabled { opacity: .55; cursor: not-allowed; }
+/* Standard is the list glyph. Small is one step down for compact tiles and logo slots. Hit area is set by the surface. */
 .abos-delete svg { width: 16px; height: 16px; }
+.abos-delete.abos-delete-small svg { width: 12px; height: 12px; }
 /* The detail page keeps the wide watched-sites table. The sidecar mounts that same section and shows the compact list. */
 .partner-detail {
   display: flex;

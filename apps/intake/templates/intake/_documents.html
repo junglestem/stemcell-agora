@@ -13,7 +13,7 @@
     <form method="post" action="{% url 'intake:delete_document' token document.pk %}{{ preview_query }}">
       {% csrf_token %}
       <input type="hidden" name="wizard_step" value="workflows">
-      {% include "core/delete_button.html" with object_name=document.name only %}
+      {% include "core/delete_button.html" with object_name=document.name small=True only %}
     </form>
   </div>
   {% endfor %}

@@ -540,8 +540,16 @@ body.help-open { overflow:hidden; }
 .doc-fold { fill:var(--bubble); stroke:var(--field-line); stroke-width:1; stroke-linejoin:round; }
 .doc-band { fill:var(--doc-hue); }
 .doc-type { fill:var(--panel); font:700 7.4px/1 var(--font-ui); letter-spacing:.03em; }
+/* Document tiles keep a 44px target. Glyph size stays on the shared control. */
 .src.doc > .abos-delete,
-.src.doc > form .abos-delete { flex: none; margin-inline-start: auto; }
+.src.doc > form .abos-delete {
+  flex: none;
+  width: 44px;
+  height: 44px;
+  min-width: 44px;
+  min-height: 44px;
+  margin-inline-start: auto;
+}
 /* a pinned view's card marks a document source with its paper icon where an integration shows a logo */
 .interp-doc { margin-left:.35rem; padding:0 .4rem; border:1px solid var(--dt-edge, var(--line)); border-radius:var(--radius-chip); font-size:var(--type-12); line-height:var(--leading-12); color:var(--muted); }
 /* the upload interface: the help viewer's dialog, narrower */

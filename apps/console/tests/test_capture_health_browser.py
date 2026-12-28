@@ -1,4 +1,4 @@
-"""Rendered integration cards and the All integrations summary on Integration health."""
+"""Rendered integration cards and the Enabled integrations summary on Integration health."""
 import os
 import re
 from importlib.util import find_spec
@@ -190,7 +190,7 @@ class CaptureHealthBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
             self.assertNotEqual(dark_ratio["valueBg"], ratio["valueBg"])
 
             expect(account.locator("h1")).to_have_text("Integration health")
-            expect(account.locator("#capture-totals h2")).to_have_text("All integrations")
+            expect(account.locator("#capture-totals h2")).to_have_text("Enabled integrations")
             expect(account.locator(".capture-card").first).to_have_id("capture-totals")
             expect(account.locator("#capture-totals .lv-badge")).to_have_count(0)
             expect(account.locator("#capture-totals dt", has_text="Compression")).to_have_count(1)
@@ -210,6 +210,12 @@ class CaptureHealthBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
             self.assertNotEqual(light_state["color"], light_state["card"])
             self.assertNotEqual(light_state["color"], dark_state["color"])
             expect(account.locator("#capture-total-dittos")).to_have_text("Not measured")
+            with connection.cursor() as cursor:
+                cursor.execute("UPDATE collector_integration SET enabled = false WHERE integration_key = 'godaddy'")
+            account.locator("#health-refresh").dispatch_event("abos:refocus")
+            expect(account.locator("#godaddy")).to_have_count(0)
+            expect(account.locator("#capture-total-failures")).not_to_contain_text("797")
+
             missing = account.goto(f"{self.live_server_url}/health/collector-state/")
             self.assertEqual(missing.status, 404)
             self.assertEqual(errors, [])

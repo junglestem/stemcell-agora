@@ -1,0 +1,11 @@
+<div id="capture-integrations"{% if poll %} hx-swap-oob="innerHTML"{% endif %}>
+  {% if rows %}
+  <div class="capture-grid" aria-label="Enabled integrations in run order">
+    {% for row in rows %}
+      {% include "console/_health_card.html" with row=row only %}
+    {% endfor %}
+  </div>
+  {% else %}
+    {% include "core/empty_state.html" with icon="health" heading="No enabled integrations" only %}
+  {% endif %}
+</div>

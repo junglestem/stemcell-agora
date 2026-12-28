@@ -207,7 +207,6 @@ a.intake-progress-segment:focus-visible {
 }
 
 #intake-form .intake-option:has(:checked) {
-  border-color: var(--accent);
   background: var(--bubble);
 }
 

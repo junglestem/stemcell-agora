@@ -41,5 +41,5 @@ WHERE stat.integration_key = integration.integration_key AND stat.dittos IS NOT 
 
 
 class Migration(migrations.Migration):
-    dependencies = [("commondata", "0031_collector_run_order")]
+    dependencies = [("commondata", "0032_websites_watched_sites")]
     operations = [migrations.RunSQL(FORWARD, REVERSE)]

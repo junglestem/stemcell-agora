@@ -17,7 +17,7 @@ from apps.commondata.collector.heartbeat import beat_badge, effective_cadence, r
 from apps.commondata.collector.pollers import DEFAULT_RUN_ORDER
 from apps.commondata.collector.stage import retained_observation_sql
 from apps.commondata.integration_labels import connection_label
-from apps.core.badges import API_BROKEN, API_CONNECTED, API_PARTIAL
+from apps.core.badges import API_BROKEN, API_CONNECTED, API_PARTIAL, API_UNKNOWN
 from apps.core.services import utcnow
 
 logger = logging.getLogger(__name__)
@@ -27,9 +27,7 @@ CAPTURE_HEALTH_NOTE = (
     "An enabled integration reads as staging nothing when its latest settled run inserted no data "
     "observations. Poll-attempt rows are not data. History appended by a failed poll, or removed by "
     "retention, does not change that reading. It changes when a later settled run inserts data. "
-    "API status checks which configured datasets staged within twice the polling cadence. "
-    "A QuickBooks sweep that continues on later beats keeps datasets it already read covered while those slices succeed. "
-    "Consecutive failures and last success are the collector's own state. "
+    "API status, consecutive failures, and last success come from the collector. "
     "Partial retry is the early poll after a settled run staged only part of the configured "
     "datasets. It stops at its bound. A 429 wait is a different clock. "
     "The rate limit line is the last poll's RateLimit-Limit, RateLimit-Remaining, and RateLimit-Reset."
@@ -179,8 +177,8 @@ def note_staged_read(integration, latency_ms, when=None):
         logger.warning("capture stat latency was not recorded: %s", type(exc).__name__)
 
 
-def list_capture_health():
-    """Display rows from the last committed counts, in collector run order."""
+def list_capture_health(*, include_dataset_coverage=True):
+    """Read live state and committed counts, with optional staging diagnostics."""
     from apps.moab.services import INTEGRATION_NAMES
 
     alias = settings.AGORA_DB_ALIAS
@@ -206,9 +204,10 @@ def list_capture_health():
         """, (list(DEFAULT_RUN_ORDER),))
         stored = cursor.fetchall()
         beat = read_beat(cursor)
-        now = utcnow()
-        coverage = dataset_health(cursor, [row[0] for row in stored if row[1]], now=now)
-    return [_present(row, INTEGRATION_NAMES, coverage.get(row[0]), beat, now) for row in stored]
+        coverage = {}
+        if include_dataset_coverage:
+            coverage = dataset_health(cursor, [row[0] for row in stored if row[1]])
+    return [_present(row, INTEGRATION_NAMES, coverage.get(row[0]), beat) for row in stored]
 
 
 def staged_dataset_names():
@@ -239,7 +238,7 @@ def staged_dataset_names():
 
 
 def dataset_health(cursor, keys, *, now=None):
-    """Read coverage for the same integration rows used by both health surfaces.
+    """Read staging coverage for dataset diagnostics and collector retries.
 
     Facts from one staging transaction share a staging time. A failed record in
     that transaction makes the dataset's latest cycle failed even if other records
@@ -493,7 +492,7 @@ def capture_totals(rows):
     }
 
 
-def _present(row, names, coverage, beat, _now):
+def _present(row, names, coverage, beat):
     (key, enabled,
      measured_at, captures, changes, records, history, staged_observations,
      latency_ms, latency_at, dittos, volatile,
@@ -511,9 +510,9 @@ def _present(row, names, coverage, beat, _now):
     success = _success(has_state, last_success)
     limit = _rate_limit(_rate_document(rate_limit))
     if coverage:
-        badge, issues, latest_capture_at, seconds = coverage
+        coverage_badge, issues, latest_capture_at, seconds = coverage
     else:
-        badge, issues, latest_capture_at = None, [], None
+        coverage_badge, issues, latest_capture_at = None, [], None
         seconds = effective_cadence(cadence_mode, cadence_seconds, aligned_beat, beat)
     return {
         "key": key,
@@ -538,9 +537,11 @@ def _present(row, names, coverage, beat, _now):
         "compression_baseline": baseline,
         "compression_actual": actual,
         "badges": _status_badges(
-            badge, _compression_badge(compression),
+            collector_api_badge(enabled, failures, last_success) if enabled else None,
+            _compression_badge(compression),
             beat_badge(cadence_mode, seconds),
         ),
+        "dataset_status": coverage_badge,
         "dataset_issues": issues,
         "latest_capture_at": latest_capture_at,
         "figures": [
@@ -733,6 +734,15 @@ def _status_badges(api, compression, clock):
 
 def _badge(slug, label, value, tone):
     return {"slug": slug, "label": label, "value": value, "tone": tone}
+
+
+def collector_api_badge(enabled, failures, last_success):
+    """Present the recorded poll outcome, independent of dataset settlement."""
+    if enabled and failures:
+        return _badge("api", "API", API_BROKEN, "negative")
+    if enabled and last_success is not None:
+        return _badge("api", "API", API_CONNECTED, "positive")
+    return _badge("api", "API", API_UNKNOWN, "neutral")
 
 
 def compression_badge(measured_at, full_writes, stored_dittos, skipped_full_writes):

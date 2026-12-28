@@ -1055,7 +1055,7 @@ def _integration_groups(rows):
 
 
 def _health_rows():
-    rows = [row for row in list_capture_health() if row["enabled"]]
+    rows = [row for row in list_capture_health(include_dataset_coverage=False) if row["enabled"]]
     badges = dataset_badges()
     missing = {"slug": "datasets", "label": "Datasets", "value": "—", "tone": "neutral"}
     for row in rows:

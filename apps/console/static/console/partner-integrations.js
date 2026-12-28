@@ -58,7 +58,7 @@ function bindCredential(form) {
 // Wording matches apps/commondata/partner_integrations.py _cadence_note.
 function cadencePreview(raw, beat) {
     const text = String(raw).trim();
-    const ceiling = "The ceiling is 24 hours, and that cadence is unhealthy after 48 hours.";
+    const ceiling = "The ceiling is 24 hours, with a dataset coverage window of 48 hours.";
     let seconds = beat;
     let lead = `Empty follows the system heartbeat (${beat} seconds).`;
     if (text !== "") {
@@ -67,7 +67,7 @@ function cadencePreview(raw, beat) {
         if (seconds < 1 || seconds > 86400) return "";
         lead = `This cadence is manual (${seconds} seconds).`;
     }
-    return `${lead} Health marks the integration unhealthy after ${seconds * 2} seconds, twice that cadence. ${ceiling}`;
+    return `${lead} Dataset coverage checks observations within ${seconds * 2} seconds at this cadence. ${ceiling}`;
 }
 
 function bindCadencePreview(root) {

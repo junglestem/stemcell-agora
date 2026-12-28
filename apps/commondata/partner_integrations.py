@@ -10,7 +10,7 @@ from django.views.decorators.debug import sensitive_variables
 from psycopg.types.json import Jsonb
 
 from apps.access import services as access
-from apps.commondata.capture_health import compression_badge, dataset_health
+from apps.commondata.capture_health import collector_api_badge, compression_badge
 from apps.commondata.collector import vault
 from apps.commondata.collector.errors import PollError
 from apps.commondata.collector.heartbeat import (
@@ -28,7 +28,7 @@ from apps.commondata.integration_labels import connection_label
 from apps.commondata.management.commands.seed_collector_config import (
     INTEGRATIONS, SCOPE_SETTINGS, bind_scope, settings_document,
 )
-from apps.core.badges import API_UNKNOWN, cadence_status_badge
+from apps.core.badges import cadence_status_badge
 from apps.tenancy import services as tenancy
 
 CATALOG = {
@@ -65,7 +65,8 @@ def _rows(cursor, tenant):
                i.target_scope, i.cadence_seconds, i.cadence_mode, i.aligned_beat_seconds,
                i.model_override, i.tuned_model, i.tune_state, i.tuned_at,
                i.tune_due_at, i.bakeoff, stat.measured_at, stat.full_writes,
-               stat.stored_dittos, stat.skipped_full_writes, i.run_order
+               stat.stored_dittos, stat.skipped_full_writes, i.run_order,
+               s.consecutive_failures, s.last_success_at, s.last_error_class
         FROM public.collector_integration i
         JOIN public.tenancy_orgnode n ON n.id = i.org_node_id
         LEFT JOIN public.collector_state s ON s.integration_key = i.integration_key
@@ -112,7 +113,6 @@ def partner_catalog(*, actor, node, selected=None):
     known_models = {item["id"] for item in model_choices}
     with connections[settings.AGORA_DB_ALIAS].cursor() as cursor:
         current = _rows(cursor, node.tenant)
-        coverage = dataset_health(cursor, current)
         departments = _departments(cursor, node.tenant)
         beat = read_beat(cursor)
         rows = []
@@ -121,23 +121,23 @@ def partner_catalog(*, actor, node, selected=None):
                 enabled, department, declared, document, scope, cadence_seconds, cadence_mode, aligned_beat,
                 override, tuned, tune_state, tuned_at, _tune_due_at, bakeoff,
                 measured_at, full_writes, stored_dittos, skipped_full_writes, run_order,
+                failures, last_success, error_class,
             ) = current.get(key, (
                 False, None, credentials, settings_document(fields, {}), {}, beat, "auto", beat,
-                None, None, "never", None, None, None, None, None, None, None, None,
+                None, None, "never", None, None, None, None, None, None, None,
+                None, None, None, None,
             ))
             seconds = effective_cadence(cadence_mode, cadence_seconds, aligned_beat, beat)
             tune_state = tune_state or "never"
             resolved = resolve_model(override, tuned, default_model)
             bakeoff_document = _document(bakeoff) if bakeoff else None
-            if key in coverage:
-                api, _, _, _keeper = coverage[key]
-            else:
-                api = {"slug": "api", "label": "API", "value": API_UNKNOWN, "tone": "neutral"}
+            api = collector_api_badge(enabled, failures, last_success)
             shown = seconds if key in current else None
             row = {
                 "key": key, "name": connection_label(key, NAMES.get(key, key.title()), document if key in current else None),
                 "enabled": enabled, "department": department, "run_order": run_order,
                 "api": api,
+                "failures_n": failures, "last_success_at": last_success, "error_class": error_class,
                 "compression": compression_badge(measured_at, full_writes, stored_dittos, skipped_full_writes),
                 "cadence_mode": cadence_mode, "cadence_seconds": int(cadence_seconds),
                 "cadence_note": _cadence_note(cadence_mode if key in current else "auto", seconds, beat),
@@ -347,8 +347,8 @@ def _cadence_note(mode, seconds, beat):
     else:
         lead = f"Empty follows the system heartbeat ({int(beat)} seconds)."
     return (
-        f"{lead} Health marks the integration unhealthy after {window} seconds, twice that cadence. "
-        f"The ceiling is 24 hours, and that cadence is unhealthy after {ceiling_hours} hours."
+        f"{lead} Dataset coverage checks observations within {window} seconds at this cadence. "
+        f"The ceiling is 24 hours, with a dataset coverage window of {ceiling_hours} hours."
     )
 
 

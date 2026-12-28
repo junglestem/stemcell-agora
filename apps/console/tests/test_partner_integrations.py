@@ -200,7 +200,7 @@ class PartnerIntegrationTests(TestCase):
             self.assertContains(self.client.get(self.detail("godaddy")), 'aria-label="Beat | 300s (auto)"')
 
     @override_settings(COMPOSER_MODEL="")
-    def test_badges_and_health_use_the_staged_dataset_coverage(self):
+    def test_badges_use_collector_state_even_when_dataset_coverage_disagrees(self):
         node = self.world.acme_root.pk
         call_command("seed_collector_config", org_node_id=node, stdout=StringIO())
         now = utcnow()
@@ -220,21 +220,25 @@ class PartnerIntegrationTests(TestCase):
             for key, datasets in (("github", github.DATASETS), ("unifi_home", unifi_staged)):
                 integration = {"key": key, "org_node_id": node, "rbac_domain": "operations", "public": False}
                 stage_records(cursor, integration, [Record(dataset, "one", {"present": True}) for dataset in datasets], now)
+            cursor.execute("""
+                INSERT INTO collector_state (integration_key, last_success_at, consecutive_failures, last_error_class)
+                VALUES ('github', %s, 0, NULL), ('unifi_home', %s, 1, 'HTTP_429')
+            """, (now, now))
             cursor.execute("UPDATE collector_integration SET cadence_seconds = 1800 WHERE integration_key = 'github'")
             cursor.execute("UPDATE collector_integration SET cadence_seconds = 3600 WHERE integration_key = 'unifi_home'")
 
         page = self.client.get(self.url)
         rows = {row["key"]: row for row in page.context["enabled_rows"] + page.context["disabled_rows"]}
-        self.assertEqual(rows["unifi_home"]["api"]["value"], "Partial")
+        self.assertEqual(rows["unifi_home"]["api"]["value"], "Broken")
         self.assertEqual(rows["github"]["api"]["value"], "Connected")
         self.assertEqual(rows["github"]["list_badge"]["value"], "300s (auto)")
         self.assertEqual(rows["github"]["list_badge"]["tone"], "positive")
         self.assertEqual(rows["github"]["list_badge"]["cadence_mode"], "auto")
         self.assertEqual(rows["unifi_home"]["list_badge"]["value"], "300s (auto)")
-        self.assertEqual(rows["unifi_home"]["list_badge"]["tone"], "warning")
+        self.assertEqual(rows["unifi_home"]["list_badge"]["tone"], "negative")
         self.assertEqual(rows["nodered"]["list_badge"]["value"], "300s (auto)")
         self.assertEqual(rows["nodered"]["list_badge"]["tone"], "neutral")
-        self.assertContains(page, 'class="lv-badge lv-badge--warning" aria-label="API | 300s (auto) | Claude Sonnet 4.6"')
+        self.assertContains(page, 'class="lv-badge lv-badge--negative" aria-label="API | 300s (auto) | Claude Sonnet 4.6"')
         self.assertContains(page, 'data-cadence-mode="auto"')
         self.assertContains(page, 'aria-label="API | 300s (auto) | Claude Sonnet 4.6"')
         self.assertNotContains(page, 'id="model-legend"')
@@ -266,10 +270,8 @@ class PartnerIntegrationTests(TestCase):
         self.assertNotContains(detail, 'id="model-legend"')
         health = self.client.get(reverse("console:integration_health"))
         self.assertContains(health, 'aria-label="API | Connected"')
-        self.assertContains(health, 'aria-label="API | Partial"')
-        self.assertContains(health, 'id="capture-dataset-issues-unifi_home"')
-        self.assertContains(health, "client (never staged)")
-        self.assertContains(health, "device (never staged)")
+        self.assertContains(health, 'aria-label="API | Broken"')
+        self.assertNotContains(health, "Dataset issues")
 
     def test_labels_follow_the_current_connection_environment(self):
         self.assertNotContains(self.client.get(self.url), "QuickBooks Demo")
@@ -494,8 +496,8 @@ class PartnerIntegrationTests(TestCase):
         self.assertContains(detail, 'aria-label="Beat | 300s (auto)"')
         self.assertContains(detail, 'max="86400"')
         self.assertContains(detail, "Empty follows the system heartbeat (300 seconds).")
-        self.assertContains(detail, "unhealthy after 600 seconds, twice that cadence")
-        self.assertContains(detail, "The ceiling is 24 hours, and that cadence is unhealthy after 48 hours.")
+        self.assertContains(detail, "observations within 600 seconds at this cadence")
+        self.assertContains(detail, "The ceiling is 24 hours, with a dataset coverage window of 48 hours.")
         self.assertContains(detail, 'data-cadence-note')
         self.assertContains(detail, 'data-heartbeat="300"')
         self.assertNotContains(detail, 'name="system_beat_seconds"')
@@ -511,12 +513,12 @@ class PartnerIntegrationTests(TestCase):
         github = self.client.get(self.detail("github"))
         self.assertContains(github, 'aria-label="Beat | 60s (manual)"')
         self.assertContains(github, "This cadence is manual (60 seconds).")
-        self.assertContains(github, "unhealthy after 120 seconds, twice that cadence")
+        self.assertContains(github, "observations within 120 seconds at this cadence")
         self.assertContains(github, 'data-heartbeat="600"')
         proxmox = self.client.get(self.detail("proxmox"))
         self.assertContains(proxmox, 'aria-label="Beat | 600s (auto)"')
         self.assertContains(proxmox, "Empty follows the system heartbeat (600 seconds).")
-        self.assertContains(proxmox, "unhealthy after 1200 seconds, twice that cadence")
+        self.assertContains(proxmox, "observations within 1200 seconds at this cadence")
         self.assertContains(proxmox, 'data-heartbeat="600"')
         self.assertRedirects(self.client.post(self.url, beat_data), self.url)
         self.assertEqual(versions.count(), 2)
@@ -536,13 +538,13 @@ class PartnerIntegrationTests(TestCase):
 
         entered = _cadence_note("manual", 21600, 300)
         self.assertIn("This cadence is manual (21600 seconds).", entered)
-        self.assertIn("unhealthy after 43200 seconds, twice that cadence", entered)
+        self.assertIn("observations within 43200 seconds at this cadence", entered)
         blank = _cadence_note("auto", 300, 300)
         self.assertIn("Empty follows the system heartbeat (300 seconds).", blank)
-        self.assertIn("unhealthy after 600 seconds, twice that cadence", blank)
+        self.assertIn("observations within 600 seconds at this cadence", blank)
         shifted = _cadence_note("auto", 600, 600)
         self.assertIn("Empty follows the system heartbeat (600 seconds).", shifted)
-        self.assertIn("unhealthy after 1200 seconds, twice that cadence", shifted)
+        self.assertIn("observations within 1200 seconds at this cadence", shifted)
 
     def test_scheduler_controls_and_posts_are_owner_only(self):
         self._seed()
@@ -1151,18 +1153,18 @@ class CadencePreviewBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
         session = self.client.cookies[settings.SESSION_COOKIE_NAME]
         saved = (
             "This cadence is manual (60 seconds). "
-            "Health marks the integration unhealthy after 120 seconds, twice that cadence. "
-            "The ceiling is 24 hours, and that cadence is unhealthy after 48 hours."
+            "Dataset coverage checks observations within 120 seconds at this cadence. "
+            "The ceiling is 24 hours, with a dataset coverage window of 48 hours."
         )
         entered = (
             "This cadence is manual (21600 seconds). "
-            "Health marks the integration unhealthy after 43200 seconds, twice that cadence. "
-            "The ceiling is 24 hours, and that cadence is unhealthy after 48 hours."
+            "Dataset coverage checks observations within 43200 seconds at this cadence. "
+            "The ceiling is 24 hours, with a dataset coverage window of 48 hours."
         )
         blank = (
             "Empty follows the system heartbeat (600 seconds). "
-            "Health marks the integration unhealthy after 1200 seconds, twice that cadence. "
-            "The ceiling is 24 hours, and that cadence is unhealthy after 48 hours."
+            "Dataset coverage checks observations within 1200 seconds at this cadence. "
+            "The ceiling is 24 hours, with a dataset coverage window of 48 hours."
         )
 
         def check(note, cadence):

@@ -127,6 +127,73 @@ class CapturePageTests(ConsoleBase):
         self.assertIn('id="capture-total-staging" class="capture-warn">1<', body)
         self.assertIn('id="capture-total-failures" class="capture-warn">797 · HTTP_429<', body)
 
+    @patch("apps.commondata.capture_health.dataset_health", side_effect=AssertionError("render queried dataset coverage"))
+    def test_health_page_and_refresh_skip_dataset_coverage(self, coverage):
+        for surface in ("integration_health", "integration_health_refresh"):
+            with self.subTest(surface=surface):
+                response = self.olive_c.get(reverse(f"console:{surface}"))
+                self.assertContains(response, 'id="unifi_home"')
+                self.assertNotContains(response, "Dataset issues")
+                for row in response.context["rows"]:
+                    self.assertEqual(row["dataset_issues"], [])
+                    self.assertIsNone(row["dataset_status"])
+        coverage.assert_not_called()
+
+    def test_api_badges_follow_collector_state_across_the_enabled_fleet(self):
+        now = utcnow()
+        enabled = {
+            "analytics", "cpanel", "github", "godaddy", "homeassistant", "nodered",
+            "prism", "proxmox", "quickbooks", "square", "unifi_home", "websites",
+        }
+        with connection.cursor() as cursor:
+            cursor.execute(
+                "UPDATE collector_integration SET enabled = integration_key = ANY(%s)",
+                [sorted(enabled)],
+            )
+        refresh_capture_stats(connection, now - timedelta(minutes=10))
+        # Only collector state changes after the snapshot. No dataset facts have settled.
+        with connection.cursor() as cursor:
+            cursor.execute("""
+                INSERT INTO collector_state
+                    (integration_key, last_success_at, consecutive_failures, last_error_class)
+                SELECT integration_key, %s,
+                       CASE WHEN integration_key = 'godaddy' THEN 797 ELSE 0 END,
+                       CASE WHEN integration_key = 'godaddy' THEN 'HTTP_429' END
+                FROM collector_integration WHERE enabled
+            """, [now])
+            cursor.execute("""
+                SELECT integration_key, last_success_at, consecutive_failures, last_error_class
+                FROM collector_state
+            """)
+            state = {key: (success, failures, error) for key, success, failures, error in cursor.fetchall()}
+
+        for surface in ("integration_health", "integration_health_refresh"):
+            response = self.olive_c.get(reverse(f"console:{surface}"))
+            self.assertEqual(response.status_code, 200)
+            self.assertEqual({row["key"] for row in response.context["rows"]}, enabled)
+            for row in response.context["rows"]:
+                key = row["key"]
+                with self.subTest(surface=surface, key=key):
+                    success, failures, error = state[key]
+                    expected = "Broken" if failures else "Connected"
+                    self.assertEqual(row["badges"][0]["value"], expected)
+                    self.assertEqual(row["last_success_at"], success)
+                    self.assertEqual(row["failures_n"], failures)
+                    self.assertEqual(row["error_class"], error or "")
+                    body = response.content.decode()
+                    card = body.split(f'id="{key}">', 1)[1].split("</article>", 1)[0]
+                    self.assertIn(f'aria-label="API | {expected}"', card)
+
+        for key, (success, failures, error) in state.items():
+            for surface in ("partner_integration_detail", "partner_integration_status"):
+                with self.subTest(surface=surface, key=key):
+                    response = self.olive_c.get(reverse(f"console:{surface}", kwargs={"key": key}))
+                    expected = "Broken" if failures else "Connected"
+                    self.assertContains(response, f'aria-label="API | {expected} |')
+                    row = response.context["row"]
+                    self.assertEqual((row["last_success_at"], row["failures_n"], row["error_class"]),
+                                     (success, failures, error))
+
     def test_api_and_ratio_render_as_two_segment_badges(self):
         now = utcnow()
         with connection.cursor() as cursor:
@@ -138,9 +205,9 @@ class CapturePageTests(ConsoleBase):
                 for dataset in github.DATASETS
             ], now)
             cursor.execute("""
-                INSERT INTO collector_state (integration_key, consecutive_failures)
-                VALUES ('github', 0)
-            """)
+                INSERT INTO collector_state (integration_key, last_success_at)
+                VALUES ('github', %s)
+            """, [now])
             cursor.execute("""
                 INSERT INTO collector_capture_stat
                     (integration_key, measured_at, captures, changes, records, history_rows, full_writes)

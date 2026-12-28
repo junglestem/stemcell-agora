@@ -28,7 +28,6 @@ CAPTURE_HEALTH_NOTE = (
     "observations. Poll-attempt rows are not data. History appended by a failed poll, or removed by "
     "retention, does not change that reading. It changes when a later settled run inserts data. "
     "API status, consecutive failures, and last success come from the collector. "
-    "A QuickBooks sweep that continues on later beats keeps datasets it already read covered while those slices succeed. "
     "Partial retry is the early poll after a settled run staged only part of the configured "
     "datasets. It stops at its bound. A 429 wait is a different clock. "
     "The rate limit line is the last poll's RateLimit-Limit, RateLimit-Remaining, and RateLimit-Reset."
@@ -178,8 +177,8 @@ def note_staged_read(integration, latency_ms, when=None):
         logger.warning("capture stat latency was not recorded: %s", type(exc).__name__)
 
 
-def list_capture_health():
-    """Read live collector state and committed counts, in collector run order."""
+def list_capture_health(*, include_dataset_coverage=True):
+    """Read live state and committed counts, with optional staging diagnostics."""
     from apps.moab.services import INTEGRATION_NAMES
 
     alias = settings.AGORA_DB_ALIAS
@@ -205,8 +204,9 @@ def list_capture_health():
         """, (list(DEFAULT_RUN_ORDER),))
         stored = cursor.fetchall()
         beat = read_beat(cursor)
-        now = utcnow()
-        coverage = dataset_health(cursor, [row[0] for row in stored if row[1]], now=now)
+        coverage = {}
+        if include_dataset_coverage:
+            coverage = dataset_health(cursor, [row[0] for row in stored if row[1]])
     return [_present(row, INTEGRATION_NAMES, coverage.get(row[0]), beat) for row in stored]
 
 

@@ -127,6 +127,18 @@ class CapturePageTests(ConsoleBase):
         self.assertIn('id="capture-total-staging" class="capture-warn">1<', body)
         self.assertIn('id="capture-total-failures" class="capture-warn">797 · HTTP_429<', body)
 
+    @patch("apps.commondata.capture_health.dataset_health", side_effect=AssertionError("render queried dataset coverage"))
+    def test_health_page_and_refresh_skip_dataset_coverage(self, coverage):
+        for surface in ("integration_health", "integration_health_refresh"):
+            with self.subTest(surface=surface):
+                response = self.olive_c.get(reverse(f"console:{surface}"))
+                self.assertContains(response, 'id="unifi_home"')
+                self.assertNotContains(response, "Dataset issues")
+                for row in response.context["rows"]:
+                    self.assertEqual(row["dataset_issues"], [])
+                    self.assertIsNone(row["dataset_status"])
+        coverage.assert_not_called()
+
     def test_api_badges_follow_collector_state_across_the_enabled_fleet(self):
         now = utcnow()
         enabled = {

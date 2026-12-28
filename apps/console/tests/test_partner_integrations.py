@@ -200,7 +200,7 @@ class PartnerIntegrationTests(TestCase):
             self.assertContains(self.client.get(self.detail("godaddy")), 'aria-label="Beat | 300s (auto)"')
 
     @override_settings(COMPOSER_MODEL="")
-    def test_badges_use_collector_state_and_health_still_shows_dataset_issues(self):
+    def test_badges_use_collector_state_even_when_dataset_coverage_disagrees(self):
         node = self.world.acme_root.pk
         call_command("seed_collector_config", org_node_id=node, stdout=StringIO())
         now = utcnow()
@@ -271,9 +271,7 @@ class PartnerIntegrationTests(TestCase):
         health = self.client.get(reverse("console:integration_health"))
         self.assertContains(health, 'aria-label="API | Connected"')
         self.assertContains(health, 'aria-label="API | Broken"')
-        self.assertContains(health, 'id="capture-dataset-issues-unifi_home"')
-        self.assertContains(health, "client (never staged)")
-        self.assertContains(health, "device (never staged)")
+        self.assertNotContains(health, "Dataset issues")
 
     def test_labels_follow_the_current_connection_environment(self):
         self.assertNotContains(self.client.get(self.url), "QuickBooks Demo")

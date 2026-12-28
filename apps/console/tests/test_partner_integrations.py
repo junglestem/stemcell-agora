@@ -491,6 +491,8 @@ class PartnerIntegrationTests(TestCase):
         self.assertContains(detail, "Empty follows the system heartbeat (300 seconds).")
         self.assertContains(detail, "unhealthy after 600 seconds, twice that cadence")
         self.assertContains(detail, "The ceiling is 24 hours, and that cadence is unhealthy after 48 hours.")
+        self.assertContains(detail, 'data-cadence-note')
+        self.assertContains(detail, 'data-heartbeat="300"')
         self.assertNotContains(detail, 'name="system_beat_seconds"')
         self.assertContains(detail, 'name="cadence_seconds"')
         self.assertContains(detail, 'placeholder="Auto"')
@@ -505,10 +507,12 @@ class PartnerIntegrationTests(TestCase):
         self.assertContains(github, 'aria-label="Beat | 60s (manual)"')
         self.assertContains(github, "This cadence is manual (60 seconds).")
         self.assertContains(github, "unhealthy after 120 seconds, twice that cadence")
+        self.assertContains(github, 'data-heartbeat="600"')
         proxmox = self.client.get(self.detail("proxmox"))
         self.assertContains(proxmox, 'aria-label="Beat | 600s (auto)"')
         self.assertContains(proxmox, "Empty follows the system heartbeat (600 seconds).")
         self.assertContains(proxmox, "unhealthy after 1200 seconds, twice that cadence")
+        self.assertContains(proxmox, 'data-heartbeat="600"')
         self.assertRedirects(self.client.post(health_url, beat_data), health_url)
         self.assertEqual(versions.count(), 2)
         self.assertContains(self.client.post(health_url, {**beat_data, "system_beat_seconds": "0"}),
@@ -521,6 +525,19 @@ class PartnerIntegrationTests(TestCase):
         self.assertNotContains(self.client.get(health_url), 'name="system_beat_seconds"')
         self.assertEqual(self.client.post(health_url, {**beat_data, "system_beat_seconds": "900"}).status_code, 404)
         self.assertEqual(versions.count(), 2)
+
+    def test_the_cadence_note_is_twice_the_entered_value_or_the_live_beat(self):
+        from apps.commondata.partner_integrations import _cadence_note
+
+        entered = _cadence_note("manual", 21600, 300)
+        self.assertIn("This cadence is manual (21600 seconds).", entered)
+        self.assertIn("unhealthy after 43200 seconds, twice that cadence", entered)
+        blank = _cadence_note("auto", 300, 300)
+        self.assertIn("Empty follows the system heartbeat (300 seconds).", blank)
+        self.assertIn("unhealthy after 600 seconds, twice that cadence", blank)
+        shifted = _cadence_note("auto", 600, 600)
+        self.assertIn("Empty follows the system heartbeat (600 seconds).", shifted)
+        self.assertIn("unhealthy after 1200 seconds, twice that cadence", shifted)
 
     def test_a_blank_cadence_returns_a_pin_and_leaves_an_auto_back_off(self):
         self._seed()
@@ -892,6 +909,71 @@ class TuneRefreshBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
                 )
                 expect(sidecar).to_be_visible()
                 expect(page).to_have_url(list_url)
+            finally:
+                browser.close()
+
+
+@skipUnless(find_spec("playwright") and which("google-chrome"), "Playwright and Chrome render the cadence preview")
+@override_settings(ALLOWED_HOSTS=["localhost"], SESSION_COOKIE_SECURE=False, CSRF_COOKIE_SECURE=False)
+class CadencePreviewBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
+    """The editor shows twice the cadence being typed, and the live heartbeat when the field is blank."""
+
+    def test_the_callout_follows_the_typed_cadence_and_a_blank_field(self):
+        from playwright.sync_api import expect, sync_playwright
+
+        from apps.tenancy import services as tenancy
+
+        world = World()
+        call_command("seed_collector_config", org_node_id=world.acme_root.pk, stdout=StringIO(), verbosity=0)
+        tenancy.save_setting(world.acme, tenancy.SYSTEM_HEARTBEAT, "600", actor_id=world.olive.pk)
+        with connection.cursor() as cursor:
+            cursor.execute("""
+                UPDATE collector_integration
+                SET cadence_mode = 'manual', cadence_seconds = 60
+                WHERE integration_key = 'github'
+            """)
+        self.client.force_login(world.olive)
+        session = self.client.cookies[settings.SESSION_COOKIE_NAME]
+        saved = (
+            "This cadence is manual (60 seconds). "
+            "Health marks the integration unhealthy after 120 seconds, twice that cadence. "
+            "The ceiling is 24 hours, and that cadence is unhealthy after 48 hours."
+        )
+        entered = (
+            "This cadence is manual (21600 seconds). "
+            "Health marks the integration unhealthy after 43200 seconds, twice that cadence. "
+            "The ceiling is 24 hours, and that cadence is unhealthy after 48 hours."
+        )
+        blank = (
+            "Empty follows the system heartbeat (600 seconds). "
+            "Health marks the integration unhealthy after 1200 seconds, twice that cadence. "
+            "The ceiling is 24 hours, and that cadence is unhealthy after 48 hours."
+        )
+
+        def check(note, cadence):
+            expect(cadence).to_have_value("60")
+            expect(note).to_have_text(saved)
+            cadence.fill("21600")
+            expect(note).to_have_text(entered)
+            cadence.fill("")
+            expect(note).to_have_text(blank)
+
+        with sync_playwright() as playwright:
+            browser = playwright.chromium.launch(
+                executable_path=which("google-chrome"), args=["--no-sandbox", "--disable-gpu"],
+            )
+            try:
+                page = browser.new_page()
+                page.context.add_cookies([{
+                    "name": session.key, "value": session.value, "url": self.live_server_url,
+                }])
+                page.goto(self.live_server_url + reverse("console:partner_integration_detail", args=["github"]))
+                check(page.locator("[data-cadence-note]"), page.locator('input[name="cadence_seconds"]'))
+                page.goto(self.live_server_url + reverse("console:partner_integrations"))
+                page.locator("#edit-github").click()
+                sidecar = page.locator("dialog.shell-detail")
+                expect(sidecar).to_be_visible()
+                check(sidecar.locator("[data-cadence-note]"), sidecar.locator('input[name="cadence_seconds"]'))
             finally:
                 browser.close()
 

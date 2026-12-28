@@ -3,7 +3,7 @@
   <span class="callout-icon">{% include "core/icon.html" with icon=state only %}</span>
   <div class="callout-copy">
     {% if headline %}<strong>{{ headline }}</strong>{% endif %}
-    {% block callout_body %}{% if body %}<div>{{ body }}</div>{% endif %}{% endblock %}
+    {% block callout_body %}{% if body %}<div{% if note_heartbeat %} data-cadence-note data-heartbeat="{{ note_heartbeat }}"{% endif %}>{{ body }}</div>{% endif %}{% endblock %}
   </div>
   {% if action_url and action_label %}<a class="callout-action" href="{{ action_url }}">{{ action_label }}</a>{% endif %}
 </div>

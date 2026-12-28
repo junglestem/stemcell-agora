@@ -55,9 +55,41 @@ function bindCredential(form) {
     });
 }
 
+// Wording matches apps/commondata/partner_integrations.py _cadence_note.
+function cadencePreview(raw, beat) {
+    const text = String(raw).trim();
+    const ceiling = "The ceiling is 24 hours, and that cadence is unhealthy after 48 hours.";
+    let seconds = beat;
+    let lead = `Empty follows the system heartbeat (${beat} seconds).`;
+    if (text !== "") {
+        if (!/^[0-9]+$/.test(text) || text.length > 5) return "";
+        seconds = Number(text);
+        if (seconds < 1 || seconds > 86400) return "";
+        lead = `This cadence is manual (${seconds} seconds).`;
+    }
+    return `${lead} Health marks the integration unhealthy after ${seconds * 2} seconds, twice that cadence. ${ceiling}`;
+}
+
+function bindCadencePreview(root) {
+    const input = root.querySelector('input[name="cadence_seconds"]');
+    const note = root.querySelector("[data-cadence-note]");
+    if (!input || !note || input.dataset.cadenceBound === "1") return;
+    const beat = Number(note.dataset.heartbeat);
+    if (!Number.isInteger(beat) || beat < 1) return;
+    input.dataset.cadenceBound = "1";
+    const paint = () => {
+        const text = cadencePreview(input.value, beat);
+        if (text) note.textContent = text;
+    };
+    input.addEventListener("input", paint);
+    paint();
+}
+
 document.querySelectorAll("[data-reveal]").forEach(bindCredential);
+document.querySelectorAll("#partner-integration-detail").forEach(bindCadencePreview);
 document.addEventListener("shell-detail:mounted", event => {
     event.target.querySelectorAll("[data-reveal]").forEach(bindCredential);
+    bindCadencePreview(event.target);
 });
 window.addEventListener("pagehide", () => {
     document.querySelectorAll("[data-reveal]").forEach(maskCredential);

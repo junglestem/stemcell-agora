@@ -494,6 +494,14 @@ class QuerySnapshotTests(TestCase):
         self.assertNotIn(moved_start, json.dumps(replayed))
 
     def test_a_mixed_window_keeps_the_named_day_and_moves_only_the_relative_end(self):
+        self._assert_mixed_named_day("Orders placed between 2026-12-25 and today")
+
+    def test_a_mixed_window_keeps_a_month_name_day_and_moves_only_the_relative_end(self):
+        # "December 25, 2026" is the same fixed day as 2026-12-25. Replay must not
+        # slide that end forward and drop the Dec 26 row.
+        self._assert_mixed_named_day("Orders placed between December 25, 2026 and today")
+
+    def _assert_mixed_named_day(self, question):
         opened = datetime(2026, 12, 27, tzinfo=dt_timezone.utc)
         later = datetime(2027, 1, 1, tzinfo=dt_timezone.utc)
         named = "2026-12-25"
@@ -507,7 +515,7 @@ class QuerySnapshotTests(TestCase):
             "replay,2027-01-01\n"
         ).encode())
         board = {
-            "interpretation": "Orders placed between 2026-12-25 and today.",
+            "interpretation": question + ".",
             "queries": [{
                 "id": "orders", "entity": "data", "select": ["name", "placed"],
                 "where": [
@@ -521,7 +529,6 @@ class QuerySnapshotTests(TestCase):
                 'orders = DataTable("Orders", "orders", ["name", "placed"])'
             ),
         }
-        question = "Orders placed between 2026-12-25 and today"
         body = {"question": question, "integration": f"doc-{document.pk}"}
         calls = []
         first, calls = self._post(body, board, clock=opened, calls=calls)

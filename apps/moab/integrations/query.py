@@ -30,6 +30,15 @@ CONDITION_KEYS = {"field", "op", "value"}
 ORDER_KEYS = {"field", "direction"}
 ISO_DATE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 MAX_RELATIVE_DAYS = 366  # a bound counted from today, near enough to be that window and not a named calendar day
+# English names a question may use for one fixed day. A short name may take a period (``Dec.``).
+_MONTH_NAMES = (
+    "january", "february", "march", "april", "may", "june",
+    "july", "august", "september", "october", "november", "december",
+)
+_MONTH_ABBRS = (
+    "jan", "feb", "mar", "apr", "may", "jun",
+    "jul", "aug", "sep", "oct", "nov", "dec",
+)
 # Words that make a date literal the composer wrote against "today" a window, not a day the question named.
 _RELATIVE_ASK = re.compile(
     r"\b(?:today|yesterday|tomorrow|last|past|recent|ago|this\s+(?:week|month|year|quarter)|current\s+(?:week|month|year|quarter))\b",
@@ -317,10 +326,11 @@ def relativize(queries: list[Query], target, today: date, question: str) -> list
     The composer is told today's date and writes ``today`` minus N as a calendar day.
     Stored that way, every replay keeps that same day. On a relative ask, a date
     within a year of ``today`` is kept as days before today and resolved when the
-    query runs. A day the question itself writes stays that calendar day, so a mixed
-    window (``between 2026-12-25 and today``) keeps its fixed end while the relative
-    end still moves. An ask that names only calendar days, and a date more than a
-    year from the compile day, stays that calendar day.
+    query runs. A day the question itself writes stays that calendar day, whether
+    it is ISO (``2026-12-25``) or a month-name spelling (``December 25, 2026``),
+    so a mixed window keeps its fixed end while the relative end still moves.
+    An ask that names only calendar days, and a date more than a year from the
+    compile day, stays that calendar day.
     """
     if not isinstance(question, str) or _RELATIVE_ASK.search(question) is None or not isinstance(today, date):
         return list(queries)
@@ -353,8 +363,41 @@ def _shift_date(value, today: date, question: str):
 
 
 def _question_names_day(question: str, day: str) -> bool:
-    """True when the ask writes this ISO day, so the bound is a fixed endpoint."""
-    return re.search(rf"\b{re.escape(day)}\b", question) is not None
+    """True when the ask writes this day, so the bound is a fixed endpoint.
+
+    The composer turns a named day into YYYY-MM-DD. The ask may have written that
+    ISO day or an ordinary spelling (``December 25, 2026``). Either way the day is
+    fixed and must not move when the view is replayed.
+    """
+    if re.search(rf"\b{re.escape(day)}\b", question) is not None:
+        return True
+    try:
+        parsed = date.fromisoformat(day)
+    except ValueError:
+        return False
+    return _question_spells_day(question, parsed)
+
+
+def _question_spells_day(question: str, day: date) -> bool:
+    """True when the ask writes this calendar day with a month name and its year."""
+    text = question.casefold()
+    month = _month_pattern(day.month)
+    number = rf"{day.day}(?:st|nd|rd|th)?(?!\d)"
+    year = str(day.year)
+    month_first = rf"\b{month}\s+{number},?\s*{year}\b"
+    day_first = rf"\b{number}(?:\s+of)?\s+{month},?\s*{year}\b"
+    return re.search(month_first, text) is not None or re.search(day_first, text) is not None
+
+
+def _month_pattern(month: int) -> str:
+    full = _MONTH_NAMES[month - 1]
+    short = _MONTH_ABBRS[month - 1]
+    names = [full]
+    if month == 9:
+        names.append("sept")  # the other ordinary abbreviation of September
+    if short != full:
+        names.append(short)
+    return "(?:" + "|".join(name if name == full else name + r"\.?" for name in names) + ")"
 
 
 def _shifted_day(value: str, today: date, question: str):

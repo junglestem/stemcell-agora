@@ -1013,7 +1013,9 @@ details.list-create > summary::-webkit-details-marker { display: none; }
   .shell-switch-track, .shell-switch-track::after { transition: none; }
 }
 
-/* E13: a plain square, gray border, check in the ink. Multi-select, never a switch. */
+/* E13: a plain square, gray border, check in the ink. Multi-select, never a switch.
+   The check is painted, not laid out. An in-flow mark changes this inline-flex
+   baseline, so a checked box sits lower than an unchecked one (#606). */
 .shell-checkbox {
   display: inline-flex;
   flex: none;
@@ -1024,6 +1026,7 @@ details.list-create > summary::-webkit-details-marker { display: none; }
 }
 .shell-checkbox input {
   appearance: none;
+  position: relative;
   width: 16px;
   height: 16px;
   margin: 0;
@@ -1041,11 +1044,14 @@ details.list-create > summary::-webkit-details-marker { display: none; }
 }
 .shell-checkbox input:checked::after {
   content: "";
+  position: absolute;
+  left: 50%;
+  top: 50%;
   width: 8px;
   height: 4px;
   border-left: 2px solid var(--panel);
   border-bottom: 2px solid var(--panel);
-  transform: translateY(-1px) rotate(-45deg);
+  transform: translate(-50%, calc(-50% - 1px)) rotate(-45deg);
 }
 .shell-checkbox input:focus-visible {
   outline: 2px solid var(--text);

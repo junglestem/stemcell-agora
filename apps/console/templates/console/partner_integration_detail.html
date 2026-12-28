@@ -3,7 +3,8 @@
 {% block title %}Integrations · {{ tenant.name }}{% endblock %}
 {% block head %}<script src="{% static 'console/partner-integrations.js' %}" defer></script>{% endblock %}
 {% block content %}
-<section id="partner-integration-detail" class="stack">
+<section id="partner-integration-detail" class="partner-detail">
+  <div class="stack">
   <h1>{{ row.name }}</h1>
   <div hidden hx-get="{% url 'console:partner_integration_status' row.key %}" hx-trigger="every {{ refresh_beat }}s, abos:refocus" hx-swap="none"></div>
   {% include "console/_partner_badges_region.html" %}
@@ -85,9 +86,11 @@
   {% if row.credentials %}
     {% include "core/callout.html" with headline="Secure your keys" body="Keep credentials private. Reveal or copy a value only when you need it." only %}
   {% endif %}
+  </div>
   {% if row.key == "websites" %}
+  <div class="watched-sites">
   <div class="list-heading"><h2>Watched sites</h2></div>
-  <div class="list-card"><div class="list-table">
+  <div class="list-card" data-sites-page><div class="list-table">
   <table>
     <thead><tr><th scope="col">Name</th><th scope="col">Host</th><th scope="col">URL</th><th scope="col">Actions</th></tr></thead>
     <tbody>
@@ -101,9 +104,7 @@
             {% csrf_token %}
             <input type="hidden" name="action" value="remove_site">
             <input type="hidden" name="slug" value="{{ site.slug }}">
-            <button type="submit" data-site-remove-page aria-label="Remove {{ site.name }}">Remove</button>
-            <button type="submit" name="return_to" value="integration_list" class="primary destructive"
-                    data-site-remove-sidecar aria-label="Remove {{ site.name }}">Remove</button>
+            {% include "core/delete_button.html" with object_name=site.name only %}
           </form>
         </td>
       </tr>
@@ -113,6 +114,26 @@
     </tbody>
   </table>
   </div></div>
+  <div class="list-card" data-sites-sidecar>
+    <ul class="watched-site-list">
+      {% for site in row.sites %}
+      <li>
+        <span class="watched-site-id">
+          <span class="watched-site-name">{{ site.name }}</span>
+          <span class="watched-site-url">{{ site.url }}</span>
+        </span>
+        <form method="post" class="inline" action="{% url 'console:partner_integration_detail' row.key %}">
+          {% csrf_token %}
+          <input type="hidden" name="action" value="remove_site">
+          <input type="hidden" name="slug" value="{{ site.slug }}">
+          {% include "core/delete_button.html" with object_name=site.name submit_name="return_to" submit_value="integration_list" only %}
+        </form>
+      </li>
+      {% empty %}
+      <li>No watched sites.</li>
+      {% endfor %}
+    </ul>
+  </div>
   <form method="post" class="stack" action="{% url 'console:partner_integration_detail' row.key %}">
     {% csrf_token %}
     <input type="hidden" name="action" value="add_site">
@@ -121,6 +142,7 @@
     <label>URL <input name="url" required></label>
     <button class="primary" type="submit">Add site</button>
   </form>
+  </div>
   {% endif %}
   <button type="submit" form="configure-{{ row.key }}" class="primary">Save</button>
   {% include "console/_model_tune.html" %}

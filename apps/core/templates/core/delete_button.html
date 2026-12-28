@@ -1,0 +1,4 @@
+{# Delete/remove of an object: trashcan glyph button, E3 destructive treatment. Never a text button. #}
+<button type="submit" class="abos-delete" aria-label="Remove {{ object_name }}" title="Remove {{ object_name }}"{% if submit_name %} name="{{ submit_name }}" value="{{ submit_value }}"{% endif %}>
+  {% include "core/icon.html" with icon="trash" only %}
+</button>

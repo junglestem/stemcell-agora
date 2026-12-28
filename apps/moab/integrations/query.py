@@ -29,6 +29,8 @@ MULTI_QUERY_KEYS = QUERY_KEYS | {"integration"}  # a question over several selec
 CONDITION_KEYS = {"field", "op", "value"}
 ORDER_KEYS = {"field", "direction"}
 ISO_DATE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
+# A US numeric day the question may write: month, day, four-digit year (``12/25/2026``).
+_US_NUMERIC_DAY = re.compile(r"\b(0?[1-9]|1[0-2])/(0?[1-9]|[12]\d|3[01])/(\d{4})\b")
 MAX_RELATIVE_DAYS = 366  # a bound counted from today, near enough to be that window and not a named calendar day
 # English names a question may use for one fixed day. A short name may take a period (``Dec.``).
 _MONTH_NAMES = (
@@ -327,10 +329,12 @@ def relativize(queries: list[Query], target, today: date, question: str) -> list
     Stored that way, every replay keeps that same day. On a relative ask, a date
     within a year of ``today`` is kept as days before today and resolved when the
     query runs. A day the question itself writes stays that calendar day, whether
-    it is ISO (``2026-12-25``) or a month-name spelling (``December 25, 2026``),
-    so a mixed window keeps its fixed end while the relative end still moves.
-    An ask that names only calendar days, and a date more than a year from the
-    compile day, stays that calendar day.
+    it is ISO (``2026-12-25``), a month-name spelling (``December 25, 2026``), or
+    a US numeric spelling (``12/25/2026``), so a mixed window keeps its fixed end
+    while the relative end still moves. When the composer has already encoded that
+    relative end as days before today, the literal end stays the calendar day it
+    wrote. An ask that names only calendar days, and a date more than a year from
+    the compile day, stays that calendar day.
     """
     if not isinstance(question, str) or _RELATIVE_ASK.search(question) is None or not isinstance(today, date):
         return list(queries)
@@ -340,24 +344,29 @@ def relativize(queries: list[Query], target, today: date, question: str) -> list
     for item in queries:
         owner = owners.get(item.integration) if many else target
         entity = owner.schema.entity(item.entity) if owner is not None else None
-        where = tuple(_as_relative(entity, cond, today, question) for cond in item.where)
+        # The composer already chose which end moves. The other end on that field is fixed.
+        fixed = {cond.field for cond in item.where if _needs_clock(cond.value)}
+        where = tuple(
+            _as_relative(entity, cond, today, question, keep_literal=cond.field in fixed)
+            for cond in item.where
+        )
         rewritten.append(replace(item, where=where))
     return rewritten
 
 
-def _as_relative(entity: Entity | None, cond: Condition, today: date, question: str) -> Condition:
+def _as_relative(entity: Entity | None, cond: Condition, today: date, question: str, *, keep_literal: bool = False) -> Condition:
     field = entity.field(cond.field) if entity is not None else None
     if field is None or field.type != "date":
         return cond
-    value = _shift_date(cond.value, today, question)
+    value = _shift_date(cond.value, today, question, keep_literal=keep_literal)
     return cond if value is cond.value else Condition(cond.field, cond.op, value)
 
 
-def _shift_date(value, today: date, question: str):
+def _shift_date(value, today: date, question: str, *, keep_literal: bool = False):
     if isinstance(value, str):
-        return _shifted_day(value, today, question)
+        return _shifted_day(value, today, question, keep_literal=keep_literal)
     if isinstance(value, list):
-        shifted = [_shift_date(item, today, question) for item in value]
+        shifted = [_shift_date(item, today, question, keep_literal=keep_literal) for item in value]
         return value if all(new is old for new, old in zip(shifted, value)) else shifted
     return value
 
@@ -366,8 +375,9 @@ def _question_names_day(question: str, day: str) -> bool:
     """True when the ask writes this day, so the bound is a fixed endpoint.
 
     The composer turns a named day into YYYY-MM-DD. The ask may have written that
-    ISO day or an ordinary spelling (``December 25, 2026``). Either way the day is
-    fixed and must not move when the view is replayed.
+    ISO day, a month-name spelling (``December 25, 2026``), or a US numeric
+    spelling (``12/25/2026``). Either way the day is fixed and must not move
+    when the view is replayed.
     """
     if re.search(rf"\b{re.escape(day)}\b", question) is not None:
         return True
@@ -375,7 +385,7 @@ def _question_names_day(question: str, day: str) -> bool:
         parsed = date.fromisoformat(day)
     except ValueError:
         return False
-    return _question_spells_day(question, parsed)
+    return _question_spells_day(question, parsed) or _question_writes_numeric_day(question, parsed)
 
 
 def _question_spells_day(question: str, day: date) -> bool:
@@ -389,6 +399,18 @@ def _question_spells_day(question: str, day: date) -> bool:
     return re.search(month_first, text) is not None or re.search(day_first, text) is not None
 
 
+def _question_writes_numeric_day(question: str, day: date) -> bool:
+    """True when the ask writes this calendar day as M/D/YYYY (``12/25/2026``)."""
+    for month, dom, year in _US_NUMERIC_DAY.findall(question):
+        try:
+            written = date(int(year), int(month), int(dom))
+        except ValueError:
+            continue
+        if written == day:
+            return True
+    return False
+
+
 def _month_pattern(month: int) -> str:
     full = _MONTH_NAMES[month - 1]
     short = _MONTH_ABBRS[month - 1]
@@ -400,8 +422,9 @@ def _month_pattern(month: int) -> str:
     return "(?:" + "|".join(name if name == full else name + r"\.?" for name in names) + ")"
 
 
-def _shifted_day(value: str, today: date, question: str):
-    if not ISO_DATE.match(value) or _question_names_day(question, value):
+def _shifted_day(value: str, today: date, question: str, *, keep_literal: bool = False):
+    # A literal beside a bound the composer already counted from today is the fixed end.
+    if keep_literal or not ISO_DATE.match(value) or _question_names_day(question, value):
         return value
     try:
         parsed = date.fromisoformat(value)

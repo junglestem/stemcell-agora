@@ -501,7 +501,21 @@ class QuerySnapshotTests(TestCase):
         # slide that end forward and drop the Dec 26 row.
         self._assert_mixed_named_day("Orders placed between December 25, 2026 and today")
 
-    def _assert_mixed_named_day(self, question):
+    def test_a_mixed_window_keeps_a_us_numeric_day_and_moves_only_the_relative_end(self):
+        # "12/25/2026" is the same fixed day as 2026-12-25. Replay must not slide
+        # that end forward and drop the Dec 26 row.
+        self._assert_mixed_named_day("Orders placed between 12/25/2026 and today")
+
+    def test_a_us_numeric_day_stays_literal_when_the_composer_encoded_the_relative_end(self):
+        # The composer already wrote today as days before today and left 12/25/2026
+        # as 2026-12-25. Replay on Jan 1 must still keep the Dec 26 row, with no
+        # second model call.
+        self._assert_mixed_named_day(
+            "Orders placed between 12/25/2026 and today",
+            relative_end={"days_before_today": 0},
+        )
+
+    def _assert_mixed_named_day(self, question, *, relative_end=None):
         opened = datetime(2026, 12, 27, tzinfo=dt_timezone.utc)
         later = datetime(2027, 1, 1, tzinfo=dt_timezone.utc)
         named = "2026-12-25"
@@ -514,13 +528,14 @@ class QuerySnapshotTests(TestCase):
             "between,2026-12-30\n"
             "replay,2027-01-01\n"
         ).encode())
+        end = opened.date().isoformat() if relative_end is None else relative_end
         board = {
             "interpretation": question + ".",
             "queries": [{
                 "id": "orders", "entity": "data", "select": ["name", "placed"],
                 "where": [
                     {"field": "placed", "op": "gte", "value": named},
-                    {"field": "placed", "op": "lte", "value": opened.date().isoformat()},
+                    {"field": "placed", "op": "lte", "value": end},
                 ],
             }],
             "lang": (

@@ -260,6 +260,7 @@ input:focus-visible, select:focus-visible, textarea:focus-visible { border-color
 .login input { min-width:0; padding:.6em .8em; background:var(--login-card); border:1px solid var(--field-line); border-radius:8px; color:var(--text); font:inherit; }
 .login input::placeholder { color:var(--muted); opacity:1; }
 .login input:focus-visible { outline:2px solid var(--focus-ring); outline-offset:3px; }
+[data-theme-lock="default"] .login input:focus-visible { outline-width:1px; outline-offset:0; }
 .login button, .login .button { padding:.6em; }
 .login .button { border-radius:var(--primary-button-radius); display:block; text-align:center; text-decoration:none; background:var(--accent-fill); color:var(--on-accent); border:1px solid var(--accent-fill); }
 .login .button:hover { background:var(--accent-fill-hover); border-color:var(--accent-fill-hover); }

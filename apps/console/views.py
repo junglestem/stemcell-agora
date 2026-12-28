@@ -34,7 +34,10 @@ from apps.commondata.services import (
     capture_totals,
     list_capture_health,
     remove_department,
+    scheduler_settings,
     set_capture_mode,
+    set_max_threads,
+    set_run_order,
     set_system_beat,
     system_beat,
     system_beat_seconds,
@@ -1064,14 +1067,35 @@ def _htmx(request):
 @require_http_methods(["GET", "POST"])
 def integration_health(request):
     _health_operator(request)
-    can_set_beat = _is_tenant_owner(request)
+    can_set_beat = _is_tenant_owner(request) and open_tenant(request)
     beat_error = ""
     error = ""
     error_key = ""
     status = 200
     htmx = _htmx(request)
-    if request.method == "POST" and request.POST.get("action") == "set_system_beat":
-        if not can_set_beat or not open_tenant(request):
+    action = request.POST.get("action")
+    if request.method == "POST" and action in {"set_max_threads", "set_run_order"}:
+        if not can_set_beat:
+            raise Http404("Not found.")
+        scheduler_error = ""
+        try:
+            if action == "set_max_threads":
+                set_max_threads(actor=request.user, tenant=request.tenant, value=request.POST.get("max_threads"))
+            else:
+                set_run_order(actor=request.user, tenant=request.tenant, keys=request.POST.getlist("run_order"))
+        except PartnerError as exc:
+            scheduler_error = str(exc)
+        if htmx:
+            return render(request, "console/_health_scheduler.html", {
+                **scheduler_settings(request.tenant), "scheduler_error": scheduler_error,
+            })
+        if not scheduler_error:
+            return redirect("console:integration_health")
+        status = 400
+    else:
+        scheduler_error = ""
+    if request.method == "POST" and action == "set_system_beat":
+        if not can_set_beat:
             raise Http404("Not found.")
         try:
             set_system_beat(
@@ -1093,7 +1117,7 @@ def integration_health(request):
                 "beat_error": beat_error, "beat_saved": not beat_error,
                 "beat_seconds": system_beat(), "refresh_beat": system_beat_seconds(),
             })
-    elif request.method == "POST":
+    elif request.method == "POST" and action not in {"set_max_threads", "set_run_order"}:
         key = request.POST.get("integration_key", "")
         try:
             set_capture_mode(
@@ -1119,6 +1143,8 @@ def integration_health(request):
     return render(request, "console/integration_health.html", {
         "rows": rows, "totals": totals, "refresh_beat": system_beat_seconds(), "error": error, "error_key": error_key,
         "note": CAPTURE_MODE_NOTE, "can_set_beat": can_set_beat, "beat_error": beat_error,
+        "scheduler_error": scheduler_error,
+        **(scheduler_settings(request.tenant) if can_set_beat else {}),
         "beat_seconds": system_beat() if can_set_beat else None,
     }, status=status)
 

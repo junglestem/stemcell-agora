@@ -539,6 +539,31 @@ class PartnerIntegrationTests(TestCase):
         self.assertIn("Empty follows the system heartbeat (600 seconds).", shifted)
         self.assertIn("unhealthy after 1200 seconds, twice that cadence", shifted)
 
+    def test_scheduler_controls_and_posts_are_owner_only(self):
+        self._seed()
+        health_url = reverse("console:integration_health")
+        self.assertContains(self.client.get(health_url), 'name="max_threads"')
+        self.assertContains(self.client.get(health_url), 'draggable="true"')
+        self.assertContains(self.client.post(health_url, {
+            "action": "set_max_threads", "max_threads": "0",
+        }), "Enter max threads as a positive whole number", status_code=400)
+        self.assertContains(self.client.post(health_url, {
+            "action": "set_run_order", "run_order": ["websites", "websites"],
+        }), "The integration list changed", status_code=400)
+
+        admin = member(self.world.olive, self.world.acme, "admin@acme.example",
+                       (self.world.acme_root, "agora.tenant_admin"))
+        self.client.force_login(admin)
+        health = self.client.get(health_url)
+        self.assertNotContains(health, 'name="max_threads"')
+        self.assertNotContains(health, 'draggable="true"')
+        self.assertEqual(self.client.post(health_url, {
+            "action": "set_max_threads", "max_threads": "4",
+        }).status_code, 404)
+        self.assertEqual(self.client.post(health_url, {
+            "action": "set_run_order", "run_order": ["github"],
+        }).status_code, 404)
+
     def test_a_blank_cadence_returns_a_pin_and_leaves_an_auto_back_off(self):
         self._seed()
         self._assign("github")

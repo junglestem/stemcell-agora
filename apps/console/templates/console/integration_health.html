@@ -2,12 +2,18 @@
 {% load static %}
 {% load core_tags %}
 {% block title %}Integration health · {{ tenant.name }}{% endblock %}
-{% block head %}<script src="{% static 'console/integration-health.js' %}" defer></script>{% endblock %}
+{% block head %}<script src="{% static 'console/integration-health.js' %}" defer></script>
+{% if can_set_beat %}
+<script src="{% static 'console/collector-run-order.js' %}" defer></script>
+<script src="{% static 'core/vendor/alpinejs.min.js' %}" defer></script>
+{% endif %}
+{% endblock %}
 {% block content %}
 <h1>Integration health</h1>
 {% include "console/_health_totals.html" %}
 {% include "core/callout.html" with headline="Stored setting" body=note only %}
 {% if can_set_beat %}
+<section aria-label="Collector scheduler" class="health-scheduler-settings">
 <p class="errorlist" id="beat-error" role="alert"{% if not beat_error %} hidden{% endif %}>{{ beat_error }}</p>
 <form class="row" id="system-beat-form" method="post" action="{% url 'console:integration_health' %}"
       hx-post="{% url 'console:integration_health' %}" hx-trigger="change, submit" hx-swap="none" hx-sync="this:queue">
@@ -17,6 +23,8 @@
     <input id="system-beat-seconds" type="number" name="system_beat_seconds" min="1" max="3600" step="1" required value="{{ beat_seconds }}">
   </label>
 </form>
+{% include "console/_health_scheduler.html" %}
+</section>
 {% endif %}
 <div id="health-refresh" hidden hx-get="{% url 'console:integration_health_refresh' %}" hx-trigger="every {{ refresh_beat }}s, abos:refocus" hx-swap="none"></div>
 {% if rows %}

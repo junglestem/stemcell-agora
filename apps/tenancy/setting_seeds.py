@@ -20,3 +20,5 @@ Data honesty. Build only from fields and values in the returned data. Never inve
 Construction. Assemble the view from ABOS's standard patterns — stat strip, cards, the shared list/table card, the standard filter controls — with the design language's spacing and type. Do not introduce custom styling, colors, or one-off components.
 
 Title the view for the question it answers, in the user's own terms."""
+
+COLLECTOR_MAX_THREADS = "collector-max-threads"

@@ -299,6 +299,40 @@ class CaptureHealthBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
             """)
             self.assertEqual(cursor.fetchone(), ("shadow", False, "Handed back to the promotion worker."))
 
+    def test_scheduler_changes_apply_on_blur_and_drop(self):
+        from playwright.sync_api import expect, sync_playwright
+
+        world = World()
+        call_command("seed_collector_config", org_node_id=world.north.pk, verbosity=0)
+        self.client.force_login(world.olive)
+        session = self.client.cookies[settings.SESSION_COOKIE_NAME]
+
+        with sync_playwright() as playwright:
+            browser = playwright.chromium.launch(executable_path=which("google-chrome"), args=["--no-sandbox"])
+            page = browser.new_page(viewport={"width": 1440, "height": 1140}, reduced_motion="reduce")
+            page.context.add_cookies([{
+                "name": session.key, "value": session.value, "url": self.live_server_url,
+            }])
+            page.goto(f"{self.live_server_url}/health/integration-health/")
+            field = page.get_by_label("Max threads")
+            order = page.locator(".collector-run-order li")
+            expect(field).to_have_value("16")
+            expect(order.first).to_have_text("⠿ Websites")
+            field.fill("2")
+            with page.expect_response(lambda response: response.request.method == "POST") as applied:
+                field.blur()
+            self.assertEqual(applied.value.status, 200)
+            expect(field).to_be_enabled()
+            expect(field).to_have_value("2")
+            with page.expect_response(lambda response: response.request.method == "POST") as applied:
+                order.nth(1).drag_to(order.first, target_position={"x": 20, "y": 5})
+            self.assertEqual(applied.value.status, 200)
+            page.reload()
+            expect(field).to_have_value("2")
+            expect(order.first).to_have_text("⠿ Google Analytics")
+            expect(order.nth(1)).to_have_text("⠿ Websites")
+            browser.close()
+
     def test_the_system_beat_applies_when_the_field_changes(self):
         from playwright.sync_api import expect, sync_playwright
 

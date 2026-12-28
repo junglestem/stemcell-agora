@@ -14,8 +14,10 @@ from apps.commondata.capture_health import dataset_health
 from apps.commondata.collector import vault
 from apps.commondata.collector.errors import PollError
 from apps.commondata.collector.heartbeat import (
-    MAX_AUTO_SECONDS, MAX_SECONDS, beat_badge, effective_cadence, read_beat, require_seconds,
+    MAX_AUTO_SECONDS, MAX_SECONDS, beat_badge, effective_cadence, read_beat, read_max_threads,
+    require_seconds,
 )
+from apps.commondata.collector.pollers import DEFAULT_RUN_ORDER
 from apps.commondata.collector.pollers.analytics import parse_service_account
 from apps.commondata.collector.pollers.cpanel import normalize_host
 from apps.commondata.collector.pollers.qbo_auth import expires_at, validate
@@ -39,7 +41,7 @@ ONBOARDING_SCOPE_SETTINGS = {
 OPTIONAL_SETTINGS = {"NODERED_URL", "QBO_TIME_ZONE", "INFLUX_URL", "INFLUX_ORG", "INFLUX_PRISM_BUCKET"}
 NAMES = {"unifi_home": "UniFi", "cpanel": "cPanel", "quickbooks": "QuickBooks",
          "github": "GitHub", "nodered": "Node-RED", "godaddy": "GoDaddy", "prism": "PRISM",
-         "analytics": "Google Analytics"}
+         "analytics": "Google Analytics", "homeassistant": "Home Assistant"}
 
 
 QBO_TOKENS = (("access_token", "Access token"), ("refresh_token", "Refresh token"))
@@ -313,6 +315,55 @@ def _cadence_note(mode, seconds, beat):
         f"{lead} Health marks the integration unhealthy after {window} seconds, twice that cadence. "
         f"The ceiling is 24 hours, and that cadence is unhealthy after {ceiling_hours} hours."
     )
+
+
+def _run_order(cursor, tenant):
+    cursor.execute("""
+        SELECT i.integration_key FROM public.collector_integration i
+        JOIN public.tenancy_orgnode n ON n.id = i.org_node_id
+        WHERE n.tenant_id = %s
+        ORDER BY i.run_order, array_position(%s::text[], i.integration_key), i.integration_key
+    """, (tenant.pk, list(DEFAULT_RUN_ORDER)))
+    return [key for key, in cursor.fetchall()]
+
+
+def scheduler_settings(tenant):
+    with connections[settings.AGORA_DB_ALIAS].cursor() as cursor:
+        return {
+            "max_threads": read_max_threads(cursor),
+            "run_order": [
+                {"key": key, "name": NAMES.get(key, key.title())}
+                for key in _run_order(cursor, tenant)
+            ],
+        }
+
+
+def set_max_threads(*, actor, tenant, value):
+    _owner(actor, tenancy.root_of(tenant))
+    text = str(value).strip()
+    if not text.isascii() or not text.isdecimal() or len(text) > 10 or not 1 <= int(text) <= 2147483647:
+        raise PartnerError("Enter max threads as a positive whole number up to 2147483647.")
+    alias = settings.AGORA_DB_ALIAS
+    with transaction.atomic(using=alias), connections[alias].cursor() as cursor:
+        tenancy.lock_tenant(tenant.pk)
+        if int(text) != read_max_threads(cursor):
+            tenancy.save_setting(tenant, tenancy.COLLECTOR_MAX_THREADS, str(int(text)), actor_id=actor.pk)
+
+
+def set_run_order(*, actor, tenant, keys):
+    _owner(actor, tenancy.root_of(tenant))
+    alias = settings.AGORA_DB_ALIAS
+    with transaction.atomic(using=alias), connections[alias].cursor() as cursor:
+        tenancy.lock_tenant(tenant.pk)
+        current = _run_order(cursor, tenant)
+        if len(keys) != len(current) or set(keys) != set(current):
+            raise PartnerError("The integration list changed. Try reordering again.")
+        if keys != current:
+            cursor.execute("""
+                UPDATE public.collector_integration i SET run_order = ordered.position
+                FROM unnest(%s::text[]) WITH ORDINALITY AS ordered(key, position)
+                WHERE i.integration_key = ordered.key AND i.run_order IS DISTINCT FROM ordered.position
+            """, (keys,))
 
 
 def _cadence_plan(data, beat, mode):

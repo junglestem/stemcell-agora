@@ -13,9 +13,9 @@ An ordinary automatic deadline moves to the nearest beat. An active server wait
 snaps forward and is not shortened. A partial retry stays off the grid.
 
 Credentials for a future boundary are resolved before the wait. An automatic
-poll is invoked on a beat boundary. Integrations due at that same boundary are
-started together, in key order, so a slow read does not push the next one off
-the beat. Each poller's clock is that boundary. The run's start is the actual
+poll takes the keeper's beat mark. Integrations due on the same mark launch
+in the saved run order, up to the configured slot cap. An integration waiting
+for a slot keeps that mark. The run's start is the actual
 invocation. The run's finish is when that poll returned. Those times are not
 rewritten onto each other. The stored deadline stays the cut, so a late
 upstream read keeps the clock it used.

@@ -7,7 +7,7 @@ from django.urls import reverse
 from django.utils.text import slugify
 
 from .models import OrgNode, Tenant, TenantSettingVersion
-from .setting_seeds import SMART_BOARD_POLICY_V1, SYSTEM_HEARTBEAT, SYSTEM_HEARTBEAT_V1
+from .setting_seeds import COLLECTOR_MAX_THREADS, SMART_BOARD_POLICY_V1, SYSTEM_HEARTBEAT, SYSTEM_HEARTBEAT_V1
 
 
 SMART_BOARD_POLICY = "smart-board-policy"

@@ -22,12 +22,18 @@ from apps.commondata.capture_health import (
 )
 from apps.commondata.collector.heartbeat import effective_cadence, read_beat
 from apps.commondata.collector.vault import VaultError
+from apps.commondata.collector.website_sites import rows_from_document
 from apps.commondata.integration_labels import ENVIRONMENT_SETTINGS, connection_label
 from apps.commondata.partner_integrations import (
     PartnerError, change_partner, partner_catalog, scheduler_settings, set_max_threads, set_run_order,
     set_system_beat, system_beat,
 )
 from apps.tenancy import services as tenancy
+
+
+def website_site_rows(document=None):
+    """Resolve a Websites settings document to watched rows, defaulting to the seed."""
+    return rows_from_document(document)
 
 
 def configure_disabled_integration(*, actor, node, integration_key, rbac_domain, target_scope, credential_env,

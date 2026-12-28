@@ -23,9 +23,9 @@ def _as_sites(rows):
 
 
 def seed_sites():
-    from apps.commondata.collector.website_sites import seed_rows
+    from apps.commondata.services import website_site_rows
 
-    return _as_sites(seed_rows())
+    return _as_sites(website_site_rows())
 
 
 SITES = seed_sites()
@@ -35,7 +35,7 @@ def watched_sites():
     """The board's list: the stored sites, or the seed when the integration has not stored one."""
     from django.db import connections
 
-    from apps.commondata.collector.website_sites import rows_from_document
+    from apps.commondata.services import website_site_rows
 
     with connections[settings.AGORA_DB_ALIAS].cursor() as cursor:
         cursor.execute(
@@ -47,4 +47,4 @@ def watched_sites():
     document = json.loads(row[0]) if isinstance(row[0], str) else row[0]
     if not isinstance(document, dict) or "sites" not in document:
         return SITES
-    return _as_sites(rows_from_document(document))
+    return _as_sites(website_site_rows(document))

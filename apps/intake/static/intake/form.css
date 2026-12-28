@@ -363,14 +363,14 @@ main.page.intake-page {
   cursor: default;
 }
 
-.intake-documents .doc-x,
-.intake-page .company-logo-preview .doc-x {
+.intake-page .company-logo-preview .doc-x,
+.intake-documents .doc-x {
   width: 44px;
   height: 44px;
 }
 
-.intake-documents .doc-x svg,
-.intake-page .company-logo-preview .doc-x svg {
+.intake-page .company-logo-preview .doc-x svg,
+.intake-documents .doc-x svg {
   width: 24px;
   height: 24px;
 }

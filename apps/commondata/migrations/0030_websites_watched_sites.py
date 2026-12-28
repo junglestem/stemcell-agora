@@ -1,19 +1,15 @@
+from pathlib import Path
+
 from django.db import migrations
 
 
 # The watched list moves into collector_integration.settings. A websites row that
 # has never stored one keeps the six sites the poller used to load from hosts.json.
-# The list is embedded here so a later edit of the seed file does not rewrite this
-# migration. A row that already has a sites key, including an empty list, is left
-# alone. Reverse removes the key only when the stored list is still that seed.
-_SEED = """[
-  {"slug": "junglestem-com", "name": "junglestem.com", "host": "junglestem.com", "url": "https://junglestem.com"},
-  {"slug": "peachcounty-gov", "name": "peachcounty.gov", "host": "peachcounty.gov", "url": "https://peachcounty.gov"},
-  {"slug": "fvmethodist-org", "name": "fvmethodist.org", "host": "fvmethodist.org", "url": "https://fvmethodist.org"},
-  {"slug": "prism-jstem-io", "name": "prism.jstem.io", "host": "prism.jstem.io", "url": "https://prism.jstem.io"},
-  {"slug": "gacooling-com", "name": "gacooling.com", "host": "www.gacooling.com", "url": "https://www.gacooling.com/"},
-  {"slug": "appalachian-ministry-com", "name": "appalachian-ministry.com", "host": "www.appalachian-ministry.com", "url": "https://www.appalachian-ministry.com/"}
-]"""
+# The list is a sibling JSON file: the issuer check scans application Python for a
+# hosted name, and a later edit of the live seed must not rewrite this migration.
+# A row that already has a sites key, including an empty list, is left alone.
+# Reverse removes the key only when the stored list is still that seed.
+_SEED = Path(__file__).with_name("0030_websites_watched_sites.json").read_text().strip()
 
 FILL = f"""
 UPDATE public.collector_integration

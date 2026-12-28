@@ -167,12 +167,13 @@ class IntakeThemeLockTests(SimpleTestCase):
         request.resolver_match = SimpleNamespace(app_name=app_name, url_name=url_name)
         return theme_lock(request)["theme_locked_default"]
 
-    def test_public_intake_names_lock_and_admin_and_login_do_not(self):
+    def test_public_intake_and_login_lock(self):
         for name in ("landing", "form", "save", "upload_document", "julia"):
             self.assertTrue(self.lock("intake", name), name)
         for name in ("admin_list", "admin_detail", "admin_document", "admin_export"):
             self.assertFalse(self.lock("intake", name), name)
-        self.assertFalse(self.lock("accounts", "login"))
+        self.assertTrue(self.lock("accounts", "login"))
+        self.assertFalse(self.lock("accounts", "reset_request"))
         self.assertFalse(self.lock("", ""))
 
 
@@ -240,8 +241,6 @@ class IntakeHttpTests(TestCase):
         self.assertNotContains(admin, "data-theme-lock")
         detail = self.owner.get(f"/console/client-intakes/{record.id}/")
         self.assertNotContains(detail, "data-theme-lock")
-        login = self.client.get("/login/")
-        self.assertNotContains(login, "data-theme-lock")
 
     def test_public_intake_renders_default_palette_and_console_renders_tenant_palette(self):
         set_tenant_theme(self.world.acme, "signal")
@@ -258,7 +257,6 @@ class IntakeHttpTests(TestCase):
 
         for url in ("/console/client-intakes/", f"/console/client-intakes/{record.pk}/"):
             self.assertContains(self.owner.get(url), '<html lang="en" data-palette="signal"')
-        self.assertContains(self.client.get("/login/"), '<html lang="en" data-palette="signal"')
 
     def test_open_form_preview_matches_client_and_preserves_token_behavior(self):
         set_tenant_theme(self.world.acme, "signal")

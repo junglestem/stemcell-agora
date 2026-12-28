@@ -26,12 +26,11 @@ def person_initials(name):
 
 
 def theme_lock(request):
-    """Public intake keeps the anonymous mode. Console intake keeps the viewer's stored mode.
+    """Login and public intake keep the anonymous mode.
 
     theme.js applies the mode from localStorage ("agora-theme") before first paint. No stored
     value means system, which follows prefers-color-scheme. data-theme-lock="default" on <html>
-    is that same path: ignore a stored light or dark choice, and do not write one. Admin url
-    names start with admin_; the login page is a separate candidate.
+    is that same path: ignore a stored light or dark choice, and do not write one.
     """
     return {"theme_locked_default": uses_default_theme(request)}
 

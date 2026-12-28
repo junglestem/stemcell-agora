@@ -1,10 +1,13 @@
 import re
+from pathlib import Path
+
+from django.contrib.staticfiles import finders
 
 from django.core import mail
 from django.test import Client, TestCase, override_settings
 
 from apps.accounts import services as accounts, views
-from apps.core import throttle
+from apps.core import services as core, throttle
 from apps.outbox import services as outbox
 from apps.outbox.models import OutboxMessage
 from config import testkit
@@ -161,6 +164,24 @@ class LoginScreenTests(TestCase):
             self.assertNotIn(absent, lowered, absent)
         self.assertEqual(self.html.count("<a "), 2)  # the logo's home link and "Forgot password?"
         self.assertIn('<a href="/password/reset/">Forgot password?</a>', self.html)
+
+    def test_login_uses_the_default_theme_for_every_deployment_theme(self):
+        world = testkit.World()
+        logo = Path(finders.find("core/img/junglestem-logo.png")).read_bytes()
+        colors = core.derive("#226622")
+        core.save_generated_logo(world.acme, "#226622", colors["light"], colors["dark"], png=logo)
+        for choice in core.theme_choices(world.acme):
+            theme = choice["id"]
+            with self.subTest(theme=theme):
+                core.set_tenant_theme(world.acme, theme)
+                response = self.client.get("/login/")
+                self.assertContains(response, '<html lang="en" data-palette="junglestem" data-theme-lock="default">')
+                self.assertNotContains(response, 'id="logo-theme"')
+
+        core.set_tenant_theme(world.acme, "kind")
+        reset = self.client.get("/password/reset/")
+        self.assertContains(reset, 'data-palette="kind"')
+        self.assertNotContains(reset, "data-theme-lock")
 
     def test_a_failed_sign_in_never_says_which_field_failed(self):
         testkit.user("ann@acme.example")

@@ -446,6 +446,7 @@ class IntakeHttpTests(TestCase):
         for key, name in (("unifi_home", "UniFi"), ("homeassistant", "Home Assistant"), ("nodered", "Node-RED")):
             with self.subTest(key=key):
                 self.assertContains(page, name)
+                self.assertContains(page, f'name="registry" value="{key}"', count=1)
                 response = self.hx(record, "field", self.snapshot(
                     record, field="registry", registry_key=key, checked="1",
                 ), "intake-integrations")
@@ -529,9 +530,6 @@ class IntakeHttpTests(TestCase):
         self.assertNotContains(page, "Digital Twins")
         self.assertContains(page, 'type="checkbox" name="registry"')
         self.assertContains(page, 'aria-label="Add integration"')
-        self.assertNotContains(page, 'value="homeassistant"')
-        self.assertNotContains(page, 'value="unifi_home"')
-        self.assertNotContains(page, 'value="nodered"')
         self.assertContains(page, 'value="github"')
 
     def test_packet_is_a_repeatable_current_snapshot_and_the_form_stays_editable(self):

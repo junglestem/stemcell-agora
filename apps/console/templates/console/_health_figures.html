@@ -1,5 +1,4 @@
 {% load core_tags i18n %}
-<p class="capture-provenance" id="capture-provenance-{{ row.key }}">{{ row.provenance }}{% if row.set_at %} · {% utc_time row.set_at %} · {{ row.reason }}{% endif %}</p>
     <dl class="capture-figures">
       {% for item in row.figures %}
       {% if item.slug != "ratio" %}

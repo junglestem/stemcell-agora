@@ -11,7 +11,7 @@ from django.apps import apps
 from django.conf import settings
 from django.contrib.auth.decorators import login_required
 from django.db import transaction
-from django.http import Http404, HttpResponse, HttpResponseRedirect, JsonResponse
+from django.http import Http404, HttpResponse, HttpResponseBadRequest, HttpResponseRedirect, JsonResponse
 from django.shortcuts import redirect, render
 from django.urls import reverse
 from django.utils.http import url_has_allowed_host_and_scheme
@@ -24,8 +24,7 @@ from apps.access import services as access
 from apps.accounts import services as accounts
 from apps.canopy import services as canopy
 from apps.commondata.services import (
-    CAPTURE_MODE_NOTE,
-    CaptureModeError,
+    CAPTURE_HEALTH_NOTE,
     PartnerError,
     VaultError,
     add_department,
@@ -35,7 +34,6 @@ from apps.commondata.services import (
     list_capture_health,
     remove_department,
     scheduler_settings,
-    set_capture_mode,
     set_max_threads,
     set_run_order,
     set_system_beat,
@@ -1003,7 +1001,6 @@ def logs_refresh(request):
 def _audit_entries(request):
     try:
         entries = access.audit_entries(request.user, request.tenant)
-        entries += logs.capture_audit_entries(request.user, request.tenant)
     except access.PolicyDenied:
         raise Http404("Not found.")
     return sorted(entries, key=lambda entry: entry.at, reverse=True)[:100]
@@ -1069,8 +1066,6 @@ def integration_health(request):
     _health_operator(request)
     can_set_beat = _is_tenant_owner(request) and open_tenant(request)
     beat_error = ""
-    error = ""
-    error_key = ""
     status = 200
     htmx = _htmx(request)
     action = request.POST.get("action")
@@ -1118,31 +1113,12 @@ def integration_health(request):
                 "beat_seconds": system_beat(), "refresh_beat": system_beat_seconds(),
             })
     elif request.method == "POST" and action not in {"set_max_threads", "set_run_order"}:
-        key = request.POST.get("integration_key", "")
-        try:
-            set_capture_mode(
-                actor=request.user, integration_key=key, mode=request.POST.get("capture_mode", ""),
-                hold=request.POST.get("capture_hold", ""), reason=request.POST.get("capture_reason", ""),
-                changed=request.POST.get("changed", ""),
-            )
-        except CaptureModeError as exc:
-            error, error_key = exc.message, key
-            if not htmx:
-                status = 400
-        else:
-            if not htmx:
-                return redirect(f"{reverse('console:integration_health')}#{key}")
-        if htmx:
-            rows = _health_rows()
-            row = next((item for item in rows if item["key"] == key), None)
-            return render(request, "console/_health_capture_apply.html", {
-                "row": row, "totals": capture_totals(rows), "poll": True, "error": error,
-            })
+        return HttpResponseBadRequest("Unknown action.")
     rows = _health_rows()
     totals = capture_totals(rows)
     return render(request, "console/integration_health.html", {
-        "rows": rows, "totals": totals, "refresh_beat": system_beat_seconds(), "error": error, "error_key": error_key,
-        "note": CAPTURE_MODE_NOTE, "can_set_beat": can_set_beat, "beat_error": beat_error,
+        "rows": rows, "totals": totals, "refresh_beat": system_beat_seconds(),
+        "note": CAPTURE_HEALTH_NOTE, "can_set_beat": can_set_beat, "beat_error": beat_error,
         "scheduler_error": scheduler_error,
         **(scheduler_settings(request.tenant) if can_set_beat else {}),
         "beat_seconds": system_beat() if can_set_beat else None,

@@ -160,7 +160,7 @@ def stage_records(cursor, integration, records, now, *, complete=True, complete_
     eligible_keys = {(item[0], item[1]) for item in eligible}
     for endpoint_id, source, record, observed, payload in prepared:
         marker, digest, fields = decisions.get((endpoint_id, source), ("", None, []))
-        if capture and capture.mode != "off" and (endpoint_id, source) in eligible_keys and digest is None:
+        if (endpoint_id, source) in eligible_keys and digest is None:
             digest = payload_hash(payload)
         changed = not capture or (endpoint_id, source) not in capture.verified
         fact_id = _insert_fact(

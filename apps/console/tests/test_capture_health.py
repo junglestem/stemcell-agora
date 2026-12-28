@@ -1,4 +1,4 @@
-"""Integration health, the operator surface for capture mode and the fleet rollup."""
+"""Integration health, the operator surface for staged counts and the fleet rollup."""
 from concurrent.futures import ThreadPoolExecutor
 from datetime import timedelta
 from time import monotonic, sleep
@@ -10,7 +10,7 @@ from django.urls import reverse
 from django.utils.html import strip_tags
 
 from apps.commondata import capture_health_loop
-from apps.commondata.capture_health import RELEASE_REASON, refresh_capture_stats
+from apps.commondata.capture_health import refresh_capture_stats
 from apps.commondata.collector.heartbeat import read_beat
 from apps.commondata.collector.pollers import github
 from apps.commondata.collector.stage import Record, stage_records
@@ -27,20 +27,15 @@ class CapturePageTests(ConsoleBase):
         super().setUp()
         call_command("seed_collector_config", org_node_id=self.w.north.pk, verbosity=0)
 
-    def test_operator_sees_the_mode_the_figures_and_inactive_dedup(self):
+    def test_operator_sees_the_figures(self):
         page = self.olive_c.get("/health/integration-health/")
         self.assertEqual(page.status_code, 200)
         self.assertTemplateUsed(page, "console/integration_health.html")
         self.assertNotContains(page, "Not built yet")
         body = page.content.decode()
         self.assertNotIn("{#", body)
-        self.assertIn("Capture mode for GitHub", body)
-        self.assertIn("Stewardship for GitHub", body)
-        self.assertIn("Automatic. No switch recorded yet.", body)
-        self.assertIn("Shadow measures potential savings", body)
-        self.assertIn(">Not active<", body)
+        self.assertIn(">Not measured<", body)
         self.assertIn(">Not staged<", body)
-        self.assertIn('aria-label="Mode | Off"', body)
         self.assertIn('aria-label="Compression | Not staged"', body)
         exposed = len(_schema_exposure()[0]["github"])
         self.assertIn('id="capture-datasets-github"', body)
@@ -62,7 +57,7 @@ class CapturePageTests(ConsoleBase):
         self.assertEqual(self.olive_c.get("/health/collector-state/").status_code, 404)
         self.assertEqual(self.sid_c.get("/health/integration-health/").status_code, 404)
         self.assertEqual(self.sid_c.post("/health/integration-health/", {
-            "integration_key": "github", "capture_mode": "on", "capture_hold": "pinned",
+            "action": "set_system_beat",
         }).status_code, 404)
         self.assertEqual(self.sid_c.get("/health/collector-state/").status_code, 404)
 
@@ -73,44 +68,20 @@ class CapturePageTests(ConsoleBase):
         self.assertIn("<h2>UniFi</h2>", card)
         self.assertNotIn("unifi_home", strip_tags(card))
 
-    def test_a_mode_change_persists_across_reload(self):
-        posted = self.olive_c.post("/health/integration-health/", {
-            "integration_key": "github", "capture_mode": "shadow", "capture_hold": "automatic",
-            "capture_reason": "Checked the row.",
-        })
-        self.assertRedirects(posted, "/health/integration-health/#github", fetch_redirect_response=False)
-        body = self.html(self.olive_c, "/health/integration-health/")
-        self.assertIn('<option value="shadow" selected>', body)
-        self.assertIn('<option value="pinned" selected>', body)
-        self.assertIn("Pinned by olive@acme.example.", body)
-        self.assertIn("Checked the row.", body)
-        self.assertIn('value="Checked the row."', body)
-        audit = self.olive_c.get(reverse("console:tenant_audit"))
-        self.assertContains(audit, "Capture mode changed from off to shadow. Checked the row.")
-        self.assertIn('class="lv-badge lv-badge--warning" aria-label="Mode | Shadow"', body)
-        self.assertIn('<span class="lv-badge-label">Mode</span><span class="lv-badge-value">Shadow</span>', body)
-        refused = self.olive_c.post("/health/integration-health/", {
-            "integration_key": "github", "capture_mode": "live", "capture_hold": "pinned", "capture_reason": "",
-        })
-        self.assertEqual(refused.status_code, 400)
-        self.assertContains(refused, "off, shadow, or on", status_code=400)
-        self.assertIn('<option value="shadow" selected>', self.html(self.olive_c, "/health/integration-health/"))
-
     def test_the_summary_card_totals_the_staged_snapshot(self):
         refresh_capture_stats(connection, utcnow())
         health = self.html(self.olive_c, "/health/integration-health/")
         card = health.split('id="capture-totals">', 1)[1].split("</article>", 1)[0]
         self.assertIn("Staged snapshot for 15 of 15 integrations.", card)
         self.assertIn('id="capture-total-captures">0<', card)
-        self.assertIn('id="capture-total-dittos" class="capture-quiet">Not active<', card)
-        self.assertIn('id="capture-total-volatile" class="capture-quiet">Not active<', card)
+        self.assertIn('id="capture-total-dittos" class="capture-quiet">Not measured<', card)
+        self.assertIn('id="capture-total-volatile" class="capture-quiet">Not measured<', card)
         self.assertIn('id="capture-total-staging" class="capture-quiet">0<', card)
         self.assertIn('id="capture-total-failures" class="capture-quiet">Not staged<', card)
         self.assertIn(">Compression<", card)
         self.assertNotIn("lv-badge", card)
         self.assertIn('<article class="list-card capture-card" id="capture-totals">', health)
         self.assertIn('id="capture-staging-github" class="capture-quiet">Disabled<', health)
-        self.assertIn('class="lv-badge lv-badge--neutral" aria-label="Mode | Off"', health)
         self.assertIn('aria-label="Compression | —"', health)
         self.assertNotIn('aria-label="Compression | Not staged"', health)
         self.assertNotIn("API | ", health)
@@ -158,10 +129,10 @@ class CapturePageTests(ConsoleBase):
         self.assertIn('id="capture-total-staging" class="capture-warn">1<', body)
         self.assertIn('id="capture-total-failures" class="capture-warn">797 · HTTP_429<', body)
 
-    def test_api_mode_and_ratio_render_as_two_segment_badges(self):
+    def test_api_and_ratio_render_as_two_segment_badges(self):
         now = utcnow()
         with connection.cursor() as cursor:
-            cursor.execute("UPDATE collector_integration SET enabled = true, capture_mode = 'on' WHERE integration_key = 'github'")
+            cursor.execute("UPDATE collector_integration SET enabled = true WHERE integration_key = 'github'")
             integration = {"key": "github", "org_node_id": self.w.north.pk, "rbac_domain": "operations",
                            "target_scope": {"account": ["junglestem"]}, "public": False}
             stage_records(cursor, integration, [
@@ -180,7 +151,6 @@ class CapturePageTests(ConsoleBase):
         body = self.html(self.olive_c, "/health/integration-health/")
         self.assertIn('id="capture-api-github"', body)
         self.assertIn('class="lv-badge lv-badge--positive" aria-label="API | Connected"', body)
-        self.assertIn('class="lv-badge lv-badge--positive" aria-label="Mode | On"', body)
         self.assertIn(
             'class="lv-badge lv-badge--info" aria-label="Compression | 1:1" id="capture-ratio-github"',
             body,
@@ -190,80 +160,28 @@ class CapturePageTests(ConsoleBase):
             body,
         )
         self.assertNotIn(">History per record<", body)
-        self.assertIn('id="capture-mode-github"', body)
-        self.assertIn('<option value="on" selected>', body)
 
 
-    def test_dropdown_and_beat_apply_through_htmx_without_save_buttons(self):
+    def test_compression_appears_in_detail_and_stays_off_the_catalog(self):
+        with connection.cursor() as cursor:
+            cursor.execute("""
+                INSERT INTO collector_capture_stat
+                    (integration_key, measured_at, full_writes, stored_dittos, skipped_full_writes)
+                VALUES ('github', %s, 2, 1, 3)
+            """, [utcnow()])
+        detail = self.olive_c.get(reverse("console:partner_integration_detail", args=["github"]))
+        self.assertContains(detail, 'aria-label="Compression | 3:1"')
+        live = self.olive_c.get(reverse("console:partner_integration_status", args=["github"]), **HX)
+        self.assertContains(live, 'aria-label="Compression | 3:1"')
+        catalog = self.olive_c.get(reverse("console:partner_integrations"))
+        self.assertNotContains(catalog, 'aria-label="Compression |')
+
+    def test_beat_applies_through_htmx_without_save_buttons(self):
         page = self.html(self.olive_c, "/health/integration-health/")
-        self.assertNotIn("Save capture mode", page)
-        self.assertNotIn("Save system beat", page)
-        self.assertNotIn('id="capture-save-', page)
-        self.assertIn('hx-post="/health/integration-health/"', page)
-        self.assertNotIn("from:find select", page)
-        self.assertIn('id="capture-mode-github"', page)
-        self.assertIn('hx-trigger="change"', page)
-        self.assertIn('hx-vals=\'{"changed": "capture_mode"}\'', page)
-        self.assertIn('id="capture-hold-github"', page)
-        self.assertIn('hx-vals=\'{"changed": "capture_hold"}\'', page)
-        self.assertIn('hx-trigger="blur changed"', page)
-        self.assertIn('hx-vals=\'{"changed": "capture_reason"}\'', page)
         self.assertIn('id="system-beat-form"', page)
         self.assertIn('hx-trigger="change, submit"', page)
         self.assertIn('hx-sync="this:queue"', page)
-        self.assertEqual(page.count('hx-sync="#capture-controls-github:queue all"'), 3)
-        self.assertNotIn('hx-sync="#capture-controls-github:queue"', page)
-        self.assertIn("console/integration-health.js", page)
-
-        posted = self.olive_c.post("/health/integration-health/", {
-            "integration_key": "github", "capture_mode": "shadow", "capture_hold": "automatic",
-            "capture_reason": "Checked the row.", "changed": "capture_mode",
-        }, **HX)
-        self.assertEqual(posted.status_code, 200)
-        self.assertIsNone(posted.headers.get("Location"))
-        body = posted.content.decode()
-        self.assertIn("Pinned by olive@acme.example.", body)
-        self.assertIn("Checked the row.", body)
-        self.assertIn('<option value="pinned" selected>', body)
-        with connection.cursor() as cursor:
-            cursor.execute("""
-                SELECT capture_mode, capture_pinned, capture_set_kind, capture_set_by, capture_reason,
-                       capture_set_at IS NOT NULL
-                FROM collector_integration WHERE integration_key = 'github'
-            """)
-            self.assertEqual(
-                cursor.fetchone(),
-                ("shadow", True, "manual", "olive@acme.example", "Checked the row.", True),
-            )
-
-        noted = self.olive_c.post("/health/integration-health/", {
-            "integration_key": "github", "capture_mode": "shadow", "capture_hold": "pinned",
-            "capture_reason": "A later note.", "changed": "capture_reason",
-        }, **HX)
-        self.assertEqual(noted.status_code, 200)
-        self.assertIn("A later note.", noted.content.decode())
-        with connection.cursor() as cursor:
-            cursor.execute("""
-                SELECT capture_pinned, capture_set_kind, capture_reason
-                FROM collector_integration WHERE integration_key = 'github'
-            """)
-            self.assertEqual(cursor.fetchone(), (True, "manual", "A later note."))
-
-        released = self.olive_c.post("/health/integration-health/", {
-            "integration_key": "github", "capture_mode": "shadow", "capture_hold": "automatic",
-            "capture_reason": "", "changed": "capture_hold",
-        }, **HX)
-        self.assertEqual(released.status_code, 200)
-        self.assertIn("Handed back by olive@acme.example.", released.content.decode())
-        with connection.cursor() as cursor:
-            cursor.execute("""
-                SELECT capture_mode, capture_pinned, capture_set_kind, capture_reason
-                FROM collector_integration WHERE integration_key = 'github'
-            """)
-            self.assertEqual(cursor.fetchone(), ("shadow", False, "manual", RELEASE_REASON))
-        self.assertEqual(self.sid_c.post("/health/integration-health/", {
-            "integration_key": "github", "capture_mode": "on", "capture_hold": "pinned",
-        }, **HX).status_code, 404)
+        self.assertNotIn("Save system beat", page)
 
         stored = system_beat_seconds()
         refused = self.olive_c.post("/health/integration-health/", {
@@ -284,7 +202,6 @@ class CapturePageTests(ConsoleBase):
         self.assertIn('id="system-beat-seconds"', live)
         self.assertIn(f'value="{stored}"', live)
         self.assertNotIn("<form", live)
-        self.assertNotIn('name="capture_reason"', live)
 
         applied = self.olive_c.post("/health/integration-health/", {
             "action": "set_system_beat", "system_beat_seconds": "90",
@@ -297,42 +214,6 @@ class CapturePageTests(ConsoleBase):
         self.assertIn("every 90s", applied_body)
         refreshed = self.olive_c.get("/health/integration-health/refresh/", **HX).content.decode()
         self.assertIn('value="90"', refreshed)
-
-    def test_a_reason_edit_does_not_restore_a_mode_the_collector_promoted(self):
-        self.olive_c.post("/health/integration-health/", {
-            "integration_key": "github", "capture_mode": "shadow", "capture_hold": "automatic",
-            "capture_reason": "Open card.", "changed": "capture_mode",
-        }, **HX)
-        with connection.cursor() as cursor:
-            cursor.execute("""
-                UPDATE collector_integration
-                SET capture_mode = 'on', capture_pinned = false, capture_set_kind = 'worker',
-                    capture_set_by = 'promotion-worker', capture_set_at = %s,
-                    capture_reason = 'Shadow sample passed verification and stability thresholds.'
-                WHERE integration_key = 'github'
-            """, [utcnow()])
-        noted = self.olive_c.post("/health/integration-health/", {
-            "integration_key": "github", "capture_mode": "shadow", "capture_hold": "automatic",
-            "capture_reason": "Noted while the card was open.", "changed": "capture_reason",
-        }, **HX)
-        self.assertEqual(noted.status_code, 200)
-        body = noted.content.decode()
-        self.assertIn('<option value="on" selected>', body)
-        self.assertIn('<option value="automatic" selected>', body)
-        self.assertNotIn('<option value="shadow" selected>', body)
-        self.assertIn("Noted while the card was open.", body)
-        self.assertIn("Set by the promotion worker (promotion-worker).", body)
-        self.assertNotIn("Pinned by olive@acme.example.", body)
-        with connection.cursor() as cursor:
-            cursor.execute("""
-                SELECT capture_mode, capture_pinned, capture_set_kind, capture_reason
-                FROM collector_integration WHERE integration_key = 'github'
-            """)
-            self.assertEqual(
-                cursor.fetchone(),
-                ("on", False, "worker", "Noted while the card was open."),
-            )
-
 
 class SlowCaptureRefreshTests(RealCommitTestCase):
     def test_page_and_poll_serve_the_snapshot_during_a_slow_refresh(self):
@@ -408,7 +289,6 @@ class SlowCaptureRefreshTests(RealCommitTestCase):
         fragment = self.client.get(reverse("console:integration_health_refresh"), HTTP_HX_REQUEST="true")
         self.assertContains(fragment, 'id="capture-records-github">1<')
         self.assertContains(fragment, 'id="capture-history-github">1<')
-        self.assertNotContains(fragment, 'name="capture_reason"')
         self.assertFalse(capture_health_loop.refresh_if_due(connection))
 
         with connection.cursor() as cursor:

@@ -1,13 +1,8 @@
-"""Capture-mode setting and the staged health counts Integration health reads.
+"""Staged counts for Integration health.
 
 Health reads serve the last committed snapshot. Collector housekeeping and the
 web background loop refresh the counts from staged facts. Latency and dedup
 columns stay as their own writers left them.
-
-A manual mode choice pins the row. Automatic releases it to the collector's
-promotion worker. Both writers serialize changes on the integration row.
-A post names the field that changed. The mode and the pin that field did not
-change are read from the locked row, so an open card cannot put an old mode back.
 """
 import json
 import logging
@@ -15,10 +10,8 @@ import re
 from datetime import timedelta
 
 from django.conf import settings
-from django.core.exceptions import PermissionDenied
 from django.db import connections, transaction
 
-from apps.commondata.collector.capture import audit_mode
 from apps.commondata.collector.compression import standoff_credit_counts_sql, stored_observation_counts_sql
 from apps.commondata.collector.health import PARTIAL_RETRY_BOUND
 from apps.commondata.collector.heartbeat import beat_badge, effective_cadence, read_beat
@@ -28,14 +21,8 @@ from apps.core.services import utcnow
 
 logger = logging.getLogger(__name__)
 
-MODES = ("off", "shadow", "on")
-HOLDS = ("pinned", "automatic")
-PIN_REASON = "Set from Integration health."
-RELEASE_REASON = "Handed back to the promotion worker."
-CAPTURE_MODE_NOTE = (
-    "Off appends full observations. Shadow measures potential savings while appending full observations. "
-    "On can store unchanged observations as references. Changing the mode pins the integration. "
-    "Automatic applies when the mode is left unchanged, and hands it back to the worker. "
+CAPTURE_HEALTH_NOTE = (
+    "Unchanged snapshots are stored as Dittos. "
     "An enabled integration reads as staging nothing when its latest settled run inserted no data "
     "observations. Poll-attempt rows are not data. History appended by a failed poll, or removed by "
     "retention, does not change that reading. It changes when a later settled run inserts data. "
@@ -49,7 +36,7 @@ CAPTURE_MODE_NOTE = (
 CAPTURE_TOTALS_NOTE = (
     "Totals from the latest staged snapshot. Staged-read latency is the latest sample, not a sum. "
     "Staging nothing counts enabled integrations in that state. Consecutive failures are a sum. "
-    "Last success is the latest time. Dedup counters stay not active until the capture engine is running. "
+    "Last success is the latest time. Ditto counts measure stored markers. "
     "Partial retries counts integrations the collector is re-polling early after partial coverage. "
     "Compression is N:1, snapshots stored to the every-beat baseline. "
     "The baseline adds the Dittos retention kept and the beats cadence stood off. "
@@ -132,14 +119,6 @@ _REFRESH = f"""
 """
 
 
-class CaptureModeError(Exception):
-    """The posted capture mode could not be stored. ``message`` is safe to show."""
-
-    def __init__(self, message):
-        super().__init__(message)
-        self.message = message
-
-
 def refresh_capture_stats(connection, now):
     """Upsert count snapshots. Leaves latency and dedup columns alone."""
     with transaction.atomic(using=connection.alias):
@@ -187,11 +166,10 @@ def list_capture_health():
         return []
     with connections[alias].cursor() as cursor:
         cursor.execute("""
-            SELECT i.integration_key, i.enabled, i.capture_mode, i.capture_pinned,
-                   i.capture_set_by, i.capture_set_kind, i.capture_set_at, i.capture_reason,
+            SELECT i.integration_key, i.enabled,
                    s.measured_at, s.captures, s.changes, s.records, s.history_rows,
                    s.staged_observations,
-                   s.read_latency_ms, s.read_measured_at, s.dedup_active, s.dittos, s.volatile_fields,
+                   s.read_latency_ms, s.read_measured_at, s.dittos, s.volatile_fields,
                    (state.integration_key IS NOT NULL),
                    state.consecutive_failures, state.last_success_at, state.last_error_class,
                    COALESCE(state.partial_retries, 0),
@@ -433,10 +411,10 @@ def _shape_issue(dataset, evidence):
 
 
 def capture_totals(rows):
-    """The same figures, summed. Latency is the latest sample. Dedup stays not-active until any row is active."""
+    """The same figures, summed. Latency is the latest sample. Dedup counts come from completed captures."""
     staged = [row for row in rows if row["measured"]]
     measured = bool(staged)
-    active = [row for row in rows if row["dedup_active"]]
+    dedup = [row for row in rows if row["dittos_n"] is not None]
     latest = _latest_latency(rows)
     compression, _baseline, _actual = _compression_from_counts(
         measured,
@@ -453,8 +431,8 @@ def capture_totals(rows):
             _figure("history", "History rows", _sum(staged, "history_n") if measured else "Not staged", not measured),
             _figure("ratio", "Compression", compression[0], compression[1]),
             _figure("latency", "Staged-read latency", latest[0], latest[1]),
-            _figure("dittos", "Dittos", _dedup_total(active, "dittos_n"), not active),
-            _figure("volatile", "Volatile fields", _dedup_total(active, "volatile_n"), not active),
+            _figure("dittos", "Dittos", _dedup_total(dedup, "dittos_n"), not dedup),
+            _figure("volatile", "Volatile fields", _dedup_total(dedup, "volatile_n"), not dedup),
             _staging_total(measured, rows),
             _failures_total(rows),
             _success_total(rows),
@@ -463,117 +441,14 @@ def capture_totals(rows):
     }
 
 
-def set_capture_mode(*, actor, integration_key, mode, hold, reason, changed=""):
-    """Store one Integration health field. A mode change pins. Automatic releases the pin.
-
-    ``changed`` is ``capture_mode``, ``capture_hold``, or ``capture_reason`` for a
-    control that posted on its own. The mode and the pin that control did not
-    change come from the locked row. A combined post omits ``changed`` and still
-    pins when its mode differs from the row.
-
-    Returns ``updated`` or ``unchanged``. Raises ``CaptureModeError`` for a bad post and
-    ``PermissionDenied`` when the actor is not an operator.
-    """
-    _operator(actor)
-    if not isinstance(integration_key, str) or not _KEY.fullmatch(integration_key):
-        raise CaptureModeError("Unknown integration.")
-    changed = (changed or "").strip()
-    if changed and changed not in {"capture_mode", "capture_hold", "capture_reason"}:
-        raise CaptureModeError("Unknown field.")
-    # A reason edit must not be refused because the open card still holds an old mode.
-    if changed in {"", "capture_mode"} and mode not in MODES:
-        raise CaptureModeError("Capture mode must be off, shadow, or on.")
-    if changed in {"", "capture_hold"} and hold not in HOLDS:
-        raise CaptureModeError("Stewardship must be pinned or automatic.")
-    text = (reason or "").strip()
-    if len(text) > 200:
-        raise CaptureModeError("Reason must be 200 characters or fewer.")
-    who = (getattr(actor, "email", "") or "").strip() or str(actor.pk)
-    if len(who) > 320:
-        raise CaptureModeError("The actor identity is too long to store.")
-
-    alias = settings.AGORA_DB_ALIAS
-    with transaction.atomic(using=alias), connections[alias].cursor() as cursor:
-        cursor.execute("""
-            SELECT capture_mode, capture_pinned, capture_set_by, capture_set_kind, capture_reason,
-                   capture_set_at IS NULL, org_node_id
-            FROM public.collector_integration
-            WHERE integration_key = %s FOR NO KEY UPDATE
-        """, (integration_key,))
-        current = cursor.fetchone()
-        if current is None:
-            raise CaptureModeError("Unknown integration.")
-        stored_mode, stored_pinned, stored_by, stored_kind, stored_reason, never, node_id = current
-        # The beat refresh does not rewrite the open controls. Trust the named
-        # field, and keep the mode and pin the operator did not change.
-        if changed == "capture_reason":
-            if text == (stored_reason or ""):
-                return "unchanged"
-            cursor.execute("""
-                UPDATE public.collector_integration
-                SET capture_reason = %s
-                WHERE integration_key = %s
-            """, (text, integration_key))
-            return "updated"
-        if changed == "capture_mode":
-            if mode == stored_mode:
-                return "unchanged"
-            pinned, chosen, why = True, mode, text or PIN_REASON
-        elif changed == "capture_hold":
-            chosen = stored_mode
-            if hold == "pinned":
-                pinned, why = True, text or PIN_REASON
-            else:
-                if never and not text:
-                    return "unchanged"
-                pinned, why = False, text or RELEASE_REASON
-        elif mode != stored_mode:
-            pinned, chosen, why = True, mode, text or PIN_REASON
-        elif hold == "pinned":
-            pinned, chosen, why = True, stored_mode, text or PIN_REASON
-        else:
-            if never and not text:
-                return "unchanged"
-            pinned, chosen, why = False, stored_mode, text or RELEASE_REASON
-        if (chosen, pinned, who, "manual", why) == (stored_mode, stored_pinned, stored_by, stored_kind, stored_reason):
-            return "unchanged"
-        now = utcnow()
-        cursor.execute("""
-            UPDATE public.collector_integration
-            SET capture_mode = %s, capture_pinned = %s, capture_set_by = %s,
-                capture_set_kind = 'manual', capture_set_at = %s, capture_reason = %s
-            WHERE integration_key = %s
-        """, (chosen, pinned, who, now, why, integration_key))
-        if chosen != stored_mode:
-            audit_mode(cursor, integration_key, node_id, stored_mode, chosen, why, now, actor=actor)
-        if chosen == "off":
-            cursor.execute("""
-                UPDATE public.collector_capture_stat
-                SET dedup_active = false, dittos = NULL, volatile_fields = NULL
-                WHERE integration_key = %s
-            """, (integration_key,))
-    return "updated"
-
-
-def _operator(actor):
-    from apps.access import services as access
-
-    if not getattr(actor, "is_authenticated", False) or not getattr(actor, "is_active", False):
-        raise PermissionDenied
-    tier, _ = access.access_resolver().access_for(actor.pk)
-    if tier not in {"tenant_owner", "tenant_admin"}:
-        raise PermissionDenied
-
-
 def _present(row, names, coverage, beat, _now):
-    (key, enabled, mode, pinned, set_by, set_kind, set_at, reason,
+    (key, enabled,
      measured_at, captures, changes, records, history, staged_observations,
-     latency_ms, latency_at, dedup_active, dittos, volatile,
+     latency_ms, latency_at, dittos, volatile,
      has_state, failures, last_success, error_class, partial_retries, rate_limit, document,
      cadence_seconds, cadence_mode, aligned_beat, _server_wait, _due_at,
      full_writes, stored_dittos, skipped_full_writes) = row
     measured = measured_at is not None
-    dedup_active = bool(dedup_active)
     has_state = bool(has_state)
     enabled = bool(enabled)
     compression, baseline, actual = _compression(
@@ -593,11 +468,6 @@ def _present(row, names, coverage, beat, _now):
         "name": connection_label(key, names.get(key, key), document),
         "enabled": enabled,
         "enabled_label": "Enabled" if enabled else "Disabled",
-        "mode": mode,
-        "hold": "pinned" if pinned else "automatic",
-        "reason": reason,
-        "provenance": _provenance(set_kind, pinned, set_by, set_at),
-        "set_at": set_at,
         "measured": measured,
         "captures_n": captures,
         "changes_n": changes,
@@ -605,7 +475,6 @@ def _present(row, names, coverage, beat, _now):
         "history_n": history,
         "read_latency_ms": latency_ms,
         "read_measured_at": latency_at,
-        "dedup_active": dedup_active,
         "dittos_n": dittos,
         "volatile_n": volatile,
         "staging_nothing": staging[2],
@@ -617,7 +486,7 @@ def _present(row, names, coverage, beat, _now):
         "compression_baseline": baseline,
         "compression_actual": actual,
         "badges": _status_badges(
-            mode, badge, _compression_badge(compression),
+            badge, _compression_badge(compression),
             beat_badge(cadence_mode, seconds),
         ),
         "dataset_issues": issues,
@@ -629,8 +498,8 @@ def _present(row, names, coverage, beat, _now):
             _figure("history", "History rows", _count(measured, history), not measured),
             _figure("ratio", "Compression", compression[0], compression[1]),
             _figure("latency", "Staged-read latency", _latency(latency_ms), latency_ms is None),
-            _figure("dittos", "Dittos", _dedup(dedup_active, dittos), not dedup_active or dittos is None),
-            _figure("volatile", "Volatile fields", _dedup(dedup_active, volatile), not dedup_active or volatile is None),
+            _figure("dittos", "Dittos", _dedup(dittos), dittos is None),
+            _figure("volatile", "Volatile fields", _dedup(volatile), volatile is None),
             _figure("staging", "Staging", staging[0], staging[1], warn=staging[2]),
             _figure("failures", "Consecutive failures", failure[0], failure[1], warn=failure[2]),
             _figure("success", "Last success", success[0], success[1], when=success[2]),
@@ -638,17 +507,6 @@ def _present(row, names, coverage, beat, _now):
             _figure("ratelimit", "Rate limit", limit[0], limit[1], warn=limit[2]),
         ],
     }
-
-
-def _provenance(kind, pinned, set_by, set_at):
-    if set_at is None:
-        return "Automatic. No switch recorded yet."
-    if kind == "worker":
-        who = set_by or "the promotion worker"
-        return f"Set by the promotion worker ({who})."
-    if pinned:
-        return f"Pinned by {set_by}."
-    return f"Automatic. Handed back by {set_by}."
 
 
 def _figure(slug, label, value, quiet, *, warn=False, when=None, lead=""):
@@ -814,18 +672,8 @@ def _compression(measured, full_writes, stored_dittos, skipped_full_writes):
     return _compression_from_counts(True, actual + avoided, actual)
 
 
-# Owner pairs (E8c).
-_MODE_BADGES = {
-    "off": ("Off", "neutral"),
-    "shadow": ("Shadow", "warning"),
-    "on": ("On", "positive"),
-}
-
-
-def _status_badges(mode, api, compression, clock):
+def _status_badges(api, compression, clock):
     badges = [api] if api else []
-    value, tone = _MODE_BADGES.get(mode, (mode, "neutral"))
-    badges.append(_badge("mode", "Mode", value, tone))
     badges.append(compression)
     badges.append(clock)
     return badges
@@ -835,23 +683,28 @@ def _badge(slug, label, value, tone):
     return {"slug": slug, "label": label, "value": value, "tone": tone}
 
 
+def compression_badge(measured_at, full_writes, stored_dittos, skipped_full_writes):
+    compression, _, _ = _compression(measured_at is not None, full_writes, stored_dittos, skipped_full_writes)
+    return _compression_badge(compression)
+
+
 def _compression_badge(compression):
     """The ratio figure, as the Compression value. A missing ratio stays neutral."""
     text, quiet = compression
     return _badge("ratio", "Compression", text, "neutral" if quiet else "info")
 
 
-def _dedup(active, value):
-    if not active or value is None:
-        return "Not active"
+def _dedup(value):
+    if value is None:
+        return "Not measured"
     return f"{int(value):,}"
 
 
 def _dedup_total(active_rows, field):
     if not active_rows:
-        return "Not active"
+        return "Not measured"
     if all(row[field] is None for row in active_rows):
-        return "Not active"
+        return "Not measured"
     return f"{sum(row[field] or 0 for row in active_rows):,}"
 
 

@@ -4,21 +4,16 @@ from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from django.core.exceptions import PermissionDenied
 from django.core.management import call_command
 from django.db import connection, transaction
 from django.test import TestCase
 
 from apps.commondata.capture_health import (
-    PIN_REASON,
-    RELEASE_REASON,
-    CaptureModeError,
     capture_totals,
     list_capture_health,
     note_staged_read,
     _compression as ratio_from_counts,
     refresh_capture_stats,
-    set_capture_mode,
 )
 from apps.commondata.collector.compression import record_live_schedule
 from apps.commondata.collector.dispatch import DISPATCH_INTERVAL, ElapsedClock, dispatch_due
@@ -26,10 +21,10 @@ from apps.commondata.collector.errors import PollError
 from apps.commondata.collector.heartbeat import snap_down
 from apps.commondata.collector.pollers import github, quickbooks, square, unifi_home
 from apps.commondata.collector import schedule as collector_schedule
-from apps.commondata.collector.schedule import LOAD, cycle, rebase_ordinary_deadlines
+from apps.commondata.collector.schedule import cycle, rebase_ordinary_deadlines
 from apps.commondata.collector.stage import Outcome, Record, stage_records
 from apps.core.services import utcnow
-from config.testkit import World, member
+from config.testkit import World
 
 
 class CaptureDispatchTests(TestCase):
@@ -38,186 +33,23 @@ class CaptureDispatchTests(TestCase):
         self.world = World()
         call_command("seed_collector_config", org_node_id=self.world.north.pk, verbosity=0)
 
-    def test_seeded_rows_start_automatic_and_off(self):
+    def test_event_records_always_append(self):
+        with connection.cursor() as cursor:
+            cursor.execute("UPDATE collector_integration SET enabled = true WHERE integration_key = 'github'")
+
+        def poll(*args, **kwargs):
+            return Outcome([Record("repository", "repo", {"same": True}, scope={"account": "junglestem"})])
+        for offset in (0, 300):
+            when = self.now + timedelta(seconds=offset)
+            cycle(connection, now=when, registry={"github": SimpleNamespace(poll=poll)}, environ={"GITHUB_TOKEN": "token"})
         with connection.cursor() as cursor:
             cursor.execute("""
-                SELECT capture_mode, capture_pinned, capture_set_kind, capture_set_by,
-                       capture_set_at, capture_reason
-                FROM collector_integration
+                SELECT marker FROM facts_fact JOIN facts_endpoint ON endpoint_id = facts_endpoint.id
+                WHERE dataset = 'repository' ORDER BY observed_at
             """)
-            rows = cursor.fetchall()
-        self.assertTrue(rows)
-        self.assertTrue(all(row == ("off", False, "", "", None, "") for row in rows))
+            self.assertEqual(cursor.fetchall(), [("",), ("",)])
 
-    def test_dispatch_query_does_not_read_capture_mode(self):
-        self.assertNotIn("capture_mode", LOAD)
-
-    def test_unclassified_records_always_append(self):
-        def poll(credentials, settings, **kwargs):
-            # The seeded GitHub row publishes only the junglestem account. An unscoped
-            # record would be dropped, which would hide a real change in what a poll writes.
-            return Outcome([Record("row", "one", {"ok": True}, scope={"account": "junglestem"})])
-
-        registry = {"github": SimpleNamespace(poll=poll)}
-        for mode in ("off", "shadow", "on"):
-            with self.subTest(mode=mode):
-                with connection.cursor() as cursor:
-                    cursor.execute("UPDATE collector_integration SET enabled = false")
-                    cursor.execute(
-                        "UPDATE collector_integration SET enabled = true, capture_mode = %s, cadence_seconds = 60 "
-                        "WHERE integration_key = 'github'",
-                        [mode],
-                    )
-                    cursor.execute("DELETE FROM collector_state WHERE integration_key = 'github'")
-                when = self.now + timedelta(seconds=300 * ("off", "shadow", "on").index(mode))
-                cycle(connection, now=when, environ={}, registry=registry)
-                with connection.cursor() as cursor:
-                    cursor.execute("SELECT capture_mode FROM collector_integration WHERE integration_key = 'github'")
-                    self.assertEqual(cursor.fetchone()[0], mode)
-                    cursor.execute("""
-                        SELECT count(*) FROM facts_fact AS fact
-                        JOIN facts_endpoint AS endpoint ON endpoint.id = fact.endpoint_id
-                        WHERE endpoint.integration_key = 'github' AND fact.state = 'settled'
-                    """)
-                    self.assertEqual(cursor.fetchone()[0], ("off", "shadow", "on").index(mode) + 1)
-                    cursor.execute("""
-                        SELECT captures, changes, records, history_rows, dittos, volatile_fields, dedup_active
-                        FROM collector_capture_stat WHERE integration_key = 'github'
-                    """)
-                    captures, changes, records, history, dittos, volatile, active = cursor.fetchone()
-                expected = ("off", "shadow", "on").index(mode) + 1
-                self.assertEqual((captures, changes, history, records), (expected, expected, expected, 1))
-                self.assertIsNone(dittos)
-                self.assertIsNone(volatile)
-                self.assertFalse(active)
-                self.assertEqual(_figure(_github(), "staging")["value"], "Settled and staging")
-                self.assertEqual(_figure(_github(), "failures")["value"], "0")
-                self.assertIsNotNone(_figure(_github(), "success")["when"])
-
-    def test_manual_choice_pins_and_a_repeat_does_not_move_the_clock(self):
-        set_capture_mode(
-            actor=self.world.olive, integration_key="github", mode="shadow", hold="automatic",
-            reason="Checked the row.",
-        )
-        github = _github()
-        self.assertEqual(github["mode"], "shadow")
-        self.assertEqual(github["hold"], "pinned")
-        self.assertEqual(github["reason"], "Checked the row.")
-        self.assertEqual(github["provenance"], "Pinned by olive@acme.example.")
-        self.assertIsNotNone(github["set_at"])
-        again = set_capture_mode(
-            actor=self.world.olive, integration_key="github", mode="shadow", hold="pinned",
-            reason="Checked the row.",
-        )
-        self.assertEqual(again, "unchanged")
-        self.assertEqual(_github()["set_at"], github["set_at"])
-
-    def test_automatic_leaves_the_mode_and_clears_the_pin(self):
-        set_capture_mode(
-            actor=self.world.olive, integration_key="github", mode="on", hold="pinned", reason="",
-        )
-        self.assertEqual(_github()["reason"], PIN_REASON)
-        set_capture_mode(
-            actor=self.world.olive, integration_key="github", mode="on", hold="automatic", reason="",
-        )
-        github = _github()
-        self.assertEqual(github["mode"], "on")
-        self.assertEqual(github["hold"], "automatic")
-        self.assertEqual(github["reason"], RELEASE_REASON)
-        self.assertEqual(github["provenance"], "Automatic. Handed back by olive@acme.example.")
-
-    def test_untouched_automatic_save_does_not_invent_a_switch(self):
-        self.assertEqual(set_capture_mode(
-            actor=self.world.olive, integration_key="github", mode="off", hold="automatic", reason="",
-        ), "unchanged")
-        self.assertIsNone(_github()["set_at"])
-
-    def test_bad_posts_and_non_operators_are_refused(self):
-        viewer = member(self.world.olive, self.world.acme, "viewer-capture@acme.example")
-        with self.assertRaises(PermissionDenied):
-            set_capture_mode(actor=viewer, integration_key="github", mode="on", hold="pinned", reason="")
-        with self.assertRaisesMessage(CaptureModeError, "off, shadow, or on"):
-            set_capture_mode(actor=self.world.olive, integration_key="github", mode="live", hold="pinned", reason="")
-        with self.assertRaisesMessage(CaptureModeError, "Unknown integration"):
-            set_capture_mode(actor=self.world.olive, integration_key="missing", mode="on", hold="pinned", reason="")
-        with self.assertRaisesMessage(CaptureModeError, "200 characters"):
-            set_capture_mode(
-                actor=self.world.olive, integration_key="github", mode="on", hold="pinned", reason="x" * 201,
-            )
-        self.assertEqual(_github()["mode"], "off")
-
-    def test_a_reason_edit_keeps_the_mode_a_worker_just_promoted(self):
-        set_capture_mode(
-            actor=self.world.olive, integration_key="github", mode="shadow", hold="automatic", reason="Open card.",
-        )
-        with connection.cursor() as cursor:
-            cursor.execute("""
-                UPDATE collector_integration
-                SET capture_mode = 'on', capture_pinned = false, capture_set_kind = 'worker',
-                    capture_set_by = 'promotion-worker', capture_set_at = %s,
-                    capture_reason = 'Shadow sample passed verification and stability thresholds.'
-                WHERE integration_key = 'github'
-            """, [self.now])
-        edited = set_capture_mode(
-            actor=self.world.olive, integration_key="github", mode="shadow", hold="automatic",
-            reason="Noted while the card was open.", changed="capture_reason",
-        )
-        self.assertEqual(edited, "updated")
-        github = _github()
-        self.assertEqual(github["mode"], "on")
-        self.assertEqual(github["hold"], "automatic")
-        self.assertEqual(github["reason"], "Noted while the card was open.")
-        self.assertEqual(github["provenance"], "Set by the promotion worker (promotion-worker).")
-        again = set_capture_mode(
-            actor=self.world.olive, integration_key="github", mode="live", hold="pinned",
-            reason="Noted while the card was open.", changed="capture_reason",
-        )
-        self.assertEqual(again, "unchanged")
-        self.assertEqual(_github()["mode"], "on")
-        self.assertEqual(_github()["set_at"], github["set_at"])
-
-    def test_stewardship_uses_the_locked_mode_when_the_posted_mode_is_stale(self):
-        set_capture_mode(
-            actor=self.world.olive, integration_key="github", mode="on", hold="pinned", reason="Hold it.",
-        )
-        released = set_capture_mode(
-            actor=self.world.olive, integration_key="github", mode="shadow", hold="automatic",
-            reason="", changed="capture_hold",
-        )
-        self.assertEqual(released, "updated")
-        github = _github()
-        self.assertEqual(github["mode"], "on")
-        self.assertEqual(github["hold"], "automatic")
-        self.assertEqual(github["reason"], RELEASE_REASON)
-        self.assertEqual(github["provenance"], "Automatic. Handed back by olive@acme.example.")
-        pinned = set_capture_mode(
-            actor=self.world.olive, integration_key="github", mode="off", hold="pinned",
-            reason="", changed="capture_hold",
-        )
-        self.assertEqual(pinned, "updated")
-        self.assertEqual(_github()["mode"], "on")
-        self.assertEqual(_github()["hold"], "pinned")
-        with self.assertRaisesMessage(CaptureModeError, "Unknown field"):
-            set_capture_mode(
-                actor=self.world.olive, integration_key="github", mode="on", hold="pinned",
-                reason="", changed="capture_note",
-            )
-
-    def test_a_worker_switch_reads_as_the_worker(self):
-        with connection.cursor() as cursor:
-            cursor.execute("""
-                UPDATE collector_integration
-                SET capture_mode = 'shadow', capture_set_kind = 'worker', capture_set_by = 'promotion-worker',
-                    capture_set_at = %s, capture_reason = 'promoted: shadow criteria met'
-                WHERE integration_key = 'github'
-            """, [self.now])
-        github = _github()
-        self.assertEqual(github["mode"], "shadow")
-        self.assertEqual(github["hold"], "automatic")
-        self.assertEqual(github["provenance"], "Set by the promotion worker (promotion-worker).")
-        self.assertEqual(github["reason"], "promoted: shadow criteria met")
-
-    def test_snapshot_counts_real_rows_and_leaves_dedup_inactive(self):
+    def test_snapshot_counts_without_any_ditto_measurements(self):
         note_staged_read("not_an_integration", 4)
         with connection.cursor() as cursor:
             cursor.execute("SELECT 1")
@@ -226,19 +58,18 @@ class CaptureDispatchTests(TestCase):
         before = _github()
         self.assertEqual(before["figures"][5]["value"], "12 ms")
         self.assertEqual(before["figures"][0]["value"], "Not staged")
-        self.assertEqual(before["figures"][6]["value"], "Not active")
+        self.assertEqual(before["figures"][6]["value"], "Not measured")
         refresh_capture_stats(connection, utcnow())
         github = _github()
         self.assertEqual(github["figures"][0]["value"], "0")
         self.assertEqual(github["figures"][5]["value"], "12 ms")
-        self.assertFalse(github["dedup_active"])
         self.assertIsNone(github["dittos_n"])
         with connection.cursor() as cursor:
             cursor.execute("""
-                SELECT dedup_active, dittos, volatile_fields, read_latency_ms
+                SELECT dittos, volatile_fields, read_latency_ms
                 FROM collector_capture_stat WHERE integration_key = 'github'
             """)
-            self.assertEqual(cursor.fetchone(), (False, None, None, 12))
+            self.assertEqual(cursor.fetchone(), (None, None, 12))
 
 
 def _github():
@@ -529,11 +360,9 @@ class CaptureSignalTests(TestCase):
             row = next(item for item in list_capture_health() if item["key"] == "godaddy")
         self.assertIn(_badge("beat", "Beat", "900s (manual)", "warning"), row["badges"])
 
-    def test_badges_present_api_mode_and_the_live_ratio(self):
+    def test_badges_present_api_and_the_live_ratio(self):
         with connection.cursor() as cursor:
             cursor.execute("UPDATE collector_integration SET enabled = true WHERE integration_key IN ('github', 'godaddy')")
-            cursor.execute("UPDATE collector_integration SET capture_mode = 'on' WHERE integration_key = 'github'")
-            cursor.execute("UPDATE collector_integration SET capture_mode = 'shadow' WHERE integration_key = 'quickbooks'")
             cursor.execute("""
                 INSERT INTO collector_state (integration_key, consecutive_failures)
                 VALUES ('github', 0), ('godaddy', 4)
@@ -541,11 +370,11 @@ class CaptureSignalTests(TestCase):
             cursor.execute("""
                 INSERT INTO collector_capture_stat
                     (integration_key, measured_at, captures, changes, records, history_rows,
-                     dedup_active, dittos, full_writes, stored_dittos)
+                     dittos, full_writes, stored_dittos)
                 VALUES
-                    ('github', %s, 1, 4, 4, 8, true, 9, 4, 4),
-                    ('quickbooks', %s, 1, 2, 2, 3, false, NULL, 2, 0),
-                    ('godaddy', %s, 1, 0, 0, 4, false, NULL, 0, 0)
+                    ('github', %s, 1, 4, 4, 8, 9, 4, 4),
+                    ('quickbooks', %s, 1, 2, 2, 3, NULL, 2, 0),
+                    ('godaddy', %s, 1, 0, 0, 4, NULL, 0, 0)
             """, [self.now, self.now, self.now])
         github = next(item for item in list_capture_health() if item["key"] == "github")
         quickbooks = next(item for item in list_capture_health() if item["key"] == "quickbooks")
@@ -554,23 +383,19 @@ class CaptureSignalTests(TestCase):
         beat = _badge("beat", "Beat", "300s (auto)", "info")
         self.assertEqual(github["badges"], [
             _badge("api", "API", "Broken", "negative"),
-            _badge("mode", "Mode", "On", "positive"),
             _badge("ratio", "Compression", "2:1", "info"),
             beat,
         ])
         self.assertEqual(quickbooks["badges"], [
-            _badge("mode", "Mode", "Shadow", "warning"),
             _badge("ratio", "Compression", "1:1", "info"),
             beat,
         ])
         self.assertEqual(godaddy["badges"], [
             _badge("api", "API", "Broken", "negative"),
-            _badge("mode", "Mode", "Off", "neutral"),
             _badge("ratio", "Compression", "—", "neutral"),
             beat,
         ])
         self.assertEqual(square["badges"], [
-            _badge("mode", "Mode", "Off", "neutral"),
             _badge("ratio", "Compression", "Not staged", "neutral"),
             beat,
         ])
@@ -630,22 +455,6 @@ class CaptureSignalTests(TestCase):
                 state="failed" if failed else "settled",
                 error_class="TimeoutError" if failed else None,
             )], when)
-
-    def _open_ditto_window(self, key):
-        """The next identical snapshot may be stored as a Ditto."""
-        with connection.cursor() as cursor:
-            cursor.execute(
-                "SELECT capture_evidence FROM collector_integration WHERE integration_key = %s",
-                [key],
-            )
-            evidence = cursor.fetchone()[0]
-            if isinstance(evidence, str):
-                evidence = json.loads(evidence)
-            evidence["samples"] = 4
-            cursor.execute(
-                "UPDATE collector_integration SET capture_evidence = %s::jsonb WHERE integration_key = %s",
-                [json.dumps(evidence), key],
-            )
 
     def _skipped(self, key):
         with connection.cursor() as cursor:
@@ -958,7 +767,7 @@ class CaptureSignalTests(TestCase):
         """Retention drops an interval's facts and its skip credits together.
 
         Two full writes and one skipped beat sit in the older interval. A later
-        write of those same records prunes the expired facts. The refresh after
+        write of changed records prunes the expired facts. The refresh after
         that prune counts only the retained writes, so the ratio falls to 1:1
         instead of rising on the leftover credits.
         """
@@ -989,8 +798,8 @@ class CaptureSignalTests(TestCase):
         self.assertEqual(self._window("proxmox"), (2, 0, 2))
         self.assertEqual(self._compression("proxmox"), "2:1")
 
-        self._stage_current("proxmox", "a", kept, prune_before=cutoff)
-        self._stage_current("proxmox", "b", kept, prune_before=cutoff)
+        self._stage_current("proxmox", "a", kept, prune_before=cutoff, payload={"closed": False})
+        self._stage_current("proxmox", "b", kept, prune_before=cutoff, payload={"closed": False})
         with connection.cursor() as cursor:
             cursor.execute("""
                 SELECT count(*) FROM collector_compression_credit
@@ -1028,12 +837,8 @@ class CaptureSignalTests(TestCase):
         # beat the other compression tests count. The rows use the websites rule:
         # prune one endpoint by time, and leave the other endpoint's current row.
         key = "proxmox"
-        set_capture_mode(
-            actor=self.world.olive, integration_key=key, mode="on", hold="pinned", reason="Test.",
-        )
         self._stage_current(key, "up", start, dataset="http")
         self._stage_current(key, "up", start, dataset="dns")
-        self._open_ditto_window(key)
         self._stage_current(key, "up", ditto_at, dataset="http")
         self._stage_current(key, "up", ditto_at, dataset="dns")
         self._arm(
@@ -1101,11 +906,7 @@ class CaptureSignalTests(TestCase):
         ditto_at = start + timedelta(days=2)
         later = start + timedelta(days=3)
         payload = {"state": "up", "detail": "ok"}
-        set_capture_mode(
-            actor=self.world.olive, integration_key=key, mode="on", hold="pinned", reason="Test.",
-        )
         self._stage_current(key, "site-b", first, prune_before=cutoff, dataset="http", payload=payload)
-        self._open_ditto_window(key)
         self._stage_current(key, "site-b", ditto_at, prune_before=cutoff, dataset="http", payload=payload)
         self._stage_current(
             key, "site-a", later, prune_before=cutoff, dataset="http", payload={"state": "up", "detail": "slow"},
@@ -1225,7 +1026,7 @@ class CaptureSignalTests(TestCase):
         self._wake(start + timedelta(seconds=360))
         self.assertEqual(self._skipped("square"), (0, start + timedelta(seconds=300)))
 
-    def test_shadow_matches_stay_full_writes_and_a_stored_ditto_counts(self):
+    def test_compression_counts_the_first_ditto(self):
         key = "homeassistant"
         with connection.cursor() as cursor:
             cursor.execute("UPDATE collector_integration SET enabled = true WHERE integration_key = %s", [key])
@@ -1240,9 +1041,6 @@ class CaptureSignalTests(TestCase):
             "key": key, "org_node_id": org_node_id, "rbac_domain": domain, "public": bool(public),
             "target_scope": target_scope or {},
         }
-        set_capture_mode(
-            actor=self.world.olive, integration_key=key, mode="shadow", hold="pinned", reason="Test.",
-        )
         record = Record("state", "door", {"closed": True}, snapshot=True)
 
         def stage(at):
@@ -1257,14 +1055,11 @@ class CaptureSignalTests(TestCase):
                 SELECT marker, is_change, payload IS NOT NULL
                 FROM facts_fact ORDER BY id
             """)
-            self.assertEqual(cursor.fetchall(), [("", True, True), ("", False, True)])
+            self.assertEqual(cursor.fetchall(), [("", True, True), ("ditto", False, False)])
         row = next(item for item in list_capture_health() if item["key"] == key)
         self.assertEqual(_figure(row, "dittos")["value"], "1")
-        self.assertEqual(self._compression(key), "1:1")
+        self.assertEqual(self._compression(key), "2:1")
 
-        set_capture_mode(
-            actor=self.world.olive, integration_key=key, mode="on", hold="pinned", reason="Test.",
-        )
         for step in range(1, 6):
             stage(self.now + timedelta(minutes=1 + step))
         refresh_capture_stats(connection, self.now)
@@ -1275,8 +1070,8 @@ class CaptureSignalTests(TestCase):
                 FROM facts_fact
             """)
             full_writes, stored = cursor.fetchone()
-        self.assertEqual((full_writes, stored), (6, 1))
-        self.assertEqual(self._compression(key), "1.2:1")
+        self.assertEqual((full_writes, stored), (1, 6))
+        self.assertEqual(self._compression(key), "7:1")
 
 
 class DatasetCoverageTests(TestCase):

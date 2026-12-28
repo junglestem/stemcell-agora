@@ -341,6 +341,123 @@ document.body.append(pre);
         self.assertEqual(logo["font"], stem["font"])
 
 
+class CheckboxGeometryTests(SimpleTestCase):
+    """E13 checks are paint. A checked box keeps the unchecked box's size and baseline (#606)."""
+
+    def test_checked_and_unchecked_boxes_share_one_baseline(self):
+        chrome = which("google-chrome") or which("google-chrome-stable")
+        if not chrome:
+            self.skipTest("Chrome is required to measure rendered geometry")
+        root = Path(__file__).resolve().parents[2]
+        page = f"""<!doctype html>
+<html data-palette="junglestem" data-theme="light">
+<head>
+<link rel="stylesheet" href="{(root / "apps/core/static/core/base.css").as_uri()}">
+<link rel="stylesheet" href="{(root / "apps/core/static/core/shell.css").as_uri()}">
+</head>
+<body class="app-frame"><div class="app-signed-in"><aside class="shell-sidebar"></aside><main class="page">
+<section class="collector-scheduler-settings"><form id="snapshot-schedule"><fieldset>
+<legend>Capture health snapshot</legend>
+<label class="shell-checkbox" data-day="daily"><input type="checkbox" checked> Daily</label>
+<label class="shell-checkbox" data-day="mon"><input type="checkbox"> Monday</label>
+<label class="shell-checkbox" data-day="tue"><input type="checkbox" checked> Tuesday</label>
+<label class="shell-checkbox" data-day="wed"><input type="checkbox"> Wednesday</label>
+<label class="shell-checkbox" data-day="thu"><input type="checkbox" checked> Thursday</label>
+<label class="shell-checkbox" data-day="fri"><input type="checkbox"> Friday</label>
+<label class="shell-checkbox" data-day="sat"><input type="checkbox"> Saturday</label>
+<label class="shell-checkbox" data-day="sun"><input type="checkbox" checked> Sunday</label>
+<label class="row">Time (America/New_York) <input id="snapshot-time" type="time" value="06:00"></label>
+</fieldset></form></section>
+<p id="other-group">
+<label class="shell-checkbox" data-day="on"><input type="checkbox" checked> Alpha</label>
+<label class="shell-checkbox" data-day="off"><input type="checkbox"> Beta</label>
+</p>
+</main></div>
+<script>
+function rect(el) {{
+  const r = el.getBoundingClientRect();
+  return {{x: r.x, y: r.y, w: r.width, h: r.height}};
+}}
+function textBottom(label) {{
+  const text = [...label.childNodes].find((node) => node.nodeType === 3 && node.textContent.trim());
+  const range = document.createRange();
+  range.selectNodeContents(text);
+  return range.getBoundingClientRect().bottom;
+}}
+function snapshot() {{
+  const labels = [...document.querySelectorAll(".shell-checkbox")].map((label) => {{
+    const input = label.querySelector("input");
+    const box = getComputedStyle(input);
+    const after = getComputedStyle(input, "::after");
+    return {{
+      day: label.dataset.day, checked: input.checked,
+      label: rect(label), input: rect(input), text: textBottom(label),
+      bw: box.borderTopWidth, pad: box.padding, bg: box.backgroundColor, bc: box.borderTopColor,
+      afterPos: after.position, afterW: after.width, afterH: after.height, afterInk: after.borderLeftColor,
+    }};
+  }});
+  return {{labels, time: rect(document.querySelector("#snapshot-time"))}};
+}}
+function run(theme) {{
+  document.documentElement.setAttribute("data-theme", theme);
+  const before = snapshot();
+  for (const input of document.querySelectorAll(".shell-checkbox input")) input.checked = !input.checked;
+  const toggled = snapshot();
+  return {{before, toggled}};
+}}
+const pre = document.createElement("pre");
+pre.id = "measure";
+pre.textContent = JSON.stringify({{light: run("light"), dark: run("dark")}});
+document.body.append(pre);
+</script>
+</body></html>"""
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "checks.html"
+            path.write_text(page)
+            dump = subprocess.run(
+                [chrome, "--headless", "--disable-gpu", "--no-sandbox", "--allow-file-access-from-files",
+                 "--window-size=1280,800", "--virtual-time-budget=3000", "--dump-dom", path.as_uri()],
+                check=True, capture_output=True, text=True,
+            ).stdout
+        start = dump.find('<pre id="measure">')
+        self.assertGreater(start, 0, dump[-400:])
+        measured = json.loads(dump[start + len('<pre id="measure">'):dump.find("</pre>", start)])
+        days = ("daily", "mon", "tue", "wed", "thu", "fri", "sat", "sun")
+        colors = {
+            "light": {"fill": "rgb(24, 24, 25)", "mark": "rgb(248, 246, 240)"},
+            "dark": {"fill": "rgb(248, 246, 240)", "mark": "rgb(24, 24, 25)"},
+        }
+        for theme, expect in colors.items():
+            pack = measured[theme]
+            row = [item for item in pack["before"]["labels"] if item["day"] in days]
+            self.assertEqual(len(row), 8, theme)
+            self.assertEqual({item["label"]["y"] for item in row}, {row[0]["label"]["y"]}, theme)
+            self.assertEqual({item["input"]["y"] for item in row}, {row[0]["input"]["y"]}, theme)
+            self.assertEqual({item["text"] for item in row}, {row[0]["text"]}, theme)
+            other = [item for item in pack["before"]["labels"] if item["day"] in ("on", "off")]
+            self.assertEqual({item["label"]["y"] for item in other}, {other[0]["label"]["y"]}, theme)
+            self.assertEqual({item["input"]["y"] for item in other}, {other[0]["input"]["y"]}, theme)
+            for item, flipped in zip(pack["before"]["labels"], pack["toggled"]["labels"]):
+                self.assertNotEqual(item["checked"], flipped["checked"], item["day"])
+                self.assertEqual(item["label"], flipped["label"], item["day"])
+                self.assertEqual(item["input"], flipped["input"], item["day"])
+                self.assertEqual(item["input"]["w"], 16, item["day"])
+                self.assertEqual(item["input"]["h"], 16, item["day"])
+                self.assertEqual(item["bw"], "1px", item["day"])
+                self.assertEqual(item["pad"], "0px", item["day"])
+                if item["checked"]:
+                    self.assertEqual(item["bg"], expect["fill"], theme)
+                    self.assertEqual(item["bc"], expect["fill"], theme)
+                    self.assertEqual(item["afterPos"], "absolute", theme)
+                    self.assertEqual(item["afterW"], "8px", theme)
+                    self.assertEqual(item["afterH"], "4px", theme)
+                    self.assertEqual(item["afterInk"], expect["mark"], theme)
+                else:
+                    self.assertEqual(item["bc"], "rgb(118, 118, 118)", theme)
+                    self.assertEqual(item["afterPos"], "static", theme)
+            self.assertEqual(pack["before"]["time"], pack["toggled"]["time"], theme)
+
+
 class GuideBuildTests(TestCase):
     def test_a_broken_process_definition_contributes_no_steps(self):
         from apps.core.guides import steps_from_bpmn

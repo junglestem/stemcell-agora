@@ -76,7 +76,11 @@ def running_integrations(cursor):
     return {row[0] for row in cursor.fetchall()}
 
 
-def _poll_lock(connection, key, *, release=False, namespace=POLL_LOCK_NAMESPACE):
+def _poll_lock(connection, key, *, release=False):
+    return _integration_lock(connection, POLL_LOCK_NAMESPACE, key, release=release)
+
+
+def _integration_lock(connection, namespace, key, *, release=False):
     with connection.cursor() as cursor:
         if release:
             cursor.execute("SELECT pg_advisory_unlock(%s, hashtext(%s))", (namespace, key))
@@ -97,7 +101,7 @@ def _take_read_slot(connection, key, limit):
         occupied = cursor.fetchone()[0]
         if occupied >= limit:
             return None
-        _poll_lock(connection, key, namespace=READ_LOCK_NAMESPACE)
+        _integration_lock(connection, READ_LOCK_NAMESPACE, key)
         return occupied + 1
 
 
@@ -632,7 +636,7 @@ def _attempt_together(connection, rows, *, max_threads, **kwargs):
                 if not handed_off:
                     with gate:
                         if slot is not None:
-                            _poll_lock(connection, key, release=True, namespace=READ_LOCK_NAMESPACE)
+                            _integration_lock(connection, READ_LOCK_NAMESPACE, key, release=True)
                         _poll_lock(connection, key, release=True)
                 reserved.remove(key)
     finally:
@@ -670,7 +674,7 @@ def _finish_entry(ctx, launched, finished):
             if read is None:
                 read = _run_entry(ctx, invoke)
             with ctx["gate"]:
-                _poll_lock(connection, key, release=True, namespace=READ_LOCK_NAMESPACE)
+                _integration_lock(connection, READ_LOCK_NAMESPACE, key, release=True)
                 slot_held = False
                 finished.put(None)
                 _close_poll(ctx, *read)
@@ -683,7 +687,7 @@ def _finish_entry(ctx, launched, finished):
         try:
             with ctx["gate"]:
                 if slot_held:
-                    _poll_lock(connection, key, release=True, namespace=READ_LOCK_NAMESPACE)
+                    _integration_lock(connection, READ_LOCK_NAMESPACE, key, release=True)
                     finished.put(None)
                 _poll_lock(connection, key, release=True)
         finally:

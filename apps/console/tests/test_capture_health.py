@@ -25,6 +25,8 @@ class CapturePageTests(ConsoleBase):
     def setUp(self):
         super().setUp()
         call_command("seed_collector_config", org_node_id=self.w.north.pk, verbosity=0)
+        with connection.cursor() as cursor:
+            cursor.execute("UPDATE collector_integration SET enabled = true WHERE integration_key IN ('github', 'unifi_home')")
 
     def test_operator_sees_the_figures(self):
         page = self.olive_c.get("/health/integration-health/")
@@ -48,7 +50,7 @@ class CapturePageTests(ConsoleBase):
         )
         self.assertEqual(page.context["shell_current"]["url"], reverse("console:integration_health"))
         self.assertContains(page, 'id="capture-totals"')
-        self.assertContains(page, "<h2>All integrations</h2>")
+        self.assertContains(page, "<h2>Enabled integrations</h2>")
         self.assertLess(body.index('id="capture-totals"'), body.index('class="capture-grid"'))
         self.assertNotIn("Collector state", body)
         self.assertNotIn("/health/collector-state/", body)
@@ -69,7 +71,7 @@ class CapturePageTests(ConsoleBase):
         refresh_capture_stats(connection, utcnow())
         health = self.html(self.olive_c, "/health/integration-health/")
         card = health.split('id="capture-totals">', 1)[1].split("</article>", 1)[0]
-        self.assertIn("Staged snapshot for 15 of 15 integrations.", card)
+        self.assertIn("Staged snapshot for 2 of 2 integrations.", card)
         self.assertIn('id="capture-total-captures">0<', card)
         self.assertIn('id="capture-total-dittos" class="capture-quiet">Not measured<', card)
         self.assertIn('id="capture-total-volatile" class="capture-quiet">Not measured<', card)
@@ -78,10 +80,9 @@ class CapturePageTests(ConsoleBase):
         self.assertIn(">Compression<", card)
         self.assertNotIn("lv-badge", card)
         self.assertIn('<article class="list-card capture-card" id="capture-totals">', health)
-        self.assertIn('id="capture-staging-github" class="capture-quiet">Disabled<', health)
+        self.assertIn('id="capture-staging-github" class="capture-quiet">No settled cycle<', health)
         self.assertIn('aria-label="Compression | —"', health)
         self.assertNotIn('aria-label="Compression | Not staged"', health)
-        self.assertNotIn("API | ", health)
         self.assertNotIn(">History per record<", health)
 
     def test_empty_settled_cycles_and_failures_render(self):

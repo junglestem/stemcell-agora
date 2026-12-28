@@ -1055,7 +1055,7 @@ def _integration_groups(rows):
 
 
 def _health_rows():
-    rows = list_capture_health()
+    rows = [row for row in list_capture_health() if row["enabled"]]
     badges = dataset_badges()
     missing = {"slug": "datasets", "label": "Datasets", "value": "—", "tone": "neutral"}
     for row in rows:
@@ -1070,7 +1070,7 @@ def integration_health(request):
     _health_operator(request)
     rows = _health_rows()
     return render(request, "console/integration_health.html", {
-        **_integration_groups(rows), "totals": capture_totals(rows), "refresh_beat": system_beat_seconds(),
+        "rows": rows, "totals": capture_totals(rows), "refresh_beat": system_beat_seconds(),
         "note": CAPTURE_HEALTH_NOTE,
     })
 
@@ -1079,7 +1079,7 @@ def integration_health(request):
 @never_cache
 @require_safe
 def integration_health_refresh(request):
-    """Badges, figures, and the summary card. The page polls this; navigation stays on integration_health."""
+    """Refresh the summary and enabled cards, including any changes to run order."""
     _health_operator(request)
     rows = _health_rows()
     return render(request, "console/_health_live.html", {

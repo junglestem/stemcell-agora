@@ -12,7 +12,7 @@ from django.conf import settings
 from django.contrib.sessions.models import Session
 from django.contrib.staticfiles.testing import StaticLiveServerTestCase
 from django.core.management import call_command
-from django.db import connections
+from django.db import connection, connections
 from django.test import Client, override_settings
 from django.utils import timezone
 
@@ -76,6 +76,8 @@ class LiveRefreshTests(ConsoleBase):
         self.assertNotIn('name="system_beat_seconds"', health)
 
     def test_health_and_partner_polls_leave_the_forms(self):
+        with connection.cursor() as cursor:
+            cursor.execute("UPDATE collector_integration SET enabled = true WHERE integration_key = 'github'")
         health_page = self.html(self.olive_c, "/health/integration-health/")
         self.assertIn('hx-get="/health/integration-health/refresh/"', health_page)
         self.assertNotIn('hx-get="/health/integration-health/"', health_page)

@@ -5,21 +5,5 @@
 {% include "console/_health_totals.html" %}
 {% include "core/callout.html" with headline="Capture health" body=note only %}
 <div id="health-refresh" hidden hx-get="{% url 'console:integration_health_refresh' %}" hx-trigger="every {{ refresh_beat }}s, abos:refocus" hx-swap="none"></div>
-{% if enabled_rows or disabled_rows %}
-<div class="capture-grid" aria-label="Enabled integrations in run order">
-  {% for row in enabled_rows %}
-    {% include "console/_health_card.html" %}
-  {% endfor %}
-</div>
-{% if disabled_rows %}
-<hr class="collector-integration-divider">
-<div class="capture-grid" aria-label="Unused integrations">
-  {% for row in disabled_rows %}
-    {% include "console/_health_card.html" %}
-  {% endfor %}
-</div>
-{% endif %}
-{% else %}
-{% include "core/empty_state.html" with icon="health" heading="No integrations" body="No collector integrations are configured." only %}
-{% endif %}
+{% include "console/_health_cards.html" %}
 {% endblock %}

@@ -1,5 +1,6 @@
 import json
 import os
+import re
 from datetime import datetime, timedelta, timezone
 from importlib.util import find_spec
 from io import StringIO
@@ -584,41 +585,38 @@ class PartnerIntegrationTests(TestCase):
             "action": "set_run_order", "run_order": ["github", "websites"],
         }).status_code, 404)
 
-    def test_health_groups_follow_configure_on_next_load(self):
+    def test_health_tracks_enabled_integrations_on_page_load_and_refresh(self):
         self._seed()
         self._assign("github")
-        self._assign("websites")
         health_url = reverse("console:integration_health")
-        divider = '<hr class="collector-integration-divider">'
+        refresh_url = reverse("console:integration_health_refresh")
 
-        health = self.client.get(health_url)
-        self.assertEqual([row["key"] for row in health.context["enabled_rows"]], ["websites", "github"])
-        self.assertContains(health, divider, count=1)
-        self.assertNotContains(health, 'role="switch"')
-        self.assertNotContains(health, 'draggable="true"')
-        self.assertNotContains(health, 'name="action" value="set_run_order"')
-        body = health.content.decode()
-        self.assertLess(body.index('id="websites"'), body.index('id="github"'))
-        self.assertLess(body.index('id="github"'), body.index(divider))
+        def assert_health_cards(expected):
+            for url in (health_url, refresh_url):
+                response = self.client.get(url, HTTP_HX_REQUEST="true")
+                body = response.content.decode()
+                self.assertEqual(re.findall(r'<article class="list-card capture-card" id="([^"]+)">', body),
+                                 ["capture-totals", *expected] if url == health_url else expected)
+                self.assertNotContains(response, "collector-integration-divider")
+                for key in ("analytics", "cpanel", "nodered"):
+                    self.assertNotContains(response, f'id="capture-badges-{key}"')
+
+        assert_health_cards(["github"])
+        self.assertRedirects(self.client.post(self.detail("websites"), {
+            "action": "save", "department": "operations",
+        }), self.url)
+        assert_health_cards(["github", "websites"])
 
         self.assertRedirects(self.client.post(self.url, {
-            "action": "set_run_order", "run_order": ["github", "websites"],
+            "action": "set_run_order", "run_order": ["websites", "github"],
         }), self.url)
-        health = self.client.get(health_url)
-        self.assertEqual([row["key"] for row in health.context["enabled_rows"]], ["github", "websites"])
-        body = health.content.decode()
-        self.assertLess(body.index('id="github"'), body.index('id="websites"'))
-        self.assertLess(body.index('id="websites"'), body.index(divider))
+        assert_health_cards(["websites", "github"])
 
         self.assertRedirects(self.client.post(self.detail("websites"), {"action": "disable"}), self.url)
-        health = self.client.get(health_url)
-        self.assertEqual([row["key"] for row in health.context["enabled_rows"]], ["github"])
-        self.assertIn("websites", [row["key"] for row in health.context["disabled_rows"]])
-        names = [row["name"] for row in health.context["disabled_rows"]]
-        self.assertEqual(names, sorted(names, key=str.casefold))
-        body = health.content.decode()
-        self.assertLess(body.index('id="github"'), body.index(divider))
-        self.assertLess(body.index(divider), body.index('id="websites"'))
+        assert_health_cards(["github"])
+        self.assertRedirects(self.client.post(self.detail("github"), {"action": "disable"}), self.url)
+        assert_health_cards([])
+        self.assertContains(self.client.get(refresh_url, HTTP_HX_REQUEST="true"), "No enabled integrations")
 
     def test_a_blank_cadence_returns_a_pin_and_leaves_an_auto_back_off(self):
         self._seed()

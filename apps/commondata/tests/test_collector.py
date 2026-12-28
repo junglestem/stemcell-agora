@@ -1980,11 +1980,7 @@ class SchedulerTests(TestCase):
         self.assertEqual(due, held)
         self.assertEqual(retries, 0)
 
-    def test_an_idle_wake_refreshes_capture_stats_between_beats(self):
-        """The next deadline is five minutes out. This minute still refreshes the snapshot.
-
-        The wake's first ask waits five seconds, so the snapshot is that later instant.
-        """
+    def test_collector_wakes_leave_snapshot_on_its_own_schedule(self):
         self._only("proxmox")
         calls = []
 
@@ -2004,7 +2000,8 @@ class SchedulerTests(TestCase):
             cursor.execute(
                 "SELECT measured_at FROM collector_capture_stat WHERE integration_key = 'proxmox'",
             )
-            self.assertEqual(cursor.fetchone()[0], wake + timedelta(seconds=5))
+            snapshot = cursor.fetchone()
+            self.assertTrue(snapshot is None or snapshot[0] is None)
 
     def test_a_polling_wake_leaves_health_figures_current_when_housekeep_cannot_run(self):
         """Polls ran, and the housekeeping lock was already held.

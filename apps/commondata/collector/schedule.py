@@ -23,7 +23,6 @@ from time import monotonic
 from django.db import OperationalError, connections, transaction
 from psycopg.types.json import Jsonb
 
-from apps.commondata.capture_health import refresh_capture_stats
 from apps.commondata.collector import vault
 from apps.commondata.collector.errors import NotConfigured, PollError
 from apps.commondata.collector.health import clear_settled_retry, reconcile_integration_health
@@ -413,19 +412,14 @@ def _near_beat(moment, beat):
 
 
 def housekeep(connection, now, log=None):
-    """Refresh capture stats and reconcile integration health. A poll is not required."""
-    # Multiple wakes can finish together. Serialize the shared snapshot and
+    """Reconcile integration health. A poll is not required."""
+    # Multiple wakes can finish together. Serialize the shared
     # health-event writes without taking the planner's lock.
     with connection.cursor() as cursor:
         cursor.execute("SELECT pg_try_advisory_lock(%s)", (HOUSEKEEP_LOCK,))
         if not cursor.fetchone()[0]:
             return
     try:
-        try:
-            refresh_capture_stats(connection, now)
-        except Exception as exc:
-            if log:
-                log(f"collector capture stats failed {type(exc).__name__}")
         try:
             with connection.cursor() as cursor:
                 running = running_integrations(cursor)

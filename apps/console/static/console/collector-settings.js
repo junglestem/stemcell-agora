@@ -15,3 +15,13 @@ document.addEventListener("htmx:oobBeforeSwap", event => {
         event.detail.shouldSwap = false;
     }
 });
+
+// Update disabled states before the form's change handler serializes it.
+document.addEventListener("change", event => {
+    const daily = event.target;
+    if (!daily.matches('#snapshot-schedule input[name="snapshot_daily"]')) return;
+    for (const day of daily.form.querySelectorAll('input[name="snapshot_days"]')) {
+        if (daily.checked) day.checked = true;
+        day.disabled = daily.checked;
+    }
+}, {capture: true});

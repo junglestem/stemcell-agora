@@ -36,7 +36,9 @@ from apps.commondata.services import (
     scheduler_settings,
     set_max_threads,
     set_run_order,
+    set_snapshot_schedule,
     set_system_beat,
+    snapshot_schedule_settings,
     system_beat_seconds,
 )
 from apps.locations import services as locations
@@ -1148,6 +1150,12 @@ def partner_integrations(request):
                 )
             elif action == "set_max_threads":
                 set_max_threads(actor=request.user, tenant=request.tenant, value=request.POST.get("max_threads"))
+            elif action == "set_snapshot_schedule":
+                set_snapshot_schedule(
+                    actor=request.user, tenant=request.tenant,
+                    daily=request.POST.get("snapshot_daily") == "on",
+                    weekdays=request.POST.getlist("snapshot_days"), value=request.POST.get("snapshot_time"),
+                )
             elif action == "set_run_order":
                 set_run_order(actor=request.user, tenant=request.tenant, keys=request.POST.getlist("run_order"))
             else:
@@ -1159,6 +1167,10 @@ def partner_integrations(request):
                 return render(request, "console/partner_integration_cards.html", {
                     **_partner_card_context(request), "order_error": error,
                 })
+            if action == "set_snapshot_schedule":
+                return render(request, "console/_snapshot_schedule_feedback.html", {
+                    "snapshot_error": error, "out_of_band": True,
+                })
             return render(request, "console/_collector_setting_result.html", {
                 "setting": action, "error": error, **scheduler_settings(),
             })
@@ -1166,6 +1178,8 @@ def partner_integrations(request):
             return redirect("console:partner_integrations")
     return render(request, "console/partner_integrations.html", {
         **_partner_card_context(request), **scheduler_settings(),
+        "snapshot_schedule": snapshot_schedule_settings(),
+        "snapshot_error": error if action == "set_snapshot_schedule" else "",
         "beat_error": error if action == "set_system_beat" else "",
         "threads_error": error if action == "set_max_threads" else "",
         "order_error": error if action == "set_run_order" else "",

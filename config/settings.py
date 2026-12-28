@@ -184,6 +184,7 @@ LANGUAGE_CODE = "en-us"
 # Suite standard (Dec 5, 2026): UTC stored, viewer-local displayed. The server never assumes a deployment zone;
 # display conversion happens in the viewer's browser (apps/core/static/core/local-time.js).
 TIME_ZONE = "UTC"
+CAPTURE_SNAPSHOT_TIME_ZONE = os.environ.get("CAPTURE_SNAPSHOT_TIME_ZONE", "America/New_York")
 USE_I18N = False
 USE_TZ = True
 

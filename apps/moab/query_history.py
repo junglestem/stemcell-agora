@@ -42,17 +42,9 @@ def _sources(scope, sources):
     return {BASELINE}
 
 
-def record(scope, sources, question, *, fingerprint=None, snapshot=None):
-    """Append ``question`` and keep the newest ``LIMIT`` entries.
-
-    A snapshot passed in is written on that new entry in the same update that
-    trims. Recalling the oldest compiled question can then drop the old copy
-    without losing the structure.
-    """
-    entry = question
-    if fingerprint and isinstance(snapshot, dict):
-        entry = {"text": question, "hash": fingerprint, "snapshot": snapshot}
-    _update(scope, sources, lambda questions: (list(questions) + [entry])[-LIMIT:])
+def record(scope, sources, question):
+    """Append the question text and keep the newest ``LIMIT`` entries."""
+    _update(scope, sources, lambda questions: (list(questions) + [question])[-LIMIT:])
 
 
 def attach(scope, sources, question, fingerprint, snapshot):

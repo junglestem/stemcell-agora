@@ -13,9 +13,9 @@ from psycopg.types.json import Jsonb
 
 from apps.commondata.collector.stage import Record
 from apps.commondata.services import assign_integration_department
-from apps.moab import query_history, query_snapshot, query_views
+from apps.moab import query_history, query_snapshot, query_views, smart_board
 from apps.moab.documents.services import upload
-from apps.moab.boards.models import Pin
+from apps.moab.boards.models import Pin, UserPreference
 from apps.moab.components import descriptors
 from apps.moab.composer_client import Completion
 from apps.moab.models import QueryHistory, SelectedContext
@@ -201,6 +201,119 @@ class QuerySnapshotTests(TestCase):
         self.assertEqual(len(calls), 2)
         stored = QueryHistory.objects.get(owner_sub=str(self.owner.pk), source="github").questions
         self.assertTrue(all(isinstance(entry, str) for entry in stored))
+
+    def test_websites_empty_replay_recovers_with_current_rows(self):
+        now = timezone.now().replace(microsecond=0)
+        sites = [
+            {"slug": f"site-{i}", "name": f"Site {i}", "host": f"site{i}.example.com",
+             "url": f"https://site{i}.example.com"}
+            for i in range(7)
+        ]
+        with connection.cursor() as cursor:
+            cursor.execute(
+                "UPDATE collector_integration SET settings = %s WHERE integration_key = 'websites'",
+                [Jsonb({"sites": sites})],
+            )
+        _stage("websites", [
+            Record(dataset, sites[index % 7]["slug"], {
+                "state": "up", "latency_ms": 40 + index % 7, "cert_days_left": 188,
+                "levels": {level: "up" for level in websites.LEVELS},
+            }, observed_at=now - timedelta(minutes=5 * (1 + index // 7)))
+            for dataset in (*websites.LEVELS, "verdict")
+            for index in range(3740)
+        ])
+        with connection.cursor() as cursor:
+            cursor.execute(
+                """SELECT e.dataset, count(*), count(*) FILTER (WHERE f.observed_at >= %s)
+                   FROM facts_fact f JOIN facts_endpoint e ON e.id = f.endpoint_id
+                   WHERE e.integration_key = 'websites' AND f.state = 'settled'
+                   GROUP BY e.dataset""",
+                [now - timedelta(minutes=30)],
+            )
+            self.assertCountEqual(
+                cursor.fetchall(), [(dataset, 3740, 42) for dataset in (*websites.LEVELS, "verdict")],
+            )
+        parts = [
+            ("status", "verdict", ["site", "state"], "site", "asc"),
+            ("latency", "http_latency_history", ["site", "observed_at", "latency_ms"], "observed_at", "desc"),
+            ("certs", "tls_status", ["site", "cert_days_left"], "cert_days_left", "asc"),
+        ]
+        board = {
+            "interpretation": "Website status.",
+            "queries": [
+                {"id": ident, "entity": entity, "select": fields,
+                 "order_by": [{"field": order, "direction": direction}], "limit": 42}
+                for ident, entity, fields, order, direction in parts
+            ],
+            "lang": "root = Stack([status, latency, certs])\n" + "\n".join(
+                f'{ident} = DataTable("{ident}", "{ident}", {json.dumps(fields)})'
+                for ident, _, fields, _, _ in parts
+            ),
+        }
+        body = {"question": "Show me status of websites", "integration": "websites"}
+        owner = str(self.owner.pk)
+        for assisted in (False, True):
+            with self.subTest(smart_board=assisted):
+                UserPreference.objects.update_or_create(
+                    user_sub=owner, defaults={"values": {"smart_board": assisted}},
+                )
+                self.assertEqual(smart_board.generation_policy(self.owner) is not None, assisted)
+                fresh, _ = self._post(body, board, clock=now)
+                self.assertEqual(fresh["outcome"], "matched", fresh.get("refusal_text"))
+                self.assertEqual(
+                    {key: len(data["rows"]) for key, data in fresh["datasets"].items()},
+                    {"status": 7, "latency": 42, "certs": 7},
+                )
+                self.assertEqual(
+                    fresh["datasets"]["status"]["rows"],
+                    [{"site": site["name"], "state": "up"} for site in sites],
+                )
+                self.assertEqual(
+                    {(row["site"], row["latency_ms"]) for row in fresh["datasets"]["latency"]["rows"]},
+                    {(site["name"], 40 + index) for index, site in enumerate(sites)},
+                )
+                self.assertEqual({row["cert_days_left"] for row in fresh["datasets"]["certs"]["rows"]}, {188})
+                # A legacy plan with a still-valid predicate that matches no current sites.
+                history = QueryHistory.objects.get(owner_sub=owner, source="websites")
+                for query in history.questions[-1]["snapshot"]["queries"]:
+                    query["where"] = [{"field": "site", "op": "eq", "value": "Retired site"}]
+                history.save(update_fields=["questions"])
+                repaired, calls = self._post(body, board, clock=now)
+                self.assertEqual(repaired["outcome"], "matched", repaired.get("provenance"))
+                self.assertNotIn("from cache", repaired.get("provenance", ""))
+                self.assertEqual(repaired["datasets"], fresh["datasets"])
+                hit, calls = self._post(body, board, clock=now, calls=calls)
+                self.assertEqual(len(calls), 1)
+                self.assertIn("from cache", hit["provenance"])
+                self.assertEqual(hit["datasets"], fresh["datasets"])
+                with ExitStack() as stack:
+                    for reader in self._staged_reads():
+                        stack.enter_context(reader)
+                    pinned = self.client.post(
+                        "/monitor/pinned-views/pins", {"answer": hit["feedback_token"]},
+                        content_type="application/json", HTTP_HOST=HOST,
+                    )
+                    self.assertIn(pinned.status_code, (200, 201), pinned.content)
+                    pin_id = pinned.json()["pin"]["id"]
+                    opened = self.client.get(f"/monitor/pinned-views/pins/{pin_id}", HTTP_HOST=HOST)
+                self.assertEqual(opened.status_code, 200, opened.content)
+                self.assertEqual(
+                    {key: data["rows"] for key, data in opened.json()["datasets"].items()},
+                    {key: data["rows"] for key, data in fresh["datasets"].items()},
+                )
+
+    def test_github_zero_row_answer_is_not_cached(self):
+        body = {"question": "Show the repositories", "integration": "github"}
+        self._stage_repo("stemcell-agora")
+        empty = self._github_board()
+        empty["queries"][0]["where"] = [{"field": "name", "op": "eq", "value": "retired-repo"}]
+        first, calls = self._post(body, empty)
+        self.assertEqual(first["outcome"], "zero")
+        self.assertEqual(QueryHistory.objects.get(owner_sub=str(self.owner.pk), source="github").questions,
+                         [body["question"]])
+        second, calls = self._post(body, self._github_board(), calls=calls)
+        self.assertEqual(second["outcome"], "matched")
+        self.assertEqual(len(calls), 2)
 
     def test_an_amendment_compiles_again_and_leaves_the_plain_snapshot(self):
         self._stage_repo("stemcell-agora")

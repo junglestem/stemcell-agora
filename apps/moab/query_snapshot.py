@@ -12,7 +12,8 @@ The key is the sha256 of one canonical JSON document:
 
 The stored value is the compiled structure only: keys, queries, lang, and summary.
 Rows, grants, and usage are never stored. A hit re-executes that structure through
-the same reopen path a pinned view uses. A date bound counted from today is stored
+the same reopen path a pinned view uses. Only structures that produced rows are
+kept, and a replay without rows is treated as a miss. A date bound counted from today is stored
 as ``days_before_today`` and resolved when the query runs, so the window moves
 without another model call.
 """
@@ -170,6 +171,10 @@ def execute(snapshot, scope):
         snapshot.get("keys"), snapshot.get("queries") or [], snapshot.get("lang") or "",
         snapshot.get("summary") or "", scope, execute=True,
     )
+
+
+def has_rows(generated) -> bool:
+    return generated.ok and any(dataset["rows"] for dataset in generated.datasets.values())
 
 
 def keep(scope, sources, question, digest, snapshot) -> None:

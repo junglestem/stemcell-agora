@@ -1,6 +1,7 @@
 """Client intake: public resume link, living form, Julia, and the owner console."""
 import hmac
 import json
+import os
 import re
 import secrets
 from datetime import datetime, timezone
@@ -22,6 +23,7 @@ from django.core.exceptions import ImproperlyConfigured
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.db import connections, transaction
 from django.template.loader import render_to_string
+from django.contrib.staticfiles.testing import StaticLiveServerTestCase
 from django.test import Client, RequestFactory, SimpleTestCase, TestCase, override_settings
 from lxml import html
 
@@ -1020,11 +1022,13 @@ class IntakeHttpTests(TestCase):
         self.assertIn("Archived", archived_cell.text_content())
         self.assertEqual((label, value, maximum), ("STEP 1 OF 6", "0", "6"))
         [delete_button] = html.fromstring(filed.content).xpath(
-            '//tbody/tr/td[last()]/button[@class="doc-x intake-delete"]'
+            '//tbody/tr/td[last()]/button[@class="abos-delete"]'
         )
         self.assertEqual(delete_button.get("hx-post"), f"/console/client-intakes/{record.id}/delete/")
         self.assertEqual(delete_button.get("hx-confirm"), "Permanently delete the intake for Partial Co and all its data?")
-        self.assertInHTML(render_to_string("shell/_document_delete_icon.html"), html.tostring(delete_button).decode())
+        self.assertEqual(delete_button.get("aria-label"), "Remove Partial Co")
+        self.assertEqual(delete_button.get("title"), "Remove Partial Co")
+        self.assertIn("M3 6h18", html.tostring(delete_button).decode())
         exported = self.owner.get(f"/console/client-intakes/{record.id}/export/")
         self.assertEqual(exported.status_code, 200)
         self.assertEqual(exported.json()["organization_name"], "Partial Co")
@@ -1874,7 +1878,9 @@ class IntakeHttpTests(TestCase):
         owner.force_login(self.world.olive)
         response = owner.get(detail)
         self.assertContains(response, f'action="{delete_url}"')
-        self.assertContains(response, 'aria-label="Delete document: runbook.txt"')
+        self.assertContains(response, 'class="abos-delete"')
+        self.assertContains(response, 'aria-label="Remove runbook.txt"')
+        self.assertContains(response, 'title="Remove runbook.txt"')
         self.assertEqual(self.client.post(delete_url, {"return_to_admin": "1"}).status_code, 404)
         self.assertTrue(record.workflow_documents.filter(pk=document.pk).exists())
         [csrf_field] = html.fromstring(response.content).xpath(
@@ -1954,6 +1960,105 @@ def _segment_progress(current, filled):
         })
     number = WIZARD_STEPS.index(current) + 1 if current in WIZARD_STEPS else 1
     return {"number": number, "completed": completed, "total": len(WIZARD_STEPS), "steps": steps}
+
+
+@skipUnless(find_spec("playwright") and which("google-chrome"), "Playwright and Chrome render the shared delete control")
+@override_settings(ALLOWED_HOSTS=["localhost"], SESSION_COOKIE_SECURE=False, CSRF_COOKIE_SECURE=False)
+class IntakeDeleteBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
+    """Archived-intake delete uses the shared neutral trashcan and still removes the record."""
+
+    def test_archived_intake_delete_matches_the_neutral_trashcan(self):
+        from playwright.sync_api import expect, sync_playwright
+
+        world = World()
+        self.client.force_login(world.olive)
+        session = self.client.cookies[settings.SESSION_COOKIE_NAME]
+        record = ClientRecord.objects.create(
+            organization_name="Partial Co",
+            source=ClientRecord.OWNER,
+            token=secrets.token_urlsafe(32),
+            archived_at=datetime.now(timezone.utc),
+        )
+        prompts = []
+
+        def accept(dialog):
+            prompts.append(dialog.message)
+            dialog.accept()
+
+        with sync_playwright() as playwright:
+            browser = playwright.chromium.launch(
+                executable_path=which("google-chrome"), args=["--no-sandbox", "--disable-gpu"],
+            )
+            try:
+                page = browser.new_page(viewport={"width": 1440, "height": 900})
+                page.context.add_cookies([{
+                    "name": session.key, "value": session.value, "url": self.live_server_url,
+                }])
+                page.on("dialog", accept)
+                page.goto(self.live_server_url + "/console/client-intakes/?tab=archived")
+                remove = page.get_by_role("button", name="Remove Partial Co", exact=True)
+                expect(remove).to_have_class("abos-delete")
+                expect(remove).to_have_attribute(
+                    "title", "Remove Partial Co",
+                )
+                expect(remove).to_have_attribute(
+                    "hx-confirm", "Permanently delete the intake for Partial Co and all its data?",
+                )
+
+                def paint(token, prop):
+                    return remove.evaluate("""(button, spec) => {
+                        const sample = document.createElement("span");
+                        sample.style[spec.prop] = `var(${spec.token})`;
+                        button.after(sample);
+                        const value = getComputedStyle(sample)[spec.prop];
+                        sample.remove();
+                        return value;
+                    }""", {"token": token, "prop": prop})
+
+                muted = paint("--muted", "color")
+                danger = paint("--danger", "color")
+                bubble = paint("--bubble", "backgroundColor")
+                expect(remove).to_have_css("color", muted)
+                expect(remove).to_have_css("background-color", "rgba(0, 0, 0, 0)")
+                expect(remove).to_have_css("border-top-width", "0px")
+                box = remove.bounding_box()
+                self.assertEqual(round(box["width"]), 28)
+                self.assertEqual(round(box["height"]), 28)
+                glyph = remove.locator("svg").bounding_box()
+                self.assertEqual(round(glyph["width"]), 16)
+                self.assertEqual(round(glyph["height"]), 16)
+                evidence = os.environ.get("AGORA_EVIDENCE_DIR")
+                if evidence:
+                    from pathlib import Path
+                    Path(evidence).mkdir(parents=True, exist_ok=True)
+                    page.screenshot(path=str(Path(evidence) / "intake-delete-rest.png"))
+                remove.hover()
+                expect(remove).to_have_css("color", muted)
+                expect(remove).not_to_have_css("color", danger)
+                expect(remove).to_have_css("background-color", bubble)
+                if evidence:
+                    page.screenshot(path=str(Path(evidence) / "intake-delete-hover.png"))
+                page.mouse.move(0, 0)
+                expect(remove).to_have_css("color", muted)
+                expect(remove).to_have_css("background-color", "rgba(0, 0, 0, 0)")
+                remove.evaluate("el => el.focus({focusVisible: true})")
+                expect(remove).to_have_css("color", muted)
+                expect(remove).not_to_have_css("color", danger)
+                expect(remove).to_have_css("background-color", bubble)
+                expect(remove).to_have_css("outline-style", "solid")
+                expect(remove).to_have_css("outline-width", "2px")
+                if evidence:
+                    page.screenshot(path=str(Path(evidence) / "intake-delete-focus.png"))
+                remove.click()
+                expect(page.get_by_role("button", name="Remove Partial Co")).to_have_count(0)
+                expect(page.get_by_text("Partial Co")).to_have_count(0)
+                if evidence:
+                    page.screenshot(path=str(Path(evidence) / "intake-delete-after.png"))
+            finally:
+                browser.close()
+
+        self.assertEqual(prompts, ["Permanently delete the intake for Partial Co and all its data?"])
+        self.assertFalse(ClientRecord.objects.filter(pk=record.pk).exists())
 
 
 @skipUnless(find_spec("playwright") and which("google-chrome"), "Playwright and Chrome exercise the queued segment click")

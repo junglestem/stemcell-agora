@@ -197,8 +197,8 @@
   color: var(--danger);
   border-color: currentColor;
 }
-/* Quiet trashcan with destructive color on hover or keyboard focus. */
-.app-signed-in .abos-delete {
+/* Trashcan delete. Neutral at rest, and the same bubble hover as the other icon buttons. No red on the glyph. */
+.abos-delete {
   display: inline-grid;
   place-items: center;
   width: 28px;
@@ -212,9 +212,19 @@
   color: var(--muted);
   box-shadow: none;
   line-height: 0;
+  text-decoration: none;
+  cursor: pointer;
 }
-.app-signed-in .abos-delete:is(:hover, :focus-visible) { color: var(--danger); }
-.app-signed-in .abos-delete svg { width: 16px; height: 16px; }
+.abos-delete:is(:hover, :focus-visible, :active),
+.app-signed-in :is(.page, .shell-detail) a.abos-delete:is(:hover, :focus-visible, :active) {
+  border: 0;
+  background: var(--bubble);
+  color: var(--muted);
+  box-shadow: none;
+  text-decoration: none;
+}
+.abos-delete:disabled { opacity: .55; cursor: not-allowed; }
+.abos-delete svg { width: 16px; height: 16px; }
 /* The detail page keeps the wide watched-sites table. The sidecar mounts that same section and shows the compact list. */
 .partner-detail {
   display: flex;

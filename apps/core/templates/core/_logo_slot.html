@@ -25,13 +25,7 @@
           hx-post="{{ remove_url }}"
           hx-target="{{ target }}" hx-swap="{{ swap }}"
           hx-sync="{{ sync }}" hx-disabled-elt="find button">{% csrf_token %}
-      {% if remove_glyph %}
-      <button type="submit" class="doc-x" aria-label="Remove {{ slot.mode }}-mode logo" title="Remove {{ slot.mode }}-mode logo">
-        {% include "shell/_document_delete_icon.html" %}
-      </button>
-      {% else %}
-      <button type="submit" aria-label="Remove {{ slot.mode }}-mode logo">Remove</button>
-      {% endif %}
+      {% include "core/delete_button.html" with object_name=slot.mode|add:"-mode logo" only %}
     </form>
   </div>
   {% endif %}

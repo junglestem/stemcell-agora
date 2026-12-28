@@ -1,4 +1,4 @@
-{# Delete/remove of an object: quiet neutral trashcan glyph button, with destructive color on hover or focus. #}
-<button type="submit" class="abos-delete" aria-label="Remove {{ object_name }}" title="Remove {{ object_name }}"{% if submit_name %} name="{{ submit_name }}" value="{{ submit_value }}"{% endif %}>
+{# Delete/remove of an object: one trashcan glyph. Neutral at rest and on hover or focus, like the other icon buttons. No red on the glyph. #}
+<button type="{% if button_type %}{{ button_type }}{% else %}submit{% endif %}" class="abos-delete" aria-label="Remove {{ object_name }}" title="Remove {{ object_name }}"{% if submit_name %} name="{{ submit_name }}" value="{{ submit_value }}"{% endif %}{% if hx_post %} hx-post="{{ hx_post }}"{% endif %}{% if confirm_lead %} hx-confirm="{{ confirm_lead }}{{ object_name }}{{ confirm_tail }}"{% endif %}{% if hx_disabled %} hx-disabled-elt="{{ hx_disabled }}"{% endif %}>
   {% include "core/icon.html" with icon="trash" only %}
 </button>

@@ -4,9 +4,12 @@ import json
 import re
 import secrets
 from datetime import datetime, timezone
+from importlib.util import find_spec
 from io import BytesIO
 from pathlib import Path
+from shutil import which
 from types import SimpleNamespace
+from unittest import skipUnless
 from unittest.mock import patch
 from urllib.parse import parse_qs, urlsplit
 
@@ -18,6 +21,7 @@ from django.core import mail
 from django.core.exceptions import ImproperlyConfigured
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.db import connections, transaction
+from django.template.loader import render_to_string
 from django.test import Client, RequestFactory, SimpleTestCase, TestCase, override_settings
 from lxml import html
 
@@ -25,7 +29,9 @@ from apps.access.services import BUILTIN_DEPARTMENTS
 from apps.commondata.dbroles import DML, relation_grants
 from apps.core.services import set_tenant_theme
 from apps.intake.models import ClientRecord, Question, RateHit
-from apps.intake.services import contact_url, resume_url
+from apps.intake.services import (
+    WIZARD_STEP_LABELS, WIZARD_STEPS, contact_url, resume_url, saved_progress, wizard_progress,
+)
 from apps.moab.integrations import Entity, Field, Integration, Schema, register, unregister
 from apps.moab.services import intake_catalog
 from apps.outbox.models import OutboxMessage
@@ -52,6 +58,21 @@ def _step_meter(content, xpath):
     label = node.xpath('normalize-space(.//div[@class="intake-progress"]/span)')
     [meter] = node.xpath('.//progress[@aria-label="Wizard progress"]')
     return node, label, meter.get("value"), meter.get("max")
+
+
+def _progress_bars(content):
+    """Every shared progress root, including a multi-root HTMX fragment."""
+    text = content.decode() if isinstance(content, bytes) else content
+    found = []
+    for piece in html.fragments_fromstring(text):
+        if not isinstance(piece, html.HtmlElement):
+            continue
+        if "intake-progress" in (piece.get("class") or "").split():
+            found.append(piece)
+        found.extend(piece.xpath(
+            './/*[contains(concat(" ", normalize-space(@class), " "), " intake-progress ")]',
+        ))
+    return found
 
 
 _STATUS_CELL = "//table/tbody/tr[td[a]]/td[6]"
@@ -851,7 +872,7 @@ class IntakeHttpTests(TestCase):
         self.assertContains(listing, "Self-serve")
         status_cell, label, value, maximum = _step_meter(listing.content, _STATUS_CELL)
         self.assertIn("Open", status_cell.text_content())
-        self.assertEqual((label, value, maximum), ("STEP 1 OF 6", "1", "6"))
+        self.assertEqual((label, value, maximum), ("STEP 1 OF 6", "0", "6"))
         self.assertNotContains(listing, ">Delete<")
         self.assertContains(listing, "Client intakes")
         self.assertFalse(html.fromstring(listing.content).xpath('//*[@data-shell-back or @data-policy-back]'))
@@ -876,7 +897,7 @@ class IntakeHttpTests(TestCase):
         self.assertEqual("".join(back.itertext()).strip(), "")
         status_row, label, value, maximum = _step_meter(detail.content, _STATUS_ROW)
         self.assertIn("Open", status_row.text_content())
-        self.assertEqual((label, value, maximum), ("STEP 1 OF 6", "1", "6"))
+        self.assertEqual((label, value, maximum), ("STEP 1 OF 6", "0", "6"))
         [copy_button] = html.fromstring(detail.content).xpath("//*[@data-copy-share]")
         # Match the clipboard handler's closest("#intake-issued") lookup.
         [copy_scope] = copy_button.xpath('ancestor-or-self::*[@id="intake-issued"][1]')
@@ -907,7 +928,7 @@ class IntakeHttpTests(TestCase):
         self.assertEqual(archived_back.get("href"), "/console/client-intakes/?tab=archived")
         archived_row, label, value, maximum = _step_meter(archived.content, _STATUS_ROW)
         self.assertIn("Archived", archived_row.text_content())
-        self.assertEqual((label, value, maximum), ("STEP 1 OF 6", "1", "6"))
+        self.assertEqual((label, value, maximum), ("STEP 1 OF 6", "0", "6"))
         self.assertContains(archived, "The resume link is unavailable while this form is archived.")
         self.assertContains(archived, record.token)
         self.assertNotContains(archived, ">OPEN FORM<")
@@ -924,7 +945,7 @@ class IntakeHttpTests(TestCase):
         self.assertContains(filed, "Partial Co")
         archived_cell, label, value, maximum = _step_meter(filed.content, _STATUS_CELL)
         self.assertIn("Archived", archived_cell.text_content())
-        self.assertEqual((label, value, maximum), ("STEP 1 OF 6", "1", "6"))
+        self.assertEqual((label, value, maximum), ("STEP 1 OF 6", "0", "6"))
         exported = self.owner.get(f"/console/client-intakes/{record.id}/export/")
         self.assertEqual(exported.status_code, 200)
         self.assertEqual(exported.json()["organization_name"], "Partial Co")
@@ -1038,7 +1059,7 @@ class IntakeHttpTests(TestCase):
         self.assertEqual(
             [(link.get("aria-label"), link.get("href"), link.get("class")) for link in segments],
             [
-                ("Contact", "?step=contact", "intake-progress-segment is-current"),
+                ("Contact", "?step=contact", "intake-progress-segment is-upcoming is-current"),
                 ("Departments", "?step=departments", "intake-progress-segment is-upcoming"),
                 ("Integrations", "?step=integrations", "intake-progress-segment is-upcoming"),
                 ("Questions", "?step=questions", "intake-progress-segment is-upcoming"),
@@ -1048,7 +1069,7 @@ class IntakeHttpTests(TestCase):
         )
         self.assertEqual(segments[0].get("aria-current"), "step")
         [meter] = html.fromstring(form.content).xpath('//progress[@aria-label="Wizard progress"]')
-        self.assertEqual((meter.get("value"), meter.get("max")), ("1", "6"))
+        self.assertEqual((meter.get("value"), meter.get("max")), ("0", "6"))
         self.assertContains(form, ">NEXT STEP<")
         self.assertNotContains(form, ">BACK<")
 
@@ -1076,20 +1097,358 @@ class IntakeHttpTests(TestCase):
         listing = self.owner.get("/console/client-intakes/")
         [progress] = html.fromstring(listing.content).xpath('//div[@class="intake-progress"]')
         self.assertFalse(progress.xpath(".//a"))
+        filled_contact = [
+            "intake-progress-segment is-filled",
+            "intake-progress-segment is-upcoming",
+            "intake-progress-segment is-upcoming",
+            "intake-progress-segment is-upcoming",
+            "intake-progress-segment is-upcoming",
+            "intake-progress-segment is-upcoming",
+        ]
         self.assertEqual(
             [node.get("class") for node in progress.xpath('.//*[contains(@class, "intake-progress-segment")]')],
-            [
-                "intake-progress-segment is-filled",
-                "intake-progress-segment is-current",
-                "intake-progress-segment is-upcoming",
-                "intake-progress-segment is-upcoming",
-                "intake-progress-segment is-upcoming",
-                "intake-progress-segment is-upcoming",
-            ],
+            filled_contact,
         )
         detail = self.owner.get(f"/console/client-intakes/{record.id}/")
         [detail_progress] = html.fromstring(detail.content).xpath('//div[@class="intake-progress"]')
         self.assertFalse(detail_progress.xpath(".//a"))
+        self.assertEqual(
+            [node.get("class") for node in detail_progress.xpath('.//*[contains(@class, "intake-progress-segment")]')],
+            filled_contact,
+        )
+
+    def test_progress_segments_follow_saved_data_not_position(self):
+        record, _key = self.start()
+        path = f"/client-intake/r/{record.token}/"
+
+        def paint(step):
+            return {
+                item["key"]: (item["state"], item["current"])
+                for item in wizard_progress(step, record)["steps"]
+            }
+
+        def segment_classes(content):
+            [bar] = html.fromstring(content).xpath(
+                '//*[contains(concat(" ", normalize-space(@class), " "), " intake-progress ")]',
+            )
+            return [node.get("class") for node in bar.xpath('.//*[contains(@class, "intake-progress-segment")]')]
+
+        self.assertEqual(
+            [step["key"] for step in wizard_progress("contact", record)["steps"]], list(WIZARD_STEPS),
+        )
+        self.assertEqual(wizard_progress("contact", record)["completed"], 0)
+        self.assertEqual(paint("contact")["contact"], ("upcoming", True))
+        self.assertEqual(paint("workflows")["workflows"], ("upcoming", True))
+        self.assertTrue(all(state == "upcoming" for state, _current in paint("contact").values()))
+        untouched = saved_progress(record)
+        self.assertEqual((untouched["number"], untouched["completed"]), (1, 0))
+        self.assertTrue(all(step["state"] == "upcoming" and not step["current"] for step in untouched["steps"]))
+
+        record.organization_name = "Northwind"
+        record.contact_name = "Ada"
+        record.contact_email = "ada@example.com"
+        record.company_website_url = "https://northwind.example"
+        record.save(update_fields=[
+            "organization_name", "contact_name", "contact_email", "company_website_url",
+        ])
+        record.workflow_documents.create(
+            name="Light-mode logo.png", size_bytes=3, content=b"png", logo_mode="light",
+        )
+        self.assertEqual(paint("contact")["contact"], ("upcoming", True))
+        self.assertEqual(paint("workflows")["workflows"], ("upcoming", True))
+        record.contact_phone = "   "
+        record.save(update_fields=["contact_phone"])
+        self.assertEqual(paint("contact")["contact"][0], "upcoming")
+        record.contact_phone = "229-555-0100"
+        record.save(update_fields=["contact_phone"])
+        self.assertEqual(paint("departments")["contact"], ("filled", False))
+
+        record.departments.create(code="finance", name="Finance", builtin=True, position=0)
+        self.assertEqual(paint("contact")["departments"], ("filled", False))
+        record.departments.all().delete()
+        self.assertEqual(paint("workflows")["departments"], ("upcoming", False))
+
+        integration = record.integrations.create(
+            registry_key="", write_in_name="Lobby camera", label_snapshot="Lobby camera", position=0,
+        )
+        self.assertEqual(paint("contact")["integrations"], ("filled", False))
+        question = Question.objects.create(integration=integration, position=0, prompt="", desired_response="")
+        self.assertEqual(paint("contact")["questions"], ("upcoming", False))
+        question.prompt = "   "
+        question.desired_response = "A short list"
+        question.save(update_fields=["prompt", "desired_response"])
+        self.assertEqual(paint("contact")["questions"], ("upcoming", False))
+        question.prompt = "Who bought books?"
+        question.save(update_fields=["prompt"])
+        self.assertEqual(paint("contact")["questions"], ("filled", False))
+        self.assertEqual(paint("contact")["workflows"][0], "upcoming")
+        record.workflow_documents.create(name="runbook.txt", size_bytes=4, content=b"test", logo_mode="")
+        self.assertEqual(paint("contact")["workflows"], ("filled", False))
+        self.assertEqual(paint("contact")["consultation"], ("upcoming", False))
+        self.assertEqual(wizard_progress("contact", record)["completed"], 4)
+        self.assertEqual((saved_progress(record)["number"], saved_progress(record)["completed"]), (2, 4))
+
+        start = self.client.get(path)
+        self.assertContains(start, "STEP 1 OF 6")
+        self.assertEqual(segment_classes(start.content), [
+            "intake-progress-segment is-filled is-current",
+            "intake-progress-segment is-upcoming",
+            "intake-progress-segment is-filled",
+            "intake-progress-segment is-filled",
+            "intake-progress-segment is-filled",
+            "intake-progress-segment is-upcoming",
+        ])
+        [meter] = html.fromstring(start.content).xpath('//progress[@aria-label="Wizard progress"]')
+        self.assertEqual((meter.get("value"), meter.get("max")), ("4", "6"))
+
+        workflows = self.client.get(path + "?step=workflows")
+        self.assertContains(workflows, "STEP 5 OF 6")
+        self.assertEqual(segment_classes(workflows.content), [
+            "intake-progress-segment is-filled",
+            "intake-progress-segment is-upcoming",
+            "intake-progress-segment is-filled",
+            "intake-progress-segment is-filled",
+            "intake-progress-segment is-filled is-current",
+            "intake-progress-segment is-upcoming",
+        ])
+        echo = [
+            "intake-progress-segment is-filled",
+            "intake-progress-segment is-upcoming",
+            "intake-progress-segment is-filled",
+            "intake-progress-segment is-filled",
+            "intake-progress-segment is-filled",
+            "intake-progress-segment is-upcoming",
+        ]
+        listing = self.owner.get("/console/client-intakes/")
+        detail = self.owner.get(f"/console/client-intakes/{record.id}/")
+        self.assertEqual(segment_classes(listing.content), echo)
+        self.assertEqual(segment_classes(detail.content), echo)
+        _cell, label, value, maximum = _step_meter(listing.content, _STATUS_CELL)
+        self.assertEqual((label, value, maximum), ("STEP 2 OF 6", "4", "6"))
+        _row, label, value, maximum = _step_meter(detail.content, _STATUS_ROW)
+        self.assertEqual((label, value, maximum), ("STEP 2 OF 6", "4", "6"))
+
+        question.prompt = ""
+        question.save(update_fields=["prompt"])
+        self.assertEqual(paint("questions")["questions"], ("upcoming", True))
+        question.delete()
+        self.assertEqual(paint("questions")["questions"], ("upcoming", True))
+        self.assertEqual(paint("questions")["integrations"][0], "filled")
+        record.workflow_documents.filter(logo_mode="").delete()
+        self.assertEqual(paint("workflows")["workflows"], ("upcoming", True))
+        integration.delete()
+        self.assertEqual(paint("integrations")["integrations"], ("upcoming", True))
+        self.assertEqual(paint("integrations")["contact"][0], "filled")
+
+        record.consultation_start_at = datetime(2026, 12, 26, 23, 56, tzinfo=timezone.utc)
+        record.save(update_fields=["consultation_start_at"])
+        self.assertEqual(paint("contact")["consultation"], ("filled", False))
+        self.assertEqual(paint("contact")["departments"], ("upcoming", False))
+        for client, url in (
+            (self.client, path),
+            (self.client, path + "?step=departments"),
+            (self.owner, "/console/client-intakes/"),
+            (self.owner, f"/console/client-intakes/{record.id}/"),
+        ):
+            rendered = re.search(rb'<div class="intake-progress[^"]*">.*?\n</div>', client.get(url).content, re.S)[0]
+            self.assertIn(b'class="intake-progress is-booked"', rendered)
+            self.assertEqual(rendered.count(b'class="intake-progress-segment is-filled"'), 6)
+            self.assertNotIn(b"is-upcoming", rendered)
+            self.assertNotIn(b"is-current", rendered)
+
+    def test_autosave_refreshes_the_progress_bar_without_navigation(self):
+        record, _key = self.start()
+        path = f"/client-intake/r/{record.token}/"
+        empty = (
+            "intake-progress-segment is-upcoming",
+            "intake-progress-segment is-upcoming is-current",
+            "intake-progress-segment is-upcoming",
+            "intake-progress-segment is-upcoming",
+            "intake-progress-segment is-upcoming",
+            "intake-progress-segment is-upcoming",
+        )
+        filled = (
+            "intake-progress-segment is-upcoming",
+            "intake-progress-segment is-filled is-current",
+            "intake-progress-segment is-upcoming",
+            "intake-progress-segment is-upcoming",
+            "intake-progress-segment is-upcoming",
+            "intake-progress-segment is-upcoming",
+        )
+
+        def bar_state(content):
+            [bar] = _progress_bars(content)
+            classes = tuple(
+                node.get("class") for node in bar.xpath('.//*[contains(@class, "intake-progress-segment")]')
+            )
+            [meter] = bar.xpath('.//progress[@aria-label="Wizard progress"]')
+            return bar, classes, meter.get("value"), meter.get("max")
+
+        untouched = self.client.get(path + "?step=departments")
+        bar, classes, value, maximum = bar_state(untouched.content)
+        self.assertIsNone(bar.get("hx-swap-oob"))
+        self.assertEqual(
+            [link.get("id") for link in bar.xpath(".//a")],
+            [f"intake-segment-{key}" for key in WIZARD_STEPS],
+        )
+        self.assertEqual({link.get("hx-preserve") for link in bar.xpath(".//a")}, {"true"})
+        self.assertEqual(classes, empty)
+        self.assertEqual((value, maximum), ("0", "6"))
+        self.assertContains(untouched, "STEP 2 OF 6")
+        [box] = html.fromstring(untouched.content).xpath(
+            '(//fieldset[@id="intake-departments"]//input[@name="department"])[1]',
+        )
+        self.assertIsNone(box.get("checked"))
+        self.assertIn("Client Service", box.getparent().text_content())
+        code = box.get("value")
+
+        def toggle(checked):
+            record.refresh_from_db()
+            payload = {
+                "revision": record.revision,
+                "wizard_step": "departments",
+                "field": "department",
+                "department_code": code,
+                "checked": "1" if checked else "0",
+            }
+            if checked:
+                payload["department"] = [code]
+            return self.hx(record, "field", payload, "intake-status")
+
+        checked = toggle(True)
+        self.assertEqual(checked.status_code, 200)
+        self.assertNotIn("HX-Redirect", checked.headers)
+        bar, classes, value, maximum = bar_state(checked.content)
+        self.assertEqual(bar.get("hx-swap-oob"), "outerHTML:.intake-progress")
+        self.assertEqual(
+            [link.get("id") for link in bar.xpath(".//a")],
+            [f"intake-segment-{key}" for key in WIZARD_STEPS],
+        )
+        self.assertEqual({link.get("hx-preserve") for link in bar.xpath(".//a")}, {"true"})
+        self.assertEqual(classes, filled)
+        self.assertEqual((value, maximum), ("1", "6"))
+        self.assertIn("STEP 2 OF 6", checked.content.decode())
+        record.refresh_from_db()
+        self.assertTrue(record.departments.filter(code=code).exists())
+
+        loaded = self.client.get(path + "?step=departments")
+        bar, classes, value, maximum = bar_state(loaded.content)
+        self.assertIsNone(bar.get("hx-swap-oob"))
+        self.assertEqual(classes, filled)
+        self.assertEqual((value, maximum), ("1", "6"))
+
+        cleared = toggle(False)
+        self.assertEqual(cleared.status_code, 200)
+        self.assertNotIn("HX-Redirect", cleared.headers)
+        bar, classes, value, maximum = bar_state(cleared.content)
+        self.assertEqual(bar.get("hx-swap-oob"), "outerHTML:.intake-progress")
+        self.assertEqual(classes, empty)
+        self.assertEqual((value, maximum), ("0", "6"))
+        self.assertIn("STEP 2 OF 6", cleared.content.decode())
+        record.refresh_from_db()
+        self.assertFalse(record.departments.filter(code=code).exists())
+
+        record.refresh_from_db()
+        added = self.hx(record, "add", {
+            "revision": record.revision,
+            "wizard_step": "departments",
+            "kind": "department",
+            "department_name": "Warehouse",
+        }, "intake-departments")
+        self.assertEqual(added.status_code, 200)
+        self.assertNotIn("HX-Redirect", added.headers)
+        bar, classes, value, maximum = bar_state(added.content)
+        self.assertEqual(bar.get("hx-swap-oob"), "outerHTML:.intake-progress")
+        self.assertEqual(classes, filled)
+        self.assertEqual((value, maximum), ("1", "6"))
+
+        listing = self.owner.get("/console/client-intakes/")
+        detail = self.owner.get(f"/console/client-intakes/{record.id}/")
+        for page in (listing, detail):
+            bars = _progress_bars(page.content)
+            self.assertTrue(bars)
+            for bar in bars:
+                self.assertIsNone(bar.get("hx-swap-oob"))
+                self.assertFalse(bar.xpath(".//a"))
+            self.assertNotContains(page, 'id="intake-progress"')
+
+    def test_contact_autosave_fills_its_segment_from_the_saved_row(self):
+        record, _key = self.start()
+        fields = (
+            ("organization_name", "Northwind"),
+            ("contact_name", "Ada"),
+            ("contact_email", "ada@example.com"),
+            ("contact_phone", "229-555-0148"),
+        )
+        response = None
+        for name, value in fields:
+            record.refresh_from_db()
+            response = self.hx(record, "field", {
+                "revision": record.revision, "wizard_step": "contact", "field": name, name: value,
+            }, "intake-status")
+            self.assertEqual(response.status_code, 200)
+            self.assertNotIn("HX-Redirect", response.headers)
+        [bar] = _progress_bars(response.content)
+        self.assertEqual(bar.get("hx-swap-oob"), "outerHTML:.intake-progress")
+        classes = [
+            node.get("class") for node in bar.xpath('.//*[contains(@class, "intake-progress-segment")]')
+        ]
+        self.assertEqual(classes[0], "intake-progress-segment is-filled is-current")
+        [meter] = bar.xpath('.//progress[@aria-label="Wizard progress"]')
+        self.assertEqual(meter.get("value"), "1")
+
+    def test_a_blank_question_does_not_fill_the_questions_segment(self):
+        record, _key = self.start()
+        picked = self.hx(record, "field", self.snapshot(
+            record, field="registry", registry_key="github", checked="1", wizard_step="integrations",
+        ), "intake-integrations")
+        self.assertEqual(picked.status_code, 200)
+        record.refresh_from_db()
+        integration = record.integrations.get(registry_key="github")
+
+        def questions_segment(content):
+            [bar] = _progress_bars(content)
+            self.assertEqual(bar.get("hx-swap-oob"), "outerHTML:.intake-progress")
+            nodes = bar.xpath('.//*[contains(@class, "intake-progress-segment")]')
+            [meter] = bar.xpath('.//progress[@aria-label="Wizard progress"]')
+            return nodes[3].get("class"), meter.get("value")
+
+        added = self.hx(record, "add", self.snapshot(
+            record, kind="question", integration=str(integration.id), wizard_step="questions",
+        ), "intake-questions")
+        self.assertEqual(added.status_code, 200)
+        self.assertNotIn("HX-Redirect", added.headers)
+        question = Question.objects.get(integration=integration)
+        self.assertEqual(question.prompt, "")
+        self.assertEqual(question.desired_response, "")
+        self.assertEqual(questions_segment(added.content), ("intake-progress-segment is-upcoming is-current", "1"))
+
+        record.refresh_from_db()
+        desired = self.hx(record, "field", self.snapshot(record, **{
+            "field": "desired_response", "question": str(question.id), "wizard_step": "questions",
+            f"q_{question.id}_desired": "A short list of names.",
+        }), "intake-status")
+        self.assertEqual(desired.status_code, 200)
+        self.assertEqual(questions_segment(desired.content), ("intake-progress-segment is-upcoming is-current", "1"))
+
+        record.refresh_from_db()
+        prompt = self.hx(record, "field", self.snapshot(record, **{
+            "field": "prompt", "question": str(question.id), "wizard_step": "questions",
+            f"q_{question.id}_prompt": "Who bought books?",
+        }), "intake-status")
+        self.assertEqual(prompt.status_code, 200)
+        self.assertEqual(questions_segment(prompt.content), ("intake-progress-segment is-filled is-current", "2"))
+
+        record.refresh_from_db()
+        cleared = self.hx(record, "field", self.snapshot(record, **{
+            "field": "prompt", "question": str(question.id), "wizard_step": "questions",
+            f"q_{question.id}_prompt": "   ",
+        }), "intake-status")
+        self.assertEqual(cleared.status_code, 200)
+        question.refresh_from_db()
+        self.assertEqual(question.prompt, "")
+        self.assertEqual(question.desired_response, "A short list of names.")
+        self.assertEqual(questions_segment(cleared.content), ("intake-progress-segment is-upcoming is-current", "1"))
 
     def test_wizard_navigation_and_consultation_use_saved_answers(self):
         record, _key = self.start()
@@ -1129,10 +1488,10 @@ class IntakeHttpTests(TestCase):
         self.assertNotContains(ready, 'class="callout callout--info"')
         ready_list = self.owner.get("/console/client-intakes/")
         _cell, label, value, maximum = _step_meter(ready_list.content, _STATUS_CELL)
-        self.assertEqual((label, value, maximum), ("STEP 6 OF 6", "6", "6"))
+        self.assertEqual((label, value, maximum), ("STEP 4 OF 6", "3", "6"))
         ready_detail = self.owner.get(f"/console/client-intakes/{record.id}/")
         _row, label, value, maximum = _step_meter(ready_detail.content, _STATUS_ROW)
-        self.assertEqual((label, value, maximum), ("STEP 6 OF 6", "6", "6"))
+        self.assertEqual((label, value, maximum), ("STEP 4 OF 6", "3", "6"))
 
         self.hx(record, "save", {"revision": record.revision, "wizard_step": "integrations"}, "intake-status")
         cleared_gate = self.client.get(path + "?step=consultation")
@@ -1142,7 +1501,7 @@ class IntakeHttpTests(TestCase):
         self.assertNotContains(cleared_gate, "<li>")
         cleared = self.owner.get("/console/client-intakes/")
         _cell, label, value, maximum = _step_meter(cleared.content, _STATUS_CELL)
-        self.assertEqual((label, value, maximum), ("STEP 3 OF 6", "3", "6"))
+        self.assertEqual((label, value, maximum), ("STEP 3 OF 6", "2", "6"))
         self.assertTrue(record.departments.filter(code="finance").exists())
 
     def test_company_website_autosaves_and_rejects_invalid_urls(self):
@@ -1352,6 +1711,142 @@ class IntakeHttpTests(TestCase):
         self.assertNotContains(linked, "https://example.com/talk")
         self.assertNotContains(linked, "Talk to us")
         self.assertNotContains(linked, 'rel="noreferrer"')
+
+
+def _segment_progress(current, filled):
+    steps = []
+    completed = 0
+    for key in WIZARD_STEPS:
+        done = key in filled
+        if done:
+            completed += 1
+        steps.append({
+            "key": key,
+            "label": WIZARD_STEP_LABELS[key],
+            "state": "filled" if done else "upcoming",
+            "current": key == current,
+        })
+    number = WIZARD_STEPS.index(current) + 1 if current in WIZARD_STEPS else 1
+    return {"number": number, "completed": completed, "total": len(WIZARD_STEPS), "steps": steps}
+
+
+@skipUnless(find_spec("playwright") and which("google-chrome"), "Playwright and Chrome exercise the queued segment click")
+class IntakeProgressQueueBrowserTests(SimpleTestCase):
+    """A segment click queued behind autosave must survive the progress swap."""
+
+    def test_segment_click_queued_behind_autosave_survives_the_progress_swap(self):
+        from playwright.sync_api import expect, sync_playwright
+
+        token = "fixture"
+        field_url = f"/client-intake/r/{token}/field/"
+        save_url = f"/client-intake/r/{token}/save/"
+        page_url = f"https://agora.test/client-intake/r/{token}/?step=departments"
+        progress = {
+            "token": token,
+            "consultation_start_at": None,
+            "segment_links": True,
+            "wizard_progress": _segment_progress("departments", ()),
+        }
+        bar = render_to_string("intake/_progress.html", progress)
+        filled = render_to_string("intake/_status.html", {
+            **progress,
+            "revision": "2",
+            "error": "",
+            "wizard_progress": _segment_progress("departments", {"departments"}),
+        })
+        cleared = render_to_string("intake/_status.html", {
+            **progress,
+            "revision": "3",
+            "error": "",
+            "wizard_progress": _segment_progress("departments", ()),
+        })
+        self.assertIn('hx-swap-oob="outerHTML:.intake-progress"', filled)
+        self.assertIn('id="intake-segment-departments"', filled)
+        self.assertIn('hx-preserve="true"', filled)
+        scripts = (
+            Path("apps/core/static/core/vendor/htmx.min.js").read_text()
+            + "\n"
+            + Path("apps/intake/static/intake/form.js").read_text()
+        )
+        # The checkbox matches the departments field post. The bar is the rendered partial.
+        body = f"""<!doctype html>
+<html><body>
+<div id="intake-status" role="status"></div>
+{bar}
+<form id="intake-form" method="post" action="{save_url}" hx-sync="#intake-form:queue">
+  <input type="hidden" name="revision" id="intake-revision" value="1">
+  <input type="hidden" name="mutation_id" id="mutation-id" value="">
+  <input type="hidden" name="wizard_step" value="departments">
+  <label>Client Service <input type="checkbox" name="department" value="customer_service" hx-post="{field_url}" hx-trigger="change" hx-target="#intake-status" hx-swap="innerHTML" hx-include="#intake-form" hx-vals='js:{{field: "department", department_code: "customer_service", checked: this.checked ? "1" : "0"}}'></label>
+</form>
+<script>{scripts}</script>
+</body></html>"""
+        pending = []
+        saves = []
+
+        def hold_field(route):
+            if route.request.method != "POST":
+                route.fallback()
+                return
+            pending.append(route)
+
+        def record_save(route):
+            saves.append(route.request.post_data or "")
+            route.fulfill(status=204, body="")
+
+        def serve_page(route):
+            route.fulfill(status=200, body=body, content_type="text/html")
+
+        with sync_playwright() as playwright:
+            browser = playwright.chromium.launch(executable_path=which("google-chrome"), args=["--no-sandbox"])
+            try:
+                page = browser.new_page()
+                page.route("**/*", serve_page)
+                page.route("**/field/", hold_field)
+                page.route("**/save/", record_save)
+                page.goto(page_url)
+                departments = page.locator("#intake-segment-departments")
+                integrations = page.locator("#intake-segment-integrations")
+                departments.evaluate("el => { el.dataset.kept = '1' }")
+                integrations.evaluate("el => { el.dataset.kept = '1' }")
+                page.locator("input[name=department]").click()
+                waited = 0
+                while len(pending) < 1 and waited < 3000:
+                    page.wait_for_timeout(50)
+                    waited += 50
+                self.assertEqual(len(pending), 1)
+                integrations.dispatch_event("click")
+                page.wait_for_timeout(250)
+                self.assertEqual(saves, [])
+                pending[0].fulfill(status=200, body=filled, content_type="text/html")
+                waited = 0
+                while len(saves) < 1 and waited < 3000:
+                    page.wait_for_timeout(50)
+                    waited += 50
+                self.assertEqual(len(saves), 1, saves)
+                self.assertIn("navigate=integrations", saves[0])
+                expect(departments).to_have_attribute("data-kept", "1")
+                expect(integrations).to_have_attribute("data-kept", "1")
+                expect(departments).to_have_attribute("class", "intake-progress-segment is-filled is-current")
+                expect(page.locator("[aria-label='Wizard progress']")).to_have_attribute("value", "1")
+                self.assertEqual(page.url, page_url)
+
+                page.locator("input[name=department]").click()
+                waited = 0
+                while len(pending) < 2 and waited < 3000:
+                    page.wait_for_timeout(50)
+                    waited += 50
+                self.assertEqual(len(pending), 2)
+                self.assertEqual(len(saves), 1)
+                pending[1].fulfill(status=200, body=cleared, content_type="text/html")
+                expect(departments).to_have_attribute("class", "intake-progress-segment is-upcoming is-current")
+                expect(departments).to_have_attribute("data-kept", "1")
+                expect(integrations).to_have_attribute("data-kept", "1")
+                expect(page.locator("[aria-label='Wizard progress']")).to_have_attribute("value", "0")
+                self.assertEqual(len(saves), 1)
+                self.assertEqual(page.url, page_url)
+            finally:
+                browser.close()
 
 
 class IntakeRuntimeAliasTests(RealCommitTestCase):

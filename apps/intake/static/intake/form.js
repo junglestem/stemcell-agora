@@ -86,6 +86,29 @@
     if (status === 400 || status === 409 || status === 413 || status === 429) event.detail.shouldSwap = true;
   });
 
+  // Autosave replaces the progress root. A segment click queued on #intake-form
+  // is dropped once that link leaves the document, so keep the link node and
+  // copy the saved classes onto it before HTMX preserves it.
+  document.body.addEventListener("htmx:oobBeforeSwap", function (event) {
+    var detail = event.detail || {};
+    var target = detail.target;
+    var fragment = detail.fragment;
+    if (!target || !fragment || !target.classList || !target.classList.contains("intake-progress")) return;
+    if (!fragment.querySelectorAll) return;
+    var incoming = fragment.querySelectorAll("a.intake-progress-segment[id]");
+    for (var i = 0; i < incoming.length; i++) {
+      var next = incoming[i];
+      var current = document.getElementById(next.id);
+      if (!current || current === next) continue;
+      current.className = next.className;
+      if (next.hasAttribute("aria-current")) {
+        current.setAttribute("aria-current", next.getAttribute("aria-current"));
+      } else {
+        current.removeAttribute("aria-current");
+      }
+    }
+  });
+
   document.body.addEventListener("htmx:afterRequest", function (event) {
     var elt = event.detail.elt;
     if (!inForm(elt)) return;

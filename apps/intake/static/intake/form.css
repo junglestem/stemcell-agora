@@ -163,8 +163,7 @@ a.intake-progress-segment {
   text-decoration: none;
 }
 
-.intake-progress-segment.is-filled,
-.intake-progress-segment.is-current {
+.intake-progress-segment.is-filled {
   background: var(--accent-fill);
 }
 
@@ -172,6 +171,7 @@ a.intake-progress-segment {
   background: var(--accent);
 }
 
+/* Inset marks the open page. It does not paint a step complete. */
 .intake-progress-segment.is-current {
   box-shadow: inset 0 0 0 4px var(--bg);
 }

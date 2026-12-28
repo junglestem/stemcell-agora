@@ -91,6 +91,9 @@ def owner_only(view):
 
 
 def _respond(request, record, *, status=200, error="", notice="", focus="", posted=None, retry_after=None, redirect=False):
+    # Autosave writes a locked copy. This instance still has the contact fields
+    # from the start of the request, and the progress bar reads them.
+    record.refresh_from_db()
     step = request.POST.get("wizard_step") or request.GET.get("step") or "contact"
     steps = services.WIZARD_STEPS
     if step not in steps:
@@ -109,7 +112,7 @@ def _respond(request, record, *, status=200, error="", notice="", focus="", post
     if step == "contact":
         context["logo_slots"] = [_logo_slot(record, mode, pk) for mode, pk in services.logo_slots(record)]
     context.update(
-        wizard_step=step, wizard_progress=services.wizard_progress(step),
+        wizard_step=step, wizard_progress=services.wizard_progress(step, record),
         consultation_start_at=record.consultation_start_at,
         next_step=steps[index + 1] if index + 1 < len(steps) else "",
         previous_step=steps[index - 1] if index else "",

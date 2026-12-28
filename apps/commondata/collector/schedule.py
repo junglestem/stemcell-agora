@@ -16,6 +16,7 @@ import math
 import threading
 from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
+from queue import SimpleQueue
 
 from django.db import OperationalError, connections, transaction
 from psycopg.types.json import Jsonb
@@ -25,10 +26,11 @@ from apps.commondata.collector import vault
 from apps.commondata.collector.errors import NotConfigured, PollError
 from apps.commondata.collector.health import clear_settled_retry, reconcile_integration_health
 from apps.commondata.collector.heartbeat import (
-    DEFAULT_BEAT, MAX_WORKERS, TOLERANCE, ask, effective_cadence, floor_due, nearest_beat, next_auto_due,
-    read_beat, snap_down, snap_up,
+    DEFAULT_BEAT, TOLERANCE, ask, effective_cadence, floor_due, nearest_beat, next_auto_due,
+    read_beat, read_max_threads, snap_down, snap_up,
 )
 from apps.commondata.collector.http import Http
+from apps.commondata.collector.pollers import DEFAULT_RUN_ORDER
 from apps.commondata.collector.pollers.qbo_auth import CLIENT_ENV, KEY_ENV
 from apps.commondata.collector.project import guard, guard_text, secret_values
 from apps.commondata.collector.stage import Outcome, Record, stage_records
@@ -216,6 +218,7 @@ def defer_missed_auto(connection, moment, only_keys=None):
               AND coalesce(s.partial_retries, 0) = 0
         """, (moment,))
         deadlines = cursor.fetchall()
+        max_threads = read_max_threads(cursor)
         running = running_integrations(cursor)
         missed = []
         for key, due in deadlines:
@@ -414,21 +417,20 @@ def cycle(connection, *, now, environ, registry, transport=None, sleep=None, pro
     """Poll every integration the keeper accepts. Returns whether any was selected.
 
     ``now`` is the ask. The wall clock is the guard and is not a second ask.
-    The poller's clock is the keeper's mark. Automatic rows that share a mark
-    are started together on it. The load can leave that mark's five-second
-    window. Those rows are then deferred to the next beat instead of being
-    started on the later read. Each entry binds its call, claims the integration,
-    and commits its keeper decision before doing the network read. Only an
-    entry that has left the window is deferred. A manual pin and a partial retry
-    start after the cohort, at their own mark. ``warmed`` is credentials already resolved for
-    this wake.
+    The keeper selects each mark's due integrations. Reads launch in order
+    as slots open. A row held for capacity keeps its mark, while an initial
+    launch still has to enter within the keeper's five-second window.
+    Each entry rechecks the row after preparation and records its own start
+    and finish. ``warmed`` is credentials already resolved for this wake.
     """
     # The ask is the moment the worker brought to this call. Reading the wall
     # clock here would let the load itself move the decision. The guard later
     # in the attempt is the clock that can refuse the call.
     ask_at = _as_utc(now)
     with connection.cursor() as cursor:
-        cursor.execute(LOAD + " ORDER BY i.integration_key")
+        cursor.execute(LOAD + """
+            ORDER BY i.run_order, array_position(%s::text[], i.integration_key), i.integration_key
+        """, (list(DEFAULT_RUN_ORDER),))
         rows = cursor.fetchall()
         beat = read_beat(cursor)
         running = running_integrations(cursor)
@@ -457,34 +459,16 @@ def cycle(connection, *, now, environ, registry, transport=None, sleep=None, pro
     gate = threading.Lock()
     for mark in order:
         members = groups[mark]
-        cohort = [row for row in members if _on_auto_mark(row, mark)]
-        rest = [row for row in members if row not in cohort]
-        rest.sort(key=lambda row: row["key"])
-        shared = len(cohort) >= 2
-        if shared:
-            try:
-                if _attempt_together(
-                    connection, cohort, now=mark, environ=environ, registry=registry,
-                    transport=transport, sleep=sleep, prober=prober, log=log, clock=clock,
-                    completed=completed, wall=wall, warmed=warmed, gate=gate,
-                ) == "missed":
-                    missed = True
-            except Exception as exc:
-                # Recording a failure can itself fail. The other rows and the heartbeat still run.
-                if log:
-                    log(f"collector cohort failed {type(exc).__name__}")
-        pending = rest if shared else cohort + rest
-        for row in pending:
-            try:
-                if _attempt(
-                    connection, row, now=mark, environ=environ, registry=registry,
-                    transport=transport, sleep=sleep, prober=prober, log=log, clock=clock,
-                    completed=completed, wall=wall, warmed=warmed, gate=gate,
-                ) == "missed":
-                    missed = True
-            except Exception as exc:
-                if log:
-                    log(f"collector {row['key']} failed {type(exc).__name__}")
+        try:
+            if _attempt_together(
+                connection, members, max_threads=max_threads, now=mark, environ=environ,
+                registry=registry, transport=transport, sleep=sleep, prober=prober,
+                log=log, clock=clock, completed=completed, wall=wall, warmed=warmed, gate=gate,
+            ) == "missed":
+                missed = True
+        except Exception as exc:
+            if log:
+                log(f"collector cohort failed {type(exc).__name__}")
     if missed:
         # Inside the window this would no-op. The wall clock has left it, so the
         # next boundary is the one stored.
@@ -561,87 +545,73 @@ def _secrets(credentials, runtime):
     return list(dict.fromkeys(values))
 
 
-def _attempt(connection, row, *, now, environ, registry, transport, sleep, prober, log, clock, completed, gate, wall=None, warmed=None, started=None):
-    ctx = _open_poll(
-        connection, row, now=now, environ=environ, registry=registry, transport=transport,
-        sleep=sleep, prober=prober, log=log, clock=clock, completed=completed, wall=wall,
-        warmed=warmed, started=started, gate=gate,
-    )
-    if ctx == "missed":
-        return "missed"
-    if ctx is None:
-        return None
-    result = _finish_entry(ctx)
-    return "missed" if result == "missed" else None
-
-
-def _attempt_together(connection, rows, **kwargs):
-    """Start every poll still on the cut and settle each as it finishes.
-
-    QuickBooks runs on the caller's thread. The other network reads overlap.
-    Websites spends its mark with them, then waits until those reads have
-    returned before it opens a socket. The handshake budget is the connect
-    timeout. Inside the burst the names probed first come back unknown at
-    that timeout, while the same connect from a quiet process answers.
-    """
+def _attempt_together(connection, rows, *, max_threads, **kwargs):
+    """Launch in order, replacing whichever occupied slot finishes first."""
     log = kwargs.get("log")
     wall = kwargs.get("wall")
     now = kwargs["now"]
-    prepared = []
-    missed_keys = []
-    results = {}
-    for row in sorted(rows, key=lambda row: row["key"] == "quickbooks"):
-        try:
-            ctx = _open_poll(connection, row, **kwargs)
-        except Exception as exc:
-            if log:
-                log(f"collector {row['key']} failed {type(exc).__name__}")
-            continue
-        if ctx == "missed":
-            missed_keys.append(row["key"])
-        elif ctx is not None:
-            prepared.append(ctx)
-    parallel = MAX_WORKERS - int(any(ctx["row"]["key"] == "quickbooks" for ctx in prepared))
+    occupied = 0
     threads = []
-    websites_thread = None
-    # Released after the other reads return, including when this mark has no websites row.
-    quiet = threading.Event()
+    finished = SimpleQueue()
+    results = {}
+    admitted_at = None
+
+    def read(ctx, launched):
+        released = False
+
+        def release_slot():
+            nonlocal released
+            if not released:
+                finished.put(None)
+                released = True
+
+        try:
+            results[ctx["row"]["key"]] = _finish_entry(ctx, launched, release_slot)
+        finally:
+            launched.set()
+            release_slot()
+
     try:
-        for ctx in prepared:
-            if ctx["row"]["key"] != "websites":
-                continue
-            ctx["after_burst"] = quiet
-            websites_thread = threading.Thread(
-                target=_stash_read, args=(ctx, results), name="collector-websites",
-            )
-            websites_thread.start()
-        for ctx in prepared:
-            key = ctx["row"]["key"]
-            if key in ("quickbooks", "websites"):
-                continue
-            if len(threads) == parallel:
-                threads.pop(0).join()
-            thread = threading.Thread(
-                target=_stash_read, args=(ctx, results), name=f"collector-{key}",
-            )
-            thread.start()
-            threads.append(thread)
-        for ctx in prepared:
-            if ctx["row"]["key"] == "quickbooks":
-                _stash_read(ctx, results)
+        for row in rows:
+            while not finished.empty():
+                finished.get()
+                occupied -= 1
+            if occupied == max_threads:
+                finished.get()
+                occupied -= 1
+            key = row["key"]
+            try:
+                ctx = _open_poll(connection, row, admitted_at=admitted_at, **kwargs)
+                if ctx == "missed":
+                    results[key] = ctx
+                elif ctx is not None:
+                    if len(rows) == 1:
+                        results[key] = _finish_entry(ctx)
+                        continue
+                    launched = threading.Event()
+                    thread = threading.Thread(target=read, args=(ctx, launched), name=f"collector-{key}")
+                    thread.start()
+                    threads.append(thread)
+                    occupied += 1
+                    # Don't let another entry claim the mark before this one.
+                    launched.wait()
+                    if admitted_at is None and occupied == max_threads and ctx.get("run_id") is not None:
+                        # The cap was reached on this cut. Later entries keep
+                        # their eligibility while waiting for capacity.
+                        admitted_at = ctx["started"]
+            except Exception as exc:
+                if log:
+                    log(f"collector {key} failed {type(exc).__name__}")
     finally:
         for thread in threads:
             thread.join()
-        quiet.set()
-        if websites_thread is not None:
-            websites_thread.join()
-    missed_keys.extend(key for key, result in results.items() if result == "missed")
+    missed_keys = {key for key, result in results.items() if result == "missed"}
     if missed_keys:
-        defer_missed_auto(connection, wall() if wall is not None else now, only_keys=set(missed_keys))
+        defer_missed_auto(connection, wall() if wall is not None else now, only_keys=missed_keys)
     return "missed" if missed_keys and "ran" not in results.values() else None
 
 
-def _finish_entry(ctx):
+def _finish_entry(ctx, launched=None, release_slot=None):
     """Spend the mark in a short transaction and settle under the per-key lock."""
     connection = ctx["connection"]
     key = ctx["row"]["key"]
@@ -663,13 +633,12 @@ def _finish_entry(ctx):
                     read = _run_entry(ctx, invoke)
                 else:
                     read = None
+            if launched is not None:
+                launched.set()
             if read is None:
-                # The mark is already spent. Waiting here keeps the gate free
-                # for the polls whose reads this one is staying behind.
-                burst = ctx.get("after_burst")
-                if burst is not None:
-                    burst.wait()
                 read = _run_entry(ctx, invoke)
+            if release_slot is not None:
+                release_slot()
             with ctx["gate"]:
                 _close_poll(ctx, *read)
             return "ran"
@@ -684,10 +653,6 @@ def _finish_entry(ctx):
                     _poll_lock(connection, key, release=True)
         finally:
             _return_dispatch_connection(connection, borrowed)
-
-
-def _stash_read(ctx, results):
-    results[ctx["row"]["key"]] = _finish_entry(ctx)
 
 
 def warm_boundary(connection, target, environ, warmed, wall=None):
@@ -751,7 +716,7 @@ def _insert_run(connection, key, started):
             return cursor.fetchone()[0]
 
 
-def _open_poll(connection, row, *, now, environ, registry, transport, sleep, prober, log, clock, completed, wall, gate, warmed=None, started=None):
+def _open_poll(connection, row, *, now, environ, registry, transport, sleep, prober, log, clock, completed, wall, gate, warmed=None, started=None, admitted_at=None):
     """Resolve credentials for one opened poll. ``None`` means it will not be called.
 
     ``"missed"`` means the boundary's second was left before preparation finished.
@@ -762,14 +727,14 @@ def _open_poll(connection, row, *, now, environ, registry, transport, sleep, pro
         ctx = _open_prepared(
             connection, row, now=now, environ=environ, registry=registry, transport=transport,
             sleep=sleep, prober=prober, log=log, clock=clock, completed=completed, wall=wall,
-            warmed=warmed, started=started,
+            warmed=warmed, started=started, admitted_at=admitted_at,
         )
     if isinstance(ctx, dict):
         ctx["gate"] = gate
     return ctx
 
 
-def _open_prepared(connection, row, *, now, environ, registry, transport, sleep, prober, log, clock, completed, wall, warmed=None, started=None):
+def _open_prepared(connection, row, *, now, environ, registry, transport, sleep, prober, log, clock, completed, wall, warmed=None, started=None, admitted_at=None):
     """Credential resolution and the early refuse. The connection gate is already held."""
     key = row["key"]
     try:
@@ -801,7 +766,7 @@ def _open_prepared(connection, row, *, now, environ, registry, transport, sleep,
             # The dispatch loop reloads and asks again before using a new answer.
             return None
         moment = _as_utc(wall()) if wall is not None else _as_utc(now)
-        yes, _, current_mark = _consult(current, moment)
+        yes, _, current_mark = _consult(current, admitted_at or moment)
         if not yes or current_mark != mark:
             if _on_auto_mark(current, mark) and moment > mark + timedelta(seconds=TOLERANCE):
                 _arm_refused(connection, row, moment)
@@ -846,7 +811,7 @@ def _open_prepared(connection, row, *, now, environ, registry, transport, sleep,
         "connection": _real_connection(connection), "row": row, "now": now, "started": started, "wall": wall, "log": log,
         "clock": clock, "completed": completed, "poller": poller,
         "credentials": credentials, "http": http, "timeout": timeout, "sleep": sleep,
-        "prober": prober, "caller_atomic": connection.in_atomic_block,
+        "prober": prober, "caller_atomic": connection.in_atomic_block, "admitted_at": admitted_at,
     }
     return ctx
 
@@ -942,8 +907,9 @@ def _claim_entry(ctx, mark):
             # The mark takes effect at the fire, before settlement chooses the
             # next deadline. A finish after the window cannot hide this fire.
             _record_schedule(cursor, [key], moment)
-            yes, _, current_mark = _consult(current, moment)
-            within_window = abs((moment - _as_utc(mark)).total_seconds()) <= TOLERANCE
+            keeper_time = ctx.get("admitted_at") or moment
+            yes, _, current_mark = _consult(current, keeper_time)
+            within_window = abs((keeper_time - _as_utc(mark)).total_seconds()) <= TOLERANCE
             if yes and current_mark == mark and within_window:
                 cursor.execute("UPDATE public.collector_run SET started_at = %s WHERE id = %s", (moment, run_id))
                 ctx["run_id"] = run_id

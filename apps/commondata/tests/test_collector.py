@@ -2111,7 +2111,7 @@ class CollectorTests(SimpleTestCase):
     def test_collector_checks_the_login_then_starts_huey(self):
         runtime = MagicMock()
         cursor = runtime.cursor.return_value.__enter__.return_value
-        cursor.fetchone.return_value = ("agora_collector", "agora_collector")
+        cursor.fetchone.side_effect = [("agora_collector", "agora_collector"), (16,)]
         cursor.fetchall.return_value = [("proxmox", False), ("plaid", False)]
         output = StringIO()
         with patch.dict(os.environ, {"AGORA_PROCESS_ROLE": "collector"}, clear=True), \
@@ -2125,14 +2125,13 @@ class CollectorTests(SimpleTestCase):
             call_command("run_collector", stdout=output)
         run_huey.assert_called_once_with("run_huey", workers=2, worker_type="thread")
         polled.assert_not_called()
-        self.assertEqual(cursor.execute.call_count, 2)
+        self.assertEqual(cursor.execute.call_count, 3)
         self.assertEqual(runtime.close.call_count, 1)
         self.assertEqual(output.getvalue().splitlines(), ["collector started with 2 disabled integrations"])
 
     def test_collector_sizes_thread_workers_to_the_enabled_count_and_cap(self):
         runtime = MagicMock()
         cursor = runtime.cursor.return_value.__enter__.return_value
-        cursor.fetchone.return_value = ("agora_collector", "agora_collector")
         with (
             patch.dict(os.environ, {"AGORA_PROCESS_ROLE": "collector"}),
             patch.dict(settings.DATABASES, {"agora_collector": {}}),
@@ -2140,8 +2139,9 @@ class CollectorTests(SimpleTestCase):
             patch.object(settings, "HUEY", {"name": "agora-collector"}, create=True),
             patch(f"{self.command}.call_command") as run_huey,
         ):
-            for enabled, workers in ((1, 2), (3, 3), (18, 16)):
+            for enabled, cap, workers in ((1, 16, 2), (3, 16, 3), (18, 16, 16), (18, 4, 4)):
                 with self.subTest(enabled=enabled):
+                    cursor.fetchone.side_effect = [("agora_collector", "agora_collector"), (cap,)]
                     cursor.fetchall.return_value = [(str(i), i < enabled) for i in range(20)]
                     run_huey.reset_mock()
                     call_command("run_collector", stdout=StringIO())

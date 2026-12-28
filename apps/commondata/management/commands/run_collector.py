@@ -5,7 +5,7 @@ from django.core.management import call_command
 from django.core.management.base import BaseCommand
 from django.db import connections
 
-from apps.commondata.collector.heartbeat import MAX_WORKERS
+from apps.commondata.collector.heartbeat import read_max_threads
 from apps.commondata.dbroles import require
 
 ALIAS = "agora_collector"
@@ -23,6 +23,7 @@ class Command(BaseCommand):
                 require(cursor.fetchone() == (ALIAS, ALIAS), f"{ALIAS} must authenticate as {ALIAS}")
                 cursor.execute("SELECT integration_key, enabled FROM public.collector_integration")
                 integrations = cursor.fetchall()
+                max_threads = read_max_threads(cursor)
         finally:
             connection.close()
         require(os.environ.get("AGORA_PROCESS_ROLE") == "collector", "Set AGORA_PROCESS_ROLE=collector to start the collector")
@@ -33,7 +34,7 @@ class Command(BaseCommand):
         else:
             self.log(f"collector started with {len(integrations)} disabled integrations")
         # Keep a planner available when one integration is still on the network.
-        call_command("run_huey", workers=max(2, min(enabled, MAX_WORKERS)), worker_type="thread")
+        call_command("run_huey", workers=max(2, min(enabled, max_threads)), worker_type="thread")
 
     def log(self, message):
         self.stdout.write(message)

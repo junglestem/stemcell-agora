@@ -11,7 +11,7 @@ from datetime import datetime, timedelta, timezone
 
 DEFAULT_BEAT = 300
 MAX_AUTO_SECONDS = 3600
-MAX_WORKERS = 16
+DEFAULT_MAX_THREADS = 16
 MAX_SECONDS = 24 * 3600
 
 
@@ -297,3 +297,10 @@ def read_beat(cursor):
     if beat > MAX_AUTO_SECONDS:
         return DEFAULT_BEAT
     return beat
+
+
+def read_max_threads(cursor):
+    """Read the deployment's per-mark slot cap beside the heartbeat."""
+    cursor.execute("SELECT max_threads FROM public.v_system_heartbeat")
+    row = cursor.fetchone()
+    return (row[0] if row else None) or DEFAULT_MAX_THREADS

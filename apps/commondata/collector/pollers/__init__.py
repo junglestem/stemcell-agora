@@ -34,3 +34,5 @@ REGISTRY = {
     "unifi_home": unifi_home,
     "websites": websites,
 }
+
+DEFAULT_RUN_ORDER = ("websites", *(key for key in REGISTRY if key != "websites"))

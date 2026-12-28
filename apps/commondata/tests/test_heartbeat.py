@@ -19,13 +19,13 @@ from apps.commondata.collector.heartbeat import (
     DEFAULT_BEAT, MAX_SECONDS, effective_cadence, migrated_cadence, nearest_beat, next_auto_due,
     require_seconds, snap_up,
 )
-from apps.commondata.collector.pollers import github, godaddy, porkbun, proxmox
+from apps.commondata.collector.pollers import DEFAULT_RUN_ORDER, github, godaddy, porkbun, proxmox
 from apps.commondata.collector.schedule import cycle
 from apps.commondata.collector.stage import Outcome, Record
 from apps.commondata.dbroles import (
     CADENCE_UPDATES, DEADLINE_UPDATES, SCHEMA_ROLES, expected_grants, relation_grants, table_key,
 )
-from apps.commondata.partner_integrations import change_partner, set_system_beat
+from apps.commondata.partner_integrations import change_partner, set_max_threads, set_run_order, set_system_beat
 from apps.commondata.tests.test_collector_pollers import run
 from apps.tenancy import services as tenancy
 from apps.tenancy.setting_seeds import SYSTEM_HEARTBEAT_V1
@@ -775,51 +775,106 @@ class HeartbeatSchedulerTests(TestCase):
             self.assertGreaterEqual(finished, started)
             self.assertEqual(self._due(key)[0], nxt)
 
-    def test_websites_opens_after_the_other_poll_on_the_mark_has_returned(self):
-        """The websites read waits out the shared-mark burst. Its mark is still that cut."""
-        wake = datetime(2026, 12, 21, 12, 4, 50, tzinfo=timezone.utc)
+    def test_websites_settles_while_a_slow_read_on_the_same_mark_is_active(self):
         cut = datetime(2026, 12, 21, 12, 5, tzinfo=timezone.utc)
-        self._enable(("github", "websites"))
-        with connection.cursor() as cursor:
-            cursor.execute(
-                "INSERT INTO collector_state (integration_key, due_at) VALUES ('github', %s), ('websites', %s)",
-                (cut, cut),
-            )
-        clock = ElapsedClock(wake, source=lambda: 0.0)
-        order = []
-
-        def github_poll(credentials, settings, **kwargs):
-            order.append("github-enter")
-            time.sleep(0.3)
-            order.append("github-leave")
-            observed = kwargs["now"] + timedelta(microseconds=1)
-            scope = {"account": "junglestem"}
-            return Outcome([
-                Record(dataset, "item", {"name": "item"}, observed_at=observed, scope=scope)
-                for dataset in github.DATASETS
-            ])
+        self._enable(("github", "websites", "proxmox"))
+        set_max_threads(actor=self.world.olive, tenant=self.world.acme, value="2")
+        clock = ElapsedClock(cut, source=lambda: 0.0)
+        launched = []
+        github_started = threading.Event()
+        next_started = threading.Event()
+        checks = []
 
         def websites_poll(credentials, settings, **kwargs):
-            self.assertIn("github-leave", order)
-            order.append("websites-enter")
-            self.assertEqual(kwargs["now"], cut)
-            observed = kwargs["now"] + timedelta(microseconds=2)
+            launched.append("websites")
+            checks.append(github_started.wait(5))
+            # Hold both slots until the next beat, then release just this one.
+            clock.advance(301)
             return Outcome([
-                Record(dataset, "junglestem-com", {"state": "up", "latency_ms": 180, "detail": "status 200"}, observed_at=observed, snapshot=True)
+                Record(dataset, "junglestem-com", {"state": "up", "latency_ms": 180, "detail": "status 200"},
+                       observed_at=cut, snapshot=True)
                 for dataset in ("dns", "tls", "http", "app", "verdict")
             ])
 
+        def github_poll(credentials, settings, **kwargs):
+            launched.append("github")
+            github_started.set()
+            checks.append(next_started.wait(5))
+            return Outcome([])
+
+        def proxmox_poll(credentials, settings, **kwargs):
+            launched.append("proxmox")
+            checks.append(kwargs["now"] == cut)
+            next_started.set()
+            return Outcome([])
+
         dispatch_due(
-            connection, now=wake, environ={}, wall=clock, pause=lambda seconds: None,
+            connection, now=cut, environ={}, wall=clock, pause=lambda seconds: None,
             registry={
                 "github": SimpleNamespace(poll=github_poll),
+                "proxmox": SimpleNamespace(poll=proxmox_poll),
                 "websites": SimpleNamespace(poll=websites_poll),
             },
         )
-        self.assertEqual(order, ["github-enter", "github-leave", "websites-enter"])
-        started, finished = self._run("websites")
-        self.assertLessEqual(abs((started - cut).total_seconds()), 5)
-        self.assertGreaterEqual(finished, started)
+        self.assertEqual(launched, ["websites", "github", "proxmox"])
+        self.assertEqual(checks, [True, True, True])
+        start, finish = self._run("websites")
+        self.assertEqual(start, cut)
+        self.assertGreaterEqual(self._run("proxmox")[0], cut + timedelta(seconds=301))
+        self.assertLessEqual(finish, self._run("github")[1])
+
+    def test_single_slot_runs_the_custom_order_serially(self):
+        cut = datetime(2026, 12, 21, 12, 5, tzinfo=timezone.utc)
+        self._enable(("github", "websites", "proxmox"))
+        set_max_threads(actor=self.world.olive, tenant=self.world.acme, value="1")
+        order = ["proxmox", "github", "websites"]
+        remaining = [key for key in DEFAULT_RUN_ORDER if key not in order]
+        set_run_order(actor=self.world.olive, tenant=self.world.acme, keys=order + remaining)
+        clock = ElapsedClock(cut, source=lambda: 0.0)
+        calls = []
+
+        def poll(key):
+            def read(credentials, settings, **kwargs):
+                calls.append((key, "start"))
+                clock.advance(301)
+                calls.append((key, "finish"))
+                return Outcome([])
+            return read
+
+        dispatch_due(
+            connection, now=cut, environ={}, wall=clock, pause=lambda seconds: None,
+            registry={key: SimpleNamespace(poll=poll(key)) for key in order},
+        )
+        self.assertEqual(calls, [(key, step) for key in order for step in ("start", "finish")])
+
+    def test_a_later_slot_can_free_before_the_first_read_returns(self):
+        cut = datetime(2026, 12, 21, 12, 5, tzinfo=timezone.utc)
+        self._enable(("github", "proxmox", "websites"))
+        set_max_threads(actor=self.world.olive, tenant=self.world.acme, value="2")
+        clock = ElapsedClock(cut, source=lambda: 0.0)
+        last_started = threading.Event()
+        overlap = []
+
+        def slow(credentials, settings, **kwargs):
+            overlap.append(last_started.wait(5))
+            return Outcome([])
+
+        def fast(credentials, settings, **kwargs):
+            return Outcome([])
+
+        def last(credentials, settings, **kwargs):
+            last_started.set()
+            return Outcome([])
+
+        dispatch_due(
+            connection, now=cut, environ={}, wall=clock, pause=lambda seconds: None,
+            registry={
+                "websites": SimpleNamespace(poll=slow),
+                "github": SimpleNamespace(poll=fast),
+                "proxmox": SimpleNamespace(poll=last),
+            },
+        )
+        self.assertEqual(overlap, [True])
 
     def test_an_end_of_wake_boundary_survives_a_late_wakeup(self):
         """The beat on the wake's last instant is taken when sleep returns a little late.

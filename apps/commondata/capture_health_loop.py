@@ -9,13 +9,11 @@ from pathlib import Path
 
 from django.db import connections, transaction
 
-from apps.commondata.capture_health import refresh_capture_stats
+from apps.commondata.capture_health import REFRESH_LOCK, refresh_capture_stats
 from apps.commondata.collector.heartbeat import read_beat
 from apps.core.services import utcnow
 
 logger = logging.getLogger(__name__)
-# Independent of the collector housekeeping lock, which can be starved by polls.
-REFRESH_LOCK = 0x4361707475726553
 RECHECK_SECONDS = 5
 
 
@@ -38,11 +36,10 @@ def refresh_if_due(connection):
         now = utcnow()
         if not missing and (now - measured_at).total_seconds() < beat:
             return False
-        # The full history scan can outlast agora_app's 30s role default.
-        # This transaction belongs to the background worker and ends after the upsert.
+        # Keep the background worker's budget for database contention and for
+        # recent writes whose heap pages are not yet marked all-visible.
         cursor.execute("SET LOCAL statement_timeout = '5min'")
-        refresh_capture_stats(connection, now)
-        return True
+        return refresh_capture_stats(connection, now)
 
 
 def _loop(alias):

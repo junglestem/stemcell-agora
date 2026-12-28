@@ -245,34 +245,6 @@ def snapshot_span_sql():
     """
 
 
-def stored_observation_counts_sql():
-    """Snapshots and Ditto markers retention kept. Every one of them counts."""
-    kept = _retained()
-    return f"""
-        SELECT endpoint.integration_key,
-               count(*) FILTER (WHERE fact.marker = '') AS full_writes,
-               count(*) FILTER (WHERE fact.marker = 'ditto') AS stored_dittos
-        FROM public.facts_fact AS fact
-        JOIN public.facts_endpoint AS endpoint ON endpoint.id = fact.endpoint_id
-        WHERE {kept}
-        GROUP BY endpoint.integration_key
-    """
-
-
-def standoff_credit_counts_sql():
-    """Standoff credits the retained snapshots still reach."""
-    opened = snapshot_span_sql()
-    return f"""
-        SELECT opened.integration_key,
-               coalesce(sum(credit.credits), 0) AS skipped_full_writes
-        FROM ({opened}) AS opened
-        JOIN public.collector_compression_credit AS credit
-          ON credit.endpoint_id = opened.endpoint_id
-         AND credit.effective_at >= opened.opened_at
-        GROUP BY opened.integration_key
-    """
-
-
 def retain_compression_window(cursor, key):
     """Drop standoff credits a retained snapshot no longer reaches.
 

@@ -84,10 +84,7 @@ def ask(request):
             )
             if digest:
                 stored = query_snapshot.find(scope.owner_sub, digest)
-        query_history.record(
-            scope, keys if template else selected, question,
-            fingerprint=digest if stored is not None else None, snapshot=stored,
-        )
+        query_history.record(scope, keys if template else selected, question)
         if not has_source and not template:
             return JsonResponse({"error": "Choose a data source to ask about."}, status=400)
         binding = body.get("steer")
@@ -97,19 +94,17 @@ def ask(request):
                 return changed
         # On a hit the token and the board identity stay the stored artifact, including
         # the key order it was compiled with, rather than the order of this request.
-        replayed = None
-        if stored is not None:
-            generated = query_snapshot.execute(stored, scope)
-            query_snapshot.keep(scope, selected, question, digest, stored)
-            replayed = stored
-        else:
+        generated = query_snapshot.execute(stored, scope) if stored is not None else None
+        if generated is None or not query_snapshot.has_rows(generated):
+            stored = None
             generated = integrations.generate(
                 question, keys, scope, policy=smart_board.generation_policy(request.user),
                 correction=amendment, previous=previous, template=template, explicit=explicit,
             )
-            # No queries means there is no compiled structure to replay.
-            if plain and digest and generated.ok and generated.queries:
-                replayed = query_snapshot.spec_of(keys, generated)
+        replayed = None
+        if digest and generated.ok and generated.queries:
+            replayed = stored if stored is not None else query_snapshot.spec_of(keys, generated)
+            if query_snapshot.has_rows(generated):
                 query_snapshot.keep(scope, selected, question, digest, replayed)
         payload = integrations.payload(generated, scope)
         if generated.ok and scope.owner_sub:

@@ -182,7 +182,7 @@ def _row_counts(datasets):
 
 def _staging(health):
     """Connected is the capture-health verdict: every expected dataset is present and fresh."""
-    badge = next((item for item in health["badges"] if item["slug"] == "api"), None)
+    badge = health["dataset_status"]
     status = badge["value"] if badge else "unmeasured"
     latest = health["latest_capture_at"]
     issues = list(health["dataset_issues"])

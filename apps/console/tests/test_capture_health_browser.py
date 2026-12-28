@@ -73,9 +73,9 @@ class CaptureHealthBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
                 for dataset in github.DATASETS
             ], now)
             cursor.execute("""
-                INSERT INTO collector_state (integration_key, consecutive_failures)
-                VALUES ('github', 0)
-            """)
+                INSERT INTO collector_state (integration_key, last_success_at)
+                VALUES ('github', %s)
+            """, [now])
         refresh_capture_stats(connection, now)
         note_staged_read("github", 12)
         with connection.cursor() as cursor:
@@ -742,7 +742,7 @@ class CaptureHealthBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
             page.locator("#github").screenshot(path="/tmp/model-indicator-github-light.png")
             page.locator("#github").get_by_role("link", name="GitHub").click()
             expect(page.locator("dialog.shell-detail")).to_be_visible()
-            expect(page.locator('#shell-detail [aria-label="API | Broken | Claude Sonnet 4.6"]')).to_be_visible()
+            expect(page.locator('#shell-detail [aria-label="API | — | Claude Sonnet 4.6"]')).to_be_visible()
             check("#shell-detail .lv-badge-model", (232, 234, 246))
             page.locator("#shell-detail #partner-api-badge").screenshot(path="/tmp/model-indicator-detail-light.png")
 

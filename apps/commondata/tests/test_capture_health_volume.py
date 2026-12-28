@@ -140,7 +140,7 @@ class ExchangeRateHealthVolumeTests(TestCase):
         self.assertNotIn("exchangerate (stale)", row["dataset_issues"])
         self.assertFalse(any(issue.startswith("exchangerate (failed, never staged") for issue in row["dataset_issues"]))
         self.assertIn("customer (never staged)", row["dataset_issues"])
-        api = next(badge for badge in row["badges"] if badge["slug"] == "api")
+        api = row["dataset_status"]
         self.assertEqual(api["value"], "Partial")
 
         sql, params = next(

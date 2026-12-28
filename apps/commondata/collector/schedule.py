@@ -12,11 +12,13 @@ in its configured intake scope.
 """
 import inspect
 import json
+import logging
 import math
 import threading
 from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
 from queue import Empty, SimpleQueue
+from time import monotonic
 
 from django.db import OperationalError, connections, transaction
 from psycopg.types.json import Jsonb
@@ -34,6 +36,8 @@ from apps.commondata.collector.pollers import DEFAULT_RUN_ORDER
 from apps.commondata.collector.pollers.qbo_auth import CLIENT_ENV, KEY_ENV
 from apps.commondata.collector.project import guard, guard_text, secret_values
 from apps.commondata.collector.stage import Outcome, Record, stage_records
+
+LOGGER = logging.getLogger("collector")
 
 # Planning and deadline writes use short transactions. The row lock protects
 # schedule changes, while a per-integration session lock protects the read and
@@ -426,10 +430,10 @@ def housekeep(connection, now, log=None):
             with connection.cursor() as cursor:
                 running = running_integrations(cursor)
             reconcile_integration_health(connection, now, running=running)
-        except Exception as exc:
+        except Exception:
             if not log:
                 raise
-            log(f"collector health events failed {type(exc).__name__}")
+            LOGGER.exception("collector health events failed")
     finally:
         with connection.cursor() as cursor:
             cursor.execute("SELECT pg_advisory_unlock(%s)", (HOUSEKEEP_LOCK,))
@@ -1072,6 +1076,9 @@ def _close_poll(ctx, outcome, exc, finished):
     completed = ctx["completed"]
     wall = ctx.get("wall")
     run_id = ctx["run_id"]
+    settle_started = monotonic()
+    if log:
+        log(f"collector {key} run={run_id} read_seconds={(finished - ctx['started']).total_seconds():.3f}")
     if isinstance(exc, NotConfigured):
         _finish(connection, row, run_id, now, completed=completed, finished=finished, wall=wall,
                 outcome="skipped", error_class=None,
@@ -1182,6 +1189,12 @@ def _close_poll(ctx, outcome, exc, finished):
         return
     if log:
         log(f"collector {key} {'failed ' + error_class if failed and error_class else 'failed' if failed else 'settled'}")
+        log(
+            f"collector {key} run={run_id} settlement_seconds={monotonic() - settle_started:.3f} "
+            f"records={len(outcome.records)} staged={staged} "
+            f"partial={bool(getattr(outcome, 'partial', False))} "
+            f"resume_after={getattr(outcome, 'resume_after', None)}"
+        )
 
 
 def _fail(connection, row, run_id, now, exc, log, *, completed=None, finished=None, wall=None):

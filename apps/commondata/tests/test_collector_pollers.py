@@ -1046,7 +1046,8 @@ class QuickBooksTests(SimpleTestCase):
         self.assertNotIn("customer", outcome.complete_datasets)
         self.assertNotIn("invoice", outcome.complete_datasets)
         self.assertEqual(outcome.present_sources, {})
-        self.assertEqual(outcome.cursor, {"index": 0, "start": 1})
+        self.assertEqual(outcome.cursor, {"index": 0, "start": 1, "sweep_grace": True})
+        self.assertTrue(quickbooks.continuation_covers_aged_datasets(outcome.cursor))
         self.assertFalse(outcome.failed)
 
     def test_an_over_page_catalog_finishes_the_entity(self):
@@ -1198,6 +1199,36 @@ class QuickBooksTests(SimpleTestCase):
             },
         })
 
+    def test_the_wall_clock_budget_yields_and_the_next_poll_continues(self):
+        calls = []
+
+        def handler(method, url, kwargs):
+            query = kwargs["params"].get("query")
+            entity = qbo_query_entity(query)
+            calls.append(entity)
+            return 200, {"QueryResponse": {entity: [{"Id": entity}]}}, None
+
+        with patch.object(quickbooks, "CYCLE_SECONDS", 0):
+            first, paused = self._poll(handler)
+        self.assertEqual(calls, ["RecurringTransaction"])
+        self.assertEqual(paused, [])
+        self.assertTrue(first.partial)
+        self.assertIsNone(first.resume_after)
+        self.assertTrue(quickbooks.continuation_covers_aged_datasets(first.cursor))
+        self.assertFalse(quickbooks.continuation_covers_aged_datasets({"index": 0, "start": 1}))
+        self.assertFalse(quickbooks.continuation_covers_aged_datasets(None))
+        self.assertEqual(first.complete_datasets, frozenset())
+        self.assertEqual(first.cursor, {"index": 1, "start": 1, "sweep": {}})
+        with patch.object(quickbooks, "CYCLE_SECONDS", 0):
+            second, paused = self._poll(handler, cursor=first.cursor)
+        self.assertEqual(calls, ["RecurringTransaction", "Customer"])
+        self.assertEqual(paused, [])
+        self.assertTrue(second.partial)
+        self.assertIsNone(second.resume_after)
+        self.assertEqual(second.cursor, {
+            "index": 2, "start": 1, "sweep": {"customer": ["Customer"]},
+        })
+
     def test_a_refused_type_keeps_the_other_datasets(self):
         def handler(method, url, kwargs):
             query = kwargs["params"].get("query")
@@ -1285,7 +1316,9 @@ class QuickBooksTests(SimpleTestCase):
         self.assertNotIn("customer", first.cursor["sweep"])
         second, _paused = self._poll(handler, cursor=first.cursor)
         self.assertFalse(second.partial)
-        self.assertEqual(second.cursor, {"index": 0, "start": 1})
+        self.assertEqual(second.cursor, {"index": 0, "start": 1, "sweep_grace": True})
+        self.assertTrue(quickbooks.continuation_covers_aged_datasets(first.cursor))
+        self.assertTrue(quickbooks.continuation_covers_aged_datasets(second.cursor))
         self.assertNotIn("class", second.complete_datasets)
         self.assertIn("customer", second.complete_datasets)
         self.assertNotIn("invoice", second.complete_datasets)
@@ -1669,7 +1702,7 @@ class QuickBooksTests(SimpleTestCase):
         ))
         self.assertFalse(outcome.failed)
         self.assertFalse(outcome.partial)
-        self.assertEqual(outcome.cursor, {"index": 0, "start": 1})
+        self.assertEqual(outcome.cursor, {"index": 0, "start": 1, "sweep_grace": True})
         self.assertIn("customer", outcome.complete_datasets)
         rates = [record for record in outcome.records if record.dataset == "exchangerate"]
         self.assertEqual(

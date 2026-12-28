@@ -65,13 +65,16 @@ def clear_event(event: NotificationEvent, *, at=None) -> NotificationEvent:
         raise ValueError("only an issue-type event is cleared")
     if event.cleared_at is None:
         event.cleared_at = at or timezone.now()
-        event.save(update_fields=["cleared_at"])
+        # The row's own connection. An implicit save asks the router, and the collector
+        # process's routed alias is the inert default, which raises ImproperlyConfigured.
+        alias = event._state.db or _writable_alias()
+        event.save(using=alias, update_fields=["cleared_at"])
         # Ids only. Loading the tenant or the node would read tables the collector login cannot see.
         tenant = SimpleNamespace(pk=event.tenant_id)
         node = SimpleNamespace(pk=event.node_id, tenant_id=event.tenant_id)
         logs.record(tenant, logs.LogEntry.NOTIFICATION, f"Cleared: {event.get_event_type_display()}: {event.title}", node=node,
                     subject=event.subtitle, at=event.cleared_at, detail={"event": event.pk, "type": event.event_type, "cleared": True},
-                    using=event._state.db or None)
+                    using=alias)
     return event
 
 
@@ -110,7 +113,7 @@ def sync_integration_status(tenant_id, node_id, integration_key, integration_nam
         )
     if list(kept.detail_lines) != lines:
         kept.detail_lines = lines
-        kept.save(update_fields=["detail_lines"])
+        kept.save(using=alias, update_fields=["detail_lines"])
     return kept
 
 

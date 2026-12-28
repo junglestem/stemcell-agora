@@ -1,9 +1,9 @@
 """Client intake records.
 
 The integration list is `apps.moab.services.intake_catalog` (a projection of
-`apps.moab.integrations.catalog`). The five department choices are
-`apps.access.services.BUILTIN_DEPARTMENTS`. Nothing here enables a collector
-or stores a credential.
+`apps.moab.integrations.catalog`), read when that step renders. The department
+list is a snapshot of `apps.access.services.canonical_departments`, copied once
+when the record is created. Nothing here enables a collector or stores a credential.
 """
 from __future__ import annotations
 
@@ -25,7 +25,7 @@ from django.templatetags.static import static
 from django.utils import timezone
 from django.utils.dateparse import parse_datetime
 
-from apps.access.services import BUILTIN_DEPARTMENTS
+from apps.access.services import canonical_departments
 from apps.core.services import MAX_BYTES as LOGO_MAX_BYTES
 from apps.core.services import LogoImageError, analyze_plate
 from apps.moab.services import (
@@ -128,6 +128,16 @@ def get_record(record_id) -> ClientRecord | None:
     return ClientRecord.objects.filter(pk=record_id).first()
 
 
+def _department_snapshot() -> list[dict]:
+    """Copy the canonical registry. Later edits to that registry do not touch this list."""
+    return [{"code": code, "name": name} for code, name in canonical_departments()]
+
+
+def _insert_record(**fields) -> ClientRecord:
+    """Every door inserts here, so the department snapshot is taken on one path."""
+    return ClientRecord.objects.create(department_snapshot=_department_snapshot(), **fields)
+
+
 def create_self_serve(start_key: str) -> tuple[ClientRecord, bool]:
     if not re.fullmatch(r"[A-Za-z0-9_-]{16,64}", start_key or ""):
         raise IntakeError("Start the form again.", 400)
@@ -138,7 +148,7 @@ def create_self_serve(start_key: str) -> tuple[ClientRecord, bool]:
         token = secrets.token_urlsafe(32)
         try:
             with transaction.atomic(using=settings.AGORA_DB_ALIAS):
-                return ClientRecord.objects.create(
+                return _insert_record(
                     source=ClientRecord.SELF_SERVE, start_key=start_key, token=token,
                 ), True
         except IntegrityError:
@@ -156,7 +166,7 @@ def create_owner() -> ClientRecord:
         token = secrets.token_urlsafe(32)
         try:
             with transaction.atomic(using=settings.AGORA_DB_ALIAS):
-                return ClientRecord.objects.create(source=ClientRecord.OWNER, token=token)
+                return _insert_record(source=ClientRecord.OWNER, token=token)
         except IntegrityError:
             if ClientRecord.objects.filter(token=token).exists():
                 continue
@@ -181,7 +191,7 @@ def create_julia(*, call_id: str, email: str, name: str = "", organization: str 
         token = secrets.token_urlsafe(32)
         try:
             with transaction.atomic(using=settings.AGORA_DB_ALIAS):
-                record = ClientRecord.objects.create(
+                record = _insert_record(
                     organization_name=organization, contact_name=name, contact_email=email,
                     contact_phone=phone,
                     source=ClientRecord.JULIA, vapi_call_id=call_id, token=token,
@@ -291,7 +301,7 @@ def add_item(record_id, data, revision, mutation_id) -> tuple[ClientRecord, str]
             if not name:
                 raise IntakeError("Enter a department name.", 400)
             code = _code(name)
-            if code in dict(BUILTIN_DEPARTMENTS) or record.departments.filter(code=code).exists():
+            if code in _offered(record) or record.departments.filter(code=code).exists():
                 raise IntakeError("That department is already on the form.", 400)
             if record.departments.filter(builtin=False).count() >= MAX_CUSTOM_DEPARTMENTS:
                 raise IntakeError("That is too many departments.", 400)
@@ -607,12 +617,8 @@ def screen(record: ClientRecord, posted=None) -> dict:
             for item in catalog
         ],
         "builtins": [
-            {
-                "code": code,
-                "name": "Client Service" if code == "customer_service" else name,
-                "checked": code in checked_codes,
-            }
-            for code, name in BUILTIN_DEPARTMENTS
+            {"code": code, "name": name, "checked": code in checked_codes}
+            for code, name in _snapshot_pairs(record)
         ],
         "custom_departments": [
             {"id": str(row.id), "name": row.name}
@@ -820,19 +826,38 @@ def _set_registry(record, key, checked, catalog) -> bool:
     return False
 
 
+def _snapshot_pairs(record) -> list[tuple[str, str]]:
+    """Offered departments in stored order. Skips a malformed entry. Does not read the registry."""
+    pairs = []
+    seen = set()
+    for item in record.department_snapshot or []:
+        if not isinstance(item, dict):
+            continue
+        code, name = item.get("code"), item.get("name")
+        if not isinstance(code, str) or not isinstance(name, str) or not code or code in seen:
+            continue
+        pairs.append((code, name))
+        seen.add(code)
+    return pairs
+
+
+def _offered(record) -> dict[str, str]:
+    return dict(_snapshot_pairs(record))
+
+
 def _sync_departments(record, codes, override) -> bool:
-    builtins = dict(BUILTIN_DEPARTMENTS)
+    offered = _offered(record)
     if codes is None:
         if override is None:
             return False
-        return _set_department(record, override[1], override[2], builtins)
+        return _set_department(record, override[1], override[2], offered)
     if override is not None:
         if override[2]:
             codes.add(override[1])
         else:
             codes.discard(override[1])
     for code in codes:
-        if code not in builtins:
+        if code not in offered:
             raise IntakeError("Choose a department from the list.", 400)
     existing = {row.code: row for row in record.departments.all() if row.builtin}
     changed = False
@@ -843,19 +868,19 @@ def _sync_departments(record, codes, override) -> bool:
     for code in codes:
         if code not in existing:
             DepartmentChoice.objects.create(
-                record=record, code=code, name=builtins[code], builtin=True, position=_next_department(record),
+                record=record, code=code, name=offered[code], builtin=True, position=_next_department(record),
             )
             changed = True
     return changed
 
 
-def _set_department(record, code, checked, builtins) -> bool:
-    if code not in builtins:
+def _set_department(record, code, checked, offered) -> bool:
+    if code not in offered:
         raise IntakeError("Choose a department from the list.", 400)
     existing = record.departments.filter(code=code).first()
     if checked and existing is None:
         DepartmentChoice.objects.create(
-            record=record, code=code, name=builtins[code], builtin=True, position=_next_department(record),
+            record=record, code=code, name=offered[code], builtin=True, position=_next_department(record),
         )
         return True
     if not checked and existing is not None and existing.builtin:

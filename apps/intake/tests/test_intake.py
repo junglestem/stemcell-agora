@@ -115,7 +115,10 @@ class IntakeCompositionTests(SimpleTestCase):
         self.assertEqual(resolved, (Path("apps/core/static/core/img") / "junglestem-logo-light.png").resolve())
 
     def test_builtin_departments_match_the_seed_sql(self):
+        from apps.access.services import canonical_departments
+
         sql = Path("apps/commondata/migrations/0013_partner_integrations.py").read_text()
+        self.assertIs(canonical_departments(), BUILTIN_DEPARTMENTS)
         self.assertEqual(len(BUILTIN_DEPARTMENTS), 5)
         for code, name in BUILTIN_DEPARTMENTS:
             self.assertIn(f"'{code}', '{name}'", sql)
@@ -1354,6 +1357,116 @@ class IntakeHttpTests(TestCase):
             self.assertNotIn(b"is-upcoming", rendered)
             self.assertNotIn(b"is-current", rendered)
 
+    def _department_values(self, content):
+        return html.fromstring(content).xpath(
+            '//fieldset[@id="intake-departments"]//input[@name="department"]/@value',
+        )
+
+    def test_every_door_copies_the_canonical_department_registry(self):
+        from apps.intake.services import create_julia, create_owner, create_self_serve
+
+        expected = [{"code": code, "name": name} for code, name in BUILTIN_DEPARTMENTS]
+        started, created = create_self_serve(secrets.token_urlsafe(24))
+        self.assertTrue(created)
+        owned = create_owner()
+        julia, created = create_julia(call_id="snap-call", email="ada@example.com", name="Ada")
+        self.assertTrue(created)
+        self.assertEqual(julia.contact_email, "ada@example.com")
+        for record in (started, owned, julia):
+            self.assertEqual(record.department_snapshot, expected)
+
+    def test_an_existing_record_keeps_its_snapshot_when_the_registry_changes(self):
+        record, _key = self.start()
+        original = [{"code": code, "name": name} for code, name in BUILTIN_DEPARTMENTS]
+        self.assertEqual(record.department_snapshot, original)
+        path = f"/client-intake/r/{record.token}/?step=departments"
+        changed = (
+            ("customer_service", "Client Care"),
+            ("legal", "Legal"),
+            ("finance", "Finance"),
+            ("operations", "Operations"),
+            ("human_resources", "Human Resources"),
+            ("sales_marketing", "Sales & Marketing"),
+        )
+        with patch("apps.access.services.BUILTIN_DEPARTMENTS", changed):
+            page = self.client.get(path)
+            self.assertEqual(self._department_values(page.content), [item["code"] for item in original])
+            self.assertContains(page, "Customer Service")
+            self.assertNotContains(page, "Client Care")
+            self.assertNotContains(page, "Legal")
+            rejected = self.hx(record, "field", self.snapshot(
+                record, field="department", department_code="legal", checked="1",
+            ), "intake-departments")
+            self.assertContains(rejected, "Choose a department from the list.", status_code=400)
+            self.assertFalse(record.departments.filter(code="legal").exists())
+            fresh, _fresh_key = self.start()
+        fresh_page = self.client.get(f"/client-intake/r/{fresh.token}/?step=departments")
+        self.assertEqual(fresh.department_snapshot, [{"code": code, "name": name} for code, name in changed])
+        self.assertEqual(self._department_values(fresh_page.content), [code for code, _name in changed])
+        self.assertContains(fresh_page, "Client Care")
+        self.assertContains(fresh_page, "Legal")
+        self.assertNotContains(fresh_page, "Customer Service")
+        record.refresh_from_db()
+        self.assertEqual(record.department_snapshot, original)
+
+    def test_a_department_selection_stores_the_snapshot_domain_key(self):
+        record, _key = self.start()
+        saved = self.hx(record, "field", self.snapshot(
+            record, field="department", department_code="customer_service", checked="1",
+        ), "intake-departments")
+        self.assertEqual(saved.status_code, 200)
+        record.refresh_from_db()
+        row = record.departments.get(builtin=True)
+        self.assertEqual(row.code, "customer_service")
+        self.assertEqual(row.name, "Customer Service")
+        self.assertEqual(dict(BUILTIN_DEPARTMENTS)[row.code], "Customer Service")
+        packet = self.owner.get(f"/console/client-intakes/{record.id}/export/").json()
+        self.assertIn(
+            {"code": "customer_service", "name": "Customer Service", "builtin": True},
+            packet["sections"]["analytics"]["departments"],
+        )
+        renamed = (
+            ("sales_marketing", "Sales & Marketing"),
+            ("customer_service", "Client Care"),
+            ("finance", "Finance"),
+            ("operations", "Operations"),
+            ("human_resources", "Human Resources"),
+        )
+        with patch("apps.access.services.BUILTIN_DEPARTMENTS", renamed):
+            page = self.client.get(f"/client-intake/r/{record.token}/?step=departments")
+            self.assertContains(page, "Customer Service")
+            self.assertNotContains(page, "Client Care")
+            [box] = html.fromstring(page.content).xpath(
+                '//input[@name="department" and @value="customer_service"]',
+            )
+            self.assertIsNotNone(box.get("checked"))
+            again = self.owner.get(f"/console/client-intakes/{record.id}/export/").json()
+        self.assertIn(
+            {"code": "customer_service", "name": "Customer Service", "builtin": True},
+            again["sections"]["analytics"]["departments"],
+        )
+
+    def test_the_snapshot_migration_seeds_existing_records_from_the_registry(self):
+        from importlib import import_module
+
+        from django.apps import apps as django_apps
+
+        migration = import_module("apps.intake.migrations.0006_clientrecord_department_snapshot")
+        bare = ClientRecord.objects.create(source=ClientRecord.OWNER, token="c" * 43)
+        bare.departments.create(code="customer_service", name="Customer Service", builtin=True, position=0)
+
+        class editor:
+            class connection:
+                alias = settings.AGORA_DB_ALIAS
+
+        migration.seed_department_snapshots(django_apps, editor)
+        bare.refresh_from_db()
+        self.assertEqual(
+            bare.department_snapshot,
+            [{"code": code, "name": name} for code, name in BUILTIN_DEPARTMENTS],
+        )
+        self.assertTrue(bare.departments.filter(code="customer_service", builtin=True).exists())
+
     def test_autosave_refreshes_the_progress_bar_without_navigation(self):
         record, _key = self.start()
         path = f"/client-intake/r/{record.token}/"
@@ -1394,10 +1507,11 @@ class IntakeHttpTests(TestCase):
         self.assertEqual((value, maximum), ("0", "6"))
         self.assertContains(untouched, "STEP 2 OF 6")
         [box] = html.fromstring(untouched.content).xpath(
-            '(//fieldset[@id="intake-departments"]//input[@name="department"])[1]',
+            '//fieldset[@id="intake-departments"]//input[@name="department" and @value="customer_service"]',
         )
         self.assertIsNone(box.get("checked"))
-        self.assertIn("Client Service", box.getparent().text_content())
+        self.assertIn("Customer Service", box.getparent().text_content())
+        self.assertNotContains(untouched, "Client Service")
         code = box.get("value")
 
         def toggle(checked):
@@ -1875,7 +1989,7 @@ class IntakeProgressQueueBrowserTests(SimpleTestCase):
   <input type="hidden" name="revision" id="intake-revision" value="1">
   <input type="hidden" name="mutation_id" id="mutation-id" value="">
   <input type="hidden" name="wizard_step" value="departments">
-  <label>Client Service <input type="checkbox" name="department" value="customer_service" hx-post="{field_url}" hx-trigger="change" hx-target="#intake-status" hx-swap="innerHTML" hx-include="#intake-form" hx-vals='js:{{field: "department", department_code: "customer_service", checked: this.checked ? "1" : "0"}}'></label>
+  <label>Customer Service <input type="checkbox" name="department" value="customer_service" hx-post="{field_url}" hx-trigger="change" hx-target="#intake-status" hx-swap="innerHTML" hx-include="#intake-form" hx-vals='js:{{field: "department", department_code: "customer_service", checked: this.checked ? "1" : "0"}}'></label>
 </form>
 <script>{scripts}</script>
 </body></html>"""

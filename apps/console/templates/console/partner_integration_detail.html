@@ -1,7 +1,10 @@
 {% extends "console/base.html" %}
 {% load static %}
 {% block title %}Integrations · {{ tenant.name }}{% endblock %}
-{% block head %}<script src="{% static 'console/partner-integrations.js' %}" defer></script>{% endblock %}
+{% block head %}
+<script src="{% static 'console/partner-integrations.js' %}" defer></script>
+<script src="{% static 'console/collector-settings.js' %}" defer></script>
+{% endblock %}
 {% block content %}
 <section id="partner-integration-detail" class="stack">
   <h1>{{ row.name }}</h1>
@@ -40,6 +43,8 @@
       <label>{{ label }} <input name="{{ name }}" placeholder="YYYY-MM-DDThh:mm:ssZ" required></label>
     {% endfor %}
   </form>
+  {% include "console/_request_budget_form.html" %}
+  {% include "console/_failure_backoff_form.html" with error="" %}
   {% for name, label in row.qbo_tokens %}
     <section class="list-card">
       <h3><span class="list-sort">{% include "core/icon.html" with icon="lock" only %}</span> {{ label }}</h3>

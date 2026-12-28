@@ -109,9 +109,9 @@ class HeartbeatLadderTests(SimpleTestCase):
         )
 
     def test_the_web_role_updates_the_deadline_and_when_it_changed(self):
-        """The save moves due_at and appends the schedule interval. It does not rewrite the rest of the row."""
+        """The save moves due_at, can clear backoff_until, and appends the schedule interval."""
         self.assertEqual(relation_grants("collector_state")["agora_app"], {"SELECT"})
-        self.assertEqual(set(DEADLINE_UPDATES["agora_app"]), {"due_at"})
+        self.assertEqual(set(DEADLINE_UPDATES["agora_app"]), {"due_at", "backoff_until"})
         self.assertEqual(
             relation_grants("collector_schedule_revision")["agora_app"],
             {"SELECT", "INSERT"},
@@ -292,7 +292,10 @@ class HeartbeatSchedulerTests(TestCase):
         """A 429 records the error and is due on the next beat. The stored cadence stays."""
         self._only()
         with connection.cursor() as cursor:
-            cursor.execute("UPDATE collector_integration SET cadence_seconds = 1200 WHERE integration_key = 'proxmox'")
+            cursor.execute(
+                "UPDATE collector_integration SET cadence_seconds = 1200, failure_backoff = false "
+                "WHERE integration_key = 'proxmox'"
+            )
         state = {"throttle": True, "n": 0}
 
         def poll(credentials, settings, **kwargs):
@@ -328,7 +331,7 @@ class HeartbeatSchedulerTests(TestCase):
         with connection.cursor() as cursor:
             cursor.execute("""
                 UPDATE collector_integration
-                SET cadence_mode = 'manual', cadence_seconds = 60
+                SET cadence_mode = 'manual', cadence_seconds = 60, failure_backoff = false
                 WHERE integration_key = 'proxmox'
             """)
 

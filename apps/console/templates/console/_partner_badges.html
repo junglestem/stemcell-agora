@@ -2,3 +2,6 @@
 {% include "core/labeled_value_badge.html" with badge=row.api model=row.model badge_id="partner-api-badge" only %}
   {% include "core/labeled_value_badge.html" with badge=row.beat only %}
 {% include "core/labeled_value_badge.html" with badge=row.compression only %}
+{% if row.backing_off %}
+<p id="partner-backoff">Backing off until {% utc_time row.backoff_until %}</p>
+{% endif %}

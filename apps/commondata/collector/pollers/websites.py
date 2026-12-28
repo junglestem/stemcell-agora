@@ -16,6 +16,8 @@ import zlib
 from datetime import timedelta
 from urllib.parse import urljoin, urlsplit
 
+from apps.commondata.collector.budget import outbound
+from apps.commondata.collector.errors import BudgetExhausted
 from apps.commondata.collector.stage import Outcome, Record
 from apps.commondata.collector.website_sites import probe_targets, seed_targets
 
@@ -41,22 +43,33 @@ _REDIRECTS = (301, 302, 303, 307, 308)
 def poll(credentials, settings, *, now, timeout, state_cursor, http, sleep=None, prober=None):
     pause = sleep or time.sleep
     probe = prober or RealProber()
-    records = []
-    failed = False
-    error_class = None
     prune_before = now - timedelta(days=RETENTION_DAYS)
     # Read this cycle's list. A stored list replaces the seed, and an empty list probes nothing.
     sites = probe_targets(settings) if isinstance(settings, dict) and "sites" in settings else SITES
     # One pass, then one retry of whatever is still unknown or down. An immediate
     # retry sits inside the same stalled connect and is what gets staged: TLS and
     # HTTP unknown at CONNECT_TIMEOUT. The later pass is the observation that counts.
-    attempts = [(slug, _read_site(probe, host, url)) for slug, host, url in sites]
-    if any(_retry(item) for _slug, item in attempts):
-        pause(RETRY_DELAY_SECONDS)
-        attempts = [
-            (slug, _read_site(probe, host, url) if _retry(item) else item)
-            for (slug, item), (_slug, host, url) in zip(attempts, sites)
-        ]
+    attempts = []
+    try:
+        for slug, host, url in sites:
+            attempts.append((slug, _read_site(probe, host, url)))
+        if any(_retry(item) for _slug, item in attempts):
+            pause(RETRY_DELAY_SECONDS)
+            updated = []
+            for (slug, item), (_slug, host, url) in zip(attempts, sites):
+                if _retry(item):
+                    item = _read_site(probe, host, url)
+                updated.append((slug, item))
+            attempts = updated
+    except BudgetExhausted:
+        return _from_attempts(attempts, prune_before, budget_limited=True)
+    return _from_attempts(attempts, prune_before)
+
+
+def _from_attempts(attempts, prune_before, *, budget_limited=False):
+    records = []
+    failed = False
+    error_class = None
     for slug, item in attempts:
         if item["error"] is not None:
             failed, error_class = True, item["error"]
@@ -69,6 +82,9 @@ def poll(credentials, settings, *, now, timeout, state_cursor, http, sleep=None,
     # The stored list is the whole set for this cycle, including when it names
     # nothing. Retention has to cover a site that was not probed, or removing
     # the last site leaves its current facts with no endpoint to age them.
+    # A budget stop keeps the sites already read and does not age out the rest.
+    if budget_limited:
+        return Outcome(records, budget_limited=True, prune_before=prune_before)
     return Outcome(
         records, failed=failed, error_class=error_class,
         prune_before=prune_before, prune_datasets=DATASETS,
@@ -78,6 +94,8 @@ def poll(credentials, settings, *, now, timeout, state_cursor, http, sleep=None,
 def _read_site(probe, host, url):
     try:
         levels = _probe(probe, host, url)
+    except BudgetExhausted:
+        raise
     except Exception as exc:
         return {"error": type(exc).__name__, "levels": None, "verdict": None}
     return {"error": None, "levels": levels, "verdict": _verdict(levels)}
@@ -152,23 +170,30 @@ class RealProber:
         return _result("up", _ms(start), f"resolves to {len(addresses)} address(es)")
 
     def observe(self, host, url):
-        """One connection for the certificate and the page. A new socket every call."""
+        """One connection for the certificate and the page. A new socket every call.
+
+        The shared host lane stays held through the handshake, the HTTP request,
+        the response, and the close. A redirect claims the next host on its own hop.
+        """
         started = time.monotonic()
         current_host, current_url = host, url
         cert = None
         tls_ms = None
         for hop in range(MAX_REDIRECTS + 1):
-            conn = None
             try:
-                conn = _open(current_host)
-                if cert is None:
-                    peer = conn.sock.getpeercert()
-                    tls_ms = _ms(started)
-                    if not peer or "notAfter" not in peer:
-                        raise ssl.SSLError("peer certificate missing")
-                    cert = peer
-                conn.sock.settimeout(READ_TIMEOUT)
-                status, location, encoding, body = _read(conn, current_url)
+                with outbound(f"https://{current_host}/"):
+                    conn = _open(current_host)
+                    try:
+                        if cert is None:
+                            peer = conn.sock.getpeercert()
+                            tls_ms = _ms(started)
+                            if not peer or "notAfter" not in peer:
+                                raise ssl.SSLError("peer certificate missing")
+                            cert = peer
+                        conn.sock.settimeout(READ_TIMEOUT)
+                        status, location, encoding, body = _read(conn, current_url)
+                    finally:
+                        conn.close()
             except TimeoutError as exc:
                 if cert is None:
                     return _timed_out(started, exc)
@@ -177,9 +202,6 @@ class RealProber:
                 if cert is None:
                     return _handshake_failed(started, exc)
                 return _cert_result(cert, tls_ms), _http_down(started, exc), _not_reached()
-            finally:
-                if conn is not None:
-                    conn.close()
             if status in _REDIRECTS and location and hop < MAX_REDIRECTS:
                 nxt = urljoin(current_url, location)
                 parts = urlsplit(nxt)
@@ -191,7 +213,11 @@ class RealProber:
 
 
 def _open(host):
-    """A new stdlib connection. Closed by the caller, including when the handshake fails."""
+    """A new stdlib connection. Closed by the caller, including when the handshake fails.
+
+    The caller holds the shared host lane across connect, the request, and the close.
+    A redirect to another host claims that host on the next hop.
+    """
     context = ssl.create_default_context()
     conn = http.client.HTTPSConnection(host, 443, timeout=CONNECT_TIMEOUT, context=context)
     try:

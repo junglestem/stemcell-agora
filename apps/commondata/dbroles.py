@@ -71,7 +71,9 @@ CADENCE_UPDATES = {
 # which this role inserts. The collector still owns every other column on the
 # state row.
 DEADLINE_UPDATES = {
-    "agora_app": ("due_at",),
+    # backoff_until is cleared when the owner toggles backoff, re-enables the
+    # row, or pins a manual cadence. The collector still writes the wait.
+    "agora_app": ("due_at", "backoff_until"),
 }
 
 CAPTURE_UPDATES = {"capture_evidence"}

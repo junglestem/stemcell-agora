@@ -11,3 +11,6 @@
       {% endwith %}
       {% endfor %}
     </div>
+{% if row.backing_off %}
+<p id="capture-backoff-{{ row.key }}">Backing off until {% utc_time row.backoff_until %}</p>
+{% endif %}

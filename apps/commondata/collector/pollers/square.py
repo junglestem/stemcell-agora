@@ -22,12 +22,17 @@ A read that finishes HTTP 200, with no errors and no rows, stages one settled
 ``_empty.<dataset>`` fact. That is the same empty-evidence shape UniFi uses, so
 health can tell an answered-empty dataset from one that never staged and from
 one that failed. Rows and refusals stage as they do today.
+
+A request-budget stop stores the phase it still owes (and the page, window, or
+location inside that phase). The next cycle continues there. Locations and the
+newest payment window are not read again while that cursor is open. A sweep
+that finishes clears the cursor.
 """
 
 import re
 from datetime import datetime, timedelta, timezone
 
-from apps.commondata.collector.errors import PollError, propagate_throttle
+from apps.commondata.collector.errors import BudgetExhausted, PollError, propagate_throttle
 from apps.commondata.collector.http import status_error
 from apps.commondata.collector.stage import Outcome, Record, empty_dataset
 
@@ -84,37 +89,149 @@ def poll(credentials, settings, *, now, timeout, state_cursor, http, sleep=None,
         "Accept": "application/json",
         "Content-Type": "application/json",
     }
-    locations = _locations(http, host, headers)
-    # Empty evidence is settled and has no site. It is not a location id.
-    location_ids = [
-        record.scope["site"] for record in locations
-        if record.state == "settled" and not record.empty
-    ]
-    records = list(locations)
-    records += _covered(CUSTOMERS_DATASET, _one(
-        http, host, headers, "POST", "/v2/customers/search", CUSTOMERS_DATASET, body={
+    plan = _resume(state_cursor)
+    records = []
+    try:
+        while plan["phase"] is not None:
+            _run_phase(http, host, headers, now, plan, records)
+    except BudgetExhausted:
+        return Outcome(records, cursor=_checkpoint(plan), budget_limited=True)
+    return Outcome(records, cursor={})
+
+
+def _fresh():
+    return {
+        "phase": LOCATIONS_DATASET,
+        "locations": None,
+        "location": 0,
+        "window": 0,
+        "chunk": 0,
+        "page": None,
+        "accepted": 0,
+        "pages": 0,
+        "answered": False,
+        "rows": False,
+        "history_end": None,
+    }
+
+
+def _resume(state_cursor):
+    """The open phase, or a fresh sweep when the cursor is empty or not ours."""
+    if not isinstance(state_cursor, dict) or not state_cursor:
+        return _fresh()
+    phase = state_cursor.get("phase")
+    if phase not in DATASETS:
+        return _fresh()
+    locations = state_cursor.get("locations")
+    if locations is not None:
+        if not isinstance(locations, list) or any(not isinstance(item, str) or not item for item in locations):
+            return _fresh()
+    elif phase != LOCATIONS_DATASET:
+        return _fresh()
+    page = state_cursor.get("page")
+    if page is not None and (not isinstance(page, str) or not page):
+        return _fresh()
+    plan = _fresh()
+    plan["phase"] = phase
+    plan["locations"] = locations
+    plan["page"] = page
+    for key in ("location", "window", "chunk", "accepted", "pages"):
+        value = state_cursor.get(key, 0)
+        if type(value) is not int or value < 0:
+            return _fresh()
+        plan[key] = value
+    if plan["pages"] > MAX_PAGES:
+        return _fresh()
+    plan["answered"] = bool(state_cursor.get("answered"))
+    plan["rows"] = bool(state_cursor.get("rows"))
+    history_end = state_cursor.get("history_end")
+    if history_end is not None:
+        if not isinstance(history_end, str):
+            return _fresh()
+        try:
+            plan["history_end"] = datetime.strptime(history_end, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)
+        except ValueError:
+            return _fresh()
+    return plan
+
+
+def _checkpoint(plan):
+    locations = plan["locations"]
+    return {
+        "phase": plan["phase"],
+        "locations": None if locations is None else list(locations),
+        "location": plan["location"],
+        "window": plan["window"],
+        "chunk": plan["chunk"],
+        "page": plan["page"],
+        "accepted": plan["accepted"],
+        "pages": plan["pages"],
+        "answered": bool(plan["answered"]),
+        "rows": bool(plan["rows"]),
+        "history_end": None if plan["history_end"] is None else plan["history_end"].strftime("%Y-%m-%dT%H:%M:%SZ"),
+    }
+
+
+def _reset_page(plan):
+    plan["page"] = None
+    plan["accepted"] = 0
+    plan["pages"] = 0
+
+
+def _advance(plan):
+    """The phase is done. The next cycle, or the rest of this one, starts at the next dataset."""
+    index = DATASETS.index(plan["phase"])
+    plan["phase"] = DATASETS[index + 1] if index + 1 < len(DATASETS) else None
+    plan["location"] = 0
+    plan["window"] = 0
+    plan["chunk"] = 0
+    plan["answered"] = False
+    plan["rows"] = False
+    plan["history_end"] = None
+    _reset_page(plan)
+
+
+def _run_phase(http, host, headers, now, plan, records):
+    phase = plan["phase"]
+    if phase == LOCATIONS_DATASET:
+        _locations(http, host, headers, plan, records)
+    elif phase == CUSTOMERS_DATASET:
+        _simple(http, host, headers, plan, records, "POST", "/v2/customers/search", CUSTOMERS_DATASET, body={
             "limit": PAGE_SIZE, "count": True,
-        },
-    ))
-    records += _history(http, host, headers, "/v2/payments", PAYMENTS_DATASET, location_ids, now)
-    records += _orders(http, host, headers, location_ids)
-    records += _covered(SUBSCRIPTIONS_DATASET, _one(
-        http, host, headers, "POST", "/v2/subscriptions/search", SUBSCRIPTIONS_DATASET, body={},
-    ))
-    records += _covered(BANK_ACCOUNTS_DATASET, _one(
-        http, host, headers, "GET", "/v2/bank-accounts", BANK_ACCOUNTS_DATASET,
-    ))
-    records += _history(http, host, headers, "/v2/payouts", PAYOUTS_DATASET, location_ids, now)
-    return Outcome(records)
+        })
+    elif phase == PAYMENTS_DATASET:
+        _history(http, host, headers, "/v2/payments", PAYMENTS_DATASET, now, plan, records)
+    elif phase == ORDERS_DATASET:
+        _orders(http, host, headers, plan, records)
+    elif phase == SUBSCRIPTIONS_DATASET:
+        _simple(http, host, headers, plan, records, "POST", "/v2/subscriptions/search", SUBSCRIPTIONS_DATASET, body={})
+    elif phase == BANK_ACCOUNTS_DATASET:
+        _simple(http, host, headers, plan, records, "GET", "/v2/bank-accounts", BANK_ACCOUNTS_DATASET)
+    elif phase == PAYOUTS_DATASET:
+        _history(http, host, headers, "/v2/payouts", PAYOUTS_DATASET, now, plan, records)
+    else:
+        _advance(plan)
 
 
-def _locations(http, host, headers):
+def _mark_rows(plan, rows):
+    if rows:
+        plan["rows"] = True
+
+
+def _finish_dataset(dataset, plan, records):
+    """A finished phase with no row and no refusal is answered-empty. Rows already staged stay rows."""
+    if plan["answered"] and not plan["rows"]:
+        records.append(Record(dataset, "poll", {"data": []}, empty=True))
+    _advance(plan)
+
+
+def _locations(http, host, headers, plan, records):
     """Every location the credential can see, kept as its own record. A bad row fails the poll."""
     page = _read(http, "GET", host + "/v2/locations", headers)
     if not isinstance(page, dict):
         raise PollError("invalid_response")
     rows = _rows(page, "locations")
-    records = []
+    built = []
     seen = set()
     for index, row in enumerate(rows):
         if not isinstance(row, dict):
@@ -123,82 +240,122 @@ def _locations(http, host, headers):
         if not isinstance(identity, str) or not identity or identity in seen:
             raise PollError("invalid_response")
         seen.add(identity)
-        records.append(Record(
+        built.append(Record(
             LOCATIONS_DATASET, source_id(row, index, "id"), row, scope={"site": identity}, snapshot=True,
         ))
-    return _covered(LOCATIONS_DATASET, records)
+    if built:
+        records.extend(built)
+        plan["rows"] = True
+    else:
+        records.append(Record(LOCATIONS_DATASET, "poll", {"data": []}, empty=True))
+    plan["locations"] = [record.scope["site"] for record in built]
+    plan["answered"] = True
+    _advance(plan)
 
 
-def _history(http, host, headers, path, dataset, locations, now):
+def _history(http, host, headers, path, dataset, now, plan, records):
     """One complete read per location, newest window first. No locations uses the default location."""
-    records = []
+    locations = plan["locations"] if plan["locations"] else [None]
+    # The walk stays on the clock that opened it. A later cycle's ``now`` would
+    # slide every window forward and skip the slice this cursor still owes.
+    if plan["history_end"] is None:
+        plan["history_end"] = now.astimezone(timezone.utc)
+    windows = _windows(plan["history_end"])
     seen = set()
-    answered = False
-    for location in locations or [None]:
-        for index, (begin, end) in enumerate(_windows(now)):
-            params = {"begin_time": begin, "end_time": end, "sort_order": "ASC", "limit": PAGE_SIZE}
-            if location is not None:
-                params["location_id"] = location
-            try:
-                records.extend(_pages(
-                    http, host, headers, "GET", path, dataset, params=params, seen=seen,
-                ))
-                answered = True
-            except PollError as exc:
-                propagate_throttle(exc)
-                if exc.error_class == "too_many":
-                    raise
-                if index and exc.error_class in TIME_FLOOR:
-                    break
-                records.append(Record(dataset, "poll", state="failed", error_class=exc.error_class))
-                return records
-    if not answered:
-        return records
-    return _covered(dataset, records)
+    while plan["location"] < len(locations):
+        if plan["window"] >= len(windows):
+            plan["location"] += 1
+            plan["window"] = 0
+            _reset_page(plan)
+            continue
+        location = locations[plan["location"]]
+        begin, end = windows[plan["window"]]
+        params = {"begin_time": begin, "end_time": end, "sort_order": "ASC", "limit": PAGE_SIZE}
+        if location is not None:
+            params["location_id"] = location
+        window_rows = []
+        try:
+            _pages(http, host, headers, "GET", path, dataset, params=params, seen=seen, plan=plan, sink=window_rows)
+        except BudgetExhausted:
+            _mark_rows(plan, window_rows)
+            records.extend(window_rows)
+            raise
+        except PollError as exc:
+            propagate_throttle(exc)
+            if exc.error_class == "too_many":
+                raise
+            if plan["window"] and exc.error_class in TIME_FLOOR:
+                plan["location"] += 1
+                plan["window"] = 0
+                _reset_page(plan)
+                continue
+            records.append(Record(dataset, "poll", state="failed", error_class=exc.error_class))
+            plan["rows"] = True
+            _advance(plan)
+            return
+        _mark_rows(plan, window_rows)
+        records.extend(window_rows)
+        plan["answered"] = True
+        plan["window"] += 1
+        _reset_page(plan)
+    _finish_dataset(dataset, plan, records)
 
 
-def _orders(http, host, headers, locations):
+def _orders(http, host, headers, plan, records):
     """Search every account location, every order state. The endpoint rejects an empty location list."""
+    locations = plan["locations"] or []
     if not locations:
-        return []
-    records = []
+        _advance(plan)
+        return
     query = {
         "filter": {"state_filter": {"states": list(ORDER_STATES)}},
         "sort": {"sort_field": "CREATED_AT", "sort_order": "DESC"},
     }
-    for start in range(0, len(locations), LOCATIONS_PER_SEARCH):
-        records += _one(http, host, headers, "POST", "/v2/orders/search", ORDERS_DATASET, body={
+    while plan["chunk"] * LOCATIONS_PER_SEARCH < len(locations):
+        start = plan["chunk"] * LOCATIONS_PER_SEARCH
+        _one(http, host, headers, "POST", "/v2/orders/search", ORDERS_DATASET, plan=plan, sink=records, body={
             "location_ids": locations[start:start + LOCATIONS_PER_SEARCH],
             "limit": SEARCH_PAGE_SIZE,
             "query": query,
         })
-    return _covered(ORDERS_DATASET, records)
+        plan["chunk"] += 1
+        _reset_page(plan)
+    plan["answered"] = True
+    _finish_dataset(ORDERS_DATASET, plan, records)
 
 
-def _covered(dataset, records):
-    """Rows and a refusal stage as themselves. A finished read with neither is answered-empty."""
-    if records:
-        return records
-    return [Record(dataset, "poll", {"data": []}, empty=True)]
+def _simple(http, host, headers, plan, records, method, path, dataset, *, params=None, body=None):
+    _one(http, host, headers, method, path, dataset, plan=plan, sink=records, params=params, body=body)
+    plan["answered"] = True
+    _finish_dataset(dataset, plan, records)
 
 
-def _one(http, host, headers, method, path, dataset, *, params=None, body=None):
-    """One dataset. A refusal is that dataset's failed record. The page cap still fails the poll."""
+def _one(http, host, headers, method, path, dataset, *, plan, sink, params=None, body=None):
+    """One call. A refusal is that dataset's failed record. Pages already read stay on a budget stop."""
+    local = []
     try:
-        return _pages(http, host, headers, method, path, dataset, params=params, body=body)
+        _pages(http, host, headers, method, path, dataset, params=params, body=body, plan=plan, sink=local)
+    except BudgetExhausted:
+        _mark_rows(plan, local)
+        sink.extend(local)
+        raise
     except PollError as exc:
         propagate_throttle(exc)
         if exc.error_class == "too_many":
             raise
-        return [Record(dataset, "poll", state="failed", error_class=exc.error_class)]
+        sink.append(Record(dataset, "poll", state="failed", error_class=exc.error_class))
+        plan["rows"] = True
+        return
+    _mark_rows(plan, local)
+    sink.extend(local)
 
 
-def _pages(http, host, headers, method, path, key, *, params=None, body=None, seen=None):
+def _pages(http, host, headers, method, path, key, *, plan, sink, params=None, body=None, seen=None):
+    """Read the page ``plan`` still owes. The cursor moves only after that page is valid."""
     seen = set() if seen is None else seen
-    cursor = None
-    records = []
     total = None
-    for _ in range(MAX_PAGES):
+    while plan["pages"] < MAX_PAGES:
+        cursor = plan["page"]
         if method == "GET":
             query = dict(params or {})
             if cursor:
@@ -221,6 +378,8 @@ def _pages(http, host, headers, method, path, key, *, params=None, body=None, se
                 raise PollError("invalid_response")
         rows = _rows(page, key)
         page_ids = set()
+        page_records = []
+        settled = 0
         for index, row in enumerate(rows):
             if not isinstance(row, dict) or not row.get("id"):
                 raise PollError("invalid_response")
@@ -233,17 +392,22 @@ def _pages(http, host, headers, method, path, key, *, params=None, body=None, se
             seen.add(identity)
             scope, scope_error = _location_scope(key, row)
             if scope_error:
-                records.append(Record(key, identity, state="failed", error_class=scope_error))
+                page_records.append(Record(key, identity, state="failed", error_class=scope_error))
                 continue
-            records.append(Record(key, source_id(row, index, "id"), row, scope=scope, snapshot=True))
+            page_records.append(Record(key, source_id(row, index, "id"), row, scope=scope, snapshot=True))
+            settled += 1
+        plan["pages"] += 1
+        plan["accepted"] += settled
+        sink.extend(page_records)
         following = page.get("cursor")
         if not following:
-            if total is not None and total != sum(1 for record in records if record.state == "settled"):
+            if total is not None and total != plan["accepted"]:
                 raise PollError("invalid_response")
-            return records
+            plan["page"] = None
+            return
         if following == cursor or not isinstance(following, str):
             raise PollError("invalid_response")
-        cursor = following
+        plan["page"] = following
     raise PollError("too_many")
 
 

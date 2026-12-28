@@ -201,6 +201,7 @@ class QuickBooksDittoTests(TestCase):
         self.sql("""
             UPDATE collector_integration
             SET enabled = true, cadence_seconds = 1, cadence_mode = 'manual',
+                request_budget = 1000000,
                 settings = %s::jsonb, target_scope = %s::jsonb
             WHERE integration_key = 'quickbooks'
         """, (
@@ -345,6 +346,7 @@ class QuickBooksShapeTests(TestCase):
         self.sql("""
             UPDATE collector_integration
             SET enabled = true, cadence_seconds = 300, cadence_mode = 'manual',
+                request_budget = 1000000,
                 settings = %s::jsonb, target_scope = %s::jsonb
             WHERE integration_key = 'quickbooks'
         """, (

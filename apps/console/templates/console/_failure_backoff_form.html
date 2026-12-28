@@ -1,0 +1,10 @@
+<form id="failure-backoff-form-{{ row.key }}" method="post" action="{% url 'console:partner_integration_detail' row.key %}"
+      hx-post="{% url 'console:partner_integration_detail' row.key %}" hx-trigger="submit" hx-swap="outerHTML" hx-sync="this:queue last">
+  {% csrf_token %}
+  <input type="hidden" name="action" value="set_failure_backoff">
+  <input type="hidden" name="failure_backoff" value="{% if row.failure_backoff %}false{% else %}true{% endif %}">
+  {% with switch_id="failure-backoff-"|add:row.key %}
+    {% include "core/switch.html" with id=switch_id label="Failure backoff" checked=row.failure_backoff type="submit" only %}
+  {% endwith %}
+  <p class="errorlist" id="failure-backoff-error-{{ row.key }}" role="alert"{% if not error %} hidden{% endif %}>{{ error }}</p>
+</form>

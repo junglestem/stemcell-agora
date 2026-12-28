@@ -10,7 +10,7 @@ from django.views.decorators.debug import sensitive_variables
 from psycopg.types.json import Jsonb
 
 from apps.access import services as access
-from apps.commondata.capture_health import collector_api_badge, compression_badge
+from apps.commondata.capture_health import backing_off, collector_api_badge, compression_badge
 from apps.commondata.collector import vault
 from apps.commondata.collector.errors import PollError
 from apps.commondata.collector.heartbeat import (
@@ -68,7 +68,8 @@ def _rows(cursor, tenant):
                i.model_override, i.tuned_model, i.tune_state, i.tuned_at,
                i.tune_due_at, i.bakeoff, stat.measured_at, stat.full_writes,
                stat.stored_dittos, stat.skipped_full_writes, i.run_order,
-               s.consecutive_failures, s.last_success_at, s.last_error_class
+               s.consecutive_failures, s.last_success_at, s.last_error_class,
+               i.request_budget, i.failure_backoff, s.backoff_until
         FROM public.collector_integration i
         JOIN public.tenancy_orgnode n ON n.id = i.org_node_id
         LEFT JOIN public.collector_state s ON s.integration_key = i.integration_key
@@ -123,17 +124,18 @@ def partner_catalog(*, actor, node, selected=None):
                 enabled, department, declared, document, scope, cadence_seconds, cadence_mode, aligned_beat,
                 override, tuned, tune_state, tuned_at, _tune_due_at, bakeoff,
                 measured_at, full_writes, stored_dittos, skipped_full_writes, run_order,
-                failures, last_success, error_class,
+                failures, last_success, error_class, request_budget, failure_backoff, backoff_until,
             ) = current.get(key, (
                 False, None, credentials, settings_document(fields, {}), {}, beat, "auto", beat,
-                None, None, "never", None, None, None, None, None, None, None,
-                None, None, None, None,
+                None, None, "never", None, None, None, None, None, None, None, None,
+                None, None, None, 60, True, None,
             ))
             seconds = effective_cadence(cadence_mode, cadence_seconds, aligned_beat, beat)
+            waiting = key in current and backing_off(backoff_until)
             tune_state = tune_state or "never"
             resolved = resolve_model(override, tuned, default_model)
             bakeoff_document = _document(bakeoff) if bakeoff else None
-            api = collector_api_badge(enabled, failures, last_success)
+            api = collector_api_badge(enabled, failures, last_success, backing_off=waiting)
             shown = seconds if key in current else None
             row = {
                 "key": key, "name": connection_label(key, NAMES.get(key, key.title()), document if key in current else None),
@@ -142,6 +144,10 @@ def partner_catalog(*, actor, node, selected=None):
                 "failures_n": failures, "last_success_at": last_success, "error_class": error_class,
                 "compression": compression_badge(measured_at, full_writes, stored_dittos, skipped_full_writes),
                 "cadence_mode": cadence_mode, "cadence_seconds": int(cadence_seconds),
+                "request_budget": int(request_budget or 60),
+                "failure_backoff": bool(failure_backoff) if failure_backoff is not None else True,
+                "backing_off": waiting,
+                "backoff_until": backoff_until if waiting else None,
                 "cadence_note": _cadence_note(cadence_mode if key in current else "auto", seconds, beat),
                 "beat": beat_badge(cadence_mode if key in current else "auto", seconds),
                 "refresh_beat": beat,
@@ -200,7 +206,8 @@ def change_partner(*, actor, node, key, action, data):
         if action in {"save", "disable"}:
             # Enablement changes the set accepted by the run-order editor.
             tenancy.lock_tenant(node.tenant_id)
-        if action in {"save", "auto_tune", "set_model", "add_site", "remove_site"}:
+        if action in {"save", "auto_tune", "set_model", "add_site", "remove_site",
+                      "set_request_budget", "set_failure_backoff"}:
             cursor.execute("""
                 INSERT INTO public.collector_integration
                     (integration_key, org_node_id, rbac_domain, credential_env, settings)
@@ -250,6 +257,15 @@ def change_partner(*, actor, node, key, action, data):
                 WHERE integration_key = %s
             """, (model, key))
             return
+        if action == "set_request_budget":
+            _store_request_budget(cursor, key, data.get("request_budget"))
+            return
+        if action == "set_failure_backoff":
+            _store_failure_backoff(cursor, key, data.get("failure_backoff"))
+            from apps.commondata.collector.schedule import clear_active_backoff
+
+            clear_active_backoff(cursor, key)
+            return
         name = data.get("credential_name")
         names = vault.credential_names(declared)
         stored = vault.stored_credentials(cursor, key, names)
@@ -295,9 +311,15 @@ def change_partner(*, actor, node, key, action, data):
         """, (node.tenant_id, department, Jsonb(document), Jsonb(scope), key))
         _store_cadence(cursor, key, cadence_plan)
         if cadence_plan is not None:
-            from apps.commondata.collector.schedule import rebase_ordinary_deadlines
+            from apps.commondata.collector.schedule import clear_active_backoff, rebase_ordinary_deadlines
 
             rebase_ordinary_deadlines(cursor, only_key=key)
+            if cadence_plan[0] == "manual":
+                clear_active_backoff(cursor, key)
+        if not enabled:
+            from apps.commondata.collector.schedule import clear_active_backoff
+
+            clear_active_backoff(cursor, key)
 
 
 def _store_sites(cursor, key, action, data, current):
@@ -418,6 +440,29 @@ def set_run_order(*, actor, tenant, keys):
             raise PartnerError("The integration list changed. Try reordering again.")
         if keys != current:
             _store_run_order(cursor, keys)
+
+
+def _store_request_budget(cursor, key, raw):
+    text = "" if raw is None else str(raw).strip()
+    if not text.isdecimal() or len(text) > 7:
+        raise PartnerError("Enter the request budget as a whole number of requests from 1 to 1000000.")
+    number = int(text)
+    if number < 1 or number > 1_000_000:
+        raise PartnerError("Enter the request budget as a whole number of requests from 1 to 1000000.")
+    cursor.execute(
+        "UPDATE public.collector_integration SET request_budget = %s WHERE integration_key = %s",
+        (number, key),
+    )
+
+
+def _store_failure_backoff(cursor, key, raw):
+    text = "" if raw is None else str(raw).strip().lower()
+    if text not in {"true", "false", "on", "off", "1", "0"}:
+        raise PartnerError("Choose whether failure backoff is on.")
+    cursor.execute(
+        "UPDATE public.collector_integration SET failure_backoff = %s WHERE integration_key = %s",
+        (text in {"true", "on", "1"}, key),
+    )
 
 
 def _store_run_order(cursor, keys):

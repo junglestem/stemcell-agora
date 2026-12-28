@@ -22,7 +22,7 @@ import logging
 import re
 from urllib.parse import quote
 
-from apps.commondata.collector.errors import PollError
+from apps.commondata.collector.errors import BudgetExhausted, PollError
 from apps.commondata.collector.http import rate_limit_snapshot, status_error
 from apps.commondata.collector.stage import Outcome, Record
 
@@ -61,6 +61,8 @@ def poll(credentials, settings, *, now, timeout, state_cursor, http, sleep=None,
             return _partial(records, plan, snapshot)
         try:
             page, snapshot = _list_page(http, headers, plan["list_marker"])
+        except BudgetExhausted:
+            return _budget(records, plan)
         except PollError as exc:
             if exc.error_class == "HTTP_429" and records:
                 return _partial(records, plan, exc.rate_limit, exc.retry_after)
@@ -92,6 +94,9 @@ def poll(credentials, settings, *, now, timeout, state_cursor, http, sleep=None,
             raise PollError("invalid_response")
         try:
             payload, snapshot = _get(http, headers, f"/v1/domains/{quote(name, safe='')}/records", missing_ok=True)
+        except BudgetExhausted:
+            plan["pending"].insert(0, name)
+            return _budget(records, plan)
         except PollError as exc:
             if exc.error_class == "HTTP_429" and records:
                 plan["pending"].insert(0, name)
@@ -130,6 +135,11 @@ def _blocked(calls, snapshot):
     if calls >= WINDOW_REQUESTS:
         return True
     return bool(snapshot) and snapshot.get("remaining") == 0
+
+
+def _budget(records, plan):
+    """Stage the sweep read so far. The next cycle continues the same cursor."""
+    return Outcome(records, cursor=_cursor(plan), budget_limited=True)
 
 
 def _partial(records, plan, snapshot, wait=None):

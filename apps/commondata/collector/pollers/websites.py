@@ -170,23 +170,30 @@ class RealProber:
         return _result("up", _ms(start), f"resolves to {len(addresses)} address(es)")
 
     def observe(self, host, url):
-        """One connection for the certificate and the page. A new socket every call."""
+        """One connection for the certificate and the page. A new socket every call.
+
+        The shared host lane stays held through the handshake, the HTTP request,
+        the response, and the close. A redirect claims the next host on its own hop.
+        """
         started = time.monotonic()
         current_host, current_url = host, url
         cert = None
         tls_ms = None
         for hop in range(MAX_REDIRECTS + 1):
-            conn = None
             try:
-                conn = _open(current_host)
-                if cert is None:
-                    peer = conn.sock.getpeercert()
-                    tls_ms = _ms(started)
-                    if not peer or "notAfter" not in peer:
-                        raise ssl.SSLError("peer certificate missing")
-                    cert = peer
-                conn.sock.settimeout(READ_TIMEOUT)
-                status, location, encoding, body = _read(conn, current_url)
+                with outbound(f"https://{current_host}/"):
+                    conn = _open(current_host)
+                    try:
+                        if cert is None:
+                            peer = conn.sock.getpeercert()
+                            tls_ms = _ms(started)
+                            if not peer or "notAfter" not in peer:
+                                raise ssl.SSLError("peer certificate missing")
+                            cert = peer
+                        conn.sock.settimeout(READ_TIMEOUT)
+                        status, location, encoding, body = _read(conn, current_url)
+                    finally:
+                        conn.close()
             except TimeoutError as exc:
                 if cert is None:
                     return _timed_out(started, exc)
@@ -195,9 +202,6 @@ class RealProber:
                 if cert is None:
                     return _handshake_failed(started, exc)
                 return _cert_result(cert, tls_ms), _http_down(started, exc), _not_reached()
-            finally:
-                if conn is not None:
-                    conn.close()
             if status in _REDIRECTS and location and hop < MAX_REDIRECTS:
                 nxt = urljoin(current_url, location)
                 parts = urlsplit(nxt)
@@ -211,14 +215,13 @@ class RealProber:
 def _open(host):
     """A new stdlib connection. Closed by the caller, including when the handshake fails.
 
-    The connection attempt claims the shared budget and the destination host.
+    The caller holds the shared host lane across connect, the request, and the close.
     A redirect to another host claims that host on the next hop.
     """
     context = ssl.create_default_context()
     conn = http.client.HTTPSConnection(host, 443, timeout=CONNECT_TIMEOUT, context=context)
     try:
-        with outbound(f"https://{host}/"):
-            conn.connect()
+        conn.connect()
     except Exception:
         conn.close()
         raise

@@ -1,4 +1,4 @@
-<form class="row" method="post" action="{% url 'console:partner_integration_detail' row.key %}"
+<form class="row collector-setting" method="post" action="{% url 'console:partner_integration_detail' row.key %}"
       hx-post="{% url 'console:partner_integration_detail' row.key %}" hx-trigger="change, submit" hx-swap="none" hx-sync="this:queue last">
   {% csrf_token %}
   <input type="hidden" name="action" value="set_request_budget">

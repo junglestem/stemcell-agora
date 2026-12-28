@@ -1,7 +1,10 @@
 """Per-integration request budget, host shaping, and failure backoff."""
+import json
 import threading
+import time
 from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
+from unittest.mock import patch
 
 from django.core.management import call_command
 from django.db import connection
@@ -12,7 +15,7 @@ from apps.commondata.capture_health import list_capture_health
 from apps.commondata.collector.budget import RequestBudget, outbound, using_budget
 from apps.commondata.collector.errors import BudgetExhausted, PollError
 from apps.commondata.collector.http import Http, Response
-from apps.commondata.collector.pollers import proxmox, websites
+from apps.commondata.collector.pollers import proxmox, render, square, websites
 from apps.commondata.collector.schedule import cycle
 from apps.commondata.collector.stage import Outcome, Record
 from apps.commondata.partner_integrations import change_partner, partner_catalog
@@ -44,14 +47,19 @@ class HostShapingTests(SimpleTestCase):
             return {"a.example": ["192.0.2.10"], "b.example": ["192.0.2.10"], "c.example": ["192.0.2.20"]}[host]
 
         gate, clock, lock = self._gate(resolver)
-        starts = []
+        spans = []
 
         def claim(integration, url):
             token = gate.bind(integration, 10)
             try:
                 with outbound(url):
                     with lock:
-                        starts.append(clock["t"])
+                        start = clock["t"]
+                    # The body holds the lane. Sleeping under the test lock would
+                    # deadlock the other claim, which records its start with that lock.
+                    gate.sleep(2)
+                    with lock:
+                        spans.append((start, clock["t"]))
             finally:
                 gate.unbind(token)
 
@@ -64,8 +72,10 @@ class HostShapingTests(SimpleTestCase):
         for thread in threads:
             thread.join(5)
             self.assertFalse(thread.is_alive())
-        self.assertEqual(len(starts), 2)
-        self.assertGreaterEqual(max(starts) - min(starts), 1)
+        self.assertEqual(len(spans), 2)
+        first, second = sorted(spans)
+        self.assertGreaterEqual(second[0], first[1])
+        self.assertGreaterEqual(second[0] - first[0], 2)
 
         token = gate.bind("proxmox", 10)
         try:
@@ -74,7 +84,7 @@ class HostShapingTests(SimpleTestCase):
                     retried = clock["t"]
         finally:
             gate.unbind(token)
-        self.assertGreaterEqual(retried - max(starts), 1)
+        self.assertGreaterEqual(retried - second[0], 1)
 
         with outbound("https://a.example/unscoped"):
             pass
@@ -165,6 +175,92 @@ class HostShapingTests(SimpleTestCase):
         holder.join(2)
         self.assertEqual(seen, ["raised"])
 
+    def test_the_website_probe_holds_the_host_through_the_response(self):
+        """A second probe of the same host waits until the first response is closed.
+
+        Timing the start of ``outbound`` misses this. The live probe used to
+        release the lane after ``connect`` and read the response with the lane free.
+        """
+        gate = RequestBudget(
+            clock=time.monotonic, sleep=time.sleep, resolver=lambda host: ["192.0.2.10"], host_interval=0,
+        )
+        entered = threading.Event()
+        release = threading.Event()
+        attempts = []
+        errors = []
+        lock = threading.Lock()
+
+        class Connection:
+            def __init__(self, host, port, timeout=None, context=None):
+                with lock:
+                    attempts.append(host)
+                self.sock = self._Socket()
+                self.closed = False
+
+            class _Socket:
+                def getpeercert(self):
+                    return {"notAfter": "Dec 31 23:59:59 2027 GMT"}
+
+                def settimeout(self, timeout):
+                    return None
+
+            def connect(self):
+                return None
+
+            def request(self, method, path, headers=None):
+                return None
+
+            def getresponse(self):
+                entered.set()
+                if not release.wait(3):
+                    raise TimeoutError("response stayed open")
+
+                class Response:
+                    status = 200
+
+                    def read(self):
+                        return b"<html></html>"
+
+                    def getheader(self, name):
+                        return None
+
+                return Response()
+
+            def close(self):
+                self.closed = True
+
+        def probe():
+            token = gate.bind("websites", 10)
+            try:
+                websites.RealProber().observe("junglestem.com", "https://junglestem.com/")
+            except Exception as exc:
+                errors.append(exc)
+            finally:
+                gate.unbind(token)
+
+        with patch.object(websites.http.client, "HTTPSConnection", Connection):
+            first = threading.Thread(target=probe)
+            second = threading.Thread(target=probe)
+            first.start()
+            self.assertTrue(entered.wait(2))
+            second.start()
+            deadline = time.monotonic() + 1
+            while time.monotonic() < deadline and second.is_alive():
+                with lock:
+                    if len(attempts) > 1:
+                        break
+                time.sleep(0.01)
+            with lock:
+                self.assertEqual(attempts, ["junglestem.com"])
+            release.set()
+            first.join(3)
+            second.join(3)
+        self.assertFalse(first.is_alive())
+        self.assertFalse(second.is_alive())
+        self.assertEqual(errors, [])
+        with lock:
+            self.assertEqual(attempts, ["junglestem.com", "junglestem.com"])
+
 
 class BudgetStopTests(TestCase):
     def setUp(self):
@@ -175,12 +271,17 @@ class BudgetStopTests(TestCase):
             cursor.execute("UPDATE collector_integration SET enabled = false")
             cursor.execute("""
                 UPDATE collector_integration
-                SET enabled = true, request_budget = 2
-                WHERE integration_key = 'proxmox'
-            """)
-            cursor.execute("DELETE FROM collector_state WHERE integration_key = 'proxmox'")
+                SET enabled = true, request_budget = 3, settings = %s::jsonb
+                WHERE integration_key = 'square'
+            """, ['{"SQUARE_ENVIRONMENT": "sandbox"}'])
+            cursor.execute("DELETE FROM collector_state WHERE integration_key = 'square'")
 
     def test_a_poll_stops_at_the_budget_and_the_next_cycle_resumes(self):
+        """Square's next cycle continues the payment window the cap did not reach.
+
+        A budget of three is locations, customers, and the newest payment window.
+        The following cycle asks for the next window. It does not read locations again.
+        """
         clock = {"t": 0.0}
 
         def sleep(seconds):
@@ -190,62 +291,71 @@ class BudgetStopTests(TestCase):
             clock=lambda: clock["t"], sleep=sleep, resolver=lambda host: ["192.0.2.10"], host_interval=0,
         )
         calls = []
-
-        def poll(credentials, settings, **kwargs):
-            built = []
-            for index in range(4):
-                kwargs["http"].request("GET", f"https://api.example.test/v1/{index}")
-                calls.append(index)
-                built.append(Record("node_status", f"pve-{index}", {"name": "pve", "n": index}))
-            return Outcome(built)
+        windows = square._windows(self.now)
 
         def transport(method, url, **kwargs):
-            return Response(200, b"{}")
+            calls.append((url, kwargs.get("params"), kwargs.get("json")))
+            if url.endswith("/v2/locations"):
+                body = {"locations": [{"id": "LOC1", "status": "ACTIVE"}]}
+            elif url.endswith("/v2/customers/search"):
+                body = {"customers": [{"id": "cust-1"}], "count": 1}
+            elif url.endswith("/v2/payments"):
+                body = {"payments": [{"id": f"pay-{len(calls)}", "location_id": "LOC1"}]}
+            else:
+                body = {}
+            return Response(200, json.dumps(body).encode())
 
-        registry = {"proxmox": SimpleNamespace(poll=poll)}
         with using_budget(gate):
             cycle(
-                connection, now=self.now, environ={}, registry=registry, transport=transport,
-                completed=lambda: self.now,
+                connection, now=self.now, environ={"SQUARE_ACCESS_TOKEN": "square-token"},
+                registry={"square": square}, transport=transport, completed=lambda: self.now,
             )
             with connection.cursor() as cursor:
                 cursor.execute("""
-                    SELECT due_at, consecutive_failures, last_error_class, cadence_anchor, backoff_until
-                    FROM collector_state WHERE integration_key = 'proxmox'
+                    SELECT due_at, consecutive_failures, last_error_class, cadence_anchor, backoff_until, cursor
+                    FROM collector_state WHERE integration_key = 'square'
                 """)
-                due, failures, error, anchor, backoff = cursor.fetchone()
+                due, failures, error, anchor, backoff, stored = cursor.fetchone()
                 cursor.execute("""
-                    SELECT outcome, error_class, staged_observations
-                    FROM collector_run WHERE integration_key = 'proxmox'
+                    SELECT outcome, error_class FROM collector_run WHERE integration_key = 'square'
                 """)
                 run = cursor.fetchone()
-                cursor.execute("""
-                    SELECT count(*) FROM facts_fact AS fact
-                    JOIN facts_endpoint AS endpoint ON endpoint.id = fact.endpoint_id
-                    WHERE endpoint.integration_key = 'proxmox' AND fact.state = 'settled'
-                """)
-                staged = cursor.fetchone()[0]
-            self.assertEqual(calls, [0, 1])
+            if isinstance(stored, str):
+                stored = json.loads(stored)
+            self.assertEqual([url.rsplit("/", 1)[-1] for url, _params, _body in calls], [
+                "locations", "search", "payments",
+            ])
+            self.assertEqual(calls[2][1]["end_time"], windows[0][1])
+            self.assertEqual(stored["phase"], square.PAYMENTS_DATASET)
+            self.assertEqual(stored["window"], 1)
+            self.assertEqual(stored["locations"], ["LOC1"])
             self.assertEqual(failures, 0)
             self.assertIsNone(error)
             self.assertIsNone(anchor)
             self.assertIsNone(backoff)
             self.assertEqual(due, self.now + timedelta(seconds=300))
-            self.assertEqual(run, ("settled", None, 2))
-            self.assertEqual(staged, 2)
+            self.assertEqual(run, ("settled", None))
 
             clock["t"] += 60
             cycle(
-                connection, now=due, environ={}, registry=registry, transport=transport,
-                completed=lambda: due,
+                connection, now=due, environ={"SQUARE_ACCESS_TOKEN": "square-token"},
+                registry={"square": square}, transport=transport, completed=lambda: due,
             )
-        self.assertEqual(calls, [0, 1, 0, 1])
+        self.assertEqual(calls[3][0].rsplit("/", 1)[-1], "payments")
+        self.assertEqual(calls[3][1]["end_time"], windows[1][1])
+        self.assertNotEqual(calls[3][1]["end_time"], windows[0][1])
+        self.assertTrue(all(not url.endswith("/v2/locations") for url, _params, _body in calls[3:]))
         with connection.cursor() as cursor:
             cursor.execute("""
-                SELECT consecutive_failures, last_error_class FROM collector_state
-                WHERE integration_key = 'proxmox'
+                SELECT consecutive_failures, last_error_class, cursor
+                FROM collector_state WHERE integration_key = 'square'
             """)
-            self.assertEqual(cursor.fetchone(), (0, None))
+            failures, error, stored = cursor.fetchone()
+        if isinstance(stored, str):
+            stored = json.loads(stored)
+        self.assertEqual((failures, error), (0, None))
+        self.assertEqual(stored["phase"], square.PAYMENTS_DATASET)
+        self.assertEqual(stored["window"], 4)
 
     def test_websites_keeps_the_sites_read_before_the_budget(self):
         gate = RequestBudget(host_interval=0, resolver=lambda host: ["192.0.2.10"])
@@ -316,10 +426,7 @@ class FailureBackoffTests(TestCase):
             due, failures, error, backoff = self._state()
             waits.append(int((due - moment).total_seconds()))
             self.assertEqual(error, "HTTP_401")
-            if failures == 1:
-                self.assertIsNone(backoff)
-            else:
-                self.assertEqual(backoff, due)
+            self.assertEqual(backoff, due)
             self.assertFalse(cycle(
                 connection, now=due - timedelta(seconds=6), environ={},
                 registry={"proxmox": SimpleNamespace(poll=fail)},
@@ -474,25 +581,43 @@ class BackoffHealthTests(TestCase):
             cursor.execute("DELETE FROM collector_state WHERE integration_key = 'render'")
 
     def test_a_backed_off_integration_shows_the_next_attempt_and_gains_no_failures(self):
+        """A first real failure keeps the policy deadline, including when it equals the cadence.
+
+        One fresh dataset and one never staged would be Partial. Health must not
+        pull that row forward while the failure backoff is still waiting.
+        """
+        moment = utcnow().replace(microsecond=0)
         calls = []
+        with connection.cursor() as cursor:
+            cursor.execute("""
+                UPDATE collector_integration
+                SET cadence_mode = 'manual', cadence_seconds = 300, failure_backoff = true
+                WHERE integration_key = 'render'
+            """)
 
         def fail(credentials, settings, **kwargs):
             calls.append(kwargs["now"])
-            raise PollError("HTTP_401")
+            return Outcome(
+                [Record(render.SERVICE_DATASET, "srv-1", {"id": "srv-1"}, observed_at=moment)],
+                failed=True, error_class="HTTP_401",
+            )
 
-        cycle(connection, now=self.now, environ={}, registry={"render": SimpleNamespace(poll=fail)})
-        event = NotificationEvent.objects.get(
-            event_type=NotificationEvent.INTEGRATION_HEALTH, subtitle="render", cleared_at__isnull=True,
+        cycle(
+            connection, now=moment, environ={}, registry={"render": SimpleNamespace(poll=fail)},
+            completed=lambda: moment,
         )
-        self.assertEqual(event.title, "Render is Broken")
-        moment = utcnow().replace(microsecond=0)
-        waiting_until = moment + timedelta(hours=2)
+        waiting_until = moment + timedelta(seconds=300)
         with connection.cursor() as cursor:
             cursor.execute("""
-                UPDATE collector_state
-                SET due_at = %s, backoff_until = %s
-                WHERE integration_key = 'render'
-            """, (waiting_until, waiting_until))
+                SELECT due_at, consecutive_failures, backoff_until, partial_retries
+                FROM collector_state WHERE integration_key = 'render'
+            """)
+            due, failures, backoff, retries = cursor.fetchone()
+        self.assertEqual(calls, [moment])
+        self.assertEqual(failures, 1)
+        self.assertEqual(due, waiting_until)
+        self.assertEqual(backoff, waiting_until)
+        self.assertEqual(retries, 0)
         row = next(item for item in list_capture_health() if item["key"] == "render")
         self.assertEqual(row["badges"][0]["value"], "Backing off")
         self.assertTrue(row["backing_off"])
@@ -508,13 +633,17 @@ class BackoffHealthTests(TestCase):
         self.assertIn('id="partner-backoff"', detail)
         self.assertEqual(partner["api"]["value"], "Backing off")
 
-        cycle(connection, now=moment, environ={}, registry={"render": SimpleNamespace(poll=fail)})
-        self.assertEqual(calls, [self.now])
+        cycle(
+            connection, now=moment + timedelta(seconds=60), environ={},
+            registry={"render": SimpleNamespace(poll=fail)}, completed=lambda: moment,
+        )
+        self.assertEqual(calls, [moment])
         with connection.cursor() as cursor:
             cursor.execute("""
-                SELECT due_at, consecutive_failures FROM collector_state WHERE integration_key = 'render'
+                SELECT due_at, consecutive_failures, partial_retries
+                FROM collector_state WHERE integration_key = 'render'
             """)
-            self.assertEqual(cursor.fetchone(), (waiting_until, 1))
+            self.assertEqual(cursor.fetchone(), (waiting_until, 1, 0))
         self.assertFalse(NotificationEvent.objects.filter(
             event_type=NotificationEvent.INTEGRATION_HEALTH, subtitle="render", cleared_at__isnull=True,
         ).exists())

@@ -493,6 +493,8 @@ class PartnerIntegrationTests(TestCase):
         self._assign("github")
         detail = self.client.get(self.detail("github"))
         self.assertContains(detail, 'name="request_budget"')
+        self.assertContains(detail, 'class="row collector-setting"')
+        self.assertContains(detail, "console/collector-settings.js")
         self.assertContains(detail, 'id="request-budget-github"')
         self.assertContains(detail, 'value="60"')
         self.assertContains(detail, 'hx-trigger="change, submit"')

@@ -1903,7 +1903,7 @@ class SchedulerTests(TestCase):
         for kwargs in calls:
             self.assertFalse({"datasets", "dataset", "only"} & set(kwargs))
 
-    def test_a_failed_poll_records_broken_on_cadence_and_does_not_retry_early(self):
+    def test_a_failed_poll_backs_off_on_cadence_and_does_not_retry_early(self):
         self._only("render")
         calls = []
 
@@ -1913,21 +1913,18 @@ class SchedulerTests(TestCase):
 
         with patch.object(socket.socket, "connect", side_effect=AssertionError("unexpected dial-out")):
             cycle(connection, now=self.now, environ={}, registry={"render": SimpleNamespace(poll=poll)})
-            event = self._open_health("render")
-            self.assertEqual(event.title, "Render is Broken")
-            self.assertEqual(event.detail_lines, [
-                "HTTP_401",
-                f"{render.DEPLOY_DATASET} (never staged)",
-                f"{render.SERVICE_DATASET} (never staged)",
-            ])
-            self.assertEqual(event.raised_at, self.now)
+            self.assertFalse(NotificationEvent.objects.filter(
+                event_type=NotificationEvent.INTEGRATION_HEALTH, subtitle="render", cleared_at__isnull=True,
+            ).exists())
             due, retries, _, error = self._health_state("render")
             self.assertEqual(error, "HTTP_401")
             self.assertEqual(retries, 0)
             self.assertEqual(due, self.now + timedelta(seconds=300))
+            with connection.cursor() as cursor:
+                cursor.execute("SELECT backoff_until FROM collector_state WHERE integration_key = 'render'")
+                self.assertEqual(cursor.fetchone()[0], due)
             cycle(connection, now=self.now + timedelta(seconds=60), environ={}, registry={"render": SimpleNamespace(poll=poll)})
             self.assertEqual(len(calls), 1)
-            self.assertIsNone(self._open_health("render").cleared_at)
 
     def test_a_diagnostic_change_keeps_the_open_row_and_recovery_clears_it(self):
         self._only("render")

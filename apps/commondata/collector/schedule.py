@@ -1281,13 +1281,12 @@ def _finish_cursor(cursor, row, run_id, now, *, outcome, error_class, failures, 
         anchor = _backoff_anchor(now, completed)
         policy = anchor + timedelta(seconds=_backoff_seconds(cadence, failures, retry_after))
         cadence_anchor = now
-        # A wait that is only the next cadence stays on that cadence. A longer
-        # wait, including a Retry-After floor, is backoff and is left off the grid.
-        if policy > ordinary:
-            due = policy
-            backoff_until = policy
-        else:
-            due = ordinary
+        # The policy deadline is the next attempt even when it lands on the
+        # ordinary cadence, and even when that cadence would fall later.
+        # Recording it keeps Health from pulling the row forward as a partial
+        # retry and keeps a grid snap from moving the wait.
+        due = policy
+        backoff_until = policy
     else:
         cadence_anchor = now
         # A late wake keeps a manual pin's phase. Counting from the wake would stretch a 90s pin.

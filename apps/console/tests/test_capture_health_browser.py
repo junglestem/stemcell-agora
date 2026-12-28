@@ -20,7 +20,7 @@ from apps.commondata.collector.pollers import github
 from apps.commondata.collector.stage import Record, stage_records
 from apps.commondata.collector.vault import KEY_ENV
 from apps.core.services import utcnow
-from config.testkit import RealCommitTestCase, World
+from config.testkit import PASSWORD, RealCommitTestCase, World
 
 SONNET = "anthropic/claude-sonnet-4.6"
 MUSE = "meta/muse-wonder"
@@ -49,6 +49,135 @@ def _store_tuned_model(*rows, enabled=()):
 @skipUnless(find_spec("playwright") and which("google-chrome"), "Playwright and Chrome render these surfaces")
 @override_settings(ALLOWED_HOSTS=["localhost"], SESSION_COOKIE_SECURE=False, CSRF_COOKIE_SECURE=False)
 class CaptureHealthBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
+    def test_health_sidebar_and_history_restore_in_the_same_document(self):
+        from unittest.mock import patch
+
+        from playwright.sync_api import expect, sync_playwright
+
+        world = World()
+        call_command("seed_collector_config", org_node_id=world.north.pk, verbosity=0)
+        with connection.cursor() as cursor:
+            cursor.execute("UPDATE collector_integration SET enabled = true WHERE integration_key IN ('github', 'websites')")
+        self.client.force_login(world.olive)
+        session = self.client.cookies[settings.SESSION_COOKIE_NAME]
+        health = self.live_server_url + reverse("console:integration_health")
+        refresh = self.live_server_url + reverse("console:integration_health_refresh")
+
+        with patch("apps.console.views.system_beat_seconds", return_value=1), sync_playwright() as playwright:
+            browser = playwright.chromium.launch(executable_path=which("google-chrome"), args=["--no-sandbox"])
+            page = browser.new_page()
+            page.context.add_cookies([{"name": session.key, "value": session.value, "url": self.live_server_url}])
+            page.goto(self.live_server_url)
+            page.evaluate("window.pilotDocument = true")
+            sidebar = page.get_by_role("navigation", name="Primary")
+            sidebar.get_by_text("Health & Events").click()
+            health_link = sidebar.get_by_role("link", name="Integration health")
+            home = sidebar.get_by_role("link", name="Home")
+            filter_control = page.locator("#health-integration-filter")
+            requests = []
+            page.on("request", lambda request: requests.append(request.url))
+            health_link.click()
+            expect(filter_control).to_be_visible()
+            self.assertEqual(requests.count(health), 1)
+            filter_control.select_option("github")
+            expect(page.locator("#websites")).to_be_hidden()
+
+            home.click()
+            expect(page).to_have_url(self.live_server_url + "/")
+            requests.clear()
+            page.wait_for_timeout(2200)
+            self.assertNotIn(refresh, requests)
+
+            blocked = []
+            page.route(refresh, lambda route: blocked.append(route))
+            paint_start = page.evaluate("performance.now()")
+            health_link.click()
+            expect(filter_control).to_have_value("github")
+            expect(page.locator("#websites")).to_be_hidden()
+            paint_ms, html_bytes = page.evaluate("""start => [
+                performance.now() - start,
+                new TextEncoder().encode(document.querySelector('[data-shell-section]').outerHTML).length
+            ]""", paint_start)
+            print(f"Health held paint observed within {paint_ms:.0f} ms ({html_bytes:,} UTF-8 bytes)")
+            self.assertTrue(page.evaluate("window.pilotDocument"))
+            expect(page).to_have_url(health)
+            self.assertNotIn(health, requests)
+            with page.expect_response(refresh):
+                # Pump Playwright events while holding the response until after the DOM assertions.
+                page.wait_for_function(
+                    "() => document.querySelector('#health-refresh').classList.contains('htmx-request')"
+                )
+                blocked[0].continue_()
+            self.assertEqual(requests.count(refresh), 1)
+            page.unroute(refresh)
+            expect(filter_control).to_have_value("github")
+            page.evaluate("""() => {
+                Object.defineProperty(document, "hasFocus", {configurable: true, value: () => false});
+                window.dispatchEvent(new Event("blur"));
+            }""")
+            requests.clear()
+            page.wait_for_timeout(2200)
+            self.assertNotIn(refresh, requests)
+            page.evaluate("""() => {
+                delete document.hasFocus;
+                window.dispatchEvent(new Event("focus"));
+            }""")
+
+            filter_control.select_option("websites")
+            page.go_back()
+            expect(page).to_have_url(self.live_server_url + "/")
+            page.go_back()
+            expect(filter_control).to_have_value("github")
+            page.go_forward()
+            expect(page).to_have_url(self.live_server_url + "/")
+            page.go_forward()
+            expect(filter_control).to_have_value("websites")
+
+            query_url = health + "?test=other-route"
+            health_link.evaluate("(link, url) => link.href = url", query_url)
+            with page.expect_request(query_url):
+                health_link.click()
+            expect(page).to_have_url(query_url)
+            expect(filter_control).to_have_value("")
+            health_link.evaluate("(link, url) => link.href = url", health)
+
+            slow_url = health + "?test=slow"
+            page.evaluate("""() => {
+                const ajax = window.htmx.ajax;
+                window.htmx.ajax = (method, url, options) => ajax(method, url, url.endsWith("?test=slow")
+                    ? {...options, handler: (...args) => { window.releaseSlow = () => options.handler(...args); }}
+                    : options);
+            }""")
+            health_link.evaluate("(link, url) => link.href = url", slow_url)
+            health_link.click()
+            page.wait_for_function("() => typeof window.releaseSlow === 'function'")
+            home.click()
+            expect(page).to_have_url(self.live_server_url + "/")
+            page.evaluate("window.releaseSlow()")
+            expect(page).to_have_url(self.live_server_url + "/")
+            health_link.evaluate("(link, url) => link.href = url", health)
+            health_link.click()
+            expect(page).to_have_url(health)
+            expect(filter_control).to_have_value("websites")
+
+            page.reload()
+            expect(filter_control).to_have_value("")
+            self.assertIsNone(page.evaluate("window.pilotDocument"))
+
+            filter_control.select_option("github")
+            home.click()
+            expect(page).to_have_url(self.live_server_url + "/")
+            page.context.clear_cookies(name=settings.SESSION_COOKIE_NAME)
+            health_link.click()
+            login = page.locator("form.login")
+            expect(login).to_be_visible()
+            login.get_by_label("Email").fill(world.olive.email)
+            login.get_by_label("Password").fill(PASSWORD)
+            login.get_by_role("button", name="Sign in").click()
+            expect(page).to_have_url(health)
+            expect(filter_control).to_have_value("")
+            browser.close()
+
     def test_health_figures_and_badges_in_light_and_dark(self):
         from playwright.sync_api import expect, sync_playwright
 

@@ -61,6 +61,23 @@ class CapturePageTests(ConsoleBase):
         self.assertEqual(self.olive_c.post("/health/integration-health/").status_code, 405)
         self.assertEqual(self.sid_c.get("/health/collector-state/").status_code, 404)
 
+    def test_navigation_fragments_use_the_same_authenticated_section(self):
+        health = reverse("console:integration_health")
+        headers = {"HTTP_HX_REQUEST": "true", "HTTP_X_ABOS_SECTION": "true"}
+        fragment = self.olive_c.get(health, **headers)
+        self.assertContains(fragment, "data-section-cache")
+        self.assertNotContains(fragment, "<main")
+        self.assertIn("X-ABOS-Section", fragment.headers["Vary"])
+        self.assertIn("no-store", fragment.headers["Cache-Control"])
+        home = self.olive_c.get(reverse("console:home"), **headers)
+        self.assertContains(home, "data-shell-section")
+        self.assertNotContains(home, "data-section-cache")
+        refresh = self.olive_c.get(reverse("console:integration_health_refresh"), **HX)
+        scope = refresh.headers["X-ABOS-Section-Scope"]
+        self.assertContains(fragment, f'data-section-scope="{scope}"')
+        self.assertContains(home, f'data-section-scope="{scope}"')
+        self.assertEqual(self.sid_c.get(health, **headers).status_code, 404)
+
     def test_integration_card_displays_only_the_friendly_name(self):
         page = self.olive_c.get(reverse("console:integration_health"))
         self.assertContains(page, '<article class="list-card capture-card" id="unifi_home">')

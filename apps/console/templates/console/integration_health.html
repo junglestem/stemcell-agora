@@ -1,9 +1,6 @@
 {% extends "console/base.html" %}
+{% load static %}
+{% block head %}<script src="{% static 'console/integration-health.js' %}" defer></script>{% endblock %}
 {% block title %}Integration health · {{ tenant.name }}{% endblock %}
-{% block content %}
-<h1>Integration health</h1>
-{% include "console/_health_totals.html" %}
-{% include "core/callout.html" with headline="Capture health" body=note only %}
-<div id="health-refresh" hidden hx-get="{% url 'console:integration_health_refresh' %}" hx-trigger="every {{ refresh_beat }}s, abos:refocus" hx-swap="none"></div>
-{% include "console/_health_cards.html" %}
-{% endblock %}
+{% block breadcrumb %}{% endblock %}
+{% block content %}{% include "console/_health_section.html" %}{% endblock %}

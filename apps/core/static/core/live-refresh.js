@@ -24,15 +24,23 @@
     } else if (!playing) {
       playing = true;
       for (const source of document.querySelectorAll(sources)) {
-        window.htmx.trigger(source, catchUp);
+        if (!source.hasAttribute("data-section-wait")) window.htmx.trigger(source, catchUp);
       }
     }
   }
 
+  document.addEventListener("abos:section-painted", ({target}) => {
+    for (const source of target.querySelectorAll("[data-section-wait]")) {
+      source.removeAttribute("data-section-wait");
+      if (playing && focused()) window.htmx.trigger(source, catchUp);
+    }
+  });
+
   // HTMX's every trigger has no DOM event. Explicit user events on the same
   // element still go through, and refocus bypasses the regular beat's filter.
   document.addEventListener("htmx:confirm", (event) => {
-    if (automatic(event.detail, event.detail.etc) && (!playing || !focused())) event.preventDefault();
+    if (automatic(event.detail, event.detail.etc) && (!playing || !focused() ||
+        event.detail.elt.hasAttribute("data-section-wait"))) event.preventDefault();
   });
   document.addEventListener("htmx:beforeSend", ({detail}) => {
     if (!automatic(detail.requestConfig, detail.etc)) return;

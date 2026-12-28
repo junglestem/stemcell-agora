@@ -1,3 +1,5 @@
 {% extends "console/base.html" %}
+{% load static %}
+{% block head %}<script src="{% static 'console/integration-health.js' %}" defer></script>{% endblock %}
 {% block title %}Home · Agora{% endblock %}
-{% block content %}<h1>Hi, {{ chrome_user.name }}</h1>{% endblock %}
+{% block content %}{% include "console/_home_section.html" %}{% endblock %}

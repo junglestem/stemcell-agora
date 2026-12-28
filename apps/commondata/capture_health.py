@@ -52,6 +52,10 @@ _KEPT = retained_observation_sql()
 # Keep the fact scan on the narrow covering index and reuse its result for
 # history, compression counts, and the snapshot span used by credits.
 _REFRESH = f"""
+    INSERT INTO public.collector_capture_stat AS stat (
+        integration_key, measured_at, captures, changes, records, history_rows, staged_observations,
+        full_writes, stored_dittos, skipped_full_writes
+    )
     WITH endpoint_counts AS MATERIALIZED (
         SELECT endpoint.id AS endpoint_id, endpoint.integration_key, counts.*
         FROM public.facts_endpoint AS endpoint
@@ -73,10 +77,6 @@ _REFRESH = f"""
                sum(full_writes) AS full_writes, sum(stored_dittos) AS stored_dittos
         FROM endpoint_counts
         GROUP BY integration_key
-    )
-    INSERT INTO public.collector_capture_stat AS stat (
-        integration_key, measured_at, captures, changes, records, history_rows, staged_observations,
-        full_writes, stored_dittos, skipped_full_writes
     )
     SELECT i.integration_key, %s,
            COALESCE(runs.captures, 0),

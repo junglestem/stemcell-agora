@@ -317,8 +317,10 @@ def relativize(queries: list[Query], target, today: date, question: str) -> list
     The composer is told today's date and writes ``today`` minus N as a calendar day.
     Stored that way, every replay keeps that same day. On a relative ask, a date
     within a year of ``today`` is kept as days before today and resolved when the
-    query runs. An ask that names a calendar day, and a date more than a year
-    from the compile day, stays that calendar day.
+    query runs. A day the question itself writes stays that calendar day, so a mixed
+    window (``between 2026-12-25 and today``) keeps its fixed end while the relative
+    end still moves. An ask that names only calendar days, and a date more than a
+    year from the compile day, stays that calendar day.
     """
     if not isinstance(question, str) or _RELATIVE_ASK.search(question) is None or not isinstance(today, date):
         return list(queries)
@@ -328,30 +330,35 @@ def relativize(queries: list[Query], target, today: date, question: str) -> list
     for item in queries:
         owner = owners.get(item.integration) if many else target
         entity = owner.schema.entity(item.entity) if owner is not None else None
-        where = tuple(_as_relative(entity, cond, today) for cond in item.where)
+        where = tuple(_as_relative(entity, cond, today, question) for cond in item.where)
         rewritten.append(replace(item, where=where))
     return rewritten
 
 
-def _as_relative(entity: Entity | None, cond: Condition, today: date) -> Condition:
+def _as_relative(entity: Entity | None, cond: Condition, today: date, question: str) -> Condition:
     field = entity.field(cond.field) if entity is not None else None
     if field is None or field.type != "date":
         return cond
-    value = _shift_date(cond.value, today)
+    value = _shift_date(cond.value, today, question)
     return cond if value is cond.value else Condition(cond.field, cond.op, value)
 
 
-def _shift_date(value, today: date):
+def _shift_date(value, today: date, question: str):
     if isinstance(value, str):
-        return _shifted_day(value, today)
+        return _shifted_day(value, today, question)
     if isinstance(value, list):
-        shifted = [_shift_date(item, today) for item in value]
+        shifted = [_shift_date(item, today, question) for item in value]
         return value if all(new is old for new, old in zip(shifted, value)) else shifted
     return value
 
 
-def _shifted_day(value: str, today: date):
-    if not ISO_DATE.match(value):
+def _question_names_day(question: str, day: str) -> bool:
+    """True when the ask writes this ISO day, so the bound is a fixed endpoint."""
+    return re.search(rf"\b{re.escape(day)}\b", question) is not None
+
+
+def _shifted_day(value: str, today: date, question: str):
+    if not ISO_DATE.match(value) or _question_names_day(question, value):
         return value
     try:
         parsed = date.fromisoformat(value)

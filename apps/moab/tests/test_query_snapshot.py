@@ -493,6 +493,75 @@ class QuerySnapshotTests(TestCase):
         )
         self.assertNotIn(moved_start, json.dumps(replayed))
 
+    def test_a_mixed_window_keeps_the_named_day_and_moves_only_the_relative_end(self):
+        opened = datetime(2026, 12, 27, tzinfo=dt_timezone.utc)
+        later = datetime(2027, 1, 1, tzinfo=dt_timezone.utc)
+        named = "2026-12-25"
+        document = upload(str(self.owner.pk), "orders.csv", (
+            "name,placed\n"
+            "before,2026-12-24\n"
+            "named,2026-12-25\n"
+            "kept,2026-12-26\n"
+            "opened,2026-12-27\n"
+            "between,2026-12-30\n"
+            "replay,2027-01-01\n"
+        ).encode())
+        board = {
+            "interpretation": "Orders placed between 2026-12-25 and today.",
+            "queries": [{
+                "id": "orders", "entity": "data", "select": ["name", "placed"],
+                "where": [
+                    {"field": "placed", "op": "gte", "value": named},
+                    {"field": "placed", "op": "lte", "value": opened.date().isoformat()},
+                ],
+            }],
+            "lang": (
+                'root = Stack([title, orders])\n'
+                'title = SectionTitle("Orders")\n'
+                'orders = DataTable("Orders", "orders", ["name", "placed"])'
+            ),
+        }
+        question = "Orders placed between 2026-12-25 and today"
+        body = {"question": question, "integration": f"doc-{document.pk}"}
+        calls = []
+        first, calls = self._post(body, board, clock=opened, calls=calls)
+        self.assertEqual(len(calls), 1, first)
+        self.assertEqual(first["outcome"], "matched", first)
+        self.assertEqual(
+            [row["name"] for row in first["datasets"]["orders"]["rows"]],
+            ["named", "kept", "opened"],
+        )
+        self.assertEqual(
+            [item["value"] for item in first["interpretation"]["queries"][0]["where"]],
+            [named, opened.date().isoformat()],
+        )
+        stored = QueryHistory.objects.get(
+            owner_sub=str(self.owner.pk), source=f"doc-{document.pk}",
+        ).questions[-1]
+        self.assertEqual(
+            [item["value"] for item in stored["snapshot"]["queries"][0]["where"]],
+            [named, {"days_before_today": 0}],
+        )
+
+        second, calls = self._post(body, board, clock=later, calls=calls)
+        self.assertEqual(len(calls), 1, second)
+        self.assertEqual(
+            [row["name"] for row in second["datasets"]["orders"]["rows"]],
+            ["named", "kept", "opened", "between", "replay"],
+        )
+        self.assertEqual(
+            [item["value"] for item in second["interpretation"]["queries"][0]["where"]],
+            [named, later.date().isoformat()],
+        )
+        self.assertEqual(second["lang"], first["lang"])
+        replayed = QueryHistory.objects.get(
+            owner_sub=str(self.owner.pk), source=f"doc-{document.pk}",
+        ).questions[-1]["snapshot"]
+        self.assertEqual(
+            [item["value"] for item in replayed["queries"][0]["where"]],
+            [named, {"days_before_today": 0}],
+        )
+
     def test_an_unreadable_config_does_not_serve_or_store_a_snapshot(self):
         self._stage_repo("stemcell-agora")
         body = {"question": "Show the repositories", "integration": "github"}

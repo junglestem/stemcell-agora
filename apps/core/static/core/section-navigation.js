@@ -15,6 +15,9 @@
   const scope = initial.dataset.sectionScope;
   const pollers = '[hx-trigger^="every "]';
   const selection = "select[data-section-selection][id]";
+  // Held values are section shape and filters. A control opts in. Everything else keeps
+  // its markup default, so a composer, a correction, or an editor draft does not survive.
+  const heldValue = "[data-section-selection], [data-rotation-kind]";
   let bytes = 0;
   let epoch = 0;
   let behaviorToken = 0;
@@ -48,22 +51,41 @@
     snapshots.delete(key);
   }
 
-  // Copy live control values onto the clone, then drop draft values. outerHTML keeps
-  // attributes, not the properties a visitor just set. Drafts are shape without a value.
-  function syncControl(live, copy) {
-    if (!live || !copy || live.nodeType !== 1 || live.tagName !== copy.tagName) return;
-    if (live.matches("[data-section-draft]")) {
-      if ("value" in copy) copy.value = "";
-      copy.removeAttribute("value");
-      if (copy.matches("textarea")) copy.textContent = "";
-    } else if (live.matches("textarea")) {
+  // outerHTML keeps attributes, not the properties a visitor just set. Opted-in controls
+  // keep the value on screen. A committed number keeps data-last when the field is still mid-edit.
+  // Every other control returns to its markup default.
+  function copyValue(live, copy) {
+    if (live.matches("textarea")) {
       copy.textContent = live.value;
     } else if (live.matches("input") && live.type !== "file") {
       if (live.type === "checkbox" || live.type === "radio") copy.toggleAttribute("checked", live.checked);
-      else copy.setAttribute("value", live.value);
+      else copy.setAttribute("value", live.dataset.last !== undefined && live.value !== live.dataset.last ? live.dataset.last : live.value);
     } else if (live.matches("select")) {
       const value = live.value;
       for (const option of copy.options) option.toggleAttribute("selected", option.value === value);
+    }
+  }
+
+  function restoreDefault(live, copy) {
+    if (live.matches("textarea")) {
+      copy.textContent = live.defaultValue;
+    } else if (live.matches("input") && live.type !== "file") {
+      if (live.type === "checkbox" || live.type === "radio") copy.toggleAttribute("checked", live.defaultChecked);
+      else if (live.defaultValue) copy.setAttribute("value", live.defaultValue);
+      else copy.removeAttribute("value");
+    } else if (live.matches("select")) {
+      for (const option of copy.options) {
+        const source = [...live.options].find((item) => item.value === option.value);
+        option.toggleAttribute("selected", Boolean(source?.defaultSelected));
+      }
+    }
+  }
+
+  function syncControl(live, copy) {
+    if (!live || !copy || live.nodeType !== 1 || live.tagName !== copy.tagName) return;
+    if (live.matches("input, textarea, select")) {
+      if (live.matches(heldValue) && !live.matches("[data-section-draft]")) copyValue(live, copy);
+      else restoreDefault(live, copy);
     }
     const liveKids = [...live.children];
     const copyKids = [...copy.children];

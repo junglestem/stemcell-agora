@@ -150,7 +150,7 @@
       let data;
       try { data = JSON.parse(xhr.responseText); } catch { data = null; }
       apply(successful ? data : null, xhr.status);
-      if (successful && data && !data.error) writeHeld(driver.closest(".canvas, .board-view"), data, true);
+      if (successful && data && !data.error) writeHeld(driver.closest(".canvas, .board-view, #board-view-canvas"), data, true);
     };
     driver.addEventListener("htmx:configRequest", configure);
     driver.addEventListener("htmx:beforeRequest", before);
@@ -410,6 +410,53 @@
     return add(q);
   }
 
+  function bindCorrection(form, info, asked) {
+    const field = form.querySelector("input");
+    form.addEventListener("submit", (event) => {
+      event.preventDefault();
+      const text = field?.value.trim();
+      if (!text || !asked) return;
+      const scope = info.integrations
+        ? { integrations: info.integrations.map((item) => item.key) }
+        : { integration: info.integration?.key };
+      if (!scope.integration && !scope.integrations) return;
+      ask(asked, { ...scope, amendment: text, previous: info.summary || "" });
+    }, { signal });
+  }
+
+  function askedOf(article) {
+    const previous = article.previousElementSibling;
+    if (!previous?.classList.contains("q")) return "";
+    const copy = previous.cloneNode(true);
+    copy.querySelectorAll("svg, .q-source").forEach((node) => node.remove());
+    return copy.textContent.trim();
+  }
+
+  function stripActions(root) {
+    root.querySelectorAll(".response-actions, .feedback-form, .pin-control, .expand-control, .shell-ghost").forEach((node) => node.remove());
+  }
+
+  // A restored answer keeps the buttons and the correction form, without the listeners
+  // that were bound when the answer was first drawn.
+  function rebindAnswer(canvas, payload) {
+    const article = canvas.closest("article");
+    if (article && thread.contains(article)) {
+      stripActions(article);
+      const asked = askedOf(article);
+      const form = payload.interpretation && article.querySelector("form.interp-fix");
+      if (form) bindCorrection(form, payload.interpretation, asked);
+      answerActions(payload, article, asked);
+      return;
+    }
+    if (!pinnedResult.contains(canvas) || !window.MoabTemplates) return;
+    stripActions(pinnedResult);
+    window.MoabTemplates.offer(payload, pinnedResult, {
+      pin: pinnedResult.dataset.pin,
+      template: pinnedResult.dataset.template,
+      title: pinnedResult.querySelector("h2")?.textContent || payload.title || "",
+    });
+  }
+
   // The interpretation of a generated dashboard (#204): which integration it read, which entities and fields it used, and how it narrowed them, in the schema's own names, so the
   // person can see what the dashboard is made of and correct it. The sentence is the model's reading; the list under it is built by the server from the validated queries.
   function interpretation(info, asked) {
@@ -446,11 +493,7 @@
     const send = el("button", "", "Correct");
     send.type = "submit";
     fix.append(input, send);
-    fix.addEventListener("submit", (e) => {
-      e.preventDefault();
-      const text = input.value.trim();
-      if (text && asked) ask(asked, { ...(info.integrations ? { integrations: info.integrations.map((i) => i.key) } : { integration: info.integration.key }), amendment: text, previous: info.summary || "" });
-    });
+    bindCorrection(fix, info, asked);
     card.append(fix);
     return card;
   }
@@ -667,6 +710,8 @@
       window.MoabCanvas.mount(canvas, payload, {
         checkNow, rerun: rerunFor(binding),
         poll: binding ? (driver, refresh) => pollAnswer(binding, driver, refresh) : null,
+        // The island adopts a filter here, before the next poll. The held copy has to match.
+        accepted: (fresh) => writeHeld(canvas, fresh, true),
       });
     }
     writeHeld(canvas, payload);
@@ -1106,19 +1151,24 @@
   $("clear-board").addEventListener("click", clear);
   document.querySelectorAll(".chip").forEach((c) => c.addEventListener("click", (e) => { e.preventDefault(); ask(c.dataset.q); }));
 
-  // A restored section is painted HTML. Mount the held payloads back into their canvases
-  // and rebind stages. The first visit has no held payload, so this does nothing.
+  // A restored section is painted HTML. Mount the held payloads back into their canvases,
+  // including an open full-screen board, and rebind stages and answer actions. The first
+  // visit has no held payload, so this does nothing.
   let latest = null;
+  const overlay = $("board-view");
+  const overlayCanvas = $("board-view-canvas");
   const heldNodes = [
     ...thread.querySelectorAll(".canvas"),
     ...pinnedResult.querySelectorAll(".board-view"),
   ];
+  if (overlayCanvas && overlay && !overlay.hidden) heldNodes.push(overlayCanvas);
   for (const canvas of heldNodes) {
     if (canvas.classList.contains("board-view") && canvas.parentElement?.closest(".board-view, .canvas")) continue;
     const payload = readHeld(canvas);
     if (!payload) continue;
     canvas.replaceChildren();
     draw(canvas, payload);
+    rebindAnswer(canvas, payload);
     const binding = payload.shape === "board" && !payload.board && thread.contains(canvas) ? bindingFor(payload) : null;
     if (binding) latest = { canvas, binding };
   }

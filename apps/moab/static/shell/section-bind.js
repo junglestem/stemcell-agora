@@ -20,7 +20,8 @@
   document.addEventListener("abos:section-release", (event) => {
     const section = event.target;
     if (!section?.querySelector?.("#ask")) return;
-    for (const canvas of section.querySelectorAll(".canvas, .board-view")) window.MoabCanvas?.unmount(canvas);
+    for (const canvas of section.querySelectorAll(".canvas, .board-view, #board-view-canvas")) window.MoabCanvas?.unmount(canvas);
+    document.body.classList.remove("board-open");
     bind.release();
   });
 })();

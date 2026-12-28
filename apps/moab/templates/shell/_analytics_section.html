@@ -42,7 +42,7 @@
   <p id="smart-board-status" role="status" hidden></p>
   <div class="rotation-setting">
     <label for="rotation-seconds">Rotation interval</label>
-    <input id="rotation-seconds" type="number" inputmode="numeric" min="1" max="3600" step="1" value="{{ rotation.seconds }}" data-last="{{ rotation.seconds }}" aria-describedby="rotation-seconds-unit">
+    <input id="rotation-seconds" type="number" inputmode="numeric" min="1" max="3600" step="1" value="{{ rotation.seconds }}" data-last="{{ rotation.seconds }}" data-section-selection aria-describedby="rotation-seconds-unit">
     <span id="rotation-seconds-unit">seconds</span>
   </div>
   <div id="scope-options">
@@ -144,4 +144,16 @@
     <div class="feedback-actions"><button type="button" class="feedback-cancel">Skip</button><button type="submit" class="primary feedback-send">Send</button></div>
   </form>
 </template>
+<div id="board-view" class="board-screen" hidden tabindex="-1" aria-labelledby="board-view-title">
+  <div class="board-screen-bar">
+    <div class="board-screen-heading">
+      <h2 id="board-view-title"></h2>
+      <p id="board-view-meta" class="board-screen-meta"></p>
+    </div>
+    <button type="button" id="board-view-close" class="shell-dismiss" aria-label="Close" title="Close (Esc)">×</button>
+  </div>
+  <div class="board-screen-body">
+    <div id="board-view-canvas" class="board-screen-canvas"></div>
+  </div>
+</div>
 </div>

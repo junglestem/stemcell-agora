@@ -23,7 +23,7 @@ function isEmptyAnswer(payload) {
 // Board state that language drives (#362, WS10): the conversation can change the board's state (a filter, a period, a layout edit) and hands the island the fresh board with `adopt` (the
 // shell's call, `MoabCanvas.adopt`). It is the same swap a control change makes: the payload and the choices it carries replace what is shown, in place, and whatever was in flight (a re-run,
 // a refresh) is superseded, since what the viewer just said is the newest word on the board.
-function Canvas({ payload: first, onCheckNow, onRerun, onAdopt, poll }) {
+function Canvas({ payload: first, onCheckNow, onRerun, onAdopt, onAccepted, poll }) {
   const [payload, setPayload] = useState(first);
   const [params, setParams] = useState(first.controls?.params || {});
   const [pending, setPending] = useState(false);
@@ -69,8 +69,10 @@ function Canvas({ payload: first, onCheckNow, onRerun, onAdopt, poll }) {
       setPayload(fresh);
       setParams(fresh.controls?.params || {});
       setStale(false);
+      // The shell holds this payload for the next paint. A later poll must not be the first write.
+      onAccepted?.(fresh);
     },
-    [params, onRerun],
+    [params, onRerun, onAccepted],
   );
 
   const refresh = (force) => {
@@ -155,7 +157,7 @@ window.MoabCanvas = {
     roots.set(el, root);
     const onAdopt = (fn) => (fn ? adopters.set(el, fn) : adopters.delete(el));
     // key forces a fresh island per composition (views are ephemeral).
-    root.render(<Canvas key={Date.now()} payload={payload} onCheckNow={handlers.checkNow} onRerun={handlers.rerun || null} poll={handlers.poll} onAdopt={onAdopt} />);
+    root.render(<Canvas key={Date.now()} payload={payload} onCheckNow={handlers.checkNow} onRerun={handlers.rerun || null} poll={handlers.poll} onAdopt={onAdopt} onAccepted={handlers.accepted || null} />);
   },
   // The conversation changed this board's state (#362, WS10): draw the fresh board in the island that is already there. False when the island is gone (the board was erased).
   adopt(el, payload) {

@@ -84,13 +84,7 @@ class QuerySnapshotTests(TestCase):
             payload = reply(len(made)) if callable(reply) else reply
             return Completion(json.dumps(payload), "test/model", 0, 0, 0, None)
 
-        stack = [
-            patch.object(staged, "connections", {"moab_ro": connection}),
-            patch.object(staged.shared, "connections", {"default": connection, "moab_ro": connection}),
-            patch("django.db.transaction.connections", {"default": connection, "moab_ro": connection}),
-            patch.object(websites, "connections", {"moab_ro": connection}),
-            patch("apps.moab.composer_client.complete", side_effect=complete),
-        ]
+        stack = [*self._staged_reads(), patch("apps.moab.composer_client.complete", side_effect=complete)]
         if clock is not None:
             stack.append(patch.object(websites, "utcnow", return_value=clock))
             stack.append(patch("apps.moab.integrations.generation.utcnow", return_value=clock))
@@ -101,6 +95,14 @@ class QuerySnapshotTests(TestCase):
             response = self.client.post(ASK, body, content_type="application/json", HTTP_HOST=HOST)
         self.assertEqual(response.status_code, 200, response.content)
         return response.json(), made
+
+    def _staged_reads(self):
+        return [
+            patch.object(staged, "connections", {"moab_ro": connection}),
+            patch.object(staged.shared, "connections", {"default": connection, "moab_ro": connection}),
+            patch("django.db.transaction.connections", {"default": connection, "moab_ro": connection}),
+            patch.object(websites, "connections", {"moab_ro": connection}),
+        ]
 
     def _github_board(self, interpretation="Repositories."):
         return {
@@ -290,16 +292,22 @@ class QuerySnapshotTests(TestCase):
         }
         question = "Show websites and domains"
         calls = []
-        first, calls = self._post(
-            {"question": question, "integrations": ["websites", "godaddy"]}, board, calls=calls,
-        )
+        with patch.object(query_views, "perf_counter", side_effect=[10, 14.5]):
+            first, calls = self._post(
+                {"question": question, "integrations": ["websites", "godaddy"]}, board, calls=calls,
+            )
+        self.assertEqual(first["provenance"], "served in 4.5s by test/model")
+        self.assertFalse(first["pin"]["pinnable"])
         self.assertEqual(len(calls), 1, first)
         self.assertEqual(first["outcome"], "matched", first)
         self.assertEqual(first["datasets"]["sites"]["rows"], [{"site": "junglestem.com", "state": "up"}])
         self.assertEqual(first["datasets"]["domains"]["rows"], [{"domain": "example.com", "status": "ACTIVE"}])
-        second, calls = self._post(
-            {"question": question, "integrations": ["godaddy", "websites"]}, board, calls=calls,
-        )
+        with patch.object(query_views, "perf_counter", side_effect=[20, 20.2]):
+            second, calls = self._post(
+                {"question": question, "integrations": ["godaddy", "websites"]}, board, calls=calls,
+            )
+        self.assertEqual(second["provenance"], "served in 0.2s from cache")
+        self.assertEqual(second["pin"], {"pinnable": True, "id": None})
         self.assertEqual(len(calls), 1)
         self.assertEqual(second["datasets"]["sites"]["rows"], first["datasets"]["sites"]["rows"])
         self.assertEqual(second["datasets"]["domains"]["rows"], first["datasets"]["domains"]["rows"])
@@ -311,6 +319,28 @@ class QuerySnapshotTests(TestCase):
         self.assertEqual(
             {query["integration"] for query in stored["queries"]}, {"websites", "godaddy"},
         )
+
+        with ExitStack() as stack:
+            for reader in self._staged_reads():
+                stack.enter_context(reader)
+            response = self.client.post(
+                "/monitor/pinned-views/pins", {"answer": second["feedback_token"]},
+                content_type="application/json", HTTP_HOST=HOST,
+            )
+            self.assertEqual(response.status_code, 201)
+            pin = Pin.objects.get(pk=response.json()["pin"]["id"])
+            opened = self.client.get(f"/monitor/pinned-views/pins/{pin.pk}", HTTP_HOST=HOST)
+            self.assertEqual(opened.status_code, 200)
+            self.assertEqual(opened.json()["datasets"]["sites"]["rows"], second["datasets"]["sites"]["rows"])
+            self.assertEqual(opened.json()["datasets"]["domains"]["rows"], second["datasets"]["domains"]["rows"])
+        self.assertEqual(pin.sources, stored["keys"])
+        self.assertEqual(pin.spec["queries"], stored["queries"])
+        self.assertNotIn("datasets", pin.spec)
+        third, calls = self._post(
+            {"question": question, "integrations": ["websites", "godaddy"]}, board, calls=calls,
+        )
+        self.assertEqual(len(calls), 1)
+        self.assertEqual(third["pin"], {"pinnable": True, "id": pin.pk})
 
     def test_one_viewers_snapshot_does_not_serve_another(self):
         self._stage_repo("stemcell-agora")

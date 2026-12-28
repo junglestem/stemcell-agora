@@ -3,6 +3,7 @@ import hashlib
 import json
 import logging
 from datetime import timedelta
+from time import perf_counter
 
 from django.core import signing
 from django.db import DatabaseError, IntegrityError, router, transaction
@@ -10,7 +11,7 @@ from django.http import Http404, JsonResponse
 from django.utils import timezone
 from django.views.decorators.http import require_POST, require_safe
 
-from . import feedback_export, integrations, query_history, query_snapshot, smart_board
+from . import feedback_export, integrations, model_registry, query_history, query_snapshot, smart_board
 from .boards import services as boards, sharing
 from .boards.models import Pin
 from .document_views import scope_for
@@ -47,6 +48,7 @@ def _render(spec, scope, *, params=None, layout=None, board=False):
 
 @require_POST
 def ask(request):
+    started = perf_counter()
     body = _body(request)
     question = body.get("question")
     if not isinstance(question, str) or not question.strip() or len(question) > 500:
@@ -119,8 +121,16 @@ def ask(request):
             if payload.get("shape") == "board" and (saved or layout):
                 _, state, _ = _render(spec, scope, params=saved, layout=layout)
                 payload = {**state, "usage": payload.get("usage", {})}
-            payload["feedback_token"] = answer_token(scope, spec, question, body.get("interaction"))
-            payload["pin"] = _offer(scope.owner_sub, spec)
+            payload["feedback_token"] = answer_token(
+                scope, spec, question, body.get("interaction"), from_cache=stored is not None,
+            )
+            payload["pin"] = _offer(scope.owner_sub, spec, from_cache=stored is not None)
+        model = (generated.usage or {}).get("model")
+        if stored is not None and generated.ok:
+            payload["provenance"] = f"served in {perf_counter() - started:.1f}s from cache"
+        elif model:
+            label = next((item.label for item in model_registry.registered_specs() if item.id == model), model)
+            payload["provenance"] = f"served in {perf_counter() - started:.1f}s by {label}"
     except Http404:
         raise
     except Exception as exc:
@@ -364,19 +374,19 @@ def _owned_pin(sub, pk):
     return found
 
 
-def answer_token(scope, spec, question, interaction=None):
+def answer_token(scope, spec, question, interaction=None, *, from_cache=False):
     return signing.dumps({
-        "sub": scope.owner_sub, "interaction": interaction, "spec": spec, "question": question,
+        "sub": scope.owner_sub, "interaction": interaction, "spec": spec, "question": question, "from_cache": from_cache,
     }, salt=SALT, compress=True)
 
 
-def _offer(sub, spec):
+def _offer(sub, spec, *, from_cache=False):
     from . import dashboard_templates as templates
 
     pk = Pin.objects.filter(owner_sub=sub, spec_key=_board_identity(spec)).values_list("pk", flat=True).first()
     if pk is None:
         try:
-            templates.fixed_spec(spec)
+            templates.pin_spec(spec, from_cache=from_cache)
         except templates.TemplateError:
             return {"pinnable": False, "id": None}
     return {"pinnable": True, "id": pk}
@@ -411,7 +421,7 @@ def pin_create(request):
     from . import dashboard_templates as templates
 
     try:
-        pinned_spec = templates.fixed_spec(spec)
+        pinned_spec = templates.pin_spec(spec, from_cache=token.get("from_cache", False))
     except templates.TemplateError as exc:
         return JsonResponse({"error": exc.message}, status=exc.status)
     checked = integrations.reopen(

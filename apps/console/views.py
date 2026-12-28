@@ -1249,7 +1249,7 @@ def partner_integration_detail(request, key):
                 return JsonResponse({"value": value})
             if action == "auto_tune" and htmx:
                 pass
-            elif action in {"rotate", "auto_tune", "set_model"}:
+            elif action in {"rotate", "auto_tune", "set_model", "add_site", "remove_site"}:
                 return redirect("console:partner_integration_detail", key=key)
             else:
                 return redirect("console:partner_integrations")

@@ -23,6 +23,7 @@ from apps.commondata.collector.pollers.cpanel import normalize_host
 from apps.commondata.collector.pollers.qbo_auth import expires_at, validate
 from apps.commondata.collector.pollers.quickbooks import HOSTS, REALM
 from apps.commondata.collector.scope import scope_values
+from apps.commondata.collector.website_sites import SiteError, add_site, remove_site, rows_from_document
 from apps.commondata.integration_labels import connection_label
 from apps.commondata.management.commands.seed_collector_config import (
     INTEGRATIONS, SCOPE_SETTINGS, bind_scope, settings_document,
@@ -166,6 +167,8 @@ def partner_catalog(*, actor, node, selected=None):
                 if key == "quickbooks" and not enabled and not department and not _qbo_seeded(cursor):
                     row["qbo_tokens"] = QBO_TOKENS
                     row["qbo_expiries"] = QBO_EXPIRIES
+            if key == "websites":
+                row["sites"] = rows_from_document(_document(document) if key in current else {})
             rows.append(row)
     return rows, departments
 
@@ -186,7 +189,7 @@ def change_partner(*, actor, node, key, action, data):
                 if exc.code != "unknown_department":
                     raise
                 raise PartnerError("Select a department.") from exc
-        if action in {"save", "auto_tune", "set_model"}:
+        if action in {"save", "auto_tune", "set_model", "add_site", "remove_site"}:
             cursor.execute("""
                 INSERT INTO public.collector_integration
                     (integration_key, org_node_id, rbac_domain, credential_env, settings)
@@ -203,6 +206,9 @@ def change_partner(*, actor, node, key, action, data):
             raise PartnerError("Integration is unavailable.")
         enabled, declared, current, scope, assigned, cadence_mode = row
         current, scope = _document(current), _document(scope)
+        if action in {"add_site", "remove_site"}:
+            _store_sites(cursor, key, action, data, current)
+            return
         if action == "disable":
             cursor.execute("UPDATE public.collector_integration SET enabled = false WHERE integration_key = %s", (key,))
             return
@@ -279,6 +285,24 @@ def change_partner(*, actor, node, key, action, data):
             from apps.commondata.collector.schedule import rebase_ordinary_deadlines
 
             rebase_ordinary_deadlines(cursor, only_key=key)
+
+
+def _store_sites(cursor, key, action, data, current):
+    """Replace the watched list on the websites row. Enablement and cadence stay as they are."""
+    if key != "websites":
+        raise PartnerError("That integration does not keep a watched list.")
+    try:
+        rows = rows_from_document(current)
+        if action == "add_site":
+            rows = add_site(rows, name=data.get("name"), host=data.get("host"), url=data.get("url"))
+        else:
+            rows = remove_site(rows, data.get("slug"))
+    except SiteError as exc:
+        raise PartnerError(str(exc)) from exc
+    cursor.execute(
+        "UPDATE public.collector_integration SET settings = %s WHERE integration_key = %s",
+        (Jsonb({**current, "sites": rows}), key),
+    )
 
 
 def system_beat():

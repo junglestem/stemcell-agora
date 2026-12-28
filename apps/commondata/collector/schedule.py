@@ -1097,13 +1097,19 @@ def _close_poll(ctx, outcome, exc, finished):
         with transaction.atomic(using=connection.alias):
             with connection.cursor() as cursor:
                 complete_datasets = getattr(outcome, "complete_datasets", ())
-                if outcome.records or complete_datasets:
+                prune_before = getattr(outcome, "prune_before", None)
+                prune_datasets = getattr(outcome, "prune_datasets", ())
+                # An empty enumeration still carries a cutoff. Staging has to run
+                # so sources that were not probed can age out of their endpoints.
+                if outcome.records or complete_datasets or (prune_before is not None and prune_datasets):
                     staged = stage_records(
                         cursor, row, outcome.records, now,
                         complete=(not failed and not getattr(outcome, "partial", False)
                                   and getattr(outcome, "resume_after", None) is None),
                         complete_datasets=complete_datasets,
                         present_sources=getattr(outcome, "present_sources", None),
+                        prune_before=prune_before,
+                        prune_datasets=prune_datasets,
                     )
                 else:
                     staged = 0

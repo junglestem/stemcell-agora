@@ -20,12 +20,14 @@ from django.urls import reverse
 from apps.access import services as access
 from apps.commondata import services as shared
 from apps.commondata.services import system_beat_seconds
-from apps.commondata.collector.pollers import github
+from apps.commondata.collector.http import Http
+from apps.commondata.collector.pollers import github, websites
 from apps.commondata.collector.pollers.qbo_auth import access_pair
 from apps.commondata.collector.heartbeat import snap_down
 from apps.commondata.collector.schedule import cycle
 from apps.commondata.collector.stage import Record, stage_records
 from apps.commondata.collector.vault import ANALYTICS_KEY, KEY_ENV, resolve
+from apps.commondata.collector.website_sites import seed_rows
 from apps.core.services import utcnow
 from config.testkit import RealCommitTestCase, World, member
 
@@ -753,6 +755,142 @@ class PartnerIntegrationTests(TestCase):
         self.client.force_login(self.operator)
         self.assertEqual(self.client.get(reverse("console:partner_integration_tune", args=["github"]), HTTP_HX_REQUEST="true").status_code, 404)
         self.assertEqual(self.client.get(reverse("console:partner_integration_status", args=["github"]), HTTP_HX_REQUEST="true").status_code, 404)
+
+    def test_adding_and_removing_a_watched_site_changes_the_next_probe_and_the_board(self):
+        call_command("seed_collector_config", org_node_id=self.world.acme_root.pk, stdout=StringIO())
+        detail = self.detail("websites")
+        page = self.client.get(detail)
+        self.assertContains(page, "Watched sites")
+        self.assertContains(page, "Add site")
+        for row in seed_rows():
+            self.assertContains(page, row["name"])
+            self.assertContains(page, f'aria-label="Remove {row["name"]}"')
+        self.assertContains(page, "https://www.gacooling.com/")
+        self.assertContains(page, "https://www.appalachian-ministry.com/")
+        document, enabled = self._websites_row()
+        self.assertEqual(document["sites"], seed_rows())
+        self.assertFalse(enabled)
+
+        added = self.client.post(detail, {
+            "action": "add_site", "name": "Example Shop",
+            "host": "example-shop.test", "url": "https://example-shop.test/home",
+        })
+        self.assertEqual(added.status_code, 302)
+        self.assertContains(self.client.get(detail), "Example Shop")
+        document, enabled = self._websites_row()
+        self.assertEqual(document["sites"][:-1], seed_rows())
+        self.assertEqual(document["sites"][-1], {
+            "slug": "example-shop-test", "name": "Example Shop",
+            "host": "example-shop.test", "url": "https://example-shop.test/home",
+        })
+        self.assertFalse(enabled)
+
+        hosts, outcome = self._probe(document)
+        self.assertEqual(hosts, [row["host"] for row in document["sites"]])
+        self.assertIn("example-shop-test", {record.source_record for record in outcome.records})
+        self._stage_websites(outcome.records)
+        shown = {row["site"] for row in self._http_status()}
+        self.assertIn("Example Shop", shown)
+        self.assertIn("junglestem.com", shown)
+
+        removed = self.client.post(detail, {"action": "remove_site", "slug": "junglestem-com"})
+        self.assertEqual(removed.status_code, 302)
+        self.assertNotContains(self.client.get(detail), "junglestem.com")
+        document, enabled = self._websites_row()
+        self.assertFalse(any(row["slug"] == "junglestem-com" for row in document["sites"]))
+        self.assertFalse(enabled)
+        hosts, outcome = self._probe(document)
+        self.assertNotIn("junglestem.com", hosts)
+        self.assertIn("example-shop.test", hosts)
+        self._stage_websites(outcome.records)
+        shown = {row["site"] for row in self._http_status()}
+        self.assertNotIn("junglestem.com", shown)
+        self.assertIn("Example Shop", shown)
+        with connection.cursor() as cursor:
+            cursor.execute("""
+                SELECT count(*) FROM facts_fact
+                WHERE source_record = 'junglestem-com' AND state = 'settled'
+            """)
+            self.assertGreater(cursor.fetchone()[0], 0)
+        call_command("seed_collector_config", org_node_id=self.world.acme_root.pk, stdout=StringIO())
+        document, _enabled = self._websites_row()
+        self.assertFalse(any(row["slug"] == "junglestem-com" for row in document["sites"]))
+        self.assertTrue(any(row["slug"] == "example-shop-test" for row in document["sites"]))
+
+    def test_a_watched_site_change_is_owner_only_and_rejects_a_bad_url(self):
+        call_command("seed_collector_config", org_node_id=self.world.acme_root.pk, stdout=StringIO())
+        github = self.client.get(self.detail("github"))
+        self.assertNotContains(github, "Add site")
+        self.assertNotContains(github, "Watched sites")
+        self.client.force_login(self.operator)
+        self.assertEqual(self.client.post(self.detail("websites"), {
+            "action": "add_site", "name": "Example Shop",
+            "host": "example-shop.test", "url": "https://example-shop.test/",
+        }).status_code, 404)
+        self.client.force_login(self.world.olive)
+        refused = self.client.post(self.detail("websites"), {
+            "action": "add_site", "name": "Example Shop",
+            "host": "example-shop.test", "url": "http://example-shop.test/",
+        })
+        self.assertContains(refused, "Enter an https URL for that host.", status_code=400)
+        document, _enabled = self._websites_row()
+        self.assertEqual(document["sites"], seed_rows())
+
+    def _websites_row(self):
+        with connection.cursor() as cursor:
+            cursor.execute("""
+                SELECT settings, enabled FROM collector_integration WHERE integration_key = 'websites'
+            """)
+            raw, enabled = cursor.fetchone()
+        return (json.loads(raw) if isinstance(raw, str) else raw), enabled
+
+    def _probe(self, settings):
+        seen = []
+
+        class Prober:
+            def dns(self, host):
+                seen.append(host)
+                return {"state": "up", "latency_ms": 1, "detail": "resolves"}
+
+            def observe(self, host, url):
+                return (
+                    {"state": "up", "latency_ms": 4, "detail": "certificate valid", "cert_days_left": 70},
+                    {"state": "up", "latency_ms": 12, "detail": "status 200", "status_code": 200},
+                    {"state": "up", "latency_ms": None, "detail": "HTML page returned", "content_length": 8},
+                )
+
+        outcome = websites.poll(
+            {}, settings, now=datetime(2026, 12, 16, 12, 0, tzinfo=timezone.utc),
+            timeout=(8, 10), state_cursor=None,
+            http=Http(transport=lambda *args, **kwargs: None, timeout=(8, 10)),
+            sleep=lambda _seconds: None, prober=Prober(),
+        )
+        return seen, outcome
+
+    def _stage_websites(self, records):
+        with connection.cursor() as cursor:
+            cursor.execute("""
+                SELECT org_node_id, rbac_domain, public, target_scope
+                FROM collector_integration WHERE integration_key = 'websites'
+            """)
+            node, domain, public, scope = cursor.fetchone()
+            if isinstance(scope, str):
+                scope = json.loads(scope)
+            stage_records(cursor, {
+                "key": "websites", "org_node_id": node, "rbac_domain": domain,
+                "public": public, "target_scope": scope or {},
+            }, records, utcnow())
+
+    def _http_status(self):
+        from apps.moab.document_views import scope_for
+        from apps.moab.read_models import websites as website_read
+
+        with (
+            patch.object(website_read, "connections", {"moab_ro": connection}),
+            patch.object(shared, "connections", {"default": connection, "moab_ro": connection}),
+            patch("django.db.transaction.connections", {"default": connection, "moab_ro": connection}),
+        ):
+            return website_read.read("http_status", scope_for(self.world.olive)).rows
 
 
 @skipUnless(find_spec("playwright") and which("google-chrome"), "Playwright and Chrome render the tune line")

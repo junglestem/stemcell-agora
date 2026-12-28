@@ -65,11 +65,16 @@ class Outcome:
     ``staged_at`` so Health, which reads ``facts_fact``, stays inside the cadence window,
     and moves ``facts_record_current.last_staged_at`` for those records. That is the column
     the ditto trigger writes, and the one the current view prefers. No history row is inserted.
+
+    ``prune_before`` and ``prune_datasets`` age sources this cycle did not emit, once
+    their observation is older than the cutoff. That includes the current fact. An
+    empty enumeration still prunes those datasets. A source this cycle did emit keeps
+    the per-record rule, which leaves its current fact in place.
     """
 
     def __init__(self, records=None, cursor=None, failed=False, error_class=None, secrets=None,
                  resume_after=None, rate_limit=None, complete_datasets=(), partial=False, present_sources=None,
-                 refreshed_datasets=(), refreshed_sources=None):
+                 refreshed_datasets=(), refreshed_sources=None, prune_before=None, prune_datasets=()):
         self.records = list(records or [])
         self.cursor = cursor
         self.failed = failed
@@ -90,9 +95,12 @@ class Outcome:
             for dataset, sources in (refreshed_sources or {}).items()
             if sources
         }
+        self.prune_before = prune_before
+        self.prune_datasets = frozenset(str(dataset) for dataset in (prune_datasets or ()))
 
 
-def stage_records(cursor, integration, records, now, *, complete=True, complete_datasets=(), present_sources=None):
+def stage_records(cursor, integration, records, now, *, complete=True, complete_datasets=(), present_sources=None,
+                  prune_before=None, prune_datasets=()):
     """Insert admitted facts and point each touched endpoint at its newest settled fact.
 
     Visibility (org node, domain, public) is assigned here. A reader sees a fact only when
@@ -205,7 +213,14 @@ def stage_records(cursor, integration, records, now, *, complete=True, complete_
             WHERE endpoint.id = %s
         """, (endpoint_id,))
         _prune(cursor, endpoint_id, record)
-    if any(record.keep or record.prune_before is not None for record in touched.values()):
+    # Sources this cycle did not emit are not in ``touched``. Their current fact
+    # would otherwise stay: prune refuses a row ``facts_record_current`` still
+    # names, and an empty enumeration never reaches an endpoint at all.
+    aged = False
+    if prune_before is not None and prune_datasets:
+        _prune_absent(cursor, integration, records, prune_datasets, prune_before)
+        aged = True
+    if aged or any(record.keep or record.prune_before is not None for record in touched.values()):
         # The same batch that dropped an endpoint's expired facts drops the skip
         # credits measured against those facts. Another endpoint's remaining row
         # does not keep them. Refresh counts writes, Dittos, and credits together.
@@ -339,6 +354,83 @@ def retained_observation_sql(fact="fact", endpoint="endpoint"):
         AND {fact}.marker IN ('', 'ditto')
         AND NOT {fact}.retained_anchor
     """
+
+
+def _prune_absent(cursor, integration, records, datasets, prune_before):
+    """Delete aged facts for sources this cycle did not emit.
+
+    The per-record prune leaves a current pointer in place, which is the right
+    rule for a source that was just observed. A source missing from a complete
+    enumeration has no newer observation coming. Once its last rows are older
+    than the cutoff they go, including the current pointer and, when that row
+    is the endpoint's latest, the endpoint pointer. A full row that a younger
+    ditto inside the window still reconstructs from stays.
+    """
+    datasets = frozenset(str(dataset) for dataset in datasets)
+    present = defaultdict(set)
+    for record in records:
+        if record.dataset in datasets and not record.empty:
+            present[record.dataset].add(str(record.source_record))
+    cursor.execute("""
+        SELECT id, dataset FROM public.facts_endpoint
+        WHERE integration_key = %s AND dataset = ANY(%s)
+          AND org_node_id = %s AND rbac_domain = %s
+    """, (
+        integration["key"], sorted(datasets), integration["org_node_id"], integration["rbac_domain"],
+    ))
+    for endpoint_id, dataset in cursor.fetchall():
+        _prune_absent_endpoint(cursor, endpoint_id, sorted(present.get(dataset, ())), prune_before)
+
+
+# A fact of a source this cycle did not emit, older than the cutoff, unless the
+# next settled row is a ditto that is itself still inside the window.
+_ABSENT_DOOMED = """
+    fact.endpoint_id = %s
+    AND fact.observed_at < %s
+    AND NOT (fact.source_record = ANY(%s::text[]))
+    AND NOT COALESCE((
+        SELECT following.marker = 'ditto' AND following.observed_at >= %s
+        FROM public.facts_fact AS following
+        WHERE following.endpoint_id = fact.endpoint_id
+          AND following.source_record = fact.source_record
+          AND following.state = 'settled'
+          AND (following.observed_at, following.id) > (fact.observed_at, fact.id)
+        ORDER BY following.observed_at, following.id
+        LIMIT 1
+    ), false)
+"""
+
+
+def _prune_absent_endpoint(cursor, endpoint_id, present, prune_before):
+    doomed = (endpoint_id, prune_before, present, prune_before)
+    # The endpoint pointer has no ON DELETE action. Move it off a row this
+    # statement is about to remove before the delete runs.
+    cursor.execute(f"""
+        UPDATE public.facts_endpoint AS endpoint
+        SET latest_settled_fact_id = (
+            SELECT keeper.id
+            FROM public.facts_fact AS keeper
+            WHERE keeper.endpoint_id = endpoint.id
+              AND keeper.state = 'settled'
+              AND keeper.marker <> 'tombstone'
+              AND NOT EXISTS (
+                  SELECT 1 FROM public.facts_fact AS fact
+                  WHERE fact.id = keeper.id AND ({_ABSENT_DOOMED})
+              )
+            ORDER BY keeper.observed_at DESC, keeper.id DESC
+            LIMIT 1
+        )
+        WHERE endpoint.id = %s
+          AND endpoint.latest_settled_fact_id IS NOT NULL
+          AND EXISTS (
+              SELECT 1 FROM public.facts_fact AS fact
+              WHERE fact.id = endpoint.latest_settled_fact_id AND ({_ABSENT_DOOMED})
+          )
+    """, (*doomed, endpoint_id, *doomed))
+    cursor.execute(f"""
+        DELETE FROM public.facts_fact AS fact
+        WHERE {_ABSENT_DOOMED}
+    """, doomed)
 
 
 def _prune(cursor, endpoint_id, record):

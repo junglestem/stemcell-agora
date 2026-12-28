@@ -49,6 +49,7 @@ import json
 import re
 from datetime import date, timedelta, timezone
 from decimal import Decimal
+from time import monotonic
 
 from apps.commondata.collector.errors import NotConfigured, PollError
 from apps.commondata.collector.http import status_error
@@ -61,9 +62,13 @@ from .qbo_auth import access_pair
 MINOR_VERSION = 75
 PAGE_SIZE = 1000
 # Sandbox and production REST allow 500 requests a minute per realm and 10 a second.
-# The gap stays under both. A cycle stops at the per-minute cap and resumes next time.
+# The gap stays under both. A cycle also stops on the wall clock. The request cap
+# is a full minute of calls; at this catalog that walk, plus the payload compare
+# on each page, holds dispatch past the 300s beat. One minute of work returns
+# and the stored cursor continues on the next beat. Nothing is dropped.
 PACE_SECONDS = 0.12
 REQUEST_BUDGET = 500
+CYCLE_SECONDS = 60
 HOSTS = {"sandbox": "sandbox-quickbooks.api.intuit.com"}
 REALM = re.compile(r"[0-9]{1,32}")
 # substitutionGroup IntuitObject in IntuitRestServiceDef.xsd, in that order.
@@ -250,6 +255,7 @@ def poll(credentials, settings, *, now, timeout, state_cursor, http, sleep=None,
     records = []
     seen = set(open_ids)
     made = 0
+    started = monotonic()
     position = 0
     elided = {}
     refreshed = set()
@@ -277,7 +283,9 @@ def poll(credentials, settings, *, now, timeout, state_cursor, http, sleep=None,
             found = bool(resume_found and bookmark) if position == resume_index else False
             rate_walk = _RateWalk(now, bookmark, found)
         while True:
-            if made >= REQUEST_BUDGET:
+            # Stop before the next call. The page already read is staged or elided,
+            # and the cursor names the page this sweep still owes.
+            if made >= REQUEST_BUDGET or (made and monotonic() - started >= CYCLE_SECONDS):
                 # Under the threshold these rows are still staged. Past it they were
                 # dropped on purpose, and their ids are already on the open list.
                 if not eliding:

@@ -1,7 +1,9 @@
 """The events panel: Agora's business events (never device telemetry), shown to signed-in viewers by reach, in Canopy's panel mechanics."""
 import re
 from datetime import timedelta
+from unittest.mock import patch
 
+from django.core.exceptions import ImproperlyConfigured
 from django.test import Client, TestCase
 from django.utils import timezone
 
@@ -191,6 +193,27 @@ class PanelAccessTests(PanelBase):
 
 
 class RecordEventTests(PanelBase):
+    def test_integration_health_updates_and_clears_on_the_explicit_connection(self):
+        at = timezone.now()
+        args = (self.w.acme.pk, self.north.pk, "render", "Render")
+        alias = self.at_north._state.db
+        event = services.sync_integration_status(
+            *args, "Partial", ["deploy (never staged)"], at=at, using=alias,
+        )
+        # Render's collector has an inert default connection. An implicit write
+        # would go through the router and land on that connection.
+        with patch("django.db.router.db_for_write", side_effect=ImproperlyConfigured):
+            updated = services.sync_integration_status(
+                *args, "Partial", ["deploy (stale)"], at=at + timedelta(seconds=300), using=alias,
+            )
+            self.assertEqual(updated.pk, event.pk)
+            self.assertEqual(updated.raised_at, at)
+            self.assertEqual(updated.detail_lines, ["deploy (stale)"])
+            cleared_at = at + timedelta(seconds=600)
+            services.sync_integration_status(*args, "Connected", [], at=cleared_at, using=alias)
+        event.refresh_from_db()
+        self.assertEqual(event.cleared_at, cleared_at)
+
     def test_unknown_type_and_foreign_node_are_refused(self):
         with self.assertRaises(ValueError):
             services.record_event(self.w.acme, self.north, "gateway_offline", "x")  # device telemetry is Canopy's domain

@@ -1198,6 +1198,33 @@ class QuickBooksTests(SimpleTestCase):
             },
         })
 
+    def test_the_wall_clock_budget_yields_and_the_next_poll_continues(self):
+        calls = []
+
+        def handler(method, url, kwargs):
+            query = kwargs["params"].get("query")
+            entity = qbo_query_entity(query)
+            calls.append(entity)
+            return 200, {"QueryResponse": {entity: [{"Id": entity}]}}, None
+
+        with patch.object(quickbooks, "CYCLE_SECONDS", 0):
+            first, paused = self._poll(handler)
+        self.assertEqual(calls, ["RecurringTransaction"])
+        self.assertEqual(paused, [])
+        self.assertTrue(first.partial)
+        self.assertIsNone(first.resume_after)
+        self.assertEqual(first.complete_datasets, frozenset())
+        self.assertEqual(first.cursor, {"index": 1, "start": 1, "sweep": {}})
+        with patch.object(quickbooks, "CYCLE_SECONDS", 0):
+            second, paused = self._poll(handler, cursor=first.cursor)
+        self.assertEqual(calls, ["RecurringTransaction", "Customer"])
+        self.assertEqual(paused, [])
+        self.assertTrue(second.partial)
+        self.assertIsNone(second.resume_after)
+        self.assertEqual(second.cursor, {
+            "index": 2, "start": 1, "sweep": {"customer": ["Customer"]},
+        })
+
     def test_a_refused_type_keeps_the_other_datasets(self):
         def handler(method, url, kwargs):
             query = kwargs["params"].get("query")

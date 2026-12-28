@@ -192,6 +192,13 @@
   padding: var(--pad-button-y) var(--pad-button-x);
 }
 .app-signed-in button.primary:focus-visible { box-shadow: 0 0 0 4px var(--sel-bg); }
+.app-signed-in .shell-detail button.destructive {
+  background: var(--danger-surface);
+  color: var(--danger);
+  border-color: currentColor;
+}
+#shell-detail [data-site-remove-page] { display: none; }
+[data-site-remove-sidecar]:not(#shell-detail *) { display: none; }
 .app-signed-in .badge {
   padding: 2px 8px;
   background: var(--bubble);

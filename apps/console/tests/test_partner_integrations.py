@@ -28,7 +28,7 @@ from apps.commondata.collector.heartbeat import snap_down
 from apps.commondata.collector.schedule import cycle
 from apps.commondata.collector.stage import Record, stage_records
 from apps.commondata.collector.vault import ANALYTICS_KEY, KEY_ENV, resolve
-from apps.commondata.collector.website_sites import seed_rows
+from apps.commondata.collector.website_sites import probe_targets, seed_rows
 from apps.core.services import utcnow
 from config.testkit import RealCommitTestCase, World, member
 
@@ -1286,7 +1286,77 @@ class CadenceRefreshBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
 @skipUnless(find_spec("playwright") and which("google-chrome"), "Playwright and Chrome render the slide-over refresh")
 @override_settings(ALLOWED_HOSTS=["localhost"], SESSION_COOKIE_SECURE=False, CSRF_COOKIE_SECURE=False)
 class SlideOverRefreshBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
-    """A saved sidecar refreshes the card grid from the fragment, not the page document."""
+    """Sidecar mutations refresh the card grid in place."""
+
+    def test_removing_a_watched_site_closes_the_sidecar_and_preserves_table_remove(self):
+        from playwright.sync_api import expect, sync_playwright
+
+        world = World()
+        call_command("seed_collector_config", org_node_id=world.acme_root.pk, stdout=StringIO(), verbosity=0)
+        self.client.force_login(world.olive)
+        session = self.client.cookies[settings.SESSION_COOKIE_NAME]
+        list_url = self.live_server_url + reverse("console:partner_integrations")
+        detail_url = self.live_server_url + reverse("console:partner_integration_detail", args=["websites"])
+        first, second, *remaining = seed_rows()
+
+        with sync_playwright() as playwright:
+            browser = playwright.chromium.launch(
+                executable_path=which("google-chrome"), args=["--no-sandbox", "--disable-gpu"],
+            )
+            try:
+                page = browser.new_page()
+                page.context.add_cookies([{
+                    "name": session.key, "value": session.value, "url": self.live_server_url,
+                }])
+                page.on("dialog", lambda dialog: dialog.dismiss())
+                page.goto(list_url)
+                edit = page.locator("#edit-websites")
+                edit.click()
+                sidecar = page.locator("dialog.shell-detail")
+                table = sidecar.locator("table")
+                expect(table.locator("tbody tr")).to_have_count(len(seed_rows()))
+                remove = table.get_by_role("button", name=f"Remove {first['name']}", exact=True)
+                expect(remove).to_have_class("primary destructive")
+                self.assertTrue(remove.evaluate("""button => {
+                    const reference = document.createElement('span');
+                    reference.style.backgroundColor = 'var(--danger-surface)';
+                    reference.style.color = 'var(--danger)';
+                    button.after(reference);
+                    const style = getComputedStyle(button);
+                    const expected = getComputedStyle(reference);
+                    const matches = style.backgroundColor === expected.backgroundColor &&
+                        style.color === expected.color;
+                    reference.remove();
+                    return matches;
+                }"""))
+                remove.click()
+                expect(sidecar).to_be_hidden()
+                expect(page).to_have_url(list_url)
+                expect(edit).to_be_focused()
+
+                edit.click()
+                expect(table.locator("tbody tr td:first-child")).to_have_text([
+                    row["name"] for row in [second, *remaining]
+                ])
+
+                page.goto(detail_url)
+                remove = page.get_by_role("button", name=f"Remove {second['name']}", exact=True)
+                expect(remove).not_to_have_attribute("class", "primary destructive")
+                with page.expect_navigation(url=detail_url):
+                    remove.click()
+                expect(page.locator("table tbody tr td:first-child")).to_have_text([
+                    row["name"] for row in remaining
+                ])
+            finally:
+                browser.close()
+
+        with connection.cursor() as cursor:
+            cursor.execute("SELECT settings FROM collector_integration WHERE integration_key = 'websites'")
+            document, = cursor.fetchone()
+        self.assertEqual(
+            probe_targets(json.loads(document) if isinstance(document, str) else document),
+            tuple((row["slug"], row["host"], row["url"]) for row in remaining),
+        )
 
     def test_saving_from_the_sidecar_refreshes_the_fragment(self):
         import re

@@ -101,7 +101,9 @@
             {% csrf_token %}
             <input type="hidden" name="action" value="remove_site">
             <input type="hidden" name="slug" value="{{ site.slug }}">
-            <button type="submit" aria-label="Remove {{ site.name }}">Remove</button>
+            <button type="submit" data-site-remove-page aria-label="Remove {{ site.name }}">Remove</button>
+            <button type="submit" name="return_to" value="integration_list" class="primary destructive"
+                    data-site-remove-sidecar aria-label="Remove {{ site.name }}">Remove</button>
           </form>
         </td>
       </tr>

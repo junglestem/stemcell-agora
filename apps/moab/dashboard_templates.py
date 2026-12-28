@@ -200,8 +200,15 @@ def fixed_spec(spec: dict) -> dict:
     return stored
 
 
+def pin_spec(spec: dict, *, from_cache: bool) -> dict:
+    """Snapshot pins retain the entire context that served the cached answer (#586)."""
+    if from_cache:
+        return captured_spec(spec, EXACT)
+    return fixed_spec(spec)
+
+
 def template_spec(spec: dict) -> dict:
-    """A template stores the same capture a pin does."""
+    """A template captures the query shapes for one integration."""
     return fixed_spec(spec)
 
 

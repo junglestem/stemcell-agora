@@ -70,6 +70,7 @@
 .ask input::placeholder { color:var(--muted); opacity:1; }
 /* Feedback controls sit below the response they rate. */
 .response-actions { display:flex; align-items:center; flex-wrap:wrap; gap:.5rem; margin-top:.45rem; }  /* #229: each response's thumbs and its pin control, side by side */
+.response-provenance { color:var(--muted); font-size:var(--type-12); line-height:var(--leading-12); }
 .feedback { display:flex; gap:.3rem; }
 .response-actions .pin-control, .response-actions .expand-control { margin-top:0; }
 .feedback-form[hidden], .feedback-error[hidden] { display:none; }

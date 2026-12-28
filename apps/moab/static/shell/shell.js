@@ -468,6 +468,7 @@
         draw(canvas, payload);
       });
       onBoard = null;
+      if (payload.provenance) answerActions(payload, a, asked);
       return;
     }
     if (payload.interpretation) a.append(interpretation(payload.interpretation, asked));
@@ -501,10 +502,24 @@
     // The board on screen is the one the viewer's next words may steer (#362, WS10): the newest answer decides, so a question asked after it is about that answer, not about a board further up.
     const steerable = payload.shape === "board" && !payload.board && window.MoabCanvas.adopt ? bindingFor(payload) : null;
     onBoard = steerable ? { canvas, binding: steerable } : null;
+    answerActions(payload, a, asked);
+  }
+
+  function answerActions(payload, a, asked) {
     if (window.MoabTraining) window.MoabTraining.answered(payload, a);  // the thumbs first: the pin control (#229) goes into their row, so each response carries its own, side by side
     if (window.MoabPins) window.MoabPins.offer(payload, a);
     if (window.MoabTemplates) window.MoabTemplates.offer(payload, a, { title: asked });
-    if (window.MoabBoardView && payload.feedback_token && !payload.board) expandControl(payload, a, asked);
+    if (window.MoabBoardView && payload.feedback_token && !payload.board && !window.MoabCanvas.isEmptyAnswer(payload)) {
+      expandControl(payload, a, asked);
+    }
+    if (payload.provenance) {
+      let actions = a.querySelector(".response-actions");
+      if (!actions) {
+        actions = el("div", "response-actions");
+        a.append(actions);
+      }
+      actions.append(el("span", "response-provenance", payload.provenance));
+    }
   }
 
   // The Expand control (#362, WS11): beside the pin control, in the row of the answer's thumbs. Offered for answers the server can re-run, signed in only.

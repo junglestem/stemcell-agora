@@ -192,7 +192,7 @@ class PolicyPathTests(SimpleTestCase):
             "apps/units/services.py": 1,
             "apps/tenancy/services.py": 1,
             "apps/canopy/services.py": 1,
-            "apps/intake/services.py": 10,  # Includes replacing or removing intake logo bytes.
+            "apps/intake/services.py": 11,  # Includes permanent deletion of archived intakes.
             "apps/moab/boards/services.py": 2,
             "apps/moab/documents/services.py": 1,
             "apps/moab/document_views.py": 1,

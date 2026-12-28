@@ -27,6 +27,7 @@
           <th scope="col">Created</th>
           <th scope="col">Updated</th>
           <th scope="col">Status</th>
+          {% if tab == "archived" %}<th scope="col">Actions</th>{% endif %}
         </tr>
       </thead>
       <tbody>
@@ -41,9 +42,19 @@
             {% if row.archived %}Archived{% else %}Open{% endif %}
             {% include "intake/_progress.html" with wizard_progress=row.wizard_progress consultation_start_at=row.consultation_start_at only %}
           </td>
+          {% if row.archived %}
+          <td class="intake-delete-cell">
+            <button type="button" class="doc-x intake-delete" aria-label="Delete intake: {{ row.name }}"
+                    title="Permanently delete intake" hx-post="{% url 'intake:admin_delete' row.id %}"
+                    hx-confirm="Permanently delete the intake for {{ row.name }} and all its data?"
+                    hx-disabled-elt="this">
+              {% include "shell/_document_delete_icon.html" %}
+            </button>
+          </td>
+          {% endif %}
         </tr>
         {% empty %}
-        <tr><td class="empty-state-cell" colspan="6">
+        <tr><td class="empty-state-cell" colspan="{% if tab == 'archived' %}7{% else %}6{% endif %}">
           {% if tab == "archived" %}
             {% include "core/empty_state.html" with icon="checklist" heading="No archived intakes" body="Archived intakes appear here." only %}
           {% else %}

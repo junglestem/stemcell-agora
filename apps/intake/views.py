@@ -616,6 +616,19 @@ def admin_unarchive(request, record_id):
 
 
 @owner_only
+@require_POST
+def admin_delete(request, record_id):
+    try:
+        services.delete_archived(record_id)
+    except services.IntakeError as exc:
+        return HttpResponse(exc.message, status=exc.status)
+    url = reverse("intake:admin_list") + "?tab=archived"
+    if request.headers.get("HX-Request") == "true":
+        return HttpResponse(headers={"HX-Redirect": url})
+    return SeeOther(url)
+
+
+@owner_only
 @require_GET
 def admin_document(request, record_id, document_id):
     record = services.get_record(record_id)

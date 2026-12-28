@@ -215,6 +215,16 @@ def unarchive(record: ClientRecord) -> ClientRecord:
     return record
 
 
+def delete_archived(record_id):
+    with transaction.atomic(using=settings.AGORA_DB_ALIAS):
+        record = ClientRecord.objects.select_for_update().filter(pk=record_id).first()
+        if record is None:
+            raise IntakeError("Not found.", 404)
+        if record.archived_at is None:
+            raise IntakeError("Archive this intake before deleting it.", 409)
+        record.delete()
+
+
 def save_field(record_id, data, revision, mutation_id) -> ClientRecord:
     field = data.get("field", "")
 

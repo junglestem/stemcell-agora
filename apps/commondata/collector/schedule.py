@@ -16,7 +16,7 @@ import math
 import threading
 from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
-from queue import SimpleQueue
+from queue import Empty, SimpleQueue
 
 from django.db import OperationalError, connections, transaction
 from psycopg.types.json import Jsonb
@@ -42,6 +42,7 @@ DISPATCH_LOCK = 118102
 CLOCK_LOCK = 118103
 POLL_LOCK_NAMESPACE = 118104
 HOUSEKEEP_LOCK = 118105
+READ_LOCK_NAMESPACE = 118106
 
 LOAD = """
     SELECT i.integration_key, i.enabled, i.cadence_seconds, i.timeout_seconds, i.credential_env, i.settings,
@@ -63,7 +64,7 @@ def _as_utc(moment):
 
 
 def running_integrations(cursor):
-    """Integration keys whose network read or settlement still owns its session lock."""
+    """Integration keys reserved for dispatch, reading, or settlement."""
     cursor.execute("""
         SELECT i.integration_key
         FROM public.collector_integration i
@@ -75,13 +76,29 @@ def running_integrations(cursor):
     return {row[0] for row in cursor.fetchall()}
 
 
-def _poll_lock(connection, key, *, release=False):
+def _poll_lock(connection, key, *, release=False, namespace=POLL_LOCK_NAMESPACE):
     with connection.cursor() as cursor:
         if release:
-            cursor.execute("SELECT pg_advisory_unlock(%s, hashtext(%s))", (POLL_LOCK_NAMESPACE, key))
+            cursor.execute("SELECT pg_advisory_unlock(%s, hashtext(%s))", (namespace, key))
         else:
-            cursor.execute("SELECT pg_try_advisory_lock(%s, hashtext(%s))", (POLL_LOCK_NAMESPACE, key))
+            cursor.execute("SELECT pg_try_advisory_lock(%s, hashtext(%s))", (namespace, key))
         return cursor.fetchone()[0]
+
+
+def _take_read_slot(connection, key, limit):
+    """Count and acquire read slots across dispatch sessions."""
+    with _planning_lock(connection), connection.cursor() as cursor:
+        cursor.execute("""
+            SELECT count(*) FROM pg_locks
+            WHERE locktype = 'advisory' AND granted AND objsubid = 2
+              AND database = (SELECT oid FROM pg_database WHERE datname = current_database())
+              AND classid = %s
+        """, (READ_LOCK_NAMESPACE,))
+        occupied = cursor.fetchone()[0]
+        if occupied >= limit:
+            return None
+        _poll_lock(connection, key, namespace=READ_LOCK_NAMESPACE)
+        return occupied + 1
 
 
 def _clock_lock(cursor):
@@ -231,8 +248,10 @@ def defer_missed_auto(connection, moment, only_keys=None):
             if snap_down(due, beat) == due:
                 missed.append(key)
     for key in missed:
-        with transaction.atomic(using=connection.alias):
+        with _planning_lock(connection), transaction.atomic(using=connection.alias):
             with connection.cursor() as cursor:
+                if key in running_integrations(cursor):
+                    continue
                 _lock_row(cursor, key)
                 _clock_lock(cursor)
                 beat = read_beat(cursor)
@@ -550,59 +569,76 @@ def _attempt_together(connection, rows, *, max_threads, **kwargs):
     log = kwargs.get("log")
     wall = kwargs.get("wall")
     now = kwargs["now"]
-    occupied = 0
+    gate = kwargs["gate"]
     threads = []
     finished = SimpleQueue()
     results = {}
+    reserved = set()
     admitted_at = None
 
     def read(ctx, launched):
-        released = False
-
-        def release_slot():
-            nonlocal released
-            if not released:
-                finished.put(None)
-                released = True
-
         try:
-            results[ctx["row"]["key"]] = _finish_entry(ctx, launched, release_slot)
+            results[ctx["row"]["key"]] = _finish_entry(ctx, launched, finished)
         finally:
             launched.set()
-            release_slot()
 
     try:
+        # Publish the whole cohort before any read can block the tail.
+        with gate, _planning_lock(connection):
+            for row in rows:
+                key = row["key"]
+                if _poll_lock(connection, key):
+                    reserved.add(key)
+
         for row in rows:
-            while not finished.empty():
-                finished.get()
-                occupied -= 1
-            if occupied == max_threads:
-                finished.get()
-                occupied -= 1
             key = row["key"]
+            if key not in reserved:
+                continue
+            slot = None
+            handed_off = False
             try:
+                while slot is None:
+                    with gate:
+                        slot = _take_read_slot(connection, key, max_threads)
+                    if slot is None:
+                        if admitted_at is None:
+                            admitted_at = _as_utc(wall()) if wall is not None else now
+                        # A read in another wake can free a slot without notifying us.
+                        try:
+                            finished.get(timeout=0.1)
+                        except Empty:
+                            pass
+
                 ctx = _open_poll(connection, row, admitted_at=admitted_at, **kwargs)
                 if ctx == "missed":
                     results[key] = ctx
                 elif ctx is not None:
-                    if len(rows) == 1:
-                        results[key] = _finish_entry(ctx)
-                        continue
                     launched = threading.Event()
+                    if len(rows) == 1:
+                        handed_off = True
+                        read(ctx, launched)
+                        continue
                     thread = threading.Thread(target=read, args=(ctx, launched), name=f"collector-{key}")
                     thread.start()
+                    handed_off = True
                     threads.append(thread)
-                    occupied += 1
-                    # Don't let another entry claim the mark before this one.
                     launched.wait()
-                    if admitted_at is None and occupied == max_threads and ctx.get("run_id") is not None:
-                        # The cap was reached on this cut. Later entries keep
-                        # their eligibility while waiting for capacity.
+                    if admitted_at is None and slot == max_threads and ctx.get("run_id") is not None:
                         admitted_at = ctx["started"]
             except Exception as exc:
                 if log:
                     log(f"collector {key} failed {type(exc).__name__}")
+            finally:
+                if not handed_off:
+                    with gate:
+                        if slot is not None:
+                            _poll_lock(connection, key, release=True, namespace=READ_LOCK_NAMESPACE)
+                        _poll_lock(connection, key, release=True)
+                reserved.remove(key)
     finally:
+        with gate:
+            for key in reserved:
+                _poll_lock(connection, key, release=True)
         for thread in threads:
             thread.join()
     missed_keys = {key for key, result in results.items() if result == "missed"}
@@ -611,20 +647,17 @@ def _attempt_together(connection, rows, *, max_threads, **kwargs):
     return "missed" if missed_keys and "ran" not in results.values() else None
 
 
-def _finish_entry(ctx, launched=None, release_slot=None):
+def _finish_entry(ctx, launched, finished):
     """Spend the mark in a short transaction and settle under the per-key lock."""
     connection = ctx["connection"]
     key = ctx["row"]["key"]
     borrowed = _borrow_dispatch_connection(connection)
-    locked = False
+    slot_held = True
     try:
         with _poll_connection(ctx) as poll_connection:
             invoke = _bound_poll(ctx, poll_connection)
             mark = ctx["row"].get("mark") or ctx["now"]
             with ctx["gate"]:
-                locked = _poll_lock(connection, key)
-                if not locked:
-                    return None
                 with _planning_lock(connection):
                     decision = _claim_entry(ctx, mark)
                 if decision != "ran":
@@ -633,13 +666,13 @@ def _finish_entry(ctx, launched=None, release_slot=None):
                     read = _run_entry(ctx, invoke)
                 else:
                     read = None
-            if launched is not None:
-                launched.set()
+            launched.set()
             if read is None:
                 read = _run_entry(ctx, invoke)
-            if release_slot is not None:
-                release_slot()
             with ctx["gate"]:
+                _poll_lock(connection, key, release=True, namespace=READ_LOCK_NAMESPACE)
+                slot_held = False
+                finished.put(None)
                 _close_poll(ctx, *read)
             return "ran"
     except Exception as exc:
@@ -648,9 +681,11 @@ def _finish_entry(ctx, launched=None, release_slot=None):
         return None
     finally:
         try:
-            if locked:
-                with ctx["gate"]:
-                    _poll_lock(connection, key, release=True)
+            with ctx["gate"]:
+                if slot_held:
+                    _poll_lock(connection, key, release=True, namespace=READ_LOCK_NAMESPACE)
+                    finished.put(None)
+                _poll_lock(connection, key, release=True)
         finally:
             _return_dispatch_connection(connection, borrowed)
 

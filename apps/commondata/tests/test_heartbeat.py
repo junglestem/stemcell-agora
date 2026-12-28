@@ -8,7 +8,7 @@ from unittest.mock import patch
 
 import psycopg
 from django.core.management import call_command
-from django.db import ProgrammingError, connection, transaction
+from django.db import ProgrammingError, connection, connections, transaction
 from django.test import SimpleTestCase, TestCase
 from psycopg import sql
 
@@ -29,7 +29,7 @@ from apps.commondata.partner_integrations import change_partner, set_max_threads
 from apps.commondata.tests.test_collector_pollers import run
 from apps.tenancy import services as tenancy
 from apps.tenancy.setting_seeds import SYSTEM_HEARTBEAT_V1
-from config.testkit import World
+from config.testkit import RealCommitTestCase, World
 
 
 class HeartbeatLadderTests(SimpleTestCase):
@@ -126,6 +126,104 @@ class HeartbeatLadderTests(SimpleTestCase):
             {"SELECT", "INSERT", "DELETE"},
         )
         self.assertNotIn("agora_app", CADENCE_UPDATES)
+
+
+class OverlappingDispatchTests(RealCommitTestCase):
+    def test_later_wake_preserves_a_reserved_mark_and_shares_the_read_cap(self):
+        world = World()
+        call_command("seed_collector_config", "--org-node-id", str(world.north.pk), verbosity=0)
+        set_max_threads(actor=world.olive, tenant=world.acme, value="1")
+        cut = datetime(2026, 12, 21, 12, 5, tzinfo=timezone.utc)
+        later = cut + timedelta(seconds=6)
+        with connection.cursor() as cursor:
+            cursor.execute("UPDATE collector_integration SET enabled = false")
+            cursor.execute("""
+                UPDATE collector_integration SET enabled = true
+                WHERE integration_key IN ('websites', 'github', 'proxmox')
+            """)
+            cursor.execute("""
+                UPDATE collector_integration SET cadence_mode = 'manual', cadence_seconds = 300
+                WHERE integration_key = 'proxmox'
+            """)
+            cursor.executemany(
+                "INSERT INTO collector_state (integration_key, due_at) VALUES (%s, %s)",
+                [("websites", cut), ("github", cut), ("proxmox", later)],
+            )
+
+        first_started = threading.Event()
+        first_waiting = threading.Event()
+        release_first = threading.Event()
+        second_waiting = threading.Event()
+        calls = []
+        errors = []
+        active = 0
+        counts = []
+        guard = threading.Lock()
+        first_clock = ElapsedClock(cut, source=lambda: 0.0)
+        take_slot = collector_schedule._take_read_slot
+
+        def observe_slot(db, key, limit):
+            slot = take_slot(db, key, limit)
+            if slot is None:
+                if key == "github":
+                    first_waiting.set()
+                if key == "proxmox":
+                    second_waiting.set()
+            return slot
+
+        def poll(key):
+            def read(credentials, settings, **kwargs):
+                nonlocal active
+                with guard:
+                    active += 1
+                    counts.append(active)
+                    calls.append((key, kwargs["now"]))
+                try:
+                    if key == "websites":
+                        first_started.set()
+                        if not release_first.wait(10):
+                            errors.append("Timed out holding the first read")
+                    return Outcome([])
+                finally:
+                    with guard:
+                        active -= 1
+            return read
+
+        registry = {key: SimpleNamespace(poll=poll(key)) for key in ("websites", "github", "proxmox")}
+
+        def wake(start, clock):
+            db = connections["default"]
+            try:
+                dispatch_due(db, now=start, environ={}, wall=clock, pause=clock.advance, registry=registry)
+            except Exception as exc:
+                errors.append(exc)
+            finally:
+                db.close()
+
+        first = threading.Thread(target=wake, args=(cut, first_clock))
+        second = threading.Thread(target=wake, args=(later, ElapsedClock(later, source=lambda: 0.0)))
+        with patch.object(collector_schedule, "_take_read_slot", side_effect=observe_slot):
+            first.start()
+            try:
+                self.assertTrue(first_started.wait(5))
+                self.assertTrue(first_waiting.wait(5))
+                first_clock.advance(6)
+                second.start()
+                self.assertTrue(second_waiting.wait(5))
+                with connection.cursor() as cursor:
+                    cursor.execute("SELECT due_at FROM collector_state WHERE integration_key = 'github'")
+                    self.assertEqual(cursor.fetchone()[0], cut)
+                self.assertEqual(calls, [("websites", cut)])
+            finally:
+                release_first.set()
+                first.join(10)
+                if second.ident is not None:
+                    second.join(10)
+
+        self.assertFalse(first.is_alive() or second.is_alive())
+        self.assertEqual(errors, [])
+        self.assertCountEqual(calls, [("websites", cut), ("github", cut), ("proxmox", later)])
+        self.assertEqual(counts, [1, 1, 1])
 
 
 class HeartbeatSchedulerTests(TestCase):

@@ -27,6 +27,9 @@ class ClientRecord(models.Model):
     start_key = models.CharField(max_length=64, unique=True, null=True, blank=True)
     vapi_call_id = models.CharField(max_length=200, unique=True, null=True, blank=True)
     token = models.CharField(max_length=43, unique=True)
+    # Offered departments at creation: [{"code", "name"}, ...] in canonical order.
+    # Rendering and selection validation read this, never the live registry.
+    department_snapshot = models.JSONField(default=list)
     revision = models.PositiveIntegerField(default=1)
     created_at = models.DateTimeField(default=timezone.now)
     updated_at = models.DateTimeField(auto_now=True)

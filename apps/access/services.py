@@ -786,6 +786,16 @@ BUILTIN_DEPARTMENTS = (
 )
 
 
+def canonical_departments():
+    """RBAC department registry: stable key, display name, canonical order.
+
+    ``seed_tenant_departments`` in commondata migration 0013 copies this tuple
+    into ``public.tenant_department`` for each tenant. Intake snapshots this
+    registry when a record is created and does not read a tenant's rows.
+    """
+    return BUILTIN_DEPARTMENTS
+
+
 def departments(tenant):
     with connections[settings.AGORA_DB_ALIAS].cursor() as cursor:
         cursor.execute("SELECT code, name FROM public.tenant_department WHERE tenant_id = %s ORDER BY name, code",

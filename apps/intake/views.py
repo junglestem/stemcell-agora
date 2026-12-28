@@ -144,10 +144,8 @@ def _respond(request, record, *, status=200, error="", notice="", focus="", post
             {**row, "display_name": row["label"]}
             for row in context["integrations"] if row["write_in"]
         ],
-        department_options=sorted(
-            context["builtins"] + context["custom_departments"],
-            key=lambda option: option["name"].casefold(),
-        ),
+        # Snapshot order, then custom additions. Re-sorting would drop the stored order.
+        department_options=context["builtins"] + context["custom_departments"],
     )
     if step == "consultation" and not context["missing"]:
         prefill = urlencode({"email": record.contact_email, "name": record.contact_name})

@@ -256,41 +256,42 @@
 .moab-b-badge { display:inline-block; padding:.02rem .5rem; border-radius:var(--dt-chip-rad); font-size:var(--type-12); line-height:var(--leading-12); border:1px solid var(--dt-edge); background:color-mix(in srgb, var(--dt-accent) var(--dt-chip-mix), transparent); }
 .moab-b-cellbar { display:inline-flex; align-items:center; gap:.5rem; justify-content:flex-end; } .moab-b-cellbar .moab-dbar-track { width:5rem; }
 .moab-b-pager { display:flex; align-items:center; justify-content:flex-end; gap:.6rem; font-size:var(--type-12); line-height:var(--leading-12); }
-/* A dashboard fills the Analytics pane (#202) only while it is the active answer (.board-stage-active).
-   A retained earlier stage must not freeze the conversation: a later ordinary answer still scrolls.
-   The canvas scrolls on Smart Board results and in fullscreen. Pinned inline boards fit the pane.
-   The pager reuses E14: pale chevrons around .list-page-current. Expand and Close are bare glyphs. */
-#analytics-results:has(.board-stage-active),
+/* A pinned kiosk fills the Analytics pane (#202). The chat answer does not (#558): the board
+   is its natural height and #analytics-results scrolls, so the correction box stays on the page.
+   Fullscreen and present still fill the stage. A retained earlier stage must not freeze the
+   conversation: a later ordinary answer still scrolls. The pager reuses E14: pale chevrons
+   around .list-page-current. Expand and Close are bare glyphs. */
+#analytics-results:has(.board-stage-active[data-kiosk]),
 #analytics-results:has(> #pinned-result:not([hidden]) .board-stage) { overflow: hidden; }
-#analytics-results:has(> #thread .board-stage-active) > #thread {
-  flex: 1 1 auto; min-height: 0; overflow: hidden; display: flex; flex-direction: column; margin-bottom: 0;
-}
 #analytics-results:has(#pinned-result:not([hidden])) > #thread { display: none; }
 #pinned-result:not([hidden]):has(.board-stage) {
   flex: 1 1 auto; min-height: 0; overflow: hidden; display: flex; flex-direction: column; margin: 0;
 }
 .msg.a.board:has(.board-stage-active) {
-  flex: 1 1 auto; min-height: 0; width: 100%; max-width: none; align-self: stretch;
-  display: flex; flex-direction: column; overflow: hidden;
+  width: 100%; max-width: none; align-self: stretch;
 }
-.board-stage { flex: 1 1 auto; min-height: 0; min-width: 0; display: flex; flex-direction: column; outline: none; }
-.board-stage-frame { position: relative; flex: 1 1 auto; min-height: 0; min-width: 0; display: flex; flex-direction: column; }
-:is(.board-stage-active, .board-stage:fullscreen, .board-stage.board-stage-present) :is(.canvas, .board-view) {
+.board-stage { min-width: 0; display: flex; flex-direction: column; outline: none; }
+.board-stage-frame { position: relative; min-width: 0; display: flex; flex-direction: column; }
+:is(.board-stage-active[data-kiosk], .board-stage:fullscreen, .board-stage.board-stage-present),
+:is(.board-stage-active[data-kiosk], .board-stage:fullscreen, .board-stage.board-stage-present) .board-stage-frame {
+  flex: 1 1 auto; min-height: 0;
+}
+:is(.board-stage-active[data-kiosk], .board-stage:fullscreen, .board-stage.board-stage-present) :is(.canvas, .board-view) {
   flex: 1 1 auto; min-height: 0; min-width: 0; display: flex; flex-direction: column; overflow: hidden;
 }
-:is(.board-stage-active, .board-stage:fullscreen, .board-stage.board-stage-present) .moab-board {
+:is(.board-stage-active[data-kiosk], .board-stage:fullscreen, .board-stage.board-stage-present) .moab-board {
   flex: 1 1 auto; min-height: 0; min-width: 0; display: flex; flex-direction: column; overflow: hidden;
 }
-/* Carry the stage height through the OpenUI renderer wrappers so board pagination
-   measures the available space. The canvas scrolls when natural card sizes exceed it. */
-:is(.board-stage-active:not([data-kiosk]), .board-stage:fullscreen, .board-stage.board-stage-present) :is(.canvas, .board-view) {
+/* Carry the stage height through the OpenUI renderer wrappers so fullscreen and present
+   pagination measure the viewport. The canvas scrolls when natural card sizes exceed it. */
+:is(.board-stage:fullscreen, .board-stage.board-stage-present) :is(.canvas, .board-view) {
   overflow: auto;
 }
-:is(.board-stage-active:not([data-kiosk]), .board-stage:fullscreen, .board-stage.board-stage-present)
+:is(.board-stage:fullscreen, .board-stage.board-stage-present)
   :is(.canvas, .board-view) div:has(.moab-board) {
   flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column;
 }
-:is(.board-stage-active:not([data-kiosk]), .board-stage:fullscreen, .board-stage.board-stage-present) .moab-board {
+:is(.board-stage:fullscreen, .board-stage.board-stage-present) .moab-board {
   overflow: visible;
 }
 :is(.board-stage-active, .board-stage:fullscreen, .board-stage.board-stage-present) .moab-b-pages {

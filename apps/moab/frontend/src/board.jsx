@@ -48,6 +48,17 @@ function StepChevron({ direction }) {
   );
 }
 
+// The conversation's board is not a sized stage (#558): every row is on the page and the
+// results pane scrolls. Fullscreen, present, and a pinned kiosk still measure the canvas.
+function chatAnswerAtNaturalHeight(board) {
+  const stage = board.closest(".board-stage");
+  if (!stage || !stage.closest("#thread")) return false;
+  if (stage.hasAttribute("data-kiosk") || stage.classList.contains("board-stage-present")) return false;
+  const full = document.fullscreenElement;
+  if (full && (full === stage || full.contains(stage))) return false;
+  return true;
+}
+
 // E14, on the board: pale chevrons around the solid current-page indicator. Shown only when the
 // canvas cannot hold every row. The shell turns pages from here too, when the board — not the
 // question box — has focus.
@@ -128,6 +139,11 @@ function Dashboard({ props }) {
         heights[Number(node.dataset.sectionProbe)] = node.offsetHeight;
       });
       const order = titledSections(list);
+      if (chatAnswerAtNaturalHeight(board)) {
+        const all = Math.max(list.length, 1);
+        setRowsPerPage((current) => (current === all ? current : all));
+        return;
+      }
       const fit = rowsForBoard(board.clientHeight, reserved, list, (section) => heights[order.indexOf(section)] || 0);
       setRowsPerPage((current) => (current === fit ? current : fit));
     };
@@ -135,7 +151,11 @@ function Dashboard({ props }) {
     const observer = new ResizeObserver(measure);
     observer.observe(board);
     board.querySelectorAll("[data-section-probe]").forEach((node) => observer.observe(node));
-    return () => observer.disconnect();
+    document.addEventListener("fullscreenchange", measure);
+    return () => {
+      document.removeEventListener("fullscreenchange", measure);
+      observer.disconnect();
+    };
   }, [headerKey, units.length]);
 
   return (

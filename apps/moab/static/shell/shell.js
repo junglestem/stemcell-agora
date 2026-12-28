@@ -190,7 +190,9 @@
     return node;
   }
 
-  // The dashboard stage (#202). The board fills the Analytics pane; this frame is what presents it.
+  // The dashboard stage (#202, #558). A pinned kiosk fills the Analytics pane. A chat answer
+  // does not: the board is its natural height and the results pane scrolls. This frame is
+  // what presents fullscreen.
   // Expand and Close are bare glyphs (the shell's plain-glyph rule). Fullscreen is the browser's,
   // so Escape leaves it. A pinned view's present mode is the kiosk: the same stage, the composer
   // subtracted, and — once the board has more than one page — the existing switch to rotate them.
@@ -267,8 +269,8 @@
     for (const stage of root.querySelectorAll(".board-stage")) stage.dispatchEvent(new Event("board-unmount"));
   }
 
-  // The board that fills the pane. A later ordinary answer clears it, so a retained stage
-  // does not keep the conversation from scrolling. A pinned kiosk is its own stage.
+  // The chat board on screen. A later ordinary answer clears it, so a retained stage does not
+  // keep the conversation from scrolling. A pinned kiosk is its own stage.
   function activateStage(stage) {
     for (const node of thread.querySelectorAll(".board-stage-active")) node.classList.remove("board-stage-active");
     if (stage) stage.classList.add("board-stage-active");

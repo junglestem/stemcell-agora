@@ -65,7 +65,9 @@ PAGE_SIZE = 1000
 # The gap stays under both. A cycle also stops on the wall clock. The request cap
 # is a full minute of calls; at this catalog that walk, plus the payload compare
 # on each page, holds dispatch past the 300s beat. One minute of work returns
-# and the stored cursor continues on the next beat. Nothing is dropped.
+# and the stored cursor continues on the next beat. Nothing is dropped. Health
+# keeps a dataset already read on that sweep covered while the slices succeed.
+# A failed dataset, and a continuation that itself goes quiet, still surface.
 PACE_SECONDS = 0.12
 REQUEST_BUDGET = 500
 CYCLE_SECONDS = 60
@@ -378,8 +380,8 @@ def poll(credentials, settings, *, now, timeout, state_cursor, http, sleep=None,
         position += 1
     return _finished(
         records, secrets, trusted=trusted, sweep=sweep, prior_sweep=prior_sweep,
-        prior_open=prior_open, resume_index=resume_index, elided=elided,
-        refreshed=refreshed, refreshed_sources=refreshed_sources,
+        prior_open=prior_open, resume_index=resume_index, resume_start=resume_start,
+        elided=elided, refreshed=refreshed, refreshed_sources=refreshed_sources,
     )
 
 
@@ -460,15 +462,20 @@ def _stopped(records, index, start, sweep, open_ids, secrets, trusted, refreshed
     )
 
 
-def _finished(records, secrets, *, trusted, sweep, prior_sweep, prior_open, resume_index, elided, refreshed, refreshed_sources):
+def _finished(records, secrets, *, trusted, sweep, prior_sweep, prior_open, resume_index, resume_start, elided, refreshed, refreshed_sources):
     """The sweep walked every type. Lists finished on an earlier poll still count as present.
 
     Rows left in the store because they were unchanged are not in ``records``.
     Their ids stay on the finished list, so a later retirement still sees them.
+    A sweep that resumed keeps ``sweep_grace`` so Health does not call the early
+    datasets stale in the beat before the next sweep reads them again.
     """
+    done = {"index": 0, "start": 1}
+    if resume_index > 0 or resume_start > 1:
+        done["sweep_grace"] = True
     if not trusted:
         return Outcome(
-            records, cursor={"index": 0, "start": 1}, secrets=secrets, partial=True,
+            records, cursor=done, secrets=secrets, partial=True,
             refreshed_datasets=refreshed, refreshed_sources=refreshed_sources,
         )
     present = {key: list(ids) for key, ids in prior_sweep.items()}
@@ -480,10 +487,33 @@ def _finished(records, secrets, *, trusted, sweep, prior_sweep, prior_open, resu
             have.update(sweep[dataset])
             present[dataset] = have
     return Outcome(
-        records, cursor={"index": 0, "start": 1}, secrets=secrets,
+        records, cursor=done, secrets=secrets,
         complete_datasets=tuple(sweep), present_sources=present, refreshed_datasets=refreshed,
         refreshed_sources=refreshed_sources,
     )
+
+
+def continuation_covers_aged_datasets(cursor):
+    """True when this cursor is one QuickBooks sweep that has not come back around.
+
+    A slice resumes at the saved page and does not revisit datasets already read.
+    On the 300-second beat, three slices is a 900-second gap, past the two-beat
+    freshness window. The open cursor is that sweep. ``sweep_grace`` is the poll
+    that finished a resumed sweep, covering the beat before the next one starts.
+    The idle start is a sweep that is waiting for its cadence, not one in progress.
+    Health also requires the latest slice to have succeeded inside the window.
+    """
+    if not isinstance(cursor, dict):
+        return False
+    if cursor.get("sweep_grace") is True:
+        return True
+    index = cursor.get("index")
+    start = cursor.get("start")
+    if type(index) is not int or type(start) is not int:
+        return False
+    if index < 0 or index >= len(READS) or start < 1:
+        return False
+    return not (index == 0 and start == 1)
 
 
 def exchange_windows(now):

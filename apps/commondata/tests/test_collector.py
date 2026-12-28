@@ -26,8 +26,9 @@ from apps.commondata.collector.http import Response
 from apps.commondata.collector.pollers import godaddy, proxmox, quickbooks, render, square
 from apps.commondata.collector.website_sites import seed_rows
 from apps.commondata.collector import schedule
+from apps.commondata.collector.health import reconcile_integration_health
 from apps.commondata.collector.schedule import cycle
-from apps.commondata.collector.stage import Outcome, Record
+from apps.commondata.collector.stage import Outcome, Record, stage_records
 from apps.commondata.dbroles import relation_grants
 from apps.logs.models import LogEntry
 from apps.notifications.models import NotificationEvent
@@ -423,6 +424,170 @@ class QuickBooksRotationTests(TestCase):
             """)
             self.assertIsNotNone(cursor.fetchone()[0])
         self.assertNotIn("fixture-", " ".join(logs))
+
+
+class QuickBooksSweepHealthTests(TestCase):
+    """A healthy multi-beat QuickBooks sweep stays covered. A failed dataset does not.
+
+    jungleSTEM polls on a 300-second beat. Freshness is two beats. A slice returns
+    after a minute and the next beat continues at the saved page, so a dataset
+    read on the first slice is not read again until the sweep comes back around.
+    Three slices is a 900-second gap. That gap must not raise Partial while the
+    slices are succeeding. A dataset that comes back failed still does.
+    """
+
+    def test_a_three_beat_sweep_stays_connected_and_a_dataset_failure_still_surfaces(self):
+        world = World()
+        call_command(
+            "seed_collector_config", "--org-node-id", str(world.north.pk),
+            "--integration-settings", '{"QBO_REALM_ID":"1234"}', stdout=StringIO(),
+        )
+        start = datetime(2026, 12, 16, 12, 0, tzinfo=timezone.utc)
+        beat = 300
+        with connection.cursor() as cursor:
+            cursor.execute("UPDATE collector_integration SET enabled = false")
+            cursor.execute("""
+                UPDATE collector_integration
+                SET enabled = true, cadence_mode = 'auto', cadence_seconds = 300, aligned_beat_seconds = 300,
+                    target_scope = %s::jsonb
+                WHERE integration_key = 'quickbooks'
+                RETURNING org_node_id, rbac_domain
+            """, [json.dumps({"account": ["1234"]})])
+            node_id, domain = cursor.fetchone()
+            stage_records(cursor, {
+                "key": "quickbooks", "org_node_id": node_id, "rbac_domain": domain,
+                "public": False, "target_scope": {"account": ["1234"]},
+            }, [
+                Record(dataset, "one", {"ok": True}, scope={"account": "1234"})
+                for dataset in quickbooks.DATASETS
+            ], start)
+            cursor.execute("""
+                UPDATE facts_fact AS fact SET staged_at = %s
+                FROM facts_endpoint AS endpoint
+                WHERE endpoint.id = fact.endpoint_id
+                  AND endpoint.integration_key = 'quickbooks'
+                  AND fact.observed_at = %s
+            """, [start, start])
+            cursor.execute("""
+                INSERT INTO collector_state
+                    (integration_key, due_at, last_success_at, cursor, consecutive_failures, cadence_anchor)
+                VALUES ('quickbooks', %s, %s, %s::jsonb, 0, %s)
+            """, [
+                start + timedelta(seconds=beat), start,
+                json.dumps({"index": 0, "start": 1}), start,
+            ])
+
+        asked = []
+        fail = {"entity": None}
+        pair = {"access_token": "fixture-token", "refresh_token": "fixture-refresh"}
+
+        def transport(method, url, **kwargs):
+            query = (kwargs.get("params") or {}).get("query")
+            if not isinstance(query, str):
+                raise AssertionError(url)
+            entity = query.split(" FROM ", 1)[1].split(" ", 1)[0]
+            asked.append(entity)
+            if entity == fail["entity"]:
+                return Response(200, json.dumps({"QueryResponse": {entity: [{"Name": "no-id"}]}}))
+            return Response(200, json.dumps({"QueryResponse": {}}))
+
+        def run(moment):
+            cycle(
+                connection, now=moment, environ={}, registry={"quickbooks": quickbooks},
+                transport=transport, sleep=lambda seconds: None,
+            )
+            with connection.cursor() as cursor:
+                cursor.execute("""
+                    UPDATE facts_fact AS fact SET staged_at = %s
+                    FROM facts_endpoint AS endpoint
+                    WHERE endpoint.id = fact.endpoint_id
+                      AND endpoint.integration_key = 'quickbooks'
+                      AND fact.observed_at = %s
+                """, [moment, moment])
+            reconcile_integration_health(connection, moment)
+
+        def coverage(moment):
+            with connection.cursor() as cursor:
+                return dataset_health(cursor, ["quickbooks"], now=moment)["quickbooks"]
+
+        def stored_cursor():
+            with connection.cursor() as cursor:
+                cursor.execute("SELECT cursor FROM collector_state WHERE integration_key = 'quickbooks'")
+                document = cursor.fetchone()[0]
+            return json.loads(document) if isinstance(document, str) else document
+
+        def state():
+            with connection.cursor() as cursor:
+                cursor.execute("""
+                    SELECT due_at, partial_retries, last_success_at, consecutive_failures
+                    FROM collector_state WHERE integration_key = 'quickbooks'
+                """)
+                return cursor.fetchone()
+
+        third = start + timedelta(seconds=3 * beat)
+        with patch.object(quickbooks, "access_pair", return_value=pair), patch.object(
+            quickbooks, "CYCLE_SECONDS", 0,
+        ), patch.object(socket.socket, "connect", side_effect=AssertionError("unexpected dial-out")):
+            for step in (1, 2, 3):
+                run(start + timedelta(seconds=step * beat))
+            self.assertEqual(asked, [name for name, _kind in quickbooks.READS[:3]])
+            open_cursor = stored_cursor()
+            self.assertEqual(open_cursor["index"], 3)
+            self.assertEqual(open_cursor["start"], 1)
+            self.assertTrue(quickbooks.continuation_covers_aged_datasets(open_cursor))
+            badge, issues, _latest, seconds = coverage(third)
+            self.assertEqual(seconds, beat)
+            self.assertEqual(badge["value"], "Connected")
+            self.assertNotIn("invoice (stale)", issues)
+            self.assertFalse(any("(stale)" in issue or "(failed" in issue or "never staged" in issue for issue in issues))
+            self.assertFalse(NotificationEvent.objects.filter(
+                event_type=NotificationEvent.INTEGRATION_HEALTH, subtitle="quickbooks", cleared_at__isnull=True,
+            ).exists())
+            due, retries, success, failures = state()
+            self.assertEqual(due, third + timedelta(seconds=beat))
+            self.assertEqual((retries, failures), (0, 0))
+            self.assertEqual(success, third)
+
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    "UPDATE collector_state SET cursor = %s::jsonb WHERE integration_key = 'quickbooks'",
+                    [json.dumps({"index": 0, "start": 1, "sweep_grace": True})],
+                )
+            try:
+                badge, issues, _latest, _seconds = coverage(third)
+                self.assertEqual(badge["value"], "Connected")
+                self.assertNotIn("invoice (stale)", issues)
+            finally:
+                with connection.cursor() as cursor:
+                    cursor.execute(
+                        "UPDATE collector_state SET cursor = %s::jsonb WHERE integration_key = 'quickbooks'",
+                        [json.dumps(open_cursor)],
+                    )
+
+            quiet = third + timedelta(seconds=2 * beat + 1)
+            badge, issues, _latest, _seconds = coverage(quiet)
+            self.assertIn("invoice (stale)", issues)
+            self.assertNotEqual(badge["value"], "Connected")
+
+            fail["entity"] = quickbooks.READS[3][0]
+            failed_at = start + timedelta(seconds=4 * beat)
+            run(failed_at)
+            self.assertEqual(asked[-1], fail["entity"])
+            badge, issues, _latest, _seconds = coverage(failed_at)
+            self.assertEqual(badge["value"], "Partial")
+            self.assertIn(f"{fail['entity'].lower()} (failed: invalid_response)", issues)
+            self.assertNotIn("invoice (stale)", issues)
+            self.assertFalse(any("(stale)" in issue for issue in issues))
+            event = NotificationEvent.objects.get(
+                event_type=NotificationEvent.INTEGRATION_HEALTH, subtitle="quickbooks", cleared_at__isnull=True,
+            )
+            self.assertEqual(event.title, "QuickBooks is Partial")
+            self.assertIn(f"{fail['entity'].lower()} (failed: invalid_response)", event.detail_lines)
+            self.assertFalse(any("(stale)" in line for line in event.detail_lines))
+            due, retries, _success, failures = state()
+            self.assertEqual(failures, 0)
+            self.assertEqual(retries, 1)
+            self.assertEqual(due, failed_at + timedelta(seconds=60))
 
 
 class SchedulerTests(TestCase):

@@ -40,6 +40,7 @@ CAPTURE_MODE_NOTE = (
     "observations. Poll-attempt rows are not data. History appended by a failed poll, or removed by "
     "retention, does not change that reading. It changes when a later settled run inserts data. "
     "API status checks which configured datasets staged within twice the polling cadence. "
+    "A QuickBooks sweep that continues on later beats keeps datasets it already read covered while those slices succeed. "
     "Consecutive failures and last success are the collector's own state. "
     "Partial retry is the early poll after a settled run staged only part of the configured "
     "datasets. It stops at its bound. A 429 wait is a different clock. "
@@ -247,6 +248,12 @@ def dataset_health(cursor, keys, *, now=None):
 
     A dataset stays fresh for twice its configured cadence. Auto uses the
     system heartbeat. Manual uses the saved seconds.
+
+    A QuickBooks slice does not revisit datasets it already read. While the
+    stored cursor still owes pages, or has just finished a sweep that resumed,
+    and the latest slice succeeded inside that same window, those datasets stay
+    covered. A failed dataset, one that has never staged, and a continuation
+    that itself falls outside the window still surface.
     """
     from apps.commondata.collector.pollers import REGISTRY
 
@@ -256,7 +263,8 @@ def dataset_health(cursor, keys, *, now=None):
         SELECT i.integration_key, i.settings, i.credential_env, i.cadence_seconds, i.cadence_mode,
                i.aligned_beat_seconds,
                ARRAY(SELECT name FROM public.collector_credential WHERE integration_key = i.integration_key),
-               s.resolved_credential_names, COALESCE(s.consecutive_failures, 0)
+               s.resolved_credential_names, COALESCE(s.consecutive_failures, 0),
+               s.cursor, s.last_success_at
         FROM public.collector_integration AS i
         LEFT JOIN public.collector_state AS s ON s.integration_key = i.integration_key
         WHERE i.enabled AND i.integration_key = ANY(%s)
@@ -270,7 +278,8 @@ def dataset_health(cursor, keys, *, now=None):
     shape_readers = {}
     requested = []
     cadences = {}
-    for key, document, declared, cadence, mode, aligned, stored, resolved, _failures in configurations:
+    holds = {}
+    for key, document, declared, cadence, mode, aligned, stored, resolved, failures, state_cursor, last_success in configurations:
         poller = REGISTRY.get(key)
         catalog = getattr(poller, "expected_datasets", None)
         markers = getattr(poller, "FAILURE_MARKERS", {})
@@ -292,6 +301,7 @@ def dataset_health(cursor, keys, *, now=None):
         shape_readers[key] = getattr(poller, "shape_observation", None)
         seconds = effective_cadence(mode, cadence, aligned, beat)
         cadences[key] = seconds
+        holds[key] = _continuation_hold(poller, failures, last_success, state_cursor, now, seconds)
         cutoff = now - timedelta(seconds=2 * seconds)
         reads = {*expected[key], *failure_markers[key].values(), *empty_markers[key].values(), "_attempt"}
         requested.extend((key, dataset, cutoff) for dataset in reads)
@@ -338,13 +348,31 @@ def dataset_health(cursor, keys, *, now=None):
     return {
         key: (*_dataset_status(
             key, expected[key], facts, failures, failure_markers[key], empty_markers[key],
-            shape_readers[key],
+            shape_readers[key], holds[key],
         ), cadences[key])
-        for key, _, _, _, _, _, _, _, failures in configurations
+        for key, _, _, _, _, _, _, _, failures, _cursor, _success in configurations
     }
 
 
-def _dataset_status(key, datasets, facts, failures, markers, empty_markers, shape_reader):
+def _continuation_hold(poller, failures, last_success, state_cursor, now, seconds):
+    """Whether a sliced sweep still covers datasets it has not revisited.
+
+    The poller names the cursor that is one sweep. The slice has to have
+    succeeded inside the same two-cadence window, and the row cannot be on a
+    failure streak. The dataset's own failed fact is judged separately.
+    """
+    if not poller or failures or last_success is None:
+        return False
+    covers = getattr(poller, "continuation_covers_aged_datasets", None)
+    if covers is None:
+        return False
+    if last_success < now - timedelta(seconds=2 * seconds):
+        return False
+    document = json.loads(state_cursor) if isinstance(state_cursor, str) else state_cursor
+    return bool(covers(document))
+
+
+def _dataset_status(key, datasets, facts, failures, markers, empty_markers, shape_reader, hold_aged=False):
     issues = []
     # Shape notes are dataset_issues. They are not failures, so they do not
     # choose Partial or Broken. A stored fault whose text is the API's "no
@@ -382,7 +410,7 @@ def _dataset_status(key, datasets, facts, failures, markers, empty_markers, shap
             # A pre-fix failure is state=failed, so the settled freshness probe
             # misses it. Its own staged_at is still the response's time.
             recent = latest is not None and cutoff is not None and latest >= cutoff
-            if fresh or recent:
+            if fresh or recent or (hold_aged and latest is not None):
                 fresh_count += 1
             if latest is not None and (latest_data is None or latest > latest_data):
                 latest_data = latest
@@ -398,8 +426,11 @@ def _dataset_status(key, datasets, facts, failures, markers, empty_markers, shap
             issues.append(f"{dataset} (never staged)")
             problem = True
         elif not fresh:
-            issues.append(f"{dataset} (stale)")
-            problem = True
+            if hold_aged:
+                fresh_count += 1
+            else:
+                issues.append(f"{dataset} (stale)")
+                problem = True
     _, attempt, _, _, _, _, _, _ = facts[key, "_attempt"]
     unreachable = failures > 0 and attempt is not None and (latest_data is None or attempt >= latest_data)
     if unreachable or not fresh_count:

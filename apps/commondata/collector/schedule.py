@@ -218,7 +218,6 @@ def defer_missed_auto(connection, moment, only_keys=None):
               AND coalesce(s.partial_retries, 0) = 0
         """, (moment,))
         deadlines = cursor.fetchall()
-        max_threads = read_max_threads(cursor)
         running = running_integrations(cursor)
         missed = []
         for key, due in deadlines:
@@ -433,6 +432,7 @@ def cycle(connection, *, now, environ, registry, transport=None, sleep=None, pro
         """, (list(DEFAULT_RUN_ORDER),))
         rows = cursor.fetchall()
         beat = read_beat(cursor)
+        max_threads = read_max_threads(cursor)
         running = running_integrations(cursor)
     due = []
     for raw in rows:

@@ -12,7 +12,9 @@ The key is the sha256 of one canonical JSON document:
 
 The stored value is the compiled structure only: keys, queries, lang, and summary.
 Rows, grants, and usage are never stored. A hit re-executes that structure through
-the same reopen path a pinned view uses.
+the same reopen path a pinned view uses. A date bound counted from today is stored
+as ``days_before_today`` and resolved when the query runs, so the window moves
+without another model call.
 """
 import hashlib
 import json
@@ -156,7 +158,7 @@ def find(owner_sub, digest):
 def spec_of(keys, generated) -> dict:
     return {
         "keys": keys,
-        "queries": [query.describe() for query in generated.queries],
+        "queries": [query.compiled() for query in generated.queries],
         "lang": generated.lang,
         "summary": generated.summary,
     }

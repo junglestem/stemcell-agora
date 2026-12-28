@@ -1,7 +1,7 @@
 """Hidden query snapshots: a history entry's compiled structure, replayed on the current rows."""
 import json
 from contextlib import ExitStack
-from datetime import timedelta
+from datetime import datetime, timedelta, timezone as dt_timezone
 from io import StringIO
 from unittest.mock import patch
 
@@ -14,6 +14,7 @@ from psycopg.types.json import Jsonb
 from apps.commondata.collector.stage import Record
 from apps.commondata.services import assign_integration_department
 from apps.moab import query_history, query_snapshot, query_views
+from apps.moab.documents.services import upload
 from apps.moab.boards.models import Pin
 from apps.moab.components import descriptors
 from apps.moab.composer_client import Completion
@@ -92,6 +93,8 @@ class QuerySnapshotTests(TestCase):
         ]
         if clock is not None:
             stack.append(patch.object(websites, "utcnow", return_value=clock))
+            stack.append(patch("apps.moab.integrations.generation.utcnow", return_value=clock))
+            stack.append(patch("apps.moab.integrations.query.utcnow", return_value=clock))
         with ExitStack() as exit_stack:
             for item in stack:
                 exit_stack.enter_context(item)
@@ -393,6 +396,102 @@ class QuerySnapshotTests(TestCase):
         ).questions[-1]["snapshot"]
         self.assertEqual(stored["queries"], first["interpretation"]["queries"])
         self.assertEqual(stored["lang"], first["lang"])
+
+    def test_recalling_the_oldest_question_keeps_its_snapshot_when_history_is_full(self):
+        self._stage_repo("stemcell-agora")
+        with connection.cursor() as cursor:
+            cursor.execute("UPDATE collector_integration SET enabled = true WHERE integration_key = 'github'")
+        self.enterContext(patch("apps.moab.entry.integrations.available", return_value=[
+            {"key": "github", "description": "Test integration"},
+        ]))
+        question = "Show the oldest repositories"
+        body = {"question": question, "integration": "github"}
+        calls = []
+        first, calls = self._post(body, self._github_board("compile 1"), calls=calls)
+        self.assertEqual(len(calls), 1, first)
+        owner = str(self.owner.pk)
+        row = QueryHistory.objects.get(owner_sub=owner, source="github")
+        compiled = row.questions[-1]
+        self.assertEqual(compiled["text"], question)
+        fillers = [f"filler question {index}" for index in range(query_history.LIMIT - 1)]
+        self.assertNotIn(question, fillers)
+        row.questions = [compiled, *fillers]
+        row.save(update_fields=["questions"])
+
+        second, calls = self._post(body, self._github_board("compile 2"), calls=calls)
+        self.assertEqual(len(calls), 1, second)
+        self.assertEqual(second["interpretation"]["summary"], "compile 1")
+        self.assertEqual(second["lang"], first["lang"])
+        self.assertEqual(second["datasets"]["repos"]["rows"], [{"name": "stemcell-agora"}])
+        kept = QueryHistory.objects.get(owner_sub=owner, source="github").questions
+        self.assertEqual(len(kept), query_history.LIMIT)
+        self.assertEqual(kept[:-1], fillers)
+        self.assertEqual(kept[-1]["text"], question)
+        self.assertEqual(kept[-1]["hash"], compiled["hash"])
+        self.assertEqual(kept[-1]["snapshot"]["summary"], "compile 1")
+
+    def test_a_relative_date_bound_moves_on_a_later_day_without_calling_the_model(self):
+        opened = datetime(2026, 12, 1, tzinfo=dt_timezone.utc)
+        later = datetime(2026, 12, 11, tzinfo=dt_timezone.utc)
+        document = upload(str(self.owner.pk), "orders.csv", (
+            "name,placed\n"
+            "early,2026-11-20\n"
+            "near,2026-11-25\n"
+            "fresh,2026-12-08\n"
+        ).encode())
+        compiled_start = (opened.date() - timedelta(days=7)).isoformat()
+        compiled_end = opened.date().isoformat()
+        moved_start = (later.date() - timedelta(days=7)).isoformat()
+        moved_end = later.date().isoformat()
+        board = {
+            "interpretation": "Orders in the last 7 days.",
+            "queries": [{
+                "id": "orders", "entity": "data", "select": ["name", "placed"],
+                "where": [
+                    {"field": "placed", "op": "gte", "value": compiled_start},
+                    {"field": "placed", "op": "lte", "value": compiled_end},
+                ],
+            }],
+            "lang": (
+                'root = Stack([title, orders])\n'
+                'title = SectionTitle("Orders")\n'
+                'orders = DataTable("Orders", "orders", ["name", "placed"])'
+            ),
+        }
+        question = "Orders in the last 7 days"
+        body = {"question": question, "integration": f"doc-{document.pk}"}
+        calls = []
+        first, calls = self._post(body, board, clock=opened, calls=calls)
+        self.assertEqual(len(calls), 1, first)
+        self.assertEqual(first["outcome"], "matched", first)
+        self.assertEqual([row["name"] for row in first["datasets"]["orders"]["rows"]], ["near"])
+        self.assertEqual(
+            [item["value"] for item in first["interpretation"]["queries"][0]["where"]],
+            [compiled_start, compiled_end],
+        )
+        stored = QueryHistory.objects.get(owner_sub=str(self.owner.pk), source=f"doc-{document.pk}").questions[-1]
+        self.assertEqual(
+            [item["value"] for item in stored["snapshot"]["queries"][0]["where"]],
+            [{"days_before_today": 7}, {"days_before_today": 0}],
+        )
+        self.assertNotIn(compiled_start, json.dumps(stored["snapshot"]))
+
+        second, calls = self._post(body, board, clock=later, calls=calls)
+        self.assertEqual(len(calls), 1, second)
+        self.assertEqual([row["name"] for row in second["datasets"]["orders"]["rows"]], ["fresh"])
+        self.assertEqual(
+            [item["value"] for item in second["interpretation"]["queries"][0]["where"]],
+            [moved_start, moved_end],
+        )
+        self.assertEqual(second["lang"], first["lang"])
+        replayed = QueryHistory.objects.get(
+            owner_sub=str(self.owner.pk), source=f"doc-{document.pk}",
+        ).questions[-1]["snapshot"]
+        self.assertEqual(
+            [item["value"] for item in replayed["queries"][0]["where"]],
+            [{"days_before_today": 7}, {"days_before_today": 0}],
+        )
+        self.assertNotIn(moved_start, json.dumps(replayed))
 
     def test_an_unreadable_config_does_not_serve_or_store_a_snapshot(self):
         self._stage_repo("stemcell-agora")

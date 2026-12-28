@@ -67,14 +67,6 @@ def ask(request):
         template, explicit = _applied_template(request, body)
         if template:
             keys = template["spec"]["keys"]
-        query_history.record(scope, keys if template else selected, question)
-        if not has_source and not template:
-            return JsonResponse({"error": "Choose a data source to ask about."}, status=400)
-        binding = body.get("steer")
-        if isinstance(binding, dict) and scope.owner_sub:
-            changed = _steer(scope, question, binding, selected if has_source else keys)
-            if changed is not None:
-                return changed
         amendment = body.get("amendment", "") if isinstance(body.get("amendment"), str) else ""
         previous = body.get("previous", "") if isinstance(body.get("previous"), str) else ""
         # A template is already a structure, and an amendment changes the compile.
@@ -82,12 +74,25 @@ def ask(request):
         plain = template is None and not amendment.strip() and not previous.strip()
         digest = None
         stored = None
-        if plain and scope.owner_sub:
+        # Resolve the hit before history is trimmed. A full history otherwise
+        # drops the oldest compiled entry, and the recall that names it misses.
+        if plain and has_source and scope.owner_sub:
             digest = query_snapshot.fingerprint(
                 question, selected, query_snapshot.binding(request.user, selected),
             )
             if digest:
                 stored = query_snapshot.find(scope.owner_sub, digest)
+        query_history.record(
+            scope, keys if template else selected, question,
+            fingerprint=digest if stored is not None else None, snapshot=stored,
+        )
+        if not has_source and not template:
+            return JsonResponse({"error": "Choose a data source to ask about."}, status=400)
+        binding = body.get("steer")
+        if isinstance(binding, dict) and scope.owner_sub:
+            changed = _steer(scope, question, binding, selected if has_source else keys)
+            if changed is not None:
+                return changed
         # On a hit the token and the board identity stay the stored artifact, including
         # the key order it was compiled with, rather than the order of this request.
         replayed = None

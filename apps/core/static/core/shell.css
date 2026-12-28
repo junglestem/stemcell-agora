@@ -110,7 +110,7 @@
 }
 .app-signed-in :is(.page, .shell-detail, .shell-search) :is(
   input:not([type]), input[type="text"], input[type="search"], input[type="email"],
-  input[type="password"], input[type="number"], select, textarea
+  input[type="password"], input[type="number"], input[type="time"], select, textarea
 ):not(:where(
   .moab-b-select, .moab-control select, .moab-control input[type="text"],
   .src-edit, .interp-fix input, .ask input, .feedback-form textarea
@@ -126,7 +126,7 @@
 }
 .app-signed-in :is(.page, .shell-detail, .shell-search) :is(
   input:not([type]), input[type="text"], input[type="search"], input[type="email"],
-  input[type="password"], input[type="number"], select, textarea
+  input[type="password"], input[type="number"], input[type="time"], select, textarea
 ):not(:where(
   .moab-b-select, .moab-control select, .moab-control input[type="text"],
   .src-edit, .interp-fix input, .ask input, .feedback-form textarea
@@ -138,7 +138,7 @@
 /* Stock pair (jungleSTEM, and Logo on that pack): Plaid focus is a 2px ink stroke, no accent glow. */
 :root[data-palette="junglestem"] .app-signed-in :is(.page, .shell-detail, .shell-search) :is(
   input:not([type]), input[type="text"], input[type="search"], input[type="email"],
-  input[type="password"], input[type="number"], select, textarea
+  input[type="password"], input[type="number"], input[type="time"], select, textarea
 ):not(:where(
   .moab-b-select, .moab-control select, .moab-control input[type="text"],
   .src-edit, .interp-fix input, .ask input, .feedback-form textarea
@@ -154,7 +154,7 @@
   :root[data-palette="kind"]
 ) .app-signed-in :is(.page, .shell-detail, .shell-search) :is(
   input:not([type]), input[type="text"], input[type="search"], input[type="email"],
-  input[type="password"], input[type="number"], select, textarea
+  input[type="password"], input[type="number"], input[type="time"], select, textarea
 ):not(:where(
   .moab-b-select, .moab-control select, .moab-control input[type="text"],
   .src-edit, .interp-fix input, .ask input, .feedback-form textarea
@@ -1373,6 +1373,11 @@ details.list-create > summary::-webkit-details-marker { display: none; }
   gap: 12px;
 }
 .collector-scheduler-settings input[type="number"] { width: 10rem; }
+#snapshot-schedule { flex-basis: 100%; }
+#snapshot-schedule .shell-checkbox { gap: 6px; margin-inline-end: 10px; }
+#snapshot-schedule label:has(input:disabled), #snapshot-schedule input:disabled { cursor: default; }
+#snapshot-schedule label:has(input:disabled) { opacity: .55; }
+#snapshot-schedule label.row { margin-top: 8px; }
 .collector-integration-divider {
   border: 0;
   border-top: 1px solid var(--line);

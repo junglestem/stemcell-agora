@@ -24,7 +24,7 @@ from apps.commondata.collector.website_sites import rows_from_document
 from apps.commondata.integration_labels import ENVIRONMENT_SETTINGS, connection_label
 from apps.commondata.partner_integrations import (
     PartnerError, change_partner, partner_catalog, scheduler_settings, set_max_threads, set_run_order,
-    set_system_beat, system_beat,
+    set_snapshot_schedule, set_system_beat, snapshot_schedule_settings, system_beat,
 )
 from apps.tenancy import services as tenancy
 

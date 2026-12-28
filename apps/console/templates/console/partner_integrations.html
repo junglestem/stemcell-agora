@@ -27,6 +27,26 @@
     </label>
     <p class="errorlist" id="threads-error" role="alert"{% if not threads_error %} hidden{% endif %}>{{ threads_error }}</p>
   </form>
+  <form id="snapshot-schedule" method="post" action="{% url 'console:partner_integrations' %}"
+        hx-post="{% url 'console:partner_integrations' %}" hx-trigger="change, submit" hx-swap="none" hx-sync="this:queue last">
+    {% csrf_token %}
+    <input type="hidden" name="action" value="set_snapshot_schedule">
+    <fieldset>
+      <legend>Capture health snapshot</legend>
+      <label class="shell-checkbox">
+        <input type="checkbox" name="snapshot_daily"{% if snapshot_schedule.daily %} checked{% endif %}> Daily
+      </label>
+      {% for day, label, checked in snapshot_schedule.days %}
+      <label class="shell-checkbox">
+        <input type="checkbox" name="snapshot_days" value="{{ day }}"{% if checked %} checked{% endif %}{% if snapshot_schedule.daily %} disabled{% endif %}> {{ label }}
+      </label>
+      {% endfor %}
+      <label class="row">Time ({{ snapshot_schedule.zone }})
+        <input type="time" name="snapshot_time" required value="{{ snapshot_schedule.time }}">
+      </label>
+      {% include "console/_snapshot_schedule_feedback.html" %}
+    </fieldset>
+  </form>
 </section>
 {% include "console/_partner_integration_poll.html" %}
 <div id="partner-integration-cards">

@@ -96,7 +96,7 @@ def _latest_staged(key):
 
 
 class CaptureSignalTests(TestCase):
-    """Settled-but-empty cycles, and the failure count already stored on collector_state."""
+    """Staging figures after a snapshot refresh, plus live collector state."""
 
     def setUp(self):
         self.now = datetime(2026, 12, 20, 12, 0, tzinfo=timezone.utc)
@@ -119,6 +119,7 @@ class CaptureSignalTests(TestCase):
         registry = {"quickbooks": SimpleNamespace(poll=poll)}
         cycle(connection, now=self.now, environ={}, registry=registry)
         cycle(connection, now=self.now + timedelta(minutes=2), environ={}, registry=registry)
+        refresh_capture_stats(connection, self.now + timedelta(minutes=2))
         row = next(item for item in list_capture_health() if item["key"] == "quickbooks")
         staging = _figure(row, "staging")
         self.assertEqual(staging["value"], "Settled, staging nothing")
@@ -138,11 +139,13 @@ class CaptureSignalTests(TestCase):
         self._enable("github")
         registry = {"github": SimpleNamespace(poll=poll)}
         cycle(connection, now=self.now, environ={}, registry=registry)
+        refresh_capture_stats(connection, self.now)
         self.assertEqual(_figure(_github(), "staging")["value"], "Settled and staging")
         written["on"] = False
         # The 60s pin is due on its deadline. The poll keeps that phase, so the
         # following deadline is one minute later and a half-minute tick is idle.
         cycle(connection, now=self.now + timedelta(minutes=1), environ={}, registry=registry)
+        refresh_capture_stats(connection, self.now + timedelta(minutes=1))
         staging = _figure(_github(), "staging")
         self.assertEqual(staging["value"], "Settled, staging nothing")
         self.assertTrue(staging["warn"])
@@ -175,10 +178,12 @@ class CaptureSignalTests(TestCase):
         self._enable("github")
         registry = {"github": SimpleNamespace(poll=poll)}
         cycle(connection, now=self.now, environ={}, registry=registry)
+        refresh_capture_stats(connection, self.now)
         self.assertEqual(_figure(_github(), "staging")["value"], "Settled, staging nothing")
         self.assertEqual(_github()["history_n"], 0)
         phase["failed"] = True
         cycle(connection, now=self.now + timedelta(minutes=1), environ={}, registry=registry)
+        refresh_capture_stats(connection, self.now + timedelta(minutes=1))
         row = _github()
         staging = _figure(row, "staging")
         self.assertEqual(staging["value"], "Settled, staging nothing")
@@ -222,12 +227,14 @@ class CaptureSignalTests(TestCase):
         self._enable("github")
         registry = {"github": SimpleNamespace(poll=poll)}
         cycle(connection, now=self.now, environ={}, registry=registry)
+        refresh_capture_stats(connection, self.now)
         before = _github()
         self.assertEqual(_figure(before, "staging")["value"], "Settled and staging")
         self.assertEqual(before["history_n"], 2)
         self.assertEqual(before["records_n"], 1)
         self.assertEqual(_latest_staged("github"), 2)
         cycle(connection, now=self.now + timedelta(minutes=2), environ={}, registry=registry)
+        refresh_capture_stats(connection, self.now + timedelta(minutes=2))
         after = _github()
         self.assertEqual(_figure(after, "staging")["value"], "Settled and staging")
         self.assertFalse(_figure(after, "staging")["warn"])

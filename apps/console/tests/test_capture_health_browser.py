@@ -294,6 +294,48 @@ class CaptureHealthBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
             expect(page.locator("#system-beat-seconds")).to_have_value("90")
             browser.close()
 
+    def test_snapshot_daily_checks_and_disables_days_until_released(self):
+        from playwright.sync_api import expect, sync_playwright
+
+        world = World()
+        self.client.force_login(world.olive)
+        session = self.client.cookies[settings.SESSION_COOKIE_NAME]
+
+        def reset_schedule():
+            with connection.cursor() as cursor:
+                cursor.execute("""
+                    UPDATE collector_snapshot_schedule SET daily = true, anchor_utc = NULL,
+                        zone_name = NULL, weekdays = ARRAY[0,1,2,3,4,5,6]::smallint[], next_due = NULL
+                """)
+
+        self.addCleanup(reset_schedule)
+        with sync_playwright() as playwright:
+            browser = playwright.chromium.launch(executable_path=which("google-chrome"), args=["--no-sandbox"])
+            page = browser.new_page()
+            page.context.add_cookies([{
+                "name": session.key, "value": session.value, "url": self.live_server_url,
+            }])
+            page.goto(self.live_server_url + reverse("console:partner_integrations"))
+            daily = page.get_by_role("checkbox", name="Daily", exact=True)
+            monday = page.get_by_role("checkbox", name="Monday", exact=True)
+            sunday = page.get_by_role("checkbox", name="Sunday", exact=True)
+            expect(daily).to_be_checked()
+            expect(monday).to_be_disabled()
+            with page.expect_response(lambda response: response.request.method == "POST"):
+                daily.uncheck()
+            expect(monday).to_be_checked()
+            expect(monday).to_be_enabled()
+            with page.expect_response(lambda response: response.request.method == "POST"):
+                monday.uncheck()
+            expect(sunday).to_be_checked()
+            page.reload()
+            expect(monday).not_to_be_checked()
+            with page.expect_response(lambda response: response.request.method == "POST"):
+                daily.check()
+            expect(monday).to_be_checked()
+            expect(monday).to_be_disabled()
+            browser.close()
+
     def test_partner_card_layout_across_themes(self):
         from playwright.sync_api import expect, sync_playwright
 

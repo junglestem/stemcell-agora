@@ -1,19 +1,20 @@
 """Integration health, the operator surface for staged counts and the fleet rollup."""
 from concurrent.futures import ThreadPoolExecutor
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
 from time import monotonic, sleep
 from unittest.mock import patch
 
 from django.core.management import call_command
 from django.db import connection
+from django.test import override_settings
 from django.urls import reverse
 from django.utils.html import strip_tags
 
 from apps.commondata import capture_health_loop
 from apps.commondata.capture_health import refresh_capture_stats
-from apps.commondata.collector.heartbeat import read_beat
 from apps.commondata.collector.pollers import github
 from apps.commondata.collector.stage import Record, stage_records
+from apps.commondata.snapshot_schedule import read_snapshot_schedule
 from apps.core.services import utcnow
 from apps.moab.read_models.exposure import _schema_exposure
 from config.testkit import RealCommitTestCase, World
@@ -244,11 +245,12 @@ class CapturePageTests(ConsoleBase):
 
 class SlowCaptureRefreshTests(RealCommitTestCase):
     def test_page_and_poll_serve_the_snapshot_during_a_slow_refresh(self):
+        self.addCleanup(self._reset_snapshot_schedule)
         world = World()
         call_command("seed_collector_config", org_node_id=world.north.pk, verbosity=0)
         self.client.force_login(world.olive)
         now = utcnow()
-        refresh_capture_stats(connection, now - timedelta(hours=2))
+        refresh_capture_stats(connection, now - timedelta(days=2))
         with connection.cursor() as cursor:
             cursor.execute("UPDATE collector_integration SET enabled = true WHERE integration_key = 'github'")
             integration = {
@@ -264,7 +266,7 @@ class SlowCaptureRefreshTests(RealCommitTestCase):
                 with connection.cursor() as cursor:
                     # Scale down the session budget to exercise the boundary in CI.
                     cursor.execute("SET statement_timeout = '500ms'")
-                refreshed = capture_health_loop.refresh_if_due(connection)
+                refreshed = capture_health_loop.refresh_if_due(connection, startup=True)
                 with connection.cursor() as cursor:
                     cursor.execute("SHOW statement_timeout")
                     return refreshed, cursor.fetchone()[0]
@@ -319,12 +321,52 @@ class SlowCaptureRefreshTests(RealCommitTestCase):
         self.assertFalse(capture_health_loop.refresh_if_due(connection))
 
         with connection.cursor() as cursor:
-            beat = read_beat(cursor)
-            cursor.execute("SELECT measured_at FROM collector_capture_stat WHERE integration_key = 'github'")
-            measured_at = cursor.fetchone()[0]
-        next_beat = measured_at + timedelta(seconds=beat)
-        with patch.object(capture_health_loop, "utcnow", return_value=next_beat):
+            next_due = read_snapshot_schedule(cursor).next_due
+        with patch.object(capture_health_loop, "utcnow", return_value=next_due - timedelta(seconds=1)):
+            self.assertFalse(capture_health_loop.refresh_if_due(connection))
+        with patch.object(capture_health_loop, "utcnow", return_value=next_due):
             self.assertTrue(capture_health_loop.refresh_if_due(connection))
+            self.assertFalse(capture_health_loop.refresh_if_due(connection))
         with connection.cursor() as cursor:
             cursor.execute("SELECT measured_at FROM collector_capture_stat WHERE integration_key = 'github'")
-            self.assertEqual(cursor.fetchone()[0], next_beat)
+            self.assertEqual(cursor.fetchone()[0], next_due)
+
+    @override_settings(CAPTURE_SNAPSHOT_TIME_ZONE="America/New_York")
+    def test_schedule_edit_uses_local_weekdays_and_time_with_a_utc_deadline(self):
+        world = World()
+        self.client.force_login(world.olive)
+        call_command("seed_collector_config", org_node_id=world.north.pk, verbosity=0)
+        path = reverse("console:partner_integrations")
+        now = datetime(2026, 12, 28, 18, tzinfo=UTC)  # Monday afternoon in New York.
+        self._reset_snapshot_schedule()
+        self.addCleanup(self._reset_snapshot_schedule)
+        self.assertContains(self.client.get(path), 'name="snapshot_daily" checked')
+        self.assertContains(self.client.get(path), 'name="snapshot_time" required value="00:00"')
+        with patch.object(capture_health_loop, "utcnow", return_value=now):
+            self.assertTrue(capture_health_loop.refresh_if_due(connection))
+        with patch("apps.commondata.partner_integrations.utcnow", return_value=now):
+            response = self.client.post(path, {
+                "action": "set_snapshot_schedule", "snapshot_days": ["0", "2"], "snapshot_time": "23:30",
+            }, HTTP_HX_REQUEST="true")
+        self.assertContains(response, "Snapshot schedule updated.")
+        due = datetime(2026, 12, 29, 4, 30, tzinfo=UTC)
+        with connection.cursor() as cursor:
+            schedule = read_snapshot_schedule(cursor)
+        self.assertEqual(schedule.next_due, due)
+        self.assertEqual(schedule.anchor_utc.utcoffset(), timedelta(0))
+        self.assertContains(self.client.get(path), 'name="snapshot_time" required value="23:30"')
+        with patch.object(capture_health_loop, "utcnow", return_value=due - timedelta(seconds=1)):
+            self.assertFalse(capture_health_loop.refresh_if_due(connection))
+        with patch.object(capture_health_loop, "utcnow", return_value=due):
+            self.assertTrue(capture_health_loop.refresh_if_due(connection))
+            self.assertFalse(capture_health_loop.refresh_if_due(connection))
+        with connection.cursor() as cursor:
+            self.assertEqual(read_snapshot_schedule(cursor).next_due, due + timedelta(days=2))
+
+    @staticmethod
+    def _reset_snapshot_schedule():
+        with connection.cursor() as cursor:
+            cursor.execute("""
+                UPDATE collector_snapshot_schedule SET daily = true, anchor_utc = NULL,
+                    zone_name = NULL, weekdays = ARRAY[0,1,2,3,4,5,6]::smallint[], next_due = NULL
+            """)

@@ -28,7 +28,9 @@ from apps.commondata.integration_labels import connection_label
 from apps.commondata.management.commands.seed_collector_config import (
     INTEGRATIONS, SCOPE_SETTINGS, bind_scope, settings_document,
 )
+from apps.commondata.snapshot_schedule import edited_snapshot_schedule, read_snapshot_schedule
 from apps.core.badges import cadence_status_badge
+from apps.core.services import utcnow
 from apps.tenancy import services as tenancy
 
 CATALOG = {
@@ -365,6 +367,33 @@ def _run_order(cursor, tenant):
 def scheduler_settings():
     with connections[settings.AGORA_DB_ALIAS].cursor() as cursor:
         return {"beat_seconds": read_beat(cursor), "max_threads": read_max_threads(cursor)}
+
+
+def snapshot_schedule_settings():
+    with connections[settings.AGORA_DB_ALIAS].cursor() as cursor:
+        return read_snapshot_schedule(cursor).editor()
+
+
+def set_snapshot_schedule(*, actor, tenant, daily, weekdays, value):
+    _owner(actor, tenancy.root_of(tenant))
+    alias = settings.AGORA_DB_ALIAS
+    with transaction.atomic(using=alias), connections[alias].cursor() as cursor:
+        tenancy.lock_tenant(tenant.pk)
+        current = read_snapshot_schedule(cursor)
+        try:
+            schedule = edited_snapshot_schedule(daily, weekdays, value, current.zone)
+        except ValueError as exc:
+            raise PartnerError(str(exc)) from exc
+        if (schedule.daily, schedule.days, schedule.local_time) != (
+            current.daily, current.days, current.local_time
+        ):
+            cursor.execute("""
+                UPDATE public.collector_snapshot_schedule
+                SET daily = %s, weekdays = %s, anchor_utc = %s, zone_name = %s,
+                    next_due = CASE WHEN next_due IS NULL THEN NULL ELSE %s END,
+                    revision = revision + 1
+            """, (schedule.daily, list(schedule.days), schedule.anchor_utc,
+                  schedule.zone_name, schedule.next_after(utcnow())))
 
 
 def set_max_threads(*, actor, tenant, value):

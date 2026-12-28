@@ -125,6 +125,8 @@ def relation_grants(table):
     if table == "collector_credential":
         give("agora_app", "SELECT", "INSERT", "UPDATE")
         give("agora_collector", "SELECT", "INSERT", "DELETE")
+    if table == "collector_snapshot_schedule":
+        give("agora_app", "SELECT", "UPDATE")
     if table == "collector_capture_stat":
         give("agora_app", "SELECT", "INSERT", "UPDATE")
         give("agora_collector", *DML)

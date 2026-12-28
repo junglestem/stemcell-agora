@@ -9,7 +9,7 @@ from django.db import migrations
 # hosted name, and a later edit of the live seed must not rewrite this migration.
 # A row that already has a sites key, including an empty list, is left alone.
 # Reverse removes the key only when the stored list is still that seed.
-_SEED = Path(__file__).with_name("0031_websites_watched_sites.json").read_text().strip()
+_SEED = Path(__file__).with_name("0032_websites_watched_sites.json").read_text().strip()
 
 FILL = f"""
 UPDATE public.collector_integration
@@ -29,7 +29,7 @@ WHERE integration_key = 'websites'
 class Migration(migrations.Migration):
 
     dependencies = [
-        ("commondata", "0030_manual_cadence"),
+        ("commondata", "0031_collector_run_order"),
     ]
 
     operations = [

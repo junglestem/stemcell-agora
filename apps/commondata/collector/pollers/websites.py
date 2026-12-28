@@ -66,7 +66,13 @@ def poll(credentials, settings, *, now, timeout, state_cursor, http, sleep=None,
         for level in LEVELS:
             records.append(Record(level, slug, item["levels"][level], prune_before=prune_before, snapshot=True))
         records.append(Record(VERDICT, slug, item["verdict"], prune_before=prune_before, snapshot=True))
-    return Outcome(records, failed=failed, error_class=error_class)
+    # The stored list is the whole set for this cycle, including when it names
+    # nothing. Retention has to cover a site that was not probed, or removing
+    # the last site leaves its current facts with no endpoint to age them.
+    return Outcome(
+        records, failed=failed, error_class=error_class,
+        prune_before=prune_before, prune_datasets=DATASETS,
+    )
 
 
 def _read_site(probe, host, url):

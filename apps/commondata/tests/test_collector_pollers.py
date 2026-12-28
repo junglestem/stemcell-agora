@@ -2916,6 +2916,8 @@ class WebsitesTests(SimpleTestCase):
         self.assertTrue(all(
             record.prune_before == NOW - timedelta(days=websites.RETENTION_DAYS) for record in outcome.records
         ))
+        self.assertEqual(outcome.prune_datasets, frozenset(websites.DATASETS))
+        self.assertEqual(outcome.prune_before, NOW - timedelta(days=websites.RETENTION_DAYS))
         self.assertFalse(outcome.failed)
 
     def test_an_empty_stored_list_probes_nothing(self):
@@ -2925,6 +2927,8 @@ class WebsitesTests(SimpleTestCase):
 
         outcome, _calls = run(websites.poll, {}, {"sites": []}, lambda *args: None, prober=Prober())
         self.assertEqual(outcome.records, [])
+        self.assertEqual(outcome.prune_datasets, frozenset(websites.DATASETS))
+        self.assertEqual(outcome.prune_before, NOW - timedelta(days=websites.RETENTION_DAYS))
         self.assertFalse(outcome.failed)
 
     def test_a_stored_list_that_is_not_a_list_fails_the_cycle(self):

@@ -242,6 +242,100 @@ class SeedTests(TestCase):
         return json.loads(raw) if isinstance(raw, str) else raw
 
 
+class WebsitesRetentionTests(TestCase):
+    """A removed site's staged rows age out on a later cycle that does not probe it."""
+
+    def setUp(self):
+        call_command("seed_collector_config", "--org-node-id", str(World().north.pk), stdout=StringIO())
+        self.opened = datetime(2026, 12, 16, 12, 0, tzinfo=timezone.utc)
+        self.kept = {
+            "slug": "kept-test", "name": "Kept", "host": "kept.test", "url": "https://kept.test/",
+        }
+        self.gone = {
+            "slug": "gone-test", "name": "Gone", "host": "gone.test", "url": "https://gone.test/",
+        }
+        with connection.cursor() as cursor:
+            cursor.execute("UPDATE collector_integration SET enabled = false")
+            cursor.execute(
+                "UPDATE collector_integration SET enabled = true, settings = settings || %s::jsonb WHERE integration_key = 'websites'",
+                [json.dumps({"sites": [self.kept, self.gone]})],
+            )
+
+    def test_an_empty_watch_list_ages_out_every_removed_site_without_probing(self):
+        self._cycle(self.opened, ["kept.test", "gone.test"])
+        self.assertEqual(self._staged("gone-test"), (5, 5))
+        self.assertEqual(self._staged("kept-test"), (5, 5))
+
+        self._store([])
+        inside = self.opened + timedelta(days=20)
+        self._cycle(inside, [])
+        self.assertEqual(self._staged("gone-test"), (5, 5))
+        self.assertEqual(self._staged("kept-test"), (5, 5))
+
+        self._cycle(self.opened + timedelta(days=31), [])
+        self.assertEqual(self._staged("gone-test"), (0, 0))
+        self.assertEqual(self._staged("kept-test"), (0, 0))
+
+    def test_removing_one_site_ages_out_only_that_site_without_probing_it_again(self):
+        self._cycle(self.opened, ["kept.test", "gone.test"])
+        self._store([self.kept])
+
+        inside = self.opened + timedelta(days=20)
+        self._cycle(inside, ["kept.test"])
+        self.assertEqual(self._staged("gone-test"), (5, 5))
+        self.assertEqual(self._staged("kept-test"), (10, 5))
+
+        self._cycle(self.opened + timedelta(days=31), ["kept.test"])
+        self.assertEqual(self._staged("gone-test"), (0, 0))
+        self.assertEqual(self._staged("kept-test"), (10, 5))
+
+    def _store(self, sites):
+        with connection.cursor() as cursor:
+            cursor.execute(
+                "UPDATE collector_integration SET settings = settings || %s::jsonb WHERE integration_key = 'websites'",
+                [json.dumps({"sites": sites})],
+            )
+
+    def _cycle(self, now, hosts):
+        seen = []
+
+        class Prober:
+            def dns(self, host):
+                seen.append(host)
+                return {"state": "up", "latency_ms": 1, "detail": "resolves"}
+
+            def observe(self, host, url):
+                return (
+                    {"state": "up", "latency_ms": 4, "detail": "certificate valid", "cert_days_left": 70},
+                    {"state": "up", "latency_ms": 12, "detail": "status 200", "status_code": 200},
+                    {"state": "up", "latency_ms": None, "detail": "HTML page returned", "content_length": 8},
+                )
+
+        from apps.commondata.collector.pollers import websites
+
+        with patch.object(socket.socket, "connect", side_effect=AssertionError("unexpected dial-out")):
+            self.assertTrue(cycle(
+                connection, now=now, environ={}, registry={"websites": websites}, prober=Prober(),
+            ))
+        self.assertEqual(seen, hosts)
+
+    def _staged(self, source):
+        with connection.cursor() as cursor:
+            cursor.execute("""
+                SELECT count(*) FROM facts_fact AS fact
+                JOIN facts_endpoint AS endpoint ON endpoint.id = fact.endpoint_id
+                WHERE endpoint.integration_key = 'websites' AND fact.source_record = %s
+            """, [source])
+            facts = cursor.fetchone()[0]
+            cursor.execute("""
+                SELECT count(*) FROM facts_record_current AS current
+                JOIN facts_endpoint AS endpoint ON endpoint.id = current.endpoint_id
+                WHERE endpoint.integration_key = 'websites' AND current.source_record = %s
+            """, [source])
+            current = cursor.fetchone()[0]
+        return facts, current
+
+
 class QuickBooksRotationTests(TestCase):
     def test_scheduled_cycles_rotate_and_reuse_the_encrypted_pair(self):
         call_command("seed_collector_config", "--org-node-id", str(World().north.pk),

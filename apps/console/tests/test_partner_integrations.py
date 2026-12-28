@@ -584,6 +584,42 @@ class PartnerIntegrationTests(TestCase):
             "action": "set_run_order", "run_order": ["github", "websites"],
         }).status_code, 404)
 
+    def test_health_groups_follow_configure_on_next_load(self):
+        self._seed()
+        self._assign("github")
+        self._assign("websites")
+        health_url = reverse("console:integration_health")
+        divider = '<hr class="collector-integration-divider">'
+
+        health = self.client.get(health_url)
+        self.assertEqual([row["key"] for row in health.context["enabled_rows"]], ["websites", "github"])
+        self.assertContains(health, divider, count=1)
+        self.assertNotContains(health, 'role="switch"')
+        self.assertNotContains(health, 'draggable="true"')
+        self.assertNotContains(health, 'name="action" value="set_run_order"')
+        body = health.content.decode()
+        self.assertLess(body.index('id="websites"'), body.index('id="github"'))
+        self.assertLess(body.index('id="github"'), body.index(divider))
+
+        self.assertRedirects(self.client.post(self.url, {
+            "action": "set_run_order", "run_order": ["github", "websites"],
+        }), self.url)
+        health = self.client.get(health_url)
+        self.assertEqual([row["key"] for row in health.context["enabled_rows"]], ["github", "websites"])
+        body = health.content.decode()
+        self.assertLess(body.index('id="github"'), body.index('id="websites"'))
+        self.assertLess(body.index('id="websites"'), body.index(divider))
+
+        self.assertRedirects(self.client.post(self.detail("websites"), {"action": "disable"}), self.url)
+        health = self.client.get(health_url)
+        self.assertEqual([row["key"] for row in health.context["enabled_rows"]], ["github"])
+        self.assertIn("websites", [row["key"] for row in health.context["disabled_rows"]])
+        names = [row["name"] for row in health.context["disabled_rows"]]
+        self.assertEqual(names, sorted(names, key=str.casefold))
+        body = health.content.decode()
+        self.assertLess(body.index('id="github"'), body.index(divider))
+        self.assertLess(body.index(divider), body.index('id="websites"'))
+
     def test_a_blank_cadence_returns_a_pin_and_leaves_an_auto_back_off(self):
         self._seed()
         self._assign("github")

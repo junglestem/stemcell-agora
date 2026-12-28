@@ -1045,6 +1045,15 @@ def _health_operator(request):
         raise Http404("Not found.")
 
 
+def _integration_groups(rows):
+    return {
+        "enabled_rows": [row for row in rows if row["enabled"]],
+        "disabled_rows": sorted(
+            (row for row in rows if not row["enabled"]), key=lambda row: row["name"].casefold(),
+        ),
+    }
+
+
 def _health_rows():
     rows = list_capture_health()
     badges = dataset_badges()
@@ -1061,7 +1070,7 @@ def integration_health(request):
     _health_operator(request)
     rows = _health_rows()
     return render(request, "console/integration_health.html", {
-        "rows": rows, "totals": capture_totals(rows), "refresh_beat": system_beat_seconds(),
+        **_integration_groups(rows), "totals": capture_totals(rows), "refresh_beat": system_beat_seconds(),
         "note": CAPTURE_HEALTH_NOTE,
     })
 
@@ -1118,10 +1127,7 @@ def _partner_rows(request):
 def _partner_card_context(request):
     rows = _partner_rows(request)
     return {
-        "enabled_rows": [row for row in rows if row["enabled"]],
-        "disabled_rows": sorted(
-            (row for row in rows if not row["enabled"]), key=lambda row: row["name"].casefold(),
-        ),
+        **_integration_groups(rows),
         "manual_pins": sum(row["cadence_mode"] == "manual" for row in rows),
     }
 

@@ -14,6 +14,7 @@ from django.db import connections, transaction
 
 from apps.commondata.collector.health import PARTIAL_RETRY_BOUND
 from apps.commondata.collector.heartbeat import beat_badge, effective_cadence, read_beat
+from apps.commondata.collector.pollers import DEFAULT_RUN_ORDER
 from apps.commondata.collector.stage import retained_observation_sql
 from apps.commondata.integration_labels import connection_label
 from apps.core.badges import API_BROKEN, API_CONNECTED, API_PARTIAL
@@ -178,7 +179,7 @@ def note_staged_read(integration, latency_ms, when=None):
 
 
 def list_capture_health():
-    """One display row per integration from the last committed counts."""
+    """Display rows from the last committed counts, in collector run order."""
     from apps.moab.services import INTEGRATION_NAMES
 
     alias = settings.AGORA_DB_ALIAS
@@ -200,8 +201,8 @@ def list_capture_health():
             FROM public.collector_integration AS i
             LEFT JOIN public.collector_capture_stat AS s ON s.integration_key = i.integration_key
             LEFT JOIN public.collector_state AS state ON state.integration_key = i.integration_key
-            ORDER BY i.integration_key
-        """)
+            ORDER BY i.run_order, array_position(%s::text[], i.integration_key), i.integration_key
+        """, (list(DEFAULT_RUN_ORDER),))
         stored = cursor.fetchall()
         beat = read_beat(cursor)
         now = utcnow()

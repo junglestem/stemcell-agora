@@ -8,11 +8,13 @@ import hashlib
 import hmac
 import secrets
 from datetime import timedelta
+from math import ceil
 
 from django.conf import settings
 from django.contrib.auth import authenticate, get_user_model, login as django_login, logout as django_logout
 from django.contrib.auth import password_validation
 from django.contrib.auth.tokens import default_token_generator
+from django.contrib.sessions.models import Session
 from django.core.exceptions import ValidationError
 from django.core.validators import validate_email
 from django.db import transaction
@@ -172,6 +174,12 @@ def _throttled_authenticate(request, scope: str, ip: str | None, email: str, pas
 
 def login(request, user):
     django_login(request, user, backend="apps.accounts.backends.EmailBackend")  # cycles the session key (no fixation)
+
+
+def session_seconds_remaining(request):
+    """Return the deadline from the existing Django session row."""
+    expiry = Session.objects.filter(session_key=request.session.session_key).values_list("expire_date", flat=True).first()
+    return max(0, ceil((expiry - timezone.now()).total_seconds())) if expiry else 0
 
 
 def logout(request):

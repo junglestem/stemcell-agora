@@ -14,6 +14,7 @@ from django.db import transaction
 from django.http import Http404, HttpResponse, HttpResponseRedirect, JsonResponse
 from django.shortcuts import redirect, render
 from django.urls import reverse
+from django.utils.crypto import salted_hmac
 from django.utils.http import url_has_allowed_host_and_scheme
 from django.views.decorators.cache import never_cache
 from django.views.decorators.debug import sensitive_post_parameters, sensitive_variables
@@ -135,12 +136,30 @@ def render_htmx_or_redirect(request, template, ctx, fallback_url):
     return render(request, template, ctx) if is_htmx(request) else redirect(fallback_url)
 
 
+def _section_scope(request):
+    """Public comparison tag for the shell, bound to this login and tenant."""
+    tenant = tenancy.deployment_tenant()
+    tenant_id = tenant.pk if tenant else None
+    return salted_hmac("shell.section.scope", f"{request.session.session_key}:{tenant_id}").hexdigest()
+
+
+def _render_section(request, page, fragment, context):
+    template = fragment if is_htmx(request) and request.headers.get("X-ABOS-Section") == "true" else page
+    return render(request, template, {
+        **context,
+        "section_scope": _section_scope(request),
+        "section_ttl": accounts.session_seconds_remaining(request),
+    })
+
+
 # --- home -----------------------------------------------------------------------------------------------------------------------
 def _overview(request):
-    return render(request, "console/tenant_home.html", base_context(request))
+    return _render_section(request, "console/tenant_home.html", "console/_home_section.html", base_context(request))
 
 
 @login_required
+@never_cache
+@vary_on_headers("HX-Request", "X-ABOS-Section")
 def home(request):
     """The tenant's overview at `/`; a signed-in member with nothing to administer gets a plain page instead."""
     if open_tenant(request):
@@ -1068,10 +1087,11 @@ def _health_rows():
 @login_required
 @never_cache
 @require_safe
+@vary_on_headers("HX-Request", "X-ABOS-Section")
 def integration_health(request):
     _health_operator(request)
     rows = _health_rows()
-    return render(request, "console/integration_health.html", {
+    return _render_section(request, "console/integration_health.html", "console/_health_section.html", {
         "rows": rows, "totals": capture_totals(rows), "refresh_beat": system_beat_seconds(),
         "note": CAPTURE_HEALTH_NOTE,
     })
@@ -1084,9 +1104,11 @@ def integration_health_refresh(request):
     """Refresh the summary and enabled cards, including any changes to run order."""
     _health_operator(request)
     rows = _health_rows()
-    return render(request, "console/_health_live.html", {
+    response = render(request, "console/_health_live.html", {
         "rows": rows, "totals": capture_totals(rows), "poll": True,
     })
+    response.headers["X-ABOS-Section-Scope"] = _section_scope(request)
+    return response
 
 
 @login_required

@@ -61,7 +61,7 @@ def shell(request):
         return {"label": label, "children": children, "icon": icon,
                 "active": any(child["active"] for child in children)}
 
-    home = link("Home", "console:home")
+    home = {**link("Home", "console:home"), "section_route": True}
     if getattr(request, "urlconf", None):
         home = {**home, "url": settings.AGORA_ISSUER + "/", "active": False}
     primary = [home]
@@ -130,7 +130,7 @@ def shell(request):
             }),
         ], "bell"))
     if operator:
-        health.append(link("Integration health", "console:integration_health"))
+        health.append({**link("Integration health", "console:integration_health"), "section_route": True})
     if health:
         primary.append(group("Health & Events", health, "health"))
 

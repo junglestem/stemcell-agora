@@ -101,12 +101,12 @@ class PartnerIntegrationTests(TestCase):
         self.assertEqual(self.client.get(self.detail("github")).status_code, 404)
         self.assertEqual(self.client.post(self.detail("github"), {"action": "reveal"}).status_code, 404)
 
-    def test_list_badge_follows_the_stored_cadence_while_health_uses_the_keeper_interval(self):
+    def test_list_and_health_show_the_system_heartbeat(self):
         node = self.world.acme_root.pk
         call_command("seed_collector_config", org_node_id=node, stdout=StringIO())
         now = utcnow()
-        # Older than two stored cadences (600s) and inside two keeper intervals (1200s).
-        fire = now - timedelta(seconds=700)
+        # Inside two beats (600s). A fact older than that window is stale.
+        fire = now - timedelta(seconds=100)
         with connection.cursor() as cursor:
             cursor.execute("UPDATE collector_integration SET enabled = true WHERE integration_key = 'github'")
             cursor.execute("""
@@ -124,15 +124,15 @@ class PartnerIntegrationTests(TestCase):
         row = next(row for row in page.context["rows"] if row["key"] == "github")
         self.assertEqual(row["cadence_seconds"], 300)
         self.assertEqual(row["api"]["value"], "Connected")
-        self.assertEqual(row["list_badge"]["value"], "300s")
+        self.assertEqual(row["list_badge"]["value"], "300s (auto)")
         self.assertEqual(row["list_badge"]["tone"], "positive")
-        self.assertContains(page, 'aria-label="API | 300s |')
-        self.assertContains(self.client.get(self.detail("github")), 'aria-label="Beat | 600s"')
+        self.assertContains(page, 'aria-label="API | 300s (auto) |')
+        self.assertContains(self.client.get(self.detail("github")), 'aria-label="Beat | 300s (auto)"')
         health = self.client.get(reverse("console:integration_health")).content.decode()
         card = health[health.index('id="github"'):health.index("</article>", health.index('id="github"'))]
-        self.assertIn('aria-label="Beat | 600s"', card)
+        self.assertIn('aria-label="Beat | 300s (auto)"', card)
 
-    def test_list_cadence_follows_a_step_up_while_the_keeper_gap_stays_behind(self):
+    def test_auto_cadence_stays_on_the_heartbeat_until_a_manual_pin(self):
         call_command("seed_collector_config", org_node_id=self.world.acme_root.pk, stdout=StringIO())
         now = utcnow()
         with connection.cursor() as cursor:
@@ -144,7 +144,7 @@ class PartnerIntegrationTests(TestCase):
             cursor.execute("""
                 INSERT INTO collector_state (
                     integration_key, last_fire_mark, due_at, last_success_at, consecutive_dittos
-                ) VALUES ('github', %s, %s, %s, 3)
+                ) VALUES ('github', %s, %s, %s, 0)
             """, (now, now + timedelta(seconds=300), now))
 
         def shown():
@@ -153,7 +153,7 @@ class PartnerIntegrationTests(TestCase):
             fragment = self.client.get(reverse("console:partner_integrations_refresh"), HTTP_HX_REQUEST="true")
             return row["list_badge"]["value"], fragment
 
-        self.assertEqual(shown()[0], "300s")
+        self.assertEqual(shown()[0], "300s (auto)")
         for seconds in (600, 900):
             with connection.cursor() as cursor:
                 cursor.execute(
@@ -161,51 +161,25 @@ class PartnerIntegrationTests(TestCase):
                     (seconds,),
                 )
             value, fragment = shown()
-            self.assertEqual(value, f"{seconds}s")
+            self.assertEqual(value, "300s (auto)")
             html = fragment.content.decode()
             card = html[html.index('id="github"'):html.index("</article>", html.index('id="github"'))]
-            self.assertIn(f'aria-label="API | {seconds}s |', card)
-            self.assertNotIn('aria-label="API | 300s |', card)
+            self.assertIn('aria-label="API | 300s (auto) |', card)
 
-        with connection.cursor() as cursor:
-            cursor.execute("""
-                UPDATE collector_state
-                SET due_at = last_fire_mark, last_success_at = last_fire_mark - interval '300 seconds'
-                WHERE integration_key = 'github'
-            """)
-        value, fragment = shown()
-        self.assertEqual(value, "900s")
-        html = fragment.content.decode()
-        card = html[html.index('id="github"'):html.index("</article>", html.index('id="github"'))]
-        self.assertIn('aria-label="API | 900s |', card)
-        self.assertNotIn('aria-label="API | 300s |', card)
-
-        # Stored cadence and the keeper window are both 900s, and the aligned
-        # beat is the cadence. effective_cadence collapses to one 300s beat, and
-        # the 900s gap is too long to replace that beat. The list still follows
-        # the stored cadence. The detail beat keeps the collapsed keeper value.
         with connection.cursor() as cursor:
             cursor.execute("""
                 UPDATE collector_integration
-                SET cadence_seconds = 900, aligned_beat_seconds = 900, cadence_mode = 'auto'
+                SET cadence_seconds = 900, aligned_beat_seconds = 900, cadence_mode = 'manual'
                 WHERE integration_key = 'github'
             """)
-            cursor.execute("""
-                UPDATE collector_state
-                SET last_fire_mark = %s, due_at = %s, last_success_at = %s,
-                    consecutive_failures = 0, partial_retries = 0, throttle_streak = 0,
-                    paced_continuation = false, cadence_anchor = %s
-                WHERE integration_key = 'github'
-            """, (now, now + timedelta(seconds=900), now, now))
         value, fragment = shown()
-        self.assertEqual(value, "900s")
+        self.assertEqual(value, "900s (manual)")
         html = fragment.content.decode()
         card = html[html.index('id="github"'):html.index("</article>", html.index('id="github"'))]
-        self.assertIn('aria-label="API | 900s |', card)
-        self.assertNotIn('aria-label="API | 300s |', card)
-        self.assertContains(self.client.get(self.detail("github")), 'aria-label="Beat | 300s"')
+        self.assertIn('aria-label="API | 900s (manual) |', card)
+        self.assertContains(self.client.get(self.detail("github")), 'aria-label="Beat | 900s (manual)"')
 
-    def test_server_wait_replaces_cadence_on_list_and_detail(self):
+    def test_a_paced_wait_does_not_replace_the_cadence_badge(self):
         call_command("seed_collector_config", org_node_id=self.world.acme_root.pk, stdout=StringIO())
         now = utcnow()
         with connection.cursor() as cursor:
@@ -215,11 +189,11 @@ class PartnerIntegrationTests(TestCase):
                 VALUES ('godaddy', %s, true)
             """, (now + timedelta(minutes=15),))
         with patch("apps.commondata.partner_integrations.timezone.now", return_value=now):
-            self.assertContains(self.client.get(self.url), 'aria-label="API | 900s |')
-            self.assertContains(self.client.get(self.detail("godaddy")), 'aria-label="Beat | 900s"')
+            self.assertContains(self.client.get(self.url), 'aria-label="API | 300s (auto) |')
+            self.assertContains(self.client.get(self.detail("godaddy")), 'aria-label="Beat | 300s (auto)"')
         with patch("apps.commondata.partner_integrations.timezone.now", return_value=now + timedelta(minutes=15)):
-            self.assertContains(self.client.get(self.url), 'aria-label="API | 300s |')
-            self.assertContains(self.client.get(self.detail("godaddy")), 'aria-label="Beat | 300s"')
+            self.assertContains(self.client.get(self.url), 'aria-label="API | 300s (auto) |')
+            self.assertContains(self.client.get(self.detail("godaddy")), 'aria-label="Beat | 300s (auto)"')
 
     @override_settings(COMPOSER_MODEL="")
     def test_badges_and_health_use_the_staged_dataset_coverage(self):
@@ -249,22 +223,22 @@ class PartnerIntegrationTests(TestCase):
         rows = {row["key"]: row for row in page.context["rows"]}
         self.assertEqual(rows["unifi_home"]["api"]["value"], "Partial")
         self.assertEqual(rows["github"]["api"]["value"], "Connected")
-        self.assertEqual(rows["github"]["list_badge"]["value"], "1800s")
+        self.assertEqual(rows["github"]["list_badge"]["value"], "300s (auto)")
         self.assertEqual(rows["github"]["list_badge"]["tone"], "positive")
         self.assertEqual(rows["github"]["list_badge"]["cadence_mode"], "auto")
-        self.assertEqual(rows["unifi_home"]["list_badge"]["value"], "3600s")
+        self.assertEqual(rows["unifi_home"]["list_badge"]["value"], "300s (auto)")
         self.assertEqual(rows["unifi_home"]["list_badge"]["tone"], "warning")
-        self.assertEqual(rows["nodered"]["list_badge"]["value"], "300s")
+        self.assertEqual(rows["nodered"]["list_badge"]["value"], "300s (auto)")
         self.assertEqual(rows["nodered"]["list_badge"]["tone"], "neutral")
-        self.assertContains(page, 'class="lv-badge lv-badge--warning" aria-label="API | 3600s | Claude Sonnet 4.6"')
+        self.assertContains(page, 'class="lv-badge lv-badge--warning" aria-label="API | 300s (auto) | Claude Sonnet 4.6"')
         self.assertContains(page, 'data-cadence-mode="auto"')
-        self.assertContains(page, 'aria-label="API | 1800s | Claude Sonnet 4.6"')
+        self.assertContains(page, 'aria-label="API | 300s (auto) | Claude Sonnet 4.6"')
         self.assertNotContains(page, 'id="model-legend"')
         self.assertNotContains(page, '<span class="lv-badge-copy">Connected</span>')
         self.assertNotContains(page, '<span class="lv-badge-copy">Partial</span>')
         self.assertNotContains(page, '<span class="lv-badge-copy">Broken</span>')
         self.assertContains(page, '<span class="lv-badge-sizer" aria-hidden="true">Connected</span>')
-        self.assertContains(page, '<span class="lv-badge-sizer" aria-hidden="true">864000s</span>')
+        self.assertContains(page, '<span class="lv-badge-sizer" aria-hidden="true">86400s (manual)</span>')
         self.assertNotContains(page, "Beat |")
         html = page.content.decode()
 
@@ -273,18 +247,18 @@ class PartnerIntegrationTests(TestCase):
             return html[start:html.index("</header>", start)]
 
         github_card = header("github")
-        self.assertLess(github_card.index('aria-label="API | 1800s | Claude Sonnet 4.6"'), github_card.index(">Enabled<"))
+        self.assertLess(github_card.index('aria-label="API | 300s (auto) | Claude Sonnet 4.6"'), github_card.index(">Enabled<"))
         self.assertIn('class="lv-badge lv-badge--positive"', github_card)
         self.assertLess(github_card.index(">Enabled<"), github_card.index('role="switch"'))
         self.assertIn('aria-checked="true"', github_card)
         nodered_card = header("nodered")
-        self.assertIn('class="lv-badge lv-badge--neutral" aria-label="API | 300s | —"', nodered_card)
+        self.assertIn('class="lv-badge lv-badge--neutral" aria-label="API | 300s (auto) | —"', nodered_card)
         self.assertLess(nodered_card.index(">Enabled<"), nodered_card.index('role="switch"'))
         self.assertIn('aria-checked="false"', nodered_card)
         detail = self.client.get(self.detail("github"))
         self.assertContains(detail, 'aria-label="API | Connected | Claude Sonnet 4.6"')
         self.assertContains(detail, ">Connected<")
-        self.assertContains(detail, 'aria-label="Beat | 1800s"')
+        self.assertContains(detail, 'aria-label="Beat | 300s (auto)"')
         self.assertNotContains(detail, 'id="model-legend"')
         health = self.client.get(reverse("console:integration_health"))
         self.assertContains(health, 'aria-label="API | Connected"')
@@ -512,7 +486,13 @@ class PartnerIntegrationTests(TestCase):
 
         self.assertContains(self.client.get(health_url), 'name="system_beat_seconds"', count=1)
         detail = self.client.get(self.detail("github"))
-        self.assertContains(detail, 'aria-label="Beat | 300s"')
+        self.assertContains(detail, 'aria-label="Beat | 300s (auto)"')
+        self.assertContains(detail, 'max="86400"')
+        self.assertContains(detail, "Empty follows the system heartbeat (300 seconds).")
+        self.assertContains(detail, "unhealthy after 600 seconds, twice that cadence")
+        self.assertContains(detail, "The ceiling is 24 hours, and that cadence is unhealthy after 48 hours.")
+        self.assertContains(detail, 'data-cadence-note')
+        self.assertContains(detail, 'data-heartbeat="300"')
         self.assertNotContains(detail, 'name="system_beat_seconds"')
         self.assertContains(detail, 'name="cadence_seconds"')
         self.assertContains(detail, 'placeholder="Auto"')
@@ -523,8 +503,16 @@ class PartnerIntegrationTests(TestCase):
         }), self.url)
         self.assertEqual(versions.count(), 1)
         self.assertRedirects(self.client.post(health_url, beat_data), health_url)
-        self.assertContains(self.client.get(self.detail("github")), 'aria-label="Beat | 60s"')
-        self.assertContains(self.client.get(self.detail("proxmox")), 'aria-label="Beat | 600s"')
+        github = self.client.get(self.detail("github"))
+        self.assertContains(github, 'aria-label="Beat | 60s (manual)"')
+        self.assertContains(github, "This cadence is manual (60 seconds).")
+        self.assertContains(github, "unhealthy after 120 seconds, twice that cadence")
+        self.assertContains(github, 'data-heartbeat="600"')
+        proxmox = self.client.get(self.detail("proxmox"))
+        self.assertContains(proxmox, 'aria-label="Beat | 600s (auto)"')
+        self.assertContains(proxmox, "Empty follows the system heartbeat (600 seconds).")
+        self.assertContains(proxmox, "unhealthy after 1200 seconds, twice that cadence")
+        self.assertContains(proxmox, 'data-heartbeat="600"')
         self.assertRedirects(self.client.post(health_url, beat_data), health_url)
         self.assertEqual(versions.count(), 2)
         self.assertContains(self.client.post(health_url, {**beat_data, "system_beat_seconds": "0"}),
@@ -537,6 +525,19 @@ class PartnerIntegrationTests(TestCase):
         self.assertNotContains(self.client.get(health_url), 'name="system_beat_seconds"')
         self.assertEqual(self.client.post(health_url, {**beat_data, "system_beat_seconds": "900"}).status_code, 404)
         self.assertEqual(versions.count(), 2)
+
+    def test_the_cadence_note_is_twice_the_entered_value_or_the_live_beat(self):
+        from apps.commondata.partner_integrations import _cadence_note
+
+        entered = _cadence_note("manual", 21600, 300)
+        self.assertIn("This cadence is manual (21600 seconds).", entered)
+        self.assertIn("unhealthy after 43200 seconds, twice that cadence", entered)
+        blank = _cadence_note("auto", 300, 300)
+        self.assertIn("Empty follows the system heartbeat (300 seconds).", blank)
+        self.assertIn("unhealthy after 600 seconds, twice that cadence", blank)
+        shifted = _cadence_note("auto", 600, 600)
+        self.assertIn("Empty follows the system heartbeat (600 seconds).", shifted)
+        self.assertIn("unhealthy after 1200 seconds, twice that cadence", shifted)
 
     def test_a_blank_cadence_returns_a_pin_and_leaves_an_auto_back_off(self):
         self._seed()
@@ -912,12 +913,77 @@ class TuneRefreshBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
                 browser.close()
 
 
+@skipUnless(find_spec("playwright") and which("google-chrome"), "Playwright and Chrome render the cadence preview")
+@override_settings(ALLOWED_HOSTS=["localhost"], SESSION_COOKIE_SECURE=False, CSRF_COOKIE_SECURE=False)
+class CadencePreviewBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
+    """The editor shows twice the cadence being typed, and the live heartbeat when the field is blank."""
+
+    def test_the_callout_follows_the_typed_cadence_and_a_blank_field(self):
+        from playwright.sync_api import expect, sync_playwright
+
+        from apps.tenancy import services as tenancy
+
+        world = World()
+        call_command("seed_collector_config", org_node_id=world.acme_root.pk, stdout=StringIO(), verbosity=0)
+        tenancy.save_setting(world.acme, tenancy.SYSTEM_HEARTBEAT, "600", actor_id=world.olive.pk)
+        with connection.cursor() as cursor:
+            cursor.execute("""
+                UPDATE collector_integration
+                SET cadence_mode = 'manual', cadence_seconds = 60
+                WHERE integration_key = 'github'
+            """)
+        self.client.force_login(world.olive)
+        session = self.client.cookies[settings.SESSION_COOKIE_NAME]
+        saved = (
+            "This cadence is manual (60 seconds). "
+            "Health marks the integration unhealthy after 120 seconds, twice that cadence. "
+            "The ceiling is 24 hours, and that cadence is unhealthy after 48 hours."
+        )
+        entered = (
+            "This cadence is manual (21600 seconds). "
+            "Health marks the integration unhealthy after 43200 seconds, twice that cadence. "
+            "The ceiling is 24 hours, and that cadence is unhealthy after 48 hours."
+        )
+        blank = (
+            "Empty follows the system heartbeat (600 seconds). "
+            "Health marks the integration unhealthy after 1200 seconds, twice that cadence. "
+            "The ceiling is 24 hours, and that cadence is unhealthy after 48 hours."
+        )
+
+        def check(note, cadence):
+            expect(cadence).to_have_value("60")
+            expect(note).to_have_text(saved)
+            cadence.fill("21600")
+            expect(note).to_have_text(entered)
+            cadence.fill("")
+            expect(note).to_have_text(blank)
+
+        with sync_playwright() as playwright:
+            browser = playwright.chromium.launch(
+                executable_path=which("google-chrome"), args=["--no-sandbox", "--disable-gpu"],
+            )
+            try:
+                page = browser.new_page()
+                page.context.add_cookies([{
+                    "name": session.key, "value": session.value, "url": self.live_server_url,
+                }])
+                page.goto(self.live_server_url + reverse("console:partner_integration_detail", args=["github"]))
+                check(page.locator("[data-cadence-note]"), page.locator('input[name="cadence_seconds"]'))
+                page.goto(self.live_server_url + reverse("console:partner_integrations"))
+                page.locator("#edit-github").click()
+                sidecar = page.locator("dialog.shell-detail")
+                expect(sidecar).to_be_visible()
+                check(sidecar.locator("[data-cadence-note]"), sidecar.locator('input[name="cadence_seconds"]'))
+            finally:
+                browser.close()
+
+
 @skipUnless(find_spec("playwright") and which("google-chrome"), "Playwright and Chrome render the cadence refresh")
 @override_settings(ALLOWED_HOSTS=["localhost"], SESSION_COOKIE_SECURE=False, CSRF_COOKIE_SECURE=False)
 class CadenceRefreshBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
-    """The list cadence follows a step-up on the HTMX beat, with no page reload."""
+    """The list cadence follows a manual pin on the HTMX beat, with no page reload."""
 
-    def test_the_list_cadence_follows_a_step_up_across_an_htmx_refresh(self):
+    def test_the_list_cadence_follows_a_manual_pin_across_an_htmx_refresh(self):
         import threading
 
         from playwright.sync_api import expect, sync_playwright
@@ -941,7 +1007,7 @@ class CadenceRefreshBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
         self.client.force_login(world.olive)
         session = self.client.cookies[settings.SESSION_COOKIE_NAME]
 
-        def store_cadence(seconds):
+        def store_cadence(seconds, mode):
             holder = {}
 
             def run():
@@ -950,10 +1016,10 @@ class CadenceRefreshBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
                         cursor.execute(
                             """
                             UPDATE collector_integration
-                            SET cadence_seconds = %s, aligned_beat_seconds = %s, cadence_mode = 'auto'
+                            SET cadence_seconds = %s, cadence_mode = %s
                             WHERE integration_key = 'github'
                             """,
-                            (seconds, seconds),
+                            (seconds, mode),
                         )
                 except Exception as exc:
                     holder["error"] = exc
@@ -977,7 +1043,7 @@ class CadenceRefreshBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
                 }])
                 page.goto(self.live_server_url + reverse("console:partner_integrations"))
                 copy = page.locator("#github .lv-badge-value .lv-badge-copy")
-                expect(copy).to_have_text("300s")
+                expect(copy).to_have_text("1s (auto)")
                 page.evaluate("""() => {
                     const mark = document.createElement("i");
                     mark.id = "cadence-stay";
@@ -989,12 +1055,13 @@ class CadenceRefreshBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
                         }
                     });
                 }""")
-                for seconds in (600, 900):
-                    store_cadence(seconds)
-                    expect(copy).to_have_text(f"{seconds}s", timeout=8000)
+                store_cadence(600, "auto")
+                expect(copy).to_have_text("1s (auto)", timeout=8000)
+                store_cadence(600, "manual")
+                expect(copy).to_have_text("600s (manual)", timeout=8000)
                 self.assertGreaterEqual(page.evaluate("() => window.__cadenceSwaps"), 1)
                 expect(page.locator("#cadence-stay")).to_have_count(1)
-                expect(page.locator("#github .lv-badge")).to_have_attribute("aria-label", "API | 900s | —")
+                expect(page.locator("#github .lv-badge")).to_have_attribute("aria-label", "API | 600s (manual) | —")
             finally:
                 browser.close()
 
@@ -1060,7 +1127,7 @@ class SlideOverRefreshBrowserTests(StaticLiveServerTestCase, RealCommitTestCase)
                 expect(grid.locator("#partner-integration-cards")).to_have_count(0)
                 expect(grid.locator("h1")).to_have_count(0)
                 expect(grid.locator("#shell-detail")).to_have_count(0)
-                expect(page.locator("#github .lv-badge")).to_have_attribute("aria-label", re.compile(r"77s"))
+                expect(page.locator("#github .lv-badge")).to_have_attribute("aria-label", re.compile(r"77s \(manual\)"))
                 self.assertIn(refresh_path, hx_gets)
                 self.assertNotIn(page_path, hx_gets)
             finally:

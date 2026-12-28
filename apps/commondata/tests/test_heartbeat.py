@@ -1,10 +1,10 @@
-"""The deployment beat: ladder, snap, auto back-off, and the manual pin."""
+"""The deployment beat, the manual cadence, and the snap onto that beat."""
 import threading
 import time
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import Mock, patch
+from unittest.mock import patch
 
 import psycopg
 from django.core.management import call_command
@@ -16,8 +16,8 @@ from apps.commondata.collector import schedule as collector_schedule
 from apps.commondata.collector.dispatch import ElapsedClock, dispatch_due
 from apps.commondata.collector.errors import PollError
 from apps.commondata.collector.heartbeat import (
-    DEFAULT_BEAT, effective_cadence, floor_due, migrated_cadence, nearest_beat, next_auto_due,
-    require_seconds, snap_up, step_cadence,
+    DEFAULT_BEAT, MAX_SECONDS, effective_cadence, migrated_cadence, nearest_beat, next_auto_due,
+    require_seconds, snap_up,
 )
 from apps.commondata.collector.pollers import github, godaddy, porkbun, proxmox
 from apps.commondata.collector.schedule import cycle
@@ -44,39 +44,11 @@ class HeartbeatLadderTests(SimpleTestCase):
             self.assertEqual(migrated_cadence(seconds), (aligned, DEFAULT_BEAT), seconds)
         self.assertEqual(SYSTEM_HEARTBEAT_V1, str(DEFAULT_BEAT))
 
-    def test_auto_uses_the_rung_and_manual_keeps_its_seconds(self):
-        self.assertEqual(effective_cadence("auto", 600, 300, 600), 1200)
+    def test_auto_follows_the_live_beat_and_manual_keeps_its_seconds(self):
+        self.assertEqual(effective_cadence("auto", 600, 300, 600), 600)
+        self.assertEqual(effective_cadence("auto", 900, 900, 300), 300)
         self.assertEqual(effective_cadence("manual", 60, 300, 300), 60)
-        self.assertEqual(step_cadence("auto", 300, 300, 300, 1), (600, 300))
-        self.assertEqual(step_cadence("auto", 600, 300, 300, 1), (900, 300))
-        self.assertEqual(step_cadence("auto", 900, 300, 300, 1), (1200, 300))
-        self.assertEqual(step_cadence("auto", 3600, 300, 300, 1), (3600, 300))
-        self.assertEqual(step_cadence("auto", 3000, 300, 300, -1), (2700, 300))
-        self.assertEqual(step_cadence("manual", 60, 300, 300, 1), (60, 300))
-        self.assertEqual(step_cadence("auto", 3400, 200, 200, 1), (3600, 200))
-        self.assertEqual(step_cadence("auto", 3600, 200, 200, 1), (3600, 200))
-
-    def test_ditto_tuning_respects_a_beat_that_does_not_divide_an_hour(self):
-        for cadence, streak, ditto, expected in (
-            (700, 0, False, (700, 0)),
-            (1400, 0, False, (700, 0)),
-            (1400, 0, True, (1400, 1)),
-            (1400, 1, True, (1400, 2)),
-            (1400, 2, True, (2100, 3)),
-            (2800, 3, True, (3500, 3)),
-            (3500, 3, True, (3500, 3)),
-        ):
-            with self.subTest(cadence=cadence, streak=streak, ditto=ditto):
-                cursor = Mock()
-                row = {
-                    "key": "porkbun", "beat": 700, "cadence_mode": "auto", "cadence": cadence,
-                    "aligned_beat": 700, "consecutive_dittos": streak, "ditto_capture": ditto,
-                }
-                self.assertEqual(collector_schedule._tune_cadence(cursor, row, settled=True), expected)
-                if expected[0] == cadence:
-                    cursor.execute.assert_not_called()
-                else:
-                    self.assertEqual(cursor.execute.call_args.args[1], (expected[0], 700, "porkbun"))
+        self.assertEqual(effective_cadence("manual", MAX_SECONDS + 1, 300, 300), MAX_SECONDS)
 
     def test_ordinary_due_lands_on_the_beat_and_a_hint_snaps_forward(self):
         boundary = datetime(2026, 12, 16, 12, 0, tzinfo=timezone.utc)
@@ -96,7 +68,7 @@ class HeartbeatLadderTests(SimpleTestCase):
         self.assertEqual(require_seconds("60"), 60)
         css = Path(__file__).resolve().parents[3].joinpath("apps/core/static/core/shell.css").read_text()
         self.assertIn('aria-label^="Beat | "', css)
-        self.assertIn('content: "864000s"', css)
+        self.assertIn('content: "86400s (manual)"', css)
 
     def test_elapsed_measurement_starts_at_the_tick(self):
         """300ms before running() and 50ms after still count from the tick.
@@ -218,7 +190,8 @@ class HeartbeatSchedulerTests(TestCase):
         ))
         self.assertEqual(self._due()[0], due)
 
-    def test_throttles_preserve_cadence_and_events_step_toward_the_beat(self):
+    def test_a_throttle_keeps_the_stored_cadence_and_waits_one_beat(self):
+        """A 429 records the error and is due on the next beat. The stored cadence stays."""
         self._only()
         with connection.cursor() as cursor:
             cursor.execute("UPDATE collector_integration SET cadence_seconds = 1200 WHERE integration_key = 'proxmox'")
@@ -227,9 +200,12 @@ class HeartbeatSchedulerTests(TestCase):
         def poll(credentials, settings, **kwargs):
             if state["throttle"]:
                 raise PollError("HTTP_429", retry_after=1)
+            # Every dataset stays Connected. A partial result would pull the next due off the beat.
             state["n"] += 1
+            observed = kwargs["now"] + timedelta(microseconds=state["n"])
             return Outcome([
-                Record("node_status", "pve", {"name": "pve", "n": state["n"]}, observed_at=kwargs["now"]),
+                Record(dataset, "pve", {"name": "pve", "n": state["n"]}, observed_at=observed)
+                for dataset in proxmox.DATASETS
             ])
 
         registry = {"proxmox": SimpleNamespace(poll=poll)}
@@ -238,17 +214,16 @@ class HeartbeatSchedulerTests(TestCase):
         for _ in range(4):
             cycle(connection, now=moment, environ={}, registry=registry, completed=lambda: moment)
             backed.append(self._cadence()[1])
-            moment = self._due()[0]
+            due, streak = self._due()
+            self.assertEqual(streak, 0)
+            self.assertEqual(due, moment + timedelta(seconds=300))
+            moment = due
         self.assertEqual(backed, [1200, 1200, 1200, 1200])
 
         state["throttle"] = False
-        returned = []
-        for _ in range(3):
-            cycle(connection, now=moment, environ={}, registry=registry, completed=lambda: moment)
-            returned.append(self._cadence()[1])
-            moment = self._due()[0]
-        self.assertEqual(returned, [900, 600, 300])
-        self.assertEqual(self._cadence()[0], "auto")
+        cycle(connection, now=moment, environ={}, registry=registry, completed=lambda: moment)
+        self.assertEqual(self._cadence()[0:2], ("auto", 1200))
+        self.assertEqual(self._due()[0], moment + timedelta(seconds=300))
 
     def test_a_manual_pin_survives_restarts_and_a_throttle_floor(self):
         self._only()
@@ -279,9 +254,8 @@ class HeartbeatSchedulerTests(TestCase):
             completed=lambda: moment,
         )
         due, streak = self._due()
-        self.assertGreaterEqual(due, moment + timedelta(seconds=1399))
-        self.assertEqual(due, floor_due(moment, 60, 1399, 300))
-        self.assertEqual(streak, 1)
+        self.assertEqual(due, moment + timedelta(seconds=60))
+        self.assertEqual(streak, 0)
         self.assertEqual(self._cadence()[0:2], ("manual", 60))
 
     def test_a_reset_wait_snaps_to_the_beat_without_moving_the_cadence(self):
@@ -317,7 +291,7 @@ class HeartbeatSchedulerTests(TestCase):
             raise PollError("HTTP_401")
 
         cycle(connection, now=self.now, environ={}, registry={"proxmox": SimpleNamespace(poll=poll)})
-        self.assertEqual(self._due()[0], self.now + timedelta(seconds=1200))
+        self.assertEqual(self._due()[0], self.now + timedelta(seconds=600))
         self.assertEqual(self._cadence(), ("auto", 600, 300))
         self.assertEqual(tenancy.setting_versions(self.world.acme, tenancy.SYSTEM_HEARTBEAT).count(), 2)
 
@@ -346,16 +320,16 @@ class HeartbeatSchedulerTests(TestCase):
                     capture_evidence = jsonb_set(capture_evidence, '{samples}', '100')
                 WHERE integration_key = 'proxmox'
             """)
-        for seconds in (300, 300, 600, 900):
+        for _ in range(4):
             cycle(connection, now=self._due()[0], environ={}, registry=registry)
-            self.assertEqual(self._cadence()[1], seconds)
+            self.assertEqual(self._cadence()[1], 300)
 
         payload["status"] = "up"
         cycle(connection, now=self._due()[0], environ={}, registry=registry)
-        self.assertEqual(self._cadence()[1], 900)
+        self.assertEqual(self._cadence()[1], 300)
         payload["status"] = "down"
         cycle(connection, now=self._due()[0], environ={}, registry=registry)
-        self.assertEqual(self._cadence()[1], 600)
+        self.assertEqual(self._cadence()[1], 300)
 
     def test_porkbun_repeated_poll_stages_dittos_and_tunes(self):
         def handler(method, url, kwargs):
@@ -397,13 +371,13 @@ class HeartbeatSchedulerTests(TestCase):
                 WHERE integration_key = %s
             """, (key,))
 
-        for streak, cadence in ((1, 300), (2, 300), (3, 600)):
+        for _ in range(3):
             at = self._due(key)[0]
             cycle(connection, now=at, environ={}, registry=registry)
-            self.assertEqual(self._cadence(key)[1], cadence)
+            self.assertEqual(self._cadence(key)[1], 300)
             with connection.cursor() as cursor:
                 cursor.execute("SELECT consecutive_dittos FROM collector_state WHERE integration_key = %s", (key,))
-                self.assertEqual(cursor.fetchone()[0], streak)
+                self.assertEqual(cursor.fetchone()[0], 0)
                 cursor.execute("""
                     SELECT e.dataset, f.marker
                     FROM facts_fact f JOIN facts_endpoint e ON e.id = f.endpoint_id
@@ -485,7 +459,7 @@ class HeartbeatSchedulerTests(TestCase):
         self._remember("github", server_due, waiting=True)
         set_system_beat(actor=self.world.olive, tenant=self.world.acme, seconds="600")
         self.assertEqual(self._cadence(), ("auto", 600, 300))
-        self.assertEqual(self._due(), (self.now + timedelta(seconds=1200), 0))
+        self.assertEqual(self._due(), (self.now + timedelta(seconds=600), 0))
         with connection.cursor() as cursor:
             cursor.execute("SELECT due_at, paced_continuation FROM collector_state WHERE integration_key = 'github'")
             self.assertEqual(cursor.fetchone(), (snap_up(server_due, 600), True))
@@ -520,8 +494,8 @@ class HeartbeatSchedulerTests(TestCase):
             self.now + timedelta(seconds=180),
         ])
 
-    def test_auto_tuning_commits_under_the_collector_role(self):
-        """A rung change is an UPDATE the deployed worker can commit, with the state row."""
+    def test_a_poll_commits_under_the_collector_role_without_rewriting_cadence(self):
+        """The worker can finish a poll. It cannot disable the row, and it does not rewrite the cadence."""
         self._only()
         with connection.cursor() as cursor:
             cursor.execute("UPDATE collector_integration SET cadence_seconds = 600 WHERE integration_key = 'proxmox'")
@@ -551,8 +525,8 @@ class HeartbeatSchedulerTests(TestCase):
             )
             self.assertEqual(self._cadence()[0:2], ("auto", 600))
             due, streak = self._due()
-            self.assertEqual(due, floor_due(moment, 600, 1, 300))
-            self.assertEqual(streak, 1)
+            self.assertEqual(due, moment + timedelta(seconds=300))
+            self.assertEqual(streak, 0)
             with connection.cursor() as cursor:
                 cursor.execute("""
                     SELECT count(*) FROM facts_fact AS fact
@@ -568,7 +542,7 @@ class HeartbeatSchedulerTests(TestCase):
                 connection, now=due, environ={}, pause=lambda seconds: None,
                 registry={"proxmox": SimpleNamespace(poll=settled)}, completed=lambda: due,
             )
-            self.assertEqual(self._cadence()[0:2], ("auto", 300))
+            self.assertEqual(self._cadence()[0:2], ("auto", 600))
             with connection.cursor() as cursor:
                 cursor.execute("""
                     SELECT count(*) FROM facts_fact AS fact
@@ -609,7 +583,7 @@ class HeartbeatSchedulerTests(TestCase):
                 versions + 1,
             )
             self.assertEqual(self._cadence(), ("auto", 600, 300))
-            self.assertEqual(self._due(), (self.now + timedelta(seconds=1200), 0))
+            self.assertEqual(self._due(), (self.now + timedelta(seconds=600), 0))
             self._assert_server_wait("github", snap_up(server_due, 600))
             change_partner(
                 actor=self.world.olive, node=self.world.north, key="proxmox", action="save",
@@ -680,9 +654,9 @@ class HeartbeatSchedulerTests(TestCase):
             completed=lambda: self.now,
         )
         due, streak = self._due()
-        # The saved beat is 600s. The 10s reset lands on 12:10 and the stored cadence is unchanged.
+        # The saved beat is 600s. A 429 takes that next beat and does not start a streak.
         self.assertEqual(due, self.now + timedelta(seconds=600))
-        self.assertEqual(streak, 1)
+        self.assertEqual(streak, 0)
         self.assertEqual(self._cadence(), ("auto", 300, 300))
         self._assert_server_wait("github", snap_up(server_due, 600))
 
@@ -1764,11 +1738,10 @@ class HeartbeatSchedulerTests(TestCase):
                 self.assertFalse(cursor.fetchone()[0])
 
     def test_a_reset_shorter_than_the_rung_uses_the_next_beat(self):
-        """A 60s reset on the 600s rung is due at 12:10, not one cadence later.
+        """A 60s Retry-After at 12:05 is due at 12:10, the next beat.
 
-        The stored cadence stays at 600s for the next ordinary poll. The server deadline is the first beat after the reset.
-        A continuation whose remaining wait is shorter than the current cadence
-        uses that same beat.
+        The stored cadence stays at 600s. The server hint is not a second clock.
+        A sweep continuation whose remaining wait is 60s uses that same beat.
         """
         completed = datetime(2026, 12, 21, 12, 5, tzinfo=timezone.utc)
         nxt = datetime(2026, 12, 21, 12, 10, tzinfo=timezone.utc)
@@ -1785,7 +1758,7 @@ class HeartbeatSchedulerTests(TestCase):
         )
         due, streak = self._due()
         self.assertEqual(due, nxt)
-        self.assertEqual(streak, 1)
+        self.assertEqual(streak, 0)
         self.assertEqual(self._cadence(), ("auto", 600, 300))
 
         with connection.cursor() as cursor:

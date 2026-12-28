@@ -1,7 +1,8 @@
 """The deployment's capture clock.
 
-Automatic cadence is a whole multiple of the deployment beat, up to one hour.
-Manual pins use the owner's seconds and keep their own phase.
+Automatic cadence is the system heartbeat, read from the live beat. A manual
+cadence is the owner's seconds, up to one day, and keeps its own phase.
+Nothing here steps a cadence.
 
 Comparisons use UTC epoch boundaries. Local time is a display concern.
 """
@@ -48,36 +49,24 @@ def parse_beat(text):
 
 
 def migrated_cadence(seconds, beat=DEFAULT_BEAT):
-    """Align existing cadence to a whole beat within the automatic rails."""
+    """Historical rail used when the heartbeat migration first aligned stored cadences.
+
+    Live scheduling does not use this. A tuned rung is pinned to a manual cadence
+    by the later cutover, and an automatic row follows the live beat.
+    """
     beat = _positive(beat)
-    return effective_cadence("auto", seconds, beat, beat), beat
-
-
-def _multiple(seconds, aligned_beat):
-    beat = _positive(aligned_beat)
-    return max(1, (int(seconds or 0) + beat - 1) // beat)
-
-
-def _top_multiple(beat):
-    return MAX_AUTO_SECONDS // beat
+    multiple = max(1, (int(seconds or 0) + beat - 1) // beat)
+    top = MAX_AUTO_SECONDS // beat
+    return min(multiple, top) * beat, beat
 
 
 def effective_cadence(mode, cadence_seconds, aligned_beat_seconds, beat):
-    """Rescale the saved multiple to the current beat and apply its rails."""
+    """The cadence the keeper polls. Auto is the live beat. Manual is the saved seconds."""
+    del aligned_beat_seconds
     beat = _positive(beat)
     if mode == "manual":
         return max(1, min(int(cadence_seconds or beat), MAX_SECONDS))
-    return min(_multiple(cadence_seconds, aligned_beat_seconds), _top_multiple(beat)) * beat
-
-
-def step_cadence(mode, cadence_seconds, aligned_beat_seconds, beat, direction):
-    """Move one step from the effective multiple on the current rails."""
-    if mode == "manual":
-        return int(cadence_seconds), int(aligned_beat_seconds)
-    beat = _positive(beat)
-    current = effective_cadence(mode, cadence_seconds, aligned_beat_seconds, beat) // beat
-    multiple = max(1, min(_top_multiple(beat), current + direction))
-    return multiple * beat, beat
+    return beat
 
 
 def snap_down(moment, beat):
@@ -285,15 +274,16 @@ def wait_seconds(due, now):
     return math.ceil(_gap(_aware(now), due)) if due is not None else 0
 
 
-def beat_badge(mode, seconds, *, remaining=0):
-    """E8c two-segment badge. Auto uses info. Manual pins and server waits use warning."""
-    from apps.core.badges import beat_value
+def beat_badge(mode, seconds):
+    """E8c two-segment badge. The value names the source: auto or manual."""
+    from apps.core.badges import cadence_value
 
+    source = "manual" if mode == "manual" else "auto"
     return {
         "slug": "beat",
         "label": "Beat",
-        "value": beat_value(remaining or seconds),
-        "tone": "warning" if remaining or mode == "manual" else "info",
+        "value": cadence_value(seconds, source),
+        "tone": "warning" if source == "manual" else "info",
     }
 
 

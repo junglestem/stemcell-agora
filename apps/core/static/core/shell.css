@@ -1336,7 +1336,7 @@ details.list-create > summary::-webkit-details-marker { display: none; }
 .lv-badge[aria-label^="Beat | "] > .lv-badge-value,
 .lv-badge[aria-label^="Beat | "]::after { grid-area: 1 / 2; }
 .lv-badge[aria-label^="Beat | "]::after {
-  content: "864000s";
+  content: "86400s (manual)";
   visibility: hidden;
   padding-inline: 8px;
 }

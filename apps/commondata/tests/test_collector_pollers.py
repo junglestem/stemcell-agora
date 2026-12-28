@@ -14,7 +14,6 @@ from django.test import SimpleTestCase
 from apps.commondata.collector.emitted import emitted_datasets
 from apps.commondata.collector.errors import NotConfigured, PollError
 from apps.commondata.collector.http import Http, Response, rate_limit_snapshot, status_error, throttle_wait
-from apps.commondata.collector.schedule import backoff_seconds
 from apps.commondata.collector.project import guard, guard_text
 from apps.commondata.collector.scope import scope_allows
 from apps.commondata.collector.pollers import (
@@ -77,14 +76,6 @@ class ThrottleTests(SimpleTestCase):
         self.assertEqual(missed.error_class, "HTTP_500")
         self.assertIsNone(missed.retry_after)
 
-    def test_a_server_hint_is_a_floor_and_the_streak_does_not_multiply_it(self):
-        self.assertEqual(backoff_seconds(300, 0, None), 300)
-        self.assertEqual(backoff_seconds(300, 4, None), 300)
-        self.assertEqual([backoff_seconds(300, streak, 600) for streak in (0, 1, 2)], [600, 600, 600])
-        self.assertEqual(backoff_seconds(300, 0, 100000), 100000)
-        # The first deferral is streak 0. A pre-policy failure count is not an input.
-        self.assertEqual(backoff_seconds(300, 0, 1399), 1399)
-
     def test_rate_limit_headers_keep_the_window_counts(self):
         self.assertEqual(rate_limit_snapshot({
             "RateLimit-Limit": "600, 600;w=1380",
@@ -95,7 +86,6 @@ class ThrottleTests(SimpleTestCase):
         error = status_error(Response(429, b"", {"RateLimit-Reset": "1399", "RateLimit-Remaining": "0"}))
         self.assertEqual(error.retry_after, 1399)
         self.assertEqual(error.rate_limit["remaining"], 0)
-        self.assertEqual(backoff_seconds(300, 6, 1399), 1399)
 
     def test_the_client_spreads_calls_across_the_interval(self):
         clock = {"t": 0.0}

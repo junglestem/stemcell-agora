@@ -1,7 +1,8 @@
 """Periodic collector dispatch. Loaded only by the collector worker's Huey consumer.
 
-The web role does not import this module. Row cadence stays on ``collector_integration``
-(default 300 seconds). Huey enqueues this task once a minute (``DISPATCH_INTERVAL``).
+The web role does not import this module. An automatic row follows the system
+heartbeat. A manual row keeps the cadence stored on ``collector_integration``.
+Huey enqueues this task once a minute (``DISPATCH_INTERVAL``).
 ``dispatch_due`` waits inside that minute. Its first wait is five seconds, then
 it asks the keeper and sleeps the seconds that answer returns. A yes is five
 seconds either side of the mark. An automatic poll's clock is that mark, including

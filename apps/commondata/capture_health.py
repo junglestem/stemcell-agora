@@ -21,7 +21,7 @@ from django.db import connections, transaction
 from apps.commondata.collector.capture import audit_mode
 from apps.commondata.collector.compression import standoff_credit_counts_sql, stored_observation_counts_sql
 from apps.commondata.collector.health import PARTIAL_RETRY_BOUND
-from apps.commondata.collector.heartbeat import beat_badge, effective_cadence, read_beat, wait_seconds
+from apps.commondata.collector.heartbeat import beat_badge, effective_cadence, read_beat
 from apps.commondata.integration_labels import connection_label
 from apps.core.badges import API_BROKEN, API_CONNECTED, API_PARTIAL
 from apps.core.services import utcnow
@@ -245,8 +245,8 @@ def dataset_health(cursor, keys, *, now=None):
     that transaction makes the dataset's latest cycle failed even if other records
     in that cycle succeeded. Staging time also covers backdated source observations.
 
-    A dataset stays fresh for twice the effective polling cadence. Use the
-    keeper's ordinary schedule when a missed beat lengthens that cadence.
+    A dataset stays fresh for twice its configured cadence. Auto uses the
+    system heartbeat. Manual uses the saved seconds.
     """
     from apps.commondata.collector.pollers import REGISTRY
 
@@ -256,17 +256,7 @@ def dataset_health(cursor, keys, *, now=None):
         SELECT i.integration_key, i.settings, i.credential_env, i.cadence_seconds, i.cadence_mode,
                i.aligned_beat_seconds,
                ARRAY(SELECT name FROM public.collector_credential WHERE integration_key = i.integration_key),
-               s.resolved_credential_names, COALESCE(s.consecutive_failures, 0),
-               CASE WHEN s.consecutive_failures = 0
-                     AND s.partial_retries = 0 AND s.cadence_anchor IS NOT NULL
-                    THEN CASE
-                        WHEN s.due_at > s.last_fire_mark
-                        THEN extract(epoch FROM s.due_at - s.last_fire_mark)
-                        -- The mark can commit just before the facts and next deadline.
-                        WHEN s.due_at = s.last_fire_mark AND s.last_success_at < s.due_at
-                        THEN extract(epoch FROM s.due_at - s.last_success_at)
-                    END
-               END AS scheduled_seconds
+               s.resolved_credential_names, COALESCE(s.consecutive_failures, 0)
         FROM public.collector_integration AS i
         LEFT JOIN public.collector_state AS s ON s.integration_key = i.integration_key
         WHERE i.enabled AND i.integration_key = ANY(%s)
@@ -280,7 +270,7 @@ def dataset_health(cursor, keys, *, now=None):
     shape_readers = {}
     requested = []
     cadences = {}
-    for key, document, declared, cadence, mode, aligned, stored, resolved, _, scheduled in configurations:
+    for key, document, declared, cadence, mode, aligned, stored, resolved, _failures in configurations:
         poller = REGISTRY.get(key)
         catalog = getattr(poller, "expected_datasets", None)
         markers = getattr(poller, "FAILURE_MARKERS", {})
@@ -301,11 +291,6 @@ def dataset_health(cursor, keys, *, now=None):
         }
         shape_readers[key] = getattr(poller, "shape_observation", None)
         seconds = effective_cadence(mode, cadence, aligned, beat)
-        # Allow an automatic poll to miss one beat. Repeated misses or a held
-        # deadline cannot keep old facts fresh indefinitely.
-        latest_ordinary = seconds if mode == "manual" else seconds + beat
-        if scheduled is not None and 1 <= scheduled <= latest_ordinary:
-            seconds = int(scheduled)
         cadences[key] = seconds
         cutoff = now - timedelta(seconds=2 * seconds)
         reads = {*expected[key], *failure_markers[key].values(), *empty_markers[key].values(), "_attempt"}
@@ -355,7 +340,7 @@ def dataset_health(cursor, keys, *, now=None):
             key, expected[key], facts, failures, failure_markers[key], empty_markers[key],
             shape_readers[key],
         ), cadences[key])
-        for key, _, _, _, _, _, _, _, failures, _ in configurations
+        for key, _, _, _, _, _, _, _, failures in configurations
     }
 
 
@@ -580,18 +565,17 @@ def _operator(actor):
         raise PermissionDenied
 
 
-def _present(row, names, coverage, beat, now):
+def _present(row, names, coverage, beat, _now):
     (key, enabled, mode, pinned, set_by, set_kind, set_at, reason,
      measured_at, captures, changes, records, history, staged_observations,
      latency_ms, latency_at, dedup_active, dittos, volatile,
      has_state, failures, last_success, error_class, partial_retries, rate_limit, document,
-     cadence_seconds, cadence_mode, aligned_beat, server_wait, due_at,
+     cadence_seconds, cadence_mode, aligned_beat, _server_wait, _due_at,
      full_writes, stored_dittos, skipped_full_writes) = row
     measured = measured_at is not None
     dedup_active = bool(dedup_active)
     has_state = bool(has_state)
     enabled = bool(enabled)
-    remaining = wait_seconds(due_at, now) if enabled and server_wait else 0
     compression, baseline, actual = _compression(
         measured, full_writes, stored_dittos, skipped_full_writes,
     )
@@ -634,7 +618,7 @@ def _present(row, names, coverage, beat, now):
         "compression_actual": actual,
         "badges": _status_badges(
             mode, badge, _compression_badge(compression),
-            beat_badge(cadence_mode, seconds, remaining=remaining),
+            beat_badge(cadence_mode, seconds),
         ),
         "dataset_issues": issues,
         "latest_capture_at": latest_capture_at,

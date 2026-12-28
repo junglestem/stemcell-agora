@@ -477,7 +477,7 @@ class SchedulerTests(TestCase):
             self.assertEqual(error, "HTTP_429")
             self.assertEqual(failures, 1)
             self.assertIsNone(success)
-            self.assertEqual(due, self.now + timedelta(seconds=900))
+            self.assertEqual(due, self.now + timedelta(seconds=300))
             cycle(
                 connection, now=due - timedelta(seconds=6), environ={}, registry=registry,
                 transport=transport, completed=lambda: self.now,
@@ -488,7 +488,7 @@ class SchedulerTests(TestCase):
                 self.assertEqual(cursor.fetchone()[0], 1)
 
     def test_a_429_with_rate_limit_reset_waits_until_that_reset(self):
-        """The reset is a floor. The next due time snaps to the first beat at or after it."""
+        """The reset is stored. The next due time is the next beat."""
         self._only("godaddy")
 
         def transport(method, url, **kwargs):
@@ -507,8 +507,7 @@ class SchedulerTests(TestCase):
             self.assertEqual(error, "HTTP_429")
             self.assertEqual(failures, 1)
             self.assertIsNone(success)
-            self.assertGreaterEqual(due, self.now + timedelta(seconds=1399))
-            self.assertEqual(due, self.now + timedelta(seconds=1500))
+            self.assertEqual(due, self.now + timedelta(seconds=300))
             cycle(
                 connection, now=due - timedelta(seconds=6),
                 environ={"GODADDY_API_KEY": "key", "GODADDY_API_SECRET": "secret"},
@@ -582,8 +581,7 @@ class SchedulerTests(TestCase):
     def test_an_existing_failure_count_does_not_stretch_the_first_throttle(self):
         """The jungleSTEM GoDaddy row already has 797 cadence retries of HTTP 429.
 
-        Throttles respect the server hint, snapped to the beat. The old failure count
-        stays and does not multiply the wait.
+        A 429 waits one beat. The old failure count stays and does not stretch the wait.
         """
         self._only("proxmox")
         with connection.cursor() as cursor:
@@ -607,7 +605,7 @@ class SchedulerTests(TestCase):
             due, failures, _, error = self._state("proxmox")
             self.assertEqual(error, "HTTP_429")
             self.assertEqual(failures, 798)
-            self.assertEqual(due, moment + timedelta(seconds=1500))
+            self.assertEqual(due, moment + timedelta(seconds=300))
             cycle(
                 connection, now=due - timedelta(seconds=6), environ={}, registry=registry,
                 transport=transport, completed=lambda: moment,
@@ -621,7 +619,7 @@ class SchedulerTests(TestCase):
                 cycle(connection, now=moment, environ={}, registry=registry, transport=transport, completed=lambda: moment)
                 due, failures, _, _ = self._state("proxmox")
                 waits.append(int((due - moment).total_seconds()))
-        self.assertEqual(waits, [1500, 1500])
+        self.assertEqual(waits, [300, 300])
         self.assertEqual(failures, 800)
         with connection.cursor() as cursor:
             cursor.execute(
@@ -629,10 +627,10 @@ class SchedulerTests(TestCase):
                 "JOIN collector_state s ON s.integration_key = i.integration_key "
                 "WHERE i.integration_key = 'proxmox'"
             )
-            self.assertEqual(cursor.fetchone(), (300, 3))
+            self.assertEqual(cursor.fetchone(), (300, 0))
 
     def test_repeated_429s_replace_the_ordinary_next_mark(self):
-        """A positive Retry-After stays the wait. Ordinary cadence stays fixed."""
+        """A 429 is due on the next beat. The Retry-After does not move that mark."""
         self._only("proxmox")
 
         def poll(credentials, settings, **kwargs):
@@ -662,13 +660,14 @@ class SchedulerTests(TestCase):
                     """)
                     cadence, anchor, partials, paced = cursor.fetchone()
                     rungs.append(cadence)
-                    self.assertEqual((anchor, partials, paced), (None, 0, False))
+                    self.assertEqual(anchor, moment)
+                    self.assertEqual((partials, paced), (0, False))
                 self.assertFalse(cycle(
                     connection, now=due - timedelta(seconds=1), environ={}, registry=registry, transport=transport,
                 ))
                 moment = due
-        self.assertEqual(calls, [self.now + timedelta(seconds=offset) for offset in (0, 600, 1500)])
-        self.assertEqual(waits, [600, 900, 300])
+        self.assertEqual(calls, [self.now + timedelta(seconds=offset) for offset in (0, 300, 600)])
+        self.assertEqual(waits, [300, 300, 300])
         self.assertEqual(rungs, [300, 300, 300])
         self.assertEqual(failures, 3)
 
@@ -699,7 +698,7 @@ class SchedulerTests(TestCase):
         self.assertIsNone(error)
 
     def test_a_429_after_elapsed_polling_waits_from_the_response(self):
-        """A 429 that arrives after the tick started stays closed for the whole server wait."""
+        """A 429 that arrives after the tick started is due on the next beat."""
         self._only("proxmox")
         recorded = {"at": self.now}
 
@@ -723,8 +722,8 @@ class SchedulerTests(TestCase):
             self.assertEqual(error, "HTTP_429")
             self.assertEqual(failures, 1)
             self.assertIsNone(success)
-            self.assertEqual(due, self.now + timedelta(seconds=900))
-            for tick in (self.now + timedelta(seconds=600), due - DISPATCH_INTERVAL - timedelta(seconds=1)):
+            self.assertEqual(due, self.now + timedelta(seconds=300))
+            for tick in (self.now + timedelta(seconds=120), due - DISPATCH_INTERVAL - timedelta(seconds=1)):
                 dispatch_due(
                     connection, now=tick, environ={}, registry=registry, transport=transport,
                     sleep=sleep, completed=lambda: recorded["at"],

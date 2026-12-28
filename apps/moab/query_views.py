@@ -10,7 +10,7 @@ from django.http import Http404, JsonResponse
 from django.utils import timezone
 from django.views.decorators.http import require_POST, require_safe
 
-from . import feedback_export, integrations, query_history, smart_board
+from . import feedback_export, integrations, query_history, query_snapshot, smart_board
 from .boards import services as boards, sharing
 from .boards.models import Pin
 from .document_views import scope_for
@@ -75,15 +75,38 @@ def ask(request):
             changed = _steer(scope, question, binding, selected if has_source else keys)
             if changed is not None:
                 return changed
-        generated = integrations.generate(
-            question, keys, scope, policy=smart_board.generation_policy(request.user),
-            correction=body.get("amendment", "") if isinstance(body.get("amendment"), str) else "",
-            previous=body.get("previous", "") if isinstance(body.get("previous"), str) else "",
-            template=template, explicit=explicit,
-        )
+        amendment = body.get("amendment", "") if isinstance(body.get("amendment"), str) else ""
+        previous = body.get("previous", "") if isinstance(body.get("previous"), str) else ""
+        # A template is already a structure, and an amendment changes the compile.
+        # Neither is served from, or written into, the plain-question snapshot.
+        plain = template is None and not amendment.strip() and not previous.strip()
+        digest = None
+        stored = None
+        if plain and scope.owner_sub:
+            digest = query_snapshot.fingerprint(
+                question, selected, query_snapshot.binding(request.user, selected),
+            )
+            if digest:
+                stored = query_snapshot.find(scope.owner_sub, digest)
+        # On a hit the token and the board identity stay the stored artifact, including
+        # the key order it was compiled with, rather than the order of this request.
+        replayed = None
+        if stored is not None:
+            generated = query_snapshot.execute(stored, scope)
+            query_snapshot.keep(scope, selected, question, digest, stored)
+            replayed = stored
+        else:
+            generated = integrations.generate(
+                question, keys, scope, policy=smart_board.generation_policy(request.user),
+                correction=amendment, previous=previous, template=template, explicit=explicit,
+            )
+            # No queries means there is no compiled structure to replay.
+            if plain and digest and generated.ok and generated.queries:
+                replayed = query_snapshot.spec_of(keys, generated)
+                query_snapshot.keep(scope, selected, question, digest, replayed)
         payload = integrations.payload(generated, scope)
         if generated.ok and scope.owner_sub:
-            spec = {
+            spec = replayed if replayed is not None else {
                 "keys": keys, "queries": [query.describe() for query in generated.queries],
                 "lang": generated.lang, "summary": generated.summary,
             }

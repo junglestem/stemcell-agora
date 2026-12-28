@@ -405,8 +405,8 @@ class AskReadTests(TestCase):
     def test_plaid_show_data_keeps_rows_one_chart_and_distinct_additions(self):
         """Assisted Show data paints Items, Accounts, and Transactions once, then distinct views.
 
-        A second ask is a fresh question (Clear Board drops any steer binding). Literal mode
-        stays the full board, without the divider or the added chart.
+        A second ask of the same question replays that compiled structure and does not
+        call the model. Literal mode stays the full board, without the divider or the added chart.
         """
         _stage("plaid", [
             Record("item", "item-1", {"item_id": "item-1", "institution_id": "ins_1"}, scope={"account": "item-1"}),
@@ -462,7 +462,7 @@ class AskReadTests(TestCase):
         def rows(answer):
             return {key: dataset["rows"] for key, dataset in answer["datasets"].items()}
 
-        def ask(question, enabled):
+        def ask(question, enabled, *, expect_calls=1):
             calls = []
 
             def complete(messages, **kwargs):
@@ -484,7 +484,7 @@ class AskReadTests(TestCase):
                 return Completion(json.dumps(reply), "test/model", 0, 0, 0, None)
 
             answer = self._ask(question, "plaid", literal, complete=complete).json()
-            self.assertEqual(len(calls), 1)
+            self.assertEqual(len(calls), expect_calls)
             self.assertEqual(answer["outcome"], "matched", answer)
             return answer
 
@@ -496,7 +496,7 @@ class AskReadTests(TestCase):
                 )
                 self.assertEqual(preference.status_code, 200)
                 first = ask("Show data", enabled)
-                second = ask("Show data", enabled)
+                second = ask("Show data", enabled, expect_calls=0)
                 self.assertEqual(rows(first), expected)
                 self.assertEqual(first["lang"], second["lang"])
                 self.assertEqual(rows(first), rows(second))
@@ -595,7 +595,7 @@ class AskReadTests(TestCase):
                         self.assertIn(f'"name": "{query["entity"]}"', system["content"])
                     return Completion(json.dumps(reply), "test/model", 0, 0, 0, None)
 
-                # Clear drops the steer binding. Replay the initial request shape.
+                # The second ask replays the compiled structure against the same rows.
                 answers = [
                     self._ask(question, "unifi_home", reply, complete=complete).json()
                     for _ in range(2)
@@ -605,8 +605,8 @@ class AskReadTests(TestCase):
                     self.assertEqual({
                         key: dataset["rows"] for key, dataset in answer["datasets"].items()
                     }, expected)
-                # Off is one literal call per ask. On is one assisted call per ask.
-                self.assertEqual(seen, {"policy": 2, "literal": 0} if enabled else {"policy": 0, "literal": 2})
+                # Off is one literal compile. On is one assisted compile. The repeat does not call the model.
+                self.assertEqual(seen, {"policy": 1, "literal": 0} if enabled else {"policy": 0, "literal": 1})
                 self.assertEqual(answers[0]["lang"], answers[1]["lang"])
 
     def _collector_fixture_cases(self):

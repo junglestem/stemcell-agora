@@ -8,13 +8,12 @@ from django.core.management import call_command
 from django.db import connection
 from django.test import TestCase
 
-from apps.commondata.capture_health import list_capture_health, set_capture_mode
-from apps.commondata.collector.capture import BURN_IN, SHADOW_CAPTURES
-from apps.commondata.collector.pollers import quickbooks
+from apps.commondata.capture_health import list_capture_health
+from apps.commondata.collector.capture import payload_hash
+from apps.commondata.collector.pollers import quickbooks, unifi_home
 from apps.commondata.collector.schedule import cycle
 from apps.commondata.collector.stage import Outcome, Record
-from apps.commondata.tests.test_collector_pollers import EXCHANGE_RATE_ROW, Transport
-from apps.logs import services as logs
+from apps.commondata.tests.test_collector_pollers import DEVICE, EXCHANGE_RATE_ROW, SITE, Transport
 from config.testkit import World
 
 
@@ -48,15 +47,6 @@ class DittoCaptureTests(TestCase):
         ))
         self.now += timedelta(minutes=6)
 
-    def mode(self):
-        return self.sql("""
-            SELECT capture_mode, capture_pinned FROM collector_integration WHERE integration_key = 'homeassistant'
-        """)[0]
-
-    def pin(self, mode, hold="pinned"):
-        with patch("apps.commondata.capture_health.utcnow", return_value=self.now - timedelta(seconds=1)):
-            set_capture_mode(actor=self.world.olive, integration_key="homeassistant", mode=mode, hold=hold, reason="Test.")
-
     def facts(self):
         return self.sql("SELECT source_record, marker, payload::text FROM facts_fact ORDER BY observed_at, id")
 
@@ -70,14 +60,9 @@ class DittoCaptureTests(TestCase):
         }
         return [(key, observed, json.loads(payload)) for key, observed, payload in self.sql(query[view])]
 
-    def test_shadow_promotes_after_verified_window_and_event_rows_still_append(self):
+    def test_second_capture_dittos_snapshots_and_event_rows_still_append(self):
         payloads = {"door": {"closed": True}, "event": {"value": 7}}
-        for _ in range(SHADOW_CAPTURES):
-            self.poll(payloads)
-            self.assertEqual(self.mode(), ("shadow", False))
-        self.assertTrue(all(marker == "" and payload for _, marker, payload in self.facts()))
         self.poll(payloads)
-        self.assertEqual(self.mode(), ("on", False))
         last = self.now
         self.poll(payloads)
         self.assertEqual(self.facts()[-2:], [("door", "ditto", None), ("event", "", '{"value": 7}')])
@@ -86,31 +71,15 @@ class DittoCaptureTests(TestCase):
         ])
         self.assertEqual(self.views("current"), self.views("history")[-2:])
         self.assertEqual(self.sql("""
-            SELECT dedup_active, dittos, volatile_fields FROM collector_capture_stat
+            SELECT dittos, volatile_fields FROM collector_capture_stat
             WHERE integration_key = 'homeassistant'
-        """), [(True, 1, 0)])
-        changes = logs.capture_audit_entries(self.world.olive, self.world.acme)
-        self.assertEqual([entry.detail["to"] for entry in changes], ["on", "shadow"])
-        application = logs.recent(self.world.olive, self.world.acme, now=self.now)
-        self.assertTrue(any(entry.kind == "system" and entry.detail.get("criteria") for entry in application))
+        """), [(1, 0)])
         self.sql("SELECT set_config('app.fact_grants', '{}', true)")
         self.assertEqual(self.sql("SELECT count(*) FROM v_shared_facts"), [(0,)])
 
-    def test_shadow_retires_absence_while_still_appending_payloads(self):
-        self.pin("shadow")
-        first = {"a": {"value": 1}, "b": {"value": 2}}
-        for _ in range(BURN_IN + 1):
-            self.poll(first)
-        self.poll({"b": first["b"]})
-        self.assertEqual(self.mode(), ("shadow", True))
-        self.assertIn(("a", "tombstone", None), self.facts())
-        self.assertEqual([item[0] for item in self.views("current")], ["b"])
-        self.assertTrue(all(marker == "" or marker == "tombstone" for _, marker, _ in self.facts()))
-
     def test_complete_snapshot_retires_absence_and_reappearance_starts_with_full_payload(self):
-        self.pin("on")
         first = {"a": {"value": 1}, "b": {"value": 2}}
-        for _ in range(BURN_IN + 2):
+        for _ in range(2):
             self.poll(first)
         for kwargs in ({"partial": True}, {"failed": True}):
             self.poll({"b": first["b"]}, **kwargs)
@@ -126,9 +95,8 @@ class DittoCaptureTests(TestCase):
         self.assertEqual([marker for _, marker, _ in self.facts()[-2:]], ["tombstone", "tombstone"])
 
     def test_clock_field_is_learned_and_reconstructed_without_losing_exceptions(self):
-        self.pin("on")
         expected = []
-        for _ in range(BURN_IN + 8):
+        for _ in range(8):
             value = {"status": "closed", "stamp": self.now.isoformat(timespec="microseconds")}
             expected.append(("door", self.now, value))
             self.poll({"door": value})
@@ -142,65 +110,27 @@ class DittoCaptureTests(TestCase):
         self.assertEqual(self.views("current")[0][2]["stamp"], "upstream clock stopped")
         self.assertEqual(self.facts()[-1][1], "")
 
-    def test_shape_change_appends_entire_batch_and_demotes_unpinned_mode(self):
-        self.pin("on")
-        values = {"a": {"value": 1}, "b": {"value": 2}}
-        for _ in range(BURN_IN + 2):
-            self.poll(values)
-        self.pin("on", hold="automatic")
-        values["a"]["added"] = True
-        self.poll(values)
-        self.assertEqual([marker for _, marker, _ in self.facts()[-2:]], ["", ""])
-        self.assertEqual(self.mode(), ("shadow", False))
-        self.assertEqual(logs.capture_audit_entries(self.world.olive, self.world.acme)[0].detail["reason"],
-                         "Record shape changed.")
-        self.pin("on")
-        values["a"]["added"] = False
-        values["b"]["value"] = [2]
-        self.poll(values)
-        self.assertEqual(self.mode(), ("on", True))
-
-    def test_false_projected_match_preserves_payload_and_demotes(self):
-        self.pin("on")
-        for _ in range(BURN_IN + 2):
+    def test_false_projected_match_preserves_payload_and_next_capture_dittos(self):
+        for _ in range(2):
             self.poll({"door": {"value": 1}})
-        self.pin("on", hold="automatic")
-        # Force a hash collision to exercise the independent full-row comparison.
-        with patch("apps.commondata.collector.capture.payload_hash", return_value=self.sql(
-            "SELECT payload_hash FROM facts_record_current"
-        )[0][0]):
-            self.poll({"door": {"value": 2}})
-        self.assertEqual(self.mode(), ("shadow", False))
+        # Simulate a misleading cached digest and verify the full-row comparison.
+        self.sql("UPDATE facts_record_current SET payload_hash = %s", (payload_hash({"value": 2}),))
+        self.poll({"door": {"value": 2}})
         self.assertEqual(self.views("current")[0][2], {"value": 2})
         self.assertEqual(self.facts()[-1][1], "")
+        self.poll({"door": {"value": 2}})
+        self.assertEqual(self.facts()[-1], ("door", "ditto", None))
 
     def test_count_retention_keeps_the_anchor_for_remaining_dittos(self):
-        self.pin("on")
-        for _ in range(BURN_IN + 5):
+        for _ in range(5):
             self.poll({"door": {"value": 1}}, keep=2)
         self.assertEqual(self.facts()[-1], ("door", "ditto", None))
         self.poll({"door": {"value": 2}}, keep=2)
         self.assertEqual([payload for _, _, payload in self.views("history")],
                          [{"value": 1}, {"value": 2}])
 
-    def test_mass_append_demotes_after_full_payloads_are_saved(self):
-        self.pin("on")
-        values = {str(index): {"value": 0} for index in range(10)}
-        for _ in range(BURN_IN + 2):
-            self.poll(values)
-        self.pin("on", hold="automatic")
-        for _ in range(BURN_IN + 1):
-            self.poll(values)
-        values.update({str(index): {"value": 1} for index in range(8)})
-        self.poll(values)
-        self.assertEqual(self.mode(), ("shadow", False))
-        self.assertEqual([marker for _, marker, _ in self.facts()[-10:]], [""] * 10)
-        self.assertEqual(logs.capture_audit_entries(self.world.olive, self.world.acme)[0].detail["reason"],
-                         "Mass append detected.")
-
     def test_late_change_is_resolved_in_both_reads(self):
-        self.pin("on")
-        for _ in range(BURN_IN + 2):
+        for _ in range(2):
             self.poll({"door": {"value": 0}})
         ditto_time = self.now - timedelta(minutes=6)
         self.assertEqual(self.facts()[-1][1], "ditto")
@@ -211,6 +141,50 @@ class DittoCaptureTests(TestCase):
         """, (late_time,))
         self.assertEqual(self.views("history")[-1], ("door", ditto_time, {"value": 2}))
         self.assertEqual(self.views("current"), self.views("history")[-1:])
+
+
+class UniFiDittoTests(TestCase):
+    def test_second_poll_dittos_unchanged_devices_and_writes_changes(self):
+        world = World()
+        call_command("seed_collector_config", org_node_id=world.north.pk, verbosity=0)
+        now = datetime(2026, 12, 20, 12, tzinfo=timezone.utc)
+        device = {"id": DEVICE, "name": "switch"}
+        with connection.cursor() as cursor:
+            cursor.execute("""
+                UPDATE collector_integration SET enabled = true, cadence_seconds = 1,
+                    cadence_mode = 'manual', settings = %s::jsonb, target_scope = %s::jsonb
+                WHERE integration_key = 'unifi_home'
+            """, (
+                json.dumps({"UNIFI_HOME_URL": "https://unifi.example.test"}),
+                json.dumps({"site": [SITE]}),
+            ))
+
+        def handler(method, url, kwargs):
+            if url.endswith("/v1/sites"):
+                return 200, {"data": [{"id": SITE, "name": "Home"}], "totalCount": 1}, None
+            if url.endswith("/devices"):
+                return 200, {"data": [device.copy()], "totalCount": 1}, None
+            if url.endswith("/clients"):
+                return 200, {"data": [], "totalCount": 0}, None
+            return 200, {"firmwareVersion": "1.2.3"}, None
+
+        for minute, name in ((0, "switch"), (6, "switch"), (12, "renamed")):
+            device["name"] = name
+            at = now + timedelta(minutes=minute)
+            cycle(
+                connection, now=at, registry={"unifi_home": unifi_home},
+                environ={"UNIFI_HOME_API_KEY": "fixture"}, transport=Transport(handler),
+                completed=lambda: at,
+            )
+
+        with connection.cursor() as cursor:
+            cursor.execute("""
+                SELECT marker, payload->>'name' FROM facts_fact
+                JOIN facts_endpoint ON endpoint_id = facts_endpoint.id
+                WHERE integration_key = 'unifi_home' AND dataset = 'device'
+                ORDER BY observed_at
+            """)
+            self.assertEqual(cursor.fetchall(), [("", "switch"), ("ditto", None), ("", "renamed")])
 
 
 class QuickBooksDittoTests(TestCase):
@@ -237,10 +211,6 @@ class QuickBooksDittoTests(TestCase):
             {"Id": "A", "DisplayName": "Ada"},
             {"Id": "B", "DisplayName": "Bea"},
         ]
-        with patch("apps.commondata.capture_health.utcnow", return_value=self.now - timedelta(seconds=1)):
-            set_capture_mode(
-                actor=self.world.olive, integration_key="quickbooks", mode="on", hold="pinned", reason="Test.",
-            )
 
     def sql(self, sql, params=()):
         with connection.cursor() as cursor:
@@ -313,8 +283,11 @@ class QuickBooksDittoTests(TestCase):
         }
 
     def test_unchanged_rows_ditto_and_a_partial_sweep_cannot_retire(self):
-        for _ in range(BURN_IN + 2):
-            self.sweep()
+        self.sweep()
+        self.assertEqual(self.tail("customer", "A")[-1][0], "")
+        # A pre-cutover full row can have no comparison hash.
+        self.sql("UPDATE facts_record_current SET payload_hash = NULL")
+        self.sweep()
         self.assertEqual(self.tail("customer", "A")[-1], ("ditto", None))
         self.assertEqual(self.tail("customer", "B")[-1], ("ditto", None))
         self.assertEqual(self.current()[("customer", "A")]["DisplayName"], "Ada")
@@ -492,13 +465,6 @@ class QuickBooksShapeTests(TestCase):
         catalog = len(quickbooks.SCHEMA_ENTITIES)
         self.sweep()
         self.assert_catalog(0)
-        mode, recorded, reason = self.sql("""
-            SELECT capture_mode, capture_set_at IS NOT NULL, capture_reason
-            FROM collector_integration WHERE integration_key = 'quickbooks'
-        """)[0]
-        self.assertEqual(mode, "shadow")
-        self.assertTrue(recorded)
-        self.assertIn("shadow", reason.lower())
         self.assertEqual(self.counts(), {"exchangerate": self.RATE_COUNT, "_empty.othername": 1})
         self.assertEqual(self.staged_runs(), [catalog - 2 + self.RATE_COUNT])
         opened = self.now
@@ -536,7 +502,6 @@ class QuickBooksShapeTests(TestCase):
             row = next(item for item in list_capture_health() if item["key"] == "quickbooks")
         self.assertEqual(row["dataset_issues"], [])
         self.assertEqual(row["badges"][0]["value"], "Connected")
-        self.assertNotIn("No switch recorded yet", row["provenance"])
 
         self.rates[0]["Rate"] = 2
         self.now += timedelta(seconds=301)

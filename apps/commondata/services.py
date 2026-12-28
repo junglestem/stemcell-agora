@@ -12,12 +12,10 @@ from psycopg.types.json import Jsonb
 
 from apps.access import services as access
 from apps.commondata.capture_health import (
-    CAPTURE_MODE_NOTE,
-    CaptureModeError,
+    CAPTURE_HEALTH_NOTE,
     capture_totals,
     list_capture_health,
     note_staged_read,
-    set_capture_mode,
     staged_dataset_names,
 )
 from apps.commondata.collector.heartbeat import effective_cadence, read_beat

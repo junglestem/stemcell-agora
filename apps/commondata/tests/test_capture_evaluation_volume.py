@@ -1,7 +1,6 @@
 """Production-volume capture evaluation (#469).
 
-A fixture of a few rows is what let the #462 defect through. UniFi's shadow pass
-compares a wide device payload and a high-churn snapshot set in the same batch.
+A fixture of a few rows is what let the #462 defect through. UniFi compares a wide device payload and a high-churn snapshot set in the same batch.
 stat_event stays append-only in the poller; stat_rogueap is the high-churn set
 that is actually compared. These tests run that shape: device rows at the
 measured width, and thousands of rogue-AP rows.
@@ -17,10 +16,8 @@ from django.core.management import call_command
 from django.db import connection
 from django.test import TestCase
 
-from apps.commondata.capture_health import set_capture_mode
-from apps.commondata.collector.capture import BURN_IN, COMPARE_SLICE, MASS_APPEND_MINIMUM
+from apps.commondata.collector.capture import COMPARE_SLICE
 from apps.commondata.collector.stage import Record, stage_records
-from apps.logs import services as logs
 from config.testkit import World
 
 # Above the comparison slice, so a pass that loads one dataset whole fails.
@@ -28,10 +25,6 @@ WIDE = 80
 CHURN = 2000
 # Device rows on this deployment average about 21 KB. Stay in that class.
 WIDE_BYTES = 20_000
-# Eight changed device rows are under the mass-append minimum. 1599 of 2000
-# rogue rows are under the 80% line. Folded together they cross it.
-MASS_WIDE = 8
-MASS_CHURN_CHANGED = 1599
 
 
 def _nbytes(payload):
@@ -164,22 +157,6 @@ class SegmentedEvaluationTests(TestCase):
         self.now += timedelta(minutes=6)
         return when
 
-    def evidence(self):
-        with connection.cursor() as cursor:
-            cursor.execute("""
-                SELECT capture_evidence FROM collector_integration WHERE integration_key = 'homeassistant'
-            """)
-            raw = cursor.fetchone()[0]
-        return json.loads(raw) if isinstance(raw, str) else raw
-
-    def mode(self):
-        with connection.cursor() as cursor:
-            cursor.execute("""
-                SELECT capture_mode, capture_pinned FROM collector_integration
-                WHERE integration_key = 'homeassistant'
-            """)
-            return cursor.fetchone()
-
     def markers(self, when):
         with connection.cursor() as cursor:
             cursor.execute("""
@@ -200,28 +177,7 @@ class SegmentedEvaluationTests(TestCase):
             """, (["device", "stat_rogueap"],))
             return {dataset: endpoint for endpoint, dataset in cursor.fetchall()}
 
-    def arm_on(self, records):
-        """Leave capture on, unpinned, and past burn-in, with shapes learned from ``records``."""
-        # Stamp the manual switch before the cycles so the worker's later audit is the newest.
-        with patch("apps.commondata.capture_health.utcnow", return_value=self.now - timedelta(seconds=1)):
-            set_capture_mode(
-                actor=self.world.olive, integration_key="homeassistant", mode="on", hold="pinned", reason="Test.",
-            )
-            set_capture_mode(
-                actor=self.world.olive, integration_key="homeassistant", mode="on", hold="automatic", reason="Test.",
-            )
-        self.stage(records)
-        self.stage(records)
-        with connection.cursor() as cursor:
-            cursor.execute("""
-                UPDATE collector_integration
-                SET capture_evidence = jsonb_set(capture_evidence, '{samples}', %s::jsonb)
-                WHERE integration_key = 'homeassistant'
-            """, (str(BURN_IN),))
-        self.assertEqual(self.evidence()["samples"], BURN_IN)
-        self.assertEqual(self.mode(), ("on", False))
-
-    def test_shadow_comparison_holds_one_slice_of_a_wide_and_a_high_churn_dataset(self):
+    def test_comparison_holds_one_slice_of_a_wide_and_a_high_churn_dataset(self):
         records = batch(WIDE, CHURN)
         self.assertGreaterEqual(_nbytes(records[-1].payload), WIDE_BYTES)
         self.assertGreater(WIDE_BYTES, 8 * 1024)
@@ -232,17 +188,7 @@ class SegmentedEvaluationTests(TestCase):
         self.assertGreater(WIDE, COMPARE_SLICE)
         self.assertGreater(CHURN, COMPARE_SLICE)
 
-        # An off cycle does not store payload hashes. Shadow, which is where
-        # unifi_home actually runs, stores them and compares on the next pass.
-        with patch("apps.commondata.capture_health.utcnow", return_value=self.now - timedelta(seconds=1)):
-            set_capture_mode(
-                actor=self.world.olive, integration_key="homeassistant", mode="shadow", hold="pinned", reason="Test.",
-            )
-            set_capture_mode(
-                actor=self.world.olive, integration_key="homeassistant", mode="shadow", hold="automatic", reason="Test.",
-            )
         self.stage(records)
-        self.assertEqual(self.mode(), ("shadow", False))
         resident = {"current": 0, "peak": 0}
         refs = []
         original_loads = json.loads
@@ -285,56 +231,25 @@ class SegmentedEvaluationTests(TestCase):
         self.assertGreater(len(rogue_queries), 1)
         self.assertGreater(len(device_queries), 1)
 
-        stored = self.evidence()
-        self.assertEqual(stored["samples"], 1)
-        self.assertEqual(stored["matches"], WIDE + CHURN)
-        self.assertEqual(stored["false"], 0)
-        self.assertEqual(self.markers(when), [("device", "", WIDE), ("stat_rogueap", "", CHURN)])
+        self.assertEqual(self.markers(when), [("device", "ditto", WIDE), ("stat_rogueap", "ditto", CHURN)])
 
-    def test_a_later_dataset_shape_change_appends_the_earlier_dataset_too(self):
-        records = batch(WIDE, CHURN)
-        self.arm_on(records)
-        ditto_at = self.stage(records)
-        self.assertEqual(self.markers(ditto_at), [("device", "ditto", WIDE), ("stat_rogueap", "ditto", CHURN)])
+    def test_a_shape_change_writes_only_the_changed_snapshot(self):
+        records = batch(2, 2)
+        self.stage(records)
+        records[-1].payload["new_field"] = True
+        when = self.stage(records)
+        self.assertEqual(self.markers(when), [
+            ("device", "", 1), ("device", "ditto", 1), ("stat_rogueap", "ditto", 2),
+        ])
 
-        # The new key is on a device row, and device is the second endpoint in the batch.
-        changed = batch(WIDE, CHURN, extra=True)
-        changed_at = self.stage(changed)
-        self.assertEqual(self.markers(changed_at), [("device", "", WIDE), ("stat_rogueap", "", CHURN)])
-        self.assertEqual(self.mode(), ("shadow", False))
-        self.assertEqual(
-            logs.capture_audit_entries(self.world.olive, self.world.acme)[0].detail["reason"],
-            "Record shape changed.",
-        )
 
-    def test_mass_append_uses_the_folded_counters(self):
-        self.assertLess(MASS_WIDE, MASS_APPEND_MINIMUM)
-        self.assertLess(5 * MASS_CHURN_CHANGED, 4 * CHURN)
-        folded_full = MASS_WIDE + MASS_CHURN_CHANGED
-        folded = MASS_WIDE + CHURN
-        self.assertGreaterEqual(folded, MASS_APPEND_MINIMUM)
-        self.assertGreaterEqual(5 * folded_full, 4 * folded)
-
-        records = batch(MASS_WIDE, CHURN)
-        self.assertGreaterEqual(_nbytes(records[-1].payload), WIDE_BYTES)
-        self.arm_on(records)
-        changed = batch(MASS_WIDE, CHURN, wide_changed=MASS_WIDE, churn_changed=MASS_CHURN_CHANGED)
-        changed_at = self.stage(changed)
-        self.assertEqual(self.mode(), ("shadow", False))
-        self.assertEqual(
-            logs.capture_audit_entries(self.world.olive, self.world.acme)[0].detail["reason"],
-            "Mass append detected.",
-        )
-        self.assertEqual(
-            self.markers(changed_at), [("device", "", MASS_WIDE), ("stat_rogueap", "", CHURN)],
-        )
-        evaluation = next(
-            entry.detail for entry in logs.recent(self.world.olive, self.world.acme, now=self.now)
-            if entry.detail.get("mass_append")
-        )
-        self.assertEqual(evaluation["compared"], folded)
-        self.assertEqual(evaluation["full"], folded_full)
-        self.assertEqual(evaluation["verified_dittos"], CHURN - MASS_CHURN_CHANGED)
+    def test_most_rows_changing_does_not_stop_dedup_of_the_others(self):
+        self.stage(batch(8, 12))
+        when = self.stage(batch(8, 12, wide_changed=7, churn_changed=10))
+        self.assertEqual(self.markers(when), [
+            ("device", "", 7), ("device", "ditto", 1),
+            ("stat_rogueap", "", 10), ("stat_rogueap", "ditto", 2),
+        ])
 
 
 class _Payload(dict):

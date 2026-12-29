@@ -7,8 +7,10 @@ from django.urls import reverse
 from django.utils import timezone
 from django.views.decorators.cache import never_cache
 from django.views.decorators.http import require_POST, require_safe
+from django.views.decorators.vary import vary_on_headers
 
 from apps.commondata.services import integration_labels
+from apps.console import services as console
 from apps.core.stat_table import count_label, sort_state
 from apps.tenancy import services as tenancy
 
@@ -133,8 +135,11 @@ def _events_context(request):
 @never_cache
 @login_required
 @require_safe
+@vary_on_headers("HX-Request", "X-ABOS-Section")
 def events(request):
-    return render(request, "notifications/events.html", {"poll": False, **_events_context(request)})
+    return console.render_section(request, "notifications/events.html", "notifications/_events_section.html", {
+        "poll": False, **_events_context(request),
+    })
 
 
 @never_cache
@@ -142,7 +147,9 @@ def events(request):
 @require_safe
 def events_refresh(request):
     """The event table and its counts. The page polls this; a navigation load stays on events."""
-    return render(request, "notifications/_events_refresh.html", {"poll": True, **_events_context(request)})
+    response = render(request, "notifications/_events_refresh.html", {"poll": True, **_events_context(request)})
+    response.headers["X-ABOS-Section-Scope"] = console.section_scope(request)
+    return response
 
 
 @never_cache

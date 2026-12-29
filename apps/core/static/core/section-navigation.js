@@ -314,15 +314,41 @@
   }
 
   document.addEventListener("click", event => {
-    const link = event.target.closest(".shell-navigation a[href]");
+    const link = event.target.closest("a[href]");
     if (!link || event.defaultPrevented || event.button !== 0 || event.altKey ||
         event.ctrlKey || event.metaKey || event.shiftKey || (link.target && link.target !== "_self") ||
         link.hasAttribute("download")) return;
-    const url = new URL(link.href);
-    if (stopped || !link.hasAttribute("data-section-link") || !enabled(url) || url.hash) {
+    const sidebar = link.closest(".shell-navigation");
+    const current = section();
+    let url = new URL(link.href);
+    if (!sidebar && !(current?.hasAttribute("data-section-query") && current.contains(link) &&
+        url.pathname === location.pathname)) return;
+    if (stopped || (sidebar && !link.hasAttribute("data-section-link")) || !enabled(url) || url.hash) {
       if (!url.hash || route(url) !== route(location) || url.origin !== location.origin) stop();
       return;
     }
+    event.preventDefault();
+    // A bare sidebar link resumes the latest held query. Explicit links and
+    // history entries still navigate to their own exact route.
+    if (sidebar && link.hasAttribute("data-section-query") && !url.search) {
+      if (url.pathname === location.pathname) {
+        url = new URL(location.href);
+      } else {
+        const last = [...snapshots.values()].reverse().find(value =>
+          new URL(value.route, location.origin).pathname === url.pathname);
+        if (last) url = new URL(last.route, location.origin);
+      }
+    }
+    navigate(url);
+  });
+  document.addEventListener("submit", event => {
+    const form = event.target;
+    const current = section();
+    if (stopped || event.defaultPrevented || !current?.hasAttribute("data-section-query") ||
+        !current.contains(form) || form.method !== "get" || form.target) return;
+    const url = new URL(form.action);
+    if (!enabled(url) || url.pathname !== location.pathname || url.hash) return;
+    url.search = new URLSearchParams(new FormData(form, event.submitter));
     event.preventDefault();
     navigate(url);
   });

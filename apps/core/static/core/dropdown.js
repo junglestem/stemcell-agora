@@ -124,6 +124,8 @@
       const trigger = document.createElement("button");
       trigger.type = "button";
       trigger.className = "abos-dropdown-trigger";
+      // A restored select builds its own trigger and menu.
+      trigger.setAttribute("data-section-private", "");
       trigger.setAttribute("role", "combobox");
       trigger.setAttribute("aria-haspopup", "listbox");
       trigger.setAttribute("aria-expanded", "false");

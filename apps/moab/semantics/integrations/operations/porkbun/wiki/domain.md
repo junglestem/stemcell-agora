@@ -41,6 +41,9 @@ Synonyms: expiry time, expiration date
 
 The optional labels returned by Porkbun when the collector sends `includeLabels=yes`. The payload retains the vendor list of objects and the read catalog exposes it as JSON text.
 
+Preferred label: Domain labels
+Synonyms: Porkbun tags
+
 ## Notes
 
 `notLocal`, `apiAccess`, auto-renew, lock, and privacy stay on the payload and are not projected. `notLocal` set means the zone is not requested. It does not by itself create a `dns_access` row.

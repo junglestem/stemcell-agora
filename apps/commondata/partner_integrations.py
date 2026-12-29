@@ -205,7 +205,7 @@ def change_partner(*, actor, node, key, action, data):
             # Enablement changes the set accepted by the run-order editor.
             tenancy.lock_tenant(node.tenant_id)
         if action in {"save", "auto_tune", "set_model", "add_site", "remove_site",
-                      "set_request_budget", "set_failure_backoff"}:
+                      "set_cadence", "set_request_budget", "set_failure_backoff"}:
             cursor.execute("""
                 INSERT INTO public.collector_integration
                     (integration_key, org_node_id, rbac_domain, credential_env, settings)
@@ -254,6 +254,9 @@ def change_partner(*, actor, node, key, action, data):
                 SET model_override = %s, override_generation = override_generation + 1
                 WHERE integration_key = %s
             """, (model, key))
+            return
+        if action == "set_cadence":
+            _store_cadence(cursor, key, _cadence_plan(data, read_beat(cursor), cadence_mode))
             return
         if action == "set_request_budget":
             _store_request_budget(cursor, key, data.get("request_budget"))
@@ -472,9 +475,11 @@ def _store_run_order(cursor, keys):
 
 
 def _cadence_plan(data, beat, mode):
-    """A blank cadence returns a manual pin to Auto at the beat."""
+    """An explicit blank returns a manual pin to Auto at the beat."""
     posted = data.get("cadence_seconds")
-    if posted is None or str(posted).strip() == "":
+    if posted is None:
+        return None
+    if str(posted).strip() == "":
         if mode == "manual":
             return ("auto", beat, beat)
         return None

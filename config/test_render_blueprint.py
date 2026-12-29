@@ -73,6 +73,7 @@ class KernelDeployContractTests(SimpleTestCase):
         cron, web = service_block("agora-outbox"), service_block("agora-web")
         self.assertIn('schedule: "* * * * *"', cron)
         self.assertIn("python manage.py send_outbox", cron)
+        self.assertIn("python manage.py evaluate_thresholds", cron)
         for key in ("EMAIL_HOST", "EMAIL_PORT", "EMAIL_USE_TLS", "EMAIL_HOST_USER", "EMAIL_HOST_PASSWORD", "EMAIL_FROM"):
             self.assertRegex(cron, rf"- key: {key}\b")
             self.assertNotIn(key, web)
@@ -101,7 +102,7 @@ class KernelDeployContractTests(SimpleTestCase):
 
     def test_each_submitting_service_has_its_own_credential_variable_and_none_has_a_value(self):
         relay = service_block("agora-relay")
-        for identity in ("AGORA", "CANOPY", "GRAFANA"):
+        for identity in ("AGORA", "CANOPY"):
             self.assertRegex(relay, rf"- key: RELAY_CREDENTIAL_{identity}\n\s+sync: false")
         self.assertNotRegex(CODE, r"RELAY_CREDENTIAL_\w+\n\s+(value|generateValue)")
 

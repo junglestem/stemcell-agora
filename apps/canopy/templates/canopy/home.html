@@ -60,7 +60,7 @@
 <form id="add-target" method="post" action="{% url 'create_notification_target' %}">
   {% csrf_token %}
   <label>Tenant <select name="tenant_id">{% for row in tenants %}<option value="{{ row.pk }}">{{ row.name }}</option>{% endfor %}</select></label>
-  <label>Address <input name="address" required></label>
+  <label>Email address <input type="email" name="address" maxlength="200" required></label>
   <button type="submit">Add target</button>
 </form>
 {% endif %}

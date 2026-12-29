@@ -4,8 +4,8 @@ Owner-ruled Dec 9, 2026 (stemcell-agora #62; pattern record jstem-devops #92, "S
 
 ```
 agora-outbox (cron) ─┐                                         ┌─ Entra token endpoint (client credentials)
-canopy               ├─ SMTP + AUTH, private network ─▶ agora-relay ─┤
-grafana              ┘   (own credential each)            (pserv)    └─ POST /users/{mailbox}/sendMail  (Mail.Send)
+canopy               └─ SMTP + AUTH, private network ─▶ agora-relay ─┤
+                         (own credential each)            (pserv)    └─ POST /users/{mailbox}/sendMail  (Mail.Send)
 ```
 
 Code: `relay/` (not a Django app; imports nothing from `apps` or `config`, and nothing in them imports it, both enforced by `lint-imports`). Start command: `python -m relay`. Blueprint service: `agora-relay`, `type: pserv` (a Render private service: reachable by name on the workspace's private network, no public URL; a background worker cannot accept inbound connections).
@@ -24,7 +24,7 @@ The only deviation from the reference pattern is the ruled placement: a standalo
 ## Submission
 
 - Host and port: Render's private address of `agora-relay` (`fromService` `host` and `port` in the Blueprint). `PORT` sets the listener port (default 10000); bind host `0.0.0.0` is safe only because the service is private.
-- AUTH: `PLAIN` or `LOGIN`, required before any mail. The SMTP user is the identity (`agora`, `canopy`, `grafana`), the password is that identity's credential. Anything else is `535`. Comparison is constant-time. One identity's credential never opens another: a leaked credential impersonates one service to this one relay.
+- AUTH: `PLAIN` or `LOGIN`, required before any mail. The SMTP user is the identity (`agora`, `canopy`), the password is that identity's credential. Anything else is `535`. Comparison is constant-time. One identity's credential never opens another: a leaked credential impersonates one service to this one relay.
 - TLS: with no certificate configured, the listener takes AUTH in the clear, which is the posture for a private-network-only service (consumers set `EMAIL_USE_TLS=0`). Setting `RELAY_TLS_CERT_FILE` and `RELAY_TLS_KEY_FILE` turns on STARTTLS and then requires it before AUTH.
 - Limits: 3 MiB per message (`RELAY_MAX_MESSAGE_BYTES`), 50 recipients (`RELAY_MAX_RECIPIENTS`). Recipients must be plain addresses (no display names, no angle brackets, no control characters).
 - Result codes: `250` accepted by Graph; `451` a retryable failure (Graph 5xx/429/401, token failure, network), so a caller that retries, like the outbox, does; `554` a refusal that will not improve (validation, Graph 4xx). A submitter's outbox keeps its own retry policy; the relay does not queue.
@@ -43,7 +43,7 @@ Everything the relay reads. `GRAPH_EMAIL_*` is declared on this service only: no
 | `GRAPH_EMAIL_CLIENT_SECRET` | yes | the Graph app secret; lives here and nowhere else |
 | `GRAPH_EMAIL_USER_ID` | yes | the notifications mailbox the relay sends as |
 | `GRAPH_EMAIL_SAVE_TO_SENT` | no | default off (the same name Canopy uses) |
-| `RELAY_CREDENTIAL_AGORA`, `RELAY_CREDENTIAL_CANOPY`, `RELAY_CREDENTIAL_GRAFANA` | at least one | each identity's own generated credential; empty or unset disables the identity. A new service (Moab, later) is another `RELAY_CREDENTIAL_<NAME>` plus its own credential on its side. Min 24 characters; two identities may not share one |
+| `RELAY_CREDENTIAL_AGORA`, `RELAY_CREDENTIAL_CANOPY` | at least one | each identity's own generated credential; empty or unset disables the identity. A new service (Moab, later) is another `RELAY_CREDENTIAL_<NAME>` plus its own credential on its side. Min 24 characters; two identities may not share one |
 | `PORT`, `RELAY_BIND_HOST` | no | listener (default `10000`, `0.0.0.0`) |
 | `RELAY_TLS_CERT_FILE`, `RELAY_TLS_KEY_FILE` | no | both or neither |
 | `RELAY_MAX_MESSAGE_BYTES`, `RELAY_MAX_RECIPIENTS`, `RELAY_EMAIL_ALLOWLIST` | no | see above |
@@ -52,7 +52,7 @@ The relay refuses to start (naming variables, never values) when Graph configura
 
 ## Provisioning
 
-The Blueprint declares names only: every secret is `sync: false`. At provisioning the pipeline generates each service's relay credential and places the same value in two places: the relay's `RELAY_CREDENTIAL_<IDENTITY>` and the consumer's own env (for Agora, `EMAIL_HOST_PASSWORD` on `agora-outbox`; Canopy and Grafana follow stemcell-canopy #126). The Graph set goes only into the relay. No human creates or copies a credential. Cutover from Canopy's staging service (copying `GRAPH_EMAIL_*` here and stripping Canopy's env) is a separate, live step done through the Render API and is not part of this build.
+The Blueprint declares names only: every secret is `sync: false`. At provisioning the pipeline generates each service's relay credential and places the same value in two places: the relay's `RELAY_CREDENTIAL_<IDENTITY>` and the consumer's own env (for Agora, `EMAIL_HOST_PASSWORD` on `agora-outbox`; Canopy follows stemcell-canopy #126). The Graph set goes only into the relay. No human creates or copies a credential. Cutover from Canopy's staging service (copying `GRAPH_EMAIL_*` here and stripping Canopy's env) is a separate, live step done through the Render API and is not part of this build.
 
 ## Agora's own sending
 

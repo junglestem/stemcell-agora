@@ -4,7 +4,7 @@ from django.utils import timezone
 
 class NotificationEvent(models.Model):
     """One event Agora raised for a site. Orders and inventory are the first examples, not a closed list (owner ruling on #323).
-    Device and telemetry events stay in Canopy (owner ruling on #48).
+    Canopy owns threshold evaluation and records breach episodes here.
 
     The events panel reads these rows. Rows are written through `services.record_event` and are never deleted. An issue-type
     event (see ISSUE_TYPES) is cleared when its condition ends. While integration health stays Partial or Broken, its detail
@@ -15,6 +15,7 @@ class NotificationEvent(models.Model):
     ORDER_COMPLETE, ORDER_CONFIRMED = "order_complete", "order_confirmed"
     SHIPPING_COMMITMENT_MISSED, LOW_INVENTORY = "shipping_commitment_missed", "low_inventory"
     INTEGRATION_HEALTH = "integration_health"
+    THRESHOLD_BREACH = "threshold_breach"
     SUBSCRIPTION_TYPES = [
         (ORDER_UPDATED, "Order updated"),
         (ORDER_SHIPPED, "Order shipped"),
@@ -24,9 +25,9 @@ class NotificationEvent(models.Model):
         (SHIPPING_COMMITMENT_MISSED, "Shipping commitment missed"),
         (LOW_INVENTORY, "Low inventory"),
     ]
-    TYPES = [*SUBSCRIPTION_TYPES, (INTEGRATION_HEALTH, "Integration health")]
+    TYPES = [*SUBSCRIPTION_TYPES, (INTEGRATION_HEALTH, "Integration health"), (THRESHOLD_BREACH, "Threshold breach")]
     # Types that describe a condition that can end (raised, then cleared); the panel gives them a status pill. The rest are one-off facts.
-    ISSUE_TYPES = frozenset({ORDER_BACKLOGGED, SHIPPING_COMMITMENT_MISSED, LOW_INVENTORY, INTEGRATION_HEALTH})
+    ISSUE_TYPES = frozenset({ORDER_BACKLOGGED, SHIPPING_COMMITMENT_MISSED, LOW_INVENTORY, INTEGRATION_HEALTH, THRESHOLD_BREACH})
 
     tenant = models.ForeignKey("tenancy.Tenant", on_delete=models.PROTECT, related_name="+")
     node = models.ForeignKey("tenancy.OrgNode", on_delete=models.PROTECT, related_name="+")  # the site it concerns; reach follows the org tree

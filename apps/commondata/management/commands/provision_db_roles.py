@@ -9,7 +9,7 @@ from apps.commondata.dbroles import MIGRATE, RUNTIME, require, role_defaults
 
 
 class Command(BaseCommand):
-    help = "Enable TimescaleDB, provision the seven logins and transfer existing kernel ownership."
+    help = "Enable TimescaleDB, provision the six logins and transfer existing kernel ownership."
 
     def handle(self, **options):
         dsn = os.environ.get("AGORA_PROVISION_DATABASE_URL")
@@ -20,6 +20,20 @@ class Command(BaseCommand):
             cursor.execute("SELECT current_user, current_database()")
             admin, database = cursor.fetchone()
             require(admin not in (*RUNTIME, MIGRATE), "Provisioning requires the database-owner login")
+            cursor.execute("SELECT oid FROM pg_roles WHERE rolname = 'grafana_ro'")
+            retired = cursor.fetchone()
+            if retired:
+                # The retired login should hold grants only. Never drop objects it owns.
+                cursor.execute("""
+                    SELECT EXISTS (
+                        SELECT FROM pg_shdepend
+                        WHERE refclassid = 'pg_authid'::regclass AND refobjid = %s AND deptype = 'o'
+                    )
+                """, retired)
+                require(not cursor.fetchone()[0], "Retired Grafana login unexpectedly owns database objects")
+                cursor.execute(sql.SQL("GRANT grafana_ro TO {} WITH SET TRUE").format(sql.Identifier(admin)))
+                cursor.execute("DROP OWNED BY grafana_ro RESTRICT")
+                cursor.execute("DROP ROLE grafana_ro")
             for role in (*RUNTIME, MIGRATE):
                 cursor.execute("SELECT 1 FROM pg_roles WHERE rolname = %s", (role,))
                 if cursor.fetchone() is None:

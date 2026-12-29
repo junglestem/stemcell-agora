@@ -2,12 +2,12 @@
 from django.core.management.base import CommandError
 
 MIGRATE = "agora_migrate"
-RUNTIME = ("agora_app", "agora_collector", "moab_ro", "moab_app", "canopy_app", "grafana_ro")
+RUNTIME = ("agora_app", "agora_collector", "moab_ro", "moab_app", "canopy_app")
 MIGRATION_CHECK_ROLES = ("agora_app", "agora_collector")
-READ_ONLY = {"moab_ro", "grafana_ro"}
+READ_ONLY = {"moab_ro"}
 SCHEMA_ROLES = {
-    "public": {"agora_app", "agora_collector", "moab_ro", "canopy_app", "grafana_ro"},
-    "operational": {"agora_app", "agora_collector", "moab_ro", "canopy_app", "grafana_ro"},
+    "public": {"agora_app", "agora_collector", "moab_ro", "canopy_app"},
+    "operational": {"agora_app", "agora_collector", "moab_ro", "canopy_app"},
     "financial": {"agora_app", "moab_ro"},
     "people": {"agora_app", "moab_ro"},
     "moab_local": {"moab_app"},
@@ -20,7 +20,6 @@ PATHS = {
     "moab_ro": "public, operational, financial, people",
     "moab_app": "moab_local",
     "canopy_app": "canopy_local, public, operational",
-    "grafana_ro": "public, operational",
     MIGRATE: "public",
 }
 
@@ -103,7 +102,7 @@ def relation_grants(table):
         give("agora_app", "DELETE")
     if table in AUDIT:
         give("agora_app", "SELECT", "INSERT")
-    if table in [*FACTS, *REGISTRY, *COLLECTOR_STATE, "telemetry_measurement"]:
+    if table in [*FACTS, *REGISTRY, *CONTACTS, *COLLECTOR_STATE, "telemetry_measurement"]:
         give("agora_app", "SELECT")
     if table == "django_migrations":
         for role in MIGRATION_CHECK_ROLES:
@@ -153,8 +152,6 @@ def relation_grants(table):
         give("agora_collector", "INSERT")
     if table in REGISTRY + CREDENTIALS + CONTACTS + ["control_endpoint"]:
         give("canopy_app", *DML)
-    if table == "canopy_local.canopy_generated_dashboard":
-        give("canopy_app", *DML)
     if table == "control_command":
         give("canopy_app", "SELECT", "INSERT")
     if table == "control_command_audit":
@@ -168,8 +165,6 @@ def relation_grants(table):
         "telemetry_measurement", *(f"v_{t}" for t in REGISTRY),
     ]:
         give("moab_ro", "SELECT")
-    if table in REGISTRY + ["locations_location", "telemetry_measurement"]:
-        give("grafana_ro", "SELECT")
     return grants
 
 
@@ -359,7 +354,6 @@ def verify_catalog(connection):
             SELECT n.nspname, p.proname FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
             WHERE n.nspname = ANY(%s) AND p.prosecdef
               AND (has_function_privilege('moab_ro', p.oid, 'EXECUTE')
-                OR has_function_privilege('grafana_ro', p.oid, 'EXECUTE')
                 OR EXISTS (SELECT FROM aclexplode(coalesce(p.proacl, acldefault('f', p.proowner)))
                            WHERE grantee = 0 AND privilege_type = 'EXECUTE'))
         """, (list(SCHEMA_ROLES),))

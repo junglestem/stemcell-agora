@@ -3,7 +3,7 @@
     GRAPH_EMAIL_TENANT_ID, GRAPH_EMAIL_CLIENT_ID, GRAPH_EMAIL_CLIENT_SECRET, GRAPH_EMAIL_USER_ID   required (the Entra app and
         the notifications mailbox); declared on the relay service only
     GRAPH_EMAIL_SAVE_TO_SENT          optional, default off (Canopy's name for the same switch)
-    RELAY_CREDENTIAL_<IDENTITY>       one per submitting service (agora, canopy, grafana, later moab); the identity is the SMTP
+    RELAY_CREDENTIAL_<IDENTITY>       one per submitting service (agora, canopy, later moab); the identity is the SMTP
                                       user name, the value is that identity's own generated password. Unset or empty = the
                                       identity is disabled. At least one is required.
     PORT                              listener port (Render's convention; default 10000)
@@ -91,6 +91,8 @@ class RelayConfig:
             if not secret:
                 continue  # unset or empty: the identity is disabled
             identity = name[len(CREDENTIAL_PREFIX):].lower()
+            if identity == "grafana":
+                continue  # Ignore stale environments during retirement.
             if not IDENTITY_RE.fullmatch(identity):
                 raise ConfigError(f"{name}: the identity must be letters, digits, '_' or '-' (max 32)")
             if len(secret) < MIN_CREDENTIAL_LENGTH:

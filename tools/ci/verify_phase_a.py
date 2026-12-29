@@ -12,7 +12,7 @@ import psycopg
 from cryptography.fernet import Fernet
 from psycopg import errors
 
-ROLES = ("agora_migrate", "agora_app", "agora_collector", "moab_ro", "moab_app", "canopy_app", "grafana_ro")
+ROLES = ("agora_migrate", "agora_app", "agora_collector", "moab_ro", "moab_app", "canopy_app")
 
 
 def manage(*args, env, succeeds=True):
@@ -86,18 +86,26 @@ def main():
 
     # Exercise ownership transfer on a populated migration history first.
     manage("migrate", "locations", "--noinput", env=os.environ)
+    with psycopg.connect(administrator_url) as connection:
+        connection.execute("CREATE ROLE grafana_ro LOGIN")
+        connection.execute("GRANT USAGE ON SCHEMA public TO grafana_ro")
+        connection.execute("GRANT SELECT ON public.locations_location TO grafana_ro")
     manage("provision_db_roles", env=provision)
+    with psycopg.connect(administrator_url) as connection:
+        assert connection.execute("SELECT 1 FROM pg_roles WHERE rolname = 'grafana_ro'").fetchone() is None
     manage("migrate", "--check", "--database", "agora_app", env=web, succeeds=False)
     manage("migrate_agora", env=migrate)
     manage("migrate_agora", env=migrate)
     assert_tune_schema(urls["agora_migrate"])
+    with psycopg.connect(urls["agora_migrate"]) as connection:
+        assert connection.execute("SELECT to_regclass('canopy_local.canopy_generated_dashboard')").fetchone() == (None,)
     with psycopg.connect(urls["agora_app"], autocommit=True) as connection:
         assert_denied(connection, "ALTER TABLE public.collector_integration ADD COLUMN tune_probe text")
     manage("verify_db_roles", "--catalog", env=migrate)
     manage("migrate", "--check", "--database", "agora_app", env=web)
     manage("verify_db_roles", "--aliases", env=web)
     manage("migrate", "--check", "--database", "agora_collector", env=collector)
-    manage("verify_db_roles", "--aliases", env=dict(web, MOAB_RO_DATABASE_URL=urls["grafana_ro"]), succeeds=False)
+    manage("verify_db_roles", "--aliases", env=dict(web, MOAB_RO_DATABASE_URL=urls["canopy_app"]), succeeds=False)
 
     for role, runtime_env in (("agora_app", web), ("agora_collector", collector)):
         with psycopg.connect(urls["agora_migrate"], autocommit=True) as connection:
@@ -114,6 +122,7 @@ def main():
     with psycopg.connect(urls["agora_app"], autocommit=True) as connection:
         node = connection.execute("SELECT id FROM tenancy_orgnode").fetchone()[0]
     manage("seed_collector_config", "--org-node-id", str(node), env=web)
+    manage("evaluate_thresholds", env=web)
     verify_collector_startup(collector)
     # Schema is already applied by migrate_agora as agora_migrate, and agora_app
     # cannot ALTER. Stage as the database owner, then run the web process: a
@@ -182,14 +191,13 @@ def main():
         connection.commit()
         assert connection.execute("SELECT count(*) FROM v_shared_facts").fetchone() == (0,)
 
-    for role in ("moab_ro", "grafana_ro"):
-        with psycopg.connect(urls[role], autocommit=True) as connection:
-            assert connection.execute("SHOW default_transaction_read_only").fetchone() == ("on",)
-            connection.execute("SET default_transaction_read_only = off")
-            assert connection.execute("SELECT count(*) FROM telemetry_measurement").fetchone() == (0,)
-            assert_denied(connection, "INSERT INTO telemetry_measurement (sensor_id, metric, ts, value) VALUES (1, 'x', now(), 1)")
-            assert_denied(connection, "CREATE TEMP TABLE scratch (id integer)")
-            assert_denied(connection, "SELECT * FROM collector_secret.oauth_token")
+    with psycopg.connect(urls["moab_ro"], autocommit=True) as connection:
+        assert connection.execute("SHOW default_transaction_read_only").fetchone() == ("on",)
+        connection.execute("SET default_transaction_read_only = off")
+        assert connection.execute("SELECT count(*) FROM telemetry_measurement").fetchone() == (0,)
+        assert_denied(connection, "INSERT INTO telemetry_measurement (sensor_id, metric, ts, value) VALUES (1, 'x', now(), 1)")
+        assert_denied(connection, "CREATE TEMP TABLE scratch (id integer)")
+        assert_denied(connection, "SELECT * FROM collector_secret.oauth_token")
     with psycopg.connect(urls["canopy_app"], autocommit=True) as connection:
         assert connection.execute("SELECT count(*) FROM v_operational_facts").fetchone() == (0,)
         connection.autocommit = False
@@ -257,7 +265,7 @@ def main():
             SELECT count(*) FROM timescaledb_information.chunks
             WHERE hypertable_name = 'telemetry_measurement'
         """).fetchone() == (1,)
-        connection.execute("GRANT SELECT (verification_digest) ON registry_webhook_source TO grafana_ro")
+        connection.execute("GRANT SELECT (verification_digest) ON registry_webhook_source TO moab_ro")
         manage("verify_db_roles", "--catalog", env=migrate, succeeds=False)
 
 

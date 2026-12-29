@@ -230,17 +230,3 @@ class ControlCommandAudit(models.Model):
     class Meta:
         managed = False
         db_table = "control_command_audit"
-
-
-class GeneratedDashboard(models.Model):
-    """Canopy-local ledger of dashboard uids the generator last emitted, so a removed twin becomes a delete tombstone.
-
-    location_id keeps the tombstone inside the locations the actor can see.
-    """
-
-    twin_id = models.BigIntegerField(unique=True)
-    location_id = models.UUIDField()
-    uid = models.CharField(max_length=64)
-
-    class Meta:
-        db_table = '"canopy_local"."canopy_generated_dashboard"'

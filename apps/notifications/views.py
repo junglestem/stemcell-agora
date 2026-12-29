@@ -12,6 +12,7 @@ from django.views.decorators.vary import vary_on_headers
 from apps.commondata.services import integration_labels
 from apps.console import services as console
 from apps.core.stat_table import count_label, sort_state
+from apps.outbox import services as outbox
 from apps.tenancy import services as tenancy
 
 from . import services
@@ -70,7 +71,7 @@ def _event_table(request, panel, events):
         empty = {
             "icon": "bell",
             "heading": "No site subscriptions.",
-            "body": "Nothing is listed until a site is opted in.",
+            "body": "Order and inventory events follow your site opt-ins.",
         }
         shown = []
     elif not events:
@@ -90,7 +91,7 @@ def _event_table(request, panel, events):
         "section_title": "Events",
         "section_info": (
             "Order and inventory events follow your site opt-ins. "
-            "Integration health events are shown for every site you can read."
+            "Integration health events are shown for every site you can read. Threshold breaches follow the same site access."
         ),
         "stats": [
             {"icon": "flag", "label": "Events", "value": len(shown)},
@@ -123,6 +124,19 @@ def _events_context(request):
     labels = integration_labels({event.subtitle: name for event, name, _ in health_titles})
     for event, _, status in health_titles:
         event.title = f"{labels[event.subtitle]} is {status}"
+    threshold_events = {
+        services.threshold_mail_kind(event.pk): event for event in panel.events
+        if event.event_type == services.NotificationEvent.THRESHOLD_BREACH
+    }
+    deliveries = outbox.delivery_counts(threshold_events)
+    for kind, event in threshold_events.items():
+        event.subtitle = ""
+        counts = deliveries.get(kind)
+        if counts:
+            status = ", ".join(f"{count} {label}" for label, count in counts.items() if count)
+            event.detail_lines = [*event.detail_lines, f"Email delivery: {status}"]
+        else:
+            event.detail_lines = [*event.detail_lines, "No email deliveries queued"]
     event_table, shown = _event_table(request, panel, panel.events)
     query = request.GET.urlencode()
     refresh = reverse("notifications:events_refresh")

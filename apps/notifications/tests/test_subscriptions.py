@@ -84,8 +84,9 @@ class OptInTests(Base):
             with self.assertRaises(ValueError):
                 services.record_event(self.w.acme, self.w.north, kind, "x")
         self.assertEqual({k for k, _ in E.TYPES}, {"order_updated", "order_shipped", "order_backlogged", "order_complete", "order_confirmed",
-                                                      "shipping_commitment_missed", "low_inventory", "integration_health"})
+                                                      "shipping_commitment_missed", "low_inventory", "integration_health", "threshold_breach"})
         self.assertNotIn("integration_health", {k for k, _ in E.SUBSCRIPTION_TYPES})
+        self.assertNotIn("threshold_breach", {k for k, _ in E.SUBSCRIPTION_TYPES})
 
     def test_integration_health_is_shown_for_a_readable_site_and_is_not_an_opt_in(self):
         with self.assertRaisesMessage(services.SubscriptionError, "Integration health is shown for every site you can read."):

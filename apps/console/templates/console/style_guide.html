@@ -82,7 +82,7 @@
   <div class="row">
     <button type="button" class="shell-ghost" command="show-modal" commandfor="shell-detail">Open example sidecar</button>
     <div hx-on::before-request="event.preventDefault()">
-      {% include "core/delete_button.html" with object_name="Example integration" button_type="button" hx_post=guide_url confirm_lead="Delete " confirm_tail="? This example represents a permanent deletion." only %}
+      {% include "core/delete_button.html" with object_name="Example integration" kind="integration" consequence="This example represents a permanent deletion." button_type="button" hx_post=guide_url only %}
     </div>
   </div>
   <p>Use Search in the sidebar to open the shell search modal.</p>

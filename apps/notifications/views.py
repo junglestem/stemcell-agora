@@ -91,7 +91,7 @@ def _event_table(request, panel, events):
         "section_title": "Events",
         "section_info": (
             "Order and inventory events follow your site opt-ins. "
-            "Integration health and threshold breaches are shown for every site you can read."
+            "Integration health events are shown for every site you can read. Threshold breaches follow the same site access."
         ),
         "stats": [
             {"icon": "flag", "label": "Events", "value": len(shown)},

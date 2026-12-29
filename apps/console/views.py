@@ -402,6 +402,7 @@ def style_guide(request):
     url = reverse("style_guide")
     fields = InviteForm(initial={"name": "Example operator", "email": "operator@example.com"})
     fields.fields["email"].disabled = True
+    fields.fields["email"].help_text = "Email is read-only in this example."
     choices = [{"value": "all", "label": "All dates"}, {"value": "today", "label": "Today"}]
     range_example = {
         "ranges": choices,

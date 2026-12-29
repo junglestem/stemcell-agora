@@ -33,6 +33,11 @@ class StyleGuideTests(TestCase):
         self.assertContains(response, "API | Connected")
         self.assertContains(response, "API | Broken")
         self.assertContains(response, "Example API interruption")
+        self.assertContains(response, "Email is read-only in this example.")
+        for state, checked in (("on", "true"), ("off", "false")):
+            switch_id = f"example-switch-{state}"
+            self.assertContains(response, f'<span id="{switch_id}-label">Enabled</span>', html=True)
+            self.assertContains(response, f'aria-labelledby="{switch_id}-label" aria-checked="{checked}"')
         self.assertContains(self.client.get(url, {"page": "2"}), "Example API recovery")
         self.assertEqual(self.client.post(url).status_code, 405)
 

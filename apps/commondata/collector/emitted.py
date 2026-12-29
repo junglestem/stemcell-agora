@@ -238,6 +238,10 @@ class _Scan:
             self._expr(node.key, env)
             self._expr(node.value, env)
             return _UNKNOWN
+        if isinstance(node, (ast.Yield, ast.YieldFrom)):
+            if node.value is not None:
+                self._expr(node.value, env)
+            return _UNKNOWN
         if isinstance(node, (ast.Attribute, ast.Subscript, ast.UnaryOp, ast.BoolOp, ast.Dict, ast.Lambda, ast.Starred, ast.NamedExpr)):
             for child in ast.iter_child_nodes(node):
                 if isinstance(child, ast.expr):

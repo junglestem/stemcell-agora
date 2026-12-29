@@ -1,6 +1,6 @@
 # pull
 
-One pull request the collector kept. Bottom-up, the payload is the pull object in `raw/list-pull-requests.txt` (`GET /repos/{owner}/{repo}/pulls`). Open pull requests are the single page the collector read, fifty at most. Merged pull requests are the ten newest merges into the default branch that the collector could prove. A pull row cannot answer how many pull requests are open, and it cannot answer the recent merge count. Those answers are `open_count` and `merges`. The roster question "How many open PRs are there?" is the count, not these rows.
+One open or closed pull request from the paginated repository listing. Closed pulls include merged and unmerged requests. Use `open_count` for the open count and `merges` for the recent default-branch merge count.
 
 This dataset cites no schema.org type. A pull request has no borrowed entity noun here.
 
@@ -52,3 +52,24 @@ When the pull request was merged. Bottom-up, it is the payload field `merged_at`
 
 Preferred label: merged at
 Synonyms: merge time, date merged
+
+### body
+
+Pull request description as Markdown.
+
+Preferred label: Pull request description as Markdown
+Synonyms: PR Markdown body
+
+### body_text
+
+Rendered plain-text pull request description.
+
+Preferred label: Rendered plain-text pull request description
+Synonyms: PR text body
+
+### body_html
+
+Rendered HTML pull request description.
+
+Preferred label: Rendered HTML pull request description
+Synonyms: PR HTML body

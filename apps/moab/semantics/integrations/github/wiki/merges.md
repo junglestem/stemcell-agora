@@ -1,6 +1,6 @@
 # merges
 
-How many of the ten newest merges into the default branch the collector proved for one repository. Bottom-up, the collector walks closed pull requests from `raw/list-pull-requests.txt`, newest update first, and stops at ten merges or ten pages. This is the recent-merge count to display. Sum `count`. Each repository has one row, so counting rows is a different number.
+Display count of recent merges into the repository default branch, capped at ten for the existing roster metric. The collector stages the complete closed pull listing separately. Sum `count` to aggregate the display metric.
 
 This dataset cites no schema.org type. The count is the collector's, and it stops at ten.
 
@@ -25,4 +25,4 @@ Synonyms: recent merge count, number of merges
 
 ## Notes
 
-When ten pages are not enough to prove the ten newest merges, the collector stores a failed row and there is no count.
+A failed pull listing produces a failed summary row.

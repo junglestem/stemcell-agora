@@ -2,7 +2,7 @@
 
 Staged GitHub records for every repository the collector token can read. Bottom-up, the pages in this wiki are the read catalog: the datasets and fields Analytics can query, drafted from those staged records, from the pinned vendor text in `raw/`, and from questions the operations lexicon already asks. There is no query-history extract in this pack. Query history is per-person runtime data. Synonyms on these pages are the names a question may use.
 
-The collector lists the token's repositories, then reads each repository, one page of its open pull requests, the recent merges into its default branch, and the Actions jobs on that default-branch head. It sends `Accept: application/vnd.github+json` and `X-GitHub-Api-Version: 2022-11-28`.
+The collector pages through repositories, open and closed pull requests, branches, branch commit histories, repository workflow runs, all workflow job attempts, and check runs for discovered commits and heads. Pull requests use the full JSON media type for Markdown, plain-text, and HTML descriptions.
 
 Top-down, this pack borrows Schema.org terms where a term exists, and states no Dublin Core or FIBO term. Those vocabularies land with the packs they belong to. A borrowed term is an alignment on the page that uses it. The export copies the wiki.
 
@@ -13,7 +13,7 @@ Synonyms: source control, Git repositories
 
 A `main_ci` payload also carries `failing_names` and `pending_names`. The read catalog projects `conclusion` and `total` only, so those two names are not terms.
 
-The collector never calls the check-runs API. A repository whose payload `owner.login` is not the owner in the repository path is rejected and not staged. A row is stored only when the integration's target scope names that owner account.
+A repository whose payload `owner.login` is not the owner in the repository path is rejected and not staged. A row is stored only when the integration's target scope names that owner account.
 
 ## How a term is certified
 

@@ -64,13 +64,26 @@ EXPOSURE_CASES = (
     ("github", {"GITHUB_TOKEN": "test-token"}, {}, {"account": ["junglestem"]}, {
         "/user/repos": [{"full_name": "junglestem/example"}],
         "/repos/junglestem/example": {"default_branch": "main"},
-        "/repos/junglestem/example/pulls": [],
-        "/repos/junglestem/example/branches/main": {"commit": {"sha": "abc"}},
-        "/repos/junglestem/example/actions/runs": {"workflow_runs": [{"id": 7}]},
+        "/repos/junglestem/example/pulls": [{"number": 1, "body_text": "Full text", "body_html": "<p>Full text</p>"}],
+        "/repos/junglestem/example/branches": [{"name": "main", "commit": {"sha": "abc"}}],
+        "/repos/junglestem/example/commits": [{"sha": "abc", "commit": {"message": "Initial commit"}}],
+        "/repos/junglestem/example/commits/abc/check-suites": {"total_count": 1},
+        "/repos/junglestem/example/commits/abc/check-runs": {
+            "total_count": 1, "check_runs": [{"id": 8, "name": "review", "head_sha": "abc"}],
+        },
+        "/repos/junglestem/example/actions/runs": {
+            "total_count": 1, "workflow_runs": [{"id": 7, "head_sha": "abc"}],
+        },
         "/repos/junglestem/example/actions/runs/7/jobs": {
+            "total_count": 1,
             "jobs": [{"id": 10, "name": "tests", "conclusion": "success", "steps": [{"name": "raw"}]}],
         },
     }, {
+        "pull": ("pull", {"number": 1, "body_text": "Full text", "body_html": "<p>Full text</p>"}),
+        "branch": ("branch", {"name": "main", "sha": "abc"}),
+        "commit": ("commit", {"sha": "abc", "message": "Initial commit"}),
+        "workflow_run": ("workflow_run", {"id": 7, "head_sha": "abc"}),
+        "check_run": ("check_run", {"id": 8, "name": "review", "head_sha": "abc"}),
         "workflow_job": ("workflow_job", {"id": 10, "name": "tests", "conclusion": "success"}),
     }),
     ("proxmox", {"PROXMOX_TOKEN_ID": "test-id", "PROXMOX_TOKEN_SECRET": "test-secret"},

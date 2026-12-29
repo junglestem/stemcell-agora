@@ -10,8 +10,11 @@ endpoints. The record's site is the identity this call put in the path.
 
 Device statistics are requested for every device the list returns, including a device
 whose state is offline, updating, or absent. A non-success response is a failed
-``device_statistics`` row, and a success response is staged. Account, hotspot, RADIUS,
-settings, and the signed-in account are requested with the other classic reads.
+``device_statistics`` row, and a success response is staged. Integration API lists
+follow ``totalCount`` through the last page. The page size is 200. An empty page
+ends the list. A page that repeats the previous page's ids fails that list.
+Account, hotspot, RADIUS, settings, and the signed-in account are requested
+with the other classic reads.
 Secret-named fields on those payloads are redacted when the fact is written. Three
 routes stay in ``CONTROLLER_EXCLUSIONS`` and are not requested: this controller returns
 400 to a bare ``stat/session`` and ``list/extension``, and 403 to ``/api/stat/admin``
@@ -30,7 +33,6 @@ API_ROOT = "/proxy/network/integration"
 LOGIN_PATH = "/api/login"
 LOGOUT_PATH = "/logout"
 PAGE_LIMIT = 200
-MAX_PAGES = 50
 UUID = r"[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}"
 SITE_REF = r"[A-Za-z0-9_-]{1,64}"
 SITE, DEVICE, CLIENT = "site", "device", "client"
@@ -318,19 +320,27 @@ def _classic_records(http, root, headers, cookies, verify, template, dataset, *,
 
 
 def _pages(http, base, headers, verify, template, **parts):
-    items, offset = [], 0
-    for _ in range(MAX_PAGES):
+    """Read every page ``totalCount`` names.
+
+    An empty page ends the list. A page whose ids repeat the previous page is a
+    stuck walk, and that list fails instead of spinning.
+    """
+    items, offset, previous = [], 0, None
+    while True:
         page = _api_get(http, base, headers, verify, template, params={"offset": offset, "limit": PAGE_LIMIT}, **parts)
         data, total = page.get("data") if isinstance(page, dict) else None, page.get("totalCount") if isinstance(page, dict) else None
         if not isinstance(data, list) or isinstance(total, bool) or not isinstance(total, int) or total < 0:
             raise PollError("invalid_response")
         if any(not isinstance(item, dict) for item in data):
             raise PollError("invalid_response")
+        identities = tuple(item.get("id") for item in data)
+        if data and identities == previous:
+            raise PollError("invalid_response")
+        previous = identities
         items.extend(data)
         offset += len(data)
         if not data or offset >= total:
             return items
-    raise PollError("invalid_response")
 
 
 def _api_get(http, base, headers, verify, template, params=None, **parts):

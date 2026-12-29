@@ -907,6 +907,11 @@ details[open] > summary > .shell-chevron svg { transform: rotate(180deg); }
 .callout-icon svg { width: 22px; height: 22px; }
 .callout-copy { flex: 1 1 14rem; min-width: 0; overflow-wrap: anywhere; }
 .callout-copy strong { color: var(--callout-ink); }
+:root:not([data-theme="dark"]) :is(
+  .callout--warning, .callout--negative, .callout--neutral, .callout--prominent
+) .callout-copy strong {
+  color: oklch(from var(--callout-ink) calc(l * .78) c h);
+}
 .callout-action {
   align-self: center;
   padding: 6px 12px;

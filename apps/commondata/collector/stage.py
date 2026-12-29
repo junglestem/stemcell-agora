@@ -239,19 +239,16 @@ def stage_records(cursor, integration, records, now, *, complete=True, complete_
     return staged
 
 
-# Square and UniFi Home publish every site the credential returned. The configured
-# label is not an intake list. UniFi's integration API site id is not the classic name
-# stored on ``target_scope``.
-_WIDE_INTAKE = frozenset({"square", "unifi_home"})
+# These collectors enumerate the credential's scope. The configured binding can
+# describe one account or site within that scope.
+_WIDE_INTAKE = frozenset({"github", "square", "unifi_home"})
 
 
 def _admits(integration, target_scope, record):
     """Whether this observation is inserted.
 
-    Square and UniFi Home do not consult ``target_scope``. Passing the record's own
-    declaration as the binding keeps the payload check and accepts a site the integration
-    did not list. A Square location row is that location: its id and its declared site
-    are the same identity.
+    Wide-intake collectors use each record's declaration as the binding for the
+    payload identity check. A Square location row's ID must match its declared site.
     """
     attempt = record.dataset == "_attempt"
     if attempt or integration.get("key") not in _WIDE_INTAKE:

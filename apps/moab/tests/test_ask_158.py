@@ -61,7 +61,7 @@ def _assert_provider_reading_order(test, text, *, assisted_ask):
 
 # Each case describes upstream responses and one scalar projection per requested dataset.
 EXPOSURE_CASES = (
-    ("github", {"GITHUB_TOKEN": "test-token"}, {}, {"account": ["junglestem"]}, {
+    ("github", {"GITHUB_TOKEN": "test-token"}, {}, {"account": ["another-owner"]}, {
         "/user/repos": [{"full_name": "junglestem/example"}],
         "/repos/junglestem/example": {"default_branch": "main"},
         "/repos/junglestem/example/pulls": [{"number": 1, "body_text": "Full text", "body_html": "<p>Full text</p>"}],

@@ -144,7 +144,12 @@ class SharedPinTests(TestCase):
 
     def test_unpin_revokes_the_public_link(self):
         path = self._enable()
-        self.assertEqual(self.owner_client.post(reverse("shell:pin_remove", args=[self.pin.pk])).status_code, 200)
+        remove = reverse("shell:pin_remove", args=[self.pin.pk])
+        response = self.owner_client.post(remove)
+        self.assertEqual(response.status_code, 200)
+        restored = self.owner_client.post(remove, {"undo": response.json()["undo"]}, content_type="application/json")
+        self.assertEqual(restored.status_code, 200)
+        self.pin.refresh_from_db()
         self.assertEqual(self.anonymous.get(path).status_code, 404)
         self.assertTrue(access.AuditEntry.objects.filter(action="pinned_view_share.revoke", actor=self.owner).exists())
 

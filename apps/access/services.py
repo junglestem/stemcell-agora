@@ -27,9 +27,11 @@ provisioning of the tenant and its first owner (`bootstrap_tenant`) and the one-
 platform-layer migration retired (`restore_sole_tenant`, issue #32).
 """
 from dataclasses import dataclass, field
+from datetime import timedelta
 
 from django.conf import settings
 from django.db import connections, transaction
+from django.utils import timezone
 from django.utils.text import slugify
 
 from apps.accounts import services as accounts
@@ -267,7 +269,7 @@ def _last_owner_guard(target, node: OrgNode, role_key: str):
 
 # --- grants ---------------------------------------------------------------------------------------------------------------
 @transaction.atomic(using=settings.AGORA_DB_ALIAS)
-def grant_role(actor, target, node: OrgNode, role_key: str) -> Grant:
+def grant_role(actor, target, node: OrgNode, role_key: str, *, _restore_inactive=False) -> Grant:
     """Assign `role_key` at `node` to `target`. The one place a grant is created."""
     _need_active_actor(actor)
     node = tenancy.get_node(node.pk) if node is not None else None
@@ -288,7 +290,7 @@ def grant_role(actor, target, node: OrgNode, role_key: str) -> Grant:
     problem = _placement_problem(node, role)
     if problem:
         raise PolicyDenied(*problem)
-    if not target.is_active:
+    if not target.is_active and not _restore_inactive:
         raise PolicyDenied("inactive_target", "That user is deactivated.")
     if not accounts.has_active_membership(target, node.tenant):
         raise PolicyDenied("not_member", "That person is not a member of this tenant.")
@@ -312,7 +314,7 @@ def grant_role(actor, target, node: OrgNode, role_key: str) -> Grant:
 
 
 @transaction.atomic(using=settings.AGORA_DB_ALIAS)
-def revoke_role(actor, target, node: OrgNode, role_key: str, *, _via_membership_end=False) -> bool:
+def revoke_role(actor, target, node: OrgNode, role_key: str, *, _via_membership_end=False, return_audit=False):
     """Remove `role_key` at `node` from `target`. Authority to revoke is the same ceiling as authority to grant."""
     _need_active_actor(actor)
     node = tenancy.get_node(node.pk)
@@ -322,18 +324,38 @@ def revoke_role(actor, target, node: OrgNode, role_key: str, *, _via_membership_
         raise PolicyDenied("self_change", "You cannot change your own access.")
     if not Authority(actor).can_revoke(node, role_key):
         raise PolicyDenied("ceiling", "You may not remove that role here.")
-    grant = Grant.objects.filter(user=target, node=node, role=role_key).first()
+    grant = Grant.objects.select_for_update().filter(user=target, node=node, role=role_key).first()
     if grant is None:
         return False
     _owner_guard(target, node.tenant)
     _last_owner_guard(target, node, role_key)
     before = {"user": str(target.pk), "node": str(node.pk), "role": role_key}
     grant.delete()
-    record_audit(
+    audit = record_audit(
         "grant.revoke", actor=actor, target=target, tenant=node.tenant, node=node, role=role_key,
         before=before, after=None, detail={"via": "membership.end"} if _via_membership_end else {},
     )
-    return True
+    return audit if return_audit else True
+
+
+@transaction.atomic(using=settings.AGORA_DB_ALIAS)
+def undo_grant_revoke(actor, target, node, role_key, audit_id):
+    if cat.department_role(role_key):
+        code = role_key.split(".")[1]
+        lock_department(node.tenant, code)
+        if _department_grants(target, node, code).exists():
+            raise PolicyDenied("stale_removal", "This department access has already changed.")
+    audit = AuditEntry.objects.filter(
+        tenant=node.tenant, target_user=target, node=node, role=role_key,
+        action__in=("grant.add", "grant.revoke"),
+    ).first()
+    if (
+        audit is None or str(audit.pk) != audit_id or audit.action != "grant.revoke"
+        or audit.actor_id != actor.pk or timezone.now() - audit.at > timedelta(minutes=5)
+        or audit.detail.get("via") == "membership.end"
+    ):
+        raise PolicyDenied("stale_removal", "This access removal can no longer be undone.")
+    return grant_role(actor, target, node, role_key, _restore_inactive=True)
 
 
 # --- membership and users ---------------------------------------------------------------------------------------------------
@@ -366,6 +388,7 @@ def invite_member(actor, tenant: Tenant, email: str, name: str) -> InviteResult:
         except accounts.AccountsError as exc:
             raise PolicyDenied("invalid", str(exc)) from exc
         record_audit("user.create", actor=actor, target=user, tenant=tenant, after={"user": str(user.pk)})
+    tenancy.lock_tenant(tenant.pk)
     prior = accounts.get_membership(user, tenant)
     newly_member = prior is None or not prior.is_active
     if newly_member:
@@ -380,7 +403,7 @@ def invite_member(actor, tenant: Tenant, email: str, name: str) -> InviteResult:
 
 
 @transaction.atomic(using=settings.AGORA_DB_ALIAS)
-def end_membership(actor, tenant: Tenant, user) -> bool:
+def end_membership(actor, tenant: Tenant, user, *, return_audit=False):
     """End a user's membership in the tenant and remove their grants there (so re-adding never resurrects old access).
     The actor must be allowed to revoke every one of those grants; they cannot use this to strip an owner they could not revoke."""
     _need_active_actor(actor)
@@ -392,6 +415,7 @@ def end_membership(actor, tenant: Tenant, user) -> bool:
     auth = Authority(actor)
     if "identity.members.end" not in permissions_anywhere(actor, tenant):
         raise PolicyDenied("no_permission", "You may not remove people from this tenant.")
+    tenancy.lock_tenant(tenant.pk)
     if not accounts.has_active_membership(user, tenant):
         return False
     _owner_guard(user, tenant)
@@ -402,8 +426,37 @@ def end_membership(actor, tenant: Tenant, user) -> bool:
     for g in grants:
         revoke_role(actor, user, g.node, g.role, _via_membership_end=True)
     accounts.end_membership(user, tenant)
-    record_audit("membership.end", actor=actor, target=user, tenant=tenant, before={"active": True}, after={"active": False})
-    return True
+    audit = record_audit(
+        "membership.end", actor=actor, target=user, tenant=tenant,
+        before={"active": True}, after={"active": False},
+        detail={"grants": [{"node": str(g.node_id), "role": g.role} for g in grants]},
+    )
+    return audit if return_audit else True
+
+
+@transaction.atomic(using=settings.AGORA_DB_ALIAS)
+def undo_membership_end(actor, tenant, user, audit_id):
+    _need_active_actor(actor)
+    tenant = tenancy.lock_tenant(tenant.pk)
+    if not tenant.is_active or "identity.members.end" not in permissions_anywhere(actor, tenant):
+        raise PolicyDenied("no_permission", "You may not restore this membership.")
+    audit = AuditEntry.objects.filter(
+        tenant=tenant, target_user=user, action__in=("membership.add", "membership.end", "membership.restore"),
+    ).first()
+    if (
+        audit is None or str(audit.pk) != audit_id or audit.action != "membership.end"
+        or audit.actor_id != actor.pk or timezone.now() - audit.at > timedelta(minutes=5)
+        or accounts.has_active_membership(user, tenant)
+    ):
+        raise PolicyDenied("stale_removal", "This membership removal can no longer be undone.")
+    accounts.add_membership(user, tenant)
+    for grant in audit.detail.get("grants", []):
+        node = tenancy.get_node(grant["node"])
+        if node is None or node.tenant_id != tenant.pk:
+            raise PolicyDenied("unknown_node", "A previous grant can no longer be restored.")
+        grant_role(actor, user, node, grant["role"], _restore_inactive=True)
+    record_audit("membership.restore", actor=actor, target=user, tenant=tenant, after={"active": True})
+
 
 
 def _managing_tenant(actor, user) -> Tenant:

@@ -35,6 +35,26 @@
   <button type="submit" class="primary" id="dashboard-save">{% if editor_data.draft %}Save as new version{% else %}Save{% endif %}</button>
   <p id="dashboard-save-status" role="status"></p>
 </form>
+{% if delete_error %}{% include "core/callout.html" with tone="negative" headline="Delete failed" body=delete_error live="alert" only %}{% endif %}
+{% if deletable_versions %}
+<section aria-labelledby="dashboard-versions">
+  <h2 id="dashboard-versions">Versions</h2>
+  <ul>
+  {% for revision in deletable_versions %}
+    <li>
+      <form method="post" class="inline">
+        {% csrf_token %}
+        <input type="hidden" name="template" value="{{ editor_data.draft.key }}">
+        {{ revision.title }} · Version {{ revision.version }}
+        {% with version=revision.version|stringformat:"s" %}
+          {% include "core/delete_button.html" with object_name=revision.title|add:" version "|add:version kind="template version" submit_name="delete_version" submit_value=revision.version only %}
+        {% endwith %}
+      </form>
+    </li>
+  {% endfor %}
+  </ul>
+</section>
+{% endif %}
 <h2>Preview</h2>
 <p id="dashboard-preview-status" role="status"></p>
 <div id="dashboard-preview" class="board-view"></div>
@@ -45,6 +65,7 @@
     <div id="dashboard-component-form"></div>
   </div>
 </dialog>
+<template id="dashboard-component-remove">{% include "core/remove_button.html" with object_name="component" button_type="button" only %}</template>
 <template id="dashboard-palette-icon">{% include "core/icon.html" with icon="dashboard" only %}</template>
 {{ editor_data|json_script:"dashboard-editor-data" }}
 <script src="{% static 'shell/canvas.js' %}" defer></script>

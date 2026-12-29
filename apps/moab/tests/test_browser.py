@@ -1333,7 +1333,7 @@ class ShellBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
             prior.click()
             expect(policy).not_to_have_value("Current saved policy.")
             expect(trigger).to_contain_text(re.compile(r"^1 ·"))
-            delete = editor.get_by_role("button", name="Delete", exact=True)
+            delete = editor.get_by_role("button", name="Delete Smart Board policy version 1", exact=True)
             expect(delete).to_be_disabled()
             expect(delete).to_have_css("opacity", "0.55")
             self.assertEqual(policy.bounding_box()["x"], textarea_x)
@@ -1363,17 +1363,24 @@ class ShellBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
             expect(policy).to_have_value("Current saved policy.")
             expect(trigger).to_contain_text("2 (current)")
             self.assertEqual(prompts, [])
+            delete = editor.get_by_role("button", name="Delete Smart Board policy version 2", exact=True)
             expect(delete).to_be_enabled()
             delete.click()
-            self.assertEqual(prompts, ["Delete Smart Board policy version 2?"])
+            confirm = account.get_by_role("dialog", name="Delete Smart Board policy version 2?")
+            expect(confirm).to_be_visible()
+            expect(confirm).to_contain_text("This cannot be undone.")
+            confirm.get_by_role("button", name="Cancel", exact=True).click()
+            expect(confirm).to_be_hidden()
             expect(trigger).to_contain_text("2 (current)")
-            account.remove_listener("dialog", dismiss_prompt)
-            account.once("dialog", lambda dialog: dialog.accept())
+            expect(delete).to_be_enabled()
+            self.assertEqual(prompts, [])
             policy.fill("")
             delete.click()
-            expect(editor.get_by_role("status")).to_have_text("Deleted version 2.")
+            expect(confirm).to_be_visible()
+            confirm.get_by_role("button", name="Delete policy version", exact=True).click()
+            expect(editor.get_by_role("status")).to_have_text("Deleted Smart Board policy version 2.")
             expect(trigger).to_contain_text("1 (current)")
-            expect(delete).to_be_disabled()
+            expect(editor.get_by_role("button", name="Delete Smart Board policy version 1", exact=True)).to_be_disabled()
             trigger.click()
             expect(scope.get_by_role("option")).to_have_count(1)
             browser.close()
@@ -1402,46 +1409,6 @@ class ShellBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
         with sync_playwright() as playwright:
             browser = playwright.chromium.launch(executable_path=which("google-chrome"), args=["--no-sandbox"])
             account = browser.new_page(locale="en-US", timezone_id="America/Los_Angeles")
-            def plain_glyph(button):
-                # Rest, hover, keyboard focus, and active. The suite focus ring is a square around these controls (#214).
-                def bare():
-                    expect(button).to_have_css("border-top-width", "0px")
-                    expect(button).to_have_css("background-color", "rgba(0, 0, 0, 0)")
-                    expect(button).to_have_css("box-shadow", "none")
-                    expect(button).to_have_css("outline-style", "none")
-
-                account.mouse.move(2, 2)
-                button.evaluate("el => el.blur()")
-                bare()
-                button.hover()
-                bare()
-                account.mouse.move(2, 2)
-                button.evaluate("el => el.focus({focusVisible: true})")
-                expect(button).to_be_focused()
-                self.assertTrue(button.evaluate("el => el.matches(':focus-visible')"))
-                bare()
-                button.evaluate("""el => {
-                    el.addEventListener("click", event => {
-                        event.preventDefault();
-                        event.stopPropagation();
-                    }, {capture: true, once: true});
-                    // A saved-view × removes on pointerup, before click (selector.js). Cancel that press, then stop the release.
-                    el.addEventListener("pointerup", event => {
-                        event.stopPropagation();
-                        el.dispatchEvent(new PointerEvent("pointercancel", {
-                            bubbles: true, cancelable: true, pointerId: event.pointerId,
-                            pointerType: event.pointerType, isPrimary: event.isPrimary,
-                        }));
-                    }, {capture: true, once: true});
-                }""")
-                box = button.bounding_box()
-                account.mouse.move(box["x"] + box["width"] / 2, box["y"] + box["height"] / 2)
-                account.mouse.down()
-                self.assertTrue(button.evaluate("el => el.matches(':active')"))
-                bare()
-                account.mouse.up()
-                account.mouse.move(2, 2)
-
             errors = []
             account.on("pageerror", lambda error: errors.append(str(error)))
             account.goto(self.live_server_url)
@@ -1886,7 +1853,6 @@ class ShellBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
             account.keyboard.press("Escape")
             expect(scope).not_to_be_visible()
             remove_doc = tags.get_by_role("button", name="Remove private.csv from the selection")
-            plain_glyph(remove_doc)
             remove_doc.click()
             expect(tags.locator('[data-cat="doc"]')).to_have_count(0)
             tags.locator('[data-cat="app"] button').click()
@@ -1923,7 +1889,7 @@ class ShellBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
                 question.fill("Show revenue by region.")
                 question.press("Enter")
                 account.get_by_role("button", name="Pin this view", exact=True).click()
-                expect(account.get_by_role("button", name="Unpin this view", exact=True)).to_be_enabled()
+                expect(account.get_by_role("button", name="Remove pin", exact=True)).to_be_enabled()
                 account.locator("#open-scope").click()
                 scope.locator("#scope-pins summary").click()
                 expect(shelf.get_by_role("button", name="Show revenue by region.", exact=True)).to_be_visible()
@@ -1946,7 +1912,6 @@ class ShellBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
                         pin_removals.append(request.url)
 
                 account.on("request", note_pin_removal)
-                plain_glyph(remove_pin)
                 account.wait_for_timeout(500)
                 self.assertEqual(pin_removals, [])
                 account.remove_listener("request", note_pin_removal)
@@ -1958,17 +1923,24 @@ class ShellBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
 
             account.goto(f"{self.live_server_url}/monitor/analytics/")
             account.locator("#open-scope").click()
-            if scope.locator("#scope-documents").get_attribute("open") is None:
-                scope.locator("#scope-documents summary").click()
+            documents_section = scope.locator("#scope-documents")
+            if not documents_section.evaluate("(section) => section.open"):
+                documents_section.locator("summary").click()
+            remove = documents_section.get_by_role("button", name="Delete document: private.csv", exact=True)
+            remove.click(timeout=5000)
+            dialog = account.get_by_role("dialog", name="Delete private.csv?")
+            expect(dialog).to_contain_text("This cannot be undone.")
+            dialog.get_by_role("button", name="Cancel", exact=True).click()
+            expect(remove).to_be_visible()
+            remove.click()
             with account.expect_response(lambda response: response.url.endswith("/remove")) as removal:
-                remove = scope.get_by_role("button", name="Delete private.csv", exact=True)
                 expect(remove).to_have_class("abos-delete abos-delete-small")
-                expect(remove).to_have_attribute("title", "Delete private.csv")
+                expect(remove).to_have_attribute("title", "Delete document: private.csv")
                 remove_box = remove.bounding_box()
                 self.assertEqual((round(remove_box["width"]), round(remove_box["height"])), (44, 44))
                 glyph_box = remove.locator("svg").bounding_box()
                 self.assertEqual((round(glyph_box["width"]), round(glyph_box["height"])), (12, 12))
-                remove.click()
+                dialog.get_by_role("button", name="Delete document", exact=True).click()
             self.assertEqual(removal.value.status, 200)
             expect(scope.get_by_text("private.csv")).to_have_count(0)
 
@@ -2434,7 +2406,6 @@ class ShellBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
             filter_menu = account.locator(".abos-dropdown-menu[data-variant='filter']:not([hidden])")
             expect(filter_menu.locator(".abos-dropdown-title")).to_have_text("Status")
             close = filter_menu.locator(".abos-dropdown-close")
-            expect(close).to_have_text("Close")
             close_style = styles(close)
             self.assertEqual(close_style["borderTopWidth"], "0px")
             self.assertEqual(close_style["background"], "rgba(0, 0, 0, 0)")
@@ -3045,6 +3016,12 @@ class DismissGlyphContractTests(SimpleTestCase):
         self.assertNotIn(".doc-x", css)
         self.assertNotIn(".doc-x", form)
         self.assertNotIn("button.intake-delete", form)
+        self.assertIn(":is(.abos-delete, .abos-remove).view-x", css)
+        view_hit = css.split(":is(.abos-delete, .abos-remove).view-x {", 1)[1].split("}", 1)[0]
+        self.assertIn("width: 16px", view_hit)
+        self.assertIn("height: 16px", view_hit)
+        self.assertIn("min-width: 16px", view_hit)
+        self.assertIn("min-height: 16px", view_hit)
         block = css.split(".view-x:is(:hover, :focus-visible, :active) {", 1)[1].split("}", 1)[0]
         self.assertIn("border:0", block)
         self.assertIn("outline:none", block)
@@ -3054,12 +3031,46 @@ class DismissGlyphContractTests(SimpleTestCase):
         hover = shared.split(".abos-delete:is(:hover, :focus-visible, :active),", 1)[1].split("}", 1)[0]
         self.assertIn("color: var(--muted)", control)
         self.assertIn("background: var(--bubble)", hover)
+        self.assertIn(".abos-remove:is(:hover, :focus-visible, :active),", hover)
         self.assertNotIn("--danger", control)
         self.assertNotIn("--danger", hover)
         self.assertIn(".view-x svg { width: 10px; height: 10px; }", css)
         self.assertIn(".abos-delete svg { width: 16px; height: 16px; }", shared)
+        self.assertIn(".abos-remove svg { width: 16px; height: 16px; }", shared)
         self.assertIn(".abos-delete.abos-delete-small svg { width: 12px; height: 12px; }", shared)
+        self.assertIn(".abos-action-small svg { width: 12px; height: 12px; }", shared)
+        self.assertIn(":is(.abos-delete, .abos-remove):focus-visible { outline: 2px solid currentColor; outline-offset: 2px; }", shared)
         self.assertIn("width: 44px;\n  height: 44px;", css)
         self.assertIn(".intake-page .company-logo-preview .abos-delete", form)
+        self.assertIn(".intake-documents .abos-delete", form)
         self.assertIn(".intake-admin-list .intake-delete-cell .abos-delete", form)
         self.assertIn("width: 44px;", form)
+
+    def test_shared_action_glyphs_are_neutral_and_have_two_sizes(self):
+        from pathlib import Path
+
+        from django.conf import settings
+
+        shared = Path(settings.BASE_DIR, "apps/core/static/core/shell.css").read_text()
+        states = shared.split(".abos-delete:is(:hover, :focus-visible, :active),", 1)[1].split("}", 1)[0]
+        self.assertIn(".abos-remove:is(:hover, :focus-visible, :active),", states)
+        self.assertIn("color: var(--muted)", states)
+        self.assertIn("background: var(--bubble)", states)
+        self.assertNotIn("--danger", states)
+        self.assertIn("svg { width: 16px; height: 16px; }", shared)
+        self.assertIn(".abos-action-small svg { width: 12px; height: 12px; }", shared)
+
+    def test_document_tiles_keep_the_shared_hit_area(self):
+        from pathlib import Path
+
+        from django.conf import settings
+
+        for path, selector in (
+            ("apps/moab/static/shell/shell.css", ".doc-grid:not(.document-list) .src.doc > .abos-delete"),
+            ("apps/intake/static/intake/form.css", ".intake-documents .abos-delete"),
+        ):
+            css = Path(settings.BASE_DIR, path).read_text()
+            hit = css.split(selector, 1)[1].split("}", 1)[0]
+            self.assertIn("width: 44px", hit)
+            self.assertIn("height: 44px", hit)
+            self.assertNotIn(".doc-x svg", css)

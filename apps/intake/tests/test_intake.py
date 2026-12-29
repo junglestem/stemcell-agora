@@ -501,6 +501,13 @@ class IntakeHttpTests(TestCase):
         removed = self.hx(record, "remove", self.snapshot(record, kind="question", id=str(question.id)), "intake-questions")
         self.assertNotContains(removed, "Question removed.")
         self.assertFalse(Question.objects.filter(pk=question.id).exists())
+        self.assertContains(removed, "Removed question.")
+        undo = self.client.session["intake_removal"]["key"]
+        restored = self.hx(record, "remove", self.snapshot(record, undo=undo), "intake-questions")
+        self.assertEqual(restored.status_code, 200)
+        question.refresh_from_db()
+        self.assertEqual(question.prompt, "Who bought books?")
+        self.assertEqual(question.desired_response, "A short list\nof names.")
 
         dept = self.hx(record, "add", self.snapshot(record, kind="department", department_name="Warehouse"), "intake-departments")
         self.assertNotContains(dept, "Department added.")
@@ -1026,10 +1033,13 @@ class IntakeHttpTests(TestCase):
             '//tbody/tr/td[last()]/button[@class="abos-delete"]'
         )
         self.assertEqual(delete_button.get("hx-post"), f"/console/client-intakes/{record.id}/delete/")
-        self.assertEqual(delete_button.get("hx-confirm"), "Permanently delete the intake for Partial Co and all its data?")
+        self.assertEqual(delete_button.get("data-delete-consequence"), "Permanently delete the intake for Partial Co and all its data?")
         self.assertEqual(delete_button.get("aria-label"), "Delete Partial Co")
         self.assertEqual(delete_button.get("title"), "Delete Partial Co")
         self.assertIn("M3 6h18", html.tostring(delete_button).decode())
+        self.assertEqual(delete_button.get("data-delete-name"), "intake for Partial Co")
+        self.assertEqual(delete_button.get("data-delete-kind"), "intake")
+        self.assertInHTML(render_to_string("core/icon.html", {"icon": "trash"}), html.tostring(delete_button).decode())
         exported = self.owner.get(f"/console/client-intakes/{record.id}/export/")
         self.assertEqual(exported.status_code, 200)
         self.assertEqual(exported.json()["organization_name"], "Partial Co")
@@ -1906,7 +1916,8 @@ class IntakeHttpTests(TestCase):
         owner.force_login(self.world.olive)
         response = owner.get(detail)
         self.assertContains(response, f'action="{delete_url}"')
-        self.assertContains(response, 'class="abos-delete abos-delete-small"')
+        self.assertContains(response, 'class="abos-delete"')
+        self.assertNotContains(response, 'abos-delete-small')
         self.assertContains(response, 'aria-label="Delete runbook.txt"')
         self.assertContains(response, 'title="Delete runbook.txt"')
         self.assertEqual(self.client.post(delete_url, {"return_to_admin": "1"}).status_code, 404)
@@ -2053,10 +2064,11 @@ class IntakeDeleteBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
 
                 page.goto(self.live_server_url + f"/console/client-intakes/{open_record.id}/")
                 admin = page.get_by_role("button", name="Delete runbook.txt", exact=True)
-                expect(admin).to_have_class("abos-delete abos-delete-small")
+                expect(admin).to_have_class("abos-delete")
+                expect(admin).not_to_have_class("abos-delete-small")
                 expect(admin).to_have_attribute("title", "Delete runbook.txt")
-                self.assertEqual(box_size(admin), (44, 44))
-                self.assertEqual(box_size(admin.locator("svg")), (12, 12))
+                self.assertEqual(box_size(admin), (28, 28))
+                self.assertEqual(box_size(admin.locator("svg")), (16, 16))
 
                 page.goto(self.live_server_url + "/console/client-intakes/?tab=archived")
                 remove = page.get_by_role("button", name="Delete Partial Co", exact=True)
@@ -2065,8 +2077,10 @@ class IntakeDeleteBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
                     "title", "Delete Partial Co",
                 )
                 expect(remove).to_have_attribute(
-                    "hx-confirm", "Permanently delete the intake for Partial Co and all its data?",
+                    "data-delete-consequence", "Permanently delete the intake for Partial Co and all its data?",
                 )
+                expect(remove).to_have_attribute("data-delete-name", "intake for Partial Co")
+                expect(remove).to_have_attribute("data-delete-kind", "intake")
 
                 def paint(token, prop):
                     return remove.evaluate("""(button, spec) => {
@@ -2113,6 +2127,9 @@ class IntakeDeleteBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
                 if evidence:
                     page.screenshot(path=str(Path(evidence) / "intake-delete-focus.png"))
                 remove.click()
+                confirm = page.get_by_role("dialog", name="Delete intake for Partial Co?")
+                expect(confirm).to_contain_text("Permanently delete the intake for Partial Co and all its data?")
+                confirm.get_by_role("button", name="Delete intake", exact=True).click()
                 expect(page.get_by_role("button", name="Delete Partial Co")).to_have_count(0)
                 expect(page.get_by_text("Partial Co")).to_have_count(0)
                 if evidence:
@@ -2120,7 +2137,7 @@ class IntakeDeleteBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
             finally:
                 browser.close()
 
-        self.assertEqual(prompts, ["Permanently delete the intake for Partial Co and all its data?"])
+        self.assertEqual(prompts, [])
         self.assertFalse(ClientRecord.objects.filter(pk=record.pk).exists())
 
 

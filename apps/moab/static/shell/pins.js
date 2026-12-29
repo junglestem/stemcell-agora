@@ -54,8 +54,15 @@
     try { result = await send(`${pinsUrl}/${id}/remove`); } catch (e) { /* offline */ }
     if (!result || !result.ok) { say((result && result.data.error) || "Could not remove that pin.", "bad"); return false; }
     render(result.data.pins || []);
-    for (const control of controls) if (String(control.id) === String(id)) control.set(null);
-    say("Pin removed.", "ok");
+    const affected = [...controls].filter((control) => String(control.id) === String(id));
+    for (const control of affected) control.set(null);
+    const scope = document.getElementById("pinned-views")?.closest("dialog[open]");
+    window.abosUndo(`Removed ${result.data.title} from Pinned Views.`, async () => {
+      const restored = await send(`${pinsUrl}/${id}/remove`, { undo: result.data.undo });
+      if (!restored.ok) throw new Error("Could not restore the pin");
+      render(restored.data.pins || []);
+      for (const control of affected) control.set(id);
+    }, scope || document.body);
     return true;
   }
 
@@ -88,10 +95,19 @@
     function draw() {
       const pinned = state.id != null;
       control.setAttribute("aria-pressed", String(pinned));
-      control.textContent = "";
-      control.append(icon("", PIN_PATH), el("span", "", pinned ? "Pinned" : canPin ? "Pin" : "Unpinned"));
-      control.setAttribute("title", pinned ? "Unpin this view" : canPin ? "Pin this view: reopen it in one move, live, under your own scope" : "Ask the question again to pin it");
-      control.setAttribute("aria-label", pinned ? "Unpin this view" : "Pin this view");
+      control.replaceChildren();
+      if (pinned) {
+        const remove = document.getElementById("pin-remove-control").content.firstElementChild;
+        control.className = remove.className;
+        control.append(remove.firstElementChild.cloneNode(true));
+        control.title = remove.title;
+        control.setAttribute("aria-label", remove.getAttribute("aria-label"));
+      } else {
+        control.className = "pin-control";
+        control.append(icon("", PIN_PATH), el("span", "", canPin ? "Pin" : "Pin unavailable"));
+        control.title = canPin ? "Pin this view: reopen it in one move, live, under your own scope" : "Ask the question again to pin it";
+        control.setAttribute("aria-label", "Pin this view");
+      }
       control.disabled = state.busy || (!pinned && !canPin);
     }
     const handle = { get id() { return state.id; }, set(id) { state.id = id; draw(); } };

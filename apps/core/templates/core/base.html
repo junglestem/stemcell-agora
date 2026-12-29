@@ -1,4 +1,4 @@
-{% load static %}<!doctype html>
+{% load static core_tags %}<!doctype html>
 <html lang="en" data-palette="{{ tenant_palette|default:'junglestem' }}"{% if tenant_logo_palette %} data-logo-palette="1"{% endif %}{% if logo_theme_label %} data-logo-theme="1"{% endif %}{% if theme_locked_default %} data-theme-lock="default"{% endif %}>
 <head>
   <meta charset="utf-8">
@@ -16,10 +16,13 @@
   {% if logo_theme_css %}<style id="logo-theme">{{ logo_theme_css|safe }}</style>{% endif %}
   <script src="{% static 'core/vendor/htmx.min.js' %}" defer></script>
   <script src="{% static 'core/live-refresh.js' %}" defer></script>
+  <script src="{% static 'core/actions.js' %}" defer></script>
   <script src="{% static 'core/local-time.js' %}" defer></script>
   {% if chrome_user %}<script src="{% static 'core/section-navigation.js' %}" defer></script>{% endif %}
 </head>
 <body class="{% block bodyclass %}{% endblock %}" hx-headers='{"X-CSRFToken": "{{ csrf_token }}"}'>
+  {# Ahead of page tables so a read-only console's content stays free of forms. The dialog is top-layer. #}
+  {% include "core/delete_dialog.html" only %}
   {% block frame %}
   <div class="app-frame{% if chrome_user %} app-signed-in{% endif %}">
     {% if chrome_user %}{% include "core/sidebar.html" %}{% endif %}
@@ -36,5 +39,7 @@
   </div>
   {% endblock %}
   {% if chrome_user %}<script src="{% static 'core/dropdown.js' %}" defer></script><script src="{% static 'core/shell.js' %}" defer></script>{% endif %}
+  {% take_removal_undo as undo_action %}
+  {% include "core/undo_toast.html" %}
 </body>
 </html>

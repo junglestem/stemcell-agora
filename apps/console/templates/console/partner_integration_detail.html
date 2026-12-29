@@ -117,7 +117,7 @@
             {% csrf_token %}
             <input type="hidden" name="action" value="remove_site">
             <input type="hidden" name="slug" value="{{ site.slug }}">
-            {% include "core/delete_button.html" with object_name=site.name verb="Remove" only %}
+            {% include "core/remove_button.html" with object_name=site.name only %}
           </form>
         </td>
       </tr>
@@ -139,7 +139,7 @@
           {% csrf_token %}
           <input type="hidden" name="action" value="remove_site">
           <input type="hidden" name="slug" value="{{ site.slug }}">
-          {% include "core/delete_button.html" with object_name=site.name verb="Remove" submit_name="return_to" submit_value="integration_list" only %}
+          {% include "core/remove_button.html" with object_name=site.name submit_name="return_to" submit_value="integration_list" only %}
         </form>
       </li>
       {% empty %}

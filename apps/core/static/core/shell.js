@@ -304,6 +304,11 @@
         else noteOn(form, "The change was not saved.");
         return;
       }
+      const undo = posted.page.querySelector("form.abos-undo-toast");
+      if (undo) {
+        document.querySelector("body > form.abos-undo-toast")?.remove();
+        document.body.append(undo);
+      }
       const section = posted.page.getElementById(sectionId);
       const closeAfter = posted.page.getElementById(resultsId) !== null && section === null;
       if (section && sameOpenEdit(session)) mount(section);

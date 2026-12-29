@@ -17,7 +17,7 @@
         {% if row.removable %}
         <form method="post" class="inline">{% csrf_token %}
           <input type="hidden" name="model" value="{{ row.id }}">
-          <button type="submit" name="action" value="remove" aria-label="Remove {{ row.label }}">Remove</button>
+          {% include "core/remove_button.html" with object_name=row.label submit_name="action" submit_value="remove" only %}
         </form>
         {% endif %}
       </td>

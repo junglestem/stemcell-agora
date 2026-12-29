@@ -1,0 +1,5 @@
+{# Quiet E8b cross for removing an association. Standard is the default glyph size. #}
+<button type="{{ button_type|default:'submit' }}" class="abos-remove{% if small %} abos-action-small{% endif %}{% if extra_class %} {{ extra_class }}{% endif %}"
+        aria-label="Remove {% if label_prefix %}{{ label_prefix }} {% endif %}{{ object_name }}" title="Remove {% if label_prefix %}{{ label_prefix }} {% endif %}{{ object_name }}"{% if submit_name %} name="{{ submit_name }}" value="{{ submit_value }}"{% endif %}>
+  {% include "core/icon.html" with icon="remove" only %}
+</button>

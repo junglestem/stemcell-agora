@@ -454,6 +454,14 @@ def retire_profile(user, template_key: str) -> None:
     _audit(user, "dashboard_template.delete", rows[0])
 
 
+def deletable_versions(user, template_key):
+    _require_author(user)
+    rows = list(_versions(template_key))
+    if any(_profile_row(row) for row in rows):
+        return []
+    return [row for row in rows if row.version > 1]
+
+
 def remove_version(user, template_key: str, version: int) -> Pin:
     """Drop one revision. Version 1 stays, the same rule as the original Smart Board policy."""
     _require_author(user)

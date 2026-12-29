@@ -1,0 +1,8 @@
+{% if undo_action %}
+<form method="post" action="{{ undo_action.url }}" class="abos-undo-toast">
+  {% csrf_token %}
+  {% for key, value in undo_action.fields.items %}<input type="hidden" name="{{ key }}" value="{{ value }}">{% endfor %}
+  <span role="status">{{ undo_action.statement }}</span>
+  <button type="submit">Undo</button>
+</form>
+{% endif %}

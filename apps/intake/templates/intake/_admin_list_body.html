@@ -35,7 +35,7 @@
           {% if row.archived %}
           <td class="intake-delete-cell">
             {% url 'intake:admin_delete' row.id as intake_delete_url %}
-            {% include "core/delete_button.html" with object_name=row.name button_type="button" hx_post=intake_delete_url confirm_lead="Permanently delete the intake for " confirm_tail=" and all its data?" hx_disabled="this" only %}
+            {% include "core/delete_button.html" with object_name=row.name dialog_name="intake for "|add:row.name kind="intake" consequence="Permanently delete the intake for "|add:row.name|add:" and all its data?" button_type="button" hx_post=intake_delete_url hx_disabled="this" only %}
           </td>
           {% endif %}
         </tr>

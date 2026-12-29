@@ -21,7 +21,7 @@ from apps.commondata.collector.pollers.analytics import parse_service_account
 from apps.commondata.collector.pollers.qbo_auth import expires_at, validate
 from apps.commondata.collector.pollers.quickbooks import HOSTS, REALM
 from apps.commondata.collector.scope import scope_values
-from apps.commondata.collector.website_sites import SiteError, add_site, remove_site, rows_from_document
+from apps.commondata.collector.website_sites import SiteError, add_site, remove_site, restore_site, rows_from_document
 from apps.commondata.integration_labels import connection_label
 from apps.commondata.management.commands.seed_collector_config import (
     INTEGRATIONS, SCOPE_SETTINGS, bind_scope, settings_document,
@@ -222,9 +222,8 @@ def change_partner(*, actor, node, key, action, data):
             raise PartnerError("Integration is unavailable.")
         enabled, declared, current, scope, assigned, cadence_mode = row
         current, scope = _document(current), _document(scope)
-        if action in {"add_site", "remove_site"}:
-            _store_sites(cursor, key, action, data, current)
-            return
+        if action in {"add_site", "remove_site", "restore_site"}:
+            return _store_sites(cursor, key, action, data, current)
         if action == "disable":
             cursor.execute("UPDATE public.collector_integration SET enabled = false WHERE integration_key = %s", (key,))
             return
@@ -329,16 +328,23 @@ def _store_sites(cursor, key, action, data, current):
         raise PartnerError("That integration does not keep a watched list.")
     try:
         rows = rows_from_document(current)
+        removed = None
         if action == "add_site":
             rows = add_site(rows, name=data.get("name"), host=data.get("host"), url=data.get("url"))
+        elif action == "restore_site":
+            rows = restore_site(rows, data["site"], data["position"])
         else:
-            rows = remove_site(rows, data.get("slug"))
+            kept = remove_site(rows, data.get("slug"))
+            position, site = next((index, row) for index, row in enumerate(rows) if row["slug"] == data.get("slug"))
+            removed = {"position": position, "site": site}
+            rows = kept
     except SiteError as exc:
         raise PartnerError(str(exc)) from exc
     cursor.execute(
         "UPDATE public.collector_integration SET settings = %s WHERE integration_key = %s",
         (Jsonb({**current, "sites": rows}), key),
     )
+    return removed
 
 
 def system_beat():

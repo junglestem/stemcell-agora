@@ -41,12 +41,10 @@
     marks.className = "view-marks";
     node.append(choice, marks, label);
     if (author && item.removable !== false) {
-      const remove = document.createElement("button");
-      remove.type = "button";
-      remove.className = "view-x";
-      remove.title = "Delete template";
-      remove.setAttribute("aria-label", "Delete template: " + item.title);
-      remove.append(document.getElementById("dashboard-template-delete-icon").content.cloneNode(true));
+      const remove = document.getElementById("template-delete-control").content.firstElementChild.cloneNode(true);
+      remove.dataset.deleteName = item.title;
+      remove.title = `Delete ${item.title}`;
+      remove.setAttribute("aria-label", remove.title);
       node.append(remove);
     }
     return node;
@@ -130,7 +128,6 @@
   }
 
   async function remove(id) {
-    if (!window.confirm("Delete this template?")) return;
     let result = null;
     try { result = await send(`${form.dataset.templates}/${id}/delete`, {}); } catch (e) { /* offline */ }
     if (!result || !result.ok) { say((result && result.data.error) || "Could not delete that template.", "bad"); return; }

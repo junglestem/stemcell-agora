@@ -2,13 +2,13 @@
 {% block title %}{% if delete %}Delete gateway{% else %}Edit gateway{% endif %} · Canopy{% endblock %}
 {% block content %}
 <section id="registry-detail" class="registry-editor">
-  <h1>{% if delete %}Delete gateway{% else %}Edit gateway{% endif %}</h1>
+  <h1>{% if delete %}Delete {{ gateway.name|default:gateway.identifier }}?{% else %}Edit gateway{% endif %}</h1>
   {% if error %}{% include "core/callout.html" with tone="negative" headline="Error" body=error live="alert" only %}{% endif %}
   {# shell.js posts form.action after this fragment moves into the list document. Canopy names the same URL with hx-post; this submit is not an HTMX swap. #}
   <form method="post" action="{% if delete %}{% url 'observe_gateway_delete' gateway.pk %}{% else %}{% url 'observe_gateway_edit' gateway.pk %}{% endif %}">
     {% csrf_token %}
     {% if delete %}
-      <p>Delete {{ gateway.name|default:gateway.identifier }}?</p>
+      <p>This deletes {{ gateway.name|default:gateway.identifier }} and its gateway data. This cannot be undone.</p>
       <button type="submit">Delete gateway</button>
     {% else %}
       <label>Name <input name="name" value="{{ fields.name }}" maxlength="255"></label>

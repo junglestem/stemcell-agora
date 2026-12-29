@@ -676,6 +676,16 @@ class PeopleAndGrantsTests(ConsoleBase):
         response = self.olive_c.post(f"/organizations/users/{self.wes.pk}/grants/revoke/", {"node": str(w.north.pk), "role": "agora.right_view"}, **HX)
         self.assertNotIn("<html", response.content.decode())
         self.assertEqual([(g.node_id, g.role) for g in access.grants_of_user(w.olive, self.wes, w.acme)], [(w.south.pk, "agora.right_view")])
+        self.assertContains(response, "Removed access for")
+        audit_id = re.search(r'name="undo" value="(\d+)"', response.content.decode()).group(1)
+        restored = self.olive_c.post(f"/organizations/users/{self.wes.pk}/grants/add/", {
+            "node": str(w.north.pk), "role": "agora.right_view", "undo": audit_id,
+        }, **HX)
+        self.assertEqual(restored.status_code, 200)
+        self.assertEqual(
+            {g.node_id for g in access.grants_of_user(w.olive, self.wes, w.acme)}, {w.north.pk, w.south.pk},
+        )
+
 
     def test_posting_a_node_from_another_tenant_does_nothing(self):
         w = self.w
@@ -713,8 +723,14 @@ class PeopleAndGrantsTests(ConsoleBase):
 
     def test_removing_a_member_works_and_a_forbidden_one_explains_itself(self):
         w = self.w
+        access.grant_role(w.olive, self.wes, w.north, "agora.right_view")
         self.assertEqual(self.olive_c.post(f"/organizations/users/{self.wes.pk}/remove/").status_code, 302)
         self.assertFalse(accounts.has_active_membership(self.wes, w.acme))
+        undo = self.olive_c.session["removal_undo"]["fields"]["undo"]
+        response = self.olive_c.post(f"/organizations/users/{self.wes.pk}/remove/", {"undo": undo})
+        self.assertEqual(response.status_code, 302)
+        self.assertTrue(accounts.has_active_membership(self.wes, w.acme))
+        self.assertEqual({g.role for g in access.grants_of_user(w.olive, self.wes, w.acme)}, {"agora.right_view"})
         co = member(w.olive, w.acme, "co@acme.example", (w.acme_root, "agora.tenant_admin"))  # a peer administrator: not theirs to remove
         adam = member(w.olive, w.acme, "adam@acme.example", (w.acme_root, "agora.tenant_admin"))
         refused = signed_in(adam.email).post(f"/organizations/users/{co.pk}/remove/")

@@ -1,7 +1,8 @@
 """Owner-only form editor for the existing dashboard template store."""
 from django.core.exceptions import PermissionDenied
 from django.http import Http404, JsonResponse
-from django.shortcuts import render
+from django.shortcuts import redirect, render
+from django.urls import reverse
 from django.views.decorators.cache import never_cache
 from django.views.decorators.http import require_http_methods
 
@@ -48,14 +49,27 @@ def editor(request):
     if not templates.author(request.user):
         raise PermissionDenied
     scope = scope_for(request.user)
+    error, status = "", 200
+    key = request.GET.get("template")
     if request.method == "POST":
-        try:
-            return _submit(request, scope)
-        except templates.TemplateError as exc:
-            return template_views._error(exc)
+        version = request.POST.get("delete_version")
+        if version:
+            key = request.POST.get("template", "")
+            if not version.isascii() or not version.isdecimal() or len(version) > 9:
+                raise Http404
+            try:
+                templates.remove_version(request.user, key, int(version))
+            except templates.TemplateError as exc:
+                error, status = exc.message, exc.status
+            else:
+                return redirect(reverse("shell:dashboard_editor", query={"template": key}))
+        else:
+            try:
+                return _submit(request, scope)
+            except templates.TemplateError as exc:
+                return template_views._error(exc)
 
     library = templates.library(request.user)
-    key = request.GET.get("template")
     sources = integrations.catalog(scope, dynamic=True)
     draft = None
     if key:
@@ -75,14 +89,15 @@ def editor(request):
                 draft["tree"] = None
 
     return render(request, "shell/dashboard_editor.html", {
-        "library": library, "nodes": templates.audience_choices(request.user),
+        "library": library, "nodes": templates.audience_choices(request.user), "delete_error": error,
+        "deletable_versions": templates.deletable_versions(request.user, key) if key else [],
         "editor_data": {
             "draft": draft,
             "components": {item["name"]: item["props"] for item in load()["components"] if item.get("layer") == "board"},
             "sources": [{"key": item.key, "label": item.display_name,
                          "datasets": item.schema.describe()["entities"]} for item in sources],
         },
-    })
+    }, status=status)
 
 
 def _graduate(source, spec, sources, scope):

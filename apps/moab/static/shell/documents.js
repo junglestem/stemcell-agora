@@ -102,7 +102,7 @@
     adopt(result.data);
     if (window.MoabPins && window.MoabPins.sync) window.MoabPins.sync(result.data.pins || []);
     const views = result.data.views_removed || 0;
-    say(`Deleted ${name || "the document"}: the file and its data are gone.${views ? ` ${views} saved view${views === 1 ? "" : "s"} of it ${views === 1 ? "was" : "were"} removed with it.` : ""}`, "ok");
+    say(`Deleted ${name || "the document"}: the file and its data are gone.${views ? ` ${views} saved view${views === 1 ? "" : "s"} of it ${views === 1 ? "was" : "were"} deleted with it.` : ""}`, "ok");
     return true;
   }
 

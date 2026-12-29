@@ -62,6 +62,14 @@ def remove_site(rows, slug):
     return kept
 
 
+def restore_site(rows, site, position):
+    if any(row["host"] == site["host"] or row["slug"] == site["slug"] for row in rows):
+        raise SiteError("That host is already watched.")
+    if len(rows) >= MAX_SITES:
+        raise SiteError("The watched list is full.")
+    return [*rows[:position], site, *rows[position:]]
+
+
 def _rows(raw):
     if not isinstance(raw, list):
         raise SiteError("Watched sites are not a list.")

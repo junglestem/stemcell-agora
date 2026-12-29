@@ -130,6 +130,7 @@ class LogoThemeTests(TestCase):
         self.assertContains(lone, 'aria-label="Delete dark-mode logo"')
         self.assertContains(lone, 'title="Delete dark-mode logo"')
         self.assertNotContains(lone, ">Remove</button>")
+        self.assertContains(lone, 'data-delete-kind="logo"')
         self.assertContains(lone, 'alt="Acme dark-mode logo"')
         self.assertContains(lone, 'hx-swap-oob="delete:.shell-tenant-logo"')
         self.assertContains(lone, 'hx-swap-oob="beforeend:.shell-sidebar-footer"')
@@ -789,6 +790,7 @@ class LogoThemeBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
                 page.evaluate("() => { window.__logoSlot = 1 }")
                 for mode in ("light", "dark"):
                     page.get_by_role("button", name=f"Delete {mode}-mode logo").click()
+                    page.get_by_role("dialog").get_by_role("button", name="Delete logo", exact=True).click()
                     expect(page.locator(f"#logo-slot-{mode} .company-logo-preview")).to_have_count(0)
                     if mode == "light":
                         expect(logo).to_have_count(1)
@@ -873,6 +875,7 @@ class LogoThemeBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
                 self.assertEqual(page.evaluate("() => window.__logoSlot"), 1)
 
                 page.get_by_role("button", name="Delete light-mode logo").click()
+                page.get_by_role("dialog").get_by_role("button", name="Delete logo", exact=True).click()
                 expect(page.locator("#logo-slot-light .company-logo-preview")).to_have_count(0)
                 expect(page.locator("#tenant-theme")).to_have_value("junglestem")
                 expect(page.locator("#tenant-theme-form .abos-dropdown-value")).to_have_text("jungleSTEM")
@@ -941,6 +944,7 @@ class LogoThemeBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
                 page.keyboard.press("Escape")
 
                 page.get_by_role("button", name="Delete light-mode logo").click()
+                page.get_by_role("dialog").get_by_role("button", name="Delete logo", exact=True).click()
                 expect(page.locator("#logo-slot-light .company-logo-preview")).to_have_count(0)
                 expect(page.locator('#tenant-theme option[value="logo"]')).to_have_count(0)
                 expect(theme).to_have_value("elevation")
@@ -1021,6 +1025,7 @@ class LogoThemeBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
                 })
                 self.assertEqual(wait_held(page, 2), 2)
                 page.get_by_role("button", name="Delete dark-mode logo").click()
+                page.get_by_role("dialog").get_by_role("button", name="Delete logo", exact=True).click()
                 expect(pending).to_have_text("Dark-mode logo is waiting to be removed.")
                 self.assertFalse(any(url.rstrip("/").endswith("/logo/dark/remove") for url in posts))
                 release(state["held"][1])

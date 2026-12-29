@@ -44,19 +44,17 @@
         text.className = "ctx-label";
         li.append(text);
         if (!isBaseline) {
-          const x = document.createElement("button");
-          x.type = "button";
-          x.className = "shell-dismiss ctx-x";
-          const glyph = document.createElement("span");
-          glyph.textContent = "×";
-          x.append(glyph);
+          const x = document.getElementById("context-remove-control").content.firstElementChild.cloneNode(true);
           li.append(x);
         }
       }
       li.dataset.cat = isBaseline ? "suite" : categoryOf(item);
       li.setAttribute("title", name);
       li.firstChild.textContent = name;
-      if (!isBaseline) li.lastChild.setAttribute("aria-label", "Remove " + name + " from the selection");
+      if (!isBaseline) {
+        li.lastChild.title = "Remove " + name + " from the selection";
+        li.lastChild.setAttribute("aria-label", li.lastChild.title);
+      }
       if (stack.children[at] !== li) stack.insertBefore(li, stack.children[at] || null);
     });
     stack.hidden = picked.length === 0;
@@ -67,7 +65,21 @@
     if (!x || !li) return;
     const item = sources().find((source) => source.dataset.key === li.dataset.key);
     const at = Array.from(stack.children).indexOf(li);
-    if (item) { item.setAttribute("aria-pressed", "false"); save(); }
+    if (item) {
+      const key = li.dataset.key;
+      const name = item.querySelector(".src-label").textContent;
+      item.setAttribute("aria-pressed", "false");
+      save();
+      window.abosUndo(`Removed ${name} from the selection.`, () => {
+        const available = sources().find((source) => source.dataset.key === key && ready(source));
+        const cap = window.MoabSelection.cap();
+        if (!available || (!on(available) && cap && sources().filter((source) => ready(source) && on(source)).length >= cap)) {
+          throw new Error("The selection cannot be restored");
+        }
+        available.setAttribute("aria-pressed", "true");
+        save();
+      });
+    }
     const next = stack.children[Math.min(at, stack.children.length - 1)], where = next?.querySelector(".ctx-x") || document.getElementById("question");
     if (where && where.focus) where.focus();  // the keyboard stays in the stack, or goes back to the question box when it is empty
   });
@@ -569,7 +581,10 @@
           badge.remove();
         }
         const remove = view.querySelector(".view-x");
-        if (remove) remove.setAttribute("aria-label", "Remove saved view: " + pin.title);
+        if (remove) {
+          remove.title = "Remove saved view: " + pin.title;
+          remove.setAttribute("aria-label", remove.title);
+        }
       }
       for (const view of existing.values()) view.remove();
       emptyNote.hidden = shelf.length > 0;

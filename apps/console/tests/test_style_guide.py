@@ -2,6 +2,7 @@ from unittest.mock import patch
 
 from django.test import TestCase
 from django.urls import reverse
+from lxml import html
 
 from config.testkit import World, member
 
@@ -40,6 +41,12 @@ class StyleGuideTests(TestCase):
             self.assertContains(response, f'aria-labelledby="{switch_id}-label" aria-checked="{checked}"')
         self.assertContains(self.client.get(url, {"page": "2"}), "Example API recovery")
         self.assertEqual(self.client.post(url).status_code, 405)
+        example = html.fromstring(response.content).xpath('//button[@data-delete-name="Example integration"]')
+        self.assertEqual(len(example), 1)
+        self.assertEqual(example[0].get("data-delete-kind"), "integration")
+        self.assertEqual(example[0].get("data-delete-consequence"), "This example represents a permanent deletion.")
+        self.assertIsNone(example[0].get("hx-confirm"))
+        self.assertNotContains(response, "hx-confirm")
 
     def test_client_deployments_do_not_mount_the_guide(self):
         url = reverse("style_guide")

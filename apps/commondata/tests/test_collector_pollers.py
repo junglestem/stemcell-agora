@@ -285,17 +285,47 @@ class ProxmoxTests(SimpleTestCase):
 
 
 class HomeAssistantTests(SimpleTestCase):
-    def test_stages_every_entity_the_states_list_returns(self):
+    def test_stages_every_entity_and_requests_full_history_in_batches(self):
+        states = [{"entity_id": "weather.home", "state": "sunny", "attributes": {"password": "hide-me"}}]
+        states += [{"entity_id": f"sensor.room_{index}", "state": "on"} for index in range(60)]
+        requested_ids = []
+
         def handler(method, url, kwargs):
             self.assertEqual(method, "GET")
             if url.endswith("/api/config"):
                 return 200, {"version": "2026.10.0"}, None
-            return 200, [{"entity_id": "weather.home", "state": "sunny", "attributes": {"password": "hide-me"}}], None
+            if url.endswith("/api/states"):
+                return 200, states, None
+            if "/history/period/" in url:
+                params = kwargs["params"]
+                self.assertEqual(params["significant_changes_only"], "0")
+                self.assertEqual(params["end_time"], NOW.isoformat())
+                self.assertEqual(set(params), {"filter_entity_id", "end_time", "significant_changes_only"})
+                batch = params["filter_entity_id"].split(",")
+                requested_ids.extend(batch)
+                return 200, [[item] for item in states if item["entity_id"] in batch], None
+            if "/logbook/" in url:
+                self.assertEqual(kwargs["params"], {"end_time": NOW.isoformat()})
+                item = {"entity_id": "weather.home", "when": NOW.isoformat(), "state": "sunny"}
+                return 200, [item, item], None
+            if url.endswith("/api/discovery_info"):
+                return 404, {}, None
+            if url.endswith("/api/"):
+                return 200, {"message": "API running."}, None
+            self.assertTrue(url.endswith(("/services", "/events", "/components", "/calendars")))
+            return 200, [], None
 
-        outcome, calls = run(homeassistant.poll, {"HOMEASSISTANT_TOKEN": "token"}, {"HOMEASSISTANT_URL": "https://ha.example.test"}, handler)
+        outcome, _ = run(homeassistant.poll, {"HOMEASSISTANT_TOKEN": "token"},
+                         {"HOMEASSISTANT_URL": "https://ha.example.test"}, handler)
+        self.assertEqual(requested_ids, [item["entity_id"] for item in states])
         weather = next(record for record in outcome.records if record.source_record == "weather.home")
         self.assertEqual(redact(weather.payload)["attributes"]["password"], {"present": True})
-        self.assertEqual({url.rsplit("/", 1)[-1] for _, url, _ in calls}, {"config", "states"})
+        self.assertEqual([record.payload for record in outcome.records if record.dataset == "history"], states)
+        logbook = [record for record in outcome.records if record.dataset == "logbook"]
+        self.assertEqual(len({record.source_record for record in logbook}), 2)
+        unavailable = next(record for record in outcome.records if record.dataset == "discovery_info")
+        self.assertEqual((unavailable.state, unavailable.error_class), ("failed", "HTTP_404"))
+        self.assertEqual(outcome.complete_datasets, set(homeassistant.DATASETS) - {"discovery_info"})
 
 
 class RenderTests(SimpleTestCase):

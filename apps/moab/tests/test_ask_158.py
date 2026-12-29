@@ -138,9 +138,32 @@ EXPOSURE_CASES = (
      }),
     ("homeassistant", {"HOMEASSISTANT_TOKEN": "test-token"}, {"HOMEASSISTANT_URL": "https://ha.example.test"}, {}, {
         "/api/config": {"version": "2026.10.0", "unit_system": {"length": "km"}, "latitude": 10.5},
-        "/api/states": [],
+        "/api/states": [{"entity_id": "sensor.hall", "state": "19"}],
+        "/api/": {"message": "API running."},
+        "/api/services": [{"domain": "light", "services": {"turn_on": {"name": "Turn on"}}}],
+        "/api/events": [{"event": "state_changed", "listener_count": 5}],
+        "/api/components": ["recorder"],
+        "/api/discovery_info": {"location_name": "Home", "version": "2026.10.0"},
+        "/api/calendars": [{"entity_id": "calendar.home", "name": "Home"}],
+        "/api/calendars/calendar.home": [{"summary": "Delivery", "start": {"date": "2026-12-17"}}],
+        "/api/history/period/2026-12-15T12%3A00%3A00%2B00%3A00": [
+            [{"entity_id": "sensor.hall", "state": "18", "last_changed": "2026-12-16T09:00:00+00:00"}],
+        ],
+        "/api/logbook/2026-12-15T12%3A00%3A00%2B00%3A00": [
+            {"entity_id": "sensor.hall", "name": "Hall", "state": "19", "when": "2026-12-16T10:00:00+00:00"},
+        ],
     }, {
         "config": ("config", {"version": "2026.10.0", "length_unit": "km"}),
+        "state": ("state", {"entity_id": "sensor.hall", "state": "19"}),
+        "api_status": ("api_status", {"message": "API running."}),
+        "service": ("service", {"domain": "light"}),
+        "event": ("event", {"event": "state_changed", "listener_count": 5}),
+        "component": ("component", {"name": "recorder"}),
+        "discovery_info": ("discovery_info", {"location_name": "Home"}),
+        "calendar": ("calendar", {"entity_id": "calendar.home", "name": "Home"}),
+        "calendar_event": ("calendar_event", {"calendar_entity_id": "calendar.home", "summary": "Delivery"}),
+        "history": ("history", {"entity_id": "sensor.hall", "state": "18"}),
+        "logbook": ("logbook", {"entity_id": "sensor.hall", "state": "19"}),
     }),
     ("plaid", {"PLAID_CLIENT_ID": "test-id", "PLAID_SECRET": "test-secret", "PLAID_ACCESS_TOKEN": "test-token"},
      {"PLAID_ENVIRONMENT": "sandbox"}, {"account": ["item-1"]}, {

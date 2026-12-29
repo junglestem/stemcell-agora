@@ -1,8 +1,7 @@
 """Notifications' seam: raise an event, clear it, subscribe to sites, and read the events a viewer may see.
 
 Orders and inventory are the first event kinds. Integration health is recorded here too (owner ruling on #323): the panel shows it
-to anyone who can read the event's org node, with no opt-in and no delivery channel. Device and telemetry stay in Canopy (owner
-addendum 3 on #48), so a type outside this list is refused.
+to anyone who can read the event's org node, with no opt-in and no delivery channel. Canopy owns threshold evaluation and records the resulting episodes here.
 
 Order and inventory delivery still needs reach (`data.view` on the site, inheritance and the tenant-wide read of tenant accounts
 included) and a switched-on opt-in for that site and type. Subscriptions are per SITE, at the user's own level, and are never
@@ -25,7 +24,7 @@ from .models import NotificationEvent, NotificationOptIn
 PANEL_LIMIT = 25
 TYPES = frozenset(k for k, _ in NotificationEvent.TYPES)
 # Shown for every readable node. Not an opt-in, and not a delivery channel.
-AUTO_TYPES = frozenset({NotificationEvent.INTEGRATION_HEALTH})
+AUTO_TYPES = frozenset({NotificationEvent.INTEGRATION_HEALTH, NotificationEvent.THRESHOLD_BREACH})
 SUBSCRIPTION_TYPES = frozenset(k for k, _ in NotificationEvent.SUBSCRIPTION_TYPES)
 
 
@@ -115,6 +114,24 @@ def sync_integration_status(tenant_id, node_id, integration_key, integration_nam
         kept.detail_lines = lines
         kept.save(using=alias, update_fields=["detail_lines"])
     return kept
+
+
+def open_threshold_events(tenant):
+    return {event.subtitle: event for event in NotificationEvent.objects.filter(
+        tenant=tenant, event_type=NotificationEvent.THRESHOLD_BREACH, cleared_at__isnull=True,
+    )}
+
+
+def record_threshold_breach(tenant, node_id, threshold_id, title, detail):
+    node = SimpleNamespace(pk=node_id, tenant_id=tenant.pk)
+    return record_event(
+        tenant, node, NotificationEvent.THRESHOLD_BREACH, title,
+        subtitle=str(threshold_id), detail_lines=[detail],
+    )
+
+
+def threshold_mail_kind(event_id):
+    return f"threshold_breach:{event_id}"
 
 
 class Panel(NamedTuple):

@@ -13,8 +13,7 @@ class Pin(models.Model):
       integration  a view generated from an integration's schema (#204, saved from #229's pin control): `spec` is {integration, queries, summary} (the validated read-only queries, in
              the schema's own names) and `lang` is the dashboard; opening it re-validates both against the schema NOW, reads the current staged rows and calls no model. `sources` is the
              data-source selection set the question was asked under (the integration's key); a composer view has none.
-      board  `board_id` is a published Grafana board's id. Never its URL: opening re-resolves the current embed URL from the latest staged record, so a rotated link does not break
-             the pin, and a board unpublished in Canopy says it no longer resolves.
+      board  `board_id` is a historical published board identifier.
 
     A row with no `spec_key` and no `board_id` is a view saved before #126 (Lang only): it opens as it always did, through scope validation.
 

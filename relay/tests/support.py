@@ -13,7 +13,6 @@ from relay.server import build_controller
 CREDENTIALS = {
     "agora": "agora-credential-0123456789abcdef",
     "canopy": "canopy-credential-0123456789abcdef",
-    "grafana": "grafana-credential-0123456789abcdef",
 }
 GRAPH = GraphConfig(tenant_id="tenant-1", client_id="client-1", client_secret="graph-secret-do-not-log", user_id="notifications@acme.jstem.io")
 TOKEN = "graph-access-token-do-not-log"

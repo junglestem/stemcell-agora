@@ -6,17 +6,22 @@ Publishing a command updates the draft row; it does not open a broker connection
 from __future__ import annotations
 
 import json
+from collections import defaultdict
 import uuid
 from datetime import timedelta
 from decimal import Decimal, InvalidOperation
 
+from django.conf import settings
 from django.core.exceptions import ValidationError
+from django.core.validators import validate_email
 from django.db import IntegrityError, connections, router, transaction
 from django.utils import timezone
 
 from apps.access import services as access
 from apps.breakglass import services as breakglass
 from apps.locations import services as locations
+from apps.notifications import services as notifications
+from apps.outbox import services as outbox
 from apps.tenancy import services as tenancy
 
 from . import credentials
@@ -716,7 +721,8 @@ def _bound(value):
 def create_notification_target(user, *, tenant_id, address, request=None):
     tenant = _require_tenant(user, request, tenant_id)
     address = str(address).strip()
-    if "@" not in address and not address.startswith("https://"):
+    _clean(validate_email, address)
+    if len(address) > 200:
         raise Refused("invalid")
     return NotificationTarget.objects.create(address=address, tenant_id=tenant.pk)
 
@@ -788,6 +794,78 @@ def declare_endpoint(user, *, device_id, endpoint_key, parameter_schema, min_tie
             )
     except IntegrityError as exc:
         raise Refused("duplicate") from exc
+
+
+def evaluate_thresholds():
+    """Read the latest staged value per twin/metric and keep one open breach episode.
+
+    Run on the mail cron's Agora connection so the event, audit and queued email
+    commit together. Another evaluator skips a run that is already in progress.
+    """
+    alias = settings.AGORA_DB_ALIAS
+    with transaction.atomic(using=alias), connections[alias].cursor() as cursor:
+        cursor.execute("SELECT pg_try_advisory_xact_lock(133, 1)")
+        if not cursor.fetchone()[0]:
+            return 0
+        tenant = tenancy.deployment_tenant()
+        if tenant is None:
+            return 0
+        cursor.execute(
+            """
+            SELECT threshold.id, threshold.lower_bound, threshold.upper_bound,
+                   twin.label, metric.key, metric.unit, location.node_id, reading.value
+            FROM registry_twin_threshold threshold
+            JOIN registry_twin twin ON twin.id = threshold.twin_id
+            JOIN registry_metric metric ON metric.id = threshold.metric_id
+            JOIN locations_location location ON location.id = twin.location_id
+            JOIN tenancy_orgnode node ON node.id = location.node_id AND node.tenant_id = location.tenant_id
+            LEFT JOIN LATERAL (
+                SELECT value FROM telemetry_measurement
+                WHERE twin_id = twin.id AND telemetry_measurement.metric = metric.key
+                      AND ts <= statement_timestamp()
+                ORDER BY ts DESC, sensor_id
+                LIMIT 1
+            ) reading ON true
+            WHERE location.tenant_id = %s AND location.archived_at IS NULL AND node.is_active
+            """,
+            [tenant.pk],
+        )
+        readings = cursor.fetchall()
+        routes = defaultdict(set)
+        for threshold_id, address in NotificationRoute.objects.using(alias).filter(
+            target__tenant_id=tenant.pk,
+        ).values_list("threshold_id", "target__address"):
+            try:
+                validate_email(address)
+            except ValidationError:
+                continue
+            routes[threshold_id].add(address)
+        open_events = notifications.open_threshold_events(tenant)
+        raised = 0
+        for threshold_id, lower, upper, twin, metric, unit, node_id, raw_value in readings:
+            event = open_events.pop(str(threshold_id), None)
+            value = _decimal(str(raw_value))
+            if value is None:
+                continue  # Missing or invalid readings don't clear a breach.
+            below = lower is not None and value < lower
+            above = upper is not None and value > upper
+            if not (below or above):
+                if event is not None:
+                    notifications.clear_event(event)
+                continue
+            if event is not None:
+                continue
+            title = f"{twin} · {metric} outside threshold"[:200]
+            breach, bound = ("below", lower) if below else ("above", upper)
+            detail = f"{value} {unit} is {breach} the limit of {bound} {unit}."
+            event = notifications.record_threshold_breach(tenant, node_id, threshold_id, title, detail)
+            for address in sorted(routes[threshold_id]):
+                # Registry labels may contain line breaks. SMTP subjects may not.
+                outbox.enqueue(address, " ".join(title.split()), detail, kind=notifications.threshold_mail_kind(event.pk))
+            raised += 1
+        for event in open_events.values():
+            notifications.clear_event(event)
+        return raised
 
 
 def measurements(user, twin_id, request=None):

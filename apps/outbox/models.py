@@ -2,8 +2,7 @@ from django.db import models
 
 
 class OutboxMessage(models.Model):
-    """A transactional email waiting to go (invites, password resets, break-glass alerts). Alert delivery is not
-    this app's job (Canopy/Grafana own it): this is only the mail Agora sends about accounts.
+    """A transactional email waiting to go, including account mail and routed threshold alerts.
 
     Rows are written in the caller's transaction, so a rolled-back invite sends nothing, and drained by a separate
     process (`manage.py send_outbox`, a cron job on Render): no Celery, no Redis."""

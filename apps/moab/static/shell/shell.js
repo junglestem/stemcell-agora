@@ -500,21 +500,10 @@
     return card;
   }
 
-  // A board view (a Grafana board published by Canopy): a Moab headline carrying the registry's title and description over the embedded board (kiosk mode, no Grafana chrome).
-  // The URL is the server's, re-resolved from the latest staged record each time the pin opens; only an http(s) URL is ever embedded.
   function board(canvas, b) {
     const view = el("div", "board-view");
     view.append(el("h3", "board-title", b.title));
     if (b.description) view.append(el("p", "board-description", b.description));
-    if (/^https?:\/\//i.test(b.embed_url || "")) {
-      const frame = el("iframe", "board-embed");
-      frame.setAttribute("src", b.embed_url);
-      frame.setAttribute("title", b.title);
-      frame.setAttribute("loading", "lazy");
-      frame.setAttribute("referrerpolicy", "no-referrer");
-      frame.setAttribute("sandbox", "allow-scripts allow-same-origin allow-popups");
-      view.append(frame);
-    }
     canvas.append(view);
   }
 

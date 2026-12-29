@@ -686,6 +686,61 @@ class TelemetryScopeTests(TestCase):
         self.assertEqual(float(snapshot["temp"]["value"]), 18.25)
 
 
+@override_settings(ALLOWED_HOSTS=[HOST], EMAIL_BACKEND="django.core.mail.backends.locmem.EmailBackend")
+class ThresholdDeliveryTests(TestCase):
+    def test_health_surfaces_configure_and_show_delivery_and_recovery(self):
+        from django.core import mail
+
+        world = World()
+        _, device, twin = _plant(world.olive, world.loc_north)
+        services.create_metric(world.olive, device_type_key="meter", key="temp", unit="C")
+        sensor = services.create_sensor(world.olive, device_id=device.pk, twin_id=twin.pk, key="temp")
+        self.client.force_login(world.olive)
+        self.assertRedirects(self.client.post(reverse("set_threshold"), {
+            "twin_id": twin.pk, "metric_key": "temp", "upper": "9",
+        }, HTTP_HOST=HOST), reverse("canopy_thresholds"), fetch_redirect_response=False)
+        self.assertRedirects(self.client.post(reverse("create_notification_target"), {
+            "tenant_id": world.acme.pk, "address": "ops@acme.example",
+        }, HTTP_HOST=HOST), reverse("canopy_targets"), fetch_redirect_response=False)
+        threshold, = services.list_thresholds(world.olive)
+        target, = services.list_notification_targets(world.olive)
+        self.assertRedirects(self.client.post(reverse("route_threshold"), {
+            "threshold_id": threshold.pk, "target_id": target.pk,
+        }, HTTP_HOST=HOST), reverse("canopy_routing"), fetch_redirect_response=False)
+        self.assertContains(self.client.get(reverse("canopy_routing"), HTTP_HOST=HOST), target.address)
+
+        def stage(value, age_seconds):
+            with connection.cursor() as cursor:
+                cursor.execute("""
+                    INSERT INTO telemetry_measurement (sensor_id, twin_id, metric, ts, value)
+                    VALUES (%s, %s, 'temp', now() - %s * interval '1 second', %s)
+                """, [sensor.pk, twin.pk, age_seconds, value])
+
+        def history():
+            return self.client.get(reverse("notifications:events"), HTTP_HOST=HOST)
+
+        self.assertEqual(services.evaluate_thresholds(), 0)
+        stage(10.5, 10)
+        call_command("evaluate_thresholds", stdout=StringIO())
+        self.assertEqual(services.evaluate_thresholds(), 0)
+        self.assertContains(history(), "Email delivery: 1 pending")
+        call_command("send_outbox", stdout=StringIO())
+        message, = mail.outbox
+        self.assertEqual(message.to, ["ops@acme.example"])
+        self.assertIn("10.5 C is above", message.body)
+        self.assertContains(history(), "Email delivery: 1 accepted")
+        self.client.force_login(member(world.olive, world.acme, "ungranted@acme.example"))
+        self.assertNotContains(history(), "outside threshold")
+        self.client.force_login(world.olive)
+
+        stage(9, 5)  # The limit itself is in range.
+        self.assertEqual(services.evaluate_thresholds(), 0)
+        self.assertContains(history(), "badge badge-ok")
+        stage(11, 1)
+        self.assertEqual(services.evaluate_thresholds(), 1)
+        self.assertContains(history(), "outside threshold", count=2)
+
+
 class NotificationScopeTests(TestCase):
     def test_a_foreign_target_is_rejected_and_stays_out_of_the_bundle(self):
         world = World()

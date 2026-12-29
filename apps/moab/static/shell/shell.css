@@ -9,7 +9,6 @@
 .board-view { display:flex; flex-direction:column; gap:.4rem; }
 .board-title { margin:0; font-size:var(--type-16); line-height:var(--leading-16); }
 .board-description { margin:0; color:var(--muted); font-size:var(--type-14); line-height:var(--leading-14); }
-.board-embed { width:100%; height:min(34rem, 70vh); border:1px solid var(--line); border-radius:var(--radius-tile); background:var(--panel); }
 /* the conversation */
 .analytics-page { display:flex; flex-direction:column; height:100dvh; }
 .analytics-page > [data-shell-section] { display:flex; flex-direction:column; flex:1; min-height:0; }

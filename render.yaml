@@ -19,7 +19,7 @@
 # - Mail is outbox-only: the web service enqueues, the cron service below drains the outbox, so Agora's relay credential exists on the cron
 #   service alone. The cron submits by SMTP to `agora-relay`, the suite mail relay (issue #62, docs/mail-relay.md): a private service, never
 #   public, that alone talks Microsoft Graph. GRAPH_EMAIL_* is declared on that one service and in no env group; no Graph code or secret is in
-#   the web service or the cron. Each submitting service (agora, canopy, grafana) holds its own generated relay credential: the provisioning
+#   the web service or the cron. Each submitting service (agora, canopy) holds its own generated relay credential: the provisioning
 #   pipeline generates them and places each in the relay's environment and in its owner's (names only here, never values).
 # - The first tenant owner and the break-glass account are provisioned by CLI from the Render shell (bootstrap_tenant, provision_breakglass);
 #   no credential is in this file or in any environment variable of the web service.
@@ -162,8 +162,6 @@ services:
         sync: false
       - key: RELAY_CREDENTIAL_CANOPY    # empty or unset = that identity is disabled
         sync: false
-      - key: RELAY_CREDENTIAL_GRAFANA
-        sync: false
 
   - type: cron
     name: agora-outbox
@@ -173,7 +171,7 @@ services:
     autoDeployTrigger: "off"
     schedule: "* * * * *"           # every minute; the drain is idempotent and holds row locks (SKIP LOCKED), so overlap is safe
     buildCommand: pip install -r requirements.txt
-    startCommand: python manage.py migrate --check --database agora_app && (python manage.py send_outbox; python manage.py trim_logs)   # the admin logs' 12-month retention rides the existing cron (idempotent, one indexed delete): no new service
+    startCommand: python manage.py migrate --check --database agora_app && (python manage.py send_outbox; python manage.py trim_logs; python manage.py evaluate_thresholds)   # mail drain, log retention, and staged telemetry evaluation share the existing cron
     envVars:
       - key: PYTHON_VERSION
         value: "3.12.12"

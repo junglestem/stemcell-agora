@@ -1,5 +1,6 @@
 """The seam: `enqueue` (inside the caller's transaction) and `drain` (the cron job). The only place in Agora that
 imports django.core.mail (a test enforces it)."""
+from collections import defaultdict
 from datetime import timedelta
 from email.mime.image import MIMEImage
 from io import BytesIO
@@ -81,3 +82,13 @@ def pending_count() -> int:
 
 def dead_count() -> int:
     return OutboxMessage.objects.filter(failed_at__isnull=False).count()
+
+def delivery_counts(kinds):
+    """Summarize durable delivery state for callers that already scoped the message kinds."""
+    counts = defaultdict(lambda: {"pending": 0, "accepted": 0, "failed": 0})
+    for kind, sent_at, failed_at in OutboxMessage.objects.filter(kind__in=kinds).values_list(
+        "kind", "sent_at", "failed_at",
+    ):
+        status = "accepted" if sent_at else "failed" if failed_at else "pending"
+        counts[kind][status] += 1
+    return counts

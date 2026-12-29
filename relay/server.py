@@ -1,6 +1,6 @@
 """The SMTP submission listener and the submission log.
 
-Every submission is authenticated as exactly one identity (agora, canopy, grafana, ...), validated, handed to the Graph
+Every submission is authenticated as exactly one identity (agora, canopy, ...), validated, handed to the Graph
 engine, and logged once: who (identity), to whom, which subject, what happened. Credentials, tokens and message bodies are
 never logged. Graph calls are blocking, so they run in a worker thread and never stall the SMTP event loop.
 """

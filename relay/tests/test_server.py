@@ -52,7 +52,7 @@ class SubmissionAuthTests(RelayTestCase):
             client = self.connect()
             client.login(identity, secret)
             client.send_message(message(subject=f"from {identity}"))
-        self.assertEqual([m["subject"] for m in self.mailbox.sent], ["from agora", "from canopy", "from grafana"])
+        self.assertEqual([m["subject"] for m in self.mailbox.sent], ["from agora", "from canopy"])
 
     def test_a_wrong_credential_is_rejected_and_nothing_is_sent(self):
         client = self.connect()
@@ -192,7 +192,7 @@ class SmtpToGraphTests(unittest.TestCase):
         self.addCleanup(controller.stop)
         client = smtplib.SMTP(config.host, config.port, timeout=10, local_hostname="client.test")
         self.addCleanup(client.close)
-        client.login("grafana", CREDENTIALS["grafana"])
+        client.login("agora", CREDENTIALS["agora"])
         client.send_message(message(subject="Disk full", to="ops@example.com"))
         (token,) = graph.token_requests
         self.assertEqual(token["data"]["grant_type"], "client_credentials")

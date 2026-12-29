@@ -37,12 +37,17 @@ Configure the GitHub environment `agora-render` with `RENDER_API_KEY` and the va
 Set the repository variable `RENDER_AUTO_RELEASE=true` to run releases after successful main CI.
 Use the workflow dispatch on main for the initial release and to retry a release.
 
-For first provisioning, supply `AGORA_PROVISION_DATABASE_URL` (Render database-owner DSN) and the seven
+For first provisioning, supply `AGORA_PROVISION_DATABASE_URL` (Render database-owner DSN) and the six
 `<ROLE>_PASSWORD` variables on the migration base alone, using vaulted values. Set the runtime and migration
 DSNs from the same vault. Dispatch Release Agora with **Provision database roles and TimescaleDB** selected.
 The one-off job enables the extension, prints its version and license, and transfers existing Agora kernel objects
 before connecting as `agora_migrate`. After success, remove the provisioning DSN and passwords from the base and
 redeploy it so subsequent jobs inherit only the migration DSN. The runtime services never receive these values.
+For the Grafana retirement release (#133), run the provisioning step once on the existing database as well.
+It removes the old read-only login and its grants before the release applies migrations. Remove the
+old relay credential and any ABOS Grafana service left in the Render workspace when applying the Blueprint.
+The hosted PRISM integration uses its own Grafana read credential and remains in service.
+
 On a staging instance, capture the deployed edition and verify compression availability in the release record before
 the ports. Keep telemetry uncompressed. The full-scale budget is about 1.6–1.7 TB per year including the two
 indexes, plus headroom. Measure heap and index bytes per row on a representative staging fixture before
@@ -85,6 +90,11 @@ Add `--breakglass` (with `BREAKGLASS_PASSWORD` set) to also exercise the break-g
 ## Routine operations
 
 - **Mail:** the `agora-outbox` cron runs `send_outbox` each minute and submits to `agora-relay` (the suite mail relay, a private service; each submission is logged there with its identity, recipients, subject and outcome: [mail-relay.md](mail-relay.md)). A growing backlog is `manage.py shell -c "from apps.outbox import services; print(services.pending_count())"`; after six failed attempts a message stays visible as failed rather than retrying forever.
+- **Threshold alerts:** that same cron runs `evaluate_thresholds` after draining mail. It checks the latest
+  staged reading for each configured twin and metric. A breach creates an open episode and queues mail to
+  the email addresses routed to that threshold. An in-range reading clears the episode and permits a new
+  alert on the next breach. Health & Events ▸ Business events shows the episode and the email delivery counts
+  for sites the viewer can read. Accepted means the relay accepted submission to Graph.
 - **Signing key rotation, client secrets, redirect URIs:** [oidc-clients.md](oidc-clients.md).
 - **Break-glass used:** [breakglass.md](breakglass.md).
 

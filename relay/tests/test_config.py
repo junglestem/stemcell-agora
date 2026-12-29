@@ -9,7 +9,6 @@ GOOD = {
     "GRAPH_EMAIL_USER_ID": "notifications@acme.jstem.io",
     "RELAY_CREDENTIAL_AGORA": "a" * 32,
     "RELAY_CREDENTIAL_CANOPY": "c" * 32,
-    "RELAY_CREDENTIAL_GRAFANA": "",
 }
 
 
@@ -17,7 +16,7 @@ class ConfigTests(unittest.TestCase):
     def test_reads_graph_and_one_credential_per_enabled_identity(self):
         config = RelayConfig.from_env(GOOD)
         self.assertEqual(config.graph.user_id, "notifications@acme.jstem.io")
-        self.assertEqual(set(config.credentials), {"agora", "canopy"})  # grafana is empty = disabled
+        self.assertEqual(set(config.credentials), {"agora", "canopy"})
         self.assertEqual((config.host, config.port), ("0.0.0.0", 10000))
         self.assertIsNone(config.allowlist)
 

@@ -316,7 +316,7 @@
       ? items.findIndex((item) => item.kind === current.kind && String(item.id) === String(current.id))
       : -1;
     const existingStage = currentIndex >= 0 ? window.MoabShell?.ensureKioskStage?.() : null;
-    if (existingStage && existingStage.querySelector(".moab-board, .board-embed")) {
+    if (existingStage && existingStage.querySelector(".moab-board")) {
       phase = "playing";
       index = (currentIndex + 1) % items.length;
       label("Pause");

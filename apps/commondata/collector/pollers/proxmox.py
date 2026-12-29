@@ -1,8 +1,4 @@
-"""Read-only Proxmox poll. GET only, of the same paths the Moab adapter asks for.
-
-Cluster entries and guest templates are staged with everything else the API returns. Backup tasks
-are still requested as vzdump tasks from the last seven days, limited to 100 per node.
-"""
+"""Read-only Proxmox inventory and task collection."""
 from apps.commondata.collector.errors import PollError
 from apps.commondata.collector.stage import Outcome, Record
 
@@ -16,8 +12,7 @@ ENDPOINTS = (
     "/nodes/{node}/storage",
     "/nodes/{node}/tasks",
 )
-BACKUP_WINDOW_SECONDS = 7 * 24 * 3600
-BACKUP_LIMIT = 100
+TASK_PAGE_SIZE = 100
 _NODE = r"[A-Za-z0-9][A-Za-z0-9_.-]*"
 CLUSTER_STATUS_DATASET = "cluster_status"
 NODE_STATUS_DATASET = "node_status"
@@ -67,7 +62,6 @@ def poll(credentials, settings, *, now, timeout, state_cursor, http, sleep=None,
         records.append(Record(CLUSTER_STATUS_DATASET, f"{index}:{item.get('name', index)}", item, snapshot=True))
         if item.get("type") == "node" and item.get("online") in (1, True) and isinstance(item.get("name"), str):
             online.append(segment(item["name"], _NODE))
-    since = int(now.timestamp()) - BACKUP_WINDOW_SECONDS
     for node in online:
         status = get("/nodes/{node}/status", node=node)
         records.append(Record(NODE_STATUS_DATASET, node, status if isinstance(status, dict) else {"data": status}, snapshot=True))
@@ -77,11 +71,20 @@ def poll(credentials, settings, *, now, timeout, state_cursor, http, sleep=None,
                 raise PollError("invalid_response")
             for index, item in enumerate(rows):
                 records.append(Record(dataset, f"{node}:{_item_id(item, index)}", item, snapshot=True))
-        tasks = get("/nodes/{node}/tasks", {"typefilter": "vzdump", "since": since, "limit": BACKUP_LIMIT}, node=node)
-        if not isinstance(tasks, list):
-            raise PollError("invalid_response")
-        for index, item in enumerate(tasks):
-            records.append(Record(TASKS_DATASET, f"{node}:{_item_id(item, index)}", item, snapshot=True))
+        start = 0
+        while True:
+            tasks = get(
+                "/nodes/{node}/tasks",
+                {"source": "all", "start": start, "limit": TASK_PAGE_SIZE},
+                node=node,
+            )
+            if not isinstance(tasks, list) or any(not isinstance(item, dict) for item in tasks):
+                raise PollError("invalid_response")
+            for index, item in enumerate(tasks, start=start):
+                records.append(Record(TASKS_DATASET, f"{node}:{_item_id(item, index)}", item, snapshot=True))
+            if len(tasks) < TASK_PAGE_SIZE:
+                break
+            start += len(tasks)
     return Outcome(records)
 
 

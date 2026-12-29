@@ -91,7 +91,7 @@ PROJECTIONS = {
     },
     "proxmox": {
         "node_status": ("node_status", "cpu:n uptime:i memory_used:i:memory.used memory_total:i:memory.total swap_used:i:swap.used swap_total:i:swap.total"),
-        "task": ("tasks", "node type status start_time:i:starttime end_time:i:endtime"),
+        "task": ("tasks", "node type status start_time:i:starttime end_time:i:endtime upid"),
         "cluster_member": ("cluster_status", "name type online:i"),
         "virtual_machine": ("qemu", "vmid:i name status cpu:n mem:i maxmem:i"),
         "container": ("lxc", "vmid:i name status cpu:n mem:i maxmem:i"),
@@ -207,7 +207,7 @@ SCHEMA_NOTES = {
     ),
     "proxmox": (
         "In node_status, source_record is the node name, uptime is in seconds, and memory and swap amounts are in bytes.",
-        "Task rows are recent backup jobs. Their start_time and end_time are seconds since the Unix epoch.",
+        "Task rows cover active and archived workers of any type. Their start_time and end_time are seconds since the Unix epoch.",
     ),
     "unifi_home": (
         "Site health rows are per subsystem and carry status and available device and client counts. "

@@ -80,10 +80,10 @@ EXPOSURE_CASES = (
          "/api2/json/nodes/pve/qemu": {"data": []},
          "/api2/json/nodes/pve/lxc": {"data": []},
          "/api2/json/nodes/pve/storage": {"data": []},
-         "/api2/json/nodes/pve/tasks": {"data": [{"node": "pve", "type": "vzdump", "status": "OK", "starttime": 100}]},
+         "/api2/json/nodes/pve/tasks": {"data": [{"node": "pve", "type": "qmstart", "status": "OK", "starttime": 100, "upid": "old-task"}]},
      }, {
          "node_status": ("node_status", {"cpu": 0.25, "memory_used": 256, "memory_total": 512}),
-         "task": ("tasks", {"node": "pve", "type": "vzdump", "status": "OK", "start_time": 100}),
+         "task": ("tasks", {"node": "pve", "type": "qmstart", "status": "OK", "start_time": 100, "upid": "old-task"}),
      }),
     ("porkbun", {"PORKBUN_API_KEY": "test-id", "PORKBUN_SECRET_API_KEY": "test-secret"}, {}, {}, {
         "/api/json/v3/domain/listAll": {"status": "SUCCESS", "domains": [{"domain": "shop.test"}]},

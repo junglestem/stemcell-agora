@@ -42,7 +42,7 @@ ONBOARDING_SCOPE_SETTINGS = {
 OPTIONAL_SETTINGS = {"QBO_TIME_ZONE"}
 NAMES = {"unifi_home": "UniFi", "quickbooks": "QuickBooks",
          "github": "GitHub", "godaddy": "GoDaddy", "grafana": "Grafana",
-         "analytics": "Google Analytics", "homeassistant": "Home Assistant"}
+         "analytics": "Google Analytics", "plaid_demo": "Plaid", "homeassistant": "Home Assistant"}
 
 
 QBO_TOKENS = (("access_token", "Access token"), ("refresh_token", "Refresh token"))
@@ -94,7 +94,7 @@ def _credential_label(key, name):
     if name == "RENDER_API_KEY":
         return "Read-only Render API key"
 
-    prefix = "QBO" if key == "quickbooks" else key.upper()
+    prefix = {"quickbooks": "QBO", "plaid_demo": "PLAID"}.get(key, key.upper())
     words = name.removeprefix(f"{prefix}_").split("_")
     acronyms = {"API", "ID"}
     return " ".join(

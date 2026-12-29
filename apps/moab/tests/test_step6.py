@@ -20,7 +20,7 @@ from config.testkit import World, member
 
 HOST = "agora.junglestem.jstem.io"
 DOMAINS = {
-    "finance": {"plaid", "quickbooks", "square"},
+    "finance": {"plaid", "plaid_demo", "quickbooks", "square"},
     "sales_marketing": {"analytics"},
     "operations": {
         "github", "godaddy", "grafana", "homeassistant", "porkbun",

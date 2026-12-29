@@ -59,6 +59,7 @@ class PartnerIntegrationTests(TestCase):
             "render": ("Read-only Render API key",),
             "square": ("Access token",),
             "plaid": ("Client ID", "Secret", "Access token"),
+            "plaid_demo": ("Client ID", "Secret", "Access token"),
             "github": ("Token",),
             "godaddy": ("API key", "API secret"),
             "porkbun": ("API key", "Secret API key"),
@@ -96,7 +97,7 @@ class PartnerIntegrationTests(TestCase):
         self.assertNotRegex(html, r"(?i)partner integrations")
         guide = self.client.get(reverse("core:app_help_view")).content.decode()
         self.assertNotRegex(guide, r"(?i)partner integrations")
-        self.assertContains(response, 'role="switch"', count=13)
+        self.assertContains(response, 'role="switch"', count=14)
         self.client.force_login(self.operator)
         self.assertNotContains(self.client.get("/"), self.url)
         self.assertEqual(self.client.get(self.url).status_code, 404)
@@ -305,6 +306,15 @@ class PartnerIntegrationTests(TestCase):
             self.assertNotContains(page, "QuickBooks Demo")
             self.assertContains(page, "Square Demo")
         self.assertEqual(page.context["board_title"], "QuickBooks")
+
+    def test_plaid_labels_distinguish_sandbox_twin_from_production(self):
+        call_command("seed_collector_config", org_node_id=self.world.acme_root.pk, stdout=StringIO(),
+                     integration_settings='{"PLAID_ENVIRONMENT": "production"}')
+        production = self.client.get(self.detail("plaid"))
+        demo = self.client.get(self.detail("plaid_demo"))
+        self.assertContains(production, "Plaid")
+        self.assertNotContains(production, "Plaid Demo")
+        self.assertContains(demo, "Plaid Demo")
 
     def test_unassigned_integration_is_owner_only(self):
         call_command("seed_collector_config", org_node_id=self.world.acme_root.pk, stdout=StringIO())
@@ -826,19 +836,19 @@ class PartnerIntegrationTests(TestCase):
 
     def test_two_manual_pins_are_called_out_on_the_list(self):
         self._seed()
+        self.assertNotContains(self.client.get(self.url), "Manual cadence pins")
         with connection.cursor() as cursor:
             cursor.execute("""
                 UPDATE collector_integration
                 SET cadence_mode = 'manual', cadence_seconds = 60
-                WHERE integration_key IN ('github', 'godaddy')
+                WHERE integration_key = 'github'
             """)
         self.assertContains(self.client.get(self.url), "Manual cadence pins")
         with connection.cursor() as cursor:
             cursor.execute("""
-                UPDATE collector_integration SET cadence_mode = 'auto' WHERE integration_key = 'godaddy'
+                UPDATE collector_integration SET cadence_mode = 'auto' WHERE integration_key = 'github'
             """)
         self.assertNotContains(self.client.get(self.url), "Manual cadence pins")
-
 
     def test_a_running_tune_refreshes_on_the_system_beat_until_it_settles(self):
         from psycopg.types.json import Jsonb

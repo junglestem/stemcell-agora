@@ -19,6 +19,7 @@ INTEGRATIONS = (
     ("render", ("RENDER_API_KEY",), ("RENDER_OWNER_ID",), "operations"),
     ("square", ("SQUARE_ACCESS_TOKEN",), ("SQUARE_ENVIRONMENT", "SQUARE_LOCATION_IDS"), "finance"),
     ("plaid", ("PLAID_CLIENT_ID", "PLAID_SECRET", "PLAID_ACCESS_TOKEN"), ("PLAID_ENVIRONMENT", "PLAID_ITEM_ID"), "finance"),
+    ("plaid_demo", ("PLAID_CLIENT_ID", "PLAID_SECRET", "PLAID_ACCESS_TOKEN"), ("PLAID_ENVIRONMENT", "PLAID_ITEM_ID"), "finance"),
     ("github", ("GITHUB_TOKEN",), (), "operations"),
     ("godaddy", ("GODADDY_API_KEY", "GODADDY_API_SECRET"), (), "operations"),
     ("porkbun", ("PORKBUN_API_KEY", "PORKBUN_SECRET_API_KEY"), (), "operations"),
@@ -36,6 +37,7 @@ DEFAULT_SETTINGS = {
 SCOPE_SETTINGS = {
     "quickbooks": ("account", "QBO_REALM_ID"),
     "plaid": ("account", "PLAID_ITEM_ID"),
+    "plaid_demo": ("account", "PLAID_ITEM_ID"),
     "square": ("site", "SQUARE_LOCATION_IDS"),
     "render": ("account", "RENDER_OWNER_ID"),
 }
@@ -123,15 +125,18 @@ class Command(BaseCommand):
         with transaction.atomic(using=alias), connections[alias].cursor() as cursor:
             for key, credentials, names, domain in INTEGRATIONS:
                 document = settings_document(names, values)
+                if key == "plaid_demo":
+                    document["PLAID_ENVIRONMENT"] = "sandbox"
                 if key == "websites":
                     document = {**document, "sites": seed_rows()}
+                cadence_mode = "manual" if key == "plaid_demo" else "auto"
                 cursor.execute("""
                     INSERT INTO public.collector_integration
-                        (integration_key, enabled, cadence_seconds, org_node_id, rbac_domain, credential_env, settings,
-                         target_scope)
-                    VALUES (%s, false, 300, %s, %s, %s, %s, %s)
+                        (integration_key, enabled, cadence_seconds, cadence_mode, org_node_id, rbac_domain,
+                         credential_env, settings, target_scope)
+                    VALUES (%s, false, 300, %s, %s, %s, %s, %s, %s)
                     ON CONFLICT (integration_key) DO NOTHING
-                """, (key, org_node_id, domain, list(credentials), Jsonb(document),
+                """, (key, cadence_mode, org_node_id, domain, list(credentials), Jsonb(document),
                       Jsonb(bind_scope(key, document))))
                 created += cursor.rowcount
         # Dec 22 selections are applied once, by migration 0019, to rows that

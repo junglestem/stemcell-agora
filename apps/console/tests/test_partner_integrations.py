@@ -462,7 +462,10 @@ class PartnerIntegrationTests(TestCase):
             cursor.execute("SELECT ciphertext FROM collector_secret.oauth_token WHERE integration_key = 'quickbooks'")
             self.assertNotIn(b"fixture-refresh", bytes(cursor.fetchone()[0]))
         http = Mock()
-        pair = access_pair(connection, {KEY_ENV: self.key.decode()}, "123", now, http)
+        pair = access_pair(
+            connection, {KEY_ENV: self.key.decode()}, payload["QBO_REALM_ID"], now, http,
+            environment=payload["QBO_ENVIRONMENT"],
+        )
         self.assertEqual(pair["access_token"], "fixture-access")
         self.assertEqual(pair["refresh_token"], "fixture-refresh")
         http.request.assert_not_called()

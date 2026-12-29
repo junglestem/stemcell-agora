@@ -24,6 +24,7 @@ from apps.commondata.collector.pollers import (
 )
 from apps.commondata.collector.website_sites import SiteError
 from apps.commondata.collector.redact import redact
+from apps.commondata.collector.pollers.qbo_auth import _refresh
 
 NOW = datetime(2026, 12, 16, 12, 0, tzinfo=timezone.utc)
 SITE = "11111111-1111-1111-1111-111111111111"
@@ -1167,6 +1168,44 @@ EXCHANGE_RATE_ROW = {
 
 
 class QuickBooksTests(SimpleTestCase):
+    def test_logs_response_id_with_http_status(self):
+        logger = "collector.quickbooks"
+        responses = self._sandbox({})
+
+        def handler(method, url, kwargs):
+            query = kwargs["params"].get("query", "")
+            if query.startswith("SELECT * FROM RecurringTransaction "):
+                return 200, {"QueryResponse": {}}, {"headers": {"Intuit_Tid": "query-id"}}
+            if url.endswith("/preferences"):
+                return 404, {}, {"headers": {"INTUIT_TID": "missing-id"}}
+            return responses(method, url, kwargs)
+
+        with self.assertLogs(logger, level="INFO") as logged:
+            outcome, _ = self._poll(handler)
+        self.assertFalse(outcome.failed)
+        self.assertEqual([record.getMessage() for record in logged.records], [
+            "quickbooks response operation=RecurringTransaction status=200 intuit_tid='query-id'",
+            "quickbooks response operation=Preferences status=404 intuit_tid='missing-id'",
+        ])
+
+    def test_missing_response_id_keeps_poll_quiet(self):
+        with self.assertNoLogs("collector.quickbooks", level="INFO"):
+            outcome, _ = self._poll(self._sandbox({}))
+        self.assertFalse(outcome.failed)
+
+    def test_refresh_logs_response_id_on_error(self):
+        def handler(method, url, kwargs):
+            return 400, {"error": "invalid_grant"}, {"headers": {"Intuit_TID": "refresh-id"}}
+
+        http = Http(transport=Transport(handler), timeout=(5, 30))
+        with self.assertLogs("collector.quickbooks", level="INFO") as logged:
+            with self.assertRaisesRegex(PollError, "qbo_refresh_invalid_grant"):
+                _refresh(http, ("client", "secret"), {"refresh_token": "fixture"}, NOW)
+        self.assertEqual(
+            logged.records[0].getMessage(),
+            "quickbooks response operation=token_refresh status=400 intuit_tid='refresh-id'",
+        )
+
     def _poll(self, handler, *, cursor=None, environment="sandbox", sleep=None):
         paused = []
 

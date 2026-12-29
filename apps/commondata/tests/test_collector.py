@@ -357,8 +357,15 @@ class WebsitesRetentionTests(TestCase):
 
 class QuickBooksRotationTests(TestCase):
     def test_scheduled_cycles_rotate_and_reuse_the_encrypted_pair(self):
+        self._assert_rotation({}, "sandbox", "sandbox-quickbooks.api.intuit.com")
+
+    def test_production_cycles_seed_refresh_and_read_company_info(self):
+        self._assert_rotation({"QBO_ENVIRONMENT": "production"}, "production", "quickbooks.api.intuit.com")
+
+    def _assert_rotation(self, settings, environment, host):
+        settings = {"QBO_REALM_ID": "1234", **settings}
         call_command("seed_collector_config", "--org-node-id", str(World().north.pk),
-                     "--integration-settings", '{"QBO_REALM_ID":"1234"}', stdout=StringIO())
+                     "--integration-settings", json.dumps(settings), stdout=StringIO())
         with connection.cursor() as cursor:
             cursor.execute("""
                 UPDATE collector_integration
@@ -368,13 +375,18 @@ class QuickBooksRotationTests(TestCase):
         start = datetime(2026, 12, 16, 12, 0, tzinfo=timezone.utc)
         key = Fernet.generate_key().decode()
         seed = {
-            "system": "sandbox-1234",
+            "system": f"{environment}-1234",
             "access_token": "fixture-original-access",
             "refresh_token": "fixture-original-refresh",
             "access_expires_at": (start + timedelta(minutes=15)).isoformat(),
             "refresh_expires_at": (start + timedelta(days=90)).isoformat(),
         }
+        other_environment = "production" if environment == "sandbox" else "sandbox"
+        wrong_seed = seed | {"system": f"{other_environment}-1234"}
         with patch.dict(os.environ, {"COLLECTOR_VAULT_KEY": key}):
+            with patch("sys.stdin", StringIO(json.dumps(wrong_seed))):
+                with self.assertRaisesRegex(CommandError, "realm does not match"):
+                    call_command("seed_qbo_token", database=connection.alias, stdout=StringIO())
             with patch("sys.stdin", StringIO(json.dumps(seed))):
                 call_command("seed_qbo_token", database=connection.alias, stdout=StringIO())
             with patch("sys.stdin", StringIO(json.dumps(seed))):
@@ -383,9 +395,12 @@ class QuickBooksRotationTests(TestCase):
 
         presented = []
         refreshes = []
+        company_reads = []
 
         def transport(method, url, **kwargs):
             if method == "POST":
+                self.assertEqual(url, "https://oauth.platform.intuit.com/oauth2/v1/tokens/bearer")
+                self.assertEqual(kwargs["auth"], ("fixture-client", "fixture-client-secret"))
                 refreshes.append(kwargs["data"]["refresh_token"])
                 if len(refreshes) == 2:
                     return Response(400, json.dumps({
@@ -395,6 +410,7 @@ class QuickBooksRotationTests(TestCase):
                     "access_token": "fixture-rotated-access", "refresh_token": "fixture-rotated-refresh",
                     "expires_in": 3600, "x_refresh_token_expires_in": 8640000,
                 }))
+            self.assertTrue(url.startswith(f"https://{host}/v3/company/1234/"))
             presented.append(kwargs["headers"]["Authorization"])
             params = kwargs.get("params") or {}
             query = params.get("query")
@@ -405,19 +421,26 @@ class QuickBooksRotationTests(TestCase):
                 return Response(200, '{"QueryResponse":{}}')
             if url.endswith("/preferences"):
                 return Response(200, '{"Preferences":{"Id":"1"}}')
-            if "/companyinfo/" in url:
+            if url == f"https://{host}/v3/company/1234/companyinfo/1234":
+                company_reads.append(kwargs["headers"]["Authorization"])
                 return Response(200, '{"CompanyInfo":{"Id":"1"}}')
             raise AssertionError(url)
 
         logs = []
         environ = {"COLLECTOR_VAULT_KEY": key, "QBO_CLIENT_ID": "fixture-client",
                    "QBO_CLIENT_SECRET": "fixture-client-secret"}
+        with self.assertRaisesRegex(PollError, "qbo_token_realm_mismatch"):
+            quickbooks.poll(
+                environ, settings | {"QBO_ENVIRONMENT": other_environment}, now=start,
+                timeout=(5, 30), state_cursor=None, http=None, connection=connection,
+            )
         for minutes in (0, 5, 10, 55):
             cycle(connection, now=start + timedelta(minutes=minutes), environ=environ,
                   registry={"quickbooks": quickbooks}, transport=transport, log=logs.append,
                   sleep=lambda seconds: None)
 
         self.assertEqual(refreshes, ["fixture-original-refresh", "fixture-rotated-refresh"])
+        self.assertEqual(company_reads, ["Bearer fixture-original-access"] + ["Bearer fixture-rotated-access"] * 2)
         # This fixture returns an empty page for each ExchangeRate window.
         reads = len(quickbooks.READS) - 1 + len(quickbooks.exchange_windows(start))
         self.assertEqual(

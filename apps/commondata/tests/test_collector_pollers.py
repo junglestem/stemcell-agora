@@ -1290,7 +1290,7 @@ class QuickBooksTests(SimpleTestCase):
             "info-1",
         )
         with self.assertRaisesRegex(PollError, "refused_environment"):
-            self._poll(handler, environment="production")
+            self._poll(handler, environment="unknown")
 
     def test_a_full_page_advances_and_a_short_page_moves_on(self):
         account_at = next(index for index, (name, _) in enumerate(quickbooks.READS) if name == "Account")

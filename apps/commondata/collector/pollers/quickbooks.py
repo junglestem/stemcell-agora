@@ -1,4 +1,4 @@
-"""Read-only QuickBooks Online poll for the sandbox company.
+"""Read-only QuickBooks Online poll for the configured company.
 
 Every Intuit object type is read. Queryable types use ``SELECT *`` with no date
 window and are paged, except ExchangeRate. Account stays ordered by Name. Other
@@ -8,10 +8,9 @@ currency pair and AsOfDate. Its pages are date windows, the same walk Square
 uses for payments, so the offset never grows into Intuit's cap.
 A wrapper row also has no top-level Id. Its identity is the Id of the one nested
 object, namespaced by that object's key. CompanyInfo and Preferences are the
-singleton class and are read from their dedicated endpoints. A production host
-is refused before any request. Every type is attempted every sweep. There is no
-skip list: a later realm that returns rows for a type that was empty or
-unsupported stages those rows on that sweep.
+singleton class and are read from their dedicated endpoints. Every type is
+attempted every sweep. There is no skip list: a later realm that returns rows
+for a type that was empty or unsupported stages those rows on that sweep.
 
 A type the realm does not contain is the shape of the stored data, not a failed
 read. The evidence is the response, recorded on the settled empty fact:
@@ -71,7 +70,10 @@ PAGE_SIZE = 1000
 PACE_SECONDS = 0.12
 REQUEST_BUDGET = 500
 CYCLE_SECONDS = 60
-HOSTS = {"sandbox": "sandbox-quickbooks.api.intuit.com"}
+HOSTS = {
+    "sandbox": "sandbox-quickbooks.api.intuit.com",
+    "production": "quickbooks.api.intuit.com",
+}
 REALM = re.compile(r"[0-9]{1,32}")
 # substitutionGroup IntuitObject in IntuitRestServiceDef.xsd, in that order.
 # Report is not in the group. Reachability is whatever this credential's calls return.
@@ -244,7 +246,7 @@ def poll(credentials, settings, *, now, timeout, state_cursor, http, sleep=None,
         raise PollError("refused_environment")
     resume_index, resume_start, sweep, open_ids, trusted, resume_rates = _resume(state_cursor)
     try:
-        pair = access_pair(connection, credentials, realm, now, http)
+        pair = access_pair(connection, credentials, realm, now, http, environment=environment)
     except BudgetExhausted:
         # The window was already spent. Keep the page this sweep still owes.
         return _stopped([], resume_index, resume_start, sweep, open_ids, [], trusted, set(), {}, None)

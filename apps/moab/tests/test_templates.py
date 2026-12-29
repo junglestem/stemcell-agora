@@ -339,8 +339,9 @@ class TemplateTests(TestCase):
         now = timezone.now()
         asked = []
 
-        def execute(sql, params=None):
-            if isinstance(sql, str) and "v_shared_facts" in sql and params:
+        def execute(statement, params=None):
+            text = statement if isinstance(statement, str) else statement.as_string(None)
+            if "v_shared_facts" in text and params:
                 asked.append(params[0])
 
         def fetchall():
@@ -383,7 +384,7 @@ class TemplateTests(TestCase):
         grants = [
             json.loads(call.args[1][0])
             for call in cursor.execute.call_args_list
-            if "department_grants" in call.args[0]
+            if "department_grants" in (call.args[0] if isinstance(call.args[0], str) else call.args[0].as_string(None))
         ]
         self.assertEqual(grants, [{"operations": {"read": [str(self.world.north.pk)]}}] * len(grants))
         self.assertGreaterEqual(len(grants), 2)

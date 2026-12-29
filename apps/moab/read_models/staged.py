@@ -462,11 +462,11 @@ def _legacy_rule_airports(scope):
     return airports
 
 
-def _stored(key, dataset, scope):
+def _stored(key, dataset, scope, fields=None):
     """Latest rows on the integration's domain, then on any other domain this viewer can read."""
     primary = DOMAINS.get(key, "operations")
     return shared.moab_staged_facts(
-        integration=key, dataset=dataset, domain=primary, grants=scope.fact_grants,
+        integration=key, dataset=dataset, domain=primary, grants=scope.fact_grants, fields=fields,
     )
 
 
@@ -497,14 +497,16 @@ def _project(key, entity, scope, name, dataset, query_spec=None):
     expands = key == "grafana" and dataset in {"grafana_states", "grafana_history", "grafana_rules"}
     limit = (query_spec.limit if query_spec and not (query_spec.where or query_spec.order_by or expands)
              else None)
-    params = dict(integration=key, dataset=dataset, domain=DOMAINS.get(key, "operations"),
-                  grants=scope.fact_grants, fields=None if expands else sorted(paths))
+    projected = None if expands else sorted(paths)
     if limit is None:
-        records = shared.moab_staged_facts(**params)
+        records = _stored(key, dataset, scope, projected)
         staged = max((staged for _, _, staged, _ in records), default=None)
         total = None
     else:
-        records, total, staged = shared.moab_staged_page(**params, limit=limit)
+        records, total, staged = shared.moab_staged_page(
+            integration=key, dataset=dataset, domain=DOMAINS.get(key, "operations"),
+            grants=scope.fact_grants, fields=projected, limit=limit,
+        )
     if not records:
         return empty_read(key, dataset, name)
     now = utcnow()

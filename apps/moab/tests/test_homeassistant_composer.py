@@ -20,7 +20,7 @@ class HomeAssistantComposerTests(SimpleTestCase):
         scope = Scope("owner", frozenset({"devops"}))
         rows = [{"entity_id": "light.office", "name": "Office light", "state": "on"}]
         reader = Mock(return_value=integrations.EntityRead(rows, None))
-        integration = replace(integrations.get("homeassistant"), read=reader, can_read=None)
+        integration = replace(integrations.get("homeassistant"), read=reader, read_query=None, can_read=None)
 
         def complete(messages, **kwargs):
             # Model the observed schema mistake unless the prompt explains the device representation.

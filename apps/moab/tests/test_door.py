@@ -120,7 +120,9 @@ class DoorTests(TestCase):
         binding, query = cursor.execute.call_args_list
         self.assertIn("app.department_grants", binding.args[0])
         self.assertEqual(json.loads(binding.args[1][0]), {"operations": {"read": [str(w.north.pk)]}})
-        self.assertIn("public.v_shared_facts", query.args[0])
+        statement = query.args[0]
+        text = statement if isinstance(statement, str) else statement.as_string(None)
+        self.assertIn("public.v_shared_facts", text)
         self.assertEqual(query.args[1][1], [w.north.pk])
 
     def test_websites_denies_signed_in_viewer_without_operations_read(self):

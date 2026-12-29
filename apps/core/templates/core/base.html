@@ -8,7 +8,7 @@
   <link rel="icon" type="{{ door_favicon.type }}"{% if door_favicon.sizes %} sizes="{{ door_favicon.sizes }}"{% endif %} href="{% static door_favicon.href %}">
   {% if door_favicon.apple %}<link rel="apple-touch-icon" href="{% static door_favicon.apple %}">{% endif %}
   <script src="{% static 'core/theme.js' %}"></script>
-  {% if chrome_user %}<meta name="csrf-token" content="{{ csrf_token }}">{% endif %}
+  {% block csrf_meta %}{% if chrome_user and shell_current %}<meta name="csrf-token" content="{{ csrf_token }}">{% endif %}{% endblock %}
   <meta name="abos-page-head">
   {% block head %}{% endblock %}
   <link rel="stylesheet" href="{% static 'core/base.css' %}" data-shell-base-style>

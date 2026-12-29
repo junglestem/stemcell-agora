@@ -1,0 +1,43 @@
+POST /liabilities/get
+Summary: Retrieve liabilities
+Documentation: https://github.com/plaid/plaid-openapi/blob/549cec41d1c6709afeb3491abc666144387eef8c/2020-09-14.yml
+
+The `/liabilities/get` endpoint returns various details about an Item with loan or credit accounts. Supported account types are account type `credit` with account subtype `credit card` or `paypal`, and account type `loan` with account subtype `auto`, `commercial`, `commercial line of credit`, `consumer`, `home equity`, `home equity loan`, `line of credit`, `loan`, `mortgage`, or `student`. The types of information returned can include balances and due dates, loan terms, and account details such as original loan amount and guarantor. Data is refreshed approximately once per day.
+
+The collector sends Plaid-Version: 2020-09-14 and the access token in the JSON body. Each object in `liabilities.credit`, `liabilities.mortgage`, `liabilities.student`, `liabilities.loan`, and `liabilities.line_of_credit` is staged as a liability row. Each object in an `aprs` array is staged as a liability_apr row. A refusal, including PRODUCT_NOT_READY when the Item has no liabilities product, is one failed liability row and the rest of the poll continues.
+
+Response 200 schema: LiabilitiesGetResponse
+Properties:
+- accounts (array of AccountBase): An array of accounts associated with the Item.
+- item (object Item)
+- liabilities (object LiabilitiesObject): An object containing liability accounts.
+- request_id (object RequestID)
+
+LiabilitiesObject properties:
+- credit (array of CreditCardLiability, nullable): The credit accounts returned.
+- mortgage (array of MortgageLiability, nullable): The mortgage accounts returned.
+- student (array of StudentLoan, nullable): The student loan accounts returned.
+- loan (array of LoanLiability, nullable): The closed-end loan accounts returned.
+- line_of_credit (array of LineOfCreditLiability, nullable): The line of credit accounts returned.
+
+Fields the liability read catalog projects:
+- account_id (string): The ID of the account that this liability belongs to. Each account can only contain one liability.
+- minimum_payment_amount (number, nullable): The minimum payment due for the next billing cycle. Present on credit, student, and line of credit. Not a mortgage field.
+- next_monthly_payment (number, nullable): The amount of the next mortgage payment.
+- next_payment_amount (number, nullable): The amount of the next scheduled payment on a closed-end loan or a line of credit.
+- next_payment_due_date (string, date, nullable): The due date for the next payment, `YYYY-MM-DD`. The due date is `null` if a payment is not expected.
+- last_payment_amount (number, nullable): The amount of the last or most recent payment.
+- last_payment_date (string, date, nullable): The date of the last payment, `YYYY-MM-DD`.
+- last_statement_balance (number, nullable): The total amount owed as of the last statement issued. Present on credit, student, and line of credit.
+- last_statement_issue_date (string, date, nullable): The date of the last statement, `YYYY-MM-DD`. Present on credit, student, and line of credit.
+- interest_rate_percentage (number): The interest rate on a student loan as a percentage.
+- interest_rate.percentage (number, nullable): Percentage value of interest payable on a mortgage, closed-end loan, or line of credit. The pinned text says this is not an APR. `interest_rate.type` is `fixed` or `variable`.
+- is_overdue (boolean, nullable): `true` if a payment is currently overdue. Availability is limited. Present on credit and student.
+
+APR properties (each aprs[] item on a credit card or a line of credit). The liability_apr read catalog projects these:
+- apr_percentage (number): Annual Percentage Rate applied.
+- apr_type (string enum=['balance_transfer_apr', 'cash_apr', 'penalty_apr', 'purchase_apr', 'special']): The type of balance to which the APR applies.
+- balance_subject_to_apr (number, nullable): Amount of money that is subjected to the APR if a balance was carried beyond the payment due date.
+- interest_charge_amount (number, nullable): Amount of money charged due to interest from the last statement.
+
+The pinned text says APR information is not provided by all card issuers. If APR data is not available, the `aprs` array is empty.

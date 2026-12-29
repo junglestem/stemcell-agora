@@ -1,6 +1,6 @@
 # transaction
 
-One Plaid transaction kept from a sync. The payload is one `Transaction` from `added` or `modified` in `raw/transactions-sync.txt` (`POST /transactions/sync`). The collector starts each poll with an empty cursor, keeps the latest added or modified object for each `transaction_id`, and drops a transaction that appears in `removed`. A transaction whose `account_id` is not one of the Item's accounts is not staged. FIBO's IndividualTransaction is an event with a monetary impact documented in the records of an account (https://spec.edmcouncil.org/fibo/ontology/FBC/ProductsAndServices/ClientsAndAccounts/IndividualTransaction). This row is aligned to that class. It does not restate the class.
+One Plaid transaction kept from a sync. The payload is one `Transaction` from `added` or `modified` in `raw/transactions-sync.txt` (`POST /transactions/sync`). The collector starts each poll with an empty cursor and keeps the latest added or modified object for each `transaction_id` that is still present at the end of the sync. A transaction that is still in `removed` is staged as `removed_transaction` instead. A transaction is staged even when its `account_id` was not in `/accounts/get`. FIBO's IndividualTransaction is an event with a monetary impact documented in the records of an account (https://spec.edmcouncil.org/fibo/ontology/FBC/ProductsAndServices/ClientsAndAccounts/IndividualTransaction). This row is aligned to that class. It does not restate the class.
 
 Preferred label: Plaid transaction
 Synonyms: bank transaction, account activity
@@ -47,7 +47,7 @@ Synonyms: activity date
 
 ### amount
 
-The reported transaction amount in the transaction currency. Bottom-up, it is the payload field `amount` in `raw/transactions-sync.txt`, a number. The collector stages eligible added and modified transactions and does not filter on `pending`, so a pending row keeps the amount Plaid reported. The pinned text says that, except for Income, a positive amount means money moved out of the account, and that a pending amount can change before settlement. The read catalog projects it as a decimal. FIBO's MonetaryAmount is an amount of money in monetary units (https://spec.edmcouncil.org/fibo/ontology/FND/Accounting/CurrencyAmount/MonetaryAmount). This number is aligned to that class.
+The reported transaction amount in the transaction currency. Bottom-up, it is the payload field `amount` in `raw/transactions-sync.txt`, a number. The collector stages added and modified transactions that are still present at the end of the sync, including an account `/accounts/get` did not list, and does not filter on `pending`, so a pending row keeps the amount Plaid reported. The pinned text says that, except for Income, a positive amount means money moved out of the account, and that a pending amount can change before settlement. The read catalog projects it as a decimal. FIBO's MonetaryAmount is an amount of money in monetary units (https://spec.edmcouncil.org/fibo/ontology/FND/Accounting/CurrencyAmount/MonetaryAmount). This number is aligned to that class.
 
 Preferred label: transaction amount
 Synonyms: reported amount, money amount

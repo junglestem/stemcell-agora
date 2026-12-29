@@ -717,33 +717,175 @@ class SquareTests(SimpleTestCase):
         self.assertFalse(any(record.source_record == "cust-1" for record in second.records))
 
 
+def _plaid_surface(url, kwargs, *, host, balance=None, liabilities=None, added=None, removed=None):
+    """One sandbox or production Plaid response. Sync calls carry no stored cursor."""
+    if not url.startswith(host):
+        raise AssertionError(url)
+    if url.endswith("/accounts/get"):
+        return 200, {
+            "accounts": [{"account_id": "acc-1", "name": "Checking", "balances": {"current": 4, "iso_currency_code": "USD"}}],
+            "item": {"item_id": "item-1", "access_token": "echoed"},
+        }, None
+    if url.endswith("/accounts/balance/get"):
+        return 200, balance if balance is not None else {"accounts": [{
+            "account_id": "acc-1", "name": "Checking", "type": "depository", "subtype": "checking",
+            "balances": {"current": 9.5, "available": 8, "limit": 0, "iso_currency_code": "USD", "last_updated_datetime": None},
+        }], "item": {"item_id": "item-1"}}, None
+    if url.endswith("/liabilities/get"):
+        return 200, liabilities if liabilities is not None else {
+            "accounts": [], "item": {"item_id": "item-1"},
+            "liabilities": {"credit": [{
+                "account_id": "acc-1",
+                "aprs": [{
+                    "apr_percentage": 19.99, "apr_type": "purchase_apr",
+                    "balance_subject_to_apr": 50, "interest_charge_amount": 1.25,
+                }],
+                "is_overdue": False,
+                "last_payment_amount": 40, "last_payment_date": "2026-12-01",
+                "last_statement_balance": 100, "last_statement_issue_date": "2026-11-28",
+                "minimum_payment_amount": 25, "next_payment_due_date": "2026-12-28",
+            }], "mortgage": [{
+                "account_id": "acc-mortgage",
+                "interest_rate": {"percentage": 6.25, "type": "fixed"},
+                "last_payment_amount": 900, "last_payment_date": "2026-12-01",
+                "next_monthly_payment": 1100, "next_payment_due_date": "2027-01-01",
+            }], "student": [{
+                "account_id": "acc-student", "interest_rate_percentage": 4.5,
+                "minimum_payment_amount": 30, "next_payment_due_date": "2027-01-15",
+                "last_payment_amount": 30, "last_payment_date": "2026-12-15",
+                "last_statement_balance": 800, "last_statement_issue_date": "2026-12-01",
+                "is_overdue": False,
+            }], "loan": [], "line_of_credit": []},
+        }, None
+    if url.endswith("/transactions/sync"):
+        if "cursor" in kwargs["json"]:
+            raise AssertionError(kwargs["json"]["cursor"])
+        return 200, {"added": added if added is not None else [
+            {"transaction_id": "tx-1", "account_id": "acc-1", "amount": 1.5, "name": "Market", "date": "2026-12-02", "pending": False, "iso_currency_code": "USD"},
+            {"transaction_id": "tx-foreign", "account_id": "acc-foreign", "amount": 2, "name": "Other", "date": "2026-12-03", "pending": True, "iso_currency_code": "USD"},
+        ], "modified": [], "removed": [] if removed is None else removed, "next_cursor": "done", "has_more": False}, None
+    raise AssertionError(url)
+
+
 class PlaidTests(SimpleTestCase):
-    def test_syncs_from_an_empty_cursor_and_never_asks_for_balances(self):
+    def test_stages_balances_liabilities_removals_and_every_synced_account(self):
         def handler(method, url, kwargs):
             self.assertEqual(method, "POST")
-            self.assertNotIn("balance", url)
-            if url.endswith("/accounts/get"):
-                return 200, {"accounts": [{"account_id": "acc-1", "name": "Checking"}], "item": {"item_id": "item-1", "access_token": "echoed"}}, None
-            self.assertNotIn("cursor", kwargs["json"])
-            return 200, {"added": [
-                {"transaction_id": "tx-1", "account_id": "acc-1", "amount": 1.5},
-                {"transaction_id": "tx-foreign", "account_id": "acc-foreign", "amount": 2},
-            ], "modified": [], "removed": [], "next_cursor": "done", "has_more": False}, None
+            return _plaid_surface(url, kwargs, host="https://sandbox.plaid.com", removed=[
+                {"transaction_id": "tx-old", "account_id": "acc-foreign"},
+            ])
 
         outcome, calls = run(plaid.poll, {
             "PLAID_CLIENT_ID": "id", "PLAID_SECRET": "secret", "PLAID_ACCESS_TOKEN": "access",
         }, {"PLAID_ENVIRONMENT": "sandbox"}, handler)
-        self.assertEqual([url.rsplit("/", 1)[-1] for url in urls(calls)], ["get", "sync"])
+        self.assertEqual([urlsplit_path(url) for url in urls(calls)], [
+            "/accounts/get", "/accounts/balance/get", "/liabilities/get", "/transactions/sync",
+        ])
         item = next(record for record in outcome.records if record.dataset == "item")
         self.assertEqual(redact(item.payload)["access_token"], {"present": True})
         transactions = [record for record in outcome.records if record.dataset == "transaction"]
-        self.assertEqual([record.source_record for record in transactions], ["tx-1"])
+        self.assertEqual([record.source_record for record in transactions], ["tx-1", "tx-foreign"])
         self.assertIsInstance(transactions[0].payload["amount"], Decimal)
+        removed = [record for record in outcome.records if record.dataset == "removed_transaction"]
+        self.assertEqual([record.source_record for record in removed], ["tx-old"])
+        self.assertEqual(removed[0].payload["account_id"], "acc-foreign")
+        balance = next(record for record in outcome.records if record.dataset == "balance")
+        self.assertEqual(balance.payload["balances"]["current"], Decimal("9.5"))
+        liabilities = {record.source_record: record.payload for record in outcome.records if record.dataset == "liability"}
+        self.assertEqual(liabilities["acc-1"]["minimum_payment_amount"], Decimal("25"))
+        self.assertEqual(liabilities["acc-mortgage"]["interest_rate"]["percentage"], Decimal("6.25"))
+        self.assertEqual(liabilities["acc-student"]["interest_rate_percentage"], Decimal("4.5"))
+        apr = next(record for record in outcome.records if record.dataset == "liability_apr")
+        self.assertEqual(apr.source_record, "acc-1:0")
+        self.assertEqual(apr.payload["apr_percentage"], Decimal("19.99"))
+        self.assertEqual(apr.payload["apr_type"], "purchase_apr")
         self.assertTrue(all(record.scope == {"account": "item-1"} for record in outcome.records))
-        with self.assertRaises(PollError):
+        self.assertEqual(outcome.complete_datasets, frozenset(plaid.DATASETS))
+        self._assert_read_surface(liabilities["acc-1"], liabilities["acc-mortgage"], apr.payload, balance.payload)
+
+    def test_production_is_called_and_an_unknown_environment_is_refused(self):
+        def handler(method, url, kwargs):
+            return _plaid_surface(url, kwargs, host="https://production.plaid.com")
+
+        outcome, calls = run(plaid.poll, {
+            "PLAID_CLIENT_ID": "id", "PLAID_SECRET": "secret", "PLAID_ACCESS_TOKEN": "access",
+        }, {"PLAID_ENVIRONMENT": "production"}, handler)
+        self.assertTrue(all(url.startswith("https://production.plaid.com/") for url in urls(calls)))
+        self.assertTrue(any(record.dataset == "liability" for record in outcome.records))
+        with self.assertRaises(PollError) as raised:
             run(plaid.poll, {
                 "PLAID_CLIENT_ID": "id", "PLAID_SECRET": "secret", "PLAID_ACCESS_TOKEN": "access",
-            }, {"PLAID_ENVIRONMENT": "production"}, handler)
+            }, {"PLAID_ENVIRONMENT": "development"}, handler)
+        self.assertEqual(raised.exception.error_class, "refused_environment")
+
+    def test_a_product_refusal_is_a_failed_row_and_the_sync_still_stages(self):
+        def handler(method, url, kwargs):
+            if url.endswith("/accounts/balance/get"):
+                return 400, {"error_code": "ITEM_LOGIN_REQUIRED", "error_type": "ITEM_ERROR"}, None
+            if url.endswith("/liabilities/get"):
+                return 400, {"error_code": "PRODUCT_NOT_READY", "error_type": "ITEM_ERROR"}, None
+            return _plaid_surface(url, kwargs, host="https://sandbox.plaid.com", removed=[])
+
+        outcome, calls = run(plaid.poll, {
+            "PLAID_CLIENT_ID": "id", "PLAID_SECRET": "secret", "PLAID_ACCESS_TOKEN": "access",
+        }, {"PLAID_ENVIRONMENT": "sandbox"}, handler)
+        failed = {(record.dataset, record.error_class, record.state) for record in outcome.records if record.state == "failed"}
+        self.assertEqual(failed, {("balance", "ITEM_LOGIN_REQUIRED", "failed"), ("liability", "PRODUCT_NOT_READY", "failed")})
+        self.assertTrue(any(record.dataset == "transaction" and record.source_record == "tx-foreign" for record in outcome.records))
+        self.assertNotIn(plaid.BALANCE_DATASET, outcome.complete_datasets)
+        self.assertNotIn(plaid.LIABILITY_DATASET, outcome.complete_datasets)
+        self.assertIn(plaid.TRANSACTION_DATASET, outcome.complete_datasets)
+
+    def test_a_balance_throttle_fails_the_poll(self):
+        def handler(method, url, kwargs):
+            if url.endswith("/accounts/balance/get"):
+                return 429, {"error_code": "RATE_LIMIT_EXCEEDED"}, {"headers": {"Retry-After": "9"}}
+            return _plaid_surface(url, kwargs, host="https://sandbox.plaid.com")
+
+        with self.assertRaises(PollError) as raised:
+            run(plaid.poll, {
+                "PLAID_CLIENT_ID": "id", "PLAID_SECRET": "secret", "PLAID_ACCESS_TOKEN": "access",
+            }, {"PLAID_ENVIRONMENT": "sandbox"}, handler)
+        self.assertEqual(raised.exception.retry_after, 9)
+
+    def _assert_read_surface(self, credit, mortgage, apr, balance):
+        """The staged payloads project through the registered Plaid read catalog."""
+        from apps.commondata.collector.project import guard
+        from apps.moab import integrations
+        from apps.moab.read_models.staged import SURFACES, _fields, _value
+
+        secrets = ["id", "secret", "access"]
+        schema = integrations.get("plaid").schema
+        expected = {
+            "liability": guard(credit, secrets),
+            "balance": guard(balance, secrets),
+            "liability_apr": guard(apr, secrets),
+        }
+        checks = {
+            "liability": {"minimum_payment_amount": 25.0, "next_payment_due_date": "2026-12-28", "last_statement_balance": 100.0, "last_payment_amount": 40.0},
+            "balance": {"current": 9.5, "available": 8.0, "currency": "USD"},
+            "liability_apr": {"apr_percentage": 19.99, "apr_type": "purchase_apr", "interest_charge_amount": 1.25},
+        }
+        for entity, payload in expected.items():
+            dataset, spec = SURFACES["plaid"][entity]
+            self.assertEqual(dataset, entity)
+            projected = {field.name: _value(payload, path, field.type) for field, path in _fields(spec)}
+            for name, value in checks[entity].items():
+                self.assertEqual(projected[name], value)
+            self.assertEqual(
+                {field.name for field in schema.entity(entity).fields},
+                {"source_record", *projected},
+            )
+        mortgage_payload = guard(mortgage, secrets)
+        _, spec = SURFACES["plaid"]["liability"]
+        mortgage_row = {field.name: _value(mortgage_payload, path, field.type) for field, path in _fields(spec)}
+        self.assertEqual(mortgage_row["next_monthly_payment"], 1100.0)
+        self.assertEqual(mortgage_row["interest_rate"], 6.25)
+        self.assertIsNone(mortgage_row["minimum_payment_amount"])
+
+
+def urlsplit_path(url):
+    return "/" + url.split("://", 1)[1].split("/", 1)[1]
 
 
 # IntuitRestServiceDef.xsd substitutionGroup IntuitObject, in document order. Report is not in the group.

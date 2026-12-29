@@ -116,6 +116,8 @@ EXPOSURE_CASES = (
     ("plaid", {"PLAID_CLIENT_ID": "test-id", "PLAID_SECRET": "test-secret", "PLAID_ACCESS_TOKEN": "test-token"},
      {"PLAID_ENVIRONMENT": "sandbox"}, {"account": ["item-1"]}, {
          "/accounts/get": {"accounts": [], "item": {"item_id": "item-1", "institution_id": "ins_1"}},
+         "/accounts/balance/get": {"accounts": []},
+         "/liabilities/get": {"liabilities": {"credit": [], "mortgage": [], "student": []}},
          "/transactions/sync": {"added": [], "modified": [], "removed": [], "next_cursor": "done", "has_more": False},
      }, {
          "item": ("item", {"item_id": "item-1", "institution_id": "ins_1"}),

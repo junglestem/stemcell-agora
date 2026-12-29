@@ -1,5 +1,5 @@
 {% if manual_pins >= 2 %}
-{% include "core/callout.html" with tone="warning" headline="Manual cadence pins" body="Auto follows the system heartbeat. Manual is a cadence a person set." only %}
+{% include "core/callout.html" with tone="neutral" headline="Manual cadence pins" body="Auto follows the system heartbeat. Manual is a cadence a person set." only %}
 {% endif %}
 {% if order_error %}<p class="errorlist" role="alert">{{ order_error }}</p>{% endif %}
 <div class="capture-grid" aria-label="Enabled integrations in run order" x-data="collectorRunOrder">

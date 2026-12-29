@@ -1,4 +1,5 @@
 """Published Website facts projected into the frozen query schema."""
+import json
 import logging
 from datetime import timedelta
 from django.db import connections
@@ -23,6 +24,16 @@ PROBE_FIELDS = (
     integrations.Field("latency_ms", "integer", "Probe duration in milliseconds, when measured."),
     integrations.Field("detail", "string", "The probe's one-line account of the result."),
 )
+ATTEMPT_FIELDS = (
+    integrations.Field("initial_attempt", "string", "Initial probe evidence as JSON when a retry ran."),
+    integrations.Field("retry_error", "string", "Error class when an unexpected retry failure left the initial result current."),
+)
+EVIDENCE_FIELDS = {
+    "dns": integrations.Field("addresses", "string", "All resolver results as JSON, including address families and socket addresses."),
+    "tls": integrations.Field("peer_certificates", "string", "Peer certificates for each HTTPS hop as JSON, including parsed fields and base64 DER."),
+    "http": integrations.Field("responses", "string", "HTTP responses in request order as JSON, with URL, status, ordered headers and base64 body bytes."),
+}
+JSON_FIELDS = {"initial_attempt", *(field.name for field in EVIDENCE_FIELDS.values())}
 PROBE_EXTRAS = {
     "dns": (),
     "tls": (integrations.Field("cert_days_left", "integer", "Days remaining on the TLS certificate at probe time."),),
@@ -44,7 +55,8 @@ SCHEMA = integrations.Schema(
             integrations.Entity(
                 f"{level}_status", f"Latest {level.upper()} probe result per watched website.",
                 (integrations.Field("site", "string", "The watched website's public hostname."),
-                 *PROBE_FIELDS, *fields),
+                 *PROBE_FIELDS, *fields, *ATTEMPT_FIELDS,
+                 *((EVIDENCE_FIELDS[level],) if level in EVIDENCE_FIELDS else ())),
             )
             for level, fields in PROBE_EXTRAS.items()
         ),
@@ -57,6 +69,8 @@ SCHEMA = integrations.Schema(
                 integrations.Field("responding", "boolean", "True when the site answered at all, that is state is up or responding."),
                 integrations.Field("latency_ms", "integer", "How long the HTTP probe took, in milliseconds: the answer time, or for a site that did not answer the time the probe waited before it failed (a timeout shows as a long wait); empty only when the HTTP probe was not reached (for example DNS is down)."),
                 integrations.Field("detail", "string", "The probe's one-line account of the answer, for example the status it returned."),
+                EVIDENCE_FIELDS["http"],
+                *ATTEMPT_FIELDS,
                 integrations.Field("status_code", "integer", "The HTTP status code the site answered with; empty when it did not answer."),
             ),
         ),
@@ -65,6 +79,7 @@ SCHEMA = integrations.Schema(
             (
                 integrations.Field("site", "string", "The website's public name (its hostname), for example junglestem.com."),
                 integrations.Field("state", "enum", "Overall health: up, responding (degraded), down, or unknown when the probe could not confirm health.", values=LEVEL_STATES),
+                *ATTEMPT_FIELDS,
                 integrations.Field("failing_level", "enum", "The lowest level in the stack (dns, tls, http, app) that is down, else the first that is only responding; empty when no level is down or responding.", values=LEVELS),
                 integrations.Field("latency_ms", "integer", "How long the HTTP probe took, in milliseconds: the answer time, or for a site that did not answer the time the probe waited before it failed; empty only when the HTTP probe was not reached (for example DNS is down)."),
                 integrations.Field("disagreement", "boolean", "True when a higher level reports healthy while a lower one it depends on reports down: contradictory evidence."),
@@ -104,7 +119,8 @@ SCHEMA = integrations.Schema(
         "Staged for each website: a snapshot of its latest probe (dns_status, tls_status, http_status, app_status, verdict, http_latency) and a timestamped history of the HTTP level's probes (http_latency_history: latency and state, one row per probe). The snapshot is not a live check, and each answer shows how old the data is. Sites are probed every five minutes.",
         f"This history read covers the last {HISTORY_DAYS} days: a question reaching back further is answered only from those {HISTORY_DAYS} days, so say so.",
         "Trends, ping time over time and HTTP uptime over a period are answerable from http_latency_history; for a long stretch use the limit and order rather than expecting a row per minute. Use dns_status, tls_status and app_status for the latest standalone probes.",
-        "Not staged, so not answerable: absolute certificate expiry dates, page content, a history of the DNS, TLS or application level or of the overall verdict, past incident write-ups, and any website that is not on the watched list.",
+        "DNS addresses, peer certificates and HTTP responses are available on their status entities. HTTP response bodies are encoded as base64 within the response JSON. On a retry, each status also retains its first observation.",
+        "Not staged, so not answerable: a history of the DNS, TLS or application level or of the overall verdict, past incident write-ups, and any website that is not on the watched list.",
     ),
 )
 
@@ -116,6 +132,15 @@ STAGED_KEYS = {
 
 
 def _row(entity: str, site: site_table.Site, value: dict) -> dict:
+    row = _status_row(entity, site, value)
+    fields = {field.name for field in SCHEMA.entity(entity).fields}
+    for key in fields & (JSON_FIELDS | {"retry_error"}):
+        evidence = value.get(key)
+        row[key] = json.dumps(evidence) if key in JSON_FIELDS and evidence is not None else evidence
+    return row
+
+
+def _status_row(entity: str, site: site_table.Site, value: dict) -> dict:
     name = site.name
     if entity in PROBE_DATASETS:
         fields = (*PROBE_FIELDS, *PROBE_EXTRAS[PROBE_DATASETS[entity]])
@@ -158,7 +183,8 @@ def _project(entity, scope, dataset):
     now = utcnow()
     records = shared.moab_website_facts(
         dataset=dataset, since=now - timedelta(days=HISTORY_DAYS),
-        grants=scope.fact_grants,
+        grants=scope.fact_grants, latency_only=entity in {"http_latency", "http_latency_history"},
+        history=entity == "http_latency_history",
     )
     watched = site_table.watched_sites()
     by_slug = {site.slug: site for site in watched}

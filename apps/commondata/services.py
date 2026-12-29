@@ -211,7 +211,7 @@ def collector_emission():
     return found
 
 
-def moab_website_facts(*, dataset, since, grants):
+def moab_website_facts(*, dataset, since, grants, latency_only=False, history=False):
     """Read the Website probe series through the shared role.
 
     The probe series keeps its collector classification when its home department changes.
@@ -229,12 +229,21 @@ def moab_website_facts(*, dataset, since, grants):
         _bind_department_grants(cursor, grants)
         started = time.monotonic()
         cursor.execute(
-            """SELECT source_record, observed_at, staged_at, payload
-               FROM public.v_shared_facts
-               WHERE integration_key = 'websites' AND dataset = %s AND rbac_domain = 'operations'
-                 AND org_node_id = ANY(%s::uuid[]) AND observed_at >= %s
+            """WITH observations AS (
+                   SELECT source_record, observed_at, staged_at, id, payload,
+                          row_number() OVER (PARTITION BY source_record ORDER BY observed_at DESC, id DESC) AS newest
+                   FROM public.v_shared_facts
+                   WHERE integration_key = 'websites' AND dataset = %s AND rbac_domain = 'operations'
+                     AND org_node_id = ANY(%s::uuid[]) AND observed_at >= %s
+                     AND (%s OR NOT %s OR payload->>'latency_ms' IS NOT NULL)
+               )
+               SELECT source_record, observed_at, staged_at,
+                      CASE WHEN %s THEN jsonb_build_object('state', payload->'state', 'latency_ms', payload->'latency_ms')
+                           ELSE payload END
+               FROM observations
+               WHERE %s OR newest = 1
                ORDER BY observed_at, id""",
-            (dataset, sorted(nodes), since),
+            (dataset, sorted(nodes), since, history, latency_only, latency_only, history),
         )
         fetched = cursor.fetchall()
         latency_ms = int((time.monotonic() - started) * 1000)

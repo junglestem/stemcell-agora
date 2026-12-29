@@ -1,3 +1,4 @@
+import base64
 import json
 import logging
 import ssl
@@ -2811,6 +2812,9 @@ class _Page:
             def read(self):
                 return page.body
 
+            def getheaders(self):
+                return [("X-Test", "first"), ("X-Test", "second")]
+
             def getheader(self, name):
                 if name == "Location":
                     return page.location
@@ -2828,8 +2832,8 @@ class _Socket:
         self._cert = cert
         self.timeouts = []
 
-    def getpeercert(self):
-        return self._cert
+    def getpeercert(self, binary_form=False):
+        return b"certificate DER" if binary_form else self._cert
 
     def settimeout(self, timeout):
         self.timeouts.append(timeout)
@@ -2991,7 +2995,38 @@ class WebsitesTests(SimpleTestCase):
         self.assertEqual(records["verdict"].payload["state"], "up")
         self.assertEqual(records["tls"].payload["state"], "up")
 
-    def test_retries_a_down_level_once_and_stages_the_final_observation(self):
+    def test_widened_evidence_survives_a_retry_and_redirect(self):
+        body = b"<html>" + bytes(range(256)) * 32
+        pages = iter([
+            _Page(fail="response"),
+            _Page(status=302, body=b"redirect", location="/page"),
+            _Page(body=body),
+        ])
+        addresses = [
+            (2, 1, 6, "", ("192.0.2.1", 443)),
+            (10, 1, 6, "", ("2001:db8::1", 443, 0, 3)),
+        ]
+        with (
+            patch.object(websites, "SITES", websites.SITES[:1]),
+            patch.object(websites.socket, "getaddrinfo", return_value=addresses),
+            patch.object(websites, "_open", side_effect=lambda host: _Conn(next(pages), self._cert())),
+        ):
+            outcome, _ = run(websites.poll, {}, {}, lambda *args: None)
+        records = {record.dataset: record.payload for record in outcome.records}
+        self.assertEqual(records["dns"]["addresses"][1]["socket_address"], ["2001:db8::1", 443, 0, 3])
+        self.assertEqual(records["tls"]["peer_certificates"][0]["certificate"], self._cert())
+        self.assertEqual(base64.b64decode(records["tls"]["peer_certificates"][0]["der_base64"]), b"certificate DER")
+        responses = records["http"]["responses"]
+        self.assertEqual([response["status_code"] for response in responses], [302, 200])
+        self.assertEqual(responses[1]["headers"], [
+            {"name": "X-Test", "value": "first"}, {"name": "X-Test", "value": "second"},
+        ])
+        self.assertEqual(base64.b64decode(responses[0]["body_base64"]), b"redirect")
+        self.assertEqual(base64.b64decode(responses[1]["body_base64"]), body)
+        self.assertEqual(records["http"]["initial_attempt"]["state"], "unknown")
+        self.assertEqual(records["verdict"]["state"], "up")
+
+    def test_retries_a_down_level_once_and_stages_both_observations(self):
         calls = []
 
         class Prober:
@@ -3012,12 +3047,7 @@ class WebsitesTests(SimpleTestCase):
         self.assertTrue(all(record.state == "settled" for record in outcome.records))
 
     def test_a_connect_timeout_is_retried_after_the_other_sites_and_that_attempt_is_staged(self):
-        """The staged unknown at CONNECT_TIMEOUT is the immediate retry of the first names.
-
-        TLS and HTTP both unknown, with the connect budget as the latency, is the
-        branch that fires before a certificate is read. That attempt is not the
-        one that is staged when a later pass reaches the host.
-        """
+        """The successful retry is current and the timeout stays in its evidence."""
         order = []
         timed_out = (
             {"state": "unknown", "latency_ms": websites.CONNECT_TIMEOUT * 1000, "detail": "TLS probe timed out (TimeoutError)"},
@@ -3055,6 +3085,7 @@ class WebsitesTests(SimpleTestCase):
         self.assertEqual(http.payload["latency_ms"], 180)
         self.assertEqual(http.payload["detail"], "status 200")
         self.assertNotIn("timed out", tls.payload["detail"])
+        self.assertEqual(tls.payload["initial_attempt"], timed_out[0])
         self.assertTrue(all(record.state == "settled" for record in outcome.records))
 
     def test_a_stored_list_is_what_this_cycle_probes(self):

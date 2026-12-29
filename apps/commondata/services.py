@@ -8,6 +8,7 @@ from uuid import UUID, uuid4
 from django.conf import settings
 from django.core.exceptions import PermissionDenied
 from django.db import connections, transaction
+from psycopg import sql
 from psycopg.types.json import Jsonb
 
 from apps.access import services as access
@@ -212,39 +213,47 @@ def collector_emission():
     return found
 
 
-def moab_website_facts(*, dataset, since, grants, latency_only=False, history=False):
-    """Read the Website probe series through the shared role.
-
-    The probe series keeps its collector classification when its home department changes.
-    """
-    if dataset not in {"dns", "tls", "http", "app", "verdict"} or "moab_ro" not in connections:
-        return []
+def _fact_read_nodes(grants):
     tenant = tenancy.deployment_tenant()
     if tenant is None or not tenant.is_active:
-        return []
+        return set()
     nodes = {node for node, _, owner in tenancy.active_graph() if owner == tenant.pk}
     nodes.intersection_update(node for _, verb, node in grants if verb == "read")
+    if not nodes:
+        return set()
+    return nodes
+
+
+def moab_website_facts(*, dataset, since, grants, latency_only=False, history=False, fields=None):
+    """Read Website observations through the shared role."""
+    if dataset not in {"dns", "tls", "http", "app", "verdict"} or "moab_ro" not in connections:
+        return []
+    nodes = _fact_read_nodes(grants)
     if not nodes:
         return []
     with transaction.atomic(using="moab_ro"), connections["moab_ro"].cursor() as cursor:
         _bind_department_grants(cursor, grants)
         started = time.monotonic()
+        if latency_only and fields is None:
+            fields = ("state", "latency_ms")
+        projection = _fact_projection(fields)
+        rank = sql.SQL(""", row_number() OVER (
+            PARTITION BY source_record ORDER BY observed_at DESC, id DESC
+        ) AS newest""") if not history else sql.SQL("")
+        latest = sql.SQL("WHERE newest = 1") if not history else sql.SQL("")
         cursor.execute(
-            """WITH observations AS (
-                   SELECT source_record, observed_at, staged_at, id, payload,
-                          row_number() OVER (PARTITION BY source_record ORDER BY observed_at DESC, id DESC) AS newest
+            sql.SQL("""WITH observations AS (
+                   SELECT source_record, observed_at, staged_at, id, payload{rank}
                    FROM public.v_shared_facts
                    WHERE integration_key = 'websites' AND dataset = %s AND rbac_domain = 'operations'
                      AND org_node_id = ANY(%s::uuid[]) AND observed_at >= %s
                      AND (%s OR NOT %s OR payload->>'latency_ms' IS NOT NULL)
                )
-               SELECT source_record, observed_at, staged_at,
-                      CASE WHEN %s THEN jsonb_build_object('state', payload->'state', 'latency_ms', payload->'latency_ms')
-                           ELSE payload END
+               SELECT source_record, observed_at, staged_at, {projection}
                FROM observations
-               WHERE %s OR newest = 1
-               ORDER BY observed_at, id""",
-            (dataset, sorted(nodes), since, history, latency_only, latency_only, history),
+               {latest}
+               ORDER BY observed_at, id""").format(rank=rank, projection=projection, latest=latest),
+            (dataset, sorted(nodes), since, history, latency_only),
         )
         fetched = cursor.fetchall()
         latency_ms = int((time.monotonic() - started) * 1000)
@@ -253,45 +262,129 @@ def moab_website_facts(*, dataset, since, grants, latency_only=False, history=Fa
             for record, observed, staged, payload in fetched]
 
 
-def moab_staged_facts(*, integration, dataset, domain, grants):
+def _fact_projection(fields):
+    if fields is None:
+        return sql.SQL("payload")
+    # Return only requested paths, keyed by their dotted names for the adapter.
+    args = []
+    for field in fields:
+        args.extend((sql.Literal(field), sql.SQL("payload #> {}::text[]").format(sql.Literal(field.split(".")))))
+    return sql.SQL("jsonb_build_object({})").format(sql.SQL(", ").join(args))
+
+
+def moab_website_history(*, sites, since, grants, select, keys, payload_needed, predicate, params, order_by, limit):
+    """Read a bounded history page and the freshness of the whole watched series.
+
+    Only metadata and scalar filter/order keys enter the materialized CTE. Wide
+    payloads are looked up by id after the limit, when a selected field needs one.
+    """
+    if not sites or "moab_ro" not in connections or not (nodes := _fact_read_nodes(grants)):
+        return [], 0, None
+    evidence = sql.SQL("""
+        LEFT JOIN LATERAL (
+            SELECT payload FROM public.v_shared_facts
+            WHERE id = page.id AND observed_at = page.observed_at
+            LIMIT 1
+        ) AS selected_fact ON true
+    """) if payload_needed else sql.SQL("")
+    with transaction.atomic(using="moab_ro"), connections["moab_ro"].cursor() as cursor:
+        _bind_department_grants(cursor, grants)
+        started = time.monotonic()
+        cursor.execute(sql.SQL("""
+            WITH observations AS MATERIALIZED (
+                SELECT f.id, f.observed_at, f.staged_at, s.slug, s.site{keys}
+                FROM public.v_shared_facts f
+                JOIN unnest(%s::text[], %s::text[]) AS s(slug, site) ON s.slug = f.source_record
+                WHERE f.integration_key = 'websites' AND f.dataset = 'http'
+                  AND f.rbac_domain = 'operations' AND f.org_node_id = ANY(%s::uuid[])
+                  AND f.observed_at >= %s
+            ), latest AS (
+                SELECT DISTINCT ON (slug) observed_at, staged_at, first_observed, first_id
+                FROM (
+                    SELECT slug, id, observed_at, staged_at,
+                           first_value(observed_at) OVER first_probe AS first_observed,
+                           first_value(id) OVER first_probe AS first_id
+                    FROM observations
+                    WINDOW first_probe AS (PARTITION BY slug ORDER BY observed_at, id)
+                ) probes
+                ORDER BY slug, observed_at DESC, id DESC
+            ), freshness AS (
+                SELECT observed_at AS source_observed, staged_at AS source_staged FROM latest
+                ORDER BY observed_at, first_observed, first_id LIMIT 1
+            ), page AS (
+                SELECT page.*, count(*) OVER () AS total
+                FROM observations AS page
+                WHERE {predicate}
+                ORDER BY {order_by}
+                LIMIT %s
+            )
+            SELECT freshness.source_observed, freshness.source_staged, page.total, {select}
+            FROM freshness LEFT JOIN page ON true
+            {evidence}
+            ORDER BY {order_by}
+        """).format(select=select, keys=keys, predicate=predicate, order_by=order_by, evidence=evidence),
+            (list(sites), list(sites.values()), sorted(nodes), since, *params, limit))
+        fetched = cursor.fetchall()
+        latency_ms = int((time.monotonic() - started) * 1000)
+    note_staged_read("websites", latency_ms)
+    if not fetched:
+        return [], 0, None
+    observed, staged, total, *_ = fetched[0]
+    return [values for _, _, count, *values in fetched if count is not None], total or 0, (observed, staged)
+
+
+def moab_staged_facts(*, integration, dataset, domain, grants, fields=None):
     """Read the latest settled observation of each source record in scope.
 
     Current rows come from ``v_shared_current_facts`` (per-source-record pointers
     maintained at stage time). Reading history through ``v_shared_facts`` with
     ``DISTINCT ON`` times out at Home Assistant production volume (#193).
     """
-    if "moab_ro" not in connections:
-        return []
-    tenant = tenancy.deployment_tenant()
-    if tenant is None or not tenant.is_active:
-        return []
-    nodes = {node for node, _, owner in tenancy.active_graph() if owner == tenant.pk}
-    nodes.intersection_update(node for _, verb, node in grants if verb == "read")
-    if not nodes:
-        return []
+    records, _, _ = moab_staged_page(
+        integration=integration, dataset=dataset, domain=domain, grants=grants, fields=fields,
+    )
+    return records
+
+
+def moab_staged_page(*, integration, dataset, domain, grants, fields=None, limit=None):
+    if "moab_ro" not in connections or not (nodes := _fact_read_nodes(grants)):
+        return [], 0, None
     # Untagged GitHub facts predate wide intake and passed the old intake gate.
     accounts = _github_read_accounts() if integration == "github" else []
     with transaction.atomic(using="moab_ro"), connections["moab_ro"].cursor() as cursor:
         _bind_department_grants(cursor, grants)
         started = time.monotonic()
-        cursor.execute("""
-            SELECT source_record, observed_at, staged_at, payload, rbac_domain
-            FROM public.v_shared_current_facts
-            WHERE integration_key = %s AND dataset = %s
-              AND org_node_id = ANY(%s::uuid[])
-              AND (%s::text[] = '{}' OR payload->>'_collector_account' IS NULL
-                   OR payload->>'_collector_account' = ANY(%s::text[]))
+        cursor.execute(sql.SQL("""
+            WITH visible AS NOT MATERIALIZED (
+                SELECT endpoint_id, source_record, observed_at, staged_at, {} AS projected, rbac_domain
+                FROM public.v_shared_current_facts
+                WHERE integration_key = %s AND dataset = %s
+                  AND org_node_id = ANY(%s::uuid[])
+                  AND (cardinality(%s::text[]) = 0 OR payload->>'_collector_account' IS NULL
+                       OR payload->>'_collector_account' = ANY(%s::text[]))
+            ), chosen_domain AS (
+                SELECT rbac_domain FROM visible
+                ORDER BY (rbac_domain = %s) DESC, endpoint_id, source_record
+                LIMIT 1
+            ), page AS (
+                SELECT source_record, observed_at, staged_at, projected, endpoint_id,
+                       count(*) OVER () AS total, max(staged_at) OVER () AS newest_stage
+                FROM visible JOIN chosen_domain USING (rbac_domain)
+                ORDER BY endpoint_id, source_record
+                LIMIT %s
+            )
+            SELECT source_record, observed_at, staged_at, projected, total, newest_stage
+            FROM page
             ORDER BY endpoint_id, source_record
-        """, (integration, dataset, sorted(nodes), accounts, accounts))
+        """).format(_fact_projection(fields)), (integration, dataset, sorted(nodes), accounts, accounts, domain, limit))
         fetched = cursor.fetchall()
         latency_ms = int((time.monotonic() - started) * 1000)
     note_staged_read(integration, latency_ms)
-    by_domain = {}
-    for record, observed, staged, payload, stored_domain in fetched:
-        by_domain.setdefault(stored_domain, []).append(
-            (record, observed, staged, json.loads(payload) if isinstance(payload, str) else payload)
-        )
-    return by_domain.get(domain) or next(iter(by_domain.values()), [])
+    if not fetched:
+        return [], 0, None
+    records = [(record, observed, staged, json.loads(payload) if isinstance(payload, str) else payload)
+               for record, observed, staged, payload, _, _ in fetched]
+    return records, fetched[0][4], fetched[0][5]
 
 
 def _github_read_accounts():

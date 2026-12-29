@@ -1004,7 +1004,7 @@ class AskReadTests(TestCase):
             "lang": 'root = Stack([t, d])\nt = SectionTitle("Network")\nd = DataTable("Devices", "devices", ["name", "state"])',
         }
         with (
-            patch("apps.commondata.services.moab_staged_facts", side_effect=RuntimeError("secret payload")),
+            patch("apps.commondata.services.moab_staged_page", side_effect=RuntimeError("secret payload")),
             self.assertLogs("apps.moab.read_models.staged", level="ERROR") as logs,
         ):
             response = self._ask("Show network status", "unifi_home", reply)

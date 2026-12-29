@@ -178,8 +178,8 @@ def _failed_dataset(q: query.Query, owner: services.Integration, entity: Entity,
 
 
 def _execute(queries: list[query.Query], integration, scope: Scope, reads: dict | None = None) -> dict:
-    """The queries run over the adapter's staged rows. `reads` is the snapshot: an entity is read once however many queries use it, and a caller that runs more queries for the same answer
-    (a re-run's variants, #362 WS9) passes the same dict, so every number on the board comes from one read.
+    """Run validated queries over staged rows. Reuse entity reads and identical
+    query-aware reads across the main answer and its filter variants.
 
     A read or a filter that raises is that dataset unavailable, with the exception's class and not its message. ShapeDrift still refuses the whole answer: the declared shape is wrong."""
     reads = {} if reads is None else reads
@@ -188,30 +188,32 @@ def _execute(queries: list[query.Query], integration, scope: Scope, reads: dict 
     for q in queries:
         entity: Entity = _entity(integration, q)
         owner = by_key[q.integration] if q.integration else _many(integration)[0]
-        if (owner.key, q.entity) not in reads:
+        # Currency travels with selected amounts, including through projected reads.
+        currency = entity.currency_field if any(entity.field(n).type == "decimal" for n in q.select) else ""
+        carried = replace(q, select=(*q.select, currency)) if currency and currency not in q.select else q
+        read_key = (owner.key, q.entity)
+        if owner.read_query:
+            compiled = carried.compiled()
+            del compiled["id"]
+            read_key += (json.dumps(compiled, sort_keys=True),)
+        if read_key not in reads:
             try:
-                reads[owner.key, q.entity] = owner.read(q.entity, scope)
+                reads[read_key] = owner.read_query(carried, scope) if owner.read_query else owner.read(q.entity, scope)
             except contract.ShapeDrift:
                 raise
             except Exception as exc:
                 logger.exception("integrations: read failed for %s.%s", owner.key, q.entity)
-                cause = f"{owner.display_name} could not be read ({type(exc).__name__})."
-                reads[owner.key, q.entity] = exc
-                datasets[q.id] = _failed_dataset(q, owner, entity, cause)
-                continue
-        read = reads[owner.key, q.entity]
+                reads[read_key] = exc
+        read = reads[read_key]
         if isinstance(read, Exception):
             datasets[q.id] = _failed_dataset(q, owner, entity, f"{owner.display_name} could not be read ({type(read).__name__}).")
             continue
-        # An amount means nothing without its currency: when the query selects a decimal field of an entity that names a currency field, that field travels with the rows
-        # (it is a schema field, so nothing undeclared is read) and the canvas never adds amounts of different currencies together.
-        currency = entity.currency_field if any(entity.field(n).type == "decimal" for n in q.select) else ""
-        carried = replace(q, select=(*q.select, currency)) if currency and currency not in q.select else q
         bad = contract.bound_problems(entity, read.rows, carried.select)  # the replay on real data: what is staged must be what the visual binds
         if bad:
             raise contract.ShapeDrift([f"{owner.display_name}: {p}" for p in bad])
         try:
-            rows, total = query.run(carried, entity, read.rows)
+            rows, total = (query.run(carried, entity, read.rows) if read.total is None
+                           else (read.rows, read.total))
         except contract.ShapeDrift:
             raise
         except Exception as exc:

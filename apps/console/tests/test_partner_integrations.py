@@ -62,7 +62,7 @@ class PartnerIntegrationTests(TestCase):
             "github": ("Token",),
             "godaddy": ("API key", "API secret"),
             "porkbun": ("API key", "Secret API key"),
-            "prism": ("Influx PRISM read token", "Grafana read token"),
+            "grafana": ("Read token",),
             "websites": (),
             "quickbooks": ("Client ID", "Client secret"),
             "analytics": ("Service-account JSON",),

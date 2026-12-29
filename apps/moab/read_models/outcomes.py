@@ -18,7 +18,6 @@ SCOPED_BINDINGS = {
     "render": "account",
     "plaid": "account",
     "quickbooks": "account",
-    "prism": "project",
     "unifi_home": "site",
 }
 

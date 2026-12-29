@@ -1,8 +1,8 @@
 # alert_history
 
-The collector stages this data as `grafana_history`. The collector stages history pages per rule for the last seven days (100 entries per request, up to 20 requests per rule). See `raw/grafana-history.txt`. The read catalog pairs timestamps and transition objects from the first two `data.values` columns. Both state columns reference `prism.grafana.history_state` in `semantics/packs/prism-aviation.toml`. Incomplete paging can produce a failed `TruncatedHistory` record.
+The collector stages this data as `grafana_history`. History pages are read per rule from the unix epoch until a short page. See `raw/grafana-history.txt`. The read catalog pairs timestamps and transition objects from the first two `data.values` columns and copies the page's airport onto each transition. Both state columns reference `prism.grafana.history_state` in `semantics/packs/prism-aviation.toml`. A page that does not move the window produces a failed `TruncatedHistory` record.
 
-Preferred label: PRISM Grafana state transition
+Preferred label: Grafana state transition
 Synonyms: alert transition, alert history entry
 Alignment: https://schema.org/Event
 
@@ -12,7 +12,7 @@ Alignment: https://schema.org/Event
 
 Rule UID, a colon, then the zero-based page number. Multiple transitions share the page key.
 
-Preferred label: PRISM Grafana state transition record key
+Preferred label: transition record key
 Synonyms: collector key, staged identifier
 
 ### uid
@@ -43,3 +43,10 @@ Synonyms: state before
 
 Preferred label: new alert state
 Synonyms: state after
+
+### airport
+
+`airport` supplies this projection. Airport copied from the history page, which the collector took from the rule's folder title or an explicit label.
+
+Preferred label: airport name
+Synonyms: transition airport, folder airport

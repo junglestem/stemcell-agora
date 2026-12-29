@@ -29,14 +29,14 @@ from .model_registry import (
 
 _DISPLAY_NAMES = {
     "analytics": "Google Analytics", "github": "GitHub", "godaddy": "GoDaddy",
-    "homeassistant": "Home Assistant", "prism": "PRISM", "quickbooks": "QuickBooks",
+    "homeassistant": "Home Assistant", "grafana": "Grafana", "quickbooks": "QuickBooks",
     "unifi_home": "UniFi",
 }
 INTEGRATION_NAMES = {key: _DISPLAY_NAMES.get(key, key.title()) for key in collector_datasets()}
 
 
 ICON_NAMES = {"godaddy": "domains", "porkbun": "registrar", "unifi_home": "unifi"}
-ON_DARK_ICONS = {"prism", "square", "github", "render", "godaddy", "plaid", "proxmox"}
+ON_DARK_ICONS = {"square", "github", "render", "godaddy", "plaid", "proxmox"}
 
 
 def intake_catalog():
@@ -62,11 +62,10 @@ def integration_names(keys, *, names=None):
 
 def integration_mark(key, *, label=None):
     name = ICON_NAMES.get(key, key)
-    extension = "png" if key == "prism" else "svg"
     return {
         "key": key,
         "name": label if label is not None else INTEGRATION_NAMES[key],
-        "icon": f"shell/img/integrations/{name}.{extension}",
+        "icon": f"shell/img/integrations/{name}.svg",
         "on_dark": key in ON_DARK_ICONS,
         "hue": 7,
     }

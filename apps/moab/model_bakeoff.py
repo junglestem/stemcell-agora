@@ -45,7 +45,7 @@ SPECIFIC = {
     "homeassistant": "Show entity states and when they last changed",
     "plaid": "Show my account balances and recent transactions",
     "porkbun": "Show domains and their expiry dates",
-    "prism": "Show alert states and the latest sensor readings",
+    "grafana": "Show alert states, silences, and the airport each folder names",
     "proxmox": "Show virtual machines and whether they are running",
     "quickbooks": "Show invoices and the balance due",
     "render": "Show services and their latest deploy status",

@@ -15,7 +15,7 @@ from django.test import SimpleTestCase, TestCase, override_settings
 from django.utils import timezone
 from psycopg.types.json import Jsonb
 
-from apps.commondata.collector.pollers import REGISTRY, prism, unifi_home, websites as websites_poller
+from apps.commondata.collector.pollers import REGISTRY, grafana, unifi_home, websites as websites_poller
 from apps.commondata.collector.stage import Record, stage_records
 from apps.commondata.tests.test_collector_pollers import _Conn, _Page, run
 from apps.commondata.services import assign_integration_department, collector_datasets
@@ -115,16 +115,20 @@ EXPOSURE_CASES = (
     }, {
         "dns_access": ("dns_access", {"domain": "shop.test", "api_access": False}),
     }),
-    ("prism", {"GRAFANA_READ_TOKEN": "test-token"}, {"GRAFANA_URL": "https://grafana.example.test"},
-     {"project": ["rule-1"]}, {
-         prism.RULER_PATH: {"Airport": [{"name": "PRISM Alerts", "rules": [{"grafana_alert": {"uid": "rule-1"}}]}]},
-         prism.STATES_PATH: {"data": {"groups": [{"name": "PRISM Alerts", "rules": [
+    ("grafana", {"GRAFANA_READ_TOKEN": "test-token"}, {"GRAFANA_URL": "https://grafana.example.test"},
+     {}, {
+         grafana.FOLDERS_PATH: [{"uid": "folder-home", "title": "Home", "id": 1}],
+         grafana.RULER_PATH: {"Airport": [{"name": "PRISM Alerts", "rules": [{"grafana_alert": {"uid": "rule-1"}}]}]},
+         grafana.STATES_PATH: {"data": {"groups": [{"name": "PRISM Alerts", "rules": [
              {"uid": "rule-1", "name": "Temperature", "state": "firing", "health": "ok"},
-             {"uid": "other-rule", "state": "pending"},
          ]}]}},
-         prism.HISTORY_PATH: {"data": {"values": [
+         grafana.HISTORY_PATH: {"data": {"values": [
              [1797418800000], [{"previous": "Normal", "current": "Alerting", "labels": {"device": "raw"}}],
          ]}},
+         grafana.SILENCES_PATH: [],
+         grafana.ALERTS_PATH: [],
+         grafana.ANNOTATIONS_PATH: [],
+         grafana.SEARCH_PATH: [],
      }, {
          "alert_state": ("grafana_states", {"uid": "rule-1", "group": "PRISM Alerts", "state": "firing"}),
          "alert_history": ("grafana_history", {
@@ -619,7 +623,7 @@ class AskReadTests(TestCase):
 
             with self.subTest(collector=key):
                 outcome, _ = run(REGISTRY[key].poll, credentials, settings, handler,
-                                 target_scope=scope if key == "prism" else None)
+                                 target_scope=scope if key == "grafana" else None)
                 self.assertFalse(outcome.failed, outcome.error_class)
                 cases.append((key, scope, outcome.records, bindings))
 

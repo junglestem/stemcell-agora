@@ -9,7 +9,7 @@ from psycopg.types.json import Jsonb
 from apps.commondata.collector.dispatch import LOCK_KEY
 from apps.commondata.collector.scope import scope_values
 from apps.commondata.management.commands.seed_collector_config import (
-    INTEGRATIONS, SCOPE_SETTINGS, bind_scope, integration_settings, scope_environment,
+    INTEGRATIONS, SCOPE_SETTINGS, bind_scope, integration_settings, scope_environment, scrub_settings,
 )
 from apps.tenancy import services as tenancy
 
@@ -69,6 +69,7 @@ class Command(BaseCommand):
                         document[name] = supplied[name]
                     elif not document.get(name) and name in environment:
                         document[name] = environment[name]
+                document = scrub_settings(key, document)
                 scope = bind_scope(key, document, current_scope)
                 if row[3] and key in SCOPE_SETTINGS:
                     dimension, name = SCOPE_SETTINGS[key]

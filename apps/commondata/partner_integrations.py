@@ -39,9 +39,9 @@ ONBOARDING_SCOPE_SETTINGS = {
     **SCOPE_SETTINGS, "unifi_home": ("site", "UNIFI_HOME_SITE_IDS"),
     "analytics": ("account", "GA_PROPERTY_IDS"),
 }
-OPTIONAL_SETTINGS = {"QBO_TIME_ZONE", "INFLUX_URL", "INFLUX_ORG", "INFLUX_PRISM_BUCKET"}
+OPTIONAL_SETTINGS = {"QBO_TIME_ZONE"}
 NAMES = {"unifi_home": "UniFi", "quickbooks": "QuickBooks",
-         "github": "GitHub", "godaddy": "GoDaddy", "prism": "PRISM",
+         "github": "GitHub", "godaddy": "GoDaddy", "grafana": "Grafana",
          "analytics": "Google Analytics", "homeassistant": "Home Assistant"}
 
 
@@ -96,7 +96,7 @@ def _credential_label(key, name):
 
     prefix = "QBO" if key == "quickbooks" else key.upper()
     words = name.removeprefix(f"{prefix}_").split("_")
-    acronyms = {"API", "ID", "PRISM"}
+    acronyms = {"API", "ID"}
     return " ".join(
         word if word in acronyms else word.capitalize() if index == 0 else word.lower()
         for index, word in enumerate(words)
@@ -507,7 +507,7 @@ def _store_cadence(cursor, key, plan):
 
 
 def _credential_required(key, name):
-    return key != "unifi_home" and name != "INFLUX_PRISM_READ_TOKEN"
+    return key != "unifi_home"
 
 
 def _settings_for_form(key, document, scope):

@@ -77,11 +77,16 @@ PROJECTIONS = {
         "domain": ("domain", "domain status expiry_date:expireDate"),
         "dns_record": ("dns_record", "name type content ttl:i"),
     },
-    "prism": {
-        "alert_state": ("grafana_states", "uid name group folder_uid state health last_evaluation:lastEvaluation"),
-        "alert_history": ("grafana_history", "uid timestamp_ms:i previous_state:previous current_state:current"),
-        "sensor_reading": ("prism_sensor", "device field value:n time"),
-        "alert_rule": ("grafana_rules", "uid title condition"),
+    "grafana": {
+        "alert_state": ("grafana_states", "uid name group folder_uid state health last_evaluation:lastEvaluation airport"),
+        "alert_history": ("grafana_history", "uid timestamp_ms:i previous_state:previous current_state:current airport"),
+        "alert_rule": ("grafana_rules", "uid title condition airport"),
+        "folder": ("grafana_folders", "uid title parent_uid:parentUid grafana_id:i:id airport"),
+        "silence": ("grafana_silences", "id status comment created_by starts_at ends_at matchers airport"),
+        "annotation": ("grafana_annotations", "id text dashboard_uid time:i tags airport"),
+        "dashboard": ("grafana_dashboards", "uid title folder_uid folder_title url airport"),
+        "dashboard_body": ("grafana_dashboard", "uid title folder_uid version:i airport"),
+        "alert_instance": ("grafana_alerts", "fingerprint status starts_at ends_at airport"),
     },
     "proxmox": {
         "node_status": ("node_status", "cpu:n uptime:i memory_used:i:memory.used memory_total:i:memory.total swap_used:i:swap.used swap_total:i:swap.total"),
@@ -195,9 +200,12 @@ SCHEMA_NOTES = {
     "porkbun": (
         "Each dns_access row identifies a zone whose DNS API access was disabled when collected.",
     ),
-    "prism": (
-        "Use alert_state for the latest Grafana alert rules' states and alert_history for their recorded transitions.",
+    "grafana": (
+        "Use alert_state for the latest alert rule states and alert_history for their recorded transitions.",
         "In alert_history, timestamp_ms is the transition time in milliseconds since the Unix epoch.",
+        "airport is the folder title, or an explicit airport label when the payload carried one.",
+        "folder, silence, annotation, dashboard, and alert_instance are everything the token can list. "
+        "A project allow-list is not applied at staging.",
     ),
     "proxmox": (
         "In node_status, source_record is the node name, uptime is in seconds, and memory and swap amounts are in bytes.",
@@ -278,11 +286,11 @@ def _payload_rows(key, dataset, record, payload, now):
                 state = state.strip().lower()
                 row["state"] = {"0": "offline", "1": "online"}.get(state, state)
         return (row,)
-    if key == "prism" and dataset == "grafana_states":
+    if key == "grafana" and dataset == "grafana_states":
         expanded = _grafana_state_rows(payload)
         if expanded is not None:
             return expanded
-    if key == "prism" and dataset == "grafana_history":
+    if key == "grafana" and dataset == "grafana_history":
         expanded = _grafana_history_rows(record, payload)
         if expanded is not None:
             return expanded
@@ -334,10 +342,12 @@ def _grafana_history_rows(record, payload):
     if not isinstance(timestamps, list) or not isinstance(transitions, list):
         return []
     uid = record.rsplit(":", 1)[0]
+    airport = payload.get("airport") if isinstance(payload.get("airport"), str) else ""
     return [
         {
             "uid": uid, "timestamp_ms": timestamp,
             "previous": transition.get("previous"), "current": transition.get("current"),
+            "airport": airport,
         }
         for timestamp, transition in zip(timestamps, transitions)
         if type(timestamp) in (int, float) and isinstance(transition, dict)

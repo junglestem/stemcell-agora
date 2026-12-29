@@ -58,6 +58,25 @@ structures in a later release after the previous code and workers have stopped u
 one database alias. Agora uses `agora_app` at runtime for its ORM, raw SQL, sessions and atomic blocks. Django's runtime fallback connection is inert. Future Moab
 shared models route to `moab_ro`, local models to `moab_app`, and Canopy models to `canopy_app`. The kernel session tables stay on `agora_app`.
 
+### Grafana integration key cutover (#660)
+
+For the release crossing commondata 0037, use the manual rollout sequence so the
+one-off runs before the service deploys. Apply the schema on the migration base first.
+Before rolling out web, collector and outbox, run the following one-off from the
+release artifact with the collector environment (`AGORA_COLLECTOR_DATABASE_URL`):
+
+```sh
+python manage.py migrate --check --database agora_collector && python manage.py retarget_grafana_token
+```
+
+The collector login already has update access to the token table. The command
+updates only the integration key and can be rerun. Migration 0037 leaves the old
+integration disabled because deleting its parent row would invoke a foreign-key
+check in the restricted schema.
+
+After rollout, confirm the first `grafana` poll settles and stages Grafana data and open the intake wizard's consultation step with a booking
+that has a join URL to verify the link is displayed.
+
 ## First deploy (once)
 
 From the Render shell, never from a committed script:

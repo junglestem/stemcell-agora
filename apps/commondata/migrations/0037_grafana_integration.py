@@ -1,8 +1,9 @@
 """Rename the collector integration key prism to grafana and clear the staging cut.
 
 The key is the primary key and child foreign keys are not ON UPDATE CASCADE, so the
-row is copied, children are retargeted, and the old row is deleted. A project
-allow-list and leftover Influx settings are removed. Influx stays unread.
+row is copied and non-secret children are retargeted. The old row is disabled
+to preserve the secret-store foreign key. The token is handled by the deploy
+command. A project allow-list and leftover Influx settings are removed.
 
 Shell tables are updated only when they already exist. This migration can run
 before the moab app creates them.
@@ -37,6 +38,7 @@ BEGIN
             JOIN pg_namespace n ON n.oid = c.relnamespace
             JOIN pg_attribute a ON a.attrelid = c.oid AND a.attnum = ANY (con.conkey)
             WHERE con.contype = 'f' AND con.confrelid = 'public.collector_integration'::regclass
+              AND n.nspname <> 'collector_secret'
         LOOP
             EXECUTE format(
                 'UPDATE %I.%I SET %I = %L WHERE %I = %L',
@@ -104,7 +106,10 @@ BEGIN
             target_scope = COALESCE(target_scope, '{}'::jsonb) - 'project'
         WHERE integration_key = 'grafana';
 
-        DELETE FROM public.collector_integration WHERE integration_key = 'prism';
+        -- Deleting the parent would make PostgreSQL access the secret schema
+        -- for its foreign-key check, even on stacks without a legacy token.
+        UPDATE public.collector_integration SET enabled = false
+        WHERE integration_key = 'prism' AND enabled;
     END IF;
 END
 $rename$;

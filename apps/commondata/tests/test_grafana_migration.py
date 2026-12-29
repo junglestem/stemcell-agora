@@ -4,6 +4,7 @@ import json
 from datetime import datetime, timezone
 from unittest.mock import patch
 
+from django.core.management import call_command
 from django.db import connection
 from django.test import TestCase
 from psycopg.types.json import Jsonb
@@ -11,6 +12,8 @@ from psycopg.types.json import Jsonb
 from apps.moab.boards.models import Pin
 from apps.moab.models import QueryHistory, SelectedContext
 from config.testkit import World
+
+from .test_heartbeat import _ensure_collector_role, _grant_role
 
 WHEN = datetime(2026, 12, 20, 17, 8, tzinfo=timezone.utc)
 KRMG_UID = "krmg-localizer"
@@ -75,8 +78,8 @@ class GrafanaIntegrationMigrationTests(TestCase):
                 FROM collector_integration WHERE integration_key = 'grafana'
             """)
             credential_env, settings, scope = cursor.fetchone()
-            cursor.execute("SELECT count(*) FROM collector_integration WHERE integration_key = 'prism'")
-            self.assertEqual(cursor.fetchone()[0], 0)
+            cursor.execute("SELECT enabled FROM collector_integration WHERE integration_key = 'prism'")
+            self.assertEqual(cursor.fetchone(), (False,))
             cursor.execute("SELECT integration_key FROM facts_endpoint")
             self.assertEqual(cursor.fetchall(), [("grafana",)])
             cursor.execute("SELECT integration_key FROM collector_state")
@@ -99,6 +102,72 @@ class GrafanaIntegrationMigrationTests(TestCase):
         )
         self.assertEqual(QueryHistory.objects.get(owner_sub="solo").source, "grafana")
         self.assertEqual(SelectedContext.objects.get().sources, ["grafana", "github"])
+
+    def test_cutover_with_restricted_migrate_and_runtime_roles(self):
+        world = World()
+        for role in ("grafana_migration_test", "agora_collector"):
+            self.assertFalse(_ensure_collector_role(role))
+
+        with connection.cursor() as cursor:
+            cursor.execute("DELETE FROM collector_integration WHERE integration_key = 'grafana'")
+            cursor.execute("""
+                INSERT INTO collector_integration
+                    (integration_key, enabled, cadence_seconds, org_node_id, rbac_domain)
+                VALUES ('prism', true, 300, %s, 'operations')
+            """, [world.north.pk])
+            cursor.execute("""
+                INSERT INTO collector_secret.oauth_token (integration_key, ciphertext)
+                VALUES ('prism', decode('01', 'hex'))
+            """)
+            cursor.execute("""
+                INSERT INTO collector_credential (integration_key, name, ciphertext)
+                VALUES ('prism', 'GRAFANA_READ_TOKEN', decode('02', 'hex'))
+            """)
+            cursor.execute("""
+                DELETE FROM django_migrations
+                WHERE app = 'commondata' AND name = '0037_grafana_integration'
+            """)
+            cursor.execute("GRANT USAGE ON SCHEMA public, moab_local TO grafana_migration_test")
+            cursor.execute("GRANT USAGE ON ALL SEQUENCES IN SCHEMA public TO grafana_migration_test")
+            cursor.execute("""
+                GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public, moab_local
+                TO grafana_migration_test
+            """)
+            cursor.execute("ALTER TABLE collector_secret.oauth_token OWNER TO grafana_migration_test")
+            cursor.execute("REVOKE ALL ON collector_secret.oauth_token FROM grafana_migration_test")
+            cursor.execute("SET LOCAL ROLE grafana_migration_test")
+            cursor.execute("SELECT has_schema_privilege(current_user, 'collector_secret', 'USAGE')")
+            self.assertFalse(cursor.fetchone()[0])
+            for _ in range(2):
+                call_command("migrate", "commondata", "0037", interactive=False, verbosity=0)
+            cursor.execute("RESET ROLE")
+            cursor.execute("SELECT integration_key, enabled FROM collector_integration ORDER BY 1")
+            self.assertEqual(cursor.fetchall(), [("grafana", True), ("prism", False)])
+            cursor.execute("SELECT integration_key FROM collector_secret.oauth_token")
+            self.assertEqual(cursor.fetchall(), [("prism",)])
+            cursor.execute("""
+                SELECT integration_key, name, ciphertext = decode('02', 'hex')
+                FROM collector_credential
+            """)
+            self.assertEqual(cursor.fetchall(), [("grafana", "GRAFANA_READ_TOKEN", True)])
+            _grant_role(cursor, "agora_collector")
+
+            with patch(
+                "apps.commondata.management.commands.retarget_grafana_token.connections",
+                {"agora_collector": connection},
+            ):
+                for _ in range(2):
+                    cursor.execute("SET LOCAL ROLE agora_collector")
+                    call_command("retarget_grafana_token")
+                cursor.execute("RESET ROLE")
+
+            cursor.execute("SELECT integration_key, enabled FROM collector_integration ORDER BY 1")
+            self.assertEqual(cursor.fetchall(), [("grafana", True), ("prism", False)])
+            cursor.execute("""
+                SELECT integration_key, ciphertext = decode('01', 'hex')
+                FROM collector_secret.oauth_token
+            """)
+            self.assertEqual(cursor.fetchall(), [("grafana", True)])
 
     def test_a_migrated_legacy_fact_keeps_its_airport_on_the_analytics_read(self):
         world = World()

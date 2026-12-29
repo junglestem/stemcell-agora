@@ -1958,7 +1958,8 @@ class ShellBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
 
             account.goto(f"{self.live_server_url}/monitor/analytics/")
             account.locator("#open-scope").click()
-            scope.locator("#scope-documents summary").click()
+            if scope.locator("#scope-documents").get_attribute("open") is None:
+                scope.locator("#scope-documents summary").click()
             with account.expect_response(lambda response: response.url.endswith("/remove")) as removal:
                 remove = scope.get_by_role("button", name="Delete document: private.csv", exact=True)
                 plain_glyph(remove)

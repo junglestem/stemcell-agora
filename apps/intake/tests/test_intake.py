@@ -146,8 +146,9 @@ class IntakeCatalogTests(SimpleTestCase):
         }
         labels = {item["key"]: item["display_name"] for item in rows}
         self.assertSetEqual(set(labels), registered - INTAKE_CATALOG_EXCLUSIONS)
-        self.assertEqual(len(labels), 13)
+        self.assertEqual(len(labels), 14)
         self.assertEqual(labels["analytics"], "Google Analytics")
+        self.assertEqual(labels["meta"], "Meta")
         for item in rows:
             self.assertEqual(set(item), {"key", "display_name"})
 

@@ -488,7 +488,7 @@ class CaptureHealthBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
             )
             expect(page.locator('#github .list-heading [aria-label="API | 300s (auto) | Claude Sonnet 4.6"]')).to_be_visible()
             expect(page.locator("#github").get_by_role("switch", name="Enabled")).to_have_attribute("aria-checked", "true")
-            expect(page.locator("#nodered").get_by_role("switch", name="Enabled")).to_have_attribute("aria-checked", "false")
+            expect(page.locator("#analytics").get_by_role("switch", name="Enabled")).to_have_attribute("aria-checked", "false")
             for choice, scheme in (("system", "light"), ("system", "dark"), ("light", "light"), ("dark", "dark")):
                 page.emulate_media(color_scheme=scheme)
                 page.evaluate("(choice) => window.AgoraTheme.set(choice)", choice)

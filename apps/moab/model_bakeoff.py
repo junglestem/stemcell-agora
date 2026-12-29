@@ -40,11 +40,9 @@ PROGRESS_LEASE = "5 minutes"
 # One specific ask per integration, beside the recertification "Show data".
 SPECIFIC = {
     "analytics": "Show sessions and users by day",
-    "cpanel": "Show hosted domains and SSL certificate expiry",
     "github": "Show open pull requests and their state",
     "godaddy": "Show domains and whether they renew automatically",
     "homeassistant": "Show entity states and when they last changed",
-    "nodered": "Show flow nodes and whether each is disabled",
     "plaid": "Show my account balances and recent transactions",
     "porkbun": "Show domains and their expiry dates",
     "prism": "Show alert states and the latest sensor readings",

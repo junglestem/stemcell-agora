@@ -1,6 +1,6 @@
 # traffic_source
 
-One session source and medium pair for a property, among the top 20 by sessions in the report window. The record key joins property ID, source, medium, and row position. The `traffic_source` payload comes from a row in `raw/run-report.txt`.
+One session source and medium pair for a property, across the available reporting history. The record key joins property ID, source, medium, and row position. The `traffic_source` payload comes from a Data API report row.
 
 Preferred label: Traffic source
 Synonyms: acquisition source, traffic channel
@@ -42,3 +42,9 @@ The integer value of `metrics.sessions` for the dimensions on this row.
 
 Preferred label: session count
 Synonyms: visits, traffic sessions
+
+### users
+
+The integer `metrics.totalUsers` for this source and medium.
+
+Preferred label: Total users

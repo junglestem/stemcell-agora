@@ -16,9 +16,7 @@ from .. import integrations
 SCOPED_BINDINGS = {
     "github": "account",
     "render": "account",
-    "analytics": "account",
     "plaid": "account",
-    "cpanel": "account",
     "quickbooks": "account",
     "prism": "project",
     "unifi_home": "site",

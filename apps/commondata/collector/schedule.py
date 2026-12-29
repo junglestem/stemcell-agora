@@ -1197,7 +1197,7 @@ def _close_poll(ctx, outcome, exc, finished):
                     success_at=None if failed else now,
                     store_success=not failed,
                     cursor_value=outcome.cursor,
-                    store_cursor=not failed and outcome.cursor is not None,
+                    store_cursor=outcome.cursor is not None and (not failed or outcome.cursor == {}),
                     store_error=True,
                     # Failed polls still append history. Only a settled run records what it staged.
                     staged_observations=staged if not failed and isinstance(staged, int) else None,

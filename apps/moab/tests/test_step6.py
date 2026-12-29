@@ -23,7 +23,7 @@ DOMAINS = {
     "finance": {"plaid", "quickbooks", "square"},
     "sales_marketing": {"analytics"},
     "operations": {
-        "cpanel", "github", "godaddy", "homeassistant", "nodered", "porkbun", "prism",
+        "github", "godaddy", "homeassistant", "porkbun", "prism",
         "proxmox", "render", "unifi_home", "websites",
     },
 }
@@ -118,37 +118,14 @@ class JungleSTEMPortTests(TestCase):
             ("analytics", "top_page"): (
                 "123:/pricing:0",
                 {"property_id": "123", "dimensions": {"pagePath": "/pricing"},
-                 "metrics": {"screenPageViews": 23}},
-                [{"property_id": "123", "page": "/pricing", "views": 23}],
+                 "metrics": {"screenPageViews": 23, "totalUsers": 14}},
+                [{"property_id": "123", "page": "/pricing", "views": 23, "users": 14}],
             ),
             ("analytics", "traffic_source"): (
                 "123:google:organic:0",
                 {"property_id": "123", "dimensions": {"sessionSource": "google", "sessionMedium": "organic"},
-                 "metrics": {"sessions": 19}},
-                [{"property_id": "123", "source": "google", "medium": "organic", "sessions": 19}],
-            ),
-            ("cpanel", "hosted_domain"): (
-                "example.com", {"name": "example.com", "kind": "main"},
-                [{"name": "example.com", "kind": "main"}],
-            ),
-            ("cpanel", "dns_record"): (
-                "example.com:3",
-                {"type": "record", "record_type": "MX", "dname_b64": "ZXhhbXBsZS5jb20u",
-                 "data_b64": ["MTA=", "bWFpbC5leGFtcGxlLmNvbS4="], "ttl": 14400},
-                [{"domain": "example.com", "type": "MX", "name": "@", "value": "mail.example.com",
-                  "ttl": 14400, "priority": 10}],
-            ),
-            ("cpanel", "ssl_cert"): (
-                "installed",
-                {"id": "installed", "domain_is_configured": 1, "domains": ["example.com", "www.example.com"],
-                 "issuer": {"organizationName": "Example CA"}, "not_after": 1798761600},
-                [{"domain": domain, "issuer": "Example CA", "expires": "2027-01-01",
-                  "days_to_expiry": 15, "expiry_window": "within_30"}
-                 for domain in ("example.com", "www.example.com")],
-            ),
-            ("cpanel", "account_usage"): (
-                "disk_usage", {"id": "disk_usage", "usage": 5, "maximum": 10},
-                [{"id": "disk_usage", "usage": 5, "maximum": 10}],
+                 "metrics": {"sessions": 19, "totalUsers": 15}},
+                [{"property_id": "123", "source": "google", "medium": "organic", "sessions": 19, "users": 15}],
             ),
         }
         # Exercise the shared view and grant binding on the test database.
@@ -241,18 +218,18 @@ class JungleSTEMPortTests(TestCase):
         with connection.cursor() as cursor:
             cursor.execute(
                 """UPDATE collector_integration SET enabled = true, department_tenant_id = %s,
-                       department_code = rbac_domain WHERE integration_key IN ('cpanel', 'analytics')""",
+                       department_code = rbac_domain WHERE integration_key IN ('godaddy', 'analytics')""",
                 (self.world.acme.pk,),
             )
-        assign_integration_department(actor=self.owner, tenant=self.world.acme, integration_key="cpanel",
+        assign_integration_department(actor=self.owner, tenant=self.world.acme, integration_key="godaddy",
                                       code="operations")
         with patch.object(staged.shared, "moab_read_grants", return_value=operations):
             response = self.client.get("/monitor/analytics/", HTTP_HOST=HOST)
             self.assertEqual(response.status_code, 200)
-            # Enabled cpanel is in the operations grant. Enabled analytics is not, and the
-            # other operations rows stay disabled, so the selector shows cpanel alone.
+            # Enabled godaddy is in the operations grant. Enabled analytics is not, and the
+            # other operations rows stay disabled, so the selector shows godaddy alone.
             self.assertEqual({tile["key"] for tile in response.context["selector"]["integrations"]},
-                             {"cpanel"})
+                             {"godaddy"})
             scope = document_views.scope_for(viewer)
             reader = integrations.get("analytics")
             self.assertFalse(integrations.readable(reader, scope))

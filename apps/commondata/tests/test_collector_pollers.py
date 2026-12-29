@@ -15,12 +15,12 @@ from django.test import SimpleTestCase
 
 from apps.commondata.collector.budget import RequestBudget
 from apps.commondata.collector.emitted import emitted_datasets
-from apps.commondata.collector.errors import NotConfigured, PollError
+from apps.commondata.collector.errors import BudgetExhausted, NotConfigured, PollError
 from apps.commondata.collector.http import Http, Response, rate_limit_snapshot, status_error, throttle_wait
 from apps.commondata.collector.project import guard, guard_text
 from apps.commondata.collector.scope import scope_allows
 from apps.commondata.collector.pollers import (
-    analytics, cpanel, github, godaddy, homeassistant, nodered, plaid, porkbun, prism, proxmox, quickbooks, render, square, unifi_home, websites,
+    analytics, github, godaddy, homeassistant, plaid, porkbun, prism, proxmox, quickbooks, render, square, unifi_home, websites,
 )
 from apps.commondata.collector.website_sites import SiteError
 from apps.commondata.collector.redact import redact
@@ -296,39 +296,6 @@ class HomeAssistantTests(SimpleTestCase):
         weather = next(record for record in outcome.records if record.source_record == "weather.home")
         self.assertEqual(redact(weather.payload)["attributes"]["password"], {"present": True})
         self.assertEqual({url.rsplit("/", 1)[-1] for _, url, _ in calls}, {"config", "states"})
-
-
-class NodeRedTests(SimpleTestCase):
-    def test_token_is_not_staged_and_credentials_keep_presence(self):
-        def handler(method, url, kwargs):
-            if url.endswith("/auth/token"):
-                self.assertEqual(method, "POST")
-                self.assertEqual(kwargs["json"]["scope"], "read")
-                return 200, {"access_token": "session-token"}, None
-            if url.endswith("/flows/state"):
-                return 404, {}, None
-            if url.endswith("/flows"):
-                self.assertEqual(kwargs["headers"]["Node-RED-API-Version"], "v2")
-                return 200, {"rev": "1", "flows": [{
-                    "id": "n1", "type": "mqtt", "name": "broker", "credentials": {"password": "hide-me"},
-                    "func": "return msg;", "url": "https://user:hide-me@broker.example.test",
-                    "headers": [{"name": "Authorization", "value": "session-token"}],
-                }]}, None
-            return 200, {"version": "4.0.8"}, None
-
-        outcome, calls = run(nodered.poll, {"NODERED_USERNAME": "reader", "NODERED_PASSWORD": "pw"}, {"NODERED_URL": "https://nodered.example.test"}, handler)
-        dumped = json.dumps([redact(record.payload) for record in outcome.records if record.payload is not None])
-        self.assertNotIn("session-token", dumped)
-        self.assertNotIn("hide-me", dumped)
-        node = next(record for record in outcome.records if record.source_record == "n1")
-        self.assertEqual(node.payload["credentials"], {"present": True})
-        self.assertEqual(set(node.payload), {"id", "type", "name", "credentials"})
-        self.assertNotIn("func", node.payload)
-        self.assertNotIn("url", node.payload)
-        self.assertEqual(sum(method == "POST" for method, _, _ in calls), 1)
-        self.assertTrue(all(record.keep == 12 for record in outcome.records))
-        self.assertFalse(any(record.dataset == "flows_state" for record in outcome.records))
-        self.assertEqual(outcome.secrets, ["session-token"])
 
 
 class RenderTests(SimpleTestCase):
@@ -3778,24 +3745,47 @@ class AnalyticsTests(SimpleTestCase):
             path, private_key = _service_account(directory)
 
             def handler(method, url, kwargs):
-                self.assertEqual(method, "POST")
                 if url == analytics.TOKEN_URL:
                     self.assertNotIn(private_key, json.dumps(kwargs.get("data")))
                     return 200, {"access_token": "issued-token"}, None
                 self.assertEqual(kwargs["headers"]["Authorization"], "Bearer issued-token")
-                self.assertIn("/properties/111:", url)
-                names = [item["name"] for item in kwargs["json"]["dimensions"]]
-                if names == ["hostName"]:
-                    return 200, _report((["www.example.test"], [9])), None
-                if names == ["date"]:
-                    return 200, _report((["20261215"], [4, 3])), None
-                if names == ["pagePath"]:
-                    return 200, _report((["/"], [7, 5])), None
-                return 200, _report((["google", "organic"], [6, 4])), None
+                if url.endswith("/metadata"):
+                    self.assertEqual(method, "GET")
+                    return 200, {"dimensions": [{"apiName": "country"}],
+                                 "metrics": [{"apiName": "engagementRate"}]}, None
+                self.assertEqual(method, "POST")
+                body = kwargs["json"]
+                if url.endswith(":checkCompatibility"):
+                    self.assertEqual(body["dimensions"], [{"name": "country"}])
+                    return 200, {"metricCompatibilities": [{"metricMetadata": {"apiName": "totalUsers"}}]}, None
+                self.assertEqual(body["dateRanges"], analytics.RANGE)
+                names = tuple(item["name"] for item in body["dimensions"])
+                sample = {
+                    ("hostName",): (["www.example.test"], [9]),
+                    ("date",): (["20200101"], [4, 3]),
+                    ("pagePath",): (["/"], [7, 5]),
+                    ("sessionSource", "sessionMedium"): (["google", "organic"], [6, 4]),
+                    ("eventName",): (["page_view"], [5, 4]),
+                    ("country",): (["US"], [4]),
+                    (): ([], ["0.25"]),
+                }[names]
+                if names == ("country",) and body["metrics"] == [{"name": "eventCount"}]:
+                    return 400, {}, None
+                if names in {("hostName",), ("pagePath",), ("sessionSource", "sessionMedium")}:
+                    offset = body["offset"]
+                    dimensions, metrics = sample
+                    rows = _report(*[
+                        ([f"{dimensions[0]}-{i}", *dimensions[1:]], metrics)
+                        for i in range(offset, min(offset + body["limit"], 21))
+                    ])
+                    return 200, {**rows, "rowCount": 21, "metadata": {"timeZone": "UTC"},
+                                 "dimensionHeaders": [{"name": name} for name in names]}, None
+                return 200, _report(sample), None
 
-            outcome, calls = run(
-                analytics.poll, {"GOOGLE_APPLICATION_CREDENTIALS": path}, {"GA_PROPERTY_IDS": "111"}, handler,
-            )
+            with patch.object(analytics, "PAGE_SIZE", 20):
+                outcome, calls = run(
+                    analytics.poll, {"GOOGLE_APPLICATION_CREDENTIALS": path}, {"GA_PROPERTY_IDS": "111"}, handler,
+                )
         self.assertFalse(outcome.failed)
         self.assertIn("issued-token", outcome.secrets)
         self.assertIn(private_key, outcome.secrets)
@@ -3804,18 +3794,19 @@ class AnalyticsTests(SimpleTestCase):
         self.assertNotIn(private_key, stored)
         self.assertEqual(
             {record.dataset for record in outcome.records},
-            {"host_name", "daily_traffic", "top_page", "traffic_source"},
+            {"host_name", "daily_traffic", "top_page", "traffic_source", "event", "report_page", "report_metadata"},
         )
         self.assertTrue(all(record.scope == {"account": "111"} for record in outcome.records))
-        self.assertTrue(all(not scope_allows({}, record.scope, payload=record.payload) for record in outcome.records))
-        self.assertTrue(all(
-            scope_allows({"account": ["111"]}, record.scope, payload=record.payload) for record in outcome.records
-        ))
-        self.assertEqual(len([url for url in urls(calls) if url.endswith(":runReport")]), 4)
-        self.assertTrue(any(
-            record.dataset == "host_name" and record.payload["dimensions"]["hostName"] == "www.example.test"
-            for record in outcome.records
-        ))
+        self.assertEqual(len([url for url in urls(calls) if url.endswith(":runReport")]), 11)
+        for dataset in ("host_name", "top_page", "traffic_source"):
+            self.assertEqual(sum(r.dataset == dataset for r in outcome.records), 21)
+        host_page = next(r.payload["response"] for r in outcome.records
+                         if r.dataset == "report_page" and r.payload["report"] == "host_name")
+        self.assertEqual(host_page["rowCount"], 21)
+        self.assertEqual(host_page["metadata"], {"timeZone": "UTC"})
+        self.assertEqual(host_page["dimensionHeaders"], [{"name": "hostName"}])
+        self.assertTrue(any(r.dataset == "daily_traffic" and r.payload["dimensions"]["date"] == "20200101"
+                            for r in outcome.records))
 
     def test_a_property_that_fails_does_not_drop_the_other(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -3826,7 +3817,11 @@ class AnalyticsTests(SimpleTestCase):
                     return 200, {"access_token": "issued-token"}, None
                 if "/properties/222:" in url:
                     return 500, {}, None
+                if url.endswith("/metadata"):
+                    return 200, {"dimensions": [], "metrics": []}, None
                 names = [item["name"] for item in kwargs["json"]["dimensions"]]
+                if names == ["eventName"]:
+                    return 200, _report((["page_view"], [1, 1])), None
                 if names == ["hostName"]:
                     return 200, _report((["www.one.test"], [1])), None
                 if names == ["date"]:
@@ -3845,6 +3840,34 @@ class AnalyticsTests(SimpleTestCase):
         self.assertEqual([record.source_record for record in failed], ["222"])
         self.assertNotIn("issued-token", json.dumps([record.payload for record in outcome.records]))
 
+    def test_budget_pause_resumes_the_unread_page(self):
+        def handler(method, url, kwargs):
+            if url == analytics.TOKEN_URL:
+                return 200, {"access_token": "issued-token"}, None
+            if url.endswith("/metadata"):
+                self.fail("The resumed property already has a report plan.")
+            offset = kwargs["json"]["offset"]
+            if offset == 1 and not resumed:
+                raise BudgetExhausted("analytics")
+            return 200, {**_report(([f"host-{offset}.test"], [3])), "rowCount": 2}, None
+
+        settings = {"GA_PROPERTY_IDS": "111"}
+        plan = {"properties": ["111"], "property": "111",
+                "reports": [analytics.REPORTS[0]], "offset": 0, "report_index": 0}
+        resumed = False
+        with tempfile.TemporaryDirectory() as directory, patch.object(analytics, "PAGE_SIZE", 1):
+            path, _ = _service_account(directory)
+            credentials = {"GOOGLE_APPLICATION_CREDENTIALS": path}
+            first, _ = run(analytics.poll, credentials, settings, handler, cursor=plan)
+            self.assertTrue(first.budget_limited)
+            self.assertEqual(first.cursor["offset"], 1)
+            resumed = True
+            second, _ = run(analytics.poll, credentials, settings, handler, cursor=first.cursor)
+        self.assertEqual(second.cursor, {})
+        self.assertFalse(second.failed)
+        self.assertEqual([r.payload["dimensions"]["hostName"] for r in first.records + second.records
+                          if r.dataset == "host_name"], ["host-0.test", "host-1.test"])
+
     def test_missing_configuration_makes_no_request(self):
         def handler(method, url, kwargs):
             raise AssertionError(url)
@@ -3856,106 +3879,3 @@ class AnalyticsTests(SimpleTestCase):
         with self.assertRaises(PollError) as raised:
             run(analytics.poll, {"GOOGLE_APPLICATION_CREDENTIALS": "/missing.json"}, {"GA_PROPERTY_IDS": "UA-1"}, handler)
         self.assertEqual(raised.exception.error_class, "invalid_settings")
-
-
-class CPanelTests(SimpleTestCase):
-    def test_stages_the_whole_read_and_never_leaves_the_allowlist(self):
-        def handler(method, url, kwargs):
-            self.assertEqual(method, "GET")
-            self.assertTrue(url.startswith("https://cp.example.test:2083/execute/"))
-            function = url.rsplit("/execute/", 1)[1]
-            self.assertEqual(cpanel.READ_FUNCTIONS, (
-                "DomainInfo/list_domains", "DomainInfo/domains_data", "DNS/parse_zone",
-                "SSL/list_certs", "ResourceUsage/get_usages",
-            ))
-            self.assertIn(function, cpanel.READ_FUNCTIONS)
-            self.assertEqual(kwargs["headers"]["Authorization"], "cpanel fixtureuser:fixture-token")
-            if function == "DomainInfo/list_domains":
-                self.assertIsNone((kwargs.get("params") or {}).get("hide_temporary_domains"))
-                return 200, {"status": 1, "data": {
-                    "main_domain": "Example.com", "addon_domains": ["addon.org"],
-                    "sub_domains": ["blog.example.com"], "parked_domains": ["parked.net"],
-                }}, None
-            if function == "DomainInfo/domains_data":
-                self.assertEqual(kwargs["params"]["format"], "list")
-                return 200, {"status": 1, "data": [
-                    {"domain": "example.com", "documentroot": "/home/fixtureuser/public_html", "user": "fixtureuser"},
-                ]}, None
-            if function == "DNS/parse_zone":
-                zone = kwargs["params"]["zone"]
-                self.assertNotEqual(zone, "blog.example.com")
-                if zone == "parked.net":
-                    return 200, {"status": 0, "errors": ["no zone"]}, None
-                return 200, {"status": 1, "data": [
-                    {"type": "record", "record_type": "SOA", "dname_b64": "ZXhhbXBsZS5jb20u"},
-                    {"type": "record", "record_type": "NS", "dname_b64": "ZXhhbXBsZS5jb20u"},
-                    {"type": "record", "record_type": "TXT", "dname_b64": "ZXhhbXBsZS5jb20u", "data_b64": ["dj1zcGYx"]},
-                ]}, None
-            if function == "SSL/list_certs":
-                return 200, {"status": 1, "data": [
-                    {"id": "installed", "domain_is_configured": 1, "domains": ["example.com"]},
-                    {"id": "stored", "domain_is_configured": 0, "domains": ["example.com"]},
-                ]}, None
-            return 200, {"status": 1, "data": [
-                {"id": "disk_usage", "usage": 5, "maximum": 10},
-                {"id": "email_accounts", "usage": 3, "maximum": 10},
-            ]}, None
-
-        outcome, calls = run(
-            cpanel.poll, {"CPANEL_TOKEN": "fixture-token"},
-            {"CPANEL_HOST": "https://cp.example.test:2083/", "CPANEL_USER": "fixtureuser"}, handler,
-        )
-        dumped = json.dumps([record.payload for record in outcome.records])
-        self.assertNotIn("fixture-token", dumped)
-        self.assertIn("/home/fixtureuser/public_html", dumped)
-        self.assertTrue(any(
-            record.dataset == "dns_record" and record.payload["record_type"] == "NS" for record in outcome.records
-        ))
-        self.assertTrue(any(
-            record.dataset == "dns_record" and record.payload["record_type"] == "SOA" for record in outcome.records
-        ))
-        self.assertTrue(any(
-            record.dataset == "ssl_cert" and record.source_record == "stored" for record in outcome.records
-        ))
-        self.assertTrue(any(
-            record.dataset == "account_usage" and record.payload["id"] == "email_accounts" for record in outcome.records
-        ))
-        self.assertTrue(any(
-            record.dataset == "dns_zone" and record.source_record == "parked.net" and record.state == "failed"
-            for record in outcome.records
-        ))
-        self.assertFalse(any("blog.example.com" in url for url in urls(calls)))
-        self.assertTrue(all(record.scope == {"account": "fixtureuser@cp.example.test"} for record in outcome.records))
-        with self.assertRaises(PollError) as raised:
-            cpanel._call(Http(transport=Transport(handler)), "https://cp.example.test:2083", {}, "SSL/fetch_key")
-        self.assertEqual(raised.exception.error_class, "refused_path")
-
-    def test_missing_token_or_an_http_host_makes_no_request(self):
-        def handler(method, url, kwargs):
-            raise AssertionError(url)
-
-        with self.assertRaises(NotConfigured):
-            run(cpanel.poll, {}, {"CPANEL_HOST": "cp.example.test", "CPANEL_USER": "fixtureuser"}, handler)
-        with self.assertRaises(PollError) as raised:
-            run(
-                cpanel.poll, {"CPANEL_TOKEN": "fixture-token"},
-                {"CPANEL_HOST": "http://cp.example.test", "CPANEL_USER": "fixtureuser"}, handler,
-            )
-        self.assertEqual(raised.exception.error_class, "insecure_target")
-
-    def test_a_payload_user_from_another_account_is_rejected(self):
-        def handler(method, url, kwargs):
-            function = url.rsplit("/execute/", 1)[-1]
-            if function == "DomainInfo/list_domains":
-                return 200, {"status": 1, "data": {
-                    "main_domain": "example.com", "addon_domains": [], "sub_domains": [], "parked_domains": [],
-                }}, None
-            if function == "DomainInfo/domains_data":
-                return 200, {"status": 1, "data": [{"domain": "example.com", "user": "otheruser"}]}, None
-            raise AssertionError(function)
-
-        with self.assertRaises(PollError) as raised:
-            run(cpanel.poll, {"CPANEL_TOKEN": "fixture-token"}, {
-                "CPANEL_HOST": "cp.example.test", "CPANEL_USER": "fixtureuser",
-            }, handler)
-        self.assertEqual(raised.exception.error_class, "conflicting_scope")

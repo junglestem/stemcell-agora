@@ -23,12 +23,20 @@ def manage(*args, env, succeeds=True):
 
 
 def verify_collector_startup(env):
+    with psycopg.connect(env["AGORA_COLLECTOR_DATABASE_URL"]) as connection:
+        seeded, enabled = connection.execute("""
+            SELECT count(*), count(*) FILTER (WHERE enabled)
+            FROM public.collector_integration
+        """).fetchone()
+    assert seeded and enabled == 0, f"Expected a disabled collector catalog, got {seeded} rows and {enabled} enabled"
+
     with subprocess.Popen([sys.executable, "manage.py", "run_collector"], env=env,
                           stdout=subprocess.PIPE, text=True) as worker:
         try:
             if not select([worker.stdout], [], [], 15)[0]:
                 raise AssertionError("Collector did not report startup")
-            assert worker.stdout.readline().strip() == "collector started with 15 disabled integrations"
+            startup = worker.stdout.readline().strip()
+            assert startup == f"collector started with {seeded} disabled integrations", startup
             assert worker.poll() is None
         finally:
             worker.terminate()

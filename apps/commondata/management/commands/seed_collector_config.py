@@ -15,7 +15,6 @@ from apps.commondata.dbroles import require
 INTEGRATIONS = (
     ("proxmox", ("PROXMOX_TOKEN_ID", "PROXMOX_TOKEN_SECRET"), ("PROXMOX_HOST",), "operations"),
     ("homeassistant", ("HOMEASSISTANT_TOKEN",), ("HOMEASSISTANT_URL",), "operations"),
-    ("nodered", ("NODERED_USERNAME", "NODERED_PASSWORD"), ("NODERED_URL",), "operations"),
     ("unifi_home", ("UNIFI_HOME_USERNAME", "UNIFI_HOME_PASSWORD", "UNIFI_HOME_API_KEY"), ("UNIFI_HOME_URL",), "operations"),
     ("render", ("RENDER_API_KEY",), ("RENDER_OWNER_ID",), "operations"),
     ("square", ("SQUARE_ACCESS_TOKEN",), ("SQUARE_ENVIRONMENT", "SQUARE_LOCATION_IDS"), "finance"),
@@ -30,8 +29,6 @@ INTEGRATIONS = (
     # GA4. The property list and the service-account key are not seeded. The row stays disabled
     # until an operator sets GA_PROPERTY_IDS and the key path.
     ("analytics", ("GOOGLE_APPLICATION_CREDENTIALS",), ("GA_PROPERTY_IDS",), "sales_marketing"),
-    # cPanel. The token is the credential. The host and the account name are settings.
-    ("cpanel", ("CPANEL_TOKEN",), ("CPANEL_HOST", "CPANEL_USER"), "operations"),
 )
 DEFAULT_SETTINGS = {
     "GRAFANA_URL": "https://junglestem.grafana.net/",

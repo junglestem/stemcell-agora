@@ -97,12 +97,12 @@ class ModelScoreTests(SimpleTestCase):
             {"key": "square", "enabled": False, "tune_state": "never", "ready": True},
             {"key": "analytics", "enabled": False, "tune_state": "never", "ready": True},
             {"key": "plaid", "enabled": True, "tune_state": "tuned", "ready": True},
-            {"key": "nodered", "enabled": False, "tune_state": "never", "ready": False,
-             "missing_credentials": ["NODERED_PASSWORD"], "missing_settings": []},
+            {"key": "proxmox", "enabled": False, "tune_state": "never", "ready": False,
+             "missing_credentials": ["PROXMOX_TOKEN_SECRET"], "missing_settings": []},
         ]
         self.assertEqual(first_enable_choice(rows), "analytics")
         self.assertEqual(never_tuned_gaps(rows), [{
-            "integration": "nodered", "credentials": ["NODERED_PASSWORD"], "settings": [],
+            "integration": "proxmox", "credentials": ["PROXMOX_TOKEN_SECRET"], "settings": [],
         }])
         self.assertEqual(first_enable_choice([rows[0]]), "square")
         payload = enable_payload({
@@ -319,13 +319,12 @@ class ModelRecordTests(TestCase):
             cursor.execute("""
                 UPDATE collector_integration
                 SET model_override = NULL, tuned_model = NULL, tune_state = 'never', tuned_at = NULL
-                WHERE integration_key IN ('github', 'homeassistant', 'square', 'nodered')
+                WHERE integration_key IN ('github', 'homeassistant', 'square')
             """)
             backfill_initial_tunes(cursor)
         self.assertEqual(self._row("github")[:3], (None, SONNET, "tuned"))
         self.assertEqual(self._row("homeassistant")[:3], (None, MUSE, "tuned"))
         self.assertEqual(self._row("square")[:3], (None, None, "never"))
-        self.assertEqual(self._row("nodered")[:3], (None, None, "never"))
         with connection.cursor() as cursor:
             cursor.execute("""
                 UPDATE collector_integration

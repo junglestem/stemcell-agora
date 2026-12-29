@@ -160,7 +160,7 @@ class CapturePageTests(ConsoleBase):
     def test_api_badges_follow_collector_state_across_the_enabled_fleet(self):
         now = utcnow()
         enabled = {
-            "analytics", "cpanel", "github", "godaddy", "homeassistant", "nodered",
+            "analytics", "github", "godaddy", "homeassistant",
             "prism", "proxmox", "quickbooks", "square", "unifi_home", "websites",
         }
         with connection.cursor() as cursor:

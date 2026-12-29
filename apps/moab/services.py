@@ -1,6 +1,6 @@
 from apps.access import services as access
 from apps.accounts import services as accounts
-from apps.commondata.services import integration_labels
+from apps.commondata.services import collector_datasets, integration_labels
 from apps.tenancy import services as tenancy
 
 from . import integrations
@@ -27,15 +27,15 @@ from .model_registry import (
 )
 
 
-INTEGRATION_NAMES = {
-    "analytics": "Google Analytics", "cpanel": "cPanel", "github": "GitHub", "godaddy": "GoDaddy",
-    "homeassistant": "Home Assistant", "nodered": "Node-RED", "plaid": "Plaid", "porkbun": "Porkbun",
-    "prism": "PRISM", "proxmox": "Proxmox", "quickbooks": "QuickBooks", "render": "Render",
-    "square": "Square", "unifi_home": "UniFi", "websites": "Websites",
+_DISPLAY_NAMES = {
+    "analytics": "Google Analytics", "github": "GitHub", "godaddy": "GoDaddy",
+    "homeassistant": "Home Assistant", "prism": "PRISM", "quickbooks": "QuickBooks",
+    "unifi_home": "UniFi",
 }
+INTEGRATION_NAMES = {key: _DISPLAY_NAMES.get(key, key.title()) for key in collector_datasets()}
 
 
-ICON_NAMES = {"godaddy": "domains", "cpanel": "hosting", "porkbun": "registrar", "unifi_home": "unifi"}
+ICON_NAMES = {"godaddy": "domains", "porkbun": "registrar", "unifi_home": "unifi"}
 ON_DARK_ICONS = {"prism", "square", "github", "render", "godaddy", "plaid", "proxmox"}
 
 
@@ -96,7 +96,7 @@ def dataset_badges():
 
 def source_links(user):
     keys = scope_for(user).integration_keys & {item.key for item in integrations.catalog()}
-    return list(integration_names(key for key in INTEGRATION_NAMES if key in keys and key != "nodered").items())
+    return list(integration_names(key for key in INTEGRATION_NAMES if key in keys).items())
 
 
 def reason_text(code):

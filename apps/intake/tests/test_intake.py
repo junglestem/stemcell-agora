@@ -146,6 +146,7 @@ class IntakeCatalogTests(SimpleTestCase):
         }
         labels = {item["key"]: item["display_name"] for item in rows}
         self.assertSetEqual(set(labels), registered - INTAKE_CATALOG_EXCLUSIONS)
+        self.assertEqual(len(labels), 13)
         self.assertEqual(labels["analytics"], "Google Analytics")
         for item in rows:
             self.assertEqual(set(item), {"key", "display_name"})
@@ -445,7 +446,7 @@ class IntakeHttpTests(TestCase):
         record, _key = self.start()
         page = self.client.get(f"/client-intake/r/{record.token}/?step=integrations")
         self.assertContains(page, "Google Analytics")
-        for key, name in (("unifi_home", "UniFi"), ("homeassistant", "Home Assistant"), ("nodered", "Node-RED")):
+        for key, name in (("unifi_home", "UniFi"), ("homeassistant", "Home Assistant")):
             with self.subTest(key=key):
                 self.assertContains(page, name)
                 self.assertContains(page, f'name="registry" value="{key}"', count=1)

@@ -12,14 +12,12 @@ from psycopg.types.json import Jsonb
 from apps.access import services as access
 from apps.commondata.capture_health import backing_off, collector_api_badge, compression_badge
 from apps.commondata.collector import vault
-from apps.commondata.collector.errors import PollError
 from apps.commondata.collector.heartbeat import (
     MAX_AUTO_SECONDS, MAX_SECONDS, beat_badge, effective_cadence, read_beat, read_max_threads,
     require_seconds,
 )
 from apps.commondata.collector.pollers import DEFAULT_RUN_ORDER
 from apps.commondata.collector.pollers.analytics import parse_service_account
-from apps.commondata.collector.pollers.cpanel import normalize_host
 from apps.commondata.collector.pollers.qbo_auth import expires_at, validate
 from apps.commondata.collector.pollers.quickbooks import HOSTS, REALM
 from apps.commondata.collector.scope import scope_values
@@ -41,9 +39,9 @@ ONBOARDING_SCOPE_SETTINGS = {
     **SCOPE_SETTINGS, "unifi_home": ("site", "UNIFI_HOME_SITE_IDS"),
     "analytics": ("account", "GA_PROPERTY_IDS"),
 }
-OPTIONAL_SETTINGS = {"NODERED_URL", "QBO_TIME_ZONE", "INFLUX_URL", "INFLUX_ORG", "INFLUX_PRISM_BUCKET"}
-NAMES = {"unifi_home": "UniFi", "cpanel": "cPanel", "quickbooks": "QuickBooks",
-         "github": "GitHub", "nodered": "Node-RED", "godaddy": "GoDaddy", "prism": "PRISM",
+OPTIONAL_SETTINGS = {"QBO_TIME_ZONE", "INFLUX_URL", "INFLUX_ORG", "INFLUX_PRISM_BUCKET"}
+NAMES = {"unifi_home": "UniFi", "quickbooks": "QuickBooks",
+         "github": "GitHub", "godaddy": "GoDaddy", "prism": "PRISM",
          "analytics": "Google Analytics", "homeassistant": "Home Assistant"}
 
 
@@ -527,15 +525,6 @@ def _onboarding_scope(key, document, current, scope):
             if not identities:
                 raise PartnerError("Enter at least one source identifier.")
             scope[dimension] = identities
-    if key == "cpanel":
-        try:
-            host = normalize_host(document["CPANEL_HOST"])
-        except PollError:
-            raise PartnerError("Enter a valid cPanel host.") from None
-        user = document["CPANEL_USER"]
-        if any(char.isspace() for char in user):
-            raise PartnerError("Enter a valid cPanel account name.")
-        scope["account"] = [f"{user}@{host}"]
     return bind_scope(key, document, scope)
 
 

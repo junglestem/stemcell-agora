@@ -1,12 +1,11 @@
-"""Read-only Google Analytics 4 poll. The Data API ``runReport`` is the read.
+"""Read-only Google Analytics 4 poll. Uses Data API reports and property metadata.
 
 ``GA_PROPERTY_IDS`` is a setting and is never given a default. ``GOOGLE_APPLICATION_CREDENTIALS``
-holds service-account JSON. Direct legacy callers can still supply a file path. Neither a property id nor a key is seeded. The
-access token and the private key stay in memory and join the persistence guard.
+holds service-account JSON. Direct legacy callers can still supply a file path. Neither a
+property ID nor a key is seeded. Credentials stay in memory and join the persistence guard.
 
-Each property is bound to ``target_scope.account``. An empty binding keeps none of its rows.
-A property that fails is recorded on its own. The others are still staged. The host-name report
-Moab used only as a label is staged with the three traffic reports.
+Configured properties are queried across the full reporting history. Each record carries
+its property scope. Report and metadata failures are isolated so successful reads still stage.
 """
 import json
 import re
@@ -14,7 +13,7 @@ from datetime import datetime, timezone
 
 import jwt
 
-from apps.commondata.collector.errors import PollError, propagate_throttle
+from apps.commondata.collector.errors import BudgetExhausted, PollError, propagate_throttle
 from apps.commondata.collector.http import status_error
 from apps.commondata.collector.stage import Outcome, Record
 
@@ -22,20 +21,23 @@ from .common import require_credentials, require_setting
 
 SCOPE = "https://www.googleapis.com/auth/analytics.readonly"
 TOKEN_URL = "https://oauth2.googleapis.com/token"
-REPORT_URL = "https://analyticsdata.googleapis.com/v1beta/properties/{property_id}:runReport"
+PROPERTY_URL = "https://analyticsdata.googleapis.com/v1beta/properties/{property_id}"
 PROPERTY_ID = re.compile(r"[0-9]{1,20}")
-WINDOW_DAYS = 28
-ROW_LIMIT = 20
-RANGE = [{"startDate": f"{WINDOW_DAYS}daysAgo", "endDate": "yesterday"}]
+PAGE_SIZE = 1000
+# GA4 has no unbounded date range syntax. This predates GA4 properties.
+RANGE = [{"startDate": "2015-08-14", "endDate": "today"}]
 REPORTS = (
-    ("host_name", ("hostName",), ("sessions",), {"metric": {"metricName": "sessions"}, "desc": True}, 1),
-    ("daily_traffic", ("date",), ("sessions", "totalUsers"), {"dimension": {"dimensionName": "date"}}, 100),
-    ("top_page", ("pagePath",), ("screenPageViews", "totalUsers"), {"metric": {"metricName": "screenPageViews"}, "desc": True}, ROW_LIMIT),
-    ("traffic_source", ("sessionSource", "sessionMedium"), ("sessions", "totalUsers"), {"metric": {"metricName": "sessions"}, "desc": True}, ROW_LIMIT),
+    ("host_name", ("hostName",), ("sessions",)),
+    ("daily_traffic", ("date",), ("sessions", "totalUsers")),
+    ("top_page", ("pagePath",), ("screenPageViews", "totalUsers")),
+    ("traffic_source", ("sessionSource", "sessionMedium"), ("sessions", "totalUsers")),
+    ("event", ("eventName",), ("eventCount", "totalUsers")),
 )
 PROPERTY_FAILURE = "property"
-DATASETS = frozenset(kind for kind, *_rest in REPORTS) | {PROPERTY_FAILURE}
-FAILURE_MARKERS = dict.fromkeys((kind for kind, *_rest in REPORTS), PROPERTY_FAILURE)
+DATASETS = frozenset(kind for kind, *_rest in REPORTS) | {
+    PROPERTY_FAILURE, "report_page", "report_metadata",
+}
+FAILURE_MARKERS = dict.fromkeys(DATASETS - {PROPERTY_FAILURE}, PROPERTY_FAILURE)
 
 
 def poll(credentials, settings, *, now, timeout, state_cursor, http, sleep=None, prober=None, allow_legacy_path=True):
@@ -49,16 +51,30 @@ def poll(credentials, settings, *, now, timeout, state_cursor, http, sleep=None,
         propagate_throttle(exc)
         return Outcome(_failed(ids, exc.error_class), failed=True, error_class=exc.error_class, secrets=[private_key])
     records = []
-    failed = False
-    error_class = None
-    for property_id in ids:
+    plan = dict(state_cursor) if isinstance(state_cursor, dict) else {}
+    if plan.get("properties") != ids:
+        plan = {"properties": ids}
+    error_class = plan.get("sweep_error")
+    pending = ids[ids.index(plan["property"]):] if plan.get("property") in ids else ids
+    for property_id in pending:
+        if plan.get("property") != property_id:
+            plan = {"properties": ids, "property": property_id, "sweep_error": error_class}
         try:
-            records.extend(_property(http, token, property_id))
+            error = _property(http, token, property_id, records, plan)
+        except BudgetExhausted:
+            return Outcome(records, cursor=plan, partial=True, budget_limited=True,
+                           secrets=[private_key, token, assertion])
         except PollError as exc:
-            propagate_throttle(exc)
-            records.append(Record(PROPERTY_FAILURE, property_id, state="failed", error_class=exc.error_class, scope={"account": property_id}))
-            failed, error_class = True, exc.error_class
-    return Outcome(records, failed=failed, error_class=error_class, secrets=[private_key, token, assertion])
+            if exc.retry_after is None:
+                raise
+            return Outcome(records, cursor=plan, partial=True, resume_after=exc.retry_after,
+                           rate_limit=exc.rate_limit, secrets=[private_key, token, assertion])
+        if error:
+            records.append(Record(PROPERTY_FAILURE, property_id, state="failed", error_class=error,
+                                  scope={"account": property_id}))
+            error_class = error
+    return Outcome(records, cursor={}, failed=bool(error_class), error_class=error_class,
+                   secrets=[private_key, token, assertion])
 
 
 def _property_ids(raw):
@@ -115,63 +131,158 @@ def _access_token(http, email, private_key, now):
     return token, assertion
 
 
-def _property(http, token, property_id):
-    records = []
-    for kind, dimensions, metrics, order, limit in REPORTS:
-        for index, row in enumerate(_report(http, token, property_id, dimensions, metrics, order, limit)):
-            records.append(Record(kind, _source(kind, property_id, row, index), row, scope={"account": property_id}, snapshot=True))
-    return records
+def _property(http, token, property_id, records, plan):
+    scope = {"account": property_id}
+    if "reports" not in plan:
+        reports = list(REPORTS)
+        try:
+            metadata = _read(http, token, property_id, "/metadata")
+            reports.extend(_metadata_reports(metadata))
+            records.append(Record("report_metadata", property_id, metadata, scope=scope, snapshot=True))
+        except PollError as exc:
+            propagate_throttle(exc)
+            plan["error"] = exc.error_class
+        plan.update(reports=reports, offset=0, report_index=0)
+    else:
+        plan["reports"] = list(plan["reports"])
+
+    while plan["report_index"] < len(plan["reports"]):
+        kind, dimensions, metrics = plan["reports"][plan["report_index"]]
+        try:
+            _report(http, token, property_id, kind, dimensions, metrics, plan, records)
+        except PollError as exc:
+            propagate_throttle(exc)
+            if kind == "breakdown" and exc.error_class == "HTTP_400" and plan["offset"] == 0 and tuple(metrics) == ("eventCount",):
+                try:
+                    alternatives = _compatible_metrics(http, token, property_id, dimensions)
+                except PollError as compatibility_error:
+                    propagate_throttle(compatibility_error)
+                    alternatives = []
+                if alternatives:
+                    plan["reports"][plan["report_index"]] = (kind, dimensions, (alternatives[0],))
+                    continue
+            plan["error"] = exc.error_class
+        plan["report_index"] += 1
+        plan["offset"] = 0
+    return plan.get("error")
+
+
+def _metadata_reports(metadata):
+    """Read each advertised metric as a total and each dimension as a breakdown.
+
+    A dimension can be incompatible with eventCount. The poll consults the
+    compatibility API on a rejected breakdown and tries an alternate metric.
+    """
+    try:
+        dimensions = tuple(dict.fromkeys(item["apiName"] for item in metadata["dimensions"]))
+        metrics = tuple(dict.fromkeys(item["apiName"] for item in metadata["metrics"]))
+        if not all(isinstance(name, str) and name for name in (*dimensions, *metrics)):
+            raise ValueError
+    except (KeyError, TypeError, ValueError):
+        raise PollError("invalid_response") from None
+    return [
+        *(("breakdown", (name,), ("eventCount",)) for name in dimensions),
+        *(("metric_total", (), (name,)) for name in metrics),
+    ]
+
+
+def _compatible_metrics(http, token, property_id, dimensions):
+    payload = _read(http, token, property_id, ":checkCompatibility", {
+        "dimensions": [{"name": name} for name in dimensions],
+        "compatibilityFilter": "COMPATIBLE",
+    })
+    try:
+        names = [item["metricMetadata"]["apiName"] for item in payload["metricCompatibilities"]]
+        return sorted({name for name in names if isinstance(name, str) and name and name != "eventCount"})
+    except (KeyError, TypeError):
+        raise PollError("invalid_response") from None
 
 
 def _source(kind, property_id, row, index):
     dimensions = row["dimensions"]
+    values = ":".join(dimensions.values())
     if kind == "daily_traffic":
-        return f"{property_id}:{dimensions['date']}"
-    if kind == "top_page":
-        return f"{property_id}:{dimensions['pagePath']}:{index}"
-    if kind == "traffic_source":
-        return f"{property_id}:{dimensions['sessionSource']}:{dimensions['sessionMedium']}:{index}"
-    return f"{property_id}:{dimensions['hostName']}:{index}"
+        return f"{property_id}:{values}"
+    return f"{property_id}:{values}:{index}"
 
 
-def _report(http, token, property_id, dimensions, metrics, order, limit):
+def _read(http, token, property_id, suffix, body=None):
+    root = PROPERTY_URL.format(property_id=property_id)
+    headers = {"Authorization": f"Bearer {token}", "Accept": "application/json"}
+    if body is None:
+        response = http.request("GET", root + suffix, headers=headers)
+    else:
+        response = http.request("POST", root + suffix, headers=headers, json=body)
+    if response.status_code != 200:
+        raise status_error(response)
+    payload = response.json()
+    if not isinstance(payload, dict):
+        raise PollError("invalid_response")
+    return payload
+
+
+def _report(http, token, property_id, kind, dimensions, metrics, plan, records):
+    scope = {"account": property_id}
+    offset = plan["offset"]
+    query = ",".join((*dimensions, *metrics))
     body = {
         "dateRanges": RANGE,
         "dimensions": [{"name": name} for name in dimensions],
         "metrics": [{"name": name} for name in metrics],
-        "orderBys": [order],
-        "limit": limit,
+        "orderBys": [{"dimension": {"dimensionName": name}} for name in dimensions],
+        "limit": PAGE_SIZE,
+        "returnPropertyQuota": True,
     }
-    response = http.request(
-        "POST", REPORT_URL.format(property_id=property_id), json=body,
-        headers={"Authorization": f"Bearer {token}", "Accept": "application/json"},
-    )
-    if response.status_code != 200:
-        raise status_error(response)
-    payload = response.json()
-    rows = payload.get("rows", []) if isinstance(payload, dict) else None
-    if not isinstance(rows, list) or len(rows) > limit:
-        raise PollError("invalid_response")
-    parsed = []
-    for row in rows:
-        try:
-            dims, mets = row["dimensionValues"], row["metricValues"]
-            if len(dims) != len(dimensions) or len(mets) != len(metrics):
-                raise ValueError
-            values = [item["value"] for item in dims]
-            numbers = [int(item["value"]) for item in mets]
-            if not all(isinstance(value, str) for value in values) or min(numbers, default=0) < 0:
-                raise ValueError
-            if "date" in dimensions:
-                datetime.strptime(values[dimensions.index("date")], "%Y%m%d")
-        except (ValueError, KeyError, TypeError, AttributeError):
-            raise PollError("invalid_response") from None
-        parsed.append({
-            "property_id": property_id,
-            "dimensions": dict(zip(dimensions, values)),
-            "metrics": dict(zip(metrics, numbers)),
-        })
-    return parsed
+    while True:
+        payload = _read(http, token, property_id, ":runReport", {**body, "offset": offset})
+        rows = payload.get("rows", [])
+        count = payload.get("rowCount", offset + len(rows) if isinstance(rows, list) else 0)
+        if (
+            not isinstance(rows, list) or len(rows) > PAGE_SIZE
+            or type(count) is not int or count < offset + len(rows)
+            or (not rows and count > offset)
+        ):
+            raise PollError("invalid_response")
+        records.append(Record(
+            "report_page", f"{property_id}:{kind}:{query}:{offset}",
+            {"property_id": property_id, "report": kind, "request": {**body, "offset": offset},
+             "response": payload},
+            scope=scope, snapshot=True,
+        ))
+        _typed_records(kind, property_id, rows, dimensions, metrics, offset, records)
+        offset += len(rows)
+        plan["offset"] = offset
+        if offset >= count:
+            return
+
+
+def _typed_records(kind, property_id, rows, dimensions, metrics, offset, records):
+    for dataset in ("host_name", "daily_traffic", "top_page", "traffic_source", "event"):
+        if dataset == kind:
+            for index, row in enumerate(rows, offset):
+                parsed = _typed_row(property_id, row, dimensions, metrics)
+                source = _source(dataset, property_id, parsed, index)
+                records.append(Record(dataset, source, parsed, scope={"account": property_id}, snapshot=True))
+
+
+def _typed_row(property_id, row, dimensions, metrics):
+    try:
+        dims, mets = row["dimensionValues"], row["metricValues"]
+        if len(dims) != len(dimensions) or len(mets) != len(metrics):
+            raise ValueError
+        values = [item["value"] for item in dims]
+        numbers = [int(item["value"]) for item in mets]
+        if not all(isinstance(value, str) for value in values) or min(numbers, default=0) < 0:
+            raise ValueError
+        if "date" in dimensions:
+            datetime.strptime(values[dimensions.index("date")], "%Y%m%d")
+    except (ValueError, KeyError, TypeError, AttributeError):
+        raise PollError("invalid_response") from None
+    return {
+        "property_id": property_id,
+        "dimensions": dict(zip(dimensions, values)),
+        "metrics": dict(zip(metrics, numbers)),
+    }
 
 
 def _failed(ids, error_class):

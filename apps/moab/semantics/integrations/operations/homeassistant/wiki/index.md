@@ -1,6 +1,6 @@
 # Home Assistant
 
-Staged Home Assistant configuration and entity states for the instance the collector token can read. The collector calls `GET /api/config` and `GET /api/states` on the configured URL. It sends `Authorization: Bearer` and `Accept: application/json`. The token is not staged.
+Home Assistant data visible to the collector credential. The collector reads configuration, current entity states, history, logbook activity, registered services and event types, loaded components, calendars and calendar events, API status, and discovery information. History and logbook cover the previous 24 hours. Calendar events cover the next 24 hours.
 
 This pack's Mecro home is operations. No wider operations term already defines an entity state or the instance configuration, so those terms are defined on these pages. The device registry is not staged. A physical device can expose several entities, and device-related readings are the state rows.
 
@@ -17,4 +17,4 @@ The pinned example for `GET /api/config` includes `location_name`, `time_zone`, 
 
 ## How a term is certified
 
-Bottom-up, each page is drafted from the staged payload, the matching extract under `raw/`, and the read catalog. Top-down, a field cites Schema.org where a term exists. These pages are drafts. Nothing here certifies an ontology version.
+Bottom-up, each page is drafted from the staged payload, the vendor documentation pinned under `raw/`, and the read catalog. Top-down, a field cites Schema.org where a term exists. These pages are drafts. Nothing here certifies an ontology version.

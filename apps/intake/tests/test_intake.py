@@ -662,7 +662,7 @@ class IntakeHttpTests(TestCase):
             self.assertIn(b'value="6" max="6"', rendered)
             self.assertIn(b'<time datetime="2026-12-26T23:56:00Z" data-local>Dec 26, 2026, 11:56 PM UTC</time>', rendered)
             self.assertEqual(rendered.count(b'class="intake-progress-segment is-filled"'), 6)
-            if index == 1:
+            if index == 1 or path.endswith("?step=consultation"):
                 self.assertContains(response, f'href="{join_url}"')
             else:
                 self.assertNotContains(response, join_url)

@@ -94,8 +94,8 @@
   {% include "shell/_scope_summary.html" with id="templates-label" label="Templates" only %}
   {% if can_author_templates %}
   {% include "shell/_template_save.html" with nodes=template_nodes only %}
+  <template id="template-delete-control">{% include "core/delete_button.html" with object_name="template" kind="template" small=True extra_class="view-x" button_type="button" only %}</template>
   {% endif %}
-  <template id="template-delete-control">{% include "core/delete_button.html" with kind="template" small=True extra_class="view-x" button_type="button" only %}</template>
   <div id="template-views" class="selector-views" role="group" aria-labelledby="templates-label">
     {% for v in templates %}{% include "shell/_view_card.html" with v=v rotation_kind=v.rotation_kind only %}{% endfor %}
     {% if can_author_templates %}

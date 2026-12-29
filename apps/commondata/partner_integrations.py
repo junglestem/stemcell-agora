@@ -42,7 +42,7 @@ ONBOARDING_SCOPE_SETTINGS = {
 OPTIONAL_SETTINGS = {"QBO_TIME_ZONE"}
 NAMES = {"unifi_home": "UniFi", "quickbooks": "QuickBooks",
          "github": "GitHub", "godaddy": "GoDaddy", "grafana": "Grafana",
-         "analytics": "Google Analytics", "homeassistant": "Home Assistant"}
+         "analytics": "Google Analytics", "plaid_demo": "Plaid", "homeassistant": "Home Assistant"}
 
 
 QBO_TOKENS = (("access_token", "Access token"), ("refresh_token", "Refresh token"))

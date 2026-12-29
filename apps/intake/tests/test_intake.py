@@ -134,7 +134,7 @@ class IntakeCompositionTests(SimpleTestCase):
 
 
 # Deliberate omissions from public intake belong here, with their reasons.
-INTAKE_CATALOG_EXCLUSIONS = frozenset()
+INTAKE_CATALOG_EXCLUSIONS = frozenset({"plaid_demo"})
 
 
 class IntakeCatalogTests(SimpleTestCase):

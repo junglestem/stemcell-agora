@@ -167,6 +167,9 @@ PROJECTIONS = {
 }
 
 
+PROJECTIONS["plaid_demo"] = PROJECTIONS["plaid"]
+
+
 def _surfaces():
     """Composer bindings: catalog datasets that have a projection and are not excluded."""
     from apps.commondata.services import collector_datasets
@@ -187,7 +190,7 @@ def _surfaces():
 
 
 SURFACES = _surfaces()
-DOMAINS = {"analytics": "sales_marketing", "plaid": "finance", "quickbooks": "finance", "square": "finance"}
+DOMAINS = {"analytics": "sales_marketing", "plaid": "finance", "plaid_demo": "finance", "quickbooks": "finance", "square": "finance"}
 SCHEMA_NOTES = {
     "github": (
         "For how many PRs are currently open, query open_count and display its staged number. "
@@ -244,6 +247,8 @@ SCHEMA_NOTES = {
         "liability_apr is one APR object from a credit card or line of credit. Its source_record is the liability record key, a colon, and the APR's index.",
     ),
 }
+SCHEMA_NOTES["plaid_demo"] = SCHEMA_NOTES["plaid"]
+
 TYPES = {"i": "integer", "n": "decimal", "b": "boolean", "s": "string"}
 
 
@@ -539,7 +544,7 @@ def register():
             integrations.Entity(entity, f"{name} {entity.replace('_', ' ')} records staged by the collector.",
                                 (integrations.Field("source_record", "string", "Collector record identifier."),
                                  *(field for field, _ in _fields(spec))),
-                                currency_field="currency" if key in {"plaid", "quickbooks"} and
+                                currency_field="currency" if key in {"plaid", "plaid_demo", "quickbooks"} and
                                 any(field.name == "currency" for field, _ in _fields(spec)) else "")
             for entity, (_, spec) in surface.items()
         ), notes=(
@@ -551,5 +556,5 @@ def register():
             description=f"Staged {name} data", schema=schema,
             read=partial(_read, key), can_read=partial(_readable, key),
             read_query=partial(_read_query, key),
-            self_serve=True,
+            self_serve=key != "plaid_demo",
         ))

@@ -17,6 +17,7 @@ SCOPED_BINDINGS = {
     "github": "account",
     "render": "account",
     "plaid": "account",
+    "plaid_demo": "account",
     "quickbooks": "account",
     "unifi_home": "site",
 }

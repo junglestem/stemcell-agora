@@ -23,7 +23,7 @@ from apps.commondata.capture_health_loop import refresh_if_due
 from apps.commondata.collector.dispatch import DISPATCH_INTERVAL, LOCK_KEY, ElapsedClock, dispatch_due
 from apps.commondata.collector.errors import NotConfigured, PollError
 from apps.commondata.collector.http import Response
-from apps.commondata.collector.pollers import REGISTRY, godaddy, proxmox, quickbooks, render, square
+from apps.commondata.collector.pollers import REGISTRY, godaddy, plaid, proxmox, quickbooks, render, square
 from apps.commondata.collector.website_sites import seed_rows
 from apps.commondata.collector import schedule
 from apps.commondata.collector.health import reconcile_integration_health
@@ -142,21 +142,31 @@ class SeedTests(TestCase):
         _, scope = grafana_row()
         self.assertEqual(scope, {})
 
-    def test_seed_inserts_thirteen_disabled_rows_and_leaves_existing_rows_unchanged(self):
+    def test_seed_inserts_fourteen_disabled_rows_and_leaves_existing_rows_unchanged(self):
         node_id = str(World().north.pk)
         output = StringIO()
         call_command("seed_collector_config", "--org-node-id", node_id, "--integration-settings",
-                     '{"PROXMOX_HOST":"proxmox.example.test"}', stdout=output)
+                     '{"PROXMOX_HOST":"proxmox.example.test","PLAID_ENVIRONMENT":"production","PLAID_ITEM_ID":"item-home"}',
+                     stdout=output)
         with connection.cursor() as cursor:
             cursor.execute("""
-                SELECT integration_key, enabled, cadence_seconds, credential_env, settings, rbac_domain, ctid
+                SELECT integration_key, enabled, cadence_seconds, credential_env, settings, rbac_domain, ctid, cadence_mode
                 FROM collector_integration ORDER BY integration_key
             """)
             first = cursor.fetchall()
-            self.assertEqual(len(first), 13)
+            self.assertEqual(len(first), 14)
             self.assertTrue(all(not enabled and cadence == 300 for _, enabled, cadence, *_ in first))
             by_key = {row[0]: row for row in first}
             self.assertEqual(set(by_key), set(REGISTRY))
+            self.assertIs(REGISTRY["plaid_demo"], plaid)
+            base = by_key["plaid"]
+            demo = by_key["plaid_demo"]
+            self.assertEqual(demo[3], base[3])
+            self.assertEqual(demo[7], "manual")
+            self.assertEqual(json.loads(demo[4]), {
+                "PLAID_ENVIRONMENT": "sandbox", "PLAID_ITEM_ID": "item-home",
+            })
+            self.assertEqual(json.loads(base[4])["PLAID_ENVIRONMENT"], "production")
             self.assertEqual((by_key["proxmox"][3], json.loads(by_key["proxmox"][4])), (
                 ["PROXMOX_TOKEN_ID", "PROXMOX_TOKEN_SECRET"], {"PROXMOX_HOST": "proxmox.example.test"},
             ))
@@ -170,11 +180,11 @@ class SeedTests(TestCase):
             })
             self.assertEqual(json.loads(by_key["quickbooks"][4])["QBO_ENVIRONMENT"], "sandbox")
             self.assertEqual(
-                {row[0] for row in first if row[5] == "finance"}, {"plaid", "quickbooks", "square"},
+                {row[0] for row in first if row[5] == "finance"}, {"plaid", "plaid_demo", "quickbooks", "square"},
             )
             self.assertEqual({row[0] for row in first if row[5] == "sales_marketing"}, {"analytics"})
             self.assertTrue(all(row[5] == "operations" for row in first
-                                if row[0] not in {"plaid", "quickbooks", "square", "analytics"}))
+                                if row[0] not in {"plaid", "plaid_demo", "quickbooks", "square", "analytics"}))
             self.assertNotIn("ga4", by_key)
             self.assertEqual(by_key["analytics"][3], ["GOOGLE_APPLICATION_CREDENTIALS"])
             self.assertEqual(json.loads(by_key["analytics"][4]), {"GA_PROPERTY_IDS": None})
@@ -183,16 +193,19 @@ class SeedTests(TestCase):
             scopes = {key: json.loads(raw) if isinstance(raw, str) else raw for key, raw in cursor.fetchall()}
             self.assertEqual(scopes["grafana"], {})
             self.assertEqual(scopes["github"], {"account": ["junglestem"]})
-            self.assertTrue(all(value == {} for key, value in scopes.items() if key != "github"))
+            self.assertEqual(scopes["plaid"], {"account": ["item-home"]})
+            self.assertEqual(scopes["plaid_demo"], scopes["plaid"])
+            self.assertTrue(all(value == {} for key, value in scopes.items()
+                                if key not in {"github", "plaid", "plaid_demo"}))
 
             call_command("seed_collector_config", "--org-node-id", node_id, stdout=output)
             cursor.execute("""
-                SELECT integration_key, enabled, cadence_seconds, credential_env, settings, rbac_domain, ctid
+                SELECT integration_key, enabled, cadence_seconds, credential_env, settings, rbac_domain, ctid, cadence_mode
                 FROM collector_integration ORDER BY integration_key
             """)
             self.assertEqual(cursor.fetchall(), first)
         self.assertEqual(output.getvalue().splitlines(), [
-            "Created 13 disabled collector integrations", "Created 0 disabled collector integrations",
+            "Created 14 disabled collector integrations", "Created 0 disabled collector integrations",
         ])
 
     def test_fresh_seed_omits_the_influx_bucket_when_the_environment_sets_it(self):
@@ -1400,6 +1413,19 @@ class SchedulerTests(TestCase):
         self.assertEqual(stored, expected)
         self.assertEqual(self._visible(domain, node_id), expected)
         self.assertEqual(self._visible(domain, "00000000-0000-0000-0000-000000000000"), [])
+
+    def test_plaid_demo_stages_through_the_plaid_poller(self):
+        self._enable("plaid_demo", {"account": "item-home"}, {"PLAID_ENVIRONMENT": "sandbox"})
+        dispatch_due(connection, now=self.now, environ={
+            "PLAID_CLIENT_ID": "id", "PLAID_SECRET": "secret", "PLAID_ACCESS_TOKEN": "access-token",
+        }, transport=_Transport(_plaid_handler))
+        with connection.cursor() as cursor:
+            cursor.execute("""
+                SELECT f.source_record
+                FROM facts_fact f JOIN facts_endpoint e ON e.id = f.endpoint_id
+                WHERE e.integration_key = 'plaid_demo' AND e.dataset = 'item'
+            """)
+            self.assertEqual(cursor.fetchall(), [("item-home",)])
 
     def test_plaid_records_are_not_staged_for_an_empty_or_different_item(self):
         self._enable("plaid", {}, {"PLAID_ENVIRONMENT": "sandbox"})

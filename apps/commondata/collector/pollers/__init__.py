@@ -22,6 +22,7 @@ REGISTRY = {
     "grafana": grafana,
     "homeassistant": homeassistant,
     "plaid": plaid,
+    "plaid_demo": plaid,
     "porkbun": porkbun,
     "proxmox": proxmox,
     "quickbooks": quickbooks,

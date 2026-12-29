@@ -1694,8 +1694,17 @@ class IntakeHttpTests(TestCase):
 
                 response = self.client.get(path)
                 self.assertEqual(response.status_code, 200)
-                links = html.fromstring(response.content).xpath('//a[normalize-space()="Join meeting"]/@href')
-                self.assertEqual(links, [join_url] if stored_url else [])
+                form = html.fromstring(response.content).get_element_by_id("intake-form")
+                self.assertEqual(
+                    form.xpath('.//a[normalize-space()="Join meeting"]/@href'),
+                    [join_url] if stored_url else [],
+                )
+                self.assertEqual(
+                    form.xpath('.//time/@datetime'),
+                    ["2026-12-26T23:56:00Z"] if stored_url else [],
+                )
+                if stored_url:
+                    self.assertNotContains(response, "BOOK CONSULTATION")
 
     def test_wizard_navigation_and_consultation_use_saved_answers(self):
         record, _key = self.start()
@@ -1727,6 +1736,8 @@ class IntakeHttpTests(TestCase):
         self.assertTrue(record.departments.filter(code="finance").exists())
         ready = self.client.get(path + "?step=consultation")
         self.assertContains(ready, offer)
+        self.assertContains(ready, "BOOK CONSULTATION")
+        self.assertNotContains(ready, "Join meeting")
         [booking_link] = html.fromstring(ready.content).xpath('//a[contains(@class, "intake-consultation")]/@href')
         self.assertEqual(parse_qs(urlsplit(booking_link).query), {
             "email": [record.contact_email], "name": [record.contact_name],

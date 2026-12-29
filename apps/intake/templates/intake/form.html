@@ -1,5 +1,5 @@
 {% extends "core/base.html" %}
-{% load static %}
+{% load static core_tags %}
 {% block title %}ABOS Client Intake Wizard{% endblock %}
 {% block pageclass %}intake-page{% endblock %}
 {% block head %}
@@ -33,7 +33,10 @@
   {% elif wizard_step == "questions" %}{% include "intake/_questions.html" %}
   {% elif wizard_step == "consultation" %}
     {% if consultation_start_at and consultation_join_url %}
-      <a href="{{ consultation_join_url }}" class="primary intake-consultation" target="_blank" rel="noopener noreferrer">Join meeting</a>
+      <div>
+        <p>{% utc_time consultation_start_at %}</p>
+        <a href="{{ consultation_join_url }}" class="primary intake-consultation" target="_blank" rel="noopener noreferrer">Join meeting</a>
+      </div>
     {% elif missing %}
       {% include "intake/_consultation_gate.html" %}
     {% else %}

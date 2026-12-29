@@ -230,9 +230,12 @@ class ProxmoxTests(SimpleTestCase):
             if url.endswith("/qemu"):
                 return 200, {"data": [{"vmid": 100, "name": "template", "template": 1}]}, None
             if url.endswith("/tasks"):
-                self.assertEqual(kwargs["params"]["typefilter"], "vzdump")
-                self.assertEqual(kwargs["params"]["limit"], 100)
-                return 200, {"data": [{"upid": "task-1", "type": "vzdump"}]}, None
+                params = kwargs["params"]
+                self.assertEqual(params, {"source": "all", "start": params["start"], "limit": 100})
+                if params["start"] == 0:
+                    return 200, {"data": [{"upid": f"task-{i}", "type": "vzdump"} for i in range(100)]}, None
+                self.assertEqual(params["start"], 100)
+                return 200, {"data": [{"upid": "task-100", "type": "qmstart", "starttime": 100}]}, None
             return 200, {"data": [] if url.endswith(("/lxc", "/storage")) else {"name": "pve"}}, None
 
         outcome, calls = run(proxmox.poll, {
@@ -242,6 +245,11 @@ class ProxmoxTests(SimpleTestCase):
         self.assertTrue(any(record.dataset == "cluster_status" and record.payload["type"] == "cluster" for record in outcome.records))
         self.assertTrue(any(record.dataset == "qemu" and record.payload["template"] == 1 for record in outcome.records))
         self.assertTrue(all(method == "GET" and "/api2/json/" in url for method, url, _ in calls))
+        tasks = [record for record in outcome.records if record.dataset == "tasks"]
+        self.assertEqual(len(tasks), 101)
+        self.assertEqual(tasks[-1].source_record, "pve:task-100")
+        self.assertEqual(tasks[-1].payload["type"], "qmstart")
+        self.assertEqual(tasks[-1].payload["starttime"], 100)
         self.assertNotIn("secret", json.dumps([record.payload for record in outcome.records]))
 
     def test_http_and_disabled_verification_are_refused_before_a_request(self):

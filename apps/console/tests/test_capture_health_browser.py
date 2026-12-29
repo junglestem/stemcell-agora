@@ -641,6 +641,7 @@ class CaptureHealthBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
                 opened.locator('input[name="GITHUB_TOKEN"]').fill(value)
                 opened.locator("form").evaluate("""form => {
                     form.removeAttribute("hx-post");
+                    form.removeAttribute("hx-trigger");
                     htmx.process(form);
                     form.requestSubmit();
                 }""")
@@ -757,6 +758,7 @@ class CaptureHealthBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
                 opened.locator('input[name="GITHUB_TOKEN"]').fill(value)
                 opened.locator("form").evaluate("""form => {
                     form.removeAttribute("hx-post");
+                    form.removeAttribute("hx-trigger");
                     htmx.process(form);
                     form.requestSubmit();
                 }""")

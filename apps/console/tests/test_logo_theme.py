@@ -1102,17 +1102,20 @@ class LogoThemeBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
                               };
                               const resting = [input, dropdown, primary, card].map(shape);
                               const fieldInk = getComputedStyle(input).borderTopColor;
+                              const dropdownInk = getComputedStyle(dropdown).borderTopColor;
+                              const fill = getComputedStyle(primary).backgroundColor;
                               input.focus();
                               const inputFocus = shape(input);
                               const ink = getComputedStyle(input).borderTopColor;
                               dropdown.focus();
+                              const dropdownFocus = shape(dropdown);
+                              primary.remove();
                               return {
-                                shapes: [...resting, inputFocus, shape(dropdown)],
+                                shapes: [...resting, inputFocus, dropdownFocus],
                                 ink, fieldInk,
                                 labelFontSize: getComputedStyle(dropdown.closest("label")).fontSize,
                                 font: getComputedStyle(document.body).fontFamily,
-                                dropdownInk: getComputedStyle(dropdown).borderTopColor,
-                                fill: getComputedStyle(primary).backgroundColor,
+                                dropdownInk, fill,
                               };
                             }""",
                             mode,

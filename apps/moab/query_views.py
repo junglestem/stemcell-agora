@@ -76,16 +76,8 @@ def ask(request):
         # A template is already a structure, and an amendment changes the compile.
         # Neither is served from, or written into, the plain-question snapshot.
         plain = template is None and not amendment.strip() and not previous.strip()
-        digest = None
-        stored = None
-        # Resolve the hit before history is trimmed. A full history otherwise
-        # drops the oldest compiled entry, and the recall that names it misses.
-        if plain and has_source and scope.owner_sub:
-            digest = query_snapshot.fingerprint(
-                question, selected, query_snapshot.binding(request.user, selected),
-            )
-            if digest:
-                stored = query_snapshot.find(scope.owner_sub, digest)
+        cacheable = plain and has_source and scope.owner_sub
+        plan_key = query_snapshot.plan_key(question, selected) if cacheable else None
         query_history.record(scope, keys if template else selected, question)
         if not has_source and not template:
             return JsonResponse({"error": "Choose a data source to ask about."}, status=400)
@@ -94,6 +86,7 @@ def ask(request):
             changed = _steer(scope, question, binding, selected if has_source else keys)
             if changed is not None:
                 return changed
+        stored = query_snapshot.find(scope.owner_sub, plan_key) if plan_key else None
         # On a hit the token and the board identity stay the stored artifact, including
         # the key order it was compiled with, rather than the order of this request.
         generated = query_snapshot.execute(stored, scope) if stored is not None else None
@@ -104,10 +97,10 @@ def ask(request):
                 correction=amendment, previous=previous, template=template, explicit=explicit,
             )
         replayed = None
-        if digest and generated.ok and generated.queries:
+        if plan_key and generated.ok and generated.queries:
             replayed = stored if stored is not None else query_snapshot.spec_of(keys, generated)
-            if query_snapshot.has_rows(generated):
-                query_snapshot.keep(scope, selected, question, digest, replayed)
+            if stored is None and query_snapshot.has_rows(generated):
+                query_snapshot.keep(scope.owner_sub, plan_key, replayed)
         payload = integrations.payload(generated, scope)
         if generated.ok and scope.owner_sub:
             spec = replayed if replayed is not None else {

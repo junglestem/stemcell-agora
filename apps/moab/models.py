@@ -74,20 +74,31 @@ class AnswerVote(models.Model):
 
 
 class QueryHistory(models.Model):
-    """The most recent submitted questions for one viewer and source, oldest first.
-
-    An entry is the submitted text, or ``{"text", "hash", "snapshot"}`` for a compiled
-    ask. The snapshot is the structure only. ``query_history.read`` returns the text.
-    """
+    """The most recent submitted questions for one viewer and source, oldest first."""
 
     owner_sub = models.CharField(max_length=64)
     source = models.CharField(max_length=64)
     questions = models.JSONField(default=list)
+    unmatched_snapshots = models.JSONField(default=list)
 
     class Meta:
         db_table = '"moab_local"."shell_queryhistory"'
         constraints = [
             models.UniqueConstraint(fields=["owner_sub", "source"], name="one_query_history_per_user_source"),
+        ]
+
+
+class QueryPlan(models.Model):
+    """A compiled plan for one viewer, keyed by question and selected sources."""
+
+    owner_sub = models.CharField(max_length=64)
+    key = models.CharField(max_length=64)
+    spec = models.JSONField()
+
+    class Meta:
+        db_table = '"moab_local"."shell_queryplan"'
+        constraints = [
+            models.UniqueConstraint(fields=["owner_sub", "key"], name="one_query_plan_per_user_key"),
         ]
 
 

@@ -9,7 +9,7 @@ from apps.moab.composer_client import Completion
 from apps.moab.integrations import steering
 from apps.moab.integrations.prompt import ASSIST_DIVIDER
 from apps.moab.tests.test_ask_158 import _assert_provider_reading_order
-from apps.moab.models import SelectedPolicyVersion
+from apps.moab.models import QueryPlan, SelectedPolicyVersion
 from apps.moab.smart_board import profile_document
 from apps.tenancy import services as tenancy
 from config.testkit import World, member
@@ -265,6 +265,9 @@ class SmartBoardTests(TestCase):
             self.assertEqual(answer["datasets"]["sales"]["rows"], [{"region": "North", "total": 10}])
 
             self.client.post(POLICY, {"text": revised, "department": "operations"})
+            # The plan cache keys on the question and sources, so a policy change
+            # replays the first plan. Drop it to compile against the saved policy.
+            QueryPlan.objects.filter(owner_sub=str(self.world.olive.pk)).delete()
             answer = self.post_json(f"{ANALYTICS}ask/query", question).json()
             self.assertEqual(model.call_count, 2)
             system = model.call_args.args[0][0]["content"]
@@ -280,6 +283,8 @@ class SmartBoardTests(TestCase):
             self.assertEqual(answer["datasets"]["sales"]["rows"], [{"region": "North", "total": 10}])
 
             self.post_json(PREFERENCES, {"values": {"smart_board": False}})
+            # Turning Smart Board off is not part of the key either.
+            QueryPlan.objects.filter(owner_sub=str(self.world.olive.pk)).delete()
             answer = self.post_json(f"{ANALYTICS}ask/query", question).json()
             self.assertEqual(model.call_count, 3)
             system, user = model.call_args.args[0]

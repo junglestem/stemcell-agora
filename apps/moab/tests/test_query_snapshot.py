@@ -1,12 +1,14 @@
-"""Hidden query snapshots: a history entry's compiled structure, replayed on the current rows."""
+"""Hidden query snapshots: compiled plans, replayed on the current rows."""
 import json
 from contextlib import ExitStack
 from datetime import datetime, timedelta, timezone as dt_timezone
+from importlib import import_module
 from io import StringIO
 from unittest.mock import patch
 
+from django.apps import apps
 from django.core.management import call_command
-from django.db import DatabaseError, connection
+from django.db import connection
 from django.test import SimpleTestCase, TestCase, override_settings
 from django.utils import timezone
 from psycopg.types.json import Jsonb
@@ -18,7 +20,7 @@ from apps.moab.documents.services import upload
 from apps.moab.boards.models import Pin, UserPreference
 from apps.moab.components import descriptors
 from apps.moab.composer_client import Completion
-from apps.moab.models import QueryHistory, SelectedContext
+from apps.moab.models import QueryHistory, QueryPlan, SelectedContext
 from apps.moab.read_models import staged, websites
 from apps.moab.tests.test_ask_158 import HOST, _stage
 from apps.tenancy import services as tenancy
@@ -30,43 +32,46 @@ CONTEXT = "/monitor/analytics/context"
 POLICY = "/monitor/analytics/smart-board-policy"
 
 
-def _canonical_binding(**over):
-    bound = {
-        "config": [{"key": "github", "schema": None, "settings": {}, "model_override": "", "tuned_model": ""}],
-        "registry": 11,
-        "policy": {"version": 1, "applied": True},
-    }
-    bound.update(over)
-    return bound
-
-
-class FingerprintTests(SimpleTestCase):
-    def test_the_key_is_the_question_the_selector_set_and_the_bound_versions(self):
-        bound = _canonical_binding()
-        first = query_snapshot.fingerprint("Show repos", ["github"], bound)
-        self.assertEqual(first, query_snapshot.fingerprint("  Show repos", ["github", "github"], bound))
+class PlanKeyTests(SimpleTestCase):
+    def test_the_key_is_the_question_and_selector_set(self):
+        first = query_snapshot.plan_key("Show repos", ["github"])
+        self.assertEqual(first, query_snapshot.plan_key("  Show repos", ["github", "github"]))
         self.assertEqual(
-            query_snapshot.fingerprint("Show repos", ["godaddy", "github"], bound),
-            query_snapshot.fingerprint("Show repos", ["github", "godaddy"], bound),
+            query_snapshot.plan_key("Show repos", ["godaddy", "github"]),
+            query_snapshot.plan_key("Show repos", ["github", "godaddy"]),
         )
-        self.assertNotEqual(first, query_snapshot.fingerprint("Show  repos", ["github"], bound))
-        self.assertNotEqual(first, query_snapshot.fingerprint("Show repos", ["godaddy"], bound))
-        self.assertNotEqual(first, query_snapshot.fingerprint("Show repos", ["github"], _canonical_binding(
-            config=[{"key": "github", "settings": {"snapshot_probe": "1"}}],
-        )))
-        self.assertNotEqual(first, query_snapshot.fingerprint("Show repos", ["github"], _canonical_binding(registry=12)))
-        self.assertNotEqual(first, query_snapshot.fingerprint("Show repos", ["github"], _canonical_binding(
-            policy={"version": 2, "applied": True},
-        )))
-        self.assertNotEqual(first, query_snapshot.fingerprint("Show repos", ["github"], _canonical_binding(
-            policy={"version": 1, "applied": False},
-        )))
-        self.assertIsNone(query_snapshot.fingerprint("Show repos", ["github"], None))
-        self.assertEqual(query_snapshot.registry_version(), descriptors.load()["version"])
+        self.assertNotEqual(first, query_snapshot.plan_key("Show  repos", ["github"]))
+        self.assertNotEqual(first, query_snapshot.plan_key("Show repos", ["godaddy"]))
+
+
+class PlanBackfillTests(TestCase):
+    def test_copies_linked_plans_and_preserves_unmatched_entries(self):
+        spec = {"keys": ["websites", "github"], "queries": [], "lang": "", "summary": "Legacy"}
+        legacy = {"text": "  Status by source ", "hash": "old-fingerprint", "snapshot": spec}
+        unmatched = {"hash": "orphaned-fingerprint", "snapshot": spec}
+        for source in spec["keys"]:
+            QueryHistory.objects.create(owner_sub="viewer", source=source, questions=[legacy, unmatched])
+
+        migration = import_module("apps.moab.migrations.0017_query_plan_cache")
+        migration.backfill_plans(apps, connection.schema_editor())
+
+        plan = QueryPlan.objects.get(owner_sub="viewer")
+        self.assertEqual(plan.key, query_snapshot.plan_key("Status by source", ["github", "websites"]))
+        self.assertEqual(plan.spec, spec)
+        for history in QueryHistory.objects.filter(owner_sub="viewer"):
+            self.assertEqual(history.questions, [legacy["text"]])
+            self.assertEqual(history.unmatched_snapshots, [unmatched])
 
 
 @override_settings(ALLOWED_HOSTS=[HOST], COMPOSER_API_KEY="test-key", COMPOSER_MODEL="test/model")
 class QuerySnapshotTests(TestCase):
+    def _plan(self, body, owner_sub=None):
+        sources = body.get("integrations", body.get("integration"))
+        return QueryPlan.objects.get(
+            owner_sub=owner_sub or str(self.owner.pk),
+            key=query_snapshot.plan_key(body["question"], sources),
+        )
+
     @classmethod
     def setUpTestData(cls):
         cls.world = World()
@@ -161,10 +166,9 @@ class QuerySnapshotTests(TestCase):
 
         owner = str(self.owner.pk)
         self.assertEqual(query_history.read(owner, ["github"]), {"github": [question, question]})
-        stored = QueryHistory.objects.get(owner_sub=owner, source="github").questions
-        self.assertEqual(set(stored[-1]), {"text", "hash", "snapshot"})
-        self.assertEqual(set(stored[-1]["snapshot"]), {"keys", "queries", "lang", "summary"})
-        self.assertNotIn("rows", json.dumps(stored[-1]["snapshot"]))
+        stored = self._plan(body).spec
+        self.assertEqual(set(stored), {"keys", "queries", "lang", "summary"})
+        self.assertNotIn("rows", json.dumps(stored))
         page = self.client.get("/monitor/analytics/", HTTP_HOST=HOST)
         history = page.context["query_history"]
         self.assertEqual(history["github"], [question, question])
@@ -319,10 +323,10 @@ class QuerySnapshotTests(TestCase):
                 )
                 self.assertEqual({row["cert_days_left"] for row in fresh["datasets"]["certs"]["rows"]}, {188})
                 # A legacy plan with a still-valid predicate that matches no current sites.
-                history = QueryHistory.objects.get(owner_sub=owner, source="websites")
-                for query in history.questions[-1]["snapshot"]["queries"]:
+                plan = self._plan(body)
+                for query in plan.spec["queries"]:
                     query["where"] = [{"field": "site", "op": "eq", "value": "Retired site"}]
-                history.save(update_fields=["questions"])
+                plan.save(update_fields=["spec"])
                 repaired, calls = self._post(body, board, clock=now)
                 self.assertEqual(repaired["outcome"], "matched", repaired.get("provenance"))
                 self.assertNotIn("from cache", repaired.get("provenance", ""))
@@ -384,18 +388,13 @@ class QuerySnapshotTests(TestCase):
         self.assertEqual(replayed["lang"], first["lang"])
         self.assertNotIn("amended", replayed["lang"])
 
-    def test_config_registry_and_policy_changes_each_force_a_recompile(self):
+    def test_config_registry_and_policy_changes_keep_the_plan(self):
         self._stage_repo("stemcell-agora")
         body = {"question": "Show the repositories", "integration": "github"}
-        calls = []
-
-        def reply(count):
-            return self._github_board(f"compile {count}")
-
-        first, calls = self._post(body, reply, calls=calls)
-        hit, calls = self._post(body, reply, calls=calls)
-        self.assertEqual(len(calls), 1)
-        self.assertEqual(hit["interpretation"]["summary"], "compile 1")
+        board = self._github_board("original")
+        first, calls = self._post(body, board)
+        self.assertEqual(len(calls), 1, first)
+        original = self._plan(body).spec
 
         with connection.cursor() as cursor:
             cursor.execute(
@@ -404,18 +403,13 @@ class QuerySnapshotTests(TestCase):
                    WHERE integration_key = 'github'""",
                 [json.dumps({"snapshot_probe": "1"})],
             )
-        retuned, calls = self._post(body, reply, calls=calls)
-        self.assertEqual(len(calls), 2)
-        self.assertEqual(retuned["interpretation"]["summary"], "compile 2")
-        held, calls = self._post(body, reply, calls=calls)
-        self.assertEqual(len(calls), 2)
-        self.assertEqual(held["interpretation"]["summary"], "compile 2")
+        retuned, calls = self._post(body, board, calls=calls)
+        self.assertIn("from cache", retuned["provenance"])
 
-        current = query_snapshot.registry_version()
-        with patch("apps.moab.query_snapshot.registry_version", return_value=current + 1):
-            rebuilt, calls = self._post(body, reply, calls=calls)
-        self.assertEqual(len(calls), 3)
-        self.assertEqual(rebuilt["interpretation"]["summary"], "compile 3")
+        registry = descriptors.load()
+        with patch.object(descriptors, "load", return_value={**registry, "version": registry["version"] + 1}):
+            rebuilt, calls = self._post(body, board, calls=calls)
+        self.assertIn("from cache", rebuilt["provenance"])
 
         saved = self.client.post(
             POLICY, {"text": "Prefer a short table.", "department": "operations"}, HTTP_HOST=HOST,
@@ -424,9 +418,32 @@ class QuerySnapshotTests(TestCase):
         self.assertGreater(
             tenancy.setting_versions(self.world.acme, tenancy.SMART_BOARD_POLICY).first().version, 1,
         )
-        revised, calls = self._post(body, reply, calls=calls)
-        self.assertEqual(len(calls), 4)
-        self.assertEqual(revised["interpretation"]["summary"], "compile 4")
+        revised, calls = self._post(body, board, calls=calls)
+        self.assertIn("from cache", revised["provenance"])
+        self.assertEqual(len(calls), 1)
+        self.assertEqual(self._plan(body).spec, original)
+        self.assertEqual(QueryPlan.objects.count(), 1)
+
+    def test_an_invalid_query_is_recompiled_once_and_replaces_the_plan(self):
+        self._stage_repo("stemcell-agora")
+        body = {"question": "Show the repositories", "integration": "github"}
+        first, calls = self._post(body, self._github_board("original"))
+        self.assertEqual(first["outcome"], "matched", first)
+        plan = self._plan(body)
+        # Simulate a plan compiled against a schema that exposed a field since removed.
+        plan.spec["queries"][0]["select"] = ["removed_field"]
+        plan.save(update_fields=["spec"])
+
+        replacement, calls = self._post(body, self._github_board("replacement"), calls=calls)
+        self.assertEqual(replacement["outcome"], "matched", replacement)
+        self.assertEqual(len(calls), 2)
+        plan.refresh_from_db()
+        self.assertEqual(plan.spec["summary"], "replacement")
+        self.assertNotIn("removed_field", json.dumps(plan.spec))
+        hit, calls = self._post(body, self._github_board("unexpected"), calls=calls)
+        self.assertEqual(len(calls), 2)
+        self.assertIn("from cache", hit["provenance"])
+        self.assertEqual(hit["datasets"]["repos"]["rows"], replacement["datasets"]["repos"]["rows"])
 
     def test_a_multi_source_snapshot_replays_every_selected_integration(self):
         _stage("websites", [Record("http", "junglestem-com", {
@@ -449,11 +466,10 @@ class QuerySnapshotTests(TestCase):
             ),
         }
         question = "Show websites and domains"
+        body = {"question": question, "integrations": ["websites", "godaddy"]}
         calls = []
         with patch.object(query_views, "perf_counter", side_effect=[10, 14.5]):
-            first, calls = self._post(
-                {"question": question, "integrations": ["websites", "godaddy"]}, board, calls=calls,
-            )
+            first, calls = self._post(body, board, calls=calls)
         self.assertEqual(first["provenance"], "served in 4.5s by test/model")
         self.assertFalse(first["pin"]["pinnable"])
         self.assertEqual(len(calls), 1, first)
@@ -471,8 +487,7 @@ class QuerySnapshotTests(TestCase):
         self.assertEqual(second["datasets"]["domains"]["rows"], first["datasets"]["domains"]["rows"])
         self.assertEqual(second["interpretation"]["queries"], first["interpretation"]["queries"])
         self.assertEqual(second["lang"], first["lang"])
-        owner = str(self.owner.pk)
-        stored = QueryHistory.objects.get(owner_sub=owner, source="websites").questions[-1]["snapshot"]
+        stored = self._plan(body).spec
         self.assertEqual(stored["keys"], ["websites", "godaddy"])
         self.assertEqual(
             {query["integration"] for query in stored["queries"]}, {"websites", "godaddy"},
@@ -530,16 +545,12 @@ class QuerySnapshotTests(TestCase):
         owner_sub = str(self.owner.pk)
         reader_sub = str(reader.pk)
         self.assertEqual(
-            QueryHistory.objects.get(owner_sub=owner_sub, source="github").questions[-1]["snapshot"]["summary"],
+            self._plan(body, owner_sub).spec["summary"],
             "owner compile",
         )
         self.assertEqual(
-            QueryHistory.objects.get(owner_sub=reader_sub, source="github").questions[-1]["snapshot"]["summary"],
+            self._plan(body, reader_sub).spec["summary"],
             "reader compile",
-        )
-        self.assertNotEqual(
-            QueryHistory.objects.filter(owner_sub=owner_sub).values_list("questions", flat=True).first(),
-            QueryHistory.objects.filter(owner_sub=reader_sub).values_list("questions", flat=True).first(),
         )
 
     def test_history_applies_filters_and_stable_order_before_its_limit(self):
@@ -608,44 +619,30 @@ class QuerySnapshotTests(TestCase):
         )
         self.assertEqual(second["lang"], first["lang"])
         self.assertEqual(second["interpretation"]["queries"], first["interpretation"]["queries"])
-        stored = QueryHistory.objects.get(
-            owner_sub=str(self.owner.pk), source="websites",
-        ).questions[-1]["snapshot"]
+        stored = self._plan(body).spec
         self.assertEqual(stored["queries"], first["interpretation"]["queries"])
         self.assertEqual(stored["lang"], first["lang"])
 
-    def test_recalling_the_oldest_question_keeps_its_snapshot_when_history_is_full(self):
+    def test_a_plan_survives_history_eviction(self):
         self._stage_repo("stemcell-agora")
-        with connection.cursor() as cursor:
-            cursor.execute("UPDATE collector_integration SET enabled = true WHERE integration_key = 'github'")
-        self.enterContext(patch("apps.moab.entry.integrations.available", return_value=[
-            {"key": "github", "description": "Test integration"},
-        ]))
         question = "Show the oldest repositories"
         body = {"question": question, "integration": "github"}
-        calls = []
-        first, calls = self._post(body, self._github_board("compile 1"), calls=calls)
-        self.assertEqual(len(calls), 1, first)
+        first, calls = self._post(body, self._github_board("original"))
+        self.assertEqual(first["outcome"], "matched", first)
+        for index in range(query_history.LIMIT + 1):
+            filler = {**body, "question": f"Show repository list {index}"}
+            result, calls = self._post(filler, self._github_board("filler"), calls=calls)
+            self.assertEqual(result["outcome"], "matched", result)
         owner = str(self.owner.pk)
-        row = QueryHistory.objects.get(owner_sub=owner, source="github")
-        compiled = row.questions[-1]
-        self.assertEqual(compiled["text"], question)
-        fillers = [f"filler question {index}" for index in range(query_history.LIMIT - 1)]
-        self.assertNotIn(question, fillers)
-        row.questions = [compiled, *fillers]
-        row.save(update_fields=["questions"])
+        history = query_history.read(owner, ["github"])["github"]
+        self.assertEqual(len(history), query_history.LIMIT)
+        self.assertNotIn(question, history)
+        self.assertEqual(QueryPlan.objects.filter(owner_sub=owner).count(), query_history.LIMIT + 2)
 
-        second, calls = self._post(body, self._github_board("compile 2"), calls=calls)
-        self.assertEqual(len(calls), 1, second)
-        self.assertEqual(second["interpretation"]["summary"], "compile 1")
-        self.assertEqual(second["lang"], first["lang"])
-        self.assertEqual(second["datasets"]["repos"]["rows"], [{"name": "stemcell-agora"}])
-        kept = QueryHistory.objects.get(owner_sub=owner, source="github").questions
-        self.assertEqual(len(kept), query_history.LIMIT)
-        self.assertEqual(kept[:-1], fillers)
-        self.assertEqual(kept[-1]["text"], question)
-        self.assertEqual(kept[-1]["hash"], compiled["hash"])
-        self.assertEqual(kept[-1]["snapshot"]["summary"], "compile 1")
+        second, calls = self._post(body, self._github_board("unexpected"), calls=calls)
+        self.assertEqual(len(calls), query_history.LIMIT + 2)
+        self.assertIn("from cache", second["provenance"])
+        self.assertEqual(second["datasets"]["repos"]["rows"], first["datasets"]["repos"]["rows"])
 
     def test_a_relative_date_bound_moves_on_a_later_day_without_calling_the_model(self):
         opened = datetime(2026, 12, 1, tzinfo=dt_timezone.utc)
@@ -686,12 +683,12 @@ class QuerySnapshotTests(TestCase):
             [item["value"] for item in first["interpretation"]["queries"][0]["where"]],
             [compiled_start, compiled_end],
         )
-        stored = QueryHistory.objects.get(owner_sub=str(self.owner.pk), source=f"doc-{document.pk}").questions[-1]
+        stored = self._plan(body).spec
         self.assertEqual(
-            [item["value"] for item in stored["snapshot"]["queries"][0]["where"]],
+            [item["value"] for item in stored["queries"][0]["where"]],
             [{"days_before_today": 7}, {"days_before_today": 0}],
         )
-        self.assertNotIn(compiled_start, json.dumps(stored["snapshot"]))
+        self.assertNotIn(compiled_start, json.dumps(stored))
 
         second, calls = self._post(body, board, clock=later, calls=calls)
         self.assertEqual(len(calls), 1, second)
@@ -701,9 +698,7 @@ class QuerySnapshotTests(TestCase):
             [moved_start, moved_end],
         )
         self.assertEqual(second["lang"], first["lang"])
-        replayed = QueryHistory.objects.get(
-            owner_sub=str(self.owner.pk), source=f"doc-{document.pk}",
-        ).questions[-1]["snapshot"]
+        replayed = self._plan(body).spec
         self.assertEqual(
             [item["value"] for item in replayed["queries"][0]["where"]],
             [{"days_before_today": 7}, {"days_before_today": 0}],
@@ -774,11 +769,9 @@ class QuerySnapshotTests(TestCase):
             [item["value"] for item in first["interpretation"]["queries"][0]["where"]],
             [named, opened.date().isoformat()],
         )
-        stored = QueryHistory.objects.get(
-            owner_sub=str(self.owner.pk), source=f"doc-{document.pk}",
-        ).questions[-1]
+        stored = self._plan(body).spec
         self.assertEqual(
-            [item["value"] for item in stored["snapshot"]["queries"][0]["where"]],
+            [item["value"] for item in stored["queries"][0]["where"]],
             [named, {"days_before_today": 0}],
         )
 
@@ -793,23 +786,8 @@ class QuerySnapshotTests(TestCase):
             [named, later.date().isoformat()],
         )
         self.assertEqual(second["lang"], first["lang"])
-        replayed = QueryHistory.objects.get(
-            owner_sub=str(self.owner.pk), source=f"doc-{document.pk}",
-        ).questions[-1]["snapshot"]
+        replayed = self._plan(body).spec
         self.assertEqual(
             [item["value"] for item in replayed["queries"][0]["where"]],
             [named, {"days_before_today": 0}],
         )
-
-    def test_an_unreadable_config_does_not_serve_or_store_a_snapshot(self):
-        self._stage_repo("stemcell-agora")
-        body = {"question": "Show the repositories", "integration": "github"}
-        calls = []
-        with patch("apps.moab.query_snapshot.config_parts", side_effect=DatabaseError("collector config unread")):
-            first, calls = self._post(body, self._github_board("compile 1"), calls=calls)
-            second, calls = self._post(body, self._github_board("compile 2"), calls=calls)
-        self.assertEqual(len(calls), 2)
-        self.assertEqual(second["interpretation"]["summary"], "compile 2")
-        stored = QueryHistory.objects.get(owner_sub=str(self.owner.pk), source="github").questions
-        self.assertTrue(all(isinstance(entry, str) for entry in stored))
-        self.assertEqual(first["outcome"], "matched")

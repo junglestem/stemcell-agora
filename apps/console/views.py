@@ -14,6 +14,7 @@ from django.contrib.auth.decorators import login_required
 from django.db import transaction
 from django.http import Http404, HttpResponse, HttpResponseRedirect, JsonResponse
 from django.shortcuts import redirect, render
+from django.templatetags.static import static
 from django.urls import reverse
 from django.utils.crypto import salted_hmac
 from django.utils.http import url_has_allowed_host_and_scheme
@@ -387,7 +388,27 @@ def style_guide(request):
     if not _is_tenant_owner(request):
         raise Http404("Not found.")
 
+    # The stock ABOS tokens are the measurement surface even when the tenant
+    # uses a branded palette. The shell's normal light/dark preference still applies.
+    baseline = {
+        "tenant_palette": "standard",
+        "tenant_logo_palette": False,
+        "logo_theme_css": "",
+        "logo_theme_label": "",
+    }
+    if request.GET.get("example") == "sign-in":
+        return render(request, "accounts/login.html", base_context(request, reference_preview=True, **baseline))
+
     url = reverse("style_guide")
+    fields = InviteForm(initial={"name": "Example operator", "email": "operator@example.com"})
+    fields.fields["email"].disabled = True
+    choices = [{"value": "all", "label": "All dates"}, {"value": "today", "label": "Today"}]
+    range_example = {
+        "ranges": choices,
+        "range_action": f"{url}#fields",
+        "range_value": request.GET.get("range", "all"),
+        "stats": [{"icon": "flag", "label": "Events", "value": 2}],
+    }
     second_page = request.GET.get("page") == "2"
     columns = [{"label": label} for label in ("Type", "Event", "Status", "Raised", "Cleared")]
     raised_at = datetime(2026, 12, 28, 12, tzinfo=timezone.utc)
@@ -412,6 +433,11 @@ def style_guide(request):
     table = {
         "columns": columns,
         "count_label": "2 Events",
+        "stats": [
+            {"icon": "flag", "label": "Events", "value": 2},
+            {"icon": "warning", "label": "Open", "value": 1},
+            {"icon": "positive", "label": "Cleared", "value": 1},
+        ],
         "rows_template": "notifications/_event_rows.html",
         "pagination": {
             "previous": f"{url}#lists" if second_page else None,
@@ -437,6 +463,28 @@ def style_guide(request):
         events=[events[int(second_page)]],
         table=table,
         empty_table=empty_table,
+        guide_url=url,
+        example_logo={"mode": "light", "url": static("core/img/junglestem-logo-light.png")},
+        page_sizes=("10", "25", "50"),
+        guide_query=request.GET.get("q", ""),
+        guide_per_page=request.GET.get("per_page", "10"),
+        example_fields=fields,
+        example_range={**range_example, "range_id": "guide-range"},
+        disabled_range={
+            **range_example, "range_id": "guide-range-disabled",
+            "range_label": "Dates (unavailable)", "range_disabled": True,
+        },
+        wizard_progress={
+            "number": 2, "total": 3, "completed": 1,
+            "steps": [{"state": "filled"}, {"state": "upcoming", "current": True}, {"state": "upcoming"}],
+        },
+        type_families=(("ui", "Active UI"), ("inter", "Inter"), ("system", "System"), ("console", "Console")),
+        type_sizes=(12, 14, 16, 18, 20, 24, 48, 60),
+        type_inks=(
+            ("text", "Body"), ("muted", "Muted"), ("accent", "Accent"), ("info-text", "Information"),
+            ("ok", "Success"), ("warn", "Warning"), ("danger", "Error"),
+        ),
+        **baseline,
     ))
 
 

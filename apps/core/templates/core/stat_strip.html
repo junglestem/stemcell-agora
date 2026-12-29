@@ -1,0 +1,14 @@
+  <div class="stat-strip">
+    {% if table.ranges %}
+    <form class="stat-range" method="get"{% if table.range_action %} action="{{ table.range_action }}"{% endif %}>
+      {% for field in table.preserve %}<input type="hidden" name="{{ field.name }}" value="{{ field.value }}">{% endfor %}
+      <label class="sr-only" for="{{ table.range_id|default:'stat-range' }}">{{ table.range_label|default:"Dates" }}</label>
+      <select id="{{ table.range_id|default:'stat-range' }}" name="range" aria-label="{{ table.range_label|default:'Dates' }}" onchange="this.form.requestSubmit()"{% if table.range_disabled %} disabled{% endif %}>
+        {% for item in table.ranges %}
+        <option value="{{ item.value }}"{% if item.value == table.range_value %} selected{% endif %}>{{ item.label }}</option>
+        {% endfor %}
+      </select>
+    </form>
+    {% endif %}
+    {% include "core/_stat_values.html" %}
+  </div>

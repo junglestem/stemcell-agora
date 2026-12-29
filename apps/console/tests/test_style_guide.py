@@ -1,3 +1,5 @@
+from unittest.mock import patch
+
 from django.test import TestCase
 from django.urls import reverse
 
@@ -27,6 +29,7 @@ class StyleGuideTests(TestCase):
         response = self.client.get(url)
         for tone in ("info", "positive", "warning", "negative", "neutral", "prominent"):
             self.assertContains(response, f"callout--{tone}")
+        self.assertContains(response, "Analytics uses a separate component library")
         self.assertContains(response, "API | Connected")
         self.assertContains(response, "API | Broken")
         self.assertContains(response, "Example API interruption")
@@ -39,3 +42,15 @@ class StyleGuideTests(TestCase):
         with self.settings(ROOT_URLCONF="config.client_urls"):
             self.assertEqual(self.client.get(url).status_code, 404)
             self.assertNotContains(self.client.get(reverse("console:home")), url)
+
+    def test_guides_pin_the_stock_palette_even_for_a_branded_tenant(self):
+        self.client.force_login(self.owner)
+        url = reverse("style_guide")
+        with patch("apps.console.context_processors.core.resolve_tenant_theme", return_value="signal"):
+            self.assertContains(self.client.get(reverse("console:home")), 'data-palette="signal"')
+            for query in ({}, {"example": "sign-in"}):
+                response = self.client.get(url, query)
+                self.assertContains(response, 'data-palette="standard"')
+                self.assertNotContains(response, 'data-theme-lock="default"')
+                if query:
+                    self.assertContains(response, 'class="login" inert')

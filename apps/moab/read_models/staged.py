@@ -276,7 +276,7 @@ def _readable(key, scope):
     return key in scope.integration_keys and "moab_ro" in connections
 
 
-def _payload_rows(key, dataset, record, payload, now):
+def _payload_rows(key, dataset, record, payload, now, rule_airports=None):
     if key == "unifi_home" and dataset in {"site", "device", "device_detail", "client"} and isinstance(payload, dict):
         # Classic and integration API records use different identifiers.
         row = {**payload, "id": payload.get("id") or payload.get("_id")}
@@ -291,19 +291,33 @@ def _payload_rows(key, dataset, record, payload, now):
         if expanded is not None:
             return expanded
     if key == "grafana" and dataset == "grafana_history":
-        expanded = _grafana_history_rows(record, payload)
+        expanded = _grafana_history_rows(record, payload, rule_airports)
         if expanded is not None:
             return expanded
     if dataset != "grafana_rules":
         return (payload,)
     if isinstance(payload, list):
         return payload  # Grafana provisioning API.
-    return (
-        rule["grafana_alert"] for groups in payload.values() if isinstance(groups, list)
-        for group in groups if isinstance(group, dict)
-        for rule in (group.get("rules") or ())
-        if isinstance(rule, dict) and isinstance(rule.get("grafana_alert"), dict)
-    )
+    return _grafana_rule_rows(payload)
+
+
+def _grafana_rule_rows(payload):
+    """Ruler rules. The folder key is the airport when the stored alert has none."""
+    rows = []
+    for folder_key, groups in payload.items():
+        if not isinstance(groups, list):
+            continue
+        for group in groups:
+            if not isinstance(group, dict):
+                continue
+            for rule in group.get("rules") or ():
+                alert = rule.get("grafana_alert") if isinstance(rule, dict) else None
+                if not isinstance(alert, dict):
+                    continue
+                rows.append(_with_legacy_airport(
+                    alert, _rule_labels(alert, rule), folder_key, alert.get("title"),
+                ))
+    return rows
 
 
 def _grafana_state_rows(payload):
@@ -319,16 +333,18 @@ def _grafana_state_rows(payload):
     rows = []
     for group in groups:
         rules = group.get("rules") if isinstance(group, dict) else None
+        title = _state_folder_title(group)
         for rule in rules if isinstance(rules, list) else ():
             if isinstance(rule, dict):
-                rows.append({
+                row = {
                     **rule, "group": group.get("name"),
                     "folder_uid": rule.get("folderUid") or group.get("folderUid"),
-                })
+                }
+                rows.append(_with_legacy_airport(row, _labeled_source(row), title, ""))
     return rows
 
 
-def _grafana_history_rows(record, payload):
+def _grafana_history_rows(record, payload, rule_airports=None):
     """One row per transition in a history frame, or None when this is not that frame."""
     if not isinstance(payload, dict):
         return None
@@ -342,7 +358,7 @@ def _grafana_history_rows(record, payload):
     if not isinstance(timestamps, list) or not isinstance(transitions, list):
         return []
     uid = record.rsplit(":", 1)[0]
-    airport = payload.get("airport") if isinstance(payload.get("airport"), str) else ""
+    airport = _history_airport(payload, uid, rule_airports)
     return [
         {
             "uid": uid, "timestamp_ms": timestamp,
@@ -352,6 +368,98 @@ def _grafana_history_rows(record, payload):
         for timestamp, transition in zip(timestamps, transitions)
         if type(timestamp) in (int, float) and isinstance(transition, dict)
     ]
+
+
+_AIRPORT_LABELS = ("airport", "airport_name", "site")
+
+
+def _plain(value):
+    return value.strip() if isinstance(value, str) and value.strip() else ""
+
+
+def _labeled_airport(labels):
+    if not isinstance(labels, dict):
+        return ""
+    for key in _AIRPORT_LABELS:
+        found = _plain(labels.get(key))
+        if found:
+            return found
+    return ""
+
+
+def _rule_labels(alert, rule):
+    """Alert labels win. A label stored only on the ruler rule still names the airport."""
+    outer = rule.get("labels") if isinstance(rule.get("labels"), dict) else {}
+    inner = alert.get("labels") if isinstance(alert.get("labels"), dict) else {}
+    return {**outer, **inner}
+
+
+def _labeled_source(row):
+    labels = row.get("labels")
+    return labels if isinstance(labels, dict) else {}
+
+
+def _state_folder_title(group):
+    """Prometheus ``file`` is the Grafana folder title. A path keeps its last segment."""
+    if not isinstance(group, dict):
+        return ""
+    file = _plain(group.get("file"))
+    if not file:
+        return ""
+    if "/" in file:
+        return file.rsplit("/", 1)[-1].strip()
+    return file
+
+
+def _airport_unset(row):
+    """A missing field is legacy. An empty string is the collector's own answer."""
+    return "airport" not in row or row.get("airport") is None
+
+
+def _with_legacy_airport(row, labels, folder_title, rule_name):
+    """Keep a stored airport. Otherwise the same order the collector uses: label, folder, rule name."""
+    if not _airport_unset(row):
+        return row
+    airport = _labeled_airport(labels) or _plain(folder_title) or _plain(rule_name)
+    if not airport:
+        return row
+    return {**row, "airport": airport}
+
+
+def _history_airport(payload, uid, rule_airports):
+    if not _airport_unset(payload):
+        return payload.get("airport") if isinstance(payload.get("airport"), str) else ""
+    if rule_airports:
+        found = rule_airports.get(uid)
+        if found:
+            return found
+    return ""
+
+
+def _history_needs_rule_airport(key, dataset, records):
+    if key != "grafana" or dataset != "grafana_history":
+        return False
+    for _, _, _, payload in records:
+        if not isinstance(payload, dict):
+            continue
+        data = payload.get("data")
+        if isinstance(data, dict) and "values" in data and _airport_unset(payload):
+            return True
+    return False
+
+
+def _legacy_rule_airports(scope):
+    """UID to airport for ruler facts that never had the field written onto them."""
+    airports = {}
+    for _, _, _, payload in _stored("grafana", "grafana_rules", scope):
+        if not isinstance(payload, dict):
+            continue
+        for row in _grafana_rule_rows(payload):
+            uid = row.get("uid") if isinstance(row, dict) else None
+            airport = _plain(row.get("airport")) if isinstance(row, dict) else ""
+            if isinstance(uid, str) and uid and airport and uid not in airports:
+                airports[uid] = airport
+    return airports
 
 
 def _stored(key, dataset, scope):
@@ -383,9 +491,11 @@ def _project(key, entity, scope, name, dataset):
         return empty_read(key, dataset, name)
     now = utcnow()
     fields = tuple(_fields(spec))
+    rule_airports = _legacy_rule_airports(scope) if _history_needs_rule_airport(key, dataset, records) else None
     rows = [
         {"source_record": record, **{field.name: _value(row, path, field.type) for field, path in fields}}
-        for record, _, _, payload in records for row in _payload_rows(key, dataset, record, payload, now)
+        for record, _, _, payload in records
+        for row in _payload_rows(key, dataset, record, payload, now, rule_airports)
     ]
     # Current pointers can retain historical records. The latest stage is when
     # this dataset last received verified facts, even if their payloads are old.

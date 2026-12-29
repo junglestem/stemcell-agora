@@ -93,6 +93,22 @@ def airport_name(folder_title, rule_name, labels):
     return ""
 
 
+def _folder_title(titles, folder_ref):
+    """Folder title for a UID, or the title itself when that is what Grafana sent.
+
+    The folder map is keyed by UID. Alertmanager's reserved ``grafana_folder``
+    label is the folder title, not the UID.
+    """
+    if not isinstance(folder_ref, str) or not folder_ref:
+        return ""
+    title = titles.get(folder_ref, "")
+    if isinstance(title, str) and title:
+        return title
+    if folder_ref in titles.values():
+        return folder_ref
+    return ""
+
+
 def _grafana(http, credentials, settings, now):
     root = base_url(setting(settings, "GRAFANA_URL")).rstrip("/")
     headers = {
@@ -238,9 +254,7 @@ def _silence_payload(item, titles):
             labels[name] = text
         if name in {"grafana_folder", "folder"} and text.strip() and not matcher.get("isRegex"):
             folder_ref = text.strip()
-    title = titles.get(folder_ref, "")
-    if not title and folder_ref and folder_ref in titles.values():
-        title = folder_ref
+    title = _folder_title(titles, folder_ref)
     return {
         "id": item.get("id"),
         "status": _status_text(item.get("status")),
@@ -282,7 +296,7 @@ def _alerts(http, root, headers, titles):
             "status": _status_text(item.get("status")),
             "starts_at": item.get("startsAt") if isinstance(item.get("startsAt"), str) else "",
             "ends_at": item.get("endsAt") if isinstance(item.get("endsAt"), str) else "",
-            "airport": airport_name(titles.get(folder_ref, ""), "", labels),
+            "airport": airport_name(_folder_title(titles, folder_ref.strip()), "", labels),
             "labels": labels,
         }, snapshot=True))
     if error and not records:

@@ -3633,6 +3633,47 @@ class GrafanaTests(SimpleTestCase):
             self.assertEqual(firing.payload["airport"], "Americus Airport")
             self._assert_wide_rows_are_readable(outcome)
 
+    def test_alertmanager_folder_label_is_the_folder_title(self):
+        """Reserved grafana_folder is the folder title, not a UID.
+
+        Grafana documents alertname and grafana_folder as the reserved labels.
+        The deployment's Rome Airport folder holds the KRMG localizer rule (#239).
+        """
+        def handler(method, url, kwargs):
+            path = self._path(url)
+            if path == grafana.FOLDERS_PATH:
+                return 200, [{"uid": "rome-uid", "title": "Rome Airport"}], None
+            if path == grafana.ALERTS_PATH:
+                return 200, [{
+                    "fingerprint": "krmg-fp",
+                    "status": {"state": "active"},
+                    "startsAt": "2026-12-20T17:08:00Z",
+                    "endsAt": "0001-01-01T00:00:00Z",
+                    "labels": {"alertname": "KRMG localizer", "grafana_folder": "Rome Airport"},
+                }], None
+            if path == grafana.RULER_PATH:
+                return 200, {}, None
+            if path == grafana.STATES_PATH:
+                return 200, {"data": {"groups": []}}, None
+            if path in (grafana.SILENCES_PATH, grafana.SEARCH_PATH, grafana.ANNOTATIONS_PATH):
+                return 200, [], None
+            raise AssertionError(path)
+
+        outcome, _calls = run(grafana.poll, {"GRAFANA_READ_TOKEN": "grafana"}, {
+            "GRAFANA_URL": "https://grafana.example.test",
+        }, handler)
+        self.assertFalse(outcome.failed, outcome.error_class)
+        firing = next(record for record in outcome.records if record.dataset == "grafana_alerts")
+        self.assertEqual(firing.payload["labels"], {
+            "alertname": "KRMG localizer", "grafana_folder": "Rome Airport",
+        })
+        self.assertEqual(firing.payload["airport"], "Rome Airport")
+        row = self._read("alert_instance", {
+            "grafana_alerts": [(firing.source_record, NOW, NOW, firing.payload)],
+        }).rows[0]
+        self.assertEqual(row["airport"], "Rome Airport")
+        self.assertEqual(row["fingerprint"], "krmg-fp")
+
     def test_ruler_forbidden_falls_back_to_every_provisioned_rule(self):
         folders = [
             {"uid": "folder-home", "title": "Home"},

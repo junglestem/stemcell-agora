@@ -46,7 +46,7 @@ Synonyms: state after
 
 ### airport
 
-`airport` supplies this projection. Airport copied from the history page, which the collector took from the rule's folder title or an explicit label.
+`airport` supplies this projection. Airport copied from the history page, which the collector took from the rule's folder title or an explicit label. A page stored without that field takes the airport from the staged rule with the same UID.
 
 Preferred label: airport name
 Synonyms: transition airport, folder airport

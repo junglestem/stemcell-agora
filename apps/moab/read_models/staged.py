@@ -1,4 +1,5 @@
 """Query schemas for the deployment's staged integration records."""
+import json
 import logging
 from functools import partial
 from math import isfinite
@@ -74,8 +75,14 @@ PROJECTIONS = {
     },
     "porkbun": {
         "dns_access": ("dns_access", "domain api_access:b"),
-        "domain": ("domain", "domain status expiry_date:expireDate"),
+        "domain": ("domain", "domain status expiry_date:expireDate labels"),
         "dns_record": ("dns_record", "name type content ttl:i"),
+        "nameservers": ("nameservers", "domain api_access:b nameservers:ns"),
+        "url_forwarding": ("url_forwarding", "domain api_access:b forwards"),
+        "email_forwarding": ("email_forwarding", "domain api_access:b forwards limits dns_configured:b:dnsConfigured"),
+        "glue": ("glue", "domain api_access:b glue hosts"),
+        "dnssec": ("dnssec", "domain api_access:b records"),
+        "ssl_bundle": ("ssl_bundle", "domain api_access:b certificate_chain:certificatechain public_key:publickey"),
     },
     "grafana": {
         "alert_state": ("grafana_states", "uid name group folder_uid state health last_evaluation:lastEvaluation airport"),
@@ -199,6 +206,8 @@ SCHEMA_NOTES = {
     ),
     "porkbun": (
         "Each dns_access row identifies a zone whose DNS API access was disabled when collected.",
+        "Labels, nameserver sets, forwards, glue, and DNSSEC records are JSON text when present.",
+        "On per-domain reads, api_access=false means Porkbun refused the read because API access was disabled.",
     ),
     "grafana": (
         "Use alert_state for the latest alert rule states and alert_history for their recorded transitions.",
@@ -277,6 +286,11 @@ def _readable(key, scope):
 
 
 def _payload_rows(key, dataset, record, payload, now, rule_airports=None):
+    if key == "porkbun" and dataset not in {"dns_record", "dns_access"} and isinstance(payload, dict):
+        return ({
+            field: json.dumps(value, sort_keys=True) if isinstance(value, (list, dict)) else value
+            for field, value in payload.items()
+        },)
     if key == "unifi_home" and dataset in {"site", "device", "device_detail", "client"} and isinstance(payload, dict):
         # Classic and integration API records use different identifiers.
         row = {**payload, "id": payload.get("id") or payload.get("_id")}

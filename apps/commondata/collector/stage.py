@@ -227,7 +227,7 @@ def stage_records(cursor, integration, records, now, *, complete=True, complete_
 # These collectors enumerate the credential's scope. The configured binding can
 # describe one account or site within that scope; it is not an intake list.
 # UniFi's integration API site id is not the classic name stored on ``target_scope``.
-_WIDE_INTAKE = frozenset({"analytics", "github", "square", "unifi_home"})
+_WIDE_INTAKE = frozenset({"analytics", "github", "meta", "square", "unifi_home"})
 
 
 def _admits(integration, target_scope, record):

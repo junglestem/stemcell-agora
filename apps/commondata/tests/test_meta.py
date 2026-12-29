@@ -1,0 +1,142 @@
+import json
+from datetime import UTC, datetime
+from io import StringIO
+from unittest.mock import patch
+
+from cryptography.fernet import Fernet
+from django.core.management import call_command
+from django.db import connection
+from django.test import TestCase
+
+from apps.commondata.collector import vault
+from apps.commondata.collector.errors import BudgetExhausted
+from apps.commondata.collector.http import Http, Response
+from apps.commondata.collector.pollers import REGISTRY, meta
+from apps.commondata.collector.stage import stage_records
+from apps.commondata.integration_labels import connection_label
+from config.testkit import World
+
+
+class MetaCollectorTests(TestCase):
+    def setUp(self):
+        self.world = World()
+        call_command("seed_collector_config", org_node_id=self.world.acme_root.pk, stdout=StringIO())
+
+    def test_parked_integration_resolves_only_a_sealed_credential(self):
+        self.assertIs(REGISTRY["meta"], meta)
+        environ = {vault.KEY_ENV: Fernet.generate_key().decode(), meta.TOKEN: "legacy-env-value"}
+        with connection.cursor() as cursor:
+            cursor.execute("""
+                SELECT enabled, credential_env, settings::text, target_scope::text, rbac_domain
+                FROM collector_integration WHERE integration_key = 'meta'
+            """)
+            self.assertEqual(cursor.fetchone(), (False, [meta.TOKEN], '{"META_ENVIRONMENT": null}', "{}", "sales_marketing"))
+            self.assertEqual(vault.stored_credentials(cursor, "meta", [meta.TOKEN]), {})
+        self.assertEqual(vault.resolve(connection, "meta", [meta.TOKEN], environ), {meta.TOKEN: ""})
+        with patch.dict("os.environ", environ):
+            call_command("backport_collector_credentials", "meta", database="default")
+        with connection.cursor() as cursor:
+            self.assertEqual(vault.stored_credentials(cursor, "meta", [meta.TOKEN]), {})
+            cursor.execute("""
+                INSERT INTO collector_credential (integration_key, name, ciphertext)
+                VALUES ('meta', %s, %s)
+            """, (meta.TOKEN, vault.cipher(environ).encrypt(b"sealed-test-value")))
+        self.assertEqual(vault.resolve(connection, "meta", [meta.TOKEN], environ),
+                         {meta.TOKEN: "sealed-test-value"})
+
+    def test_connection_label_uses_the_standard_environment_setting(self):
+        self.assertEqual(connection_label("meta", "Meta", {"META_ENVIRONMENT": "production"}), "Meta")
+        self.assertEqual(connection_label("meta", "Meta", {"META_ENVIRONMENT": "sandbox"}), "Meta Demo")
+
+    def test_discovery_pagination_resume_and_staging_ignore_read_scope(self):
+        now = datetime(2026, 12, 29, tzinfo=UTC)
+        requests = []
+        system_token = "sample-system-credential"
+        page_token = "sample-page-credential"
+
+        def transport(method, url, *, params, headers, **kwargs):
+            self.assertEqual(method, "GET")
+            self.assertTrue(url.startswith(meta.GRAPH + "/"))
+            self.assertNotIn("access_token", params)
+            path = url.removeprefix(meta.GRAPH + "/")
+            auth = page_token if path in {"111/insights", "222/insights"} else system_token
+            self.assertEqual(headers["Authorization"], f"Bearer {auth}")
+            requests.append((path, params))
+            if path == "me/accounts":
+                if not params.get("after"):
+                    return respond([{"id": "111"}], next_cursor="page-two")
+                return respond([{"id": "222", "instagram_business_account": {"id": "333"}}])
+            if path in {"111", "222"}:
+                return Response(200, json.dumps({"access_token": page_token}))
+            if path in {"111/insights", "222/insights"}:
+                self.assertIn("page_media_view", params["metric"])
+                points = [{"value": 42, "end_time": "2026-12-28T08:00:00+0000"}]
+                return respond([{"name": "page_media_view", "period": "day", "values": points}]
+                               if params["until"] == int(now.timestamp()) else [])
+            if path == "me/adaccounts":
+                return respond([{"id": "act_444"}])
+            if path == "act_444/insights":
+                self.assertEqual(params["date_preset"], "maximum")
+                self.assertEqual(params["time_increment"], 1)
+                level = params["level"]
+                return respond([{
+                    "account_id": "444", f"{level}_id": "555", "date_start": "2026-12-28",
+                    "spend": "12.50", "impressions": "90", "clicks": "9", "ctr": "10",
+                    "conversions": [{"action_type": "purchase", "value": "3"}],
+                }])
+            if path == "333/insights":
+                if params["until"] != int(now.timestamp()) or params["metric_type"] != "total_value":
+                    return respond([])
+                return respond([{"name": "views", "period": "day", "total_value": {"value": 33}}])
+            if path == "333/media":
+                if not params.get("after"):
+                    return respond([{"id": "666", "media_product_type": "REELS"}], next_cursor="media-two")
+                return respond([{"id": "667", "media_product_type": "FEED"}])
+            if path == "333/stories":
+                return respond([{"id": "668", "media_product_type": "STORY"}])
+            self.assertIn(path, {"666/insights", "667/insights", "668/insights"})
+            return respond([{"name": "reach", "period": "lifetime", "values": [{"value": 44}]}])
+
+        def respond(data, next_cursor=None):
+            body = {"data": data}
+            if next_cursor:
+                body["paging"] = {
+                    "next": f"https://untrusted.example/next?access_token={system_token}&after={next_cursor}",
+                    "cursors": {"after": next_cursor},
+                }
+            return Response(200, json.dumps(body))
+
+        def limited(*args, **kwargs):
+            if len(requests) == 12:
+                raise BudgetExhausted("meta")
+            return transport(*args, **kwargs)
+
+        credentials = {meta.TOKEN: system_token}
+        first = meta.poll(credentials, {}, now=now, timeout=30, state_cursor=None, http=Http(transport=limited))
+        self.assertTrue(first.partial)
+        self.assertTrue(first.budget_limited)
+        cursor_json = json.dumps(first.cursor)
+        for value in (system_token, page_token, "untrusted.example"):
+            self.assertNotIn(value, cursor_json)
+        outcome = meta.poll(credentials, {}, now=now, timeout=30, state_cursor=json.loads(cursor_json),
+                            http=Http(transport=transport))
+        self.assertFalse(outcome.failed)
+        records = first.records + outcome.records
+        self.assertEqual({r.scope["account"] for r in records if r.dataset == "page_insight"}, {"111", "222"})
+        self.assertEqual({r.payload["level"] for r in records if r.dataset == "ads_insight"},
+                         {"campaign", "adset", "ad"})
+        self.assertEqual({r.payload["asset_id"] for r in records if r.dataset == "instagram_media_insight"},
+                         {"666", "667", "668"})
+        with connection.cursor() as cursor:
+            integration = {"key": "meta", "org_node_id": self.world.acme_root.pk,
+                           "rbac_domain": "sales_marketing", "public": False, "target_scope": {"account": ["111"]}}
+            self.assertEqual(stage_records(cursor, integration, records, now), 12)
+            cursor.execute("""
+                SELECT e.dataset, array_agg(DISTINCT f.payload->>'account_id' ORDER BY f.payload->>'account_id')
+                FROM facts_endpoint e JOIN facts_fact f ON f.endpoint_id = e.id
+                WHERE e.integration_key = 'meta' GROUP BY e.dataset
+            """)
+            self.assertEqual(dict(cursor.fetchall()), {
+                "page_insight": ["111", "222"], "ads_insight": ["444"], "ads_conversion": ["444"],
+                "instagram_account_insight": ["333"], "instagram_media_insight": ["333"],
+            })

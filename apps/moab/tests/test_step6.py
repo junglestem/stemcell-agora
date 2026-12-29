@@ -21,7 +21,7 @@ from config.testkit import World, member
 HOST = "agora.junglestem.jstem.io"
 DOMAINS = {
     "finance": {"plaid", "plaid_demo", "quickbooks", "quickbooks_demo", "square"},
-    "sales_marketing": {"analytics"},
+    "sales_marketing": {"analytics", "meta"},
     "operations": {
         "github", "godaddy", "grafana", "homeassistant", "porkbun",
         "proxmox", "render", "unifi_home", "websites",
@@ -89,6 +89,44 @@ class JungleSTEMPortTests(TestCase):
         self.client.force_login(self.owner)
         now = datetime(2026, 12, 17, tzinfo=UTC)
         fixtures = {
+            ("meta", "page_insight"): (
+                "222:page_media_view:day:2026-12-28",
+                {"account_id": "222", "asset_id": "222", "metric": "page_media_view",
+                 "period": "day", "end_time": "2026-12-28", "value": 42},
+                [{"account_id": "222", "asset_id": "222", "metric": "page_media_view",
+                  "period": "day", "start_date": None, "end_time": "2026-12-28", "value": 42.0}],
+            ),
+            ("meta", "ads_insight"): (
+                "444:ad:555:2026-12-28",
+                {"account_id": "444", "account_currency": "USD", "level": "ad", "ad_id": "555",
+                 "date_start": "2026-12-28", "date_stop": "2026-12-28", "spend": "12.50",
+                 "impressions": "90", "reach": "80", "clicks": "9", "ctr": "10"},
+                [{"account_id": "444", "account_currency": "USD", "level": "ad", "ad_id": "555",
+                  "campaign_id": None, "campaign_name": None, "adset_id": None, "adset_name": None,
+                  "ad_name": None, "date_start": "2026-12-28", "date_stop": "2026-12-28",
+                  "spend": 12.5, "impressions": 90, "reach": 80, "clicks": 9, "ctr": 10.0}],
+            ),
+            ("meta", "ads_conversion"): (
+                "444:ad:555:2026-12-28:conversions:purchase",
+                {"account_id": "444", "level": "ad", "ad_id": "555", "date_start": "2026-12-28",
+                 "date_stop": "2026-12-28", "measure": "conversions", "action_type": "purchase", "value": "3"},
+                [{"account_id": "444", "level": "ad", "campaign_id": None, "adset_id": None, "ad_id": "555",
+                  "date_start": "2026-12-28", "date_stop": "2026-12-28", "measure": "conversions",
+                  "action_type": "purchase", "value": 3.0}],
+            ),
+            ("meta", "instagram_account_insight"): (
+                "333:views:day:2026-12-28",
+                {"account_id": "333", "asset_id": "333", "metric": "views", "period": "day",
+                 "start_date": "2026-12-01", "end_time": "2026-12-28", "value": 33},
+                [{"account_id": "333", "asset_id": "333", "metric": "views", "period": "day",
+                  "start_date": "2026-12-01", "end_time": "2026-12-28", "value": 33.0}],
+            ),
+            ("meta", "instagram_media_insight"): (
+                "666:reach:lifetime:",
+                {"account_id": "333", "asset_id": "666", "metric": "reach", "period": "lifetime", "value": 44},
+                [{"account_id": "333", "asset_id": "666", "metric": "reach", "period": "lifetime",
+                  "start_date": None, "end_time": None, "value": 44.0}],
+            ),
             ("proxmox", "cluster_member"): (
                 "0:pve", {"name": "pve", "type": "node", "online": 1},
                 [{"name": "pve", "type": "node", "online": 1}],

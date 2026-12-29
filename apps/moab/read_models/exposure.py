@@ -8,6 +8,7 @@ disagree. The health badge counts datasets that have stored facts against the
 registered schema. The contract keeps counting emission.
 """
 EXCLUSIONS = {
+    ("meta", "insight_failure"): "Failed reads are collector health evidence.",
     ("analytics", "report_page"): (
         "Verbatim Data API response pages include nested rows, headers, and quota diagnostics. "
         "Stable report rows are exposed through their typed entities."

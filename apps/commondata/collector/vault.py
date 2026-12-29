@@ -3,6 +3,7 @@ from cryptography.fernet import Fernet, InvalidToken
 
 KEY_ENV = "COLLECTOR_VAULT_KEY"
 ANALYTICS_KEY = "GOOGLE_APPLICATION_CREDENTIALS"
+VAULT_ONLY = frozenset({"META_SYSTEM_USER_TOKEN"})
 
 
 class VaultError(ValueError):
@@ -42,6 +43,8 @@ def environment_value(name, environ):
 
 
 def legacy_value(name, environ):
+    if name in VAULT_ONLY:
+        return ""
     value = environment_value(name, environ)
     if name == ANALYTICS_KEY and value:
         try:

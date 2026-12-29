@@ -30,6 +30,7 @@ INTEGRATIONS = (
     # GA4. The property list and the service-account key are not seeded. The row stays disabled
     # until an operator sets GA_PROPERTY_IDS and the key path.
     ("analytics", ("GOOGLE_APPLICATION_CREDENTIALS",), ("GA_PROPERTY_IDS",), "sales_marketing"),
+    ("meta", ("META_SYSTEM_USER_TOKEN",), ("META_ENVIRONMENT",), "sales_marketing"),
 )
 DEFAULT_SETTINGS = {
     "GRAFANA_URL": "https://junglestem.grafana.net/",

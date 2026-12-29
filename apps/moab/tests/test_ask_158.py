@@ -27,6 +27,7 @@ from apps.moab.integrations import Integration
 from apps.moab.integrations.generation import Generation, _generate, payload
 from apps.moab.integrations.prompt import ASSIST_DIVIDER, LITERAL_POLICY, assisted
 from apps.moab.integrations.schema import Entity, Field, Schema
+from apps.moab.models import QueryPlan
 from apps.moab.scope import Scope
 from apps.moab.documents.services import upload
 from apps.moab.query_views import SALT
@@ -489,6 +490,8 @@ class AskReadTests(TestCase):
             return answer
 
         for enabled in (False, True):
+            # Exercise fresh generation in both modes with the same question.
+            QueryPlan.objects.filter(owner_sub=str(self.owner.pk)).delete()
             with self.subTest(smart_board=enabled):
                 preference = self.client.post(
                     "/settings/moab/preferences", {"values": {"smart_board": enabled}},
@@ -571,6 +574,8 @@ class AskReadTests(TestCase):
         }
         question = "Show UniFi site health, devices, and alarms"
         for enabled in (False, True):
+            # Exercise fresh generation in both modes with the same question.
+            QueryPlan.objects.filter(owner_sub=str(self.owner.pk)).delete()
             with self.subTest(smart_board=enabled):
                 preference = self.client.post(
                     "/settings/moab/preferences", {"values": {"smart_board": enabled}},
@@ -772,6 +777,8 @@ class AskReadTests(TestCase):
         )
         self.assertLess(response.status_code, 400)
         for enabled in (False, True):
+            # Exercise fresh generation in both modes with the same question.
+            QueryPlan.objects.filter(owner_sub=str(self.owner.pk)).delete()
             preference = self.client.post(
                 "/settings/moab/preferences", {"values": {"smart_board": enabled}},
                 content_type="application/json", HTTP_HOST=HOST,
@@ -814,6 +821,8 @@ class AskReadTests(TestCase):
         )
         self.assertLess(response.status_code, 400)
         for enabled in (False, True):
+            # Exercise fresh generation in both modes with the same question.
+            QueryPlan.objects.filter(owner_sub=str(self.owner.pk)).delete()
             preference = self.client.post(
                 "/settings/moab/preferences", {"values": {"smart_board": enabled}},
                 content_type="application/json", HTTP_HOST=HOST,

@@ -151,7 +151,10 @@ def stage_records(cursor, integration, records, now, *, complete=True, complete_
         if _counts_as_staged(record):
             admitted_count += 1
         source = guard_text(record.source_record, secrets) or "redacted"
-        payload = guard(record.payload if record.payload is not None else {}, secrets) if record.state == "settled" else None
+        payload = record.payload if record.payload is not None else {}
+        if integration["key"] == "github" and isinstance(payload, dict) and record.scope:
+            payload = {**payload, "_collector_account": record.scope.get("account")}
+        payload = guard(payload, secrets) if record.state == "settled" else None
         prepared.append((endpoint_id, source, record, observed, payload))
 
     unique = Counter((endpoint, source) for endpoint, source, *_ in prepared)

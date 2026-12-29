@@ -13,7 +13,7 @@ Synonyms: source control, Git repositories
 
 A `main_ci` payload also carries `failing_names` and `pending_names`. The read catalog projects `conclusion` and `total` only, so those two names are not terms.
 
-A repository whose payload `owner.login` is not the owner in the repository path is rejected and not staged. Rows across owner accounts inherit the integration’s org node and domain for read access.
+A repository whose payload `owner.login` is not the owner in the repository path is rejected and not staged. The collector stages rows across owner accounts. Analytics applies the integration’s account filter alongside the org node and domain read grants.
 
 ## How a term is certified
 

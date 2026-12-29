@@ -21,6 +21,7 @@ from apps.commondata.capture_health import (
 )
 from apps.commondata.collector.heartbeat import beat_badge as beat_badge
 from apps.commondata.collector.heartbeat import effective_cadence, read_beat
+from apps.commondata.collector.scope import scope_values
 from apps.commondata.collector.vault import VaultError
 from apps.commondata.collector.website_sites import rows_from_document
 from apps.commondata.integration_labels import ENVIRONMENT_SETTINGS, connection_label
@@ -259,6 +260,8 @@ def moab_staged_facts(*, integration, dataset, domain, grants):
     nodes.intersection_update(node for _, verb, node in grants if verb == "read")
     if not nodes:
         return []
+    # Untagged GitHub facts predate wide intake and passed the old intake gate.
+    accounts = _github_read_accounts() if integration == "github" else []
     with transaction.atomic(using="moab_ro"), connections["moab_ro"].cursor() as cursor:
         _bind_department_grants(cursor, grants)
         started = time.monotonic()
@@ -267,8 +270,10 @@ def moab_staged_facts(*, integration, dataset, domain, grants):
             FROM public.v_shared_current_facts
             WHERE integration_key = %s AND dataset = %s
               AND org_node_id = ANY(%s::uuid[])
+              AND (%s::text[] = '{}' OR payload->>'_collector_account' IS NULL
+                   OR payload->>'_collector_account' = ANY(%s::text[]))
             ORDER BY endpoint_id, source_record
-        """, (integration, dataset, sorted(nodes)))
+        """, (integration, dataset, sorted(nodes), accounts, accounts))
         fetched = cursor.fetchall()
         latency_ms = int((time.monotonic() - started) * 1000)
     note_staged_read(integration, latency_ms)
@@ -278,6 +283,13 @@ def moab_staged_facts(*, integration, dataset, domain, grants):
             (record, observed, staged, json.loads(payload) if isinstance(payload, str) else payload)
         )
     return by_domain.get(domain) or next(iter(by_domain.values()), [])
+
+
+def _github_read_accounts():
+    with connections[settings.AGORA_DB_ALIAS].cursor() as cursor:
+        cursor.execute("SELECT target_scope FROM public.collector_integration WHERE integration_key = 'github'")
+        row = cursor.fetchone()
+    return scope_values(_scope_document(row[0]), "account") if row else []
 
 
 def _scope_document(raw):

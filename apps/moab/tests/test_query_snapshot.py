@@ -544,7 +544,7 @@ class QuerySnapshotTests(TestCase):
 
     def test_history_applies_filters_and_stable_order_before_its_limit(self):
         now = timezone.now()
-        slug = websites.SITES[0].slug
+        slug = websites.site_table.SITES[0].slug
         _stage("websites", [
             Record("http", slug, {"latency_ms": latency, "state": state,
                                   "responses": [{"body": "unselected"}]},

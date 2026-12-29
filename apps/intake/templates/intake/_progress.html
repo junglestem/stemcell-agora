@@ -1,5 +1,6 @@
 {% load core_tags %}<div class="intake-progress{% if consultation_start_at %} is-booked{% endif %}"{% if oob %} hx-swap-oob="outerHTML:.intake-progress"{% endif %}>
-  <span>{% if consultation_start_at %}{% utc_time consultation_start_at %}{% else %}STEP {{ wizard_progress.number }} OF {{ wizard_progress.total }}{% endif %}</span>
+  {% if not consultation_start_at %}<span>STEP {{ wizard_progress.number }} OF {{ wizard_progress.total }}</span>
+  {% elif not segment_links %}<span>{% utc_time consultation_start_at %}</span>{% endif %}
   <progress aria-label="Wizard progress" value="{% if consultation_start_at %}{{ wizard_progress.total }}{% else %}{{ wizard_progress.completed }}{% endif %}" max="{{ wizard_progress.total }}"></progress>
   {% if segment_links %}
   <nav class="intake-progress-bar" aria-label="Steps">

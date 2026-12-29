@@ -1681,6 +1681,22 @@ class IntakeHttpTests(TestCase):
         self.assertEqual(question.desired_response, "A short list of names.")
         self.assertEqual(questions_segment(cleared.content), ("intake-progress-segment is-upcoming is-current", "1"))
 
+    def test_consultation_step_shows_join_link_when_booking_has_url(self):
+        record, _ = self.start()
+        path = f"/client-intake/r/{record.token}/?step=consultation"
+        join_url = "https://calendly.com/events/example/microsoft_teams"
+        record.consultation_start_at = datetime(2026, 12, 26, 23, 56, tzinfo=timezone.utc)
+
+        for stored_url in (join_url, ""):
+            with self.subTest(has_join_url=bool(stored_url)):
+                record.consultation_join_url = stored_url
+                record.save(update_fields=["consultation_start_at", "consultation_join_url"])
+
+                response = self.client.get(path)
+                self.assertEqual(response.status_code, 200)
+                links = html.fromstring(response.content).xpath('//a[normalize-space()="Join meeting"]/@href')
+                self.assertEqual(links, [join_url] if stored_url else [])
+
     def test_wizard_navigation_and_consultation_use_saved_answers(self):
         record, _key = self.start()
         path = f"/client-intake/r/{record.token}/"

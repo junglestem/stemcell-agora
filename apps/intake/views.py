@@ -133,6 +133,7 @@ def _respond(request, record, *, status=200, error="", notice="", focus="", post
     context.update(
         wizard_step=step, wizard_progress=services.wizard_progress(step, record),
         consultation_start_at=record.consultation_start_at,
+        consultation_join_url=record.consultation_join_url,
         next_step=steps[index + 1] if index + 1 < len(steps) else "",
         previous_step=steps[index - 1] if index else "",
         missing=services.consultation_missing(record) if step == "consultation" else [],

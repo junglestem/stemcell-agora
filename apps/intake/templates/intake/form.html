@@ -32,7 +32,9 @@
   {% elif wizard_step == "integrations" %}{% include "intake/_integrations.html" %}
   {% elif wizard_step == "questions" %}{% include "intake/_questions.html" %}
   {% elif wizard_step == "consultation" %}
-    {% if missing %}
+    {% if consultation_start_at and consultation_join_url %}
+      <a href="{{ consultation_join_url }}" class="primary intake-consultation" target="_blank" rel="noopener noreferrer">Join meeting</a>
+    {% elif missing %}
       {% include "intake/_consultation_gate.html" %}
     {% else %}
       <a href="{{ consultation_url }}" class="primary intake-consultation" target="_blank" rel="noopener noreferrer">BOOK CONSULTATION</a>

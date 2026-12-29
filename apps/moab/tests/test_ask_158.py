@@ -1,5 +1,7 @@
 """Ask reads distinguish an unsupported question, an unavailable source, and a true zero (#158)."""
+import base64
 import json
+import socket
 from datetime import timedelta
 from io import StringIO
 from pathlib import Path
@@ -13,9 +15,9 @@ from django.test import SimpleTestCase, TestCase, override_settings
 from django.utils import timezone
 from psycopg.types.json import Jsonb
 
-from apps.commondata.collector.pollers import REGISTRY, prism, unifi_home
+from apps.commondata.collector.pollers import REGISTRY, prism, unifi_home, websites as websites_poller
 from apps.commondata.collector.stage import Record, stage_records
-from apps.commondata.tests.test_collector_pollers import run
+from apps.commondata.tests.test_collector_pollers import _Conn, _Page, run
 from apps.commondata.services import assign_integration_department, collector_datasets
 from apps.moab import document_views, integrations
 from apps.moab.components import descriptors, lang
@@ -857,6 +859,45 @@ class AskReadTests(TestCase):
             "queries": [{"id": "results", "entity": entity, "select": fields}],
             "lang": f'root = Stack([table])\ntable = DataTable("{title}", "results", {json.dumps(fields)})',
         }
+
+    def test_website_probe_evidence_round_trips_through_analytics(self):
+        body = b"<html>" + bytes(range(256)) * 32
+        address = (socket.AF_INET, socket.SOCK_STREAM, 6, "", ("192.0.2.1", 443))
+        certificate = {"notAfter": "Dec 31 23:59:59 2099 GMT"}
+        with (
+            patch.object(websites_poller, "SITES", websites_poller.SITES[:1]),
+            patch.object(websites_poller.socket, "getaddrinfo", side_effect=[socket.gaierror(), [address]]),
+            patch.object(websites_poller, "_open", return_value=_Conn(_Page(body=body), certificate)),
+        ):
+            outcome, _ = run(websites_poller.poll, {}, {}, None)
+        self.assertFalse(outcome.failed)
+        _stage("websites", outcome.records)
+
+        fields = {
+            "dns_status": ["addresses", "initial_attempt"],
+            "tls_status": ["peer_certificates"],
+            "http_status": ["responses", "initial_attempt"],
+            "app_status": ["content_length", "initial_attempt"],
+            "verdict": ["state", "initial_attempt"],
+        }
+        rows = {}
+        for entity, columns in fields.items():
+            with self.subTest(entity=entity):
+                question, reply = self._exposure_ask(entity, columns)
+                answer = self._ask(question, "websites", reply).json()
+                self.assertEqual(answer["outcome"], "matched", answer)
+                rows[entity] = answer["datasets"]["results"]["rows"][0]
+        self.assertEqual(json.loads(rows["dns_status"]["addresses"])[0]["socket_address"], ["192.0.2.1", 443])
+        self.assertEqual(json.loads(rows["dns_status"]["initial_attempt"])["state"], "down")
+        self.assertEqual(json.loads(rows["tls_status"]["peer_certificates"])[0]["certificate"], certificate)
+        response = json.loads(rows["http_status"]["responses"])[0]
+        self.assertEqual(base64.b64decode(response["body_base64"]), body)
+        self.assertEqual(response["headers"][1], {"name": "X-Test", "value": "second"})
+        self.assertEqual(json.loads(rows["http_status"]["initial_attempt"])["state"], "unknown")
+        self.assertEqual(rows["app_status"]["content_length"], len(body))
+        self.assertEqual(json.loads(rows["app_status"]["initial_attempt"])["state"], "unknown")
+        self.assertEqual(rows["verdict"]["state"], "up")
+        self.assertEqual(json.loads(rows["verdict"]["initial_attempt"])["state"], "down")
 
     def test_new_staged_reads_use_the_viewers_own_fact_grants(self):
         w = self.world

@@ -1,4 +1,4 @@
-"""Probe the configured public sites. A down or inconclusive verdict is retried once, after every site has been tried; only the final observation is staged.
+"""Probe the configured public sites. A down or inconclusive verdict is retried once, after every site has been tried; both observations are retained.
 
 Pending and transient fact states are not used: ``facts_fact`` allows settled or failed. Latency stays
 on the http fact. The probe does not write the telemetry hypertable.
@@ -7,6 +7,7 @@ A live attempt is one new HTTPS connection: TCP, a stdlib TLS handshake with SNI
 The socket is closed before the next host or the retry. The probe does not use requests, so a
 process-wide proxy, connection pool, or urllib3 SSL context cannot stick to the next cycle.
 """
+import base64
 import gzip
 import http.client
 import socket
@@ -46,21 +47,29 @@ def poll(credentials, settings, *, now, timeout, state_cursor, http, sleep=None,
     prune_before = now - timedelta(days=RETENTION_DAYS)
     # Read this cycle's list. A stored list replaces the seed, and an empty list probes nothing.
     sites = probe_targets(settings) if isinstance(settings, dict) and "sites" in settings else SITES
-    # One pass, then one retry of whatever is still unknown or down. An immediate
-    # retry sits inside the same stalled connect and is what gets staged: TLS and
-    # HTTP unknown at CONNECT_TIMEOUT. The later pass is the observation that counts.
     attempts = []
     try:
         for slug, host, url in sites:
             attempts.append((slug, _read_site(probe, host, url)))
         if any(_retry(item) for _slug, item in attempts):
             pause(RETRY_DELAY_SECONDS)
-            updated = []
-            for (slug, item), (_slug, host, url) in zip(attempts, sites):
-                if _retry(item):
-                    item = _read_site(probe, host, url)
-                updated.append((slug, item))
-            attempts = updated
+            for index, ((slug, initial), (_, host, url)) in enumerate(zip(attempts, sites)):
+                if not _retry(initial):
+                    continue
+                retry = _read_site(probe, host, url)
+                if retry["error"] is not None:
+                    initial["levels"] = {
+                        level: {**payload, "retry_error": retry["error"]}
+                        for level, payload in initial["levels"].items()
+                    }
+                    initial["verdict"] = {**initial["verdict"], "retry_error": retry["error"]}
+                    continue
+                retry["levels"] = {
+                    level: {**retry["levels"][level], "initial_attempt": initial["levels"][level]}
+                    for level in LEVELS
+                }
+                retry["verdict"] = {**retry["verdict"], "initial_attempt": initial["verdict"]}
+                attempts[index] = slug, retry
     except BudgetExhausted:
         return _from_attempts(attempts, prune_before, budget_limited=True)
     return _from_attempts(attempts, prune_before)
@@ -76,6 +85,8 @@ def _from_attempts(attempts, prune_before, *, budget_limited=False):
             for level in DATASETS:
                 records.append(Record(level, slug, state="failed", error_class=error_class, prune_before=prune_before))
             continue
+        if retry_error := item["verdict"].get("retry_error"):
+            failed, error_class = True, retry_error
         for level in LEVELS:
             records.append(Record(level, slug, item["levels"][level], prune_before=prune_before, snapshot=True))
         records.append(Record(VERDICT, slug, item["verdict"], prune_before=prune_before, snapshot=True))
@@ -164,10 +175,17 @@ class RealProber:
     def dns(self, host):
         start = time.monotonic()
         try:
-            addresses = {info[4][0] for info in socket.getaddrinfo(host, 443, type=socket.SOCK_STREAM)}
+            addresses = socket.getaddrinfo(host, 443, type=socket.SOCK_STREAM)
         except socket.gaierror as exc:
             return _result("down", _ms(start), f"does not resolve ({exc.__class__.__name__})")
-        return _result("up", _ms(start), f"resolves to {len(addresses)} address(es)")
+        count = len({info[4][0] for info in addresses})
+        return _result("up", _ms(start), f"resolves to {count} address(es)", {
+            "addresses": [
+                {"family": int(family), "socket_type": int(kind), "protocol": protocol,
+                 "canonical_name": name, "socket_address": list(address)}
+                for family, kind, protocol, name, address in addresses
+            ],
+        })
 
     def observe(self, host, url):
         """One connection for the certificate and the page. A new socket every call.
@@ -179,37 +197,46 @@ class RealProber:
         current_host, current_url = host, url
         cert = None
         tls_ms = None
+        peer_certificates = []
+        responses = []
         for hop in range(MAX_REDIRECTS + 1):
             try:
                 with outbound(f"https://{current_host}/"):
                     conn = _open(current_host)
                     try:
+                        peer = conn.sock.getpeercert()
+                        peer_certificates.append({
+                            "url": current_url, "certificate": peer,
+                            "der_base64": _base64(conn.sock.getpeercert(binary_form=True)),
+                        })
                         if cert is None:
-                            peer = conn.sock.getpeercert()
                             tls_ms = _ms(started)
                             if not peer or "notAfter" not in peer:
                                 raise ssl.SSLError("peer certificate missing")
                             cert = peer
                         conn.sock.settimeout(READ_TIMEOUT)
-                        status, location, encoding, body = _read(conn, current_url)
+                        status, location, encoding, body = _read(conn, current_url, responses)
                     finally:
                         conn.close()
             except TimeoutError as exc:
                 if cert is None:
                     return _timed_out(started, exc)
-                return _cert_result(cert, tls_ms), _http_timeout(started, exc), _not_reached()
+                return _cert_result(cert, tls_ms, peer_certificates), _http_timeout(started, exc, responses), _not_reached()
             except (OSError, http.client.HTTPException) as exc:
                 if cert is None:
                     return _handshake_failed(started, exc)
-                return _cert_result(cert, tls_ms), _http_down(started, exc), _not_reached()
+                return _cert_result(cert, tls_ms, peer_certificates), _http_down(started, exc, responses), _not_reached()
             if status in _REDIRECTS and location and hop < MAX_REDIRECTS:
                 nxt = urljoin(current_url, location)
                 parts = urlsplit(nxt)
                 if parts.scheme == "https" and parts.hostname:
                     current_host, current_url = parts.hostname, nxt
                     continue
-            return _cert_result(cert, tls_ms), _http_result(status, _ms(started), body), _app_result(_decode(body, encoding))
-        return _cert_result(cert, tls_ms), _result("down", _ms(started), "no response (redirects)"), _not_reached()
+            return (
+                _cert_result(cert, tls_ms, peer_certificates),
+                _http_result(status, _ms(started), responses),
+                _app_result(_decode(body, encoding)),
+            )
 
 
 def _open(host):
@@ -228,7 +255,7 @@ def _open(host):
     return conn
 
 
-def _read(conn, url):
+def _read(conn, url, responses):
     parts = urlsplit(url)
     path = parts.path or "/"
     if parts.query:
@@ -240,7 +267,22 @@ def _read(conn, url):
         "Connection": "close",
     })
     response = conn.getresponse()
-    return response.status, response.getheader("Location"), response.getheader("Content-Encoding"), response.read()
+    observation = {
+        "url": url, "status_code": response.status,
+        "headers": [{"name": name, "value": value} for name, value in response.getheaders()],
+    }
+    responses.append(observation)
+    try:
+        body = response.read()
+    except http.client.IncompleteRead as exc:
+        observation["body_base64"] = _base64(exc.partial)
+        raise
+    observation["body_base64"] = _base64(body)
+    return response.status, response.getheader("Location"), response.getheader("Content-Encoding"), body
+
+
+def _base64(payload):
+    return base64.b64encode(payload).decode("ascii")
 
 
 def _decode(payload, encoding):
@@ -260,10 +302,10 @@ def _decode(payload, encoding):
     return payload
 
 
-def _cert_result(cert, latency_ms):
+def _cert_result(cert, latency_ms, peer_certificates):
     days_left = int((ssl.cert_time_to_seconds(cert["notAfter"]) - time.time()) // 86400)
     state = "up" if days_left >= CERT_WARN_DAYS else "responding"
-    return _result(state, latency_ms, f"certificate valid for {days_left} more days", {"cert_days_left": days_left})
+    return _result(state, latency_ms, f"certificate valid for {days_left} more days", {"cert_days_left": days_left, "peer_certificates": peer_certificates})
 
 
 def _timed_out(started, exc):
@@ -271,8 +313,8 @@ def _timed_out(started, exc):
     return _result("unknown", _ms(started), detail), _http_timeout(started, exc), _not_reached()
 
 
-def _http_timeout(started, exc):
-    return _result("unknown", _ms(started), f"HTTP probe timed out ({exc.__class__.__name__})")
+def _http_timeout(started, exc, responses=()):
+    return _result("unknown", _ms(started), f"HTTP probe timed out ({exc.__class__.__name__})", {"responses": responses} if responses else None)
 
 
 def _handshake_failed(started, exc):
@@ -283,16 +325,17 @@ def _handshake_failed(started, exc):
     )
 
 
-def _http_down(started, exc):
-    return _result("down", _ms(started), f"no response ({exc.__class__.__name__})")
+def _http_down(started, exc, responses):
+    return _result("down", _ms(started), f"no response ({exc.__class__.__name__})", {"responses": responses} if responses else None)
 
 
-def _http_result(status, latency, body):
+def _http_result(status, latency, responses):
+    data = {"status_code": status, "responses": responses}
     if status >= 400:
-        return _result("responding", latency, f"answered with status {status}", {"status_code": status})
+        return _result("responding", latency, f"answered with status {status}", data)
     if latency > SLOW_MS:
-        return _result("responding", latency, f"slow answer, status {status}", {"status_code": status})
-    return _result("up", latency, f"status {status}", {"status_code": status})
+        return _result("responding", latency, f"slow answer, status {status}", data)
+    return _result("up", latency, f"status {status}", data)
 
 
 def _app_result(body):

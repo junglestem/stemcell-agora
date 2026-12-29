@@ -1,6 +1,6 @@
 # service
 
-The collector stages this data as `service`. One `service` object from `raw/list-services.txt` (GET /v1/services). The request filters by owner and excludes previews.
+The collector stages this data as `service`. One `service` object from `raw/list-services.txt` (GET /v1/services). The request filters by owner and includes preview services. Pages continue until the API returns a short page.
 
 Preferred label: Render service
 Synonyms: hosted service, Render app

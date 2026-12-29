@@ -209,6 +209,9 @@ SCHEMA_NOTES = {
         "In node_status, source_record is the node name, uptime is in seconds, and memory and swap amounts are in bytes.",
         "Task rows are recent backup jobs. Their start_time and end_time are seconds since the Unix epoch.",
     ),
+    "render": (
+        "service includes preview services. deploy is every deploy the API returns for that service, including older deploys.",
+    ),
     "unifi_home": (
         "Site health rows are per subsystem and carry status and available device and client counts. "
         "Device rows are the inventory with normalized connection state. Alarm rows are individual "

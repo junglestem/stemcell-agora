@@ -94,3 +94,23 @@ document.addEventListener("shell-detail:mounted", event => {
 window.addEventListener("pagehide", () => {
     document.querySelectorAll("[data-reveal]").forEach(maskCredential);
 });
+
+document.addEventListener("htmx:oobBeforeSwap", event => {
+    if (event.detail.fragment.querySelector("[data-detail-saved-row]")) {
+        // A beat request already in flight may have read the previous card.
+        window.htmx.trigger("#partner-integration-poll", "htmx:abort");
+    }
+});
+
+// The save replaces one card. Move that card when enablement changes its group.
+document.addEventListener("htmx:oobAfterSwap", event => {
+    const card = event.target;
+    if (!card.matches(".partner-integration-card[data-detail-saved-row]")) return;
+    const group = document.getElementById(card.hasAttribute("data-run-card") ?
+        "enabled-integrations" : "unused-integrations");
+    const next = document.getElementById(card.dataset.detailSavedRow);
+    delete card.dataset.detailSavedRow;
+    if (group && card.parentElement !== group) {
+        group.insertBefore(card, next?.parentElement === group ? next : null);
+    }
+});

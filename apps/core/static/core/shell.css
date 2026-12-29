@@ -1496,6 +1496,8 @@ details.list-create > summary::-webkit-details-marker { display: none; }
 #snapshot-schedule label:has(input:disabled), #snapshot-schedule input:disabled { cursor: default; }
 #snapshot-schedule label:has(input:disabled) { opacity: .55; }
 #snapshot-schedule label.row { margin-top: 8px; }
+.collector-integration-divider:not(:has(+ #unused-integrations .partner-integration-card)),
+#unused-integrations:not(:has(.partner-integration-card)) { display: none; }
 .collector-integration-divider {
   border: 0;
   border-top: 1px solid var(--line);

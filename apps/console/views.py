@@ -1291,6 +1291,16 @@ def _partner_rows(request):
     return rows
 
 
+def _partner_saved_card(request, key):
+    groups = _integration_groups(_partner_rows(request))
+    for rows in groups.values():
+        for index, row in enumerate(rows):
+            if row["key"] == key:
+                following = rows[index + 1:index + 2]
+                return {"saved_card": row, "next_card_key": following[0]["key"] if following else ""}
+    raise Http404("Not found.")
+
+
 def _partner_card_context(request):
     rows = _partner_rows(request)
     return {
@@ -1362,13 +1372,15 @@ def partner_integrations_refresh(request):
 
 @login_required
 @never_cache
-@vary_on_headers("HX-Request")
+@vary_on_headers("HX-Request", "X-Shell-Detail")
 @sensitive_post_parameters()
 @sensitive_variables()
 @require_http_methods(["GET", "POST"])
 def partner_integration_detail(request, key):
     _partner_owner(request)
     htmx = is_htmx(request)
+    sidecar = request.headers.get("X-Shell-Detail") == "true"
+    cards = {}
     error = ""
     action = request.POST.get("action") if request.method == "POST" else ""
     if request.method == "POST":
@@ -1399,34 +1411,42 @@ def partner_integration_detail(request, key):
                     reverse("console:partner_integration_detail", args=[key]),
                     action="restore_site", undo=token, return_to=request.POST.get("return_to", ""),
                 )
-            if action == "auto_tune" and htmx:
-                pass
-            elif action in {"remove_site", "restore_site"} and request.POST.get("return_to") == "integration_list":
-                return redirect("console:partner_integrations")
-            elif action in {"set_cadence", "set_request_budget", "set_failure_backoff"}:
-                if not htmx:
+            stays_open = action in {
+                "set_cadence", "set_request_budget", "set_failure_backoff",
+                "rotate", "auto_tune", "set_model", "add_site", "remove_site", "restore_site",
+            }
+            if action in {"remove_site", "restore_site"} and request.POST.get("return_to") == "integration_list":
+                stays_open = False
+            if sidecar:
+                cards = _partner_saved_card(request, key)
+                if not stays_open:
+                    return render(request, "console/_partner_save_result.html", {**cards, "close_sidecar": True})
+            elif not htmx or action not in {"set_cadence", "set_request_budget", "set_failure_backoff", "auto_tune"}:
+                if stays_open:
                     return redirect("console:partner_integration_detail", key=key)
-            elif action in {"rotate", "auto_tune", "set_model", "add_site", "remove_site", "restore_site"}:
-                return redirect("console:partner_integration_detail", key=key)
-            else:
                 return redirect("console:partner_integrations")
     if htmx and action == "set_cadence":
-        return render(request, "console/_cadence_result.html", {"cadence_key": key, "error": error})
+        return render(request, "console/_partner_save_result.html", {
+            **cards, "save_fragment": "console/_cadence_result.html", "cadence_key": key, "error": error,
+        })
     if htmx and action in {"set_request_budget", "set_failure_backoff"}:
         row, _departments = _partner_detail(request, key, selected=key)
         template = (
             "console/_request_budget_result.html" if action == "set_request_budget"
             else "console/_failure_backoff_form.html"
         )
-        return render(request, template, {"row": row, "error": error}, status=400 if error else 200)
+        return render(request, "console/_partner_save_result.html", {
+            **cards, "save_fragment": template, "row": row, "error": error,
+        }, status=400 if error else 200)
     tune_fragment = htmx and action == "auto_tune"
     row, departments = _partner_detail(request, key, selected=None if tune_fragment else key)
     if tune_fragment:
-        return render(request, "console/_model_tune.html", {
+        return render(request, "console/_partner_save_result.html", {
+            **cards, "save_fragment": "console/_model_tune.html",
             "row": row, "tune_error": error, "oob_badge": True,
         }, status=400 if error else 200)
     return render(request, "console/partner_integration_detail.html", {
-        "row": row, "departments": departments, "error": error, "refresh_beat": system_beat_seconds(),
+        **cards, "row": row, "departments": departments, "error": error, "refresh_beat": system_beat_seconds(),
     }, status=400 if error else 200)
 
 
@@ -1458,7 +1478,12 @@ def partner_integration_tune(request, key):
     """The model-tune section while a tune is running. That section polls this."""
     _partner_owner(request)
     row, _departments = _partner_detail(request, key, selected=None)
-    return render(request, "console/_model_tune.html", {"row": row, "tune_error": "", "oob_badge": True})
+    cards = {}
+    if request.headers.get("X-Shell-Detail") == "true" and not row["tune_polling"]:
+        cards = _partner_saved_card(request, key)
+    return render(request, "console/_partner_save_result.html", {
+        **cards, "save_fragment": "console/_model_tune.html", "row": row, "tune_error": "", "oob_badge": True,
+    })
 
 
 @login_required

@@ -1,5 +1,5 @@
 {% load static %}
-  <article class="list-card capture-card partner-integration-card" id="{{ row.key }}"{% if row.enabled %} data-run-card @dragover="over" @drop="drop"{% endif %}>
+  <article class="list-card capture-card partner-integration-card" id="{{ row.key }}"{% if swap_card %} hx-swap-oob="outerHTML" data-detail-saved-row="{{ next_card_key }}"{% endif %}{% if row.enabled %} data-run-card @dragover="over" @drop="drop"{% endif %}>
     {% if row.enabled %}
     <input type="hidden" name="run_order" value="{{ row.key }}" form="collector-run-order-form">
     {% endif %}

@@ -139,6 +139,7 @@
     const content = detail.querySelector(".shell-detail-content");
     const sectionId = detail.dataset.detailSection || "registry-detail";
     const resultsId = detail.dataset.detailList || "registry-results";
+    const saveFragment = detail.hasAttribute("data-detail-save-fragment");
     let pending;
     let returnFocus = null;
     // Back and a newer detail advance this on close. method=dialog removes open
@@ -178,7 +179,7 @@
         detail.addEventListener("close", () => {
           content.replaceChildren();
           const trigger = returnFocus?.isConnected ? returnFocus : document.getElementById(returnFocus?.id);
-          trigger?.focus();
+          trigger?.focus({preventScroll: saveFragment});
         }, { once: true });
         detail.showModal();
       }
@@ -281,7 +282,10 @@
     async function postMutation(form, submitter) {
       const body = submitter ? new FormData(form, submitter) : new FormData(form);
       // A field named action can shadow the form.action property.
-      const response = await fetch(form.getAttribute("action"), { method: "POST", body, credentials: "same-origin" });
+      const headers = saveFragment ? {"X-Shell-Detail": "true"} : {};
+      const response = await fetch(form.getAttribute("action"), {
+        method: "POST", headers, body, credentials: "same-origin",
+      });
       const page = new DOMParser().parseFromString(await response.text(), "text/html");
       if (!response.ok) return { state: "rejected", page };
       return { state: "committed", page };
@@ -294,7 +298,7 @@
         posted = await postMutation(form, submitter);
       } catch {
         if (sameEdit(session)) noteOn(form, "The result was not confirmed.");
-        await refreshAfterCommit(false, session);
+        if (!saveFragment) await refreshAfterCommit(false, session);
         return;
       }
       if (posted.state === "rejected") {
@@ -310,9 +314,19 @@
         document.body.append(undo);
       }
       const section = posted.page.getElementById(sectionId);
-      const closeAfter = posted.page.getElementById(resultsId) !== null && section === null;
+      const closeAfter = !section && (posted.page.querySelector("[data-close-shell-detail]") ||
+        posted.page.getElementById(resultsId));
       if (section && sameOpenEdit(session)) mount(section);
-      await refreshAfterCommit(closeAfter, session);
+      if (!saveFragment) {
+        await refreshAfterCommit(closeAfter, session);
+        return;
+      }
+      if (!detail.isConnected) return;
+      const savedRow = posted.page.querySelector("[data-detail-saved-row]");
+      const target = document.getElementById(savedRow?.id);
+      if (!target || !document.getElementById(resultsId)?.contains(target)) return;
+      window.htmx.swap(target, savedRow.outerHTML, {swapStyle: "none"});
+      if (closeAfter && sameOpenEdit(session)) detail.close();
     }
 
     async function openDetail(url, signal, session) {
@@ -360,13 +374,6 @@
       loadDetail(form.action, event.submitter);
     }, listenerOptions);
 
-    detail.addEventListener("htmx:afterSwap", event => {
-      // The tune section drops its poll once the bakeoff leaves 'tuning'. The open list then shows that model.
-      if (event.target.id === "model-tune" && !event.target.hasAttribute("hx-trigger") && sameOpenEdit(editSession)) {
-        refreshList().catch(() => {});
-      }
-    });
-
     detail.addEventListener("submit", event => {
       const form = event.target;
       // method=dialog closes natively. An hx-post swaps its own target, so fetching it here would remount the sidecar.
@@ -374,7 +381,9 @@
       event.preventDefault();
       // A failure after the POST must not reach form.submit(). That replayed a committed delete.
       const session = editSession;
-      commitSlideOver(form, event.submitter, session).catch(() => offerListRefresh(false, session));
+      commitSlideOver(form, event.submitter, session).catch(() => {
+        if (!saveFragment) offerListRefresh(false, session);
+      });
     });
     document.addEventListener("abos:section-unmount", () => {
       listeners.abort();

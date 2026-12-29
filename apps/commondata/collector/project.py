@@ -1,13 +1,12 @@
 """Persistence guard for collector credentials.
 
-Field-name redaction is not enough: a Node-RED flow, a header pair, or a URL can carry a
+Field-name redaction is not enough: a nested document, a header pair, or a URL can carry a
 credential under a name that is not a secret, and the credential can be the key itself.
 Staging runs every payload, identifier, and cursor through this guard. A short credential is
 removed even when it sits inside a longer value. A JSON number is removed when it is the
 numeric value of a credential, and other numbers stay. A Decimal is compared before it is
 formatted, so a match is removed whole and any other decimal keeps its fixed-point text.
-Flow nodes use a separate allowlist because the rest of a node is free-form text. Runtime
-tokens and session cookies join the same list.
+Runtime tokens and session cookies join the same list.
 """
 import re
 from decimal import Decimal
@@ -17,7 +16,6 @@ from apps.commondata.collector.redact import is_secret_key, redact
 
 # Header names that carry a credential even when the pair's key is not a secret word.
 _HEADER_NAMES = {"authorization", "proxy-authorization", "cookie", "set-cookie", "x-api-key"}
-_FLOW_FIELDS = ("id", "type", "z", "name", "x", "y", "wires", "disabled")
 # A digit string, optional sign, optional fraction. Exponents are not a numeric form: "1e2" is text.
 _NUMBER_TEXT = re.compile(r"[+-]?\d+(?:\.\d+)?\Z")
 
@@ -28,20 +26,6 @@ def secret_values(credentials):
         if isinstance(value, str) and value.strip():
             values.append(value.strip())
     return values
-
-
-def project_flow_node(node):
-    """The fields of a flow node that describe the flow without its credentials or code."""
-    if not isinstance(node, dict):
-        return {}
-    projected = {}
-    for key in _FLOW_FIELDS:
-        if key in node:
-            projected[key] = node.get(key)
-    credentials = node.get("credentials")
-    if "credentials" in node:
-        projected["credentials"] = {"present": True} if credentials not in (None, "", [], {}) else None
-    return projected
 
 
 def guard(value, secrets):

@@ -69,6 +69,24 @@ class PrismBindingTests(SimpleTestCase):
 
 
 class SeedTests(TestCase):
+    def test_analytics_stages_returned_properties_outside_the_configured_binding(self):
+        world = World()
+        call_command("seed_collector_config", org_node_id=world.acme_root.pk, stdout=StringIO())
+        with connection.cursor() as cursor:
+            cursor.execute("SELECT enabled FROM collector_integration WHERE integration_key = 'analytics'")
+            self.assertEqual(cursor.fetchone(), (False,))
+            integration = {"key": "analytics", "org_node_id": world.acme_root.pk,
+                           "rbac_domain": "sales_marketing", "public": False, "target_scope": {"account": ["111"]}}
+            record = Record("report_page", "222:daily:0", {"property_id": "222", "response": {"rowCount": 21}},
+                            scope={"account": "222"}, snapshot=True)
+            self.assertEqual(stage_records(cursor, integration, [record], datetime.now(timezone.utc)), 1)
+            cursor.execute("""
+                SELECT f.payload->'response'->>'rowCount'
+                FROM facts_fact f JOIN facts_endpoint e ON e.id = f.endpoint_id
+                WHERE e.integration_key = 'analytics' AND e.dataset = 'report_page'
+            """)
+            self.assertEqual(cursor.fetchone(), ("21",))
+
     def test_seed_and_reconcile_bind_configured_sources(self):
         world = World()
         integration_settings = json.dumps({
@@ -123,7 +141,7 @@ class SeedTests(TestCase):
             call_command("reconcile_junglestem_moab", stdout=StringIO())
         self.assertEqual(bindings()["prism"], {"project": list(PRISM_ALERT_GROUPS)})
 
-    def test_seed_inserts_fifteen_disabled_rows_and_leaves_existing_rows_unchanged(self):
+    def test_seed_inserts_thirteen_disabled_rows_and_leaves_existing_rows_unchanged(self):
         node_id = str(World().north.pk)
         output = StringIO()
         call_command("seed_collector_config", "--org-node-id", node_id, "--integration-settings",
@@ -134,7 +152,7 @@ class SeedTests(TestCase):
                 FROM collector_integration ORDER BY integration_key
             """)
             first = cursor.fetchall()
-            self.assertEqual(len(first), 15)
+            self.assertEqual(len(first), 13)
             self.assertTrue(all(not enabled and cadence == 300 for _, enabled, cadence, *_ in first))
             by_key = {row[0]: row for row in first}
             self.assertEqual((by_key["proxmox"][3], json.loads(by_key["proxmox"][4])), (
@@ -157,10 +175,7 @@ class SeedTests(TestCase):
             self.assertNotIn("ga4", by_key)
             self.assertEqual(by_key["analytics"][3], ["GOOGLE_APPLICATION_CREDENTIALS"])
             self.assertEqual(json.loads(by_key["analytics"][4]), {"GA_PROPERTY_IDS": None})
-            self.assertEqual(by_key["cpanel"][3], ["CPANEL_TOKEN"])
-            self.assertEqual(json.loads(by_key["cpanel"][4]), {})
             self.assertFalse(by_key["analytics"][1])
-            self.assertFalse(by_key["cpanel"][1])
             cursor.execute("SELECT integration_key, target_scope FROM collector_integration")
             scopes = {key: json.loads(raw) if isinstance(raw, str) else raw for key, raw in cursor.fetchall()}
             self.assertEqual(scopes["prism"], {"project": list(PRISM_ALERT_GROUPS)})
@@ -174,7 +189,7 @@ class SeedTests(TestCase):
             """)
             self.assertEqual(cursor.fetchall(), first)
         self.assertEqual(output.getvalue().splitlines(), [
-            "Created 15 disabled collector integrations", "Created 0 disabled collector integrations",
+            "Created 13 disabled collector integrations", "Created 0 disabled collector integrations",
         ])
 
     def test_fresh_seed_omits_the_influx_bucket_when_the_environment_sets_it(self):
@@ -1528,27 +1543,6 @@ class SchedulerTests(TestCase):
         self.assertEqual(deploy_rows["srv-0:dep-old"]["commit"], "abc123")
         self.assertEqual(deploy_rows["srv-0:dep-new"]["status"], "live")
 
-    def test_cpanel_stages_only_the_bound_account(self):
-        node_id, domain = self._enable("cpanel", {"account": "fixtureuser@cp.example.test"}, {
-            "CPANEL_HOST": "cp.example.test", "CPANEL_USER": "fixtureuser",
-        })
-        dispatch_due(connection, now=self.now, environ={"CPANEL_TOKEN": "fixture-token"}, transport=_Transport(_cpanel_handler))
-        stored = self._source_records()
-        self.assertIn("example.com", stored)
-        self.assertNotIn("fixture-token", self._stored_text())
-        self.assertIn("/home/fixtureuser/public_html", self._stored_text())
-        self.assertEqual(sorted(self._visible(domain, node_id)), sorted(stored))
-        self.assertEqual(self._visible(domain, "00000000-0000-0000-0000-000000000000"), [])
-
-    def test_cpanel_records_are_not_staged_for_an_empty_or_different_account(self):
-        settings_document = {"CPANEL_HOST": "cp.example.test", "CPANEL_USER": "fixtureuser"}
-        self._enable("cpanel", {}, settings_document)
-        dispatch_due(connection, now=self.now, environ={"CPANEL_TOKEN": "fixture-token"}, transport=_Transport(_cpanel_handler))
-        self.assertEqual(self._source_records(), [])
-        self._retarget("cpanel", {"account": "otheruser@cp.example.test"})
-        dispatch_due(connection, now=self.now, environ={"CPANEL_TOKEN": "fixture-token"}, transport=_Transport(_cpanel_handler))
-        self.assertEqual(self._source_records(), [])
-
     def test_prism_writes_only_bound_registered_measurements(self):
         with connection.cursor() as cursor:
             cursor.execute("""
@@ -1699,49 +1693,6 @@ class SchedulerTests(TestCase):
             self.assertNotIn('"123456"', dumped)
             self.assertNotIn("access-token", dumped)
             self.assertNotIn("client-id", dumped)
-
-    def test_a_runtime_bearer_token_is_absent_from_the_staged_read(self):
-        secret = "s3cr3t"
-        self._enable("nodered", {}, {"NODERED_URL": "https://nodered.example.test"})
-
-        def handler(method, url, kwargs):
-            if url.endswith("/auth/token"):
-                self.assertEqual(method, "POST")
-                return 200, {"access_token": secret}, None
-            if url.endswith("/settings"):
-                return 200, {secret: "marker", "note": f"prefix-{secret}-suffix", "version": "4"}, None
-            if url.endswith("/flows"):
-                return 200, {"rev": "9", "flows": [{"id": secret, "type": "debug", "name": f"label-{secret}"}]}, None
-            if url.endswith("/flows/state"):
-                return 404, {}, None
-            if url.endswith("/diagnostics"):
-                return 200, {"ok": True}, None
-            raise AssertionError(url)
-
-        transport = _Transport(handler)
-        dispatch_due(connection, now=self.now, environ={
-            "NODERED_USERNAME": "reader", "NODERED_PASSWORD": "password-value",
-        }, transport=transport)
-        self.assertEqual(transport.calls[0][0], "POST")
-        self.assertTrue(transport.calls[0][1].endswith("/auth/token"))
-        self.assertEqual(transport.calls[1][2]["headers"]["Authorization"], f"Bearer {secret}")
-        with connection.cursor() as cursor:
-            cursor.execute("""
-                SELECT f.source_record, f.payload::text
-                FROM facts_fact f
-                JOIN facts_endpoint e ON e.id = f.endpoint_id
-                WHERE e.integration_key = 'nodered'
-                ORDER BY e.dataset, f.source_record
-            """)
-            rows = cursor.fetchall()
-        self.assertNotIn(secret, json.dumps(rows))
-        settings_row = next(row for row in rows if row[0] == "settings")
-        payload = json.loads(settings_row[1])
-        self.assertEqual(payload["redacted"], "marker")
-        self.assertEqual(payload["note"], "prefix--suffix")
-        self.assertIn(("redacted",), [(row[0],) for row in rows])
-        node = next(row for row in rows if row[0] == "redacted")
-        self.assertEqual(json.loads(node[1])["name"], "label-")
 
     def _enable(self, key, target_scope, settings_document):
         with connection.cursor() as cursor:
@@ -2452,25 +2403,6 @@ def _plaid_handler(method, url, kwargs):
             "next_cursor": "done", "has_more": False,
         }, None
     raise AssertionError(url)
-
-
-def _cpanel_handler(method, url, kwargs):
-    function = url.rsplit("/execute/", 1)[-1]
-    if function == "DomainInfo/list_domains":
-        return 200, {"status": 1, "data": {
-            "main_domain": "example.com", "addon_domains": [], "sub_domains": [], "parked_domains": [],
-        }}, None
-    if function == "DomainInfo/domains_data":
-        return 200, {"status": 1, "data": [{
-            "domain": "example.com", "documentroot": "/home/fixtureuser/public_html", "user": "fixtureuser",
-        }]}, None
-    if function == "DNS/parse_zone":
-        return 200, {"status": 1, "data": [{"type": "record", "record_type": "A"}]}, None
-    if function == "SSL/list_certs":
-        return 200, {"status": 1, "data": [{"id": "cert-1"}]}, None
-    if function == "ResourceUsage/get_usages":
-        return 200, {"status": 1, "data": [{"id": "disk_usage", "usage": 5}]}, None
-    raise AssertionError(function)
 
 
 def _prism_handler(method, url, kwargs):

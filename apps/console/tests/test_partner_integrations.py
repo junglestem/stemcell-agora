@@ -55,7 +55,6 @@ class PartnerIntegrationTests(TestCase):
         expected = {
             "proxmox": ("Token ID", "Token secret"),
             "homeassistant": ("Token",),
-            "nodered": ("Username", "Password"),
             "unifi_home": ("Username", "Password", "API key"),
             "render": ("Read-only Render API key",),
             "square": ("Access token",),
@@ -67,7 +66,6 @@ class PartnerIntegrationTests(TestCase):
             "websites": (),
             "quickbooks": ("Client ID", "Client secret"),
             "analytics": ("Service-account JSON",),
-            "cpanel": ("Token",),
         }
         call_command("seed_collector_config", org_node_id=self.world.acme_root.pk, stdout=StringIO())
         page = self.client.get(self.url)
@@ -98,7 +96,7 @@ class PartnerIntegrationTests(TestCase):
         self.assertNotRegex(html, r"(?i)partner integrations")
         guide = self.client.get(reverse("core:app_help_view")).content.decode()
         self.assertNotRegex(guide, r"(?i)partner integrations")
-        self.assertContains(response, 'role="switch"', count=15)
+        self.assertContains(response, 'role="switch"', count=13)
         self.client.force_login(self.operator)
         self.assertNotContains(self.client.get("/"), self.url)
         self.assertEqual(self.client.get(self.url).status_code, 404)
@@ -236,8 +234,8 @@ class PartnerIntegrationTests(TestCase):
         self.assertEqual(rows["github"]["list_badge"]["cadence_mode"], "auto")
         self.assertEqual(rows["unifi_home"]["list_badge"]["value"], "300s (auto)")
         self.assertEqual(rows["unifi_home"]["list_badge"]["tone"], "negative")
-        self.assertEqual(rows["nodered"]["list_badge"]["value"], "300s (auto)")
-        self.assertEqual(rows["nodered"]["list_badge"]["tone"], "neutral")
+        self.assertEqual(rows["analytics"]["list_badge"]["value"], "300s (auto)")
+        self.assertEqual(rows["analytics"]["list_badge"]["tone"], "neutral")
         self.assertContains(page, 'class="lv-badge lv-badge--negative" aria-label="API | 300s (auto) | Claude Sonnet 4.6"')
         self.assertContains(page, 'data-cadence-mode="auto"')
         self.assertContains(page, 'aria-label="API | 300s (auto) | Claude Sonnet 4.6"')
@@ -259,10 +257,10 @@ class PartnerIntegrationTests(TestCase):
         self.assertIn('class="lv-badge lv-badge--positive"', github_card)
         self.assertLess(github_card.index(">Enabled<"), github_card.index('role="switch"'))
         self.assertIn('aria-checked="true"', github_card)
-        nodered_card = header("nodered")
-        self.assertIn('class="lv-badge lv-badge--neutral" aria-label="API | 300s (auto) | —"', nodered_card)
-        self.assertLess(nodered_card.index(">Enabled<"), nodered_card.index('role="switch"'))
-        self.assertIn('aria-checked="false"', nodered_card)
+        analytics_card = header("analytics")
+        self.assertIn('class="lv-badge lv-badge--neutral" aria-label="API | 300s (auto) | —"', analytics_card)
+        self.assertLess(analytics_card.index(">Enabled<"), analytics_card.index('role="switch"'))
+        self.assertIn('aria-checked="false"', analytics_card)
         detail = self.client.get(self.detail("github"))
         self.assertContains(detail, 'aria-label="API | Connected | Claude Sonnet 4.6"')
         self.assertContains(detail, ">Connected<")
@@ -402,7 +400,7 @@ class PartnerIntegrationTests(TestCase):
         call_command("seed_collector_config", org_node_id=self.world.acme_root.pk, stdout=StringIO())
         out, err = StringIO(), StringIO()
         options = {"database": connection.alias, "stdout": out, "stderr": err}
-        with patch.dict(os.environ, {"GITHUB_TOKEN": "fixture-legacy", "CPANEL_TOKEN": "fixture-cpanel"}):
+        with patch.dict(os.environ, {"GITHUB_TOKEN": "fixture-legacy"}):
             call_command("backport_collector_credentials", "github", **options)
             with connection.cursor() as cursor:
                 cursor.execute("SELECT integration_key, ciphertext FROM collector_credential")
@@ -670,7 +668,7 @@ class PartnerIntegrationTests(TestCase):
                 self.assertEqual(re.findall(r'<article class="list-card capture-card" id="([^"]+)">', body),
                                  ["capture-totals", *expected] if url == health_url else expected)
                 self.assertNotContains(response, "collector-integration-divider")
-                for key in ("analytics", "cpanel", "nodered"):
+                for key in ("analytics",):
                     self.assertNotContains(response, f'id="capture-badges-{key}"')
 
         assert_health_cards(["github"])

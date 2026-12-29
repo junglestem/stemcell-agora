@@ -49,7 +49,8 @@ class Record:
 
 
 class Outcome:
-    """What one poll read. ``cursor`` is non-secret bookkeeping and is stored only after a settled run.
+    """What one poll read. ``cursor`` is non-secret bookkeeping. An empty cursor clears a
+    completed sweep even when some of its reads failed. Other cursors require a settled run.
 
     ``secrets`` are credentials the poller obtained while it ran (a bearer token, a session cookie).
     They stay in memory and join the persistence guard. They are not stored.
@@ -243,15 +244,18 @@ def stage_records(cursor, integration, records, now, *, complete=True, complete_
 
 
 # These collectors enumerate the credential's scope. The configured binding can
-# describe one account or site within that scope.
-_WIDE_INTAKE = frozenset({"github", "square", "unifi_home"})
+# describe one account or site within that scope; it is not an intake list.
+# UniFi's integration API site id is not the classic name stored on ``target_scope``.
+_WIDE_INTAKE = frozenset({"analytics", "github", "square", "unifi_home"})
 
 
 def _admits(integration, target_scope, record):
     """Whether this observation is inserted.
 
-    Wide-intake collectors use each record's declaration as the binding for the
-    payload identity check. A Square location row's ID must match its declared site.
+    Wide-intake collectors do not consult ``target_scope`` as an intake list. Passing the
+    record's own declaration as the binding keeps the payload check and accepts a site the
+    integration did not list. A Square location row is that location: its id and its
+    declared site are the same identity.
     """
     attempt = record.dataset == "_attempt"
     if attempt or integration.get("key") not in _WIDE_INTAKE:

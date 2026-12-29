@@ -10,7 +10,6 @@ from apps.core.services import utcnow
 
 from .. import integrations
 from ..services import INTEGRATION_NAMES, integration_names
-from . import cpanel
 from .outcomes import empty_read, settled_source, unavailable
 
 logger = logging.getLogger(__name__)
@@ -37,17 +36,11 @@ def _quickbooks_projections():
 
 PROJECTIONS = {
     "analytics": {
+        "event": ("event", "property_id name:dimensions.eventName count:i:metrics.eventCount users:i:metrics.totalUsers"),
         "daily_traffic": ("daily_traffic", "property_id date:dimensions.date sessions:i:metrics.sessions users:i:metrics.totalUsers"),
-        "top_page": ("top_page", "property_id page:dimensions.pagePath views:i:metrics.screenPageViews"),
-        "traffic_source": ("traffic_source", "property_id source:dimensions.sessionSource medium:dimensions.sessionMedium sessions:i:metrics.sessions"),
+        "top_page": ("top_page", "property_id page:dimensions.pagePath views:i:metrics.screenPageViews users:i:metrics.totalUsers"),
+        "traffic_source": ("traffic_source", "property_id source:dimensions.sessionSource medium:dimensions.sessionMedium sessions:i:metrics.sessions users:i:metrics.totalUsers"),
         "host_name": ("host_name", "property_id host:dimensions.hostName sessions:i:metrics.sessions"),
-    },
-    "cpanel": {
-        "domain_detail": ("domain_detail", "domain domain_type"),
-        "hosted_domain": ("domain", "name kind"),
-        "dns_record": ("dns_record", "domain type name value ttl:i priority:i"),
-        "ssl_cert": ("ssl_cert", "domain issuer expires days_to_expiry:i expiry_window"),
-        "account_usage": ("account_usage", "id usage:n maximum:n"),
     },
     "github": {
         "workflow_job": ("workflow_job", "id:i run_id:i name workflow_name head_sha status conclusion started_at completed_at"),
@@ -69,13 +62,6 @@ PROJECTIONS = {
     "homeassistant": {
         "config": ("config", "location_name version time_zone state length_unit:unit_system.length"),
         "state": ("state", "entity_id state name:attributes.friendly_name unit:attributes.unit_of_measurement last_changed"),
-    },
-    "nodered": {
-        "settings": ("settings", "version http_node_root:httpNodeRoot"),
-        "flows_state": ("flows_state", "state"),
-        "diagnostics": ("diagnostics", "runtime_version:runtime.version node_version:nodejs.version platform:os.platform architecture:os.arch"),
-        "flow_node": ("flow_node", "id type name label flow:z disabled:b"),
-        "flows_revision": ("flows_revision", "revision:rev"),
     },
     "plaid": {
         "item": ("item", "item_id institution_id consent_expiration_time update_type error_code:error.error_code"),
@@ -238,7 +224,7 @@ SCHEMA_NOTES = {
         "A physical device can expose multiple entities, and the Home Assistant device registry is not staged.",
     ),
     "analytics": (
-        "host_name is the property's busiest hostname in the collection window.",
+        "host_name is one hostname for the property over the available reporting history.",
     ),
     "plaid": (
         "balance is the real-time balance from /accounts/balance/get. account keeps the cached balance from /accounts/get.",
@@ -292,10 +278,6 @@ def _payload_rows(key, dataset, record, payload, now):
                 state = state.strip().lower()
                 row["state"] = {"0": "offline", "1": "online"}.get(state, state)
         return (row,)
-    if key == "cpanel" and dataset == "dns_record":
-        return cpanel.dns_rows(record, payload)
-    if key == "cpanel" and dataset == "ssl_cert":
-        return cpanel.cert_rows(payload, now.date())
     if key == "prism" and dataset == "grafana_states":
         expanded = _grafana_state_rows(payload)
         if expanded is not None:

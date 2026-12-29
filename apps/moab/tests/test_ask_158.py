@@ -161,32 +161,6 @@ EXPOSURE_CASES = (
         "customer": ("customers", {"id": "cust-1", "given_name": "Jane"}),
         "bank_account": ("bank_accounts", {"id": "bank-1", "bank_name": "Example Bank", "creditable": True}),
     }),
-    ("cpanel", {"CPANEL_TOKEN": "test-token"}, {"CPANEL_USER": "reader", "CPANEL_HOST": "panel.example.test"},
-     {"account": ["reader@panel.example.test"]}, {
-         "/execute/DomainInfo/list_domains": {"status": 1, "data": {
-             "main_domain": "shop.test", "addon_domains": [], "sub_domains": [], "parked_domains": [],
-         }},
-         "/execute/DomainInfo/domains_data": {"status": 1, "data": [
-             {"domain": "shop.test", "domain_type": "main_domain", "documentroot": "/private/path"},
-         ]},
-         "/execute/DNS/parse_zone": {"status": 1, "data": []},
-         "/execute/SSL/list_certs": {"status": 1, "data": []},
-         "/execute/ResourceUsage/get_usages": {"status": 1, "data": []},
-     }, {
-         "domain_detail": ("domain_detail", {"domain": "shop.test", "domain_type": "main_domain"}),
-     }),
-    ("nodered", {"NODERED_USERNAME": "reader", "NODERED_PASSWORD": "test-secret"},
-     {"NODERED_URL": "https://nodered.example.test"}, {}, {
-         "/auth/token": {"access_token": "test-token"},
-         "/settings": {"version": "4.0.8"},
-         "/flows": {"rev": "1", "flows": []},
-         "/flows/state": {"state": "start"},
-         "/diagnostics": {"runtime": {"version": "4.0.8"}, "nodejs": {"version": "v22.0.0"}, "os": {"platform": "linux"}},
-     }, {
-         "settings": ("settings", {"version": "4.0.8"}),
-         "flows_state": ("flows_state", {"state": "start"}),
-         "diagnostics": ("diagnostics", {"runtime_version": "4.0.8", "node_version": "v22.0.0", "platform": "linux"}),
-     }),
 )
 
 

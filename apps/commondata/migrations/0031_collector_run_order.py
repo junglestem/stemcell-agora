@@ -4,8 +4,8 @@ from django.db import migrations
 
 # Snapshot of the poller registry with Websites moved to the front.
 ORDER = (
-    "websites", "analytics", "cpanel", "github", "godaddy", "homeassistant",
-    "nodered", "plaid", "porkbun", "prism", "proxmox", "quickbooks",
+    "websites", "analytics", "github", "godaddy", "homeassistant",
+    "plaid", "porkbun", "prism", "proxmox", "quickbooks",
     "render", "square", "unifi_home",
 )
 HEARTBEAT_VIEW = import_module("apps.commondata.migrations.0022_system_heartbeat").VIEW

@@ -185,10 +185,8 @@ class OssieEmitterTests(SimpleTestCase):
 
     def test_department_packs_map_onto_the_read_catalog(self):
         homes = {
-            "cpanel": INTEGRATIONS / "operations" / "cpanel",
             "godaddy": INTEGRATIONS / "operations" / "godaddy",
             "homeassistant": INTEGRATIONS / "operations" / "homeassistant",
-            "nodered": INTEGRATIONS / "operations" / "nodered",
             "porkbun": INTEGRATIONS / "operations" / "porkbun",
             "plaid": INTEGRATIONS / "finance" / "plaid",
             "prism": INTEGRATIONS / "operations" / "prism",
@@ -198,7 +196,6 @@ class OssieEmitterTests(SimpleTestCase):
             "square": INTEGRATIONS / "finance" / "square",
         }
         broader = {
-            ("cpanel", "dns_record"): ["DNS record"],
             ("godaddy", "domain"): ["registered domain"],
             ("godaddy", "dns_record"): ["DNS record"],
             ("porkbun", "domain"): ["registered domain"],

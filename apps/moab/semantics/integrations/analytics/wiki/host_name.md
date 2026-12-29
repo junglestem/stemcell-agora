@@ -1,9 +1,9 @@
 # host_name
 
-The single highest-session hostname returned for a property in the report window. The record key joins property ID, hostname, and row position. The `host_name` payload comes from a row in `raw/run-report.txt`.
+One hostname returned for a property across its available reporting history. The record key joins property ID, hostname, and row position. The `host_name` payload comes from a row in `raw/run-report.txt`.
 
 Preferred label: Leading website hostname
-Synonyms: top hostname, busiest host
+Synonyms: Website hostname
 Alignment: https://www.dublincore.org/specifications/dublin-core/dcmi-type-vocabulary/#Dataset
 
 ## Fields

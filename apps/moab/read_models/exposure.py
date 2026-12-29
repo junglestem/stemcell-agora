@@ -8,11 +8,15 @@ disagree. The health badge counts datasets that have stored facts against the
 registered schema. The contract keeps counting emission.
 """
 EXCLUSIONS = {
+    ("analytics", "report_page"): (
+        "Verbatim Data API response pages include nested rows, headers, and quota diagnostics. "
+        "Stable report rows are exposed through their typed entities."
+    ),
+    ("analytics", "report_metadata"): (
+        "Property-specific dimension and metric definitions drive acquisition, rather than reporting facts."
+    ),
     ("analytics", "property"): (
         "Failure marker for a property poll that did not report. There is no settled payload to project."
-    ),
-    ("cpanel", "dns_zone"): (
-        "Failure marker when a zone cannot be parsed. Settled zone lines are staged as dns_record."
     ),
     ("prism", "influx_readings"): (
         "Influx path cut by owner ruling. The window record is not a composer binding."

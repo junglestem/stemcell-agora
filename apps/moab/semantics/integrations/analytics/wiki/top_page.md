@@ -1,6 +1,6 @@
 # top_page
 
-One page path for a property, among the top 20 by page views in the report window. The record key joins property ID, page path, and row position. The `top_page` payload comes from a row in `raw/run-report.txt`.
+One page path for a property, across the available reporting history. The record key joins property ID, page path, and row position. The `top_page` payload comes from a Data API report row.
 
 Preferred label: Top page traffic
 Synonyms: popular pages, most viewed pages
@@ -35,3 +35,9 @@ The integer `metrics.screenPageViews` for this page path.
 
 Preferred label: page view count
 Synonyms: page views, screen page views
+
+### users
+
+The integer `metrics.totalUsers` for this page path.
+
+Preferred label: Total users

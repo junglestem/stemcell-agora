@@ -177,18 +177,18 @@ class ShellBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
         call_command("seed_collector_config", org_node_id=world.acme_root.pk, verbosity=0)
         with connections[settings.AGORA_DB_ALIAS].cursor() as cursor:
             cursor.execute(
-                "UPDATE collector_integration SET enabled = true WHERE integration_key IN ('cpanel', 'github', 'godaddy')",
+                "UPDATE collector_integration SET enabled = true WHERE integration_key IN ('homeassistant', 'github', 'godaddy')",
             )
         self.enterContext(patch("apps.moab.entry.INTEGRATION_NAMES", {
-            "cpanel": "cPanel", "github": "GitHub", "godaddy": "GoDaddy",
+            "homeassistant": "Automation", "github": "GitHub", "godaddy": "GoDaddy",
         }))
         self.enterContext(patch("apps.moab.entry.integrations.available", return_value=[
-            {"key": key, "description": "Test integration"} for key in ("cpanel", "github", "godaddy")
+            {"key": key, "description": "Test integration"} for key in ("homeassistant", "github", "godaddy")
         ]))
         self.client.force_login(world.olive)
         session = self.client.cookies[settings.SESSION_COOKIE_NAME]
         url = f"{self.live_server_url}/monitor/analytics/"
-        latest = ["ABOS", "GoDaddy", "cPanel", "GitHub"]
+        latest = ["ABOS", "GoDaddy", "Automation", "GitHub"]
 
         def rendered_keys(html):
             grid = re.search(r'id="selector-integrations"[^>]*>(.*?)</div>', html, re.S)
@@ -212,7 +212,7 @@ class ShellBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
                 page.goto(url)
                 apps = page.locator("#selector-integrations")
                 labels = apps.locator(".src-label")
-                expect(labels).to_have_text(["ABOS", "cPanel", "GitHub", "GoDaddy"])
+                expect(labels).to_have_text(["ABOS", "Automation", "GitHub", "GoDaddy"])
                 page.locator("#open-scope").click()
                 apps.get_by_role("button", name="GoDaddy").press("Alt+ArrowLeft")
                 waited = 0
@@ -220,7 +220,7 @@ class ShellBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
                     page.wait_for_timeout(50)
                     waited += 50
                 self.assertEqual(len(pending), 1)
-                expect(labels).to_have_text(["ABOS", "cPanel", "GoDaddy", "GitHub"])
+                expect(labels).to_have_text(["ABOS", "Automation", "GoDaddy", "GitHub"])
                 apps.get_by_role("button", name="GoDaddy").press("Alt+ArrowLeft")
                 page.wait_for_timeout(200)
                 expect(labels).to_have_text(latest)
@@ -234,8 +234,8 @@ class ShellBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
                 self.assertEqual(len(pending), 2)
                 earlier = json.loads(pending[0].request.post_data)
                 later = json.loads(pending[1].request.post_data)
-                self.assertEqual(earlier["values"]["apps_order"], ["cpanel", "godaddy", "github"])
-                self.assertEqual(later["values"]["apps_order"], ["godaddy", "cpanel", "github"])
+                self.assertEqual(earlier["values"]["apps_order"], ["homeassistant", "godaddy", "github"])
+                self.assertEqual(later["values"]["apps_order"], ["godaddy", "homeassistant", "github"])
                 self.assertGreater(later["seq"], earlier["seq"])
                 # The latest save is still held. Analytics rendered now is the previous order, and
                 # the browser must still be on the page that made the change.
@@ -243,7 +243,7 @@ class ShellBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
                 self.assertEqual(page.evaluate("() => window.__appsDocument || 0"), 1)
                 held = page.request.get(url)
                 self.assertEqual(held.status, 200)
-                self.assertEqual(rendered_keys(held.text()), ["cpanel", "github", "godaddy"])
+                self.assertEqual(rendered_keys(held.text()), ["homeassistant", "github", "godaddy"])
                 self.assertEqual(page.evaluate("() => window.__appsDocument || 0"), 1)
                 newer = pending[1].fetch()
                 older = pending[0].fetch()
@@ -262,7 +262,7 @@ class ShellBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
             finally:
                 browser.close()
         stored = UserPreference.objects.get(user_sub=str(world.olive.pk)).values
-        self.assertEqual(stored["apps_order"], ["godaddy", "cpanel", "github"])
+        self.assertEqual(stored["apps_order"], ["godaddy", "homeassistant", "github"])
         self.assertGreater(stored["apps_order_seq"], earlier["seq"])
 
     def test_navigation_waits_for_the_selection_after_the_apps_order_is_saved(self):

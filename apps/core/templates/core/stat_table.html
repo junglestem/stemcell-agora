@@ -5,20 +5,7 @@
     {% if table.view_all_url %}<a class="shell-ghost" href="{{ table.view_all_url }}">{{ table.view_all_label|default:"View All" }}</a>{% endif %}
   </header>
   {% endif %}
-  <div class="stat-strip">
-    {% if table.ranges %}
-    <form class="stat-range" method="get">
-      {% for field in table.preserve %}<input type="hidden" name="{{ field.name }}" value="{{ field.value }}">{% endfor %}
-      <label class="sr-only" for="{{ table.range_id|default:'stat-range' }}">Dates</label>
-      <select id="{{ table.range_id|default:'stat-range' }}" name="range" aria-label="Dates" onchange="this.form.requestSubmit()">
-        {% for item in table.ranges %}
-        <option value="{{ item.value }}"{% if item.value == table.range_value %} selected{% endif %}>{{ item.label }}</option>
-        {% endfor %}
-      </select>
-    </form>
-    {% endif %}
-    {% include "core/_stat_values.html" %}
-  </div>
+  {% include "core/stat_strip.html" %}
   {% if table.refresh_url %}<div hx-get="{{ table.refresh_url }}" hx-trigger="every 30s [!this.contains(document.activeElement)], abos:refocus" hx-swap="innerHTML">{% endif %}
   {% include "core/_stat_results.html" %}
   {% if table.refresh_url %}</div>{% endif %}

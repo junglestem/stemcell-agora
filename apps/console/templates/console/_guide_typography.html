@@ -1,0 +1,24 @@
+<section id="typography" aria-labelledby="typography-heading">
+  <h2 id="typography-heading">Typography</h2>
+  <p>Use the active UI face for product text. Use the system and console stacks where the interface calls for them.</p>
+  <ul>
+    {% for family, label in type_families %}
+      <li style="font-family:var(--font-{{ family }})">{{ label }}</li>
+    {% endfor %}
+  </ul>
+  <h3>Size and line height</h3>
+  <p>Use the paired line-height token with each size.</p>
+  {% for size in type_sizes %}
+    <div style="font-size:var(--type-{{ size }});line-height:var(--leading-{{ size }})">Type {{ size }}</div>
+  {% endfor %}
+  <h3>Weight and color</h3>
+  <p>Use normal weight for reading, stronger weights for hierarchy, and semantic ink for state.</p>
+  <p>Body text, <strong>bold emphasis</strong>, and <code>console text</code>.</p>
+  <h3>Subheading</h3>
+  {% include "core/callout.html" with headline="Notice headline" only %}
+  <ul>
+    {% for ink, label in type_inks %}
+      <li style="color:var(--{{ ink }})">{{ label }}</li>
+    {% endfor %}
+  </ul>
+</section>

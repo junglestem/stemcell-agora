@@ -37,9 +37,7 @@
         <input type="checkbox" name="snapshot_daily"{% if snapshot_schedule.daily %} checked{% endif %}> Daily
       </label>
       {% for day, label, checked in snapshot_schedule.days %}
-      <label class="shell-checkbox">
-        <input type="checkbox" name="snapshot_days" value="{{ day }}"{% if checked %} checked{% endif %}{% if snapshot_schedule.daily %} disabled{% endif %}> {{ label }}
-      </label>
+      {% include "core/checkbox.html" with name="snapshot_days" value=day checked=checked disabled=snapshot_schedule.daily label=label only %}
       {% endfor %}
       <label class="row">Time ({{ snapshot_schedule.zone }})
         <input type="time" name="snapshot_time" required value="{{ snapshot_schedule.time }}">
@@ -52,14 +50,5 @@
 <div id="partner-integration-cards">
   {% include "console/partner_integration_cards.html" %}
 </div>
-<dialog class="shell-detail" id="shell-detail" aria-label="Partner integration details"
-        data-detail-section="partner-integration-detail" data-detail-list="partner-integration-cards"
-        data-detail-refresh="{% url 'console:partner_integrations_refresh' %}">
-  <header>
-    <form method="dialog">
-      <button type="submit" class="shell-dismiss" data-shell-back aria-label="Back to integrations" title="Back to integrations">{% include "core/icon.html" with icon="back" only %}</button>
-    </form>
-  </header>
-  <div class="shell-detail-content"></div>
-</dialog>
+{% include "console/_partner_sidecar.html" only %}
 {% endblock %}

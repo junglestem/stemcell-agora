@@ -6,12 +6,12 @@
       An invalid sign-in gets one fixed sentence that never says which field failed. Nothing else is on the screen: no sign-up, no theme switch,
       and no link to break-glass. This page also answers an app's request for a fresh sign-in (`reauth`)
       {% endcomment %}
-      <form method="post" class="login"{% if reauth %} action="?reauth=1"{% endif %}>
+      <form method="post" class="login"{% if reauth %} action="?reauth=1"{% endif %}{% if reference_preview %} inert{% endif %}>
         {% csrf_token %}
         <input type="hidden" name="next" value="{{ next }}">
         {% if reauth %}<p class="login-note">Confirm it is you. The app you are signing in to asked for a fresh sign-in.</p>{% endif %}
         {% if error %}<p class="login-error" role="alert">{{ error }}</p>{% endif %}
-        <input name="email" type="email" placeholder="email" aria-label="Email" autocomplete="username" value="{{ form.email.value|default:'' }}" required autofocus>
+        <input name="email" type="email" placeholder="email" aria-label="Email" autocomplete="username" value="{{ form.email.value|default:'' }}" required{% if not reference_preview %} autofocus{% endif %}>
         <input name="password" type="password" placeholder="password" aria-label="Password" autocomplete="current-password" required>
         <button type="submit" class="primary">Sign in</button>
       </form>

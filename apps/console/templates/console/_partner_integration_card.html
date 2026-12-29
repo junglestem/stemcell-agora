@@ -6,7 +6,7 @@
     <header class="list-heading">
       <h2>
         {% if row.enabled %}
-        <span class="collector-run-handle" draggable="true" @dragstart="start" @dragend="clear" title="Drag to reorder" aria-label="Drag to reorder {{ row.name }}">⠿</span>
+        {% include "console/_collector_run_handle.html" with name=row.name only %}
         {% endif %}
         <a href="{% url 'console:partner_integration_detail' row.key %}" id="edit-{{ row.key }}" data-shell-detail>
           <img src="{% static row.mark.icon %}" alt="" width="24" height="24"{% if row.mark.on_dark %} class="on-dark"{% endif %}>

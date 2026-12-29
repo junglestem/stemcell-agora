@@ -4,7 +4,7 @@
   <p class="empty-state-body">{{ body }}</p>
   {% if action_url and action_label %}
     {% if action == "link" %}
-    <a class="empty-state-link" href="{{ action_url }}">{{ action_label }}</a>
+    {% include "core/quiet_link.html" with action_url=action_url action_label=action_label only %}
     {% else %}
     <a class="primary" href="{{ action_url }}">{{ action_label }}</a>
     {% endif %}

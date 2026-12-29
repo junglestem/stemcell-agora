@@ -12,7 +12,7 @@
       <option value="{{ item.id }}"{% if item.id == editor_data.draft.key %} selected{% endif %}>{{ item.title }} · v{{ item.version }}</option>
     {% endfor %}
   </select></abos-dropdown>
-  <button type="submit" class="shell-ghost">Open</button>
+  {% include "core/ghost_submit.html" with label="Open" only %}
 </form>
 {% if editor_data.draft and not editor_data.draft.tree %}
   {% include "core/callout.html" with tone="neutral" headline="Build a dashboard layout for this version" body="This template uses a layout outside the dashboard catalog. Saving adds a version with the layout you build here." only %}

@@ -14,10 +14,12 @@ from apps.access import services as access
 from apps.commondata.capture_health import (
     CAPTURE_HEALTH_NOTE,
     capture_totals,
+    collector_api_badge as collector_api_badge,
     list_capture_health,
     note_staged_read,
     staged_dataset_names,
 )
+from apps.commondata.collector.heartbeat import beat_badge as beat_badge
 from apps.commondata.collector.heartbeat import effective_cadence, read_beat
 from apps.commondata.collector.vault import VaultError
 from apps.commondata.collector.website_sites import rows_from_document

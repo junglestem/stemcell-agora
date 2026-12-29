@@ -1,0 +1,61 @@
+from unittest.mock import patch
+
+from django.test import TestCase
+from django.urls import reverse
+
+from config.testkit import World, member
+
+
+class StyleGuideTests(TestCase):
+    @classmethod
+    def setUpTestData(cls):
+        world = World()
+        cls.owner = world.olive
+        cls.admin = member(
+            world.olive, world.acme, "admin@acme.example",
+            (world.acme_root, "agora.tenant_admin"),
+        )
+
+    def test_guide_requires_the_tenant_owner(self):
+        url = reverse("style_guide")
+        self.assertEqual(self.client.get(url).status_code, 302)
+
+        self.client.force_login(self.admin)
+        self.assertEqual(self.client.get(url).status_code, 404)
+        self.assertNotContains(self.client.get(reverse("console:home")), url)
+
+        self.client.force_login(self.owner)
+        self.assertContains(self.client.get(reverse("console:home")), url)
+        response = self.client.get(url)
+        for tone in ("info", "positive", "warning", "negative", "neutral", "prominent"):
+            self.assertContains(response, f"callout--{tone}")
+        self.assertContains(response, "Analytics uses a separate component library")
+        self.assertContains(response, "API | Connected")
+        self.assertContains(response, "API | Broken")
+        self.assertContains(response, "Example API interruption")
+        self.assertContains(response, "Email is read-only in this example.")
+        for state, checked in (("on", "true"), ("off", "false")):
+            switch_id = f"example-switch-{state}"
+            self.assertContains(response, f'<span id="{switch_id}-label">Enabled</span>', html=True)
+            self.assertContains(response, f'aria-labelledby="{switch_id}-label" aria-checked="{checked}"')
+        self.assertContains(self.client.get(url, {"page": "2"}), "Example API recovery")
+        self.assertEqual(self.client.post(url).status_code, 405)
+
+    def test_client_deployments_do_not_mount_the_guide(self):
+        url = reverse("style_guide")
+        self.client.force_login(self.owner)
+        with self.settings(ROOT_URLCONF="config.client_urls"):
+            self.assertEqual(self.client.get(url).status_code, 404)
+            self.assertNotContains(self.client.get(reverse("console:home")), url)
+
+    def test_guides_pin_the_stock_palette_even_for_a_branded_tenant(self):
+        self.client.force_login(self.owner)
+        url = reverse("style_guide")
+        with patch("apps.console.context_processors.core.resolve_tenant_theme", return_value="signal"):
+            self.assertContains(self.client.get(reverse("console:home")), 'data-palette="signal"')
+            for query in ({}, {"example": "sign-in"}):
+                response = self.client.get(url, query)
+                self.assertContains(response, 'data-palette="standard"')
+                self.assertNotContains(response, 'data-theme-lock="default"')
+                if query:
+                    self.assertContains(response, 'class="login" inert')

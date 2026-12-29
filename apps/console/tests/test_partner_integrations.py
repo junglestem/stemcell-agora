@@ -1264,8 +1264,9 @@ class CadencePreviewBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
                 page.context.add_cookies([{
                     "name": session.key, "value": session.value, "url": self.live_server_url,
                 }])
-                page.goto(self.live_server_url + detail)
-                cadence = page.locator('input[name="cadence_seconds"]')
+                page.goto(self.live_server_url + listing)
+                page.locator("#edit-websites").click()
+                cadence = page.locator('dialog.shell-detail input[name="cadence_seconds"]')
                 expect(cadence).to_have_value("")
                 with page.expect_response(
                     lambda response: response.request.method == "POST" and response.url.endswith(detail),
@@ -1277,7 +1278,7 @@ class CadencePreviewBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
                 page.goto(self.live_server_url + listing)
                 expect(page.locator("#websites .lv-badge-value .lv-badge-copy")).to_have_text("600s (manual)")
                 page.goto(self.live_server_url + detail)
-                expect(cadence).to_have_value("600")
+                expect(page.locator('input[name="cadence_seconds"]')).to_have_value("600")
                 expect(page.locator("[data-cadence-note]")).to_contain_text("This cadence is manual (600 seconds).")
             finally:
                 browser.close()

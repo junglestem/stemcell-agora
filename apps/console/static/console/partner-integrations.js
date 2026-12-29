@@ -8,7 +8,11 @@ function maskCredential(form) {
     reveal.setAttribute("aria-pressed", "false");
 }
 
+const boundCredentials = new WeakSet();
+
 function bindCredential(form) {
+    if (boundCredentials.has(form)) return;
+    boundCredentials.add(form);
     const field = form.querySelector('input[readonly]');
     const reveal = form.querySelector("[data-show]");
     const copy = form.querySelector("[data-copy]");
@@ -90,6 +94,9 @@ document.querySelectorAll("#partner-integration-detail").forEach(bindCadencePrev
 document.addEventListener("shell-detail:mounted", event => {
     event.target.querySelectorAll("[data-reveal]").forEach(bindCredential);
     bindCadencePreview(event.target);
+});
+document.addEventListener("htmx:load", event => {
+    event.detail.elt.querySelectorAll("[data-reveal]").forEach(bindCredential);
 });
 window.addEventListener("pagehide", () => {
     document.querySelectorAll("[data-reveal]").forEach(maskCredential);

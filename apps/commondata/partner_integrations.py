@@ -193,7 +193,7 @@ def change_partner(*, actor, node, key, action, data):
     credentials, fields, domain = CATALOG[key]
     alias = settings.AGORA_DB_ALIAS
     with transaction.atomic(using=alias), connections[alias].cursor() as cursor:
-        if action == "save":
+        if action in {"save", "set_department"}:
             department = data.get("department")
             try:
                 access.lock_department(node.tenant, department)
@@ -224,6 +224,14 @@ def change_partner(*, actor, node, key, action, data):
         current, scope = _document(current), _document(scope)
         if action in {"add_site", "remove_site", "restore_site"}:
             return _store_sites(cursor, key, action, data, current)
+        if action == "set_department":
+            if not enabled:
+                raise PartnerError("Enable the integration before changing its department.")
+            cursor.execute("""
+                UPDATE public.collector_integration SET department_tenant_id = %s, department_code = %s
+                WHERE integration_key = %s
+            """, (node.tenant_id, department, key))
+            return
         if action == "disable":
             cursor.execute("UPDATE public.collector_integration SET enabled = false WHERE integration_key = %s", (key,))
             return
@@ -271,7 +279,7 @@ def change_partner(*, actor, node, key, action, data):
         stored = vault.stored_credentials(cursor, key, names)
         if action == "reveal" and name in stored:
             return vault.decrypt(os.environ, stored[name])
-        if action == "rotate" and name in stored:
+        if action == "rotate" and (name in stored or (enabled and name in names)):
             value = vault.environment_value(name, data)
             if not value:
                 raise PartnerError("Enter the replacement credential.")

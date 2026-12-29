@@ -552,7 +552,7 @@ class CaptureHealthBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
             unifi.get_by_role("link", name="UniFi").click()
             expect(sidecar).to_be_visible()
             expect(sidecar.locator('[name="UNIFI_HOME_API_KEY"]')).to_be_visible()
-            expect(sidecar.get_by_role("button", name="Save")).to_be_visible()
+            expect(sidecar.get_by_role("switch", name="Enabled")).to_be_visible()
             expect(page).to_have_url(url)
             back.click()
             expect(sidecar).to_be_hidden()
@@ -575,7 +575,7 @@ class CaptureHealthBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
             websites.get_by_role("link").click()
             expect(department).to_have_value("")
             choose_department("Operations")
-            sidecar.get_by_role("button", name="Save").click()
+            sidecar.get_by_role("switch", name="Enabled").click()
             expect(sidecar).to_be_hidden()
             expect(toggle).to_have_attribute("aria-checked", "true")
             expect(page.locator("[data-run-card]").last).to_have_id("websites")
@@ -615,7 +615,6 @@ class CaptureHealthBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
                 "name": session.key, "value": session.value, "url": self.live_server_url,
             }])
             url = self.live_server_url + reverse("console:partner_integrations")
-            refresh_url = self.live_server_url + reverse("console:partner_integrations_refresh")
             page.goto(url)
             page.evaluate("""() => {
               const orig = window.fetch.bind(window);
@@ -640,15 +639,19 @@ class CaptureHealthBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
                 opened = sidecar.locator("details").filter(has_text="Rotate")
                 opened.locator("summary").click()
                 opened.locator('input[name="GITHUB_TOKEN"]').fill(value)
-                opened.get_by_role("button", name="Save").click()
+                opened.locator("form").evaluate("""form => {
+                    form.removeAttribute("hx-post");
+                    htmx.process(form);
+                    form.requestSubmit();
+                }""")
                 page.wait_for_function("() => window.__releaseMutations.length > 0")
 
-            def release():
-                with page.expect_response(lambda response: (
-                    response.request.method == "GET" and response.request.headers.get("hx-request") == "true"
-                    and response.url.split("?")[0] == refresh_url
-                )):
-                    page.evaluate("() => window.__releaseMutations.splice(0).forEach(resume => resume())")
+            def release(key="github"):
+                page.evaluate("""key => {
+                    window.__beforeMutation = document.getElementById(key);
+                    window.__releaseMutations.splice(0).forEach(resume => resume());
+                }""", key)
+                page.wait_for_function("key => window.__beforeMutation !== document.getElementById(key)", arg=key)
 
             open_card("github")
             rotate("fixture-replacement")
@@ -671,13 +674,13 @@ class CaptureHealthBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
 
             sidecar.locator('abos-dropdown:has(select[name="department"])').get_by_role("combobox").click()
             sidecar.get_by_role("option", name="Operations", exact=True).click()
-            sidecar.get_by_role("button", name="Save").click()
+            sidecar.get_by_role("switch", name="Enabled").click()
             page.wait_for_function("() => window.__releaseMutations.length > 0")
             back.click()
             expect(sidecar).to_be_hidden()
             open_card("github")
             expect(sidecar.locator("h2")).to_have_text("GitHub")
-            release()
+            release("websites")
             expect(sidecar).to_be_visible()
             expect(sidecar.locator("h2")).to_have_text("GitHub")
             expect(page.locator("#websites").get_by_role("switch", name="Enabled")).to_have_attribute(
@@ -719,7 +722,6 @@ class CaptureHealthBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
                 "name": session.key, "value": session.value, "url": self.live_server_url,
             }])
             url = self.live_server_url + reverse("console:partner_integrations")
-            refresh_url = self.live_server_url + reverse("console:partner_integrations_refresh")
             page.goto(url)
             page.evaluate("""() => {
               const orig = window.fetch.bind(window);
@@ -753,7 +755,11 @@ class CaptureHealthBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
                 opened = sidecar.locator("details").filter(has_text="Rotate")
                 opened.locator("summary").click()
                 opened.locator('input[name="GITHUB_TOKEN"]').fill(value)
-                opened.get_by_role("button", name="Save").click()
+                opened.locator("form").evaluate("""form => {
+                    form.removeAttribute("hx-post");
+                    htmx.process(form);
+                    form.requestSubmit();
+                }""")
                 page.wait_for_function("() => window.__releaseMutations.length > 0")
 
             def arm_gap_release():
@@ -785,11 +791,9 @@ class CaptureHealthBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
             open_card()
             rotate("fixture-gap")
             arm_gap_release()
-            with page.expect_response(lambda response: (
-                response.request.method == "GET" and response.request.headers.get("hx-request") == "true"
-                and response.url.split("?")[0] == refresh_url
-            )):
-                back.click()
+            page.evaluate("window.__beforeMutation = document.getElementById('github')")
+            back.click()
+            page.wait_for_function("window.__beforeMutation !== document.getElementById('github')")
             assert_gap_stayed_closed()
             expect(page).to_have_url(url)
 

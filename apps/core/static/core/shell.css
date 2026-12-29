@@ -147,34 +147,22 @@
   border-color: var(--text);
   outline: none;
 }
-/* Signal, Elevation, and Kind keep their own shapes. Resting input borders go; height follows their padding. */
-:is(
-  :root[data-palette="signal"],
-  :root[data-palette="elevation"],
-  :root[data-palette="kind"]
-) .app-signed-in :is(.page, .shell-detail, .shell-search) :is(
-  input:not([type]), input[type="text"], input[type="search"], input[type="email"],
-  input[type="password"], input[type="number"], input[type="time"], select, textarea
-):not(:where(
-  .moab-b-select, .moab-control select, .moab-control input[type="text"],
-  .src-edit, .interp-fix input, .ask input, .feedback-form textarea
-)) {
-  border-width: 0;
-  min-height: 0;
+.app-signed-in :is(.page, .shell-detail, .shell-search) :is(input, textarea).code-value {
+  font-family: ui-monospace, monospace;
 }
 .app-signed-in :is(.page, .shell-detail, .shell-search) :is(
   button:where(.primary, :not([class])),
-  .logo-file-control
+  .shell-ghost, .list-add, .logo-file-control, .abos-dropdown-trigger
 ) {
-  min-height: 32px;
-  padding: var(--pad-compact-y) var(--pad-compact-x);
+  min-height: 40px;
+  padding: var(--pad-button-y) var(--pad-button-x);
+  border-radius: var(--radius-button);
   font-size: var(--type-14);
   line-height: var(--leading-14);
   font-weight: 600;
 }
 .app-signed-in :is(.page, .shell-detail, .shell-search) button:where(:not([class])),
 .app-signed-in :is(.page, .shell-detail, .shell-search) .logo-file-control {
-  border-radius: var(--radius-button);
   background: var(--panel);
   border-color: var(--field-line);
   box-shadow: var(--button-shadow);
@@ -186,10 +174,6 @@
 .app-signed-in :is(.page, .shell-detail, .shell-search) button:where(.primary, .shell-ghost, :not([class])):disabled {
   opacity: .55;
   cursor: not-allowed;
-}
-.app-signed-in :is(.page, .shell-detail) button.primary {
-  min-height: 40px;
-  padding: var(--pad-button-y) var(--pad-button-x);
 }
 .app-signed-in button.primary:focus-visible { box-shadow: 0 0 0 4px var(--sel-bg); }
 .app-signed-in .shell-detail button.destructive {
@@ -265,7 +249,6 @@
   min-width: 0;
 }
 .partner-detail > .stack { width: 100%; }
-.partner-detail > button { align-self: flex-start; }
 .watched-sites { min-width: 0; }
 #shell-detail [data-sites-page] { display: none; }
 [data-sites-sidecar]:not(#shell-detail *) { display: none; }
@@ -699,7 +682,7 @@ details[open] > summary > .shell-chevron svg { transform: rotate(180deg); }
 @media (prefers-reduced-motion: reduce) { .shell-detail { transition: none; } }
 #appearance-settings { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; }
 
-/* One dropdown. The stock pair rests on Plaid's 2px ink stroke. Signal, Elevation, and Kind have no resting border. */
+/* Shared dropdown, including its native select fallback. */
 .app-signed-in abos-dropdown {
   display: inline-flex;
   position: relative;
@@ -724,23 +707,17 @@ details[open] > summary > .shell-chevron svg { transform: rotate(180deg); }
   justify-content: space-between;
   gap: 12px;
   width: 100%;
-  min-height: 48px;
   margin: 0;
-  padding: 8px 14px;
-  border: 2px solid var(--text);
-  border-radius: var(--radius-card);
+  border: 1px solid var(--field-line);
   background: var(--elevation-0, var(--bubble));
   color: var(--muted);
   box-shadow: none;
-  font: inherit;
-  font-size: var(--type-14);
-  line-height: var(--leading-14);
   text-align: start;
   cursor: pointer;
 }
 .app-signed-in .abos-dropdown-trigger:hover,
 .app-signed-in .abos-dropdown-trigger:disabled {
-  border-color: var(--text);
+  border-color: var(--field-line);
   background: var(--elevation-0, var(--bubble));
   color: var(--muted);
 }
@@ -748,59 +725,6 @@ details[open] > summary > .shell-chevron svg { transform: rotate(180deg); }
   border-color: var(--text);
   outline: 2px solid var(--text);
   outline-offset: 2px;
-}
-:is(
-  :root[data-palette="signal"],
-  :root[data-palette="elevation"],
-  :root[data-palette="kind"]
-) .app-signed-in .abos-dropdown-trigger {
-  min-height: 0;
-  padding: var(--pad-field-y) var(--pad-field-x);
-  border-width: 0;
-}
-:is(
-  :root[data-palette="signal"],
-  :root[data-palette="elevation"],
-  :root[data-palette="kind"]
-) .app-signed-in .abos-dropdown-trigger:hover {
-  border-width: 0;
-}
-:is(
-  :root[data-palette="signal"],
-  :root[data-palette="elevation"],
-  :root[data-palette="kind"]
-) .app-signed-in .abos-dropdown-trigger:focus-visible {
-  border-width: 0;
-  outline: 1px solid var(--focus-ring);
-  outline-offset: 0;
-}
-:is(
-  :root[data-palette="signal"],
-  :root[data-palette="elevation"],
-  :root[data-palette="kind"]
-) .app-signed-in .stat-range .abos-dropdown-trigger {
-  min-height: 32px;
-  padding: 4px 10px;
-  border: 1px solid transparent;
-  border-radius: var(--radius-button);
-  background: transparent;
-  color: var(--text);
-  font-weight: 600;
-}
-:is(
-  :root[data-palette="signal"],
-  :root[data-palette="elevation"],
-  :root[data-palette="kind"]
-) .app-signed-in .stat-range .abos-dropdown-trigger:hover,
-:is(
-  :root[data-palette="signal"],
-  :root[data-palette="elevation"],
-  :root[data-palette="kind"]
-) .app-signed-in .stat-range .abos-dropdown-trigger:focus-visible {
-  border-color: transparent;
-  outline: none;
-  background: var(--bubble);
-  color: var(--text);
 }
 .app-signed-in .abos-dropdown-trigger:disabled { opacity: .55; cursor: not-allowed; }
 .app-signed-in .abos-dropdown-value {
@@ -960,12 +884,14 @@ details[open] > summary > .shell-chevron svg { transform: rotate(180deg); }
 /* List card and optional controls. Tables scroll independently of the toolbar and footer. */
 .list-card {
   min-width: 0;
+  padding: var(--pad-card-y) var(--pad-card-x);
   margin-block: 12px;
   border: 1px solid var(--line);
   border-radius: var(--radius-card);
   background: var(--panel);
   box-shadow: var(--shadow-card);
 }
+.list-card > :is(h2, h3):first-child { margin-block-start: 0; }
 .list-table { overflow-x: auto; border-radius: inherit; }
 .list-table th { background: var(--elevation-0, var(--bubble)); }
 .list-table :is(th, td) { padding: var(--pad-cell-y) var(--pad-cell-x); vertical-align: middle; }
@@ -986,16 +912,10 @@ details[open] > summary > .shell-chevron svg { transform: rotate(180deg); }
 .page .list-add {
   display: inline-flex;
   align-items: center;
-  min-height: 40px;
-  padding: var(--pad-button-y) var(--pad-button-x);
   border: 1px solid var(--accent-fill);
-  border-radius: var(--primary-button-radius);
   background: var(--accent-fill);
   color: var(--on-accent);
   cursor: pointer;
-  font-size: var(--type-14);
-  line-height: var(--leading-14);
-  font-weight: 600;
   text-decoration: none;
 }
 .page :is(a, button, summary).list-add:hover { background: var(--accent-fill-hover); color: var(--on-accent); }
@@ -1062,13 +982,9 @@ details.list-create > summary::-webkit-details-marker { display: none; }
 
 /* Secondary shell actions use the ghost surface. */
 .shell-ghost {
-  min-height: 40px;
-  padding: var(--pad-button-y) var(--pad-button-x);
   border: 1px solid transparent;
-  border-radius: var(--radius-button);
   color: var(--text);
   background: transparent;
-  font-weight: 600;
 }
 .shell-ghost:hover:not(:disabled) { background: var(--bubble); border-color: transparent; }
 .shell-ghost:focus-visible { outline: 1px solid var(--focus-ring); }
@@ -1213,7 +1129,7 @@ details.list-create > summary::-webkit-details-marker { display: none; }
   background: transparent;
   font-weight: 600;
 }
-.app-signed-in .stat-range .abos-dropdown-trigger {
+.app-signed-in .page .stat-range .abos-dropdown-trigger {
   width: auto;
   min-height: 32px;
   padding: 4px 10px;
@@ -1378,7 +1294,6 @@ details.list-create > summary::-webkit-details-marker { display: none; }
 :root[data-palette="kind"] .ctx-tile[data-cat="doc"] { --ctx-fill: color-mix(in srgb, var(--s2) 16%, var(--panel)); --ctx-ink: var(--s2); }
 
 /* Capture health. Tokens only, so light and dark stay on the shell surfaces. */
-.capture-card { padding: 16px; }
 .capture-card h2 { margin: 0; font-size: var(--type-18); line-height: var(--leading-18); }
 .capture-card > .list-heading { margin: 0; flex-wrap: nowrap; }
 .capture-card > .list-heading h2 { min-width: 0; }

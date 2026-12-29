@@ -429,7 +429,6 @@ class ComposerModelBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
                     option = sidecar.locator('select[name="model"] option[value="openai/gpt-test"]')
                     expect(option).to_have_text(NEW_LABEL)
                     choose(page, sidecar.locator('abos-dropdown:has(select[name="model"]) .abos-dropdown-trigger'), NEW_LABEL)
-                    sidecar.get_by_role("button", name="Set model").click()
                     expect(sidecar.locator(f'[aria-label="API | — | {NEW_LABEL}"]')).to_be_visible()
                     self.assertEqual(paint(page, "#shell-detail .lv-badge-model", "title")[0], light)
                     page.evaluate("() => window.AgoraTheme.set('dark')")

@@ -1,0 +1,10 @@
+{% load core_tags %}
+{% if save_fragment %}{% include save_fragment %}{% endif %}
+{% if saved_card %}
+  {% include "console/_partner_integration_card.html" with row=saved_card swap_card=True next_card_key=next_card_key %}
+{% endif %}
+{% if close_sidecar %}
+  <template data-close-shell-detail></template>
+  {% take_removal_undo as undo_action %}
+  {% include "core/undo_toast.html" %}
+{% endif %}

@@ -505,6 +505,45 @@ class PartnerIntegrationTests(TestCase):
             dict.fromkeys(keys, "601s (manual)"),
         )
 
+    def test_sidecar_mutations_return_only_the_affected_card(self):
+        self._seed()
+        options = {"HTTP_X_SHELL_DETAIL": "true"}
+        cases = [
+            ("github", {"action": "save", "department": "operations", "GITHUB_TOKEN": "fixture"}, False),
+            ("github", {"action": "set_cadence", "cadence_seconds": "650"}, True),
+            ("github", {"action": "set_request_budget", "request_budget": "12"}, True),
+            ("github", {"action": "set_failure_backoff", "failure_backoff": "false"}, True),
+            ("github", {"action": "auto_tune"}, True),
+            ("github", {"action": "set_model", "model": "meta/muse-wonder"}, False),
+            ("github", {"action": "rotate", "credential_name": "GITHUB_TOKEN", "GITHUB_TOKEN": "replacement"}, False),
+            ("github", {"action": "disable"}, False),
+            ("websites", {"action": "add_site", "name": "Example Shop",
+                          "host": "example-shop.test", "url": "https://example-shop.test/"}, False),
+            ("websites", {"action": "remove_site", "slug": "example-shop-test",
+                          "return_to": "integration_list"}, False),
+        ]
+        for key, data, htmx in cases:
+            with self.subTest(action=data["action"]):
+                saved = self.client.post(self.detail(key), data, HTTP_HX_REQUEST=str(htmx).lower(), **options)
+                self.assertContains(saved, f'id="{key}" hx-swap-oob="outerHTML" data-detail-saved-row=')
+                self.assertNotContains(saved, 'id="partner-integration-cards"')
+                self.assertEqual(saved.content.count(b'partner-integration-card"'), 1)
+                if data["action"] == "set_cadence":
+                    self.assertContains(saved, "650s (manual)")
+                elif data["action"] == "set_request_budget":
+                    self.assertContains(saved, 'value="12"')
+                elif data["action"] in {"save", "disable"}:
+                    self.assertContains(saved, f'aria-checked="{str(data["action"] == "save").lower()}"')
+
+        undo = self.client.session["watched_site_undo"]["token"]
+        restored = self.client.post(self.detail("websites"), {"action": "restore_site", "undo": undo}, **options)
+        self.assertContains(restored, 'id="websites" hx-swap-oob="outerHTML"')
+        rejected = self.client.post(self.detail("github"), {
+            "action": "set_request_budget", "request_budget": "0",
+        }, HTTP_HX_REQUEST="true", **options)
+        self.assertNotContains(rejected, 'id="github" hx-swap-oob=', status_code=400)
+        self.assertContains(self.client.get(self.url), 'hx-trigger="every 300s')
+
     def test_request_budget_and_failure_backoff_apply_on_change(self):
         rows, _departments = shared.partner_catalog(
             actor=self.world.olive, node=self.world.acme_root, selected=None,
@@ -1249,7 +1288,7 @@ class TuneRefreshBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
 class CadencePreviewBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
     """The editor shows twice the cadence being typed, and the live heartbeat when the field is blank."""
 
-    def test_websites_manual_cadence_survives_navigation(self):
+    def test_websites_manual_cadence_refreshes_on_back(self):
         from playwright.sync_api import expect, sync_playwright
 
         world = World()
@@ -1279,10 +1318,11 @@ class CadencePreviewBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
                     timeout=5000,
                 ) as saved:
                     cadence.fill("600")
-                    cadence.press("Tab")
+                    page.get_by_role("button", name="Back to integrations").click()
                 self.assertEqual(saved.value.status, 200)
-                page.goto(self.live_server_url + listing)
+                self.assertIn('id="websites" hx-swap-oob="outerHTML"', saved.value.text())
                 expect(page.locator("#websites .lv-badge-value .lv-badge-copy")).to_have_text("600s (manual)")
+                expect(page).to_have_url(self.live_server_url + listing)
                 page.goto(self.live_server_url + detail)
                 expect(page.locator('input[name="cadence_seconds"]')).to_have_value("600")
                 expect(page.locator("[data-cadence-note]")).to_contain_text("This cadence is manual (600 seconds).")
@@ -1606,7 +1646,6 @@ class SlideOverRefreshBrowserTests(StaticLiveServerTestCase, RealCommitTestCase)
         )
 
     def test_saving_from_the_sidecar_refreshes_the_fragment(self):
-        import re
         from urllib.parse import urlsplit
 
         from playwright.sync_api import expect, sync_playwright
@@ -1645,24 +1684,42 @@ class SlideOverRefreshBrowserTests(StaticLiveServerTestCase, RealCommitTestCase)
                     lambda request: hx_gets.append(urlsplit(request.url).path)
                     if request.method == "GET" and request.headers.get("hx-request") == "true" else None,
                 )
-                sidecar.locator('input[name="cadence_seconds"]').fill("77")
+                page.evaluate("""() => {
+                    window.heldCard = document.querySelector("#websites");
+                    window.heldGrid = document.querySelector("#partner-integration-cards");
+                }""")
+                scroll = page.evaluate("window.scrollY")
                 with page.expect_response(lambda response: (
-                    response.request.method == "GET"
-                    and response.request.headers.get("hx-request") == "true"
-                    and urlsplit(response.request.url).path == refresh_path
-                )) as refreshed:
+                    response.request.method == "POST"
+                    and urlsplit(response.url).path == reverse("console:partner_integration_detail", args=["github"])
+                )) as saved:
                     sidecar.get_by_role("button", name="Save").click()
-                body = refreshed.value.text()
-                self.assertNotIn("<html", body.lower())
-                self.assertNotIn('id="shell-detail"', body)
-                self.assertIn('id="github"', body)
+                body = saved.value.text()
+                self.assertIn('id="github" hx-swap-oob="outerHTML"', body)
+                self.assertNotIn('id="partner-integration-cards"', body)
                 expect(sidecar).to_be_hidden()
-                grid = page.locator("#partner-integration-cards")
-                expect(grid.locator("#partner-integration-cards")).to_have_count(0)
-                expect(grid.locator("h1")).to_have_count(0)
-                expect(grid.locator("#shell-detail")).to_have_count(0)
-                expect(page.locator("#github .lv-badge")).to_have_attribute("aria-label", re.compile(r"77s \(manual\)"))
-                self.assertIn(refresh_path, hx_gets)
+                expect(page.locator('#enabled-integrations #github')).to_have_count(1)
+                self.assertTrue(page.evaluate("window.heldCard === document.querySelector('#websites')"))
+                self.assertTrue(page.evaluate("window.heldGrid === document.querySelector('#partner-integration-cards')"))
+                self.assertEqual(page.evaluate("window.scrollY"), scroll)
+
+                page.locator("#edit-github").click()
+                budget = sidecar.locator("#request-budget-github")
+                page.evaluate("window.beforeBudget = document.querySelector('#github')")
+                budget.fill("12")
+                budget.press("Tab")
+                expect(budget).to_have_value("12")
+                page.wait_for_function("window.beforeBudget !== document.querySelector('#github')")
+                expect(sidecar).to_be_visible()
+                sidecar.locator("#detail-enabled").click()
+                expect(sidecar).to_be_hidden()
+                expect(page.locator('#unused-integrations #github [aria-checked="false"]')).to_have_count(1)
+                page.locator("#edit-github").click()
+                sidecar.locator("#detail-enabled").click()
+                expect(sidecar).to_be_hidden()
+                expect(page.locator('#enabled-integrations #github [aria-checked="true"]')).to_have_count(1)
+                self.assertNotIn(refresh_path, hx_gets)
                 self.assertNotIn(page_path, hx_gets)
+                expect(page).to_have_url(self.live_server_url + page_path)
             finally:
                 browser.close()

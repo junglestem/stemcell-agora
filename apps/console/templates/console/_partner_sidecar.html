@@ -1,5 +1,6 @@
 <dialog class="shell-detail" id="shell-detail" aria-label="{{ title|default:'Partner integration details' }}"
         data-detail-section="partner-integration-detail" data-detail-list="partner-integration-cards"
+        data-detail-save-fragment hx-headers='{"X-Shell-Detail": "true"}'
         data-detail-refresh="{% url 'console:partner_integrations_refresh' %}">
   <header>
     <form method="dialog">

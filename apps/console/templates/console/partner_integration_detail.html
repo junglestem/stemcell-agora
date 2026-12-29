@@ -160,4 +160,5 @@
   <button type="submit" form="configure-{{ row.key }}" class="primary">Save</button>
   {% include "console/_model_tune.html" %}
 </section>
+{% if saved_card %}{% include "console/_partner_save_result.html" %}{% endif %}
 {% endblock %}

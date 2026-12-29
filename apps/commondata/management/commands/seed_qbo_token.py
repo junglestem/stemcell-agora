@@ -12,7 +12,7 @@ from apps.commondata.collector.pollers.qbo_auth import KEY_ENV, cipher, validate
 
 
 class Command(BaseCommand):
-    help = "Seed the QuickBooks sandbox token store from one Moab token row as JSON on stdin."
+    help = "Seed the QuickBooks token store from one Moab token row as JSON on stdin."
 
     def add_arguments(self, parser):
         parser.add_argument("--database", default="agora_collector")
@@ -26,10 +26,12 @@ class Command(BaseCommand):
                 "system", "access_token", "refresh_token", "access_expires_at", "refresh_expires_at",
             )}
             validate(pair)
-            if not re.fullmatch(r"sandbox-[0-9]{1,32}", pair["system"]):
+            system = re.fullmatch(r"(sandbox|production)-[0-9]{1,32}", pair["system"])
+            if system is None:
                 raise ValueError
         except (KeyError, TypeError, ValueError):
             raise CommandError("Invalid QuickBooks seed document") from None
+        environment = system[1]
         try:
             ciphertext = cipher(os.environ.get(KEY_ENV, "")).encrypt(json.dumps(pair).encode())
         except PollError as exc:
@@ -41,12 +43,14 @@ class Command(BaseCommand):
                     INSERT INTO collector_secret.oauth_token (integration_key, ciphertext)
                     SELECT integration_key, %s FROM public.collector_integration
                     WHERE integration_key = 'quickbooks'
-                      AND COALESCE(settings->>'QBO_ENVIRONMENT', 'sandbox') = 'sandbox'
-                      AND 'sandbox-' || (settings->>'QBO_REALM_ID') = %s
+                      AND COALESCE(settings->>'QBO_ENVIRONMENT', 'sandbox') = %s
+                      AND %s || '-' || (settings->>'QBO_REALM_ID') = %s
                     ON CONFLICT (integration_key) DO NOTHING
-                """, (ciphertext, pair["system"]))
+                """, (ciphertext, environment, environment, pair["system"]))
                 if cursor.rowcount != 1:
-                    raise CommandError("Seed refused: sandbox realm does not match or a token row already exists")
+                    raise CommandError(
+                        f"Seed refused: {environment} realm does not match or a token row already exists"
+                    )
         except (ConnectionDoesNotExist, DatabaseError):
             raise CommandError("QuickBooks token store unavailable") from None
         self.stdout.write("Seeded encrypted QuickBooks token pair")

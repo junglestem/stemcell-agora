@@ -79,7 +79,7 @@ def _refresh(http, client, pair, now):
         raise PollError("qbo_refresh_invalid_response") from None
 
 
-def access_pair(connection, credentials, realm, now, http):
+def access_pair(connection, credentials, realm, now, http, *, environment):
     if connection is None:
         raise PollError("qbo_token_store_unavailable")
     encryption = cipher(credentials.get(KEY_ENV, ""))
@@ -99,7 +99,7 @@ def access_pair(connection, credentials, realm, now, http):
                 validate(pair)
             except (InvalidToken, KeyError, TypeError, ValueError):
                 raise PollError("qbo_token_unreadable") from None
-            if pair.get("system") != f"sandbox-{realm}":
+            if pair.get("system") != f"{environment}-{realm}":
                 raise PollError("qbo_token_realm_mismatch")
             access_expiry = expires_at(pair, "access_expires_at")
             if pair["access_token"] and access_expiry and access_expiry - now > REFRESH_MARGIN:

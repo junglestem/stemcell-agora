@@ -198,8 +198,8 @@ class HostShapingTests(SimpleTestCase):
                 self.closed = False
 
             class _Socket:
-                def getpeercert(self):
-                    return {"notAfter": "Dec 31 23:59:59 2027 GMT"}
+                def getpeercert(self, binary_form=False):
+                    return b"certificate DER" if binary_form else {"notAfter": "Dec 31 23:59:59 2027 GMT"}
 
                 def settimeout(self, timeout):
                     return None
@@ -220,6 +220,9 @@ class HostShapingTests(SimpleTestCase):
 
                     def read(self):
                         return b"<html></html>"
+
+                    def getheaders(self):
+                        return []
 
                     def getheader(self, name):
                         return None

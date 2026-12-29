@@ -123,9 +123,12 @@ class GrafanaIntegrationMigrationTests(TestCase):
                 INSERT INTO collector_credential (integration_key, name, ciphertext)
                 VALUES ('prism', 'GRAFANA_READ_TOKEN', decode('02', 'hex'))
             """)
+            # Replay 0037 under a role that cannot see collector_secret.
+            # Later commondata rows have to leave the history too, or Django
+            # refuses a migration that is applied before its dependency.
             cursor.execute("""
                 DELETE FROM django_migrations
-                WHERE app = 'commondata' AND name = '0037_grafana_integration'
+                WHERE app = 'commondata' AND name >= '0037'
             """)
             cursor.execute("GRANT USAGE ON SCHEMA public, moab_local TO grafana_migration_test")
             cursor.execute("GRANT USAGE ON ALL SEQUENCES IN SCHEMA public TO grafana_migration_test")

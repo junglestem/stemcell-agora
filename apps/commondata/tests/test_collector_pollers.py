@@ -2646,6 +2646,77 @@ class UniFiTests(SimpleTestCase):
         self.assertEqual(failed.state, "failed")
         self.assertEqual(failed.error_class, "HTTP_404")
 
+    def test_a_device_list_past_fifty_pages_is_staged_whole(self):
+        """``totalCount`` is followed to the end. The old 50-page cap failed the list closed."""
+        count = 51
+
+        def device_id(index):
+            return f"{index:08x}-2222-2222-2222-222222222222"
+
+        def handler(method, url, kwargs):
+            if url.endswith("/v1/sites"):
+                return 200, {"data": [{"id": SITE, "name": "Home"}], "totalCount": 1}, None
+            if url.endswith("/devices"):
+                offset = kwargs["params"]["offset"]
+                self.assertEqual(kwargs["params"]["limit"], 1)
+                self.assertLess(offset, count)
+                return 200, {
+                    "data": [{"id": device_id(offset), "name": f"d{offset}", "state": "offline"}],
+                    "totalCount": count,
+                }, None
+            if url.endswith("/clients"):
+                return 200, {"data": [], "totalCount": 0}, None
+            return 200, {"uptimeSec": 1, "firmwareVersion": "1.2.3"}, None
+
+        with patch.object(unifi_home, "PAGE_LIMIT", 1):
+            outcome, calls = run(
+                unifi_home.poll, {"UNIFI_HOME_API_KEY": "key"}, {"UNIFI_HOME_URL": "https://unifi.example.test"}, handler,
+            )
+        device_pages = [url for url in urls(calls) if url.endswith("/devices")]
+        self.assertEqual(len(device_pages), count)
+        staged = [
+            record for record in outcome.records
+            if record.dataset == "device" and record.state == "settled"
+        ]
+        self.assertEqual(
+            {record.payload["name"] for record in staged},
+            {f"d{index}" for index in range(count)},
+        )
+        statistics = [
+            record for record in outcome.records
+            if record.dataset == "device_statistics" and record.state == "settled"
+        ]
+        self.assertEqual(
+            {record.source_record for record in statistics},
+            {f"{SITE}:{device_id(index)}" for index in range(count)},
+        )
+        self.assertTrue(all(record.payload["uptimeSec"] == 1 for record in statistics))
+
+    def test_a_repeated_integration_page_fails_that_list(self):
+        """A stuck page is not a second copy of the same devices."""
+        device = {"id": DEVICE, "name": "Hall", "state": "online"}
+
+        def handler(method, url, kwargs):
+            if url.endswith("/v1/sites"):
+                return 200, {"data": [{"id": SITE, "name": "Home"}], "totalCount": 1}, None
+            if url.endswith("/devices"):
+                return 200, {"data": [device], "totalCount": 9999}, None
+            if url.endswith("/clients"):
+                return 200, {"data": [], "totalCount": 0}, None
+            return 200, {"uptimeSec": 1}, None
+
+        with patch.object(unifi_home, "PAGE_LIMIT", 1):
+            outcome, calls = run(
+                unifi_home.poll, {"UNIFI_HOME_API_KEY": "key"}, {"UNIFI_HOME_URL": "https://unifi.example.test"}, handler,
+            )
+        self.assertEqual(len([url for url in urls(calls) if url.endswith("/devices")]), 2)
+        failed = next(record for record in outcome.records if record.dataset == "device")
+        self.assertEqual(failed.state, "failed")
+        self.assertEqual(failed.error_class, "invalid_response")
+        self.assertFalse(any(
+            record.dataset == "device" and record.state == "settled" for record in outcome.records
+        ))
+
     def test_classic_mode_isolates_a_dataset_failure_and_drops_the_session(self):
         def handler(method, url, kwargs):
             if url.endswith("/api/login"):

@@ -1,6 +1,6 @@
 from django.apps import apps as django_apps
 from django.conf import settings
-from django.urls import reverse
+from django.urls import NoReverseMatch, reverse
 
 from apps.access import services as access
 from apps.canopy import services as canopy
@@ -162,6 +162,12 @@ def shell(request):
     if tier == "tenant_owner":
         configure.append(link("Integrations", "console:partner_integrations"))
         configure.append(link("Models", "console:composer_models"))
+        try:
+            guide_url = reverse("style_guide", urlconf=settings.ROOT_URLCONF)
+        except NoReverseMatch:
+            pass
+        else:
+            configure.append({"label": "Style guide", "url": guide_url, "active": current == guide_url})
         if django_apps.is_installed("apps.intake"):
             configure.append(link(
                 "Client intakes", "intake:admin_list",

@@ -5,6 +5,7 @@ the deployment (`tenancy.deployment_tenant`), never from the URL (issues #21, #4
 Controls the viewer's authority does not cover are not rendered at all (the templates test capabilities computed here); the services
 re-check everything, so an absent control is a courtesy, never the protection. A viewer who may not open the tenant gets a 404."""
 import json
+from datetime import datetime, timezone
 from functools import wraps
 
 from django.apps import apps
@@ -29,9 +30,11 @@ from apps.commondata.services import (
     PartnerError,
     VaultError,
     add_department,
+    beat_badge,
     change_partner,
     partner_catalog,
     capture_totals,
+    collector_api_badge,
     list_capture_health,
     remove_department,
     scheduler_settings,
@@ -376,6 +379,65 @@ def _is_tenant_owner(request):
     """Same seat as Partner integrations: the tenant owner, and nobody else."""
     tier, _ = access.access_resolver().access_for(request.user.pk)
     return tier == "tenant_owner"
+
+
+@tenant_scope
+@require_safe
+def style_guide(request):
+    if not _is_tenant_owner(request):
+        raise Http404("Not found.")
+
+    url = reverse("style_guide")
+    second_page = request.GET.get("page") == "2"
+    columns = [{"label": label} for label in ("Type", "Event", "Status", "Raised", "Cleared")]
+    raised_at = datetime(2026, 12, 28, 12, tzinfo=timezone.utc)
+    events = [
+        {
+            "get_event_type_display": "Integration",
+            "title": "Example API interruption",
+            "status_label": "Open",
+            "status_class": "badge-danger",
+            "raised_at": raised_at,
+        },
+        {
+            "get_event_type_display": "Integration",
+            "title": "Example API recovery",
+            "status_label": "Cleared",
+            "status_class": "badge-ok",
+            "raised_at": raised_at,
+            "cleared_at": raised_at,
+            "is_cleared": True,
+        },
+    ]
+    table = {
+        "columns": columns,
+        "count_label": "2 Events",
+        "rows_template": "notifications/_event_rows.html",
+        "pagination": {
+            "previous": f"{url}#lists" if second_page else None,
+            "next": f"{url}?page=2#lists" if not second_page else None,
+            "pages": [
+                {"n": 1, "current": not second_page, "href": f"{url}#lists"},
+                {"n": 2, "current": second_page, "href": f"{url}?page=2#lists"},
+            ],
+        },
+    }
+    empty_table = {
+        "columns": columns,
+        "count_label": "0 Events",
+        "empty": {"icon": "info", "heading": "No events", "body": "New events will appear here."},
+    }
+    return render(request, "console/style_guide.html", base_context(
+        request,
+        api_badges=[
+            collector_api_badge(enabled=True, failures=0, last_success=raised_at),
+            collector_api_badge(enabled=True, failures=1, last_success=None),
+        ],
+        beat_badges=[beat_badge("auto", system_beat_seconds()), beat_badge("manual", 60)],
+        events=[events[int(second_page)]],
+        table=table,
+        empty_table=empty_table,
+    ))
 
 
 def _tenant_company(request, node_id):

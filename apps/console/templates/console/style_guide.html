@@ -1,0 +1,60 @@
+{% extends "console/base.html" %}
+{% block title %}Style guide · {{ tenant.name }}{% endblock %}
+{% block content %}
+<h1>Style guide</h1>
+
+<section id="callouts" aria-labelledby="callouts-heading">
+  <h2 id="callouts-heading">Callouts</h2>
+  <p>Choose the tone by what the notice means. The gradient travels from pale to deep within that tone. Keep field errors with their fields.</p>
+  {% include "core/callout.html" with tone="info" headline="Information" body="Use information to explain what is happening or what to expect." only %}
+  {% include "core/callout.html" with tone="positive" headline="Success" body="Use positive for work that completed successfully." only %}
+  {% include "core/callout.html" with tone="warning" headline="Warning" body="Use warning when something needs attention before it becomes a problem." only %}
+  {% include "core/callout.html" with tone="negative" headline="Failure" body="Use negative when an operation failed or a service is broken." only %}
+  {% include "core/callout.html" with tone="neutral" headline="Context" body="Use neutral for background context without a verdict." only %}
+  {% include "core/callout.html" with tone="prominent" headline="Important notice" body="Use prominent when a notice needs emphasis without implying success or failure." only %}
+</section>
+
+<section id="statuses" aria-labelledby="statuses-heading">
+  <h2 id="statuses-heading">Badges and status pairs</h2>
+  <p>Use a chip to report a state. API Connected reports a healthy connection and API Broken reports a failed connection.</p>
+  <div class="row">
+    {% for badge in api_badges %}
+      {% include "core/labeled_value_badge.html" with badge=badge only %}
+    {% endfor %}
+  </div>
+  <p>Table status chips use uppercase text. See the status column in <a href="#lists">Lists and tables</a>.</p>
+</section>
+
+<section id="actions" aria-labelledby="actions-heading">
+  <h2 id="actions-heading">Buttons and actions</h2>
+  <p>Use primary for the main action, ghost for a secondary action or dismissal, and quiet text for a low-emphasis link.</p>
+  <div class="row">
+    <form method="get" action="#lists">
+      {% include "core/primary_submit.html" with label="View lists and tables" only %}
+    </form>
+    <form method="get" action="#callouts">
+      {% include "core/ghost_submit.html" with label="View callouts" only %}
+    </form>
+    {% include "core/quiet_link.html" with action_url="#statuses" action_label="View status pairs" only %}
+  </div>
+</section>
+
+<section id="lists" aria-labelledby="lists-heading">
+  <h2 id="lists-heading">Lists and tables</h2>
+  <p>Use rows for comparable records. Use the handle where rows can be reordered, mark the current page, and explain what belongs in an empty list.</p>
+  <p>{% include "console/_collector_run_handle.html" with name="Example integration" only %} Example integration</p>
+  {% include "core/_stat_results.html" %}
+  {% include "core/_stat_results.html" with table=empty_table only %}
+</section>
+
+<section id="shell" aria-labelledby="shell-heading">
+  <h2 id="shell-heading">Shell</h2>
+  <p>The sidebar on this page shows the current destination under Configure. Open or close groups and collapse the sidebar to see its navigation states.</p>
+  <p>A beat chip shows the cadence and its source. Auto follows the system heartbeat. Manual shows a cadence a person set.</p>
+  <div class="row">
+    {% for badge in beat_badges %}
+      {% include "core/labeled_value_badge.html" with badge=badge only %}
+    {% endfor %}
+  </div>
+</section>
+{% endblock %}

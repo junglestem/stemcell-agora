@@ -1955,8 +1955,13 @@ class ShellBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
             account.locator("#open-scope").click()
             scope.locator("#scope-documents summary").click()
             with account.expect_response(lambda response: response.url.endswith("/remove")) as removal:
-                remove = scope.get_by_role("button", name="Delete document: private.csv", exact=True)
-                plain_glyph(remove)
+                remove = scope.get_by_role("button", name="Delete private.csv", exact=True)
+                expect(remove).to_have_class("abos-delete abos-delete-small")
+                expect(remove).to_have_attribute("title", "Delete private.csv")
+                remove_box = remove.bounding_box()
+                self.assertEqual((round(remove_box["width"]), round(remove_box["height"])), (44, 44))
+                glyph_box = remove.locator("svg").bounding_box()
+                self.assertEqual((round(glyph_box["width"]), round(glyph_box["height"])), (12, 12))
                 remove.click()
             self.assertEqual(removal.value.status, 200)
             expect(scope.get_by_text("private.csv")).to_have_count(0)
@@ -3022,40 +3027,32 @@ class ShellBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
 
 
 class DismissGlyphContractTests(SimpleTestCase):
-    def test_view_and_document_marks_stay_bare_in_every_state(self):
+    def test_view_marks_stay_bare_and_documents_use_the_shared_delete(self):
         from pathlib import Path
 
         from django.conf import settings
 
         css = Path(settings.BASE_DIR, "apps/moab/static/shell/shell.css").read_text()
-        self.assertNotIn(".doc-x:focus-visible { outline:", css)
-        for selector in (
-            ".view-x:is(:hover, :focus-visible, :active)",
-            ".doc-x:is(:hover, :focus-visible, :active)",
-        ):
-            block = css.split(selector + " {", 1)[1].split("}", 1)[0]
-            self.assertIn("border:0", block, selector)
-            self.assertIn("outline:none", block, selector)
-            self.assertIn("box-shadow:none", block, selector)
-            self.assertIn("background:transparent", block, selector)
-
-    def test_shared_document_delete_matches_the_wizard_tile(self):
-        from pathlib import Path
-
-        from django.conf import settings
-
-        shell = Path(settings.BASE_DIR, "apps/moab/static/shell/shell.css").read_text()
         form = Path(settings.BASE_DIR, "apps/intake/static/intake/form.css").read_text()
-        hit = shell.split(".doc-x {", 1)[1].split("}", 1)[0]
-        glyph = shell.split(".doc-x svg {", 1)[1].split("}", 1)[0]
-        wizard_hit = form.split(".intake-documents .doc-x {", 1)[1].split("}", 1)[0]
-        wizard_glyph = form.split(".intake-documents .doc-x svg {", 1)[1].split("}", 1)[0]
-        self.assertIn("width:44px", hit)
-        self.assertIn("height:44px", hit)
-        self.assertIn("width: 24px", glyph)
-        self.assertIn("height: 24px", glyph)
-        self.assertIn("width: 44px", wizard_hit)
-        self.assertIn("height: 44px", wizard_hit)
-        self.assertIn("width: 24px", wizard_glyph)
-        self.assertIn("height: 24px", wizard_glyph)
-        self.assertIn(".view-x svg { width: 10px; height: 10px; }", shell)
+        shared = Path(settings.BASE_DIR, "apps/core/static/core/shell.css").read_text()
+        self.assertNotIn(".doc-x", css)
+        self.assertNotIn(".doc-x", form)
+        self.assertNotIn("button.intake-delete", form)
+        block = css.split(".view-x:is(:hover, :focus-visible, :active) {", 1)[1].split("}", 1)[0]
+        self.assertIn("border:0", block)
+        self.assertIn("outline:none", block)
+        self.assertIn("box-shadow:none", block)
+        self.assertIn("background:transparent", block)
+        control = shared.split(".abos-delete {", 1)[1].split("}", 1)[0]
+        hover = shared.split(".abos-delete:is(:hover, :focus-visible, :active),", 1)[1].split("}", 1)[0]
+        self.assertIn("color: var(--muted)", control)
+        self.assertIn("background: var(--bubble)", hover)
+        self.assertNotIn("--danger", control)
+        self.assertNotIn("--danger", hover)
+        self.assertIn(".view-x svg { width: 10px; height: 10px; }", css)
+        self.assertIn(".abos-delete svg { width: 16px; height: 16px; }", shared)
+        self.assertIn(".abos-delete.abos-delete-small svg { width: 12px; height: 12px; }", shared)
+        self.assertIn("width: 44px;\n  height: 44px;", css)
+        self.assertIn(".intake-page .company-logo-preview .abos-delete", form)
+        self.assertIn(".intake-admin-list .intake-delete-cell .abos-delete", form)
+        self.assertIn("width: 44px;", form)

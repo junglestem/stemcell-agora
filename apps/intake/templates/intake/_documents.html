@@ -13,9 +13,7 @@
     <form method="post" action="{% url 'intake:delete_document' token document.pk %}{{ preview_query }}">
       {% csrf_token %}
       <input type="hidden" name="wizard_step" value="workflows">
-      <button type="submit" class="doc-x" aria-label="Delete document: {{ document.name }}" title="Delete document">
-        {% include "shell/_document_delete_icon.html" %}
-      </button>
+      {% include "core/delete_button.html" with object_name=document.name small=True only %}
     </form>
   </div>
   {% endfor %}

@@ -1395,7 +1395,7 @@ class SlideOverRefreshBrowserTests(StaticLiveServerTestCase, RealCommitTestCase)
         rows = [*seed_rows(), added]
         first, second, *remaining = rows
 
-        def expect_glyph(button, color_token):
+        def expect_glyph(button, color_token, fill="transparent"):
             expect(button.locator("svg")).to_be_visible()
             expect(button).to_have_text("")
             expected_color = button.evaluate("""(button, token) => {
@@ -1407,7 +1407,18 @@ class SlideOverRefreshBrowserTests(StaticLiveServerTestCase, RealCommitTestCase)
                 return color;
             }""", color_token)
             expect(button).to_have_css("color", expected_color)
-            expect(button).to_have_css("background-color", "rgba(0, 0, 0, 0)")
+            if fill == "transparent":
+                expect(button).to_have_css("background-color", "rgba(0, 0, 0, 0)")
+            else:
+                expected_fill = button.evaluate("""(button, token) => {
+                    const reference = document.createElement('span');
+                    reference.style.backgroundColor = `var(${token})`;
+                    button.after(reference);
+                    const color = getComputedStyle(reference).backgroundColor;
+                    reference.remove();
+                    return color;
+                }""", fill)
+                expect(button).to_have_css("background-color", expected_fill)
             expect(button).to_have_css("border-top-width", "0px")
 
         with sync_playwright() as playwright:
@@ -1458,12 +1469,20 @@ class SlideOverRefreshBrowserTests(StaticLiveServerTestCase, RealCommitTestCase)
                     site_list.scroll_into_view_if_needed()
                     page.screenshot(path=str(Path(evidence) / "sidecar-websites.png"))
                 remove.hover()
-                expect_glyph(remove, "--danger")
+                expect_glyph(remove, "--muted", fill="--bubble")
+                self.assertNotEqual(remove.evaluate("el => getComputedStyle(el).color"), remove.evaluate("""el => {
+                    const sample = document.createElement("span");
+                    sample.style.color = "var(--danger)";
+                    el.after(sample);
+                    const color = getComputedStyle(sample).color;
+                    sample.remove();
+                    return color;
+                }"""))
                 page.mouse.move(0, 0)
                 expect_glyph(remove, "--muted")
                 page.keyboard.press("Tab")
                 remove.focus()
-                expect_glyph(remove, "--danger")
+                expect_glyph(remove, "--muted", fill="--bubble")
                 expect(remove).to_have_css("outline-style", "solid")
                 expect(remove).to_have_css("outline-width", "2px")
                 remove.click()

@@ -1,4 +1,5 @@
-<div data-shell-section data-section-cache data-section-title="Integration health · {{ tenant.name }}" data-section-scope="{{ section_scope }}" data-section-ttl="{{ section_ttl }}" hx-history="false">
+{% load static %}
+<div data-shell-section data-section-cache data-section-title="Integration health · {{ tenant.name }}" data-section-scope="{{ section_scope }}" data-section-ttl="{{ section_ttl }}" data-section-scripts="{% static 'console/integration-health.js' %}" hx-history="false">
   <nav class="shell-crumbs crumbs" aria-label="Breadcrumb">/ {{ shell_current.trail }}</nav>
   <h1>Integration health</h1>
   {% include "console/_health_totals.html" %}

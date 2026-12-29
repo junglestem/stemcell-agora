@@ -8,8 +8,10 @@
   <link rel="icon" type="{{ door_favicon.type }}"{% if door_favicon.sizes %} sizes="{{ door_favicon.sizes }}"{% endif %} href="{% static door_favicon.href %}">
   {% if door_favicon.apple %}<link rel="apple-touch-icon" href="{% static door_favicon.apple %}">{% endif %}
   <script src="{% static 'core/theme.js' %}"></script>
+  {% if chrome_user %}<meta name="csrf-token" content="{{ csrf_token }}">{% endif %}
+  <meta name="abos-page-head">
   {% block head %}{% endblock %}
-  <link rel="stylesheet" href="{% static 'core/base.css' %}">
+  <link rel="stylesheet" href="{% static 'core/base.css' %}" data-shell-base-style>
   <link rel="stylesheet" href="{% static 'core/shell.css' %}">
   {% if logo_theme_css %}<style id="logo-theme">{{ logo_theme_css|safe }}</style>{% endif %}
   <script src="{% static 'core/vendor/htmx.min.js' %}" defer></script>
@@ -22,7 +24,7 @@
   <div class="app-frame{% if chrome_user %} app-signed-in{% endif %}">
     {% if chrome_user %}{% include "core/sidebar.html" %}{% endif %}
     {% block main %}
-    <main id="main" class="page {% block pageclass %}{% endblock %}">
+    <main id="main" class="page {% block pageclass %}{% endblock %}"{% if chrome_user and shell_current %} data-shell-scope="{{ shell_section_scope }}" data-shell-ttl="{{ shell_section_ttl }}"{% endif %}>
       {% block breadcrumb %}
       {% if shell_current and shell_current.label != "Home" %}
       <nav class="shell-crumbs crumbs" aria-label="Breadcrumb">/ {{ shell_current.trail }}</nav>

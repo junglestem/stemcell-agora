@@ -1,13 +1,16 @@
 from django.apps import apps as django_apps
 from django.conf import settings
 from django.urls import NoReverseMatch, reverse
+from django.utils.functional import lazy
 
 from apps.access import services as access
+from apps.accounts import services as accounts
 from apps.canopy import services as canopy
 from apps.core import services as core
 from apps.moab import services as moab
 from apps.tenancy import services as tenancy
 
+from .services import section_scope
 from .views import base_context, open_tenant
 
 
@@ -213,6 +216,8 @@ def shell(request):
         **ctx, "shell_primary": primary, "shell_bottom": bottom,
         "shell_search": list(paths.values()),
         "shell_current": active,
+        "shell_section_scope": lazy(section_scope, str)(request),
+        "shell_section_ttl": lazy(accounts.session_seconds_remaining, int)(request),
         "shell_tenant": tenant.name if tenant else None,
         "shell_logo": _shell_logo(tenant),
         "shell_logo_variants": tenancy.tenant_logo_variants(tenant),

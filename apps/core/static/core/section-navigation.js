@@ -1,18 +1,30 @@
 (() => {
   const outlet = document.getElementById("main");
-  const section = () => outlet?.querySelector(":scope > [data-shell-section]");
-  const initial = section();
-  if (!initial || !window.htmx) return;
+  const fragment = () => outlet?.querySelector(":scope > [data-shell-section]");
+  const initial = fragment();
+  if ((!initial && !outlet?.dataset.shellScope) || !window.htmx) return;
+  let legacy = !initial;
+  const section = () => legacy ? outlet : fragment();
 
   const htmx = window.htmx;
-  const links = [...document.querySelectorAll(".shell-navigation a[data-section-link]")];
+  const links = [...document.querySelectorAll(".shell-navigation a[href]")];
   const route = url => url.pathname + url.search;
-  const enabled = url => url.origin === location.origin && links.some(link => link.pathname === url.pathname);
+  const matchesRoute = (link, url) => link.origin === url.origin && link.pathname === url.pathname;
+  const enabled = url => url.origin === location.origin && links.some(link => matchesRoute(link, url));
   const snapshots = new Map();
+  function pageAssets(page) {
+    const assets = [];
+    for (let node = page.head.querySelector('meta[name="abos-page-head"]')?.nextElementSibling;
+        node && !node.hasAttribute("data-shell-base-style"); node = node.nextElementSibling) assets.push(node);
+    return assets;
+  }
+  let legacyStyles = legacy ? pageAssets(document).filter(node => node.matches('link[rel="stylesheet"]')) : [];
+  const legacyScripts = new Map([...document.scripts].filter(script => script.src)
+    .map(script => [script.src, Promise.resolve()]));
   // Measure serialized payloads in UTF-8. A large section remains usable as a cold route.
   const byteLimit = 512 * 1024;
   const encoder = new TextEncoder();
-  const scope = initial.dataset.sectionScope;
+  const scope = initial?.dataset.sectionScope ?? outlet.dataset.shellScope;
   const pollers = '[hx-trigger^="every "]';
   const selection = "select[data-section-selection][id]";
   // Held values are section shape and filters. A control opts in. Everything else keeps
@@ -20,6 +32,8 @@
   const heldValue = "[data-section-selection], [data-rotation-kind]";
   let bytes = 0;
   let epoch = 0;
+  let pendingPage;
+  const legacyRequests = new Set();
   let behaviorToken = 0;
   let stopped = false;
   let expiryTimer;
@@ -44,7 +58,7 @@
     }
     expiryTimer = setTimeout(checkDeadline, Math.min(Math.max(0, deadline - Date.now()), 2147483647));
   }
-  setDeadline(initial.dataset.sectionTtl);
+  setDeadline(initial?.dataset.sectionTtl ?? outlet.dataset.shellTtl);
 
   function drop(key) {
     bytes -= snapshots.get(key)?.bytes ?? 0;
@@ -139,10 +153,17 @@
     });
   }
 
+  function abortLegacyRequests() {
+    for (const xhr of legacyRequests) xhr.abort();
+    legacyRequests.clear();
+  }
+
   function stop() {
     stopped = true;
     clearTimeout(expiryTimer);
     epoch++;
+    pendingPage?.abort();
+    abortLegacyRequests();
     snapshots.clear();
     bytes = 0;
     htmx.trigger(outlet, "htmx:abort");
@@ -179,22 +200,39 @@
     }
   }
 
+  const injectScript = url => new Promise((resolve, reject) => {
+    const script = document.createElement("script");
+    script.src = url;
+    script.onload = () => { script.remove(); resolve(); };
+    script.onerror = () => { script.remove(); reject(new Error(url)); };
+    document.head.append(script);
+  });
+
+  async function loadLegacyScripts(assets, entry) {
+    for (const script of assets.filter(node => node.matches("script[src]"))) {
+      if (stopped || entry !== active) return;
+      const [url] = staticUrls(script.getAttribute("src"));
+      if (!url) continue;
+      const absolute = new URL(url, location.origin).href;
+      if (!legacyScripts.has(absolute)) {
+        legacyScripts.set(absolute, injectScript(url).catch(error => {
+          legacyScripts.delete(absolute);
+          throw error;
+        }));
+      }
+      await legacyScripts.get(absolute);
+    }
+  }
+
   function loadBehavior(node) {
     const urls = staticUrls(node?.dataset.sectionScripts);
     if (!urls.length || !node?.isConnected) return Promise.resolve();
     const token = ++behaviorToken;
-    const inject = url => new Promise((resolve, reject) => {
-      const script = document.createElement("script");
-      script.src = url;
-      script.onload = () => { script.remove(); resolve(); };
-      script.onerror = () => { script.remove(); reject(new Error(url)); };
-      document.head.append(script);
-    });
     return urls.reduce((chain, url) => chain.then(() => {
       if (token !== behaviorToken || !node.isConnected) return;
       if (url.endsWith("/canvas.js") && window.MoabCanvas) return;
       if (url.endsWith("/section-bind.js") && window.MoabBind) return;
-      return inject(url);
+      return injectScript(url);
     }), Promise.resolve());
   }
 
@@ -204,12 +242,17 @@
     node.dispatchEvent(new Event("abos:section-release", {bubbles: true}));
   }
 
-  function mount(next, destination, key, restore) {
-    if (!restore) setDeadline(next.dataset.sectionTtl);
+  function mount(next, destination, key, restore, page = null) {
+    if (!restore) setDeadline(page ? next.dataset.shellTtl : next.dataset.sectionTtl);
     const previous = section();
     hold();
     release(previous);
+    previous?.dispatchEvent(new Event("abos:section-unmount", {bubbles: true}));
     stopPollers();
+    abortLegacyRequests();
+    legacyStyles.forEach(style => style.remove());
+    legacyStyles = [];
+    legacy = Boolean(page);
     const target = route(destination);
     // Register the initial entry as part of the first shell navigation.
     if (!key && !history.state?.abosSection && route(location) === active.route) {
@@ -228,12 +271,28 @@
     if (restore) {
       next.querySelectorAll(pollers).forEach(source => source.setAttribute("data-section-wait", ""));
     }
-    ensureStyles(next);
-    applySectionClass(next);
-    htmx.swap(outlet, next.outerHTML, {swapStyle: "innerHTML", settleDelay: 0});
-    document.title = next.dataset.sectionTitle;
+    outlet.className = page ? next.className : "page";
+    delete outlet.dataset.appliedSectionClass;
+    if (page) {
+      for (const style of pageAssets(page).filter(node => node.matches('link[rel="stylesheet"][href]'))) {
+        const [href] = staticUrls(style.getAttribute("href"));
+        if (!href) continue;
+        const link = document.createElement("link");
+        link.rel = "stylesheet";
+        link.href = href;
+        link.media = style.media;
+        document.head.querySelector("[data-shell-base-style]").before(link);
+        legacyStyles.push(link);
+      }
+    } else {
+      ensureStyles(next);
+      applySectionClass(next);
+    }
+    htmx.swap(outlet, page ? next.innerHTML : next.outerHTML, {swapStyle: "innerHTML", settleDelay: 0});
+    document.title = page ? page.title : next.dataset.sectionTitle;
+    section().dispatchEvent(new Event("abos:section-mount", {bubbles: true}));
     for (const link of links) {
-      if (link.pathname === destination.pathname) {
+      if (matchesRoute(link, destination)) {
         link.setAttribute("aria-current", "page");
         for (let group = link.closest("details"); group; group = group.parentElement.closest("details")) {
           group.open = true;
@@ -276,6 +335,7 @@
     }
     const generation = ++epoch;
     htmx.trigger(outlet, "htmx:abort");
+    pendingPage?.abort();
     const target = route(url);
     const currentKey = fromHistory ? entryKey : history.state?.abosSection;
     const displayedEntry = !currentKey || currentKey === active.key;
@@ -292,6 +352,25 @@
     const key = fromHistory ? entryKey ?? crypto.randomUUID() : null;
     if (cached?.route === target) {
       mount(parse(cached.html), url, key, cached);
+      return;
+    }
+
+    const usesFragment = links.some(link => link.hasAttribute("data-section-link") && matchesRoute(link, url));
+    if (!usesFragment) {
+      // Read the normal signed-in page and mount its outlet in this document.
+      const controller = new AbortController();
+      pendingPage = controller;
+      fetch(target, {signal: controller.signal, cache: "no-store", redirect: "error"}).then(async response => {
+        if (!response.ok) throw new Error(target);
+        const page = new DOMParser().parseFromString(await response.text(), "text/html");
+        if (generation !== epoch) return;
+        const main = page.querySelector(".app-signed-in > main#main");
+        if (!main || main.dataset.shellScope !== scope) throw new Error(target);
+        mount(main, url, key, null, page);
+        await loadLegacyScripts(pageAssets(page), active);
+      }).catch(() => {
+        if (generation === epoch) fullPage(url.href, fromHistory);
+      });
       return;
     }
 
@@ -323,7 +402,7 @@
     let url = new URL(link.href);
     if (!sidebar && !(current?.hasAttribute("data-section-query") && current.contains(link) &&
         url.pathname === location.pathname)) return;
-    if (stopped || (sidebar && !link.hasAttribute("data-section-link")) || !enabled(url) || url.hash) {
+    if (stopped || !enabled(url) || url.hash) {
       if (!url.hash || route(url) !== route(location) || url.origin !== location.origin) stop();
       return;
     }
@@ -362,12 +441,17 @@
     navigate(new URL(location.href), true, event.state?.abosSection);
   });
 
+  document.addEventListener("htmx:beforeSend", ({detail: {elt, xhr}}) => {
+    if (!legacy || elt === outlet || !outlet.contains(elt)) return;
+    legacyRequests.add(xhr);
+    xhr.addEventListener("loadend", () => legacyRequests.delete(xhr), {once: true});
+  });
   document.addEventListener("htmx:beforeOnLoad", event => {
     const {xhr, elt} = event.detail;
-    if (!section()?.contains(elt)) return;
+    if (elt === outlet || !section()?.contains(elt)) return;
     const redirect = xhr.getResponseHeader("HX-Redirect");
-    if (redirect || [401, 403, 404].includes(xhr.status) ||
-        (xhr.status === 200 && elt.matches(pollers) && xhr.getResponseHeader("X-ABOS-Section-Scope") !== scope)) {
+    if (redirect || xhr.status === 401 || (!legacy && [403, 404].includes(xhr.status)) ||
+        (!legacy && xhr.status === 200 && elt.matches(pollers) && xhr.getResponseHeader("X-ABOS-Section-Scope") !== scope)) {
       event.preventDefault();
       fullPage(redirect || location.href, true);
     }
@@ -378,7 +462,7 @@
   });
   document.addEventListener("DOMContentLoaded", () => {
     const current = section();
-    if (!current) return;
+    if (!current || legacy) return;
     applySectionClass(current);
     ensureStyles(current);
   });

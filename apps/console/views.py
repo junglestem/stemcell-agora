@@ -1339,13 +1339,15 @@ def partner_integration_detail(request, key):
                 pass
             elif action == "remove_site" and request.POST.get("return_to") == "integration_list":
                 return redirect("console:partner_integrations")
-            elif action in {"set_request_budget", "set_failure_backoff"}:
+            elif action in {"set_cadence", "set_request_budget", "set_failure_backoff"}:
                 if not htmx:
                     return redirect("console:partner_integration_detail", key=key)
             elif action in {"rotate", "auto_tune", "set_model", "add_site", "remove_site"}:
                 return redirect("console:partner_integration_detail", key=key)
             else:
                 return redirect("console:partner_integrations")
+    if htmx and action == "set_cadence":
+        return render(request, "console/_cadence_result.html", {"cadence_key": key, "error": error})
     if htmx and action in {"set_request_budget", "set_failure_backoff"}:
         row, _departments = _partner_detail(request, key, selected=key)
         template = (

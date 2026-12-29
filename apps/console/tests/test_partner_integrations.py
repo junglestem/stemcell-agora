@@ -24,8 +24,8 @@ from apps.commondata.services import system_beat_seconds
 from apps.commondata.collector.http import Http
 from apps.commondata.collector.pollers import github, websites
 from apps.commondata.collector.pollers.qbo_auth import access_pair
-from apps.commondata.collector.heartbeat import snap_down
-from apps.commondata.collector.schedule import cycle
+from apps.commondata.collector.heartbeat import effective_cadence, snap_down
+from apps.commondata.collector.schedule import _reload_clock, cycle
 from apps.commondata.collector.stage import Record, stage_records
 from apps.commondata.collector.vault import ANALYTICS_KEY, KEY_ENV, resolve
 from apps.commondata.collector.website_sites import probe_targets, seed_rows
@@ -479,6 +479,32 @@ class PartnerIntegrationTests(TestCase):
                 WHERE integration_key = %s
             """, [self.world.acme.pk, key])
 
+    def test_cadence_change_round_trips_for_every_integration(self):
+        self._seed()
+        listing = self.client.get(self.url)
+        keys = [row["key"] for row in listing.context["enabled_rows"] + listing.context["disabled_rows"]]
+
+        for key in keys:
+            with self.subTest(key=key):
+                saved = self.client.post(self.detail(key), {
+                    "action": "set_cadence", "cadence_seconds": "601",
+                }, HTTP_HX_REQUEST="true")
+                self.assertEqual(saved.status_code, 200)
+                self.assertContains(saved, "hidden")
+                row = self.client.get(self.detail(key)).context["row"]
+                self.assertEqual((row["cadence_mode"], row["cadence_seconds"]), ("manual", 601))
+                with connection.cursor() as cursor:
+                    clock = {"key": key}
+                    _reload_clock(cursor, clock)
+                self.assertEqual((clock["cadence_mode"], clock["cadence"]), ("manual", 601))
+
+        listing = self.client.get(self.url)
+        rows = listing.context["enabled_rows"] + listing.context["disabled_rows"]
+        self.assertEqual(
+            {row["key"]: row["list_badge"]["value"] for row in rows},
+            dict.fromkeys(keys, "601s (manual)"),
+        )
+
     def test_request_budget_and_failure_backoff_apply_on_change(self):
         rows, _departments = shared.partner_catalog(
             actor=self.world.olive, node=self.world.acme_root, selected=None,
@@ -723,6 +749,10 @@ class PartnerIntegrationTests(TestCase):
             """)
         self.assertEqual(self.client.post(self.detail("github"), {
             "action": "save", "department": "operations",
+        }).status_code, 302)
+        self.assertEqual(self.client.get(self.detail("github")).context["row"]["cadence_mode"], "manual")
+        self.assertEqual(self.client.post(self.detail("github"), {
+            "action": "set_cadence", "cadence_seconds": "",
         }).status_code, 302)
         with connection.cursor() as cursor:
             cursor.execute(
@@ -1212,6 +1242,53 @@ class TuneRefreshBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
 @override_settings(ALLOWED_HOSTS=["localhost"], SESSION_COOKIE_SECURE=False, CSRF_COOKIE_SECURE=False)
 class CadencePreviewBrowserTests(StaticLiveServerTestCase, RealCommitTestCase):
     """The editor shows twice the cadence being typed, and the live heartbeat when the field is blank."""
+
+    def test_websites_manual_cadence_survives_navigation(self):
+        from playwright.sync_api import expect, sync_playwright
+
+        world = World()
+        call_command("seed_collector_config", org_node_id=world.acme_root.pk, stdout=StringIO(), verbosity=0)
+        detail = reverse("console:partner_integration_detail", args=["websites"])
+        listing = reverse("console:partner_integrations")
+        self.client.force_login(world.olive)
+        with connection.cursor() as cursor:
+            cursor.execute("UPDATE collector_integration SET enabled = true WHERE integration_key = 'websites'")
+        session = self.client.cookies[settings.SESSION_COOKIE_NAME]
+
+        with sync_playwright() as playwright:
+            browser = playwright.chromium.launch(
+                executable_path=which("google-chrome"), args=["--no-sandbox", "--disable-gpu"],
+            )
+            try:
+                page = browser.new_page()
+                page.context.add_cookies([{
+                    "name": session.key, "value": session.value, "url": self.live_server_url,
+                }])
+                page.goto(self.live_server_url + detail)
+                cadence = page.locator('input[name="cadence_seconds"]')
+                expect(cadence).to_have_value("")
+                with page.expect_response(
+                    lambda response: response.request.method == "POST" and response.url.endswith(detail),
+                    timeout=5000,
+                ) as saved:
+                    cadence.fill("600")
+                    cadence.press("Tab")
+                self.assertEqual(saved.value.status, 200)
+                page.goto(self.live_server_url + listing)
+                expect(page.locator("#websites .lv-badge-value .lv-badge-copy")).to_have_text("600s (manual)")
+                page.goto(self.live_server_url + detail)
+                expect(cadence).to_have_value("600")
+                expect(page.locator("[data-cadence-note]")).to_contain_text("This cadence is manual (600 seconds).")
+            finally:
+                browser.close()
+
+        with connection.cursor() as cursor:
+            clock = {"key": "websites"}
+            _reload_clock(cursor, clock)
+        self.assertEqual((clock["cadence_mode"], clock["cadence"]), ("manual", 600))
+        self.assertEqual(effective_cadence(
+            clock["cadence_mode"], clock["cadence"], clock["aligned_beat"], clock["beat"],
+        ), 600)
 
     def test_the_callout_follows_the_typed_cadence_and_a_blank_field(self):
         from playwright.sync_api import expect, sync_playwright

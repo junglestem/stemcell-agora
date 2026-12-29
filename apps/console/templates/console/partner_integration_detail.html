@@ -34,15 +34,23 @@
       </select>
     </label>
     <label>Cadence (seconds)
-      <input type="number" name="cadence_seconds" min="1" max="86400" step="1" placeholder="Auto"{% if row.cadence_mode == "manual" %} value="{{ row.cadence_seconds }}"{% endif %}>
+      <input id="cadence-{{ row.key }}" form="set-cadence-{{ row.key }}" type="number" name="cadence_seconds" min="1" max="86400" step="1" placeholder="Auto"{% if row.cadence_mode == "manual" %} value="{{ row.cadence_seconds }}"{% endif %}>
     </label>
     {% include "core/callout.html" with headline="Cadence" body=row.cadence_note note_heartbeat=row.refresh_beat only %}
+    {% include "console/_cadence_result.html" with cadence_key=row.key only %}
     {% for field in row.settings %}
       <label>{{ field.name }} <input name="{{ field.name }}" value="{{ field.value|default_if_none:'' }}"{% if field.required %} required{% endif %}></label>
     {% endfor %}
     {% for name, label in row.qbo_expiries %}
       <label>{{ label }} <input name="{{ name }}" placeholder="YYYY-MM-DDThh:mm:ssZ" required></label>
     {% endfor %}
+  </form>
+  <form id="set-cadence-{{ row.key }}" method="post" action="{% url 'console:partner_integration_detail' row.key %}"
+        hx-post="{% url 'console:partner_integration_detail' row.key %}"
+        hx-trigger="change from:#cadence-{{ row.key }}, submit" hx-sync="this:queue last"
+        hx-target="#cadence-error-{{ row.key }}" hx-swap="outerHTML">
+    {% csrf_token %}
+    <input type="hidden" name="action" value="set_cadence">
   </form>
   {% include "console/_request_budget_form.html" %}
   {% include "console/_failure_backoff_form.html" with error="" %}

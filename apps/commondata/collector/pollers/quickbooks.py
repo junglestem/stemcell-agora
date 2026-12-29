@@ -56,7 +56,7 @@ from apps.commondata.collector.project import guard
 from apps.commondata.collector.stage import Outcome, Record, empty_dataset
 
 from .common import setting
-from .qbo_auth import access_pair
+from .qbo_auth import access_pair, log_response
 
 MINOR_VERSION = 75
 PAGE_SIZE = 1000
@@ -672,7 +672,7 @@ def _query_page(http, host, headers, entity, realm, start, seen):
     payload = _interpret(http.request(
         "GET", _url(host, realm, "query"), headers=headers,
         params={"query": _statement(entity, start), "minorversion": MINOR_VERSION},
-    ))
+    ), entity)
     if not isinstance(payload, dict):
         raise PollError("invalid_response")
     page = payload.get("QueryResponse")
@@ -725,7 +725,7 @@ def _query_rate_page(http, host, headers, realm, statement, seen):
     payload = _interpret(http.request(
         "GET", _url(host, realm, "query"), headers=headers,
         params={"query": statement, "minorversion": MINOR_VERSION},
-    ))
+    ), "ExchangeRate")
     if not isinstance(payload, dict):
         raise PollError("invalid_response")
     page = payload.get("QueryResponse")
@@ -816,7 +816,7 @@ def _read(http, host, headers, entity, realm):
         http.request(
             "GET", _url(host, realm, path), headers=headers, params={"minorversion": MINOR_VERSION},
         ),
-        missing_is_refusal=True,
+        entity, missing_is_refusal=True,
     )
     if not isinstance(payload, dict):
         raise PollError("invalid_response")
@@ -829,12 +829,13 @@ def _read(http, host, headers, entity, realm):
     return Record(entity.lower(), record_id, body, scope=_realm_scope(body, realm), snapshot=True)
 
 
-def _interpret(response, *, missing_is_refusal=False):
+def _interpret(response, operation, *, missing_is_refusal=False):
     """A validation fault or a missing singleton is one type. Auth and server faults stop the cycle.
 
     Some of those per-type faults are the shape of this realm, not a failed read.
     ``_refuse`` records which. The cycle still continues either way.
     """
+    log_response(response, operation)
     status = response.status_code
     if status == 404 and missing_is_refusal:
         raise _refuse(_fault(_maybe_json(response)), missing=True)

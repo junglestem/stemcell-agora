@@ -1,5 +1,6 @@
 """QuickBooks refresh-ahead and encrypted pair storage."""
 import json
+import logging
 from datetime import timedelta
 
 from cryptography.fernet import Fernet, InvalidToken
@@ -13,6 +14,19 @@ KEY_ENV = "COLLECTOR_VAULT_KEY"
 CLIENT_ENV = ("QBO_CLIENT_ID", "QBO_CLIENT_SECRET")
 TOKEN_URL = "https://oauth.platform.intuit.com/oauth2/v1/tokens/bearer"
 REFRESH_MARGIN = timedelta(minutes=10)
+LOGGER = logging.getLogger("collector.quickbooks")
+
+
+def log_response(response, operation):
+    intuit_tid = next(
+        (value for name, value in response.headers.items() if name.lower() == "intuit_tid"),
+        None,
+    )
+    if intuit_tid:
+        LOGGER.info(
+            "quickbooks response operation=%s status=%s intuit_tid=%r",
+            operation, response.status_code, intuit_tid,
+        )
 
 
 def cipher(key):
@@ -50,6 +64,7 @@ def _refresh(http, client, pair, now):
     except PollError as exc:
         propagate_throttle(exc)
         raise PollError("qbo_refresh_network") from None
+    log_response(response, "token_refresh")
     if response.status_code != 200:
         try:
             error = response.json().get("error")

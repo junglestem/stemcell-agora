@@ -1,9 +1,4 @@
-"""Personal Analytics question recall, keyed by the existing scope objects.
-
-An entry is the submitted text, or a hidden snapshot of a compiled ask
-(``{"text", "hash", "snapshot"}``). ``read`` returns only the text. A snapshot
-lives and dies with that history entry; nothing here evicts them on their own.
-"""
+"""Personal Analytics question recall, keyed by viewer and source."""
 from django.db import router, transaction
 
 from .documents.models import Document
@@ -44,28 +39,6 @@ def _sources(scope, sources):
 
 def record(scope, sources, question):
     """Append the question text and keep the newest ``LIMIT`` entries."""
-    _update(scope, sources, lambda questions: (list(questions) + [question])[-LIMIT:])
-
-
-def attach(scope, sources, question, fingerprint, snapshot):
-    """Replace the history entry just recorded for ``question`` with its snapshot.
-
-    Does not append. The entry ``record`` added is the last one whose text matches.
-    """
-    entry = {"text": question, "hash": fingerprint, "snapshot": snapshot}
-
-    def replace(questions):
-        updated = list(questions)
-        for index in range(len(updated) - 1, -1, -1):
-            if _text(updated[index]) == question:
-                updated[index] = entry
-                break
-        return updated
-
-    _update(scope, sources, replace)
-
-
-def _update(scope, sources, change):
     allowed = _sources(scope, sources)
     if not allowed:
         return
@@ -76,5 +49,5 @@ def _update(scope, sources, change):
             row, _ = QueryHistory.objects.select_for_update().get_or_create(
                 owner_sub=scope.owner_sub, source=source,
             )
-            row.questions = change(row.questions or [])
+            row.questions = (list(row.questions or []) + [question])[-LIMIT:]
             row.save(update_fields=["questions"])

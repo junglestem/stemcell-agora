@@ -667,9 +667,12 @@ class IntakeHttpTests(TestCase):
             rendered = progress(response.content)
             self.assertIn(b'class="intake-progress is-booked"', rendered)
             self.assertIn(b'value="6" max="6"', rendered)
-            self.assertIn(b'<time datetime="2026-12-26T23:56:00Z" data-local>Dec 26, 2026, 11:56 PM UTC</time>', rendered)
+            if index < 2:
+                self.assertIn(b'<time datetime="2026-12-26T23:56:00Z" data-local>Dec 26, 2026, 11:56 PM UTC</time>', rendered)
+            else:
+                self.assertNotIn(b"<time", rendered)
             self.assertEqual(rendered.count(b'class="intake-progress-segment is-filled"'), 6)
-            if index == 1 or path.endswith("?step=consultation"):
+            if index == 1 or path.endswith(("?step=contact", "?step=consultation")):
                 self.assertContains(response, f'href="{join_url}"')
             else:
                 self.assertNotContains(response, join_url)
@@ -1715,6 +1718,17 @@ class IntakeHttpTests(TestCase):
                 )
                 if stored_url:
                     self.assertNotContains(response, "BOOK CONSULTATION")
+                    self.assertNotContains(response, "Ready to talk through your intake?")
+                    self.assertContains(response, 'datetime="2026-12-26T23:56:00Z"', count=1)
+
+                    first = self.client.get(path.removesuffix("?step=consultation"))
+                    self.assertContains(first, 'datetime="2026-12-26T23:56:00Z"', count=1)
+                    [bar] = _progress_bars(first.content)
+                    block = bar.getnext()
+                    self.assertEqual(block.xpath('.//a[normalize-space()="Join meeting"]/@href'), [join_url])
+                    self.assertEqual(block.xpath(".//time/@datetime"), ["2026-12-26T23:56:00Z"])
+                    self.assertEqual(block.getnext().get("class"), "intake-instructions panel")
+                    self.assertTrue(block.xpath('following-sibling::form//fieldset[@id="intake-contact"]'))
 
     def test_wizard_navigation_and_consultation_use_saved_answers(self):
         record, _key = self.start()
@@ -1747,7 +1761,11 @@ class IntakeHttpTests(TestCase):
         ready = self.client.get(path + "?step=consultation")
         self.assertContains(ready, offer)
         self.assertContains(ready, "BOOK CONSULTATION")
+        self.assertContains(ready, "Ready to talk through your intake?")
         self.assertNotContains(ready, "Join meeting")
+        [bar] = _progress_bars(ready.content)
+        self.assertEqual(bar.xpath(".//time"), [])
+        self.assertNotContains(self.client.get(path), "Join meeting")
         [booking_link] = html.fromstring(ready.content).xpath('//a[contains(@class, "intake-consultation")]/@href')
         self.assertEqual(parse_qs(urlsplit(booking_link).query), {
             "email": [record.contact_email], "name": [record.contact_name],

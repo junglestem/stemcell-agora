@@ -11,3 +11,8 @@ reason = "Checked Ubiquiti Network API v11.1.65 at https://developer.ui.com/llms
 integration = "websites"
 status = "no_public_docs"
 reason = "The websites poller is Agora's own probe of public hostnames. There is no vendor manual to pin."
+
+[[gap]]
+integration = "plaid_demo"
+status = "later"
+reason = "The sandbox connection stages the same datasets as Plaid. The Plaid pack documents their schema."

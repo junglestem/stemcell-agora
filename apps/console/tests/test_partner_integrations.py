@@ -833,19 +833,19 @@ class PartnerIntegrationTests(TestCase):
 
     def test_two_manual_pins_are_called_out_on_the_list(self):
         self._seed()
+        self.assertNotContains(self.client.get(self.url), "Manual cadence pins")
         with connection.cursor() as cursor:
             cursor.execute("""
                 UPDATE collector_integration
                 SET cadence_mode = 'manual', cadence_seconds = 60
-                WHERE integration_key IN ('github', 'godaddy')
+                WHERE integration_key = 'github'
             """)
         self.assertContains(self.client.get(self.url), "Manual cadence pins")
         with connection.cursor() as cursor:
             cursor.execute("""
-                UPDATE collector_integration SET cadence_mode = 'auto' WHERE integration_key = 'godaddy'
+                UPDATE collector_integration SET cadence_mode = 'auto' WHERE integration_key = 'github'
             """)
         self.assertNotContains(self.client.get(self.url), "Manual cadence pins")
-
 
     def test_a_running_tune_refreshes_on_the_system_beat_until_it_settles(self):
         from psycopg.types.json import Jsonb

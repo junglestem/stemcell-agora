@@ -94,7 +94,7 @@ def _credential_label(key, name):
     if name == "RENDER_API_KEY":
         return "Read-only Render API key"
 
-    prefix = "QBO" if key == "quickbooks" else key.upper()
+    prefix = {"quickbooks": "QBO", "plaid_demo": "PLAID"}.get(key, key.upper())
     words = name.removeprefix(f"{prefix}_").split("_")
     acronyms = {"API", "ID"}
     return " ".join(

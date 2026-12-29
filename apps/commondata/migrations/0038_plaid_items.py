@@ -5,11 +5,14 @@ element of ``PLAID_ITEMS``. The ciphertext is copied to
 ``PLAID_ACCESS_TOKEN:<item id>``. That name is not an environment variable
 (``credential_env`` allows only ``[A-Z_][A-Z0-9_]*``), so it stays in the
 vault and in ``PLAID_ITEMS``. The scheduler resolves it from the item set.
-The shared name is dropped from ``credential_env`` once the copy exists.
-The original vault row stays, so the token does not have to be sealed
-again. A row with no sealed token keeps the legacy name, which still
-resolves from the collector environment. Other vault names are not
-adopted. ``plaid`` and ``plaid_demo`` both take this path.
+``PLAID_ACCESS_TOKEN`` stays in ``credential_env``. The collector that is
+already running resolves only the declared names, and its poller requires
+that legacy name. Dropping the declaration when the copy exists would skip
+the live poll until the replacement worker starts. The original vault row
+stays, so the token does not have to be sealed again. A row with no sealed
+token keeps the legacy name, which still resolves from the collector
+environment. Other vault names are not adopted. ``plaid`` and
+``plaid_demo`` both take this path.
 """
 from django.db import migrations
 
@@ -23,7 +26,7 @@ DECLARE
     account_values jsonb;
 BEGIN
     FOR rec IN
-        SELECT integration_key, settings, target_scope, credential_env
+        SELECT integration_key, settings, target_scope
         FROM public.collector_integration
         WHERE integration_key IN ('plaid', 'plaid_demo')
         FOR UPDATE
@@ -85,19 +88,6 @@ BEGIN
                     ) deduped
                 ),
                 true
-            ),
-            credential_env = (
-                SELECT COALESCE(array_agg(name ORDER BY ord), ARRAY[]::text[])
-                FROM (
-                    SELECT name, min(ord) AS ord
-                    FROM (
-                        SELECT name, ord
-                        FROM unnest(COALESCE(rec.credential_env, ARRAY[]::text[]))
-                            WITH ORDINALITY AS listed(name, ord)
-                        WHERE NOT (copied AND name = 'PLAID_ACCESS_TOKEN')
-                    ) raw
-                    GROUP BY name
-                ) deduped
             )
         WHERE integration_key = rec.integration_key;
     END LOOP;

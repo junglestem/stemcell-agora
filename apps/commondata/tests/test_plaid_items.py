@@ -79,7 +79,7 @@ class PlaidMigrationTests(TestCase):
             stored = cursor.fetchall()
 
         self.assertEqual(plaid_row["credential_env"], [
-            "PLAID_CLIENT_ID", "PLAID_SECRET",
+            "PLAID_CLIENT_ID", "PLAID_SECRET", "PLAID_ACCESS_TOKEN",
         ])
         self.assertEqual(plaid_row["settings"]["PLAID_ITEM_ID"], "item-square")
         self.assertEqual(plaid_row["settings"]["PLAID_ITEMS"], [
@@ -99,6 +99,14 @@ class PlaidMigrationTests(TestCase):
             {KEY_ENV: key.decode(), "PLAID_ACCESS_TOKEN:item-square": "env-token"},
         )
         self.assertEqual(opened["PLAID_ACCESS_TOKEN:item-square"], "square-access-token")
+        # The collector already running resolves only credential_env and
+        # requires PLAID_ACCESS_TOKEN. That declaration still opens the
+        # sealed Square token after the per-item copy exists.
+        legacy = resolve(
+            connection, "plaid", plaid_row["credential_env"],
+            {KEY_ENV: key.decode(), "PLAID_ACCESS_TOKEN": "env-token"},
+        )
+        self.assertEqual(legacy["PLAID_ACCESS_TOKEN"], "square-access-token")
         self.assertEqual(demo_row["credential_env"], [
             "PLAID_CLIENT_ID", "PLAID_SECRET", "PLAID_ACCESS_TOKEN",
         ])
@@ -360,6 +368,35 @@ class PlaidPollSetTests(SimpleTestCase):
         )
         self.assertFalse(any(record.source_record == "acc-foreign" for record in outcome.records))
         self.assertTrue(any(record.source_record == "acc-square" and record.state == "settled" for record in outcome.records))
+
+    def test_the_declared_legacy_name_stays_beside_the_item_vault_key(self):
+        settings = {"PLAID_ITEMS": [
+            {"item_id": "item-square", "credential": "PLAID_ACCESS_TOKEN:item-square"},
+        ]}
+        self.assertEqual(
+            plaid.credential_names(
+                ("PLAID_CLIENT_ID", "PLAID_SECRET", "PLAID_ACCESS_TOKEN"), settings,
+            ),
+            (
+                "PLAID_CLIENT_ID", "PLAID_SECRET", "PLAID_ACCESS_TOKEN",
+                "PLAID_ACCESS_TOKEN:item-square",
+            ),
+        )
+
+    def test_a_sole_item_with_both_tokens_uses_the_item_vault_key(self):
+        def handler(method, url, kwargs):
+            self.assertEqual(kwargs["json"]["access_token"], "token-square")
+            return _unit_surface(url, kwargs, item="item-square", account="acc-square")
+
+        outcome, _calls = run(plaid.poll, {
+            "PLAID_CLIENT_ID": "id", "PLAID_SECRET": "secret",
+            "PLAID_ACCESS_TOKEN": "legacy-token",
+            "PLAID_ACCESS_TOKEN:item-square": "token-square",
+        }, {"PLAID_ENVIRONMENT": "sandbox", "PLAID_ITEMS": [
+            {"item_id": "item-square", "credential": "PLAID_ACCESS_TOKEN:item-square"},
+        ]}, handler)
+        self.assertFalse(outcome.failed)
+        self.assertTrue(all(record.scope == {"account": "item-square"} for record in outcome.records))
 
     def test_the_legacy_token_still_polls_the_one_item(self):
         def handler(method, url, kwargs):

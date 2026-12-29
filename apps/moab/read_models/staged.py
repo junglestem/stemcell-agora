@@ -256,8 +256,8 @@ def _fields(spec):
         yield integrations.Field(name, TYPES[kind], name.replace("_", " ").capitalize()), path
 
 
-def _value(payload, path, kind):
-    for part in path.split("."):
+def _value(payload, path, kind, *, projected=False):
+    for part in (path,) if projected else path.split("."):
         payload = payload.get(part) if isinstance(payload, dict) else None
     if kind == "string":
         return str(payload) if type(payload) in (str, int, float) else None
@@ -462,21 +462,21 @@ def _legacy_rule_airports(scope):
     return airports
 
 
-def _stored(key, dataset, scope):
+def _stored(key, dataset, scope, fields=None):
     """Latest rows on the integration's domain, then on any other domain this viewer can read."""
     primary = DOMAINS.get(key, "operations")
     return shared.moab_staged_facts(
-        integration=key, dataset=dataset, domain=primary, grants=scope.fact_grants,
+        integration=key, dataset=dataset, domain=primary, grants=scope.fact_grants, fields=fields,
     )
 
 
-def _read(key, entity, scope):
+def _read(key, entity, scope, query_spec=None):
     name = integration_names([key])[key] if key in scope.integration_keys else INTEGRATION_NAMES.get(key, key)
     dataset = SURFACES[key][entity][0] if entity in SURFACES[key] else entity
     if not _readable(key, scope) or entity not in SURFACES[key]:
         return integrations.EntityRead([], unavailable(key, dataset, f"{name} is not available."))
     try:
-        return _project(key, entity, scope, name, dataset)
+        return _project(key, entity, scope, name, dataset, query_spec)
     except Exception as exc:
         logger.exception("staged read failed for %s.%s", key, dataset)
         return integrations.EntityRead([], unavailable(
@@ -484,28 +484,52 @@ def _read(key, entity, scope):
         ))
 
 
-def _project(key, entity, scope, name, dataset):
-    dataset, spec = SURFACES[key][entity]
-    records = _stored(key, dataset, scope)
+def _project(key, entity, scope, name, dataset, query_spec=None):
+    _, spec = SURFACES[key][entity]
+    fields = tuple(_fields(spec))
+    if query_spec is not None:
+        needed = set(query_spec.select) | {c.field for c in query_spec.where} | {f for f, _ in query_spec.order_by}
+        fields = tuple((field, path) for field, path in fields if field.name in needed)
+    paths = {path for _, path in fields}
+    if key == "unifi_home" and dataset in {"site", "device", "device_detail", "client"} and "id" in paths:
+        paths.add("_id")
+    # Legacy Grafana envelopes expand a fact into multiple logical rows.
+    expands = key == "grafana" and dataset in {"grafana_states", "grafana_history", "grafana_rules"}
+    limit = (query_spec.limit if query_spec and not (query_spec.where or query_spec.order_by or expands)
+             else None)
+    projected = None if expands else sorted(paths)
+    if limit is None:
+        records = _stored(key, dataset, scope, projected)
+        staged = max((staged for _, _, staged, _ in records), default=None)
+        total = None
+    else:
+        records, total, staged = shared.moab_staged_page(
+            integration=key, dataset=dataset, domain=DOMAINS.get(key, "operations"),
+            grants=scope.fact_grants, fields=projected, limit=limit,
+        )
     if not records:
         return empty_read(key, dataset, name)
     now = utcnow()
-    fields = tuple(_fields(spec))
     rule_airports = _legacy_rule_airports(scope) if _history_needs_rule_airport(key, dataset, records) else None
     rows = [
-        {"source_record": record, **{field.name: _value(row, path, field.type) for field, path in fields}}
+        {"source_record": record, **{
+            field.name: _value(row, path, field.type, projected=not expands) for field, path in fields
+        }}
         for record, _, _, payload in records
         for row in _payload_rows(key, dataset, record, payload, now, rule_airports)
     ]
-    # Current pointers can retain historical records. The latest stage is when
-    # this dataset last received verified facts, even if their payloads are old.
-    staged = max(staged for _, _, staged, _ in records)
+    if limit is not None:
+        rows = [{field: row[field] for field in query_spec.select} for row in rows]
     publication = shared.moab_publication(key)
     return integrations.EntityRead(rows, settled_source(
         key, dataset, outcome="matched" if rows else "zero", observed_at=staged.isoformat(), staged_at=staged.isoformat(),
         age_seconds=max(0, int((now - staged).total_seconds())),
         cadence_seconds=publication["cadence_seconds"],
-    ))
+    ), total)
+
+
+def _read_query(key, query_spec, scope):
+    return _read(key, query_spec.entity, scope, query_spec)
 
 
 def register():
@@ -526,5 +550,6 @@ def register():
             key=key, display_name=name, domain=DOMAINS.get(key, "devops"),
             description=f"Staged {name} data", schema=schema,
             read=partial(_read, key), can_read=partial(_readable, key),
+            read_query=partial(_read_query, key),
             self_serve=True,
         ))

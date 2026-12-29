@@ -70,6 +70,6 @@ class GitHubFreshnessTests(SimpleTestCase):
             answer = integrations.generate(f"Show the {entity} for jstem-devops", "github", self.scope)
 
         self.assertTrue(answer.ok, answer.refusal)
-        self.stored.assert_called_once_with("github", entity, self.scope)
+        self.stored.assert_called_once_with("github", entity, self.scope, [field])
         self.assertEqual(answer.datasets["prs"]["rows"], [{field: value}])
         self.assertFalse(answer.datasets["prs"]["source"]["stale"])

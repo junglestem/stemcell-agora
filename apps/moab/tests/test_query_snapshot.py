@@ -190,6 +190,35 @@ class QuerySnapshotTests(TestCase):
         self.assertEqual(third["datasets"]["repos"]["rows"], [{"name": "renamed-agora"}])
         self.assertEqual(third["lang"], first["lang"])
 
+    def test_staged_list_limits_current_pointers_and_projects_selected_fields(self):
+        _stage("github", [
+            Record("repository", name, {"name": name, "description": "Unselected description"},
+                   scope={"account": "junglestem"})
+            for name in ("charlie", "alpha", "bravo")
+        ])
+        board = self._github_board()
+        board["queries"][0]["limit"] = 2
+        reads = []
+
+        def capture(execute, statement, params, many, context):
+            result = execute(statement, params, many, context)
+            if "chosen_domain" in str(statement):
+                reads.append((str(statement), params, context["cursor"].rowcount))
+            return result
+
+        with connection.execute_wrapper(capture):
+            body, _ = self._post({"question": "Show the repositories", "integration": "github"}, board)
+        data = body["datasets"]["repos"]
+        self.assertEqual(data["rows"], [{"name": "alpha"}, {"name": "bravo"}])
+        self.assertEqual(data["total"], 3)
+        self.assertTrue(data["truncated"])
+        [(statement, params, count)] = reads
+        self.assertEqual(count, 2)
+        self.assertEqual(params[-1], 2)
+        self.assertIn("jsonb_build_object", statement)
+        self.assertNotIn("default_branch", statement)
+        self.assertNotIn("description", statement)
+
     def test_a_failed_ask_is_not_replayed(self):
         body = {"question": "Show the repositories", "integration": "github"}
         calls = []
@@ -258,7 +287,23 @@ class QuerySnapshotTests(TestCase):
                     user_sub=owner, defaults={"values": {"smart_board": assisted}},
                 )
                 self.assertEqual(smart_board.generation_policy(self.owner) is not None, assisted)
-                fresh, _ = self._post(body, board, clock=now)
+                history_reads = []
+
+                def capture(execute, statement, params, many, context):
+                    result = execute(statement, params, many, context)
+                    if "WITH observations AS MATERIALIZED" in str(statement):
+                        history_reads.append((str(statement), params, context["cursor"].rowcount))
+                    return result
+
+                with connection.execute_wrapper(capture):
+                    fresh, _ = self._post(body, board, clock=now)
+                [(statement, params, count)] = history_reads
+                self.assertEqual((params[-1], count), (42, 42))
+                self.assertNotIn("payload", statement.split("), latest AS")[0])
+                self.assertIn("jsonb_build_array", statement)
+                self.assertNotIn("responses", statement)
+                self.assertEqual(fresh["datasets"]["latency"]["total"], 3740)
+                self.assertTrue(fresh["datasets"]["latency"]["truncated"])
                 self.assertEqual(fresh["outcome"], "matched", fresh.get("refusal_text"))
                 self.assertEqual(
                     {key: len(data["rows"]) for key, data in fresh["datasets"].items()},
@@ -496,6 +541,35 @@ class QuerySnapshotTests(TestCase):
             QueryHistory.objects.filter(owner_sub=owner_sub).values_list("questions", flat=True).first(),
             QueryHistory.objects.filter(owner_sub=reader_sub).values_list("questions", flat=True).first(),
         )
+
+    def test_history_applies_filters_and_stable_order_before_its_limit(self):
+        now = timezone.now()
+        slug = websites.site_table.SITES[0].slug
+        _stage("websites", [
+            Record("http", slug, {"latency_ms": latency, "state": state,
+                                  "responses": [{"body": "unselected"}]},
+                   observed_at=now - timedelta(seconds=offset))
+            for offset, latency, state in ((1, 99, "down"), (2, 50, "up"), (3, 50, "up"),
+                                           (4, 25, "up"), (5, None, "up"))
+        ])
+        board = {
+            "interpretation": "Slowest healthy probes.",
+            "queries": [{
+                "id": "probes", "entity": "http_latency_history", "select": ["observed_at"],
+                "where": [{"field": "state", "op": "eq", "value": "up"},
+                          {"field": "latency_ms", "op": "gte", "value": 25}],
+                "order_by": [{"field": "latency_ms", "direction": "desc"}], "limit": 2,
+            }],
+            "lang": 'root = Stack([probes])\nprobes = DataTable("Probes", "probes", ["observed_at"])',
+        }
+        body, _ = self._post({"question": "Show slow healthy probes", "integration": "websites"}, board, clock=now)
+        data = body["datasets"]["probes"]
+        self.assertEqual(data["rows"], [
+            {"observed_at": (now - timedelta(seconds=offset)).isoformat()} for offset in (3, 2)
+        ])
+        self.assertEqual(data["total"], 3)
+        self.assertTrue(data["truncated"])
+        self.assertEqual(data["source"]["observed_at"], (now - timedelta(seconds=1)).isoformat())
 
     def test_a_clock_relative_question_rereads_the_current_window_from_the_same_structure(self):
         opened = timezone.now().replace(microsecond=0)

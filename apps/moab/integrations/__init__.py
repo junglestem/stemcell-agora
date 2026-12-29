@@ -7,7 +7,10 @@ with the schema's field metadata for the OpenUI canvas to render. A second integ
 from __future__ import annotations
 
 from dataclasses import dataclass, field, replace
-from typing import Callable, Mapping, Protocol
+from typing import TYPE_CHECKING, Callable, Mapping, Protocol
+
+if TYPE_CHECKING:
+    from .query import Query
 
 from ..scope import Scope
 
@@ -24,6 +27,7 @@ class EntityRead:
 
     rows: list[dict]
     source: dict | None
+    total: int | None = None  # Query-aware readers report the count before their limit.
 
 
 # `read(entity, scope)` is the whole of an integration's data access. It takes an entity name, never a query string, and an adapter implements it over its own staged facts
@@ -44,6 +48,7 @@ class Integration:
     kind: str = "integration"  # "integration" (a registered adapter) or "document" (a viewer's uploaded file, #321): what a label says the data is
     sample: Mapping[str, tuple[dict, ...]] = field(default_factory=dict)  # the canonical sample (#362, WS1): per entity, a few rows in exactly the shape the poller stages, kept beside the schema (the adapter's `sample.py`) and held to both by `contract` (CI); empty only for a per-user document source, whose shape is read from the file
     can_read: Callable[[Scope], bool] | None = None  # a per-user source decides readability itself (its owner); a registered integration leaves it None and the domain scope decides
+    read_query: Callable[[Query, Scope], EntityRead] | None = None
     self_serve: bool = False  # explicitly opt in to the public client intake catalog
 
 

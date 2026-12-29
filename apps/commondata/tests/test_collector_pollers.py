@@ -3867,7 +3867,7 @@ class GrafanaTests(SimpleTestCase):
 
         scope = Scope("owner", frozenset({"devops"}), integration_keys=frozenset({"grafana"}))
 
-        def facts(integration, dataset, domain, grants):
+        def facts(integration, dataset, domain, grants, fields=None):
             return stored.get(dataset, [])
 
         with (

@@ -3,11 +3,13 @@ import json
 import logging
 from datetime import timedelta
 from django.db import connections
+from psycopg import sql
 
 from apps.commondata import services as shared
 from apps.core.services import utcnow
 
 from .. import integrations
+from ..integrations import query
 from . import sites as site_table
 from .outcomes import empty_read, unavailable
 from .sites import CADENCE_SECONDS, LEVELS
@@ -166,12 +168,17 @@ def readable(scope):
     return "moab_ro" in connections and "websites" in scope.integration_keys
 
 
-def read(entity, scope):
+def read(entity, scope, query_spec=None):
     dataset = DATASET_OF.get(entity, "http")
     if not readable(scope):
         return integrations.EntityRead([], unavailable("websites", dataset, "Websites is not available."))
     try:
-        return _project(entity, scope, dataset)
+        if query_spec is None:
+            return _project(entity, scope, dataset)
+        if entity == "http_latency_history":
+            return _history(query_spec, scope)
+        fields = set(query_spec.select) | {c.field for c in query_spec.where} | {f for f, _ in query_spec.order_by}
+        return _project(entity, scope, dataset, fields)
     except Exception as exc:
         logger.exception("websites read failed for %s", entity)
         return integrations.EntityRead([], unavailable(
@@ -179,12 +186,20 @@ def read(entity, scope):
         ))
 
 
-def _project(entity, scope, dataset):
+def _project(entity, scope, dataset, fields=None):
+    payload_fields = None
+    if fields is not None:
+        dependencies = {"up": "state", "responding": "state"}
+        payload_fields = sorted({
+            f"levels.{field.removesuffix('_state')}" if entity == "verdict" and field.endswith("_state")
+            else dependencies.get(field, field)
+            for field in fields if field != "site"
+        } | ({"latency_ms"} if entity == "http_latency" else set()))
     now = utcnow()
     records = shared.moab_website_facts(
         dataset=dataset, since=now - timedelta(days=HISTORY_DAYS),
         grants=scope.fact_grants, latency_only=entity in {"http_latency", "http_latency_history"},
-        history=entity == "http_latency_history",
+        history=entity == "http_latency_history", fields=payload_fields,
     )
     watched = site_table.watched_sites()
     by_slug = {site.slug: site for site in watched}
@@ -205,24 +220,117 @@ def _project(entity, scope, dataset):
         for site in watched:
             if site.slug in latest:
                 data = dict(latest[site.slug][2])
+                if entity == "verdict" and fields is not None:
+                    data["levels"] = {level: data.get(f"levels.{level}") for level in LEVELS}
                 if entity == "http_status":
                     data.update(up=data.get("state") == "up", responding=data.get("state") in ("up", "responding"))
                 if entity == "http_latency":
                     data["number"] = data.get("latency_ms")
                 rows.append(_row(entity, site, data))
     oldest, staged, _ = min(latest.values(), key=lambda record: record[0])
+    return integrations.EntityRead(rows, _source(entity, now, oldest, staged))
+
+
+def _source(entity, now, oldest, staged):
     age = max(0, int((now - oldest).total_seconds()))
-    return integrations.EntityRead(rows=rows, source={
+    return {
         "ref": f"devops.websites.{entity}", "system": "websites", "mode": "polled", "state": "settled",
         "outcome": "matched", "error": "",
         "observed_at": oldest.isoformat(), "staged_at": staged.isoformat(), "age_seconds": age,
         "cadence_seconds": CADENCE_SECONDS, "stale": bool(CADENCE_SECONDS) and age > 2 * CADENCE_SECONDS,
-    })
+    }
+
+
+_HISTORY_FIELDS = {
+    "site": sql.SQL('site COLLATE "C"'),
+    "observed_at": sql.SQL("""
+        to_char(observed_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS')
+        || CASE WHEN mod(extract(microseconds FROM observed_at)::bigint, 1000000) = 0 THEN ''
+                ELSE to_char(observed_at AT TIME ZONE 'UTC', '.US') END || '+00:00'
+    """),
+    "state": sql.Identifier("state_key"),
+    "latency_ms": sql.Identifier("latency_key"),
+}
+_HISTORY_PAYLOAD_KEYS = {
+    "state": sql.SQL("(payload->>'state') COLLATE \"C\""),
+    "latency_ms": sql.SQL(r"""
+        CASE WHEN payload->>'latency_ms' ~ '^[[:space:]]*[+-]?([0-9]+(\.[0-9]*)?|\.[0-9]+)([eE][+-]?[0-9]+)?[[:space:]]*$'
+             THEN (payload->>'latency_ms')::numeric END
+    """),
+}
+_COMPARISONS = {"eq": "=", "ne": "<>", "gt": ">", "gte": ">=", "lt": "<", "lte": "<="}
+
+
+def _history_condition(condition, names, params):
+    name, op, value = condition.field, condition.op, condition.value
+    if name == "site":
+        # Site names are configured text. Evaluate their Unicode case folding
+        # with the same matcher used by the in-memory query engine.
+        entity = SCHEMA.entity("http_latency_history")
+        matches = [site for site in names if query._matches({"site": site}, entity, condition)]
+        params.append(matches)
+        return sql.SQL('site COLLATE "C" = ANY(%s::text[])')
+    field = _HISTORY_FIELDS[name]
+    if op in ("is_null", "not_null"):
+        return sql.SQL("{} IS {}NULL").format(field, sql.SQL("NOT " if op == "not_null" else ""))
+    if op == "contains":
+        # The ISO timestamp contains only digits, punctuation and an uppercase T.
+        params.append(value.casefold())
+        return sql.SQL("strpos(lower({}), %s) > 0").format(field)
+    if op == "in":
+        kind = "numeric" if name == "latency_ms" else "text"
+        params.append(value)
+        return sql.SQL("{} = ANY(%s::{}[])").format(field, sql.SQL(kind))
+    params.append(value)
+    return sql.SQL("{} {} %s").format(field, sql.SQL(_COMPARISONS[op]))
+
+
+def _history(query_spec, scope):
+    now = utcnow()
+    sites = {site.slug: site.name for site in site_table.watched_sites()}
+    params = []
+    names = set(sites.values())
+    predicates = [_history_condition(cond, names, params) for cond in query_spec.where]
+    order = [
+        sql.SQL("{} {} NULLS LAST").format(
+            sql.SQL("observed_at") if field == "observed_at" else _HISTORY_FIELDS[field],
+            sql.SQL("DESC" if direction == "desc" else "ASC"),
+        )
+        for field, direction in query_spec.order_by
+    ]
+    needed_keys = ({condition.field for condition in query_spec.where} |
+                   {field for field, _ in query_spec.order_by}) & _HISTORY_PAYLOAD_KEYS.keys()
+    keys = sql.SQL("").join(
+        sql.SQL(", {} AS {}").format(_HISTORY_PAYLOAD_KEYS[field], _HISTORY_FIELDS[field])
+        for field in sorted(needed_keys)
+    )
+    fields = [
+        sql.SQL("selected_fact.payload->{}").format(sql.Literal(field)) if field in ("state", "latency_ms")
+        else _HISTORY_FIELDS[field]
+        for field in query_spec.select
+    ]
+    rows, total, freshness = shared.moab_website_history(
+        sites=sites, since=now - timedelta(days=HISTORY_DAYS), grants=scope.fact_grants,
+        select=sql.SQL("jsonb_build_array({})").format(sql.SQL(", ").join(fields)),
+        keys=keys, payload_needed=bool(set(query_spec.select) & _HISTORY_PAYLOAD_KEYS.keys()),
+        predicate=sql.SQL(" AND ").join(predicates) if predicates else sql.SQL("true"), params=params,
+        order_by=sql.SQL(", ").join([*order, sql.SQL("page.observed_at, page.id")]),
+        limit=query_spec.limit,
+    )
+    if freshness is None:
+        return empty_read("websites", "http", "Websites")
+    projected = [dict(zip(query_spec.select, json.loads(row) if isinstance(row, str) else row))
+                 for (row,) in rows]
+    return integrations.EntityRead(projected, _source(query_spec.entity, now, *freshness), total)
+
+
+def read_query(query_spec, scope):
+    return read(query_spec.entity, scope, query_spec)
 
 
 def register():
     integrations.register(integrations.Integration(
         key=KEY, display_name="Websites", domain="devops", schema=SCHEMA, read=read,
-        sample=SAMPLE, can_read=readable, self_serve=True,
+        sample=SAMPLE, can_read=readable, self_serve=True, read_query=read_query,
         description="Whether each watched website is up, how fast it answers, and where in its stack a problem is.",
     ))

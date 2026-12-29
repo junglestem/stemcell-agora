@@ -26,7 +26,7 @@ class AssistedCompletionTests(SimpleTestCase):
     def ask(self, respond):
         plaid = integrations.get("plaid")
         reader = Mock(return_value=integrations.EntityRead([{"item_id": "item-one"}], None))
-        plaid = replace(plaid, can_read=None, read=reader)
+        plaid = replace(plaid, can_read=None, read=reader, read_query=None)
         with patch("apps.moab.integrations.get", return_value=plaid), patch(
             "apps.moab.composer_client.requests.post", side_effect=respond,
         ):
